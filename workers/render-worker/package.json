@@ -11,29 +11,29 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1144.0",
+    "@aws-sdk/client-s3": "3.1179.0",
     "@editagent/domain": "workspace:*",
     "@editagent/job-queue": "workspace:*",
     "@editagent/media-core": "workspace:*",
     "@editagent/schemas": "workspace:*",
     "@editagent/shared": "workspace:*",
     "@editagent/tool-sdk": "workspace:*",
-    "@remotion/renderer": "4.0.534",
-    "ajv": "8.17.1",
+    "@remotion/renderer": "4.0.547",
+    "ajv": "8.20.0",
     "pg": "8.23.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "remotion": "4.0.534"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.547"
   },
   "devDependencies": {
-    "@remotion/bundler": "4.0.534",
+    "@remotion/bundler": "4.0.547",
     "@types/node": "catalog:",
     "@types/pg": "8.23.1",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "catalog:"
   },
   "optionalDependencies": {
-    "@remotion/compositor-linux-x64-gnu": "4.0.534"
+    "@remotion/compositor-linux-x64-gnu": "4.0.547"
   }
 }
