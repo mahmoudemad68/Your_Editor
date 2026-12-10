@@ -1,4 +1,5 @@
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
+import { ScenarioTitle } from "./scenario-title";
 
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", ar: "Arabic" };
 
@@ -19,8 +20,8 @@ export function DemoEntry({ scenarios }: { scenarios: readonly DemoScenarioSumma
             key={scenario.scenarioId}
             className="flex min-w-0 flex-col rounded-lg border border-line bg-panel p-4"
           >
-            <h3 className="overflow-anywhere font-semibold" dir="auto">
-              {scenario.title}
+            <h3 className="overflow-anywhere font-semibold">
+              <ScenarioTitle scenario={scenario} />
             </h3>
             <p className="mt-1 text-sm text-muted">{scenario.description}</p>
             <p className="mt-2 text-xs text-muted">
@@ -33,7 +34,10 @@ export function DemoEntry({ scenarios }: { scenarios: readonly DemoScenarioSumma
                 href={`/demo/projects/${encodeURIComponent(scenario.projectId)}/editor`}
                 className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-ink"
               >
-                Open demo<span className="sr-only">: {scenario.title}</span>
+                Open demo
+                <span className="sr-only">
+                  : <ScenarioTitle scenario={scenario} />
+                </span>
               </a>
             </p>
           </li>

@@ -2,7 +2,7 @@ import type { AgentRunView } from "../../../contracts/agent-port";
 import type { AnalysisOverview } from "../../../contracts/analysis-port";
 import type { AssetSummary } from "../../../contracts/assets-port";
 import type { ProjectSettingsView } from "../../../contracts/project-settings-port";
-import type { DemoProvenance } from "../../../contracts/workspace-mode";
+import type { DemoProvenance, NativeTitle } from "../../../contracts/workspace-mode";
 import type { EditorTimeline } from "../../../editor-contract";
 import type { LibraryItem } from "../../../media-library-contract";
 import type { MediaDetails, ProjectRecord } from "../../../project-contract";
@@ -17,6 +17,7 @@ import type { DemoScript } from "../runtime";
 export interface DemoFixture {
   readonly scenarioId: string;
   readonly title: string;
+  readonly nativeTitle: NativeTitle | null;
   readonly description: string;
   readonly languages: readonly string[];
   readonly provenance: DemoProvenance;

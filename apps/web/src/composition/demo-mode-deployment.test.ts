@@ -24,6 +24,8 @@ const SKIP = new Set([
   ".turbo",
   ".venv",
   "coverage",
+  "graphify-out",
+  ".local",
 ]);
 
 function walk(directory: string, accept: (file: string) => boolean): string[] {
@@ -34,6 +36,19 @@ function walk(directory: string, accept: (file: string) => boolean): string[] {
     if (statSync(file).isDirectory()) return walk(file, accept);
     return accept(file) ? [file] : [];
   });
+}
+
+/** The browser-exposed variant would inline the flag into client bundles; it must not exist. */
+const PUBLIC_DEMO_MODE_ENV = `NEXT_PUBLIC_${DEMO_MODE_ENV}`;
+
+function assertFlagAbsent(root: string, file: string, text: string, where: string): void {
+  for (const name of [DEMO_MODE_ENV, PUBLIC_DEMO_MODE_ENV]) {
+    assert.equal(
+      text.includes(name),
+      false,
+      `${path.relative(root, file)} (${where}) must not set ${name}`,
+    );
+  }
 }
 
 test("no compose file, Dockerfile, infra or workflow configuration sets the demo flag", () => {
@@ -53,19 +68,48 @@ test("no compose file, Dockerfile, infra or workflow configuration sets the demo
   );
   const infra = walk(path.join(root, "infra"), () => true);
   const workflows = walk(path.join(root, ".github"), (file) => /\.ya?ml$/.test(file));
-  const envExamples = readdirSync(root)
-    .filter((name) => /^\.env(\..+)?\.example$|^\.env\.example$/.test(name))
-    .map((name) => path.join(root, name));
-  const checked = [
-    ...new Set([...composeFiles, ...dockerfiles, ...infra, ...workflows, ...envExamples]),
-  ];
+  const checked = [...new Set([...composeFiles, ...dockerfiles, ...infra, ...workflows])];
   assert.ok(checked.length > composeFiles.length);
-  for (const file of checked) {
-    const text = readFileSync(file, "utf8");
-    assert.equal(
-      text.includes(DEMO_MODE_ENV),
-      false,
-      `${path.relative(root, file)} must not set ${DEMO_MODE_ENV}`,
-    );
+  for (const file of checked) assertFlagAbsent(root, file, readFileSync(file, "utf8"), "file");
+});
+
+test("no Next.js config, turbo.json or .env example sets the demo flag", () => {
+  const root = repositoryRoot();
+  const nextConfigs = ["apps", "packages"].flatMap((top) =>
+    walk(path.join(root, top), (file) => /^next\.config\.[cm]?[jt]s$/.test(path.basename(file))),
+  );
+  assert.ok(
+    nextConfigs.some((file) => file.startsWith(path.join(root, "apps", "web") + path.sep)),
+    "the web next.config is checked",
+  );
+  const turbo = path.join(root, "turbo.json");
+  assert.ok(existsSync(turbo), "turbo.json exists");
+  const envExamples = walk(root, (file) => /^\.env(\..+)?\.example$/.test(path.basename(file)));
+  assert.ok(
+    envExamples.includes(path.join(root, ".env.example")),
+    "the root .env.example is checked",
+  );
+  for (const file of [...nextConfigs, turbo, ...envExamples]) {
+    assertFlagAbsent(root, file, readFileSync(file, "utf8"), "file");
+  }
+});
+
+test("no package.json script sets the demo flag", () => {
+  const root = repositoryRoot();
+  const manifests = [
+    path.join(root, "package.json"),
+    ...["apps", "packages", "workers", "tools"].flatMap((top) =>
+      walk(path.join(root, top), (file) => path.basename(file) === "package.json"),
+    ),
+  ];
+  assert.ok(
+    manifests.includes(path.join(root, "apps", "web", "package.json")),
+    "the web package.json is checked",
+  );
+  for (const file of manifests) {
+    const manifest = JSON.parse(readFileSync(file, "utf8")) as { scripts?: Record<string, string> };
+    for (const [name, command] of Object.entries(manifest.scripts ?? {})) {
+      assertFlagAbsent(root, file, command, `script "${name}"`);
+    }
   }
 });

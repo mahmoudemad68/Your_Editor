@@ -86,6 +86,19 @@ test("fixtures are synthetic: demo_ identities, provenance, no URLs, credentials
   }
 });
 
+test("scenario titles are English; native-script names carry their own lang and dir", () => {
+  const arabic = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  for (const fixture of DEMO_FIXTURES) {
+    assert.doesNotMatch(fixture.title, arabic, `${fixture.scenarioId} title is English`);
+    if (fixture.nativeTitle === null) continue;
+    assert.ok(fixture.nativeTitle.text.length > 0);
+    assert.ok(fixture.nativeTitle.lang.length > 0);
+    assert.ok(["ltr", "rtl"].includes(fixture.nativeTitle.dir));
+  }
+  const lesson = DEMO_FIXTURES.find((fixture) => fixture.scenarioId === "lesson-ar");
+  assert.deepEqual(lesson?.nativeTitle, { text: "درس قصير", lang: "ar", dir: "rtl" });
+});
+
 test("demo sources import only contracts and demo modules, never presentation", () => {
   const root = path.resolve(__dirname, "../../../src/infrastructure/demo");
   const files = [

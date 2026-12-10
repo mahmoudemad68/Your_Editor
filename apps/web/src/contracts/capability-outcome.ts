@@ -6,10 +6,18 @@ import type { ApiResult } from "../project-contract";
  */
 export type MicrosecondString = string;
 
+/** Domain minimum: media time is non-negative (packages/domain kernel/time.ts). */
+export const MIN_MICROSECONDS = 0n;
+/** Largest value the canonical int64 encodings accept (the schemas' signed 64-bit maximum). */
+export const MAX_MICROSECONDS = 9_223_372_036_854_775_807n;
+
+/** Canonical decimal form: no sign, no leading zeros, at most 19 digits (int64 width). */
 const MICROSECONDS = /^(?:0|[1-9][0-9]{0,18})$/;
 
 export function isMicrosecondString(value: unknown): value is MicrosecondString {
-  return typeof value === "string" && MICROSECONDS.test(value);
+  if (typeof value !== "string" || !MICROSECONDS.test(value)) return false;
+  const parsed = BigInt(value);
+  return parsed >= MIN_MICROSECONDS && parsed <= MAX_MICROSECONDS;
 }
 
 /** Why a capability cannot run in this workspace. Stable codes for UI copy and tests. */
@@ -38,7 +46,10 @@ export type CapabilityOutcome<T> =
   | { readonly kind: "success"; readonly data: T }
   | { readonly kind: "unavailable"; readonly reason: UnavailableReason; readonly message: string }
   | { readonly kind: "conflict"; readonly message: string }
+  /** No valid session (HTTP 401). Presentation starts re-authentication, not a permission notice. */
+  | { readonly kind: "unauthenticated"; readonly message: string }
   | {
+      /** Signed in, but not allowed (HTTP 403). */
       readonly kind: "forbidden";
       /** `revoked` when access the user previously had was withdrawn. */
       readonly cause: "forbidden" | "revoked";
@@ -95,7 +106,8 @@ export function fromApiResult<T>(result: ApiResult<T>, signal?: AbortSignal): Ca
   const { status, message } = result;
   if (status === 404) return { kind: "not-found", message };
   if (status === 409 || status === 412) return { kind: "conflict", message };
-  if (status === 401 || status === 403) return { kind: "forbidden", cause: "forbidden", message };
+  if (status === 401) return { kind: "unauthenticated", message };
+  if (status === 403) return { kind: "forbidden", cause: "forbidden", message };
   if (status === 0)
     return { kind: "error", message: "The service could not be reached.", retryable: true };
   return { kind: "error", message, retryable: status >= 500 || status === 429 };

@@ -42,6 +42,8 @@ export function scriptedApiResult<T>(script: DemoOutcomeScript): ApiResult<T> | 
   switch (outcome.kind) {
     case "conflict":
       return { ok: false, status: 409, message: outcome.message };
+    case "unauthenticated":
+      return { ok: false, status: 401, message: outcome.message };
     case "forbidden":
       return { ok: false, status: 403, message: outcome.message };
     case "not-found":

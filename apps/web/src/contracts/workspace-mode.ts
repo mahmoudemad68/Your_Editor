@@ -51,10 +51,24 @@ export const LIVE_WORKSPACE_MODE: LiveWorkspaceMode = Object.freeze({
   provenance: Object.freeze({ kind: "live-service", simulated: false }),
 });
 
+/**
+ * A scenario name in its own language and script, shown next to the English title. It is kept
+ * separate so presentation can isolate it with its own `lang` and direction instead of relying on
+ * the bidi algorithm to order a mixed-script string.
+ */
+export interface NativeTitle {
+  readonly text: string;
+  /** BCP 47 tag of `text`. */
+  readonly lang: string;
+  readonly dir: "ltr" | "rtl";
+}
+
 /** Serializable description of one demo scenario for the scenario selector. */
 export interface DemoScenarioSummary {
   readonly scenarioId: string;
+  /** English title, in the page's language and direction. */
   readonly title: string;
+  readonly nativeTitle: NativeTitle | null;
   readonly description: string;
   /** BCP 47 tags of the spoken languages in the fixture. */
   readonly languages: readonly string[];

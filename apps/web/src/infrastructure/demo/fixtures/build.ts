@@ -1,6 +1,6 @@
 import type { TranscriptView } from "../../../contracts/analysis-port";
 import type { AssetSummary } from "../../../contracts/assets-port";
-import type { DemoProvenance } from "../../../contracts/workspace-mode";
+import type { DemoProvenance, NativeTitle } from "../../../contracts/workspace-mode";
 import type { CaptionStyle, CaptionTrack, EditorTimeline } from "../../../editor-contract";
 import type { LibraryItem } from "../../../media-library-contract";
 import type { MediaDetails } from "../../../project-contract";
@@ -18,6 +18,8 @@ export interface FixtureSeed {
   /** Lowercase key used inside identifiers, e.g. `podcast_en`. */
   readonly key: string;
   readonly title: string;
+  /** Name in the scenario's own script, rendered isolated beside the English title. */
+  readonly nativeTitle?: NativeTitle;
   readonly description: string;
   readonly languages: readonly string[];
   readonly projectName: string;
@@ -244,6 +246,7 @@ export function buildFixture(seed: FixtureSeed): DemoFixture {
   return {
     scenarioId: seed.scenarioId,
     title: seed.title,
+    nativeTitle: seed.nativeTitle ?? null,
     description: seed.description,
     languages: seed.languages,
     provenance,

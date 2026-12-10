@@ -4,7 +4,8 @@ import { buildFixture } from "./build";
 export const lessonAr = buildFixture({
   scenarioId: "lesson-ar",
   key: "lesson_ar",
-  title: "درس قصير (Arabic lesson)",
+  title: "Arabic lesson",
+  nativeTitle: { text: "درس قصير", lang: "ar", dir: "rtl" },
   description: "A 60-second sample Arabic lesson with right-to-left captions.",
   languages: ["ar"],
   projectName: "درس تجريبي: أساسيات المونتاج",

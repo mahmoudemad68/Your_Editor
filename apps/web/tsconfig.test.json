@@ -29,7 +29,9 @@
     "src/composition/demo-routes.test.tsx",
     "src/composition/live-capabilities.test.ts",
     "src/composition/demo-id-isolation.test.ts",
-    "src/composition/demo-mode-deployment.test.ts"
+    "src/composition/demo-mode-deployment.test.ts",
+    "src/composition/workspace-routes.test.tsx",
+    "src/composition/route-boundaries.test.tsx"
   ],
   "exclude": [
     "node_modules",

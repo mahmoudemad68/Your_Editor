@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
 import type { EditorTimeline } from "../../editor-contract";
 import type { ProjectRecord } from "../../project-contract";
+import { ScenarioTitle } from "./scenario-title";
 import { useWorkspace } from "./workspace-provider";
 
 /** Integer microseconds → "45.000 s" without floating-point conversion. */
@@ -78,7 +79,9 @@ export function DemoEditorPlaceholder({ scenario }: { scenario: DemoScenarioSumm
           </p>
           <dl className="mt-6 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
             <dt className="text-muted">Scenario</dt>
-            <dd dir="auto">{scenario.title}</dd>
+            <dd>
+              <ScenarioTitle scenario={scenario} />
+            </dd>
             <dt className="text-muted">Sample timeline length</dt>
             <dd>{formatUs(state.timeline.timeline.composition.durationUs)}</dd>
             <dt className="text-muted">Tracks</dt>

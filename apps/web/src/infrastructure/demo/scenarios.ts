@@ -6,6 +6,7 @@ export function demoScenarioSummaries(): readonly DemoScenarioSummary[] {
   return DEMO_FIXTURES.map((fixture) => ({
     scenarioId: fixture.scenarioId,
     title: fixture.title,
+    nativeTitle: fixture.nativeTitle,
     description: fixture.description,
     languages: fixture.languages,
     projectId: fixture.project.id,
