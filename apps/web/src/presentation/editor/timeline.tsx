@@ -492,30 +492,34 @@ export function Timeline({
           <Button variant="ghost" size="sm" icon={<Command size={16} />} onClick={onShortcuts}>
             Shortcuts
           </Button>
-          <label className="ui-label flex items-center gap-ui-8">
-            Zoom
-            <input
-              type="range"
-              aria-label="Timeline zoom"
-              aria-valuetext={`${zoom}×`}
-              min={1}
-              max={16}
-              step={1}
-              value={zoom}
-              className="w-28 accent-(--color-action-default)"
-              onChange={(event) => setZoom(Number(event.target.value))}
-            />
-          </label>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setZoom(1);
-              if (viewport.current) viewport.current.scrollLeft = 0;
-            }}
-          >
-            Fit
-          </Button>
+          {variant === "scrubber" ? null : (
+            <>
+              <label className="ui-label flex items-center gap-ui-8">
+                Zoom
+                <input
+                  type="range"
+                  aria-label="Timeline zoom"
+                  aria-valuetext={`${zoom}×`}
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={zoom}
+                  className="w-28 accent-(--color-action-default)"
+                  onChange={(event) => setZoom(Number(event.target.value))}
+                />
+              </label>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setZoom(1);
+                  if (viewport.current) viewport.current.scrollLeft = 0;
+                }}
+              >
+                Fit
+              </Button>
+            </>
+          )}
         </div>
       </div>
       {variant === "scrubber" ? (

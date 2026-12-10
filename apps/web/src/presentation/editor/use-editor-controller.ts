@@ -16,8 +16,9 @@ import { seconds, secondsToUs, type TimelineClipData } from "./time";
 const terminal = (job: EditorRender | null) =>
   job && ["Completed", "Failed", "Cancelled"].includes(job.status);
 
+/** "unloaded" is set by the workspace when a requested timeline could not be read. */
 export type SaveState =
-  "empty" | "loading" | "saved" | "unsaved" | "saving" | "conflict" | "offline";
+  "empty" | "loading" | "unloaded" | "saved" | "unsaved" | "saving" | "conflict" | "offline";
 
 export type Operation = "create" | "trim" | "split" | "render" | "cancel" | "download";
 

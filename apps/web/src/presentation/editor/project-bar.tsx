@@ -22,6 +22,11 @@ import type { SaveState } from "./use-editor-controller";
 
 const SAVE: Record<SaveState, { label: string; icon: ReactNode; className: string }> = {
   empty: { label: "No timeline yet", icon: null, className: "text-text-secondary" },
+  unloaded: {
+    label: "Not loaded",
+    icon: <CircleAlert size={14} />,
+    className: "border-status-danger-text/60 bg-status-danger-surface text-status-danger-text",
+  },
   loading: {
     label: "Loading…",
     icon: <LoaderCircle size={14} className="motion-safe:animate-spin" />,
@@ -107,13 +112,16 @@ export function ProjectBar({
         {save.label}
       </span>
       {version ? (
-        <span className="ui-caption timecode text-text-muted" title="Saved timeline state">
+        <span
+          className="ui-caption timecode hidden text-text-muted 2xl:inline"
+          title="Saved timeline state"
+        >
           {mode === "demo" ? "Sample state" : "State"} {version}
         </span>
       ) : null}
       {onReload ? (
         <Button variant="ghost" size="sm" disabled={reloadDisabled} onClick={onReload}>
-          Reload saved timeline
+          Reload <span className="max-xl:sr-only">saved timeline</span>
         </Button>
       ) : null}
       <div className="ms-auto flex flex-wrap items-center gap-ui-8">
@@ -133,7 +141,7 @@ export function ProjectBar({
           aria-description={undo.reason ?? undefined}
           onClick={undo.run}
         >
-          Undo
+          <span className="max-xl:sr-only">Undo</span>
         </Button>
         <Button
           variant="ghost"
@@ -145,10 +153,10 @@ export function ProjectBar({
           aria-description={redo.reason ?? undefined}
           onClick={redo.run}
         >
-          Redo
+          <span className="max-xl:sr-only">Redo</span>
         </Button>
         <Button variant="ghost" size="sm" icon={<Eye size={16} />} onClick={onPreview}>
-          Preview
+          <span className="max-xl:sr-only">Preview</span>
         </Button>
         <Button variant="primary" size="sm" icon={<Share size={16} />} onClick={onExport}>
           Export

@@ -28,7 +28,11 @@ export function PropertyRow({
         <div className="timecode min-h-ui-32 truncate rounded-6 border border-border-default bg-surface-sunken px-ui-8 py-ui-4 text-sm">
           {children}
         </div>
-        {hint ? <p className="ui-caption mt-ui-4 text-text-muted">{hint}</p> : null}
+        {hint ? (
+          <p dir="auto" className="ui-caption mt-ui-4 text-text-muted">
+            {hint}
+          </p>
+        ) : null}
       </dd>
     </div>
   );
@@ -203,8 +207,8 @@ export function Inspector({
           <PropertyRow label="Frame rate">
             {composition.frameRate.numerator}/{composition.frameRate.denominator} fps
           </PropertyRow>
-          <PropertyRow label="Duration">
-            {timecode(BigInt(composition.durationUs), rate)} ({seconds(composition.durationUs)} s)
+          <PropertyRow label="Duration" hint={`${seconds(composition.durationUs)} seconds`}>
+            {timecode(BigInt(composition.durationUs), rate)}
           </PropertyRow>
         </dl>
       </Section>

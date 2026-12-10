@@ -228,7 +228,10 @@ export function PreviewStage({
       : `${(Number(rate.numerator) / Number(rate.denominator)).toFixed(2)} fps`;
 
   return (
-    <section aria-label="Preview" className="flex min-h-0 min-w-0 flex-col bg-surface-sunken">
+    <section
+      aria-label="Preview"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sunken"
+    >
       <div className="flex flex-wrap items-center gap-ui-8 border-b border-border-default px-ui-12 py-ui-4">
         <SegmentedControl
           label="Preview source"
@@ -338,10 +341,10 @@ export function PreviewStage({
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-[6%] top-[8%] bottom-[18%] rounded-4 border border-dashed border-white/70"
             >
-              <span className="absolute -top-ui-20 start-0 text-[10px] text-white/80">Guide</span>
+              <span className="absolute end-ui-4 bottom-ui-4 text-[10px] text-white/80">Guide</span>
             </div>
           ) : null}
-          <span className="absolute top-ui-8 start-ui-8 rounded-4 bg-black/70 px-ui-4 text-[11px] text-white">
+          <span className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-1rem)] truncate rounded-4 bg-black/70 px-ui-4 text-[11px] text-white">
             {illustrative ? "Illustrative — not a render" : "Source"}
           </span>
         </div>

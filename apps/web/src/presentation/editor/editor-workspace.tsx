@@ -1,7 +1,15 @@
 "use client";
 
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { EditorApi } from "../../editor-contract";
 import type { JobEventStream } from "../../job-contract";
@@ -55,6 +63,24 @@ function useEditorLayout(): EditorLayout {
   return layout;
 }
 
+/**
+ * Keeps the editor exactly one viewport tall below whatever sits above it (the demo banner),
+ * by publishing that offset as `--editor-top` on the root element.
+ */
+function useViewportOffset(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || typeof window === "undefined") return;
+    const update = () => {
+      const top = Math.max(0, node.getBoundingClientRect().top + window.scrollY);
+      node.style.setProperty("--editor-top", `${Math.round(top)}px`);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [ref]);
+}
+
 function isTyping(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   return Boolean(
@@ -95,6 +121,8 @@ export function EditorWorkspace({
   });
   const { stored, clip, saveState, conflict, review, error, busy } = controller;
   const layout = useEditorLayout();
+  const rootRef = useRef<HTMLElement>(null);
+  useViewportOffset(rootRef);
   const clock = useMemo(() => createPreviewClock(), []);
   const playback = useRef<PlaybackHandle>(null);
   const renderButton = useRef<HTMLButtonElement>(null);
@@ -656,13 +684,14 @@ export function EditorWorkspace({
 
   return (
     <main
+      ref={rootRef}
       aria-label="Video editor"
       data-editor-root
       data-layout={layout}
       aria-busy={controller.loading || undefined}
       className={cn(
         "flex min-w-0 flex-col bg-bg text-text-primary",
-        mobile ? "min-h-dvh" : "h-dvh min-h-[40rem]",
+        mobile ? "min-h-dvh" : "h-[calc(100dvh-var(--editor-top,0px))] min-h-[40rem]",
       )}
     >
       <ProjectBar
@@ -670,7 +699,7 @@ export function EditorWorkspace({
         projectName={project?.name ?? (mode === "demo" ? "Sample project" : "Project")}
         backHref={backHref}
         role={project?.role ?? null}
-        saveState={saveState}
+        saveState={loadFailed ? "unloaded" : saveState}
         version={stored ? stored.stateSha256.slice(-8) : null}
         undo={{
           disabled: Boolean(undoReason) || busy,
@@ -719,18 +748,18 @@ export function EditorWorkspace({
           <aside
             aria-label="Inspector and assistant"
             className={cn(
-              "flex min-h-0 shrink-0 flex-col border-s border-border-default bg-surface",
+              "flex min-h-0 shrink-0 flex-col overflow-hidden border-s border-border-default bg-surface",
               mobile ? "w-full border-s-0 border-t" : layout === "compact" ? "w-80" : "w-[22rem]",
             )}
           >
-            <div className="flex items-start justify-between gap-ui-8 px-ui-8 pt-ui-8">
-              <div className="min-w-0 flex-1 overflow-y-auto">
+            <div className="flex min-h-0 flex-1 items-start gap-ui-8 px-ui-8 pt-ui-8">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col self-stretch">
                 <Tabs
+                  className="flex min-h-0 flex-1 flex-col [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:overflow-y-auto"
                   label="Inspector and assistant"
                   value={rightTab}
                   onValueChange={setRightTab}
                   options={rightTabs}
-                  className="[&>[role=tabpanel]]:max-h-[calc(100dvh-24rem)] [&>[role=tabpanel]]:overflow-y-auto"
                 />
               </div>
               {!mobile ? (
