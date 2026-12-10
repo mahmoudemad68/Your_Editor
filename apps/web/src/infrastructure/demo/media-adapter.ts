@@ -1,0 +1,82 @@
+import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
+import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../../media-library-contract";
+import type { ApiResult } from "../../project-contract";
+import type { DemoFixture } from "./fixtures";
+import { cancelledApiResult, copy, notFoundApiResult, scriptedApiResult } from "./outcomes";
+import type { DemoRuntime } from "./runtime";
+
+/** Sample media library. No preview media ships with the demo, so previews are unavailable. */
+export function createDemoMediaAdapter(
+  runtime: DemoRuntime,
+  fixture: DemoFixture,
+): MediaLibraryApi {
+  const owns = (projectId: string) => projectId === fixture.project.id;
+  async function step<T>(
+    operation: string,
+    signal: AbortSignal | undefined,
+    produce: () => ApiResult<T>,
+  ): Promise<ApiResult<T>> {
+    if (!(await runtime.wait(signal))) return cancelledApiResult();
+    return scriptedApiResult<T>(runtime.outcome(operation)) ?? produce();
+  }
+  return {
+    listMedia: (projectId, options) =>
+      step<readonly LibraryItem[]>("media.list", options?.signal, () =>
+        owns(projectId)
+          ? { ok: true, data: fixture.media.map((item) => copy(item.library)) }
+          : notFoundApiResult(),
+      ),
+    getMediaPreview: (projectId, mediaId, options) =>
+      step<MediaPreview>("media.preview", options?.signal, () =>
+        owns(projectId) && fixture.media.some((item) => item.library.id === mediaId)
+          ? {
+              ok: true,
+              data: {
+                expiresInSeconds: 0,
+                proxy: { available: false, url: null },
+                poster: { available: false, url: null },
+                sprite: { available: false, url: null, layout: null },
+              },
+            }
+          : notFoundApiResult(),
+      ),
+  };
+}
+
+function abortError(): Error {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+/** The demo runs no inspection jobs: sample media is already inspected. */
+export function createDemoJobStatusAdapter(runtime: DemoRuntime): JobStatusApi {
+  return {
+    async snapshot(_projectId, _mediaId, signal): Promise<InspectionJob | null> {
+      if (!(await runtime.wait(signal))) throw abortError();
+      return null;
+    },
+    async retry(_projectId, _mediaId, signal): Promise<InspectionJob> {
+      if (!(await runtime.wait(signal))) throw abortError();
+      throw new Error("The demo does not run inspection jobs.");
+    },
+  };
+}
+
+/** Event stream with no network connection. Listeners are released on dispose. */
+export function createDemoJobEventStream(runtime: DemoRuntime): JobEventStream & {
+  readonly listenerCount: number;
+} {
+  const listeners = new Set<object>();
+  runtime.onDispose(() => listeners.clear());
+  return {
+    get listenerCount() {
+      return listeners.size;
+    },
+    subscribe(_projectId, listener) {
+      if (runtime.disposed) return () => undefined;
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

@@ -1,0 +1,307 @@
+import type { parseMediaAnalysis } from "@editagent/schemas";
+import type { AgentPort } from "../contracts/agent-port";
+import type { AnalysisOverview, AnalysisPort, TranscriptView } from "../contracts/analysis-port";
+import type { AssetsPort } from "../contracts/assets-port";
+import type { WorkspaceCapabilities } from "../contracts/capabilities";
+import {
+  AVAILABLE,
+  cancelled,
+  fromApiResult,
+  success,
+  unavailable,
+  unavailableCapability,
+  type CapabilityAvailability,
+  type CapabilityOutcome,
+  type UnavailableReason,
+} from "../contracts/capability-outcome";
+import type { CaptionsPort } from "../contracts/captions-port";
+import type { ExportsPort } from "../contracts/exports-port";
+import type { HistoryPort } from "../contracts/history-port";
+import { isDemoIdentifier } from "../contracts/identifiers";
+import type { ProjectSettingsPort } from "../contracts/project-settings-port";
+import { LIVE_WORKSPACE_MODE, type LiveWorkspaceMode } from "../contracts/workspace-mode";
+import type { EditorApi } from "../editor-contract";
+import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { MediaLibraryApi } from "../media-library-contract";
+import type { ApiResult, ProjectApi } from "../project-contract";
+
+/** Existing same-origin transports the live workspace is built from. */
+export interface LiveTransports {
+  readonly projects: ProjectApi;
+  readonly media: MediaLibraryApi;
+  readonly editor: EditorApi;
+  readonly jobs: JobStatusApi;
+  readonly jobEvents: JobEventStream;
+  /** Reads `/api/projects/:p/media/:m/analysis` (existing route). */
+  readonly loadAnalysis: (
+    projectId: string,
+    mediaAssetId: string,
+    signal: AbortSignal | undefined,
+  ) => Promise<ApiResult<unknown>>;
+}
+
+const MESSAGES = {
+  PLANNER_NOT_CONFIGURED:
+    "AI editing from a prompt is not available yet. The planner is not configured for this workspace.",
+  NO_WEB_ROUTE: "This action is not available in the web app yet.",
+  NO_BACKEND_API: "This feature is not available yet.",
+  DEMO_ONLY: "This feature is planned. It is shown only in the demo workspace.",
+  NO_PREPARED_RESULT: "This action is not available.",
+} satisfies Record<UnavailableReason, string>;
+
+const off = (reason: UnavailableReason): CapabilityAvailability =>
+  unavailableCapability(reason, MESSAGES[reason]);
+
+/** Live result for a capability with no backend: always typed `unavailable`, never fixture data. */
+function live<T>(reason: UnavailableReason): Promise<CapabilityOutcome<T>> {
+  return Promise.resolve(unavailable<T>(reason, MESSAGES[reason]));
+}
+
+const DEMO_ID_REFUSAL = "This item is not available.";
+
+const ID_KEY = /^(?:id|[a-zA-Z]+Id)$/;
+
+/**
+ * True when an identifier argument is a demo identifier. Only the listed argument positions are
+ * identifiers; for an object at such a position (a request body) only its `id`/`…Id` fields are.
+ * Names, filenames and prompts are user text and are never inspected.
+ */
+function carriesDemoId(args: readonly unknown[], positions: readonly number[]): boolean {
+  return positions.some((position) => {
+    const arg = args[position];
+    if (typeof arg === "string") return isDemoIdentifier(arg);
+    if (typeof arg !== "object" || arg === null) return false;
+    return Object.entries(arg).some(
+      ([key, value]) => ID_KEY.test(key) && typeof value === "string" && isDemoIdentifier(value),
+    );
+  });
+}
+
+/** Identifier argument positions per method. Methods not listed pass through unchanged. */
+export type IdentifierPositions<T> = Partial<Record<keyof T & string, readonly number[]>>;
+
+/**
+ * Wraps a transport so a demo identifier is refused locally and never reaches a production
+ * route. Calls with production identities pass through unchanged.
+ */
+export function refuseDemoIds<T extends object>(
+  api: T,
+  positions: IdentifierPositions<T>,
+  refusal: () => unknown,
+): T {
+  return new Proxy(api, {
+    get(target, property) {
+      const member: unknown = Reflect.get(target, property, target);
+      if (typeof member !== "function") return member;
+      const checked =
+        typeof property === "string" ? positions[property as keyof T & string] : undefined;
+      if (!checked) return member.bind(target);
+      return (...args: unknown[]) =>
+        carriesDemoId(args, checked)
+          ? refusal()
+          : (member as (...values: unknown[]) => unknown).apply(target, args);
+    },
+  });
+}
+
+const PROJECT_IDS: IdentifierPositions<ProjectApi> = {
+  renameProject: [0],
+  deleteProject: [0],
+  beginUpload: [0],
+  completeUpload: [0],
+  getMediaDetails: [0, 1],
+};
+const MEDIA_IDS: IdentifierPositions<MediaLibraryApi> = { listMedia: [0], getMediaPreview: [0, 1] };
+const EDITOR_IDS: IdentifierPositions<EditorApi> = {
+  create: [0, 1],
+  read: [0, 1],
+  edit: [0, 1, 3],
+  render: [0, 1],
+  job: [0, 1],
+  cancel: [0, 1],
+  download: [0, 1],
+};
+const JOB_IDS: IdentifierPositions<JobStatusApi> = { snapshot: [0, 1], retry: [0, 1] };
+const JOB_EVENT_IDS: IdentifierPositions<JobEventStream> = { subscribe: [0] };
+const ANALYSIS_IDS: IdentifierPositions<AnalysisPort> = {
+  readOverview: [0, 1],
+  requestRetry: [0, 1],
+};
+const CAPTION_IDS: IdentifierPositions<CaptionsPort> = {
+  readTracks: [0, 1],
+  proposeCorrection: [0, 1, 2],
+};
+const EXPORT_IDS: IdentifierPositions<ExportsPort> = {
+  startRender: [0, 1],
+  readRender: [0, 1],
+  cancelRender: [0, 1],
+  readResult: [0, 1],
+  validateOutput: [0, 1],
+};
+
+const refusedResult = () =>
+  Promise.resolve({ ok: false, status: 404, message: DEMO_ID_REFUSAL } as const);
+const refusedOutcome = () =>
+  Promise.resolve({ kind: "not-found", message: DEMO_ID_REFUSAL } as const);
+
+function transcriptView(document: ReturnType<typeof parseMediaAnalysis>): TranscriptView {
+  const section = document.sections.transcript;
+  if (section.status === "failed") return { status: "failed", reason: section.failure.reason };
+  if (section.status === "not_available") return { status: "not_available" };
+  const regions =
+    "languageSegments" in section.data && section.data.languageSegments
+      ? section.data.languageSegments.map((region) => ({
+          startUs: region.startUs,
+          endUs: region.endUs,
+          // "mixed" and "unknown" regions carry no language; keep that state instead of guessing.
+          language: region.status === "dominant" ? region.language : region.status,
+        }))
+      : null;
+  return {
+    status: "completed",
+    language: section.data.language,
+    segments: section.data.segments.map((segment) => ({
+      id: segment.id,
+      startUs: segment.startUs,
+      endUs: segment.endUs,
+      text: segment.text,
+    })),
+    languageRegions: regions,
+  };
+}
+
+function liveAnalysis(transports: LiveTransports): AnalysisPort {
+  return {
+    availability: { readOverview: AVAILABLE, requestRetry: off("NO_WEB_ROUTE") },
+    async readOverview(projectId, mediaAssetId, options) {
+      const result = await transports.loadAnalysis(projectId, mediaAssetId, options?.signal);
+      const outcome = fromApiResult(result, options?.signal);
+      if (outcome.kind !== "success") return outcome as CapabilityOutcome<AnalysisOverview>;
+      try {
+        // Loaded on demand so the analysis validators are not part of every live page.
+        const { parseMediaAnalysis } = await import("@editagent/schemas");
+        const document = parseMediaAnalysis(outcome.data);
+        if (document.mediaAssetId !== mediaAssetId)
+          return { kind: "error", message: "Analysis is not available.", retryable: true };
+        return success({
+          mediaAssetId: document.mediaAssetId,
+          sourceSha256: document.source.sha256,
+          transcript: transcriptView(document),
+          provenance: LIVE_WORKSPACE_MODE.provenance,
+        });
+      } catch {
+        return { kind: "error", message: "Analysis is not available.", retryable: true };
+      }
+    },
+    requestRetry: () => live("NO_WEB_ROUTE"),
+  };
+}
+
+const liveAgent: AgentPort = {
+  availability: {
+    startFromPrompt: off("PLANNER_NOT_CONFIGURED"),
+    readRun: off("NO_WEB_ROUTE"),
+    cancelRun: off("NO_WEB_ROUTE"),
+  },
+  startFromPrompt: () => live("PLANNER_NOT_CONFIGURED"),
+  readRun: () => live("NO_WEB_ROUTE"),
+  cancelRun: () => live("NO_WEB_ROUTE"),
+};
+
+const liveHistory: HistoryPort = {
+  availability: { listRuns: off("NO_BACKEND_API"), listRenders: off("NO_BACKEND_API") },
+  listRuns: () => live("NO_BACKEND_API"),
+  listRenders: () => live("NO_BACKEND_API"),
+};
+
+const liveAssets: AssetsPort = {
+  availability: { list: off("NO_BACKEND_API") },
+  list: () => live("NO_BACKEND_API"),
+};
+
+const liveProjectSettings: ProjectSettingsPort = {
+  availability: { read: off("NO_BACKEND_API"), update: off("NO_BACKEND_API") },
+  read: () => live("NO_BACKEND_API"),
+  update: () => live("NO_BACKEND_API"),
+};
+
+function liveCaptions(editor: EditorApi): CaptionsPort {
+  return {
+    availability: { readTracks: AVAILABLE, proposeCorrection: off("DEMO_ONLY") },
+    async readTracks(projectId, timelineId, options) {
+      const signal = options?.signal ?? new AbortController().signal;
+      const outcome = fromApiResult(await editor.read(projectId, timelineId, signal), signal);
+      return outcome.kind === "success"
+        ? success(outcome.data.timeline.captionsV1 ?? [])
+        : (outcome as CapabilityOutcome<never>);
+    },
+    proposeCorrection: () => live("DEMO_ONLY"),
+  };
+}
+
+function liveExports(editor: EditorApi): ExportsPort {
+  const signalOf = (signal?: AbortSignal) => signal ?? new AbortController().signal;
+  return {
+    availability: { startRender: AVAILABLE, validateOutput: off("NO_WEB_ROUTE") },
+    async startRender(projectId, request, options) {
+      const signal = signalOf(options?.signal);
+      return fromApiResult(
+        await editor.render(
+          projectId,
+          request.timelineId,
+          request.stateSha256,
+          request.requestId,
+          signal,
+        ),
+        signal,
+      );
+    },
+    async readRender(projectId, jobId, options) {
+      const signal = signalOf(options?.signal);
+      return fromApiResult(await editor.job(projectId, jobId, signal), signal);
+    },
+    async cancelRender(projectId, jobId, options) {
+      const signal = signalOf(options?.signal);
+      return fromApiResult(await editor.cancel(projectId, jobId, signal), signal);
+    },
+    async readResult(projectId, jobId, options) {
+      const signal = signalOf(options?.signal);
+      const outcome = fromApiResult(await editor.download(projectId, jobId, signal), signal);
+      if (outcome.kind === "cancelled") return cancelled();
+      return outcome.kind === "success"
+        ? success({ kind: "signed-output", ...outcome.data })
+        : (outcome as CapabilityOutcome<never>);
+    },
+    validateOutput: () => live("NO_WEB_ROUTE"),
+  };
+}
+
+export interface LiveWorkspace extends WorkspaceCapabilities {
+  readonly mode: LiveWorkspaceMode;
+}
+
+/**
+ * The live capability bundle. Existing transports keep their behaviour for production
+ * identities; every port refuses `demo_` identifiers locally. Capabilities without a backend
+ * return typed `unavailable` and never fall back to demo data.
+ */
+export function createLiveWorkspace(transports: LiveTransports): LiveWorkspace {
+  const editor = refuseDemoIds(transports.editor, EDITOR_IDS, refusedResult);
+  const jobRefusal = () => Promise.reject(new Error(DEMO_ID_REFUSAL));
+  return {
+    mode: LIVE_WORKSPACE_MODE,
+    projects: refuseDemoIds(transports.projects, PROJECT_IDS, refusedResult),
+    media: refuseDemoIds(transports.media, MEDIA_IDS, refusedResult),
+    editor,
+    jobs: refuseDemoIds(transports.jobs, JOB_IDS, jobRefusal),
+    jobEvents: refuseDemoIds(transports.jobEvents, JOB_EVENT_IDS, () => () => undefined),
+    analysis: refuseDemoIds(liveAnalysis(transports), ANALYSIS_IDS, refusedOutcome),
+    agent: liveAgent,
+    history: liveHistory,
+    assets: liveAssets,
+    captions: refuseDemoIds(liveCaptions(editor), CAPTION_IDS, refusedOutcome),
+    exports: refuseDemoIds(liveExports(editor), EXPORT_IDS, refusedOutcome),
+    projectSettings: liveProjectSettings,
+    dispose: () => undefined,
+  };
+}

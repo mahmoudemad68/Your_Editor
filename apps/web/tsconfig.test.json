@@ -23,7 +23,13 @@
     "src/composition/job-proxy.test.ts",
     "src/composition/analysis-proxy.test.ts",
     "src/job-contract.ts",
-    "src/composition/editor-proxy.test.ts"
+    "src/composition/editor-proxy.test.ts",
+    "src/contracts/**/*.ts",
+    "src/composition/workspace-mode.test.ts",
+    "src/composition/demo-routes.test.tsx",
+    "src/composition/live-capabilities.test.ts",
+    "src/composition/demo-id-isolation.test.ts",
+    "src/composition/demo-mode-deployment.test.ts"
   ],
   "exclude": [
     "node_modules",

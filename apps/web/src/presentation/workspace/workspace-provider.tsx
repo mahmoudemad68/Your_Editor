@@ -1,0 +1,32 @@
+"use client";
+
+import { createContext, useContext, type ReactNode } from "react";
+import type { WorkspaceCapabilities } from "../../contracts/capabilities";
+import type { WorkspaceMode } from "../../contracts/workspace-mode";
+
+const WorkspaceContext = createContext<WorkspaceCapabilities | null>(null);
+
+/**
+ * Supplies a constructed capability bundle to a workspace. Presentation consumes the interfaces
+ * only; it cannot tell how they are implemented and cannot construct or switch adapters.
+ */
+export function WorkspaceProvider({
+  capabilities,
+  children,
+}: {
+  capabilities: WorkspaceCapabilities;
+  children: ReactNode;
+}) {
+  return <WorkspaceContext.Provider value={capabilities}>{children}</WorkspaceContext.Provider>;
+}
+
+export function useWorkspace(): WorkspaceCapabilities {
+  const capabilities = useContext(WorkspaceContext);
+  if (!capabilities) throw new Error("useWorkspace must be used inside a WorkspaceProvider.");
+  return capabilities;
+}
+
+/** Mode of the enclosing workspace, or null outside one. */
+export function useWorkspaceMode(): WorkspaceMode | null {
+  return useContext(WorkspaceContext)?.mode ?? null;
+}

@@ -1,5 +1,6 @@
 import { acceptCorrelationId, createCorrelationId } from "@editagent/shared";
 
+import { isDemoIdentifier } from "../contracts/identifiers";
 import { loadWebConfig } from "../infrastructure/config";
 import { createHttpProjectApi } from "../infrastructure/project-api";
 import type {
@@ -23,6 +24,16 @@ function api(request?: Request) {
     requestHeaders: headers,
     ...(correlationId === undefined ? {} : { correlationId }),
   });
+}
+
+/**
+ * Demo identifiers (`demo_…`) belong to the isolated demo workspace and are never forwarded to
+ * the production API. Production identities and every other value pass through unchanged.
+ */
+function demoIdentityRefused(...ids: string[]): { ok: false; status: 404; message: string } | null {
+  return ids.some(isDemoIdentifier)
+    ? { ok: false, status: 404, message: "The project was not found." }
+    : null;
 }
 
 export function correlationIdFromRequest(request: Request): string {
@@ -49,14 +60,14 @@ export async function renameProject(
   name: string,
   request?: Request,
 ): Promise<ApiResult<ProjectRecord>> {
-  return api(request).renameProject(projectId, name);
+  return demoIdentityRefused(projectId) ?? api(request).renameProject(projectId, name);
 }
 
 export async function deleteProject(
   projectId: string,
   request?: Request,
 ): Promise<ApiResult<void>> {
-  return api(request).deleteProject(projectId);
+  return demoIdentityRefused(projectId) ?? api(request).deleteProject(projectId);
 }
 
 export async function beginUpload(
@@ -64,7 +75,7 @@ export async function beginUpload(
   body: UploadDeclaration,
   request?: Request,
 ): Promise<ApiResult<BeginUpload>> {
-  return api(request).beginUpload(projectId, body);
+  return demoIdentityRefused(projectId) ?? api(request).beginUpload(projectId, body);
 }
 
 export async function completeUpload(
@@ -72,7 +83,7 @@ export async function completeUpload(
   body: UploadDeclaration,
   request?: Request,
 ): Promise<ApiResult<MediaAssetRecord>> {
-  return api(request).completeUpload(projectId, body);
+  return demoIdentityRefused(projectId) ?? api(request).completeUpload(projectId, body);
 }
 
 export async function getMediaDetails(
@@ -80,13 +91,19 @@ export async function getMediaDetails(
   mediaAssetId: string,
   request?: Request,
 ): Promise<ApiResult<MediaDetails>> {
-  return api(request).getMediaDetails(projectId, mediaAssetId);
+  return (
+    demoIdentityRefused(projectId, mediaAssetId) ??
+    api(request).getMediaDetails(projectId, mediaAssetId)
+  );
 }
 
 export async function listMedia(projectId: string, request: Request) {
-  return api(request).listMedia(projectId);
+  return demoIdentityRefused(projectId) ?? api(request).listMedia(projectId);
 }
 
 export async function getMediaPreview(projectId: string, mediaAssetId: string, request: Request) {
-  return api(request).getMediaPreview(projectId, mediaAssetId);
+  return (
+    demoIdentityRefused(projectId, mediaAssetId) ??
+    api(request).getMediaPreview(projectId, mediaAssetId)
+  );
 }
