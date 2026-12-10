@@ -11,6 +11,7 @@ import type { AnalysisPort } from "./analysis-port";
 import type { AssetsPort } from "./assets-port";
 import type { CaptionsPort } from "./captions-port";
 import type { ExportsPort } from "./exports-port";
+import type { DemoMediaPort } from "./media-workspace-port";
 import type { HistoryPort } from "./history-port";
 import type { ProjectSettingsPort } from "./project-settings-port";
 import type { WorkspaceMode } from "./workspace-mode";
@@ -41,6 +42,7 @@ export interface WorkspaceCapabilities {
   readonly mode: WorkspaceMode;
   readonly projects: ProjectApi;
   readonly media: MediaLibraryApi;
+  readonly demoMedia?: DemoMediaPort;
   readonly editor: EditorApi;
   readonly jobs: JobStatusApi;
   readonly jobEvents: JobEventStream;

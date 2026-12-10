@@ -187,6 +187,10 @@ function liveAnalysis(transports: LiveTransports): AnalysisPort {
           mediaAssetId: document.mediaAssetId,
           sourceSha256: document.source.sha256,
           transcript: transcriptView(document),
+          ...(document.sections.audio.status === "completed" &&
+          document.sections.audio.data.waveformPeaks?.length
+            ? { waveformPeaks: document.sections.audio.data.waveformPeaks }
+            : {}),
           provenance: LIVE_WORKSPACE_MODE.provenance,
         });
       } catch {

@@ -48,11 +48,11 @@ const RETURN_ROUTES: readonly { readonly path: RegExp; readonly query: QueryRule
   },
   { path: /^\/projects\/new\/?$/, query: "none" },
   {
-    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/(?:runs|renders|settings)/?$`),
+    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/(?:media|runs|renders|settings)/?$`),
     query: "none",
   },
   {
-    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/media/${UUID_V7_SEGMENT}/?$`),
+    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/(?:media|runs)/${UUID_V7_SEGMENT}/?$`),
     query: "none",
   },
   { path: /^\/(?:assets|fonts|components|brand-kits|account)\/?$/, query: "none" },

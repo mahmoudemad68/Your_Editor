@@ -1,3 +1,4 @@
+import type { DemoMediaState } from "./media-state";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../../project-contract";
 import type { DemoFixture } from "./fixtures";
 import { cancelledApiResult, copy, notFoundApiResult, scriptedApiResult } from "./outcomes";
@@ -23,7 +24,11 @@ function isProjectList(value: unknown): value is ProjectRecord[] {
  * Demo projects: the scenario's sample project plus any sample projects created in this browser.
  * Real files are never uploaded; upload calls return an explicit refusal.
  */
-export function createDemoProjectAdapter(runtime: DemoRuntime, fixture: DemoFixture): ProjectApi {
+export function createDemoProjectAdapter(
+  runtime: DemoRuntime,
+  fixture: DemoFixture,
+  media: DemoMediaState,
+): ProjectApi {
   let projects: ProjectRecord[] = runtime.readState(STATE, isProjectList) ?? [
     copy(fixture.project),
   ];
@@ -91,9 +96,7 @@ export function createDemoProjectAdapter(runtime: DemoRuntime, fixture: DemoFixt
       })),
     getMediaDetails: (projectId, mediaAssetId, options) =>
       step("media.details", options?.signal, () => {
-        const item = fixture.media.find(
-          (media) => media.details.id === mediaAssetId && media.details.projectId === projectId,
-        );
+        const item = media.find(projectId, mediaAssetId);
         return item ? { ok: true, data: copy(item.details) } : notFoundApiResult();
       }),
   };

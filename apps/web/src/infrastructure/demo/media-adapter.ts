@@ -1,3 +1,4 @@
+import type { DemoMediaState } from "./media-state";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
 import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../../media-library-contract";
 import type { ApiResult } from "../../project-contract";
@@ -9,6 +10,7 @@ import type { DemoRuntime } from "./runtime";
 export function createDemoMediaAdapter(
   runtime: DemoRuntime,
   fixture: DemoFixture,
+  media: DemoMediaState,
 ): MediaLibraryApi {
   const owns = (projectId: string) => projectId === fixture.project.id;
   async function step<T>(
@@ -23,12 +25,12 @@ export function createDemoMediaAdapter(
     listMedia: (projectId, options) =>
       step<readonly LibraryItem[]>("media.list", options?.signal, () =>
         owns(projectId)
-          ? { ok: true, data: fixture.media.map((item) => copy(item.library)) }
+          ? { ok: true, data: media.list().map((item) => copy(item.library)) }
           : notFoundApiResult(),
       ),
     getMediaPreview: (projectId, mediaId, options) =>
       step<MediaPreview>("media.preview", options?.signal, () =>
-        owns(projectId) && fixture.media.some((item) => item.library.id === mediaId)
+        owns(projectId) && media.find(projectId, mediaId)
           ? {
               ok: true,
               data: {

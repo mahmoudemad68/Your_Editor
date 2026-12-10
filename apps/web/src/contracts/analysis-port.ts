@@ -36,11 +36,18 @@ export type TranscriptView =
   | { readonly status: "not_available" }
   | { readonly status: "failed"; readonly reason: string };
 
+export interface AudioPeakView {
+  readonly atUs: MicrosecondString;
+  readonly minimum: number;
+  readonly maximum: number;
+}
+
 export interface AnalysisOverview {
   readonly mediaAssetId: string;
   /** Source identity the analysis belongs to. Demo values are `demo_`-prefixed tokens. */
   readonly sourceSha256: string;
   readonly transcript: TranscriptView;
+  readonly waveformPeaks?: readonly AudioPeakView[];
   readonly provenance: Provenance;
 }
 

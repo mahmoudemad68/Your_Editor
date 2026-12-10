@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import type {
   MediaDetails,
   ProjectApi,
@@ -24,6 +24,9 @@ import {
 import { sessionClient } from "./session-client";
 import type { MultipartApi } from "../project-contract";
 import { Button } from "./ui/button";
+import { Dialog } from "./ui/dialog";
+import { Upload } from "lucide-react";
+import { useArabicMedia } from "./media/media-language";
 import { formatBytes, validateMediaFile } from "./upload-policy";
 
 const durableUploads = new IndexedUploadState();
@@ -36,7 +39,7 @@ type Phase =
   | { status: "uploading"; name: string; size: number; loaded: number; total: number }
   | { status: "completing"; name: string; size: number }
   | { status: "uploaded"; name: string; details: MediaDetails }
-  | { status: "error"; message: string }
+  | { status: "error"; message: string; validation?: boolean; name?: string }
   | { status: "discarding" }
   | { status: "cancelled" };
 
@@ -50,11 +53,13 @@ export function MediaWorkspace({
   jobApi,
   jobStream,
   onUploaded,
+  dialog = false,
 }: {
   project: ProjectRecord;
   jobApi?: JobStatusApi;
   jobStream?: JobEventStream;
   onUploaded?: () => void;
+  dialog?: boolean;
   api: ProjectApi;
   hashFile?: (file: Blob, options?: HashOptions) => Promise<string>;
   putObject?: (request: SignedPutRequest) => Promise<SignedPutResult>;
@@ -66,6 +71,10 @@ export function MediaWorkspace({
     () => (jobStream ?? projectJobEvents).subscribe(project.id, { event() {}, reconcile() {} }),
     [project.id, jobStream],
   );
+  const arabic = useArabicMedia();
+  const errorId = useId();
+  const [open, setOpen] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -230,7 +239,12 @@ export function MediaWorkspace({
     const validation = validateMediaFile(file);
     if ("error" in validation) {
       release(generation);
-      applyPhase(generation, { status: "error", message: validation.error });
+      applyPhase(generation, {
+        status: "error",
+        message: validation.error,
+        validation: true,
+        name: file.name,
+      });
       return;
     }
     selectedFile.current = file;
@@ -486,8 +500,8 @@ export function MediaWorkspace({
     }
   }
 
-  return (
-    <div className="mt-6 min-w-0">
+  const transfer = (
+    <div className="min-w-0">
       {savedUpload ? (
         <div className="mb-4 rounded-lg border border-line p-4" aria-live="polite">
           <p className="text-sm">
@@ -503,7 +517,10 @@ export function MediaWorkspace({
             </Button>
           ) : null}
           {!busyRef.current ? (
-            <Button variant="secondary" onClick={() => void discard()}>
+            <Button
+              variant="secondary"
+              onClick={() => (dialog ? setConfirmDiscard(true) : void discard())}
+            >
               Discard resumable upload
             </Button>
           ) : null}
@@ -513,6 +530,8 @@ export function MediaWorkspace({
         <UploadDropZone
           busy={busyRef.current || isBusy(phase)}
           dragOver={dragOver}
+          invalid={phase.status === "error" && phase.validation === true}
+          errorId={errorId}
           onDragOver={(event) => {
             event.preventDefault();
             setDragOver(true);
@@ -534,28 +553,87 @@ export function MediaWorkspace({
       <UploadStatus
         phase={phase}
         busy={busyRef.current}
+        errorId={errorId}
         onCancel={cancel}
         onReset={() => setPhase({ status: "idle" })}
       />
-      {phase.status === "uploaded" ? (
-        <>
-          <MediaJobProgress
-            projectId={project.id}
-            mediaId={phase.details.id}
-            canRetry={canUpload}
-            onTerminal={() => void refresh(phase.details.id, generationRef.current)}
-            api={jobApi}
-            stream={jobStream}
-          />
-          <MediaDetailsPanel
-            details={phase.details}
-            refreshing={refreshing}
-            refreshError={refreshError}
-            onRefresh={() => void refresh(phase.details.id, generationRef.current)}
-          />
-        </>
-      ) : null}
     </div>
+  );
+  const result =
+    phase.status === "uploaded" ? (
+      <>
+        <MediaJobProgress
+          projectId={project.id}
+          mediaId={phase.details.id}
+          canRetry={canUpload}
+          onTerminal={() => void refresh(phase.details.id, generationRef.current)}
+          api={jobApi}
+          stream={jobStream}
+        />
+        <MediaDetailsPanel
+          details={phase.details}
+          refreshing={refreshing}
+          refreshError={refreshError}
+          onRefresh={() => void refresh(phase.details.id, generationRef.current)}
+        />
+      </>
+    ) : null;
+  if (!dialog)
+    return (
+      <div className="mt-6 min-w-0">
+        {transfer}
+        {result}
+      </div>
+    );
+  if (!canUpload) return transfer;
+  return (
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        title={arabic ? "رفع فيديو" : "Upload video"}
+        description={
+          arabic ? "أضف فيديو مصدر إلى هذا المشروع." : "Add source video to this project."
+        }
+        variant="default"
+        closeLabel={arabic ? "إغلاق" : "Close upload"}
+        trigger={
+          <Button size="lg" variant="primary" icon={<Upload size={16} aria-hidden="true" />}>
+            {savedUpload
+              ? arabic
+                ? "استئناف الرفع"
+                : "Resume transfer"
+              : arabic
+                ? "رفع فيديو"
+                : "Upload video"}
+          </Button>
+        }
+      >
+        {transfer}
+        {phase.status === "uploaded" && (
+          <Button asChild size="md" className="mt-ui-8">
+            <a
+              href={`/projects/${encodeURIComponent(project.id)}/media/${encodeURIComponent(phase.details.id)}`}
+            >
+              View media details
+            </a>
+          </Button>
+        )}
+        <Dialog
+          open={confirmDiscard}
+          onOpenChange={setConfirmDiscard}
+          title="Discard resumable upload?"
+          description="Verified parts from this transfer will be discarded."
+          variant="destructive"
+          confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
+        />
+      </Dialog>
+      {!open && (
+        <div role="status" className="ui-caption mt-ui-4 text-text-secondary">
+          {statusText(phase)}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -574,6 +652,8 @@ function isBusy(phase: Phase): boolean {
 function UploadDropZone({
   busy,
   dragOver,
+  invalid,
+  errorId,
   onDragOver,
   onDragLeave,
   onDrop,
@@ -581,27 +661,37 @@ function UploadDropZone({
 }: {
   busy: boolean;
   dragOver: boolean;
+  invalid: boolean;
+  errorId: string;
   onDragOver: (event: DragEvent<HTMLDivElement>) => void;
   onDragLeave: () => void;
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   onFile: (file: File | undefined) => void;
 }) {
+  const inputId = useId();
+  const arabic = useArabicMedia();
   return (
     <div
-      className={`min-w-0 rounded-lg border border-dashed p-6 ${dragOver ? "border-accent" : "border-line"}`}
+      className={`min-w-0 rounded-8 border border-dashed bg-surface p-ui-16 text-center ${dragOver ? "border-border-focus" : "border-border-strong"}`}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <p className="text-sm font-medium">Drop a video here</p>
-      <p className="mt-1 text-sm text-muted">MP4, MOV, MKV, or WebM. Up to 4 GiB.</p>
+      <p className="text-sm font-medium">{arabic ? "أسقط فيديو هنا" : "Drop a video here"}</p>
+      <p id={`${inputId}-help`} className="mt-ui-4 ui-caption text-text-secondary">
+        {arabic
+          ? "MP4 أو MOV أو MKV أو WebM. حتى 4 غيبيبايت و30 دقيقة."
+          : "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes."}
+      </p>
       <label
-        className="mt-4 inline-flex cursor-pointer rounded-md border border-line px-3 py-2 text-sm"
-        htmlFor="media-file"
+        className="ui-label mt-ui-12 inline-flex min-h-ui-36 cursor-pointer items-center rounded-6 border border-border-strong bg-surface-raised px-ui-12 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-border-focus has-[:disabled]:cursor-not-allowed"
+        htmlFor={inputId}
       >
-        Choose a video
+        {arabic ? "اختر فيديو" : "Choose a video"}
         <input
-          id="media-file"
+          id={inputId}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? `${inputId}-help ${errorId}` : `${inputId}-help`}
           className="sr-only"
           type="file"
           accept="video/mp4,video/quicktime,video/x-matroska,video/webm,.mp4,.mov,.mkv,.webm"
@@ -620,60 +710,89 @@ function UploadDropZone({
 function UploadStatus({
   phase,
   busy,
+  errorId,
   onCancel,
   onReset,
 }: {
   phase: Phase;
   busy: boolean;
+  errorId: string;
   onCancel: () => void;
   onReset: () => void;
 }) {
-  if (phase.status === "idle") {
-    return null;
-  }
   const progress = progressOf(phase);
+  const percent = progress ? Math.floor((progress.loaded / progress.total) * 100) : null;
+  const milestone = percent === null ? null : Math.floor(percent / 10) * 10;
   return (
-    <div className="mt-4 min-w-0" aria-live="polite">
-      {"name" in phase ? (
-        <p className="overflow-anywhere text-sm">
-          {phase.name} {"size" in phase ? `· ${formatBytes(phase.size)}` : ""}
-        </p>
-      ) : null}
-      <p className="mt-1 text-sm text-muted">{statusText(phase)}</p>
-      {progress !== null ? (
-        <progress className="mt-2 w-full" value={progress.loaded} max={progress.total} />
-      ) : null}
-      {phase.status === "resumable" ? (
-        <p className="mt-2 text-sm text-muted">
-          {phase.transfer.percent.toFixed(1)}% · {formatBytes(phase.transfer.loaded)} /{" "}
-          {formatBytes(phase.transfer.total)} · {formatBytes(phase.transfer.speed)}/s ·{" "}
-          {phase.transfer.eta === null
-            ? "Remaining time unavailable"
-            : `${Math.ceil(phase.transfer.eta)}s remaining`}
-        </p>
-      ) : null}
-      {phase.status === "hashing" ||
-      phase.status === "uploading" ||
-      (phase.status === "resumable" && busy) ? (
-        <Button className="mt-3" variant="secondary" onClick={onCancel}>
-          {phase.status === "resumable" ? "Pause upload" : "Cancel"}
-        </Button>
-      ) : null}
-      {phase.status === "error" ? (
-        <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          {phase.message}
-        </p>
-      ) : null}
-      {phase.status === "error" || phase.status === "cancelled" ? (
-        <Button className="mt-3" variant="secondary" onClick={onReset}>
-          Choose another file
-        </Button>
-      ) : null}
-      {phase.status === "uploaded" ? (
-        <p className="mt-2 text-sm text-paper">
-          Upload complete. The video was not sent through the application server.
-        </p>
-      ) : null}
+    <div className="min-w-0">
+      <p className="sr-only" role="status" aria-atomic="true">
+        {milestone !== null
+          ? `${phase.status === "hashing" ? "File check" : "Transfer"}: ${milestone}%`
+          : ""}
+      </p>
+      <p
+        role="status"
+        className={phase.status === "idle" ? "sr-only" : "mt-ui-12 ui-body text-text-secondary"}
+      >
+        {statusText(phase)}
+      </p>
+      {phase.status !== "idle" && (
+        <div className="mt-ui-12 rounded-8 border border-border-default bg-surface p-ui-12">
+          {"name" in phase ? (
+            <p className="overflow-anywhere text-sm">
+              <bdi className="overflow-anywhere">{phase.name}</bdi>{" "}
+              {"size" in phase ? <bdi dir="ltr">{formatBytes(phase.size)}</bdi> : ""}
+            </p>
+          ) : null}
+          {progress !== null ? (
+            <div className="mt-ui-8">
+              <progress
+                aria-label={`${phase.status === "hashing" ? "Checking" : "Uploading"} ${"name" in phase ? phase.name : "video"}`}
+                className="ui-progress"
+                value={progress.loaded}
+                max={progress.total}
+              />
+              <p className="ui-caption mt-ui-4 text-text-secondary">
+                <bdi dir="ltr">{percent}%</bdi>
+              </p>
+            </div>
+          ) : null}
+          {phase.status === "resumable" ? (
+            <p className="mt-2 text-sm text-muted">
+              {phase.transfer.percent.toFixed(1)}% · {formatBytes(phase.transfer.loaded)} /{" "}
+              {formatBytes(phase.transfer.total)} · {formatBytes(phase.transfer.speed)}/s ·{" "}
+              {phase.transfer.eta === null
+                ? "Remaining time unavailable"
+                : `${Math.ceil(phase.transfer.eta)}s remaining`}
+            </p>
+          ) : null}
+          {phase.status === "hashing" ||
+          phase.status === "requesting-upload" ||
+          phase.status === "uploading" ||
+          (phase.status === "resumable" &&
+            busy &&
+            ["resuming", "uploading", "paused"].includes(phase.transfer.stage)) ? (
+            <Button className="mt-3" variant="secondary" onClick={onCancel}>
+              {phase.status === "resumable" ? "Pause upload" : "Cancel"}
+            </Button>
+          ) : null}
+          {phase.status === "error" ? (
+            <p id={errorId} className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
+              {phase.message}
+            </p>
+          ) : null}
+          {phase.status === "error" || phase.status === "cancelled" ? (
+            <Button className="mt-3" variant="secondary" onClick={onReset}>
+              Choose another file
+            </Button>
+          ) : null}
+          {phase.status === "uploaded" ? (
+            <p className="mt-2 text-sm text-paper">
+              Upload complete. The video was not sent through the application server.
+            </p>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

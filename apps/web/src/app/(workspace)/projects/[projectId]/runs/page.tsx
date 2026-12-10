@@ -1,18 +1,9 @@
 import { notFound } from "next/navigation";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { PlannedRoute } from "../../../../../presentation/workspace/planned-route";
+import { RunPage } from "../../../../../presentation/runs/run-pages";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
-export default async function RunsPage({ params }: { params: Promise<{ projectId: string }> }) {
+export default async function Page({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
   if (!isUuidV7(projectId)) notFound();
-  return (
-    <PlannedRoute
-      title="Runs"
-      description="History of AI editing runs in this project."
-      currentPath={`/projects/${projectId}/runs`}
-      backHref={`/projects/${projectId}`}
-      backLabel="Back to project"
-    />
-  );
+  return <RunPage projectId={projectId.toLowerCase()} />;
 }

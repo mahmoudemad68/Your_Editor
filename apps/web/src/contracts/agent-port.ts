@@ -10,6 +10,18 @@ export type AgentStageStatus = "pending" | "running" | "completed" | "failed" | 
  * Sanitized view of an agent run (D9): stage names, tool names, status and change summaries
  * only. No prompts, operands, private reasoning or cost/usage figures.
  */
+export interface SampleRunAudit {
+  readonly title: string;
+  readonly approval: "approved" | "requested" | "not-reached";
+  readonly changes: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly before: string;
+    readonly after: string;
+    readonly undone: boolean;
+  }[];
+}
+
 export interface AgentRunView {
   readonly runId: string;
   readonly projectId: string;
@@ -24,6 +36,7 @@ export interface AgentRunView {
   /** Safe stop reason for failed or cancelled runs. */
   readonly stopReason: string | null;
   readonly provenance: Provenance;
+  readonly sampleAudit?: SampleRunAudit;
 }
 
 export interface AgentPromptRequest {

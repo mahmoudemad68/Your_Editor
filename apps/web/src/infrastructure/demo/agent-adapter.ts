@@ -1,3 +1,4 @@
+import type { SampleRunArchive } from "./run-archive";
 import { AVAILABLE, notFound, success } from "../../contracts/capability-outcome";
 import type { AgentPort, AgentRunView } from "../../contracts/agent-port";
 import type { DemoActivity } from "./activity";
@@ -24,6 +25,7 @@ export function createDemoAgentAdapter(
   fixture: DemoFixture,
   timelines: DemoTimelineState,
   activity: DemoActivity,
+  archive: SampleRunArchive,
 ): AgentPort {
   const runs = new Map<string, SimulatedRun>();
   let clock = 0;
@@ -120,7 +122,9 @@ export function createDemoAgentAdapter(
     readRun: (projectId, runId, options) =>
       demoStep(runtime, "agent.read", options?.signal, () => {
         const run = find(projectId, runId);
-        return run ? success(copy(run.view)) : notFound("This sample run is not available.");
+        const view =
+          run?.view ?? (projectId === fixture.project.id ? archive.read(runId) : undefined);
+        return view ? success(copy(view)) : notFound("This sample run is not available.");
       }),
     cancelRun: (projectId, runId, options) =>
       demoStep(runtime, "agent.cancel", options?.signal, () => {

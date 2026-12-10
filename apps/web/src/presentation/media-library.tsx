@@ -1,4 +1,5 @@
 "use client";
+import { Film, LayoutGrid, List } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   LibraryItem,
@@ -6,11 +7,18 @@ import type {
   MediaPreview,
   SpriteLayout,
 } from "../media-library-contract";
-import type { JobEventStream } from "../job-contract";
+import type { JobEventStream, JobStatusApi } from "../job-contract";
 import { projectJobEvents } from "./job-event-stream";
 import { browserMediaLibraryApi } from "./media-library-api";
 import { Button } from "./ui/button";
 import { MediaAnalysisPanel } from "./media-analysis";
+import { StatusBadge } from "./ui/badge";
+import { SearchField, Select } from "./ui/fields";
+import { SegmentedControl } from "./ui/tabs";
+import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
+import { useArabicMedia } from "./media/media-language";
+import { useLibraryInspection } from "./media/inspection";
+import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
 
 export function formatDuration(duration: string | null): string {
   if (duration === null || !/^[0-9]+$/.test(duration)) return "Duration unavailable";
@@ -41,26 +49,45 @@ export function MediaLibrary({
   refreshToken = 0,
   api = browserMediaLibraryApi,
   stream = projectJobEvents,
+  dedicated = false,
+  demo = false,
+  jobApi,
+  canRetry = false,
 }: {
   projectId: string;
   refreshToken?: number;
   api?: MediaLibraryApi;
   stream?: JobEventStream;
+  dedicated?: boolean;
+  demo?: boolean;
+  jobApi?: JobStatusApi;
+  canRetry?: boolean;
 }) {
   const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
+  const arabic = useArabicMedia();
+  const [layout, setLayout] = useState("grid");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [kind, setKind] = useState("all");
+  const [sort, setSort] = useState("newest");
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
-    const result = await api.listMedia(projectId, { signal: request.signal });
-    if (request.signal.aborted) return;
-    if (result.ok) {
-      setItems(result.data);
-      setError(null);
-    } else {
-      setError(result.message);
+    try {
+      const result = await api.listMedia(projectId, { signal: request.signal });
+      if (request.signal.aborted) return;
+      if (result.ok) {
+        setItems(result.data);
+        setError(null);
+      } else {
+        if ([401, 403, 404].includes(result.status)) setItems(null);
+        setError(result.message);
+      }
+    } catch {
+      if (!request.signal.aborted) setError("The media library could not be reached.");
     }
   }, [api, projectId]);
   useEffect(() => {
@@ -89,34 +116,215 @@ export function MediaLibrary({
       stop();
     };
   }, [stream, projectId, load]);
+  const inspection = useLibraryInspection(projectId, items, jobApi, stream);
+  const base = `${demo ? "/demo" : ""}/projects/${encodeURIComponent(projectId)}`;
+  const visible = items?.filter((item) => {
+    const matches = (item.displayFilename ?? "")
+      .toLocaleLowerCase()
+      .includes(query.trim().toLocaleLowerCase());
+    return (
+      matches &&
+      (kind === "all" || item.kind === kind) &&
+      (filter === "all" || mediaReadiness(item, inspection.jobs[item.id], demo) === filter)
+    );
+  });
+  if (dedicated && visible) {
+    visible.sort((a, b) =>
+      sort === "name"
+        ? (a.displayFilename ?? "").localeCompare(b.displayFilename ?? "")
+        : Number(b.createdAt) - Number(a.createdAt),
+    );
+  }
   return (
-    <section className="mt-8 min-w-0" aria-label="Media Library">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Media Library</h2>
-        <Button variant="secondary" onClick={() => void load()}>
-          Refresh library
-        </Button>
+    <section
+      className={dedicated ? "min-w-0" : "mt-8 min-w-0"}
+      aria-label={arabic ? "مكتبة الوسائط" : "Media Library"}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-ui-8">
+        {dedicated ? (
+          <p role="status" className="ui-label text-text-secondary">
+            {items &&
+              (arabic
+                ? `الملفات: ${visible?.length.toLocaleString("ar")}`
+                : `${visible?.length} of ${items.length} files`)}
+          </p>
+        ) : (
+          <h2 className="text-lg font-semibold">{arabic ? "مكتبة الوسائط" : "Media Library"}</h2>
+        )}
+        <div className="flex flex-wrap gap-ui-8">
+          {!dedicated && (
+            <>
+              <Button size="md" asChild>
+                <a href={`${base}/media`}>{arabic ? "فتح المكتبة" : "Open media library"}</a>
+              </Button>
+              <Button size="md" asChild>
+                <a href={`${base}/runs`}>{arabic ? "سجل التشغيل" : "AI runs"}</a>
+              </Button>
+            </>
+          )}
+          <Button size="md" variant="ghost" onClick={() => void load()}>
+            {arabic ? "تحديث المكتبة" : "Refresh library"}
+          </Button>
+        </div>
       </div>
-      {error ? (
-        <p className="mt-3 text-sm text-danger" role="alert">
-          {error}
+      {dedicated && (
+        <div className="mt-ui-12 flex flex-wrap items-end gap-ui-12">
+          <div className="min-w-0 flex-1 basis-48">
+            <SearchField
+              label={arabic ? "البحث في الوسائط" : "Search media"}
+              placeholder={arabic ? "ابحث عن فيديو" : "Find a video"}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          <Select
+            label={arabic ? "الحالة" : "Status"}
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+          >
+            <option value="all">{arabic ? "كل الحالات" : "All statuses"}</option>
+            {Object.entries(readinessLabels).map(([value, labels]) => (
+              <option key={value} value={value}>
+                {labels[arabic ? 1 : 0]}
+              </option>
+            ))}
+          </Select>
+          <Select
+            label={arabic ? "النوع" : "Type"}
+            value={kind}
+            onChange={(event) => setKind(event.target.value)}
+          >
+            <option value="all">{arabic ? "كل الأنواع" : "All types"}</option>
+            <option value="video">{arabic ? "فيديو" : "Video"}</option>
+            <option value="audio">{arabic ? "صوت" : "Audio"}</option>
+            <option value="image">{arabic ? "صورة" : "Image"}</option>
+          </Select>
+          <Select
+            label={arabic ? "الترتيب" : "Sort"}
+            value={sort}
+            onChange={(event) => setSort(event.target.value)}
+          >
+            <option value="newest">{arabic ? "الأحدث أولًا" : "Newest first"}</option>
+            <option value="name">{arabic ? "اسم الملف" : "Filename"}</option>
+          </Select>
+          <SegmentedControl
+            label={arabic ? "طريقة العرض" : "Media layout"}
+            value={layout}
+            onValueChange={setLayout}
+            options={[
+              {
+                value: "grid",
+                label: (
+                  <span className="flex items-center gap-ui-4">
+                    <LayoutGrid size={16} aria-hidden="true" />
+                    {arabic ? "شبكة" : "Grid"}
+                  </span>
+                ),
+              },
+              {
+                value: "list",
+                label: (
+                  <span className="flex items-center gap-ui-4">
+                    <List size={16} aria-hidden="true" />
+                    {arabic ? "قائمة" : "List"}
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+      {error && (
+        <div className="mt-ui-16" role="alert">
+          <ErrorState
+            context="media"
+            title={arabic ? "تعذّر تحميل الوسائط" : "Media could not be loaded"}
+            description={error}
+            action={
+              <Button size="md" onClick={() => void load()}>
+                {arabic ? "إعادة المحاولة" : "Retry"}
+              </Button>
+            }
+          />
+        </div>
+      )}
+      {inspection.error && (
+        <p role="alert" className="mt-ui-12 text-status-danger-text">
+          {inspection.error}
         </p>
-      ) : null}
-      {items === null && !error ? (
-        <p className="mt-4 text-sm text-muted" aria-busy="true">
-          Loading media…
-        </p>
-      ) : null}
-      {items?.length === 0 ? (
-        <p className="mt-4 rounded-lg border border-dashed border-line p-6 text-sm text-muted">
-          No media yet. Upload a video to get started.
-        </p>
-      ) : null}
-      <div className="mt-4 grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {items?.map((item) => (
-          <MediaCard key={item.id} projectId={projectId} item={item} api={api} />
-        ))}
-      </div>
+      )}
+      {items === null && !error && (
+        <div className="mt-ui-16 grid gap-ui-12 sm:grid-cols-2" role="status">
+          <span className="sr-only">{arabic ? "جارٍ تحميل الوسائط" : "Loading media…"}</span>
+          <Skeleton />
+          <Skeleton />
+        </div>
+      )}
+      {visible?.length === 0 && (
+        <EmptyState
+          className="mt-ui-16"
+          context={items?.length ? "search" : "media"}
+          title={
+            items?.length
+              ? arabic
+                ? "لا توجد نتائج"
+                : "No matching media"
+              : arabic
+                ? "لا توجد وسائط"
+                : "No source videos"
+          }
+          description={
+            items?.length
+              ? arabic
+                ? "غيّر البحث أو الحالة."
+                : "Change the search or status filter."
+              : arabic
+                ? "ارفع فيديو للبدء."
+                : "No media yet. Upload a video to get started."
+          }
+        />
+      )}
+      {visible && visible.length > 0 && (
+        <ul
+          aria-label={arabic ? "ملفات المشروع" : "Source files"}
+          className={
+            layout === "list"
+              ? "mt-ui-16 grid min-w-0 gap-ui-8"
+              : dedicated
+                ? "mt-ui-16 grid min-w-0 grid-cols-2 gap-ui-12 lg:grid-cols-3"
+                : "mt-4 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+          }
+        >
+          {visible.map((item) => {
+            const readiness = dedicated
+              ? mediaReadiness(item, inspection.jobs[item.id], demo)
+              : undefined;
+            return (
+              <li className="min-w-0" key={item.id}>
+                <MediaCard
+                  projectId={projectId}
+                  item={item}
+                  api={api}
+                  detailsHref={`${base}/media/${encodeURIComponent(item.id)}`}
+                  editorHref={`${base}/editor?media=${encodeURIComponent(item.id)}`}
+                  list={layout === "list"}
+                  compact={dedicated}
+                  readiness={readiness}
+                  retrying={inspection.retrying === item.id}
+                  onRetry={
+                    canRetry &&
+                    readiness === "failed" &&
+                    inspection.jobs[item.id]?.status === "Failed" &&
+                    item.validationStatus !== "rejected"
+                      ? () => void inspection.retry(item.id)
+                      : undefined
+                  }
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
@@ -125,11 +333,26 @@ export function MediaCard({
   projectId,
   item,
   api,
+  detailsHref,
+  editorHref,
+  list = false,
+  compact = false,
+  readiness,
+  retrying,
+  onRetry,
 }: {
   projectId: string;
   item: LibraryItem;
   api: MediaLibraryApi;
+  detailsHref?: string;
+  editorHref?: string;
+  list?: boolean;
+  compact?: boolean;
+  readiness?: MediaReadiness | undefined;
+  retrying?: boolean;
+  onRetry?: (() => void) | undefined;
 }) {
+  const arabic = useArabicMedia();
   const status = libraryStatus(item);
   const filename = item.displayFilename ?? "Untitled media";
   const [preview, setPreview] = useState<MediaPreview | null>(null);
@@ -220,7 +443,7 @@ export function MediaCard({
         : null;
   return (
     <article
-      className="min-w-0 overflow-hidden rounded-lg border border-line bg-panel"
+      className={`min-w-0 overflow-hidden rounded-8 border border-border-default bg-surface ${list ? "grid grid-cols-[minmax(0,5rem)_1fr] items-start sm:grid-cols-[minmax(0,8rem)_1fr]" : ""}`}
       aria-label={filename}
       data-library-media-id={item.id}
     >
@@ -228,7 +451,7 @@ export function MediaCard({
         type="button"
         disabled={status !== "Ready" || loading}
         aria-label={`Play proxy for ${filename}`}
-        className="relative block aspect-video w-full overflow-hidden bg-black focus-visible:outline-offset-[-3px] disabled:cursor-default"
+        className={`relative block w-full overflow-hidden bg-surface-sunken text-text-secondary focus-visible:outline-offset-[-3px] disabled:cursor-default ${compact && !list ? "aspect-[2.9]" : "aspect-video"}`}
         onClick={() => void openPlayer()}
         onPointerEnter={(event) => {
           if (event.pointerType !== "touch" && status === "Ready") {
@@ -248,11 +471,15 @@ export function MediaCard({
         {preview?.poster.url && !posterFailed ? (
           // Real private US-128 JPEG; direct object GET, never a Next image proxy.
           <img
-            className="absolute inset-0 h-full w-full object-contain"
+            className={`absolute inset-0 h-full w-full ${compact && !list ? "object-cover" : "object-contain"}`}
             src={preview.poster.url}
             alt={`Thumbnail for ${filename}`}
+            loading="lazy"
+            decoding="async"
             onError={() => imageError("poster")}
           />
+        ) : compact ? (
+          <Film aria-hidden="true" size={24} className="mx-auto" />
         ) : (
           <span className="text-sm text-muted">
             {status === "Processing"
@@ -280,27 +507,70 @@ export function MediaCard({
             }}
           />
         ) : null}
-        <span className="absolute right-2 bottom-2 rounded bg-black/80 px-2 py-1 text-xs text-white">
-          {formatDuration(item.duration)}
-        </span>
+        {(!compact || item.duration !== null) && (
+          <bdi
+            dir="ltr"
+            className="absolute end-2 bottom-2 rounded-4 bg-surface-sunken px-ui-4 py-0.5 font-mono text-xs text-text-primary"
+          >
+            {formatDuration(item.duration)}
+          </bdi>
+        )}
       </button>
-      <div className="p-3">
-        <h3 className="overflow-anywhere text-sm font-medium">{filename}</h3>
-        {status === "Ready" ? (
+      <div className="min-w-0 p-ui-12">
+        <h3 className="overflow-anywhere text-sm font-medium">
+          {detailsHref ? (
+            <a
+              href={detailsHref}
+              className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
+            >
+              <bdi>{filename}</bdi>
+            </a>
+          ) : (
+            <bdi>{filename}</bdi>
+          )}
+        </h3>
+        {status === "Ready" && !compact ? (
           <a
             className="mt-3 inline-block text-sm underline"
-            href={`/projects/${encodeURIComponent(projectId)}/editor?media=${encodeURIComponent(item.id)}`}
+            href={
+              editorHref ??
+              `/projects/${encodeURIComponent(projectId)}/editor?media=${encodeURIComponent(item.id)}`
+            }
           >
             Edit video
           </a>
         ) : null}
-        <p
-          className={`mt-2 text-xs ${status === "Failed" ? "text-danger" : "text-muted"}`}
-          aria-live="polite"
-        >
-          <span className="rounded border border-line px-2 py-1">{status}</span>
+        <p className="mt-ui-4" aria-live="polite">
+          <StatusBadge
+            status={
+              readiness === "queued"
+                ? "queued"
+                : readiness === "failed" || (!readiness && status === "Failed")
+                  ? "failed"
+                  : readiness === "ready" || (!readiness && status === "Ready")
+                    ? "ready"
+                    : "processing"
+            }
+            label={readiness ? readinessLabels[readiness][arabic ? 1 : 0] : status}
+          />
         </p>
-        {status === "Processing" ? (
+        {compact &&
+          readiness &&
+          ["queued", "probing", "transcribing", "processing"].includes(readiness) && (
+            <p className="ui-caption mt-ui-4 text-text-secondary">
+              {
+                {
+                  queued: arabic ? "بانتظار الفحص" : "Waiting for inspection",
+                  probing: arabic ? "جارٍ فحص مسارات الفيديو" : "Probing video streams",
+                  transcribing: arabic ? "جارٍ تفريغ الكلام" : "Transcribing speech",
+                  processing: arabic ? "جارٍ إعداد المعاينة" : "Preparing preview",
+                  ready: "",
+                  failed: "",
+                }[readiness]
+              }
+            </p>
+          )}
+        {status === "Processing" && !compact ? (
           <p className="mt-3 text-xs text-muted">
             {item.inspectionStatus === "pending"
               ? "Awaiting inspection and validation."
@@ -310,12 +580,17 @@ export function MediaCard({
           </p>
         ) : null}
         {reason ? <p className="overflow-anywhere mt-3 text-sm text-danger">{reason}</p> : null}
+        {onRetry && (
+          <Button className="mt-ui-8" size="sm" loading={retrying ?? false} onClick={onRetry}>
+            {arabic ? "إعادة الفحص" : "Retry inspection"}
+          </Button>
+        )}
         {error ? (
           <p role="alert" className="mt-3 text-sm text-danger">
             {error}
           </p>
         ) : null}
-        {status === "Ready" ? (
+        {status === "Ready" && !compact ? (
           <Button
             className="mt-3"
             variant="secondary"
@@ -353,7 +628,7 @@ export function MediaCard({
             </Button>
           </div>
         ) : null}
-        {item.validationStatus === "validated" ? (
+        {item.validationStatus === "validated" && !compact ? (
           <Button
             className="mt-3"
             variant="secondary"

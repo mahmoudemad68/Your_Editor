@@ -29,7 +29,7 @@ export function DemoEntry({ scenarios }: { scenarios: readonly DemoScenarioSumma
               {scenario.languages.map((tag) => LANGUAGE_NAMES[tag] ?? tag).join(" and ")}
             </p>
             <p className="mt-1 text-xs text-muted">{scenario.provenance.note}</p>
-            <p className="mt-4">
+            <p className="mt-4 flex flex-wrap items-center gap-ui-12">
               <a
                 href={`/demo/projects/${encodeURIComponent(scenario.projectId)}/editor`}
                 className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-ink"
@@ -37,6 +37,26 @@ export function DemoEntry({ scenarios }: { scenarios: readonly DemoScenarioSumma
                 Open demo
                 <span className="sr-only">
                   : <ScenarioTitle scenario={scenario} />
+                </span>
+              </a>
+              <a
+                className="inline-flex min-h-ui-36 items-center underline underline-offset-4"
+                href={`/demo/projects/${encodeURIComponent(scenario.projectId)}/media`}
+              >
+                Media library
+                <span className="sr-only">
+                  {" "}
+                  for <ScenarioTitle scenario={scenario} />
+                </span>
+              </a>
+              <a
+                className="inline-flex min-h-ui-36 items-center underline underline-offset-4"
+                href={`/demo/projects/${encodeURIComponent(scenario.projectId)}/runs`}
+              >
+                AI runs
+                <span className="sr-only">
+                  {" "}
+                  for <ScenarioTitle scenario={scenario} />
                 </span>
               </a>
             </p>

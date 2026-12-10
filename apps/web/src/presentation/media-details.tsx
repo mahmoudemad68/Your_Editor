@@ -1,6 +1,7 @@
 "use client";
 
 import type { MediaDetails } from "../project-contract";
+import { formatDuration } from "./media-library";
 import { Button } from "./ui/button";
 
 /** Technical metadata from GET media details. Null fields stay unavailable. */
@@ -9,22 +10,26 @@ export function MediaDetailsPanel({
   refreshing,
   refreshError,
   onRefresh,
+  technical = false,
 }: {
   details: MediaDetails;
   refreshing: boolean;
   refreshError?: string | null;
   onRefresh: () => void;
+  technical?: boolean;
 }) {
   const pending = details.inspectionStatus === "pending";
   const failed = details.inspectionStatus === "failed";
   return (
     <section
-      className="mt-6 min-w-0 rounded-lg border border-line bg-panel p-4"
+      className={`${technical ? "" : "mt-6"} min-w-0 rounded-8 border border-border-default bg-surface p-ui-16`}
       aria-live="polite"
       data-media-id={details.id}
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Media details</h2>
+        <h2 className="text-lg font-semibold">
+          {technical ? "Technical metadata" : "Media details"}
+        </h2>
         <Button variant="secondary" onClick={onRefresh} aria-busy={refreshing}>
           Refresh details
         </Button>
@@ -79,7 +84,17 @@ export function MediaDetailsPanel({
           value={frameRate(details.frameRateNumerator, details.frameRateDenominator)}
         />
         <Detail label="Frame-rate mode" value={details.frameRateMode} />
-        <Detail label="Duration (microseconds)" value={details.duration} />
+        {technical ? (
+          <>
+            <Detail
+              label="Duration"
+              value={details.duration === null ? null : formatDuration(details.duration)}
+            />
+            <Detail label="File size" value={null} />
+          </>
+        ) : (
+          <Detail label="Duration (microseconds)" value={details.duration} />
+        )}
         <Detail label="Color space" value={details.colorSpace} />
         <Detail label="Audio channels" value={details.audioChannels} />
         <Detail label="Sample rate" value={details.sampleRate} />
@@ -112,7 +127,9 @@ function Detail({ label, value }: { label: string; value: string | number | null
   return (
     <div className="min-w-0">
       <dt className="text-muted">{label}</dt>
-      <dd className="overflow-anywhere text-paper">{shown(value)}</dd>
+      <dd className="overflow-anywhere text-paper">
+        <bdi dir={value === null ? "auto" : "ltr"}>{shown(value)}</bdi>
+      </dd>
     </div>
   );
 }

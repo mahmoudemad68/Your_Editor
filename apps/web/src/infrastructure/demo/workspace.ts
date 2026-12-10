@@ -1,3 +1,5 @@
+import { createSampleRunArchive } from "./run-archive";
+import { createDemoMediaState } from "./media-state";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import { DEMO_LABEL, type DemoWorkspaceMode } from "../../contracts/workspace-mode";
 import { DemoActivity } from "./activity";
@@ -51,17 +53,20 @@ export function createDemoWorkspace(
   });
   const timelines = new DemoTimelineState(fixture);
   const activity = new DemoActivity();
+  const media = createDemoMediaState(runtime, fixture);
+  const archive = createSampleRunArchive(runtime, fixture);
   const exportsSimulator = new DemoExportSimulator(runtime, fixture, timelines, activity);
   return {
     mode: { kind: "demo", label: DEMO_LABEL, scenarioId, provenance: fixture.provenance },
-    projects: createDemoProjectAdapter(runtime, fixture),
-    media: createDemoMediaAdapter(runtime, fixture),
+    projects: createDemoProjectAdapter(runtime, fixture, media),
+    demoMedia: media.port,
+    media: createDemoMediaAdapter(runtime, fixture, media),
     editor: createDemoEditorAdapter(runtime, fixture, timelines, exportsSimulator),
     jobs: createDemoJobStatusAdapter(runtime),
     jobEvents: createDemoJobEventStream(runtime),
-    analysis: createDemoAnalysisAdapter(runtime, fixture),
-    agent: createDemoAgentAdapter(runtime, fixture, timelines, activity),
-    history: createDemoHistoryAdapter(runtime, fixture, activity),
+    analysis: createDemoAnalysisAdapter(runtime, fixture, media),
+    agent: createDemoAgentAdapter(runtime, fixture, timelines, activity, archive),
+    history: createDemoHistoryAdapter(runtime, fixture, activity, archive),
     assets: createDemoAssetsAdapter(runtime, fixture),
     captions: createDemoCaptionsAdapter(runtime, fixture, timelines),
     exports: createDemoExportsAdapter(runtime, exportsSimulator),
