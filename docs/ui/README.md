@@ -9,6 +9,7 @@ This folder records the product UI program for `apps/web`: a complete product UI
 | [decisions.md](decisions.md)       | Binding program decisions D1–D10 and the branching model. The Owner may override any decision.                               |
 | [discovery.md](discovery.md)       | UI-01 discovery: current routes and components, backend readiness, UI inventory, route map, journeys, demo isolation, risks. |
 | [architecture.md](architecture.md) | The live/demo capability boundary as implemented: files, import rules and isolation guarantees.                              |
+| [editor.md](editor.md)             | Editor workspace: component map to Figma, live and demo capabilities, keyboard shortcuts, known gaps.                        |
 
 `decisions.md` and `discovery.md` are copies of the orchestrator's program records. They were normalized with Prettier (table padding and whitespace only) so the repository's `prettier --check` gate passes; the wording is unchanged.
 
