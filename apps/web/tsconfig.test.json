@@ -10,6 +10,8 @@
   "include": [
     "src/presentation/**/*.ts",
     "src/presentation/**/*.tsx",
+    "src/presentation/ui/primitives.test.tsx",
+    "src/presentation/ui/overlays.test.tsx",
     "src/infrastructure/**/*.ts",
     "src/generated/**/*.ts",
     "src/project-contract.ts",

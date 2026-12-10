@@ -1,5 +1,20 @@
+import { Inter, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
 import type { ReactNode } from "react";
 import "./globals.css";
+
+const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
+const arabic = Noto_Sans_Arabic({
+  subsets: ["arabic"],
+  display: "swap",
+  variable: "--font-noto-arabic",
+  preload: false,
+});
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  display: "swap",
+  variable: "--font-jetbrains-mono",
+  preload: false,
+});
 
 export const metadata = {
   title: "EditAgent",
@@ -8,7 +23,11 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html
+      lang="en"
+      data-theme="dark"
+      className={`${inter.variable} ${arabic.variable} ${mono.variable}`}
+    >
       <body>{children}</body>
     </html>
   );
