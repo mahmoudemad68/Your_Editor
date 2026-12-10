@@ -167,3 +167,52 @@ test("Tooltip describes its trigger and dismisses on Escape without stealing foc
   fireEvent.keyDown(trigger, { key: "Escape" });
   assert.equal(queryByRole("tooltip"), null);
 });
+
+test("a hovered tooltip hides on Escape but leaves that Escape to an open menu", () => {
+  const { getByRole, queryByRole } = render(
+    <>
+      <Tooltip content="Split at playhead">
+        <Button size="sm">Split</Button>
+      </Tooltip>
+      <Menu label="Clip actions">
+        <MenuItem>Duplicate</MenuItem>
+      </Menu>
+    </>,
+  );
+  const split = getByRole("button", { name: "Split" });
+  fireEvent.pointerOver(split, { pointerType: "mouse" });
+  assert.equal(getByRole("tooltip").textContent, "Split at playhead");
+
+  const trigger = getByRole("button", { name: "Clip actions" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const item = getByRole("menuitem", { name: "Duplicate" });
+  assert.ok(document.activeElement === item, "Expected focus in the menu");
+
+  fireEvent.keyDown(item, { key: "Escape" });
+  // Compare booleans: a failing assertion on a happy-dom node is very slow to format.
+  assert.equal(queryByRole("menu") === null, true, "the first Escape closes the menu");
+  assert.equal(queryByRole("tooltip") === null, true, "the hovered tooltip is dismissed too");
+  assert.ok(document.activeElement === trigger, "Expected focus back on the trigger");
+});
+
+test("a tooltip on the focused trigger consumes Escape so outer layers stay open", () => {
+  const outer: string[] = [];
+  const { getByRole, queryByRole } = render(
+    <div onKeyDown={(event) => outer.push(event.key)}>
+      <Tooltip content="Split at playhead">
+        <Button size="sm">Split</Button>
+      </Tooltip>
+    </div>,
+  );
+  const trigger = getByRole("button", { name: "Split" });
+  trigger.focus();
+  fireEvent.focusIn(trigger);
+  fireEvent.pointerOver(trigger, { pointerType: "mouse" });
+  assert.ok(getByRole("tooltip"));
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  assert.equal(queryByRole("tooltip") === null, true, "the tooltip hides");
+  assert.deepEqual(outer, [], "the tooltip owns the Escape");
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  assert.deepEqual(outer, ["Escape"], "with the tooltip gone, Escape reaches the outer layer");
+});
