@@ -36,12 +36,19 @@ const button = cva(
           "bg-action-transparent text-text-primary enabled:hover:bg-action-neutral-hover enabled:active:bg-action-neutral-pressed",
       },
       size: {
-        sm: "min-h-ui-28 px-ui-8 [--button-size:var(--space-28)]",
-        md: "min-h-ui-36 px-ui-12 [--button-size:var(--space-36)]",
-        lg: "min-h-ui-44 px-ui-16 [--button-size:var(--space-44)]",
+        sm: "min-h-ui-28 px-ui-8",
+        md: "min-h-ui-36 px-ui-12",
+        lg: "min-h-ui-44 px-ui-16",
       },
-      iconOnly: { true: "w-(--button-size) px-0" },
+      iconOnly: { true: "px-0" },
     },
+    // Figma's icon-only buttons keep the labelled button's inline padding around a 16 px glyph:
+    // MD measures 40 × 36 px, so SM is 32 × 28 px and LG is 48 × 44 px.
+    compoundVariants: [
+      { iconOnly: true, size: "sm", className: "w-ui-32" },
+      { iconOnly: true, size: "md", className: "w-ui-40" },
+      { iconOnly: true, size: "lg", className: "w-ui-48" },
+    ],
     defaultVariants: { variant: "secondary", size: "md" },
   },
 );
@@ -163,7 +170,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       variant={variant}
       size={size}
       iconOnly
-      icon={directional ? <span className="inline-flex rtl:-scale-x-100">{icon}</span> : icon}
+      icon={directional ? <span className="ui-mirror-rtl inline-flex">{icon}</span> : icon}
     />
   );
 });

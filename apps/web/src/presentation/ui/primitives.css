@@ -31,9 +31,14 @@
 }
 
 @layer components {
+  /* Mirrors a directional glyph (arrow, chevron) when the nearest dir attribute is rtl. */
+  .ui-mirror-rtl {
+    scale: var(--ui-inline-direction, 1) 1;
+  }
+
   .ui-choice:has(input:focus-visible) {
     outline: var(--border-2) solid var(--color-border-focus);
-    outline-offset: var(--space-2);
+    outline-offset: var(--spacing-ui-2);
   }
 
   .ui-choice-mark {
@@ -46,16 +51,16 @@
 
   .ui-switch-thumb {
     position: absolute;
-    inset-inline-start: var(--space-4);
-    inline-size: var(--space-12);
-    block-size: var(--space-12);
+    inset-inline-start: var(--spacing-ui-4);
+    inline-size: var(--spacing-ui-12);
+    block-size: var(--spacing-ui-12);
     border-radius: var(--radius-999);
     background: var(--color-text-secondary);
     transition: inset-inline-start var(--duration-ui-fast) var(--ease-ui-standard);
   }
 
   input:checked + .ui-switch-track .ui-switch-thumb {
-    inset-inline-start: calc(100% - var(--space-16));
+    inset-inline-start: calc(100% - var(--spacing-ui-16));
     background: var(--color-text-on-accent);
   }
 
@@ -64,31 +69,28 @@
   }
 
   .ui-slider {
-    --range-direction: to right;
+    /* 90deg paints the fill from the left; -90deg from the right in an RTL context. */
+    --range-angle: calc(90deg * var(--ui-inline-direction, 1));
     --range-fill: var(--color-action-default);
     --range-stroke: var(--color-text-on-accent);
     --range-track: var(--color-border-strong);
-    --range-thumb-width: var(--space-12);
-    --range-thumb-height: var(--space-12);
-    --range-track-height: var(--space-4);
+    --range-thumb-width: var(--spacing-ui-12);
+    --range-thumb-height: var(--spacing-ui-12);
+    --range-track-height: var(--spacing-ui-4);
     appearance: none;
     display: block;
     inline-size: 100%;
     min-inline-size: 0;
-    block-size: var(--space-28);
+    block-size: var(--spacing-ui-28);
     margin: 0;
     border-radius: var(--radius-6);
     background: transparent;
     cursor: pointer;
   }
 
-  .ui-slider:dir(rtl) {
-    --range-direction: to left;
-  }
-
   .ui-slider[data-kind="scrub"] {
-    --range-thumb-width: var(--space-4);
-    --range-thumb-height: var(--space-16);
+    --range-thumb-width: var(--spacing-ui-4);
+    --range-thumb-height: var(--spacing-ui-16);
   }
 
   .ui-slider:disabled {
@@ -101,7 +103,7 @@
     block-size: var(--range-track-height);
     border-radius: var(--radius-999);
     background: linear-gradient(
-      var(--range-direction),
+      var(--range-angle),
       var(--range-fill) var(--slider-fill),
       var(--range-track) var(--slider-fill)
     );
@@ -111,7 +113,7 @@
     block-size: var(--range-track-height);
     border-radius: var(--radius-999);
     background: linear-gradient(
-      var(--range-direction),
+      var(--range-angle),
       var(--range-fill) var(--slider-fill),
       var(--range-track) var(--slider-fill)
     );
@@ -138,8 +140,8 @@
   @media (forced-colors: active) {
     .ui-choice > input {
       position: static;
-      inline-size: var(--space-20);
-      block-size: var(--space-20);
+      inline-size: var(--spacing-ui-20);
+      block-size: var(--spacing-ui-20);
       margin: 0;
       clip: auto;
       white-space: normal;
@@ -162,8 +164,8 @@
     z-index: 40;
     inset: auto;
     margin: 0;
-    inline-size: min(262px, calc(100vi - var(--space-8)));
-    max-block-size: calc(100dvb - var(--space-8));
+    inline-size: min(262px, calc(100vi - var(--spacing-ui-8)));
+    max-block-size: calc(100dvb - var(--spacing-ui-8));
     overflow: auto;
   }
 
@@ -174,7 +176,7 @@
         flip-block,
         flip-inline,
         flip-block flip-inline;
-      margin-block: var(--space-4);
+      margin-block: var(--spacing-ui-4);
     }
   }
 }
@@ -185,29 +187,26 @@
     inset: 0;
     margin: auto;
     block-size: fit-content;
-    max-block-size: calc(100dvb - var(--space-32));
+    max-block-size: calc(100dvb - var(--spacing-ui-32));
     overflow-y: auto;
   }
 
   .ui-tooltip {
+    /* Centring is symmetric, so physical left/translate is correct in both directions. */
     position: absolute;
     z-index: 30;
-    inset-inline: 50% auto;
+    left: 50%;
     translate: -50% 0;
     inline-size: max-content;
-    max-inline-size: min(14rem, calc(100vi - var(--space-24)));
-  }
-
-  .ui-tooltip:dir(rtl) {
-    translate: 50% 0;
+    max-inline-size: min(14rem, calc(100vi - var(--spacing-ui-24)));
   }
 
   .ui-tooltip[data-placement="above"] {
-    inset-block-end: calc(100% + var(--space-8));
+    inset-block-end: calc(100% + var(--spacing-ui-8));
   }
 
   .ui-tooltip[data-placement="below"] {
-    inset-block-start: calc(100% + var(--space-8));
+    inset-block-start: calc(100% + var(--spacing-ui-8));
   }
 
   .ui-tooltip::before,
@@ -218,13 +217,13 @@
 
   .ui-tooltip::before {
     inset-inline: 0;
-    block-size: var(--space-12);
+    block-size: var(--spacing-ui-12);
   }
 
   .ui-tooltip::after {
-    inset-inline-start: calc(50% - var(--space-4));
-    inline-size: var(--space-8);
-    block-size: var(--space-8);
+    left: calc(50% - var(--spacing-ui-4));
+    inline-size: var(--spacing-ui-8);
+    block-size: var(--spacing-ui-8);
     background: var(--color-surface-raised);
     border: var(--border-1) solid var(--color-border-strong);
     rotate: 45deg;
@@ -236,9 +235,9 @@
   }
 
   .ui-tooltip[data-placement="above"]::after {
-    inset-block-end: calc(-1 * var(--space-4));
-    border-block-start: 0;
-    border-inline-start: 0;
+    bottom: calc(-1 * var(--spacing-ui-4));
+    border-top: 0;
+    border-left: 0;
   }
 
   .ui-tooltip[data-placement="below"]::before {
@@ -246,13 +245,9 @@
   }
 
   .ui-tooltip[data-placement="below"]::after {
-    inset-block-start: calc(-1 * var(--space-4));
-    border-block-end: 0;
-    border-inline-end: 0;
-  }
-
-  .ui-tooltip:dir(rtl)::after {
-    rotate: -45deg;
+    top: calc(-1 * var(--spacing-ui-4));
+    border-bottom: 0;
+    border-right: 0;
   }
 }
 
@@ -262,7 +257,7 @@
     appearance: none;
     display: block;
     inline-size: 100%;
-    block-size: var(--space-8);
+    block-size: var(--spacing-ui-8);
     overflow: hidden;
     border: var(--border-1) solid var(--color-border-strong);
     border-radius: var(--radius-999);
@@ -291,8 +286,8 @@
   .ui-progress:indeterminate {
     background: repeating-linear-gradient(
       135deg,
-      var(--color-surface-sunken) 0 var(--space-8),
-      var(--color-border-strong) var(--space-8) var(--space-12)
+      var(--color-surface-sunken) 0 var(--spacing-ui-8),
+      var(--color-border-strong) var(--spacing-ui-8) var(--spacing-ui-12)
     );
   }
 

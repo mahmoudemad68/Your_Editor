@@ -69,7 +69,7 @@ export function Breadcrumb({ label, items, className }: BreadcrumbProps) {
                 size={14}
                 strokeWidth={1.5}
                 aria-hidden="true"
-                className="shrink-0 rtl:-scale-x-100"
+                className="ui-mirror-rtl shrink-0"
               />
             )}
             {index === items.length - 1 ? (

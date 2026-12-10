@@ -244,6 +244,25 @@ test("each StatusBadge includes readable text and hides its decorative icon", ()
     </>,
   );
   for (const name of Object.values(statuses)) {
-    assert.equal(getByText(name).querySelector("svg")?.getAttribute("aria-hidden"), "true");
+    const badge = getByText(name);
+    const icon = badge.querySelector("svg");
+    assert.equal(icon?.getAttribute("aria-hidden"), "true");
+    assert.equal(icon?.getAttribute("width"), "20", `${name} icon follows the Figma 20 px glyph`);
+    const filled = /(^|\s)bg-/.test(badge.className);
+    assert.equal(filled, name !== "Queued" && name !== "Cancelled", `${name} fill`);
   }
+});
+
+test("icon-only buttons keep the labelled button's inline padding (Figma MD 40 × 36 px)", () => {
+  const { getByRole } = render(
+    <>
+      <IconButton size="sm" aria-label="Small" icon={<span>+</span>} />
+      <IconButton aria-label="Medium" icon={<span>+</span>} />
+      <IconButton size="lg" aria-label="Large" icon={<span>+</span>} />
+    </>,
+  );
+  const classes = (name: string) => getByRole("button", { name }).className.split(/\s+/);
+  assert.ok(classes("Small").includes("w-ui-32") && classes("Small").includes("min-h-ui-28"));
+  assert.ok(classes("Medium").includes("w-ui-40") && classes("Medium").includes("min-h-ui-36"));
+  assert.ok(classes("Large").includes("w-ui-48") && classes("Large").includes("min-h-ui-44"));
 });

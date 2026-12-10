@@ -52,21 +52,6 @@
   --color-timeline-selection: #91bfff;
   --color-timeline-selection-surface: #203650;
   --color-effect-shadow: #05080ca8;
-  --space-2: 2px;
-  --space-4: 4px;
-  --space-8: 8px;
-  --space-12: 12px;
-  --space-16: 16px;
-  --space-20: 20px;
-  --space-24: 24px;
-  --space-28: 28px;
-  --space-32: 32px;
-  --space-36: 36px;
-  --space-40: 40px;
-  --space-44: 44px;
-  --space-48: 48px;
-  --space-56: 56px;
-  --space-64: 64px;
   --radius-0: 0px;
   --radius-2: 2px;
   --radius-4: 4px;
@@ -77,25 +62,26 @@
   --radius-999: 999px;
   --border-1: 1px;
   --border-2: 2px;
-  --spacing-ui-2: var(--space-2);
-  --spacing-ui-4: var(--space-4);
-  --spacing-ui-8: var(--space-8);
-  --spacing-ui-12: var(--space-12);
-  --spacing-ui-16: var(--space-16);
-  --spacing-ui-20: var(--space-20);
-  --spacing-ui-24: var(--space-24);
-  --spacing-ui-28: var(--space-28);
-  --spacing-ui-32: var(--space-32);
-  --spacing-ui-36: var(--space-36);
-  --spacing-ui-40: var(--space-40);
-  --spacing-ui-44: var(--space-44);
-  --spacing-ui-48: var(--space-48);
-  --spacing-ui-56: var(--space-56);
-  --spacing-ui-64: var(--space-64);
-  --shadow-ui-sm: 0 1px 4px 0 color-mix(in srgb, var(--color-effect-shadow) 32%, transparent);
-  --shadow-ui-md: 0 4px 12px 0 color-mix(in srgb, var(--color-effect-shadow) 36%, transparent);
-  --shadow-ui-lg: 0 8px 24px 0 color-mix(in srgb, var(--color-effect-shadow) 40%, transparent);
-  --shadow-ui-overlay: 0 16px 48px 0 color-mix(in srgb, var(--color-effect-shadow) 48%, transparent);
+  --spacing-ui-2: 2px;
+  --spacing-ui-4: 4px;
+  --spacing-ui-8: 8px;
+  --spacing-ui-12: 12px;
+  --spacing-ui-16: 16px;
+  --spacing-ui-20: 20px;
+  --spacing-ui-24: 24px;
+  --spacing-ui-28: 28px;
+  --spacing-ui-32: 32px;
+  --spacing-ui-36: 36px;
+  --spacing-ui-40: 40px;
+  --spacing-ui-44: 44px;
+  --spacing-ui-48: 48px;
+  --spacing-ui-56: 56px;
+  --spacing-ui-64: 64px;
+  --shadow-ui-sm: 0 1px 4px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 32%, transparent);
+  --shadow-ui-md: 0 4px 12px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 36%, transparent);
+  --shadow-ui-lg: 0 8px 24px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 40%, transparent);
+  --shadow-ui-overlay: 0 16px 48px 0
+    color-mix(in srgb, var(--ui-effect-shadow-base) 48%, transparent);
   --shadow-ui-focus: 0 0 0 2px var(--color-border-focus);
   --duration-ui-instant: 0ms;
   --duration-ui-fast: 100ms;
@@ -223,7 +209,10 @@
   --color-accent: var(--color-action-default);
   --color-accent-ink: var(--color-text-on-accent);
   --color-danger: var(--color-action-danger);
-  --font-sans: var(--font-inter, Inter), ui-sans-serif, system-ui, sans-serif;
+  /* --font-ui-sans (layout.tsx) puts Noto Sans Arabic before Inter's local metric fallback. */
+  --font-sans:
+    var(--font-ui-sans, var(--font-inter, Inter), var(--font-noto-arabic, "Noto Sans Arabic")),
+    ui-sans-serif, system-ui, sans-serif;
   --font-arabic: var(--font-noto-arabic, "Noto Sans Arabic"), var(--font-inter, Inter), sans-serif;
   --font-mono: var(--font-jetbrains-mono, "JetBrains Mono"), ui-monospace, monospace;
 }
@@ -231,6 +220,8 @@
 :root,
 html[data-theme="dark"] {
   color-scheme: dark;
+  /* Opaque base of --color-effect-shadow: the elevation opacities in tokens.json are absolute. */
+  --ui-effect-shadow-base: #05080c;
 }
 
 html[data-theme="light"] {
@@ -278,6 +269,7 @@ html[data-theme="light"] {
   --color-timeline-selection: #28578f;
   --color-timeline-selection-surface: #e4effc;
   --color-effect-shadow: #25344a42;
+  --ui-effect-shadow-base: #25344a;
 }
 
 body {
@@ -286,6 +278,20 @@ body {
 }
 
 @layer base {
+  /*
+   * Inline direction as an inherited number (1 or -1). Custom properties inherit, so the nearest
+   * dir attribute wins. The build rewrites :dir() into a :lang() list, which follows language
+   * rather than direction, so direction-dependent styles use this variable instead.
+   */
+  :root,
+  [dir="ltr"] {
+    --ui-inline-direction: 1;
+  }
+
+  [dir="rtl"] {
+    --ui-inline-direction: -1;
+  }
+
   body {
     @apply font-sans;
   }
@@ -298,7 +304,7 @@ body {
 
 :focus-visible {
   outline: var(--border-2) solid var(--color-border-focus);
-  outline-offset: var(--space-2);
+  outline-offset: var(--spacing-ui-2);
 }
 
 @utility timecode {

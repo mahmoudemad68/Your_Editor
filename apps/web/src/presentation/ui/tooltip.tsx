@@ -1,6 +1,14 @@
 "use client";
 
-import { cloneElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 export interface TooltipProps {
   content: ReactNode;
@@ -10,6 +18,7 @@ export interface TooltipProps {
 
 export function Tooltip({ content, placement = "above", children }: TooltipProps) {
   const id = useId();
+  const wrapper = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -19,9 +28,16 @@ export function Tooltip({ content, placement = "above", children }: TooltipProps
     if (!visible) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
       setDismissed(true);
+      // With focus on the trigger the tooltip is the innermost layer and owns this Escape.
+      // A tooltip shown only by hover hides too, but leaves the key to whatever has focus,
+      // such as an open menu or dialog (WCAG 1.4.13 only needs the tooltip to be dismissible).
+      const focusInside =
+        event.target instanceof Node && wrapper.current?.contains(event.target) === true;
+      if (focusInside) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     }
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
@@ -29,6 +45,7 @@ export function Tooltip({ content, placement = "above", children }: TooltipProps
 
   return (
     <span
+      ref={wrapper}
       className="relative inline-flex"
       data-ui-tooltip-open={visible || undefined}
       onPointerEnter={(event) => {

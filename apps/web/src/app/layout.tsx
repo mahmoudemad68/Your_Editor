@@ -1,5 +1,6 @@
 import { Inter, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { composeSansStack } from "../presentation/ui/font-stack";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
@@ -27,6 +28,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       lang="en"
       data-theme="dark"
       className={`${inter.variable} ${arabic.variable} ${mono.variable}`}
+      style={
+        {
+          "--font-ui-sans": composeSansStack(inter.style.fontFamily, arabic.style.fontFamily),
+        } as CSSProperties
+      }
     >
       <body>{children}</body>
     </html>
