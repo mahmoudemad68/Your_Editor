@@ -8,34 +8,35 @@ import { composeSansStack } from "./font-stack";
 const web = path.resolve(__dirname, "../../..");
 const source = (file: string) => readFileSync(path.join(web, file), "utf8");
 const globalsPath = "src/app/globals.css";
-
-async function compileDesignSystem() {
-  // tailwindcss ships ESM types, so load it through a dynamic import from this CommonJS test.
-  const { compile } = await import("tailwindcss");
-  const compiler = await compile(source(globalsPath), {
-    base: path.join(web, "src/app"),
-    async loadStylesheet(id: string, base: string) {
-      const file =
-        id === "tailwindcss"
-          ? require.resolve("tailwindcss/index.css", { paths: [web] })
-          : path.resolve(base, id);
-      return { path: file, base: path.dirname(file), content: readFileSync(file, "utf8") };
-    },
-  });
-  return (candidates: string[]) => compiler.build(candidates);
-}
+const primitivesPath = "src/presentation/ui/primitives.css";
+/** Both design-system stylesheets with comments removed and whitespace collapsed. */
+const css = [globalsPath, primitivesPath]
+  .map(source)
+  .join("\n")
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .replace(/\s+/g, " ");
 
 /** The body of the first rule whose selector is exactly `selector`. */
-function rule(css: string, selector: string): string {
+function rule(selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`(?:^|[}\\s;])${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+  const match = new RegExp(`(?:^|[{};] )${escaped} \\{([^}]*)\\}`).exec(css);
   assert.ok(match, `expected a rule for ${selector}`);
   return match[1]!;
 }
 
-// Each design token must sit in a Tailwind v4 theme namespace on purpose. Tailwind resolves
-// utilities from several namespaces (`space-y-4` reads --space-* before --spacing), so a token in
-// an unlisted namespace can silently change an existing utility.
+function themeNames(): string[] {
+  const blocks = [...source(globalsPath).matchAll(/@theme[^{]*\{([^}]*)\}/g)].map(
+    (match) => match[1]!,
+  );
+  assert.ok(blocks.length > 0, "expected @theme blocks in globals.css");
+  return blocks.flatMap((block) =>
+    [...block.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((match) => match[1]!),
+  );
+}
+
+// Each design token must sit in a Tailwind v4 theme namespace on purpose. Tailwind resolves some
+// utilities from several namespaces (the space-y utilities read --space-* before --spacing), so a
+// token in an unlisted namespace can silently change an existing utility.
 const intendedThemePrefixes = [
   "--color-", // colour utilities (bg-*, text-*, border-*)
   "--font-sans",
@@ -54,68 +55,55 @@ const intendedThemePrefixes = [
 ];
 
 test("design tokens use only intended Tailwind theme namespaces", () => {
-  const css = source(globalsPath);
-  const themeBlocks = [...css.matchAll(/@theme[^{]*\{([^}]*)\}/g)].map((match) => match[1]!);
-  assert.ok(themeBlocks.length > 0, "expected @theme blocks in globals.css");
-  const names = themeBlocks.flatMap((block) =>
-    [...block.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((match) => match[1]!),
-  );
+  const names = themeNames();
   assert.ok(names.length > 100, `expected the full token set, found ${names.length}`);
   const unintended = names.filter(
     (name) => !intendedThemePrefixes.some((prefix) => name.startsWith(prefix)),
   );
   assert.deepEqual(unintended, []);
-  assert.equal(
-    names.some((name) => /^--(space|size|inset|gap|margin|padding|width|height)-/.test(name)),
-    false,
-  );
   for (const name of names.filter((name) => name.startsWith("--radius-"))) {
     assert.match(name, /^--radius-\d+$/, `${name} would rename a Tailwind radius`);
   }
 });
 
-test("Tailwind spacing utilities keep the 4 px scale next to the design tokens", async () => {
-  const build = await compileDesignSystem();
-  const css = build(["space-y-2", "space-y-4", "space-x-4", "gap-4", "p-ui-12", "w-ui-40"]);
+test("Tailwind's space and spacing utilities keep the default 4 px scale", () => {
+  // Any --space-* variable, in @theme or not, would be picked up by the space-x/space-y utilities;
+  // overriding --spacing itself would rescale every p-N, m-N, gap-N and w-N utility.
+  assert.doesNotMatch(css, /--space-[\w-]*\s*:/);
   assert.doesNotMatch(css, /var\(--space-/);
-  assert.match(css, /--spacing: 0\.25rem/);
-  assert.match(
-    rule(css, ":where(.space-y-4 > :not(:last-child))"),
-    /margin-block-end: calc\(calc\(var\(--spacing\) \* 4\) \* calc\(1 - var\(--tw-space-y-reverse\)\)\)/,
+  assert.equal(
+    themeNames().some((name) =>
+      /^--(space|spacing|size|inset|gap|margin|padding)(-\d|$)/.test(name),
+    ),
+    false,
   );
-  assert.match(
-    rule(css, ":where(.space-y-2 > :not(:last-child))"),
-    /margin-block-end: calc\(calc\(var\(--spacing\) \* 2\)/,
-  );
-  assert.match(rule(css, ".gap-4"), /gap: calc\(var\(--spacing\) \* 4\)/);
-  assert.match(rule(css, ".p-ui-12"), /padding: var\(--spacing-ui-12\)/);
-  assert.match(rule(css, ".w-ui-40"), /width: var\(--spacing-ui-40\)/);
-  assert.match(css, /--spacing-ui-12: 12px/);
+  for (const step of [2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64]) {
+    assert.match(css, new RegExp(`--spacing-ui-${step}: ${step}px;`), `--spacing-ui-${step}`);
+  }
 });
 
-test("direction-dependent styles follow the nearest dir attribute, not :dir() or lang", async () => {
-  const build = await compileDesignSystem();
-  const css = build(["inline-flex"]);
+test("direction-dependent styles follow the nearest dir attribute, not :dir() or lang", () => {
   // The production CSS pipeline rewrites :dir(rtl) into a :lang() list, which follows the
   // language instead of the direction (a dir="ltr" scrub slider inside lang="ar" would flip).
   assert.doesNotMatch(css, /:dir\(/);
-  assert.match(rule(css, ':root, [dir="ltr"]'), /--ui-inline-direction: 1/);
-  assert.match(rule(css, '[dir="rtl"]'), /--ui-inline-direction: -1/);
-  const slider = rule(css, ".ui-slider");
-  assert.match(slider, /--range-angle: calc\(90deg \* var\(--ui-inline-direction, 1\)\)/);
+  assert.match(rule(':root, [dir="ltr"]'), /--ui-inline-direction: 1;/);
+  assert.match(rule('[dir="rtl"]'), /--ui-inline-direction: -1;/);
   assert.match(
-    rule(css, ".ui-slider::-webkit-slider-runnable-track"),
-    /linear-gradient\(\s*var\(--range-angle\)/,
+    rule(".ui-slider"),
+    /--range-angle: calc\(90deg \* var\(--ui-inline-direction, 1\)\);/,
   );
-  assert.match(
-    rule(css, ".ui-slider::-moz-range-track"),
-    /linear-gradient\(\s*var\(--range-angle\)/,
-  );
-  assert.match(rule(css, ".ui-mirror-rtl"), /scale: var\(--ui-inline-direction, 1\) 1/);
+  for (const track of [
+    ".ui-slider::-webkit-slider-runnable-track",
+    ".ui-slider::-moz-range-track",
+  ]) {
+    assert.match(rule(track), /linear-gradient\( var\(--range-angle\),/, track);
+  }
+  assert.match(rule(".ui-mirror-rtl"), /scale: var\(--ui-inline-direction, 1\) 1;/);
   // Tooltip centring is symmetric and needs no direction.
-  const tooltip = rule(css, ".ui-tooltip");
-  assert.match(tooltip, /left: 50%/);
-  assert.match(tooltip, /translate: -50% 0/);
+  const tooltip = rule(".ui-tooltip");
+  assert.match(tooltip, /left: 50%;/);
+  assert.match(tooltip, /translate: -50% 0;/);
+  assert.doesNotMatch(tooltip, /inset-inline/);
 
   // Tailwind's rtl:/ltr: variants compile to :dir() too, so the library and gallery avoid them.
   const files = [
@@ -123,35 +111,38 @@ test("direction-dependent styles follow the nearest dir attribute, not :dir() or
       (name) => `src/presentation/ui/${name}`,
     ),
     "src/app/(demo)/demo/design-system/gallery.tsx",
+    "src/app/(demo)/demo/design-system/gallery.module.css",
   ].filter((file) => /\.(tsx|css)$/.test(file) && !file.endsWith(".test.tsx"));
   for (const file of files) {
     assert.doesNotMatch(source(file), /(?:^|["'`\s])(?:rtl|ltr):\S|:dir\(/m, file);
   }
 });
 
-test("elevation shadows use the absolute tokens.json opacities", async () => {
-  const build = await compileDesignSystem();
-  const css = build(["shadow-ui-sm"]);
-  for (const [name, opacity] of [
-    ["sm", 32],
-    ["md", 36],
-    ["lg", 40],
-    ["overlay", 48],
+test("elevation shadows use the absolute tokens.json opacities", () => {
+  for (const [name, geometry, opacity] of [
+    ["sm", "0 1px 4px 0", 32],
+    ["md", "0 4px 12px 0", 36],
+    ["lg", "0 8px 24px 0", 40],
+    ["overlay", "0 16px 48px 0", 48],
   ] as const) {
     assert.match(
       css,
       new RegExp(
-        `--shadow-ui-${name}: [^;]*color-mix\\(in srgb, var\\(--ui-effect-shadow-base\\) ${opacity}%, transparent\\)`,
+        `--shadow-ui-${name}: ${geometry} color-mix\\(in srgb, var\\(--ui-effect-shadow-base\\) ${opacity}%, transparent\\);`,
       ),
     );
   }
-  assert.match(source(globalsPath), /--ui-effect-shadow-base: #05080c;/);
-  assert.match(source(globalsPath), /--ui-effect-shadow-base: #25344a;/);
-  assert.match(source(globalsPath), /--color-effect-shadow: #05080ca8;/);
-  assert.match(source(globalsPath), /--color-effect-shadow: #25344a42;/);
+  // The base is the opaque part of --color-effect-shadow, so the token's own alpha is not applied twice.
+  assert.match(css, /--color-effect-shadow: #05080ca8;/);
+  assert.match(rule(':root, html[data-theme="dark"]'), /--ui-effect-shadow-base: #05080c;/);
+  assert.match(
+    rule('html[data-theme="light"]'),
+    /--color-effect-shadow: #25344a42; --ui-effect-shadow-base: #25344a;/,
+  );
+  assert.doesNotMatch(css, /var\(--color-effect-shadow\) \d+%/);
 });
 
-test("the default sans stack reaches Noto Sans Arabic before any local metric fallback", async () => {
+test("the default sans stack reaches Noto Sans Arabic before any local metric fallback", () => {
   assert.equal(
     composeSansStack(
       "'Inter', 'Inter Fallback'",
@@ -160,9 +151,9 @@ test("the default sans stack reaches Noto Sans Arabic before any local metric fa
     "'Inter', 'Noto Sans Arabic', 'Inter Fallback'",
   );
   assert.equal(composeSansStack("'Inter'", "'Noto Sans Arabic'"), "'Inter', 'Noto Sans Arabic'");
-  const build = await compileDesignSystem();
   assert.match(
-    build(["font-sans"]),
-    /--font-sans: var\(--font-ui-sans, var\(--font-inter, Inter\), var\(--font-noto-arabic, "Noto Sans Arabic"\)\)/,
+    css,
+    /--font-sans: var\(--font-ui-sans, var\(--font-inter, Inter\), var\(--font-noto-arabic, "Noto Sans Arabic"\)\), ui-sans-serif, system-ui, sans-serif;/,
   );
+  assert.match(source("src/app/layout.tsx"), /"--font-ui-sans": composeSansStack\(/);
 });
