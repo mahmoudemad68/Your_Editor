@@ -1,13 +1,13 @@
-import "../dom-setup";
+import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { createDemoWorkspace } from "../../infrastructure/demo/workspace";
-import { MediaLibrary } from "../media-library";
-import { validateMediaFile, MAX_MEDIA_BYTES } from "../upload-policy";
-import { RunPage } from "../runs/run-pages";
-import { WorkspaceProvider } from "../workspace/workspace-provider";
-import { waveformColumns } from "./waveform";
+import { createDemoWorkspace } from "../infrastructure/demo/workspace";
+import { MediaLibrary } from "../presentation/media-library";
+import { validateMediaFile, MAX_MEDIA_BYTES } from "../presentation/upload-policy";
+import { RunPage } from "../presentation/runs/run-pages";
+import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { waveformColumns } from "../presentation/media/waveform";
 
 afterEach(cleanup);
 
@@ -124,4 +124,37 @@ test("upload limits and waveform use supported inputs and source positions", () 
       [479, { minimum: 0, maximum: 0 }],
     ],
   );
+});
+
+test("live runs show the planner capability without requesting run or prompt data", async () => {
+  const { LiveWorkspaceClient } = await import("./workspace-client");
+  const liveProject = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
+  const fetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    requests.push(url);
+    if (url === "/auth/me") return Response.json({ id: liveProject, email: "reader@example.test" });
+    if (url === "/api/projects")
+      return Response.json({
+        ok: true,
+        data: [
+          { id: liveProject, name: "Live project", role: "viewer", createdAt: "0", updatedAt: "0" },
+        ],
+      });
+    throw new Error("Unexpected request");
+  };
+  try {
+    render(
+      <LiveWorkspaceClient>
+        <RunPage projectId={liveProject} />
+      </LiveWorkspaceClient>,
+    );
+    await screen.findByText("PLANNER_NOT_CONFIGURED");
+    assert.equal(screen.queryByText("45-second Reel edit"), null);
+    assert.equal(screen.queryByRole("link", { name: "Prompt history" }), null);
+    assert.deepEqual(requests, ["/auth/me", "/api/projects"]);
+  } finally {
+    globalThis.fetch = fetch;
+  }
 });
