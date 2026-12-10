@@ -40,3 +40,7 @@ EDITAGENT_DEMO_MODE=enabled pnpm --filter @editagent/web dev
 Then open `http://localhost:3000/demo`. Only the exact value `enabled` turns the demo on; any other value, or no value, keeps every `/demo` route a 404. No query parameter, header or cookie can enable it. No compose, staging, release or infrastructure configuration sets the flag, and a test (`apps/web/src/composition/demo-mode-deployment.test.ts`) fails if one does.
 
 Every demo page carries the banner **Demo data — simulated operations**. Demo data is synthetic and authored; nothing in the demo uploads media, calls an AI model or renders video.
+
+## Branch-name exception (B2)
+
+Batch B2 commits were made on `t3/b2-live-demo-architecture` instead of `ui/b2-architecture`, because `ui/b2-architecture` was held by an idle worktree. The local integration branch `feat/ui-product-experience` was created at the B2 remediation (UI-B2R) tip, pending the independent QA re-check.
