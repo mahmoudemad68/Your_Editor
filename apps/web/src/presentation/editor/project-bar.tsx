@@ -121,7 +121,9 @@ export function ProjectBar({
       ) : null}
       {onReload ? (
         <Button variant="ghost" size="sm" disabled={reloadDisabled} onClick={onReload}>
-          Reload <span className="max-xl:sr-only">saved timeline</span>
+          <span>
+            Reload<span className="max-xl:sr-only"> saved timeline</span>
+          </span>
         </Button>
       ) : null}
       <div className="ms-auto flex flex-wrap items-center gap-ui-8">
