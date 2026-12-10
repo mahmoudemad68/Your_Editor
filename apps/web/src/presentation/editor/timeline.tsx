@@ -38,6 +38,7 @@ import {
   percent,
   seconds,
   snapToFrame,
+  stepFrameIndex,
   timecode,
   type FrameRate,
 } from "./time";
@@ -178,7 +179,6 @@ function Ruler({
   );
   const tick = divisions.find((value) => value * 6n >= visible) ?? 3600_000_000n;
   const count = Number(span / tick) + 1;
-  const frame = (1_000_000n * BigInt(rate.denominator)) / BigInt(rate.numerator) || 1n;
   return (
     <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
       {Array.from({ length: count }, (_, index) => {
@@ -211,9 +211,11 @@ function Ruler({
         onKeyDown={(event) => {
           let next: bigint | null = null;
           const now = clock.get();
-          const step = event.shiftKey ? frame * 10n : frame;
-          if (event.key === "ArrowRight" || event.key === "ArrowUp") next = now + step;
-          else if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = now - step;
+          const frames = event.shiftKey ? 10n : 1n;
+          if (event.key === "ArrowRight" || event.key === "ArrowUp")
+            next = stepFrameIndex(now, frames, rate, duration);
+          else if (event.key === "ArrowLeft" || event.key === "ArrowDown")
+            next = stepFrameIndex(now, -frames, rate, duration);
           else if (event.key === "Home") next = 0n;
           else if (event.key === "End") next = duration;
           else if (event.key === "PageUp") next = now + 1_000_000n;

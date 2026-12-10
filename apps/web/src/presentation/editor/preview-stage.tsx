@@ -17,7 +17,13 @@ import { cn } from "../cn";
 import { Button, IconButton } from "../ui/button";
 import { SegmentedControl } from "../ui/tabs";
 import { type PreviewClock, usePreviewTime } from "./preview-clock";
-import { clampUs, snapToFrame, timecode, type FrameRate, type TimelineClipData } from "./time";
+import {
+  snapToFrame,
+  stepFrameIndex,
+  timecode,
+  type FrameRate,
+  type TimelineClipData,
+} from "./time";
 import type { TimelineItem } from "./track-model";
 
 export type PreviewView = "composition" | "source";
@@ -109,7 +115,6 @@ export function PreviewStage({
   );
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
-  const frame = (1_000_000n * BigInt(rate.denominator)) / BigInt(rate.numerator) || 1n;
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
   const clipOut = clip ? BigInt(clip.outPoint) : 0n;
@@ -190,8 +195,7 @@ export function PreviewStage({
 
   function stepFrames(frames: number) {
     setPlaying(false);
-    const at = snapToFrame(clock.get(), rate) + BigInt(frames) * frame;
-    clock.seek(clampUs(snapToFrame(clampUs(at, duration), rate), duration));
+    clock.seek(stepFrameIndex(clock.get(), BigInt(frames), rate, duration));
   }
 
   function toggle() {

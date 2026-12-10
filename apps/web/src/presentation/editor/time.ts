@@ -56,3 +56,13 @@ export function snapToFrame(us: bigint, rate: FrameRate): bigint {
 export function clampUs(us: bigint, max: bigint): bigint {
   return us < 0n ? 0n : us > max ? max : us;
 }
+
+/**
+ * Moves `frames` whole frames from the frame that contains `us`, by frame index (exact for
+ * non-integer frame durations such as 30000/1001), clamped to [0, max] and frame-snapped.
+ */
+export function stepFrameIndex(us: bigint, frames: bigint, rate: FrameRate, max: bigint): bigint {
+  const index = frameAt(us, rate) + frames;
+  const at = index > 0n ? frameUs(index, rate) : 0n;
+  return snapToFrame(clampUs(at, max), rate);
+}

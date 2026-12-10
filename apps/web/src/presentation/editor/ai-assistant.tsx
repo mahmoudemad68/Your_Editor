@@ -136,6 +136,8 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
     availability && !availability.available
       ? availability.message
       : "AI planning is not configured for this workspace.";
+  const reason =
+    availability && !availability.available ? availability.reason : "PLANNER_NOT_CONFIGURED";
   return (
     <div className="grid gap-ui-12 p-ui-12">
       <h3 className="text-sm font-semibold">AI assistant</h3>
@@ -143,11 +145,11 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
         variant="info"
         title="AI editing is not available here"
         description={message}
-        data-reason="PLANNER_NOT_CONFIGURED"
+        data-reason={reason}
       />
       <p className="ui-caption text-text-secondary">
-        Reason code <code className="timecode">PLANNER_NOT_CONFIGURED</code>. The live editor never
-        shows simulated plans. Manual trim, split, captions and rendering keep working.
+        Reason code <code className="timecode">{reason}</code>. The live editor never shows
+        simulated plans. Manual trim, split, captions and rendering keep working.
       </p>
       <p>
         <a
