@@ -1,4 +1,5 @@
 import "../presentation/dom-setup";
+import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -127,7 +128,6 @@ test("upload limits and waveform use supported inputs and source positions", () 
 });
 
 test("live runs show the planner capability without requesting run or prompt data", async () => {
-  const { LiveWorkspaceClient } = await import("./workspace-client");
   const liveProject = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
   const fetch = globalThis.fetch;
   const requests: string[] = [];
