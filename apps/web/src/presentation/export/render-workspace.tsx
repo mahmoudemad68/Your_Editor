@@ -213,6 +213,7 @@ export function RenderWorkspace({
           jobId={selected}
           projectName={project.name}
           canCancel={canRender}
+          editorHref={editorHref}
           headingLevel={1}
           focusOnMount={!jobId}
           {...(jobId ? { historyHref } : { onHistory: showHistory })}
@@ -238,14 +239,9 @@ function ExportLayout({
   children: ReactNode;
 }) {
   const copy = exportCopy(locale);
-  const Header = demo ? "div" : "header";
+  const Header = demo ? "nav" : "header";
   const destinations = [
-    ...(!demo
-      ? [
-          { label: copy.overview, href: root, Icon: FolderOpen },
-          { label: copy.media, href: root + "#media", Icon: Film },
-        ]
-      : []),
+    ...(!demo ? [{ label: copy.overview, href: root, Icon: FolderOpen }] : []),
     { label: copy.editor, href: `${root}/editor`, Icon: Layers },
     ...(!demo ? [{ label: copy.runs, href: `${root}/runs`, Icon: Sparkles }] : []),
     { label: copy.exports, href: historyHref, Icon: Download },
@@ -256,7 +252,10 @@ function ExportLayout({
       dir={locale === "ar" ? "rtl" : "ltr"}
       className="min-h-dvh bg-bg text-text-primary"
     >
-      <Header className="flex min-h-[60px] flex-wrap items-center justify-between gap-ui-8 border-be border-line bg-surface-raised px-ui-16 sm:px-ui-28">
+      <Header
+        aria-label={demo ? copy.projects : undefined}
+        className="flex min-h-[60px] flex-wrap items-center justify-between gap-ui-8 border-be border-line bg-surface px-ui-16 sm:px-ui-28"
+      >
         <Link
           href={demo ? "/demo" : "/"}
           className="ui-label inline-flex min-h-ui-36 items-center gap-ui-8 rounded-6"
@@ -264,12 +263,12 @@ function ExportLayout({
           <Film size={20} aria-hidden="true" />
           {locale === "ar" ? "محرّر الفيديو" : productLabel()}
         </Link>
-        <p className="ui-caption text-text-secondary">
+        <p className="ui-caption min-w-0 wrap-anywhere text-text-secondary">
           <bdi>{project.name}</bdi>
         </p>
       </Header>
       <div className="min-w-0 md:grid md:min-h-[calc(100dvh-60px)] md:grid-cols-[224px_minmax(0,1fr)]">
-        <aside className="min-w-0 border-be border-line bg-surface-raised p-ui-16 md:border-e md:border-be-0 md:pt-ui-28">
+        <aside className="min-w-0 border-be border-line bg-surface p-ui-16 md:border-e md:border-be-0 md:pt-ui-28">
           <p className="ui-caption hidden font-semibold tracking-wide text-text-secondary uppercase md:block">
             {copy.project}
           </p>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
 import { Banner } from "../ui/banner";
@@ -10,7 +11,7 @@ import { StatusBadge } from "../ui/badge";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { exportCopy, type ExportLocale } from "./export-copy";
 import { ExportReceipt } from "./export-receipt";
-import { isTerminalRender, type DemoExportSettings } from "./export-model";
+import { isTerminalRender, sampleCaptionsFor } from "./export-model";
 import { useRenderTracking } from "./use-render-tracking";
 
 interface RenderActivityProps {
@@ -20,10 +21,10 @@ interface RenderActivityProps {
   locale?: ExportLocale;
   initialJob?: EditorRender;
   timeline?: EditorTimeline;
-  demoCaptions?: DemoExportSettings["captions"];
   canCancel?: boolean;
   retry?: () => void;
   historyHref?: string;
+  editorHref?: string;
   onHistory?: () => void;
   focusOnMount?: boolean;
   headingLevel?: 1 | 2;
@@ -58,10 +59,10 @@ function TrackedRenderActivity({
   locale = "en",
   initialJob,
   timeline,
-  demoCaptions,
   canCancel = false,
   retry,
   historyHref,
+  editorHref,
   onHistory,
   focusOnMount = false,
   headingLevel = 2,
@@ -133,7 +134,11 @@ function TrackedRenderActivity({
   }
 
   const finished = job?.status === "Completed";
+  const announcedProgress =
+    progress === undefined || cancelling ? null : liveAmount.format(Math.floor(progress / 10) / 10);
+  const recoverable = job?.status === "Failed" || job?.status === "Cancelled";
   const running = job?.status === "Running";
+  const encoding = running && (demo || (progress ?? 0) > 0);
   const format = demo ? copy.sampleMp4 : copy.codec;
   const failure = demo
     ? copy.demoFailure
@@ -149,6 +154,7 @@ function TrackedRenderActivity({
     >
       <p role="status" aria-atomic="true" className="sr-only">
         {finished && locale === "en" ? "Completed" : title}
+        {announcedProgress && ` · ${announcedProgress}`}
       </p>
       <p className="ui-caption font-semibold tracking-wide text-text-secondary uppercase">
         {copy.activity}
@@ -163,7 +169,7 @@ function TrackedRenderActivity({
       <p className="ui-body mt-ui-4 text-text-secondary">
         <bdi>{projectName}</bdi> · {demo ? copy.sample : copy.saved}
       </p>
-      <div className="mt-ui-24 grid min-w-0 gap-ui-16 rounded-12 border border-line bg-surface-raised p-ui-16 sm:p-ui-24">
+      <div className="mt-ui-24 grid min-w-0 gap-ui-16 rounded-12 border border-line bg-surface p-ui-16 sm:p-ui-24">
         <div className="flex flex-wrap items-center justify-between gap-ui-8">
           <p className="font-semibold">
             <bdi>{format}</bdi>
@@ -189,7 +195,13 @@ function TrackedRenderActivity({
         {job && active && !cancelling && (
           <Progress
             label={
-              running ? copy.encoding : job.status === "Retrying" ? copy.retrying : copy.waiting
+              running
+                ? encoding
+                  ? copy.encoding
+                  : copy.prepare
+                : job.status === "Retrying"
+                  ? copy.retrying
+                  : copy.waiting
             }
             {...(progress === undefined ? { state: "indeterminate" } : { value: progress })}
             workingLabel={copy.calculating}
@@ -199,15 +211,11 @@ function TrackedRenderActivity({
         {(running || finished) && !cancelling && (
           <ol aria-label={copy.activity} className="grid gap-ui-12">
             {[
-              [
-                copy.prepare,
-                copy.prepareText,
-                finished || progress !== undefined ? "ready" : "processing",
-              ],
+              [copy.prepare, copy.prepareText, finished || encoding ? "ready" : "processing"],
               [
                 copy.encode,
                 copy.encodeText,
-                finished ? "ready" : progress === undefined ? "queued" : "processing",
+                finished ? "ready" : encoding ? "processing" : "queued",
               ],
               [copy.verify, copy.verifyText, finished ? "ready" : "queued"],
             ].map(([stage, description, state]) => (
@@ -251,12 +259,13 @@ function TrackedRenderActivity({
           </p>
         )}
         {job?.status === "Failed" && <Banner variant="error" description={failure} />}
-        {cancelError && !finished && (
+        {cancelError && active && (
           <Banner variant="error" role="alert" description={copy.requestFailed} />
         )}
         {finished && (
           <ExportReceipt
-            {...{ projectId, jobId, exports, locale, demoCaptions, timeline }}
+            {...{ projectId, jobId, exports, locale, timeline }}
+            demoCaptions={demo ? sampleCaptionsFor(exports, jobId) : undefined}
             mode={mode.kind}
           />
         )}
@@ -279,14 +288,19 @@ function TrackedRenderActivity({
               restoreFocus={() => (cancelButton.current ?? heading.current)?.focus()}
             />
           )}
-          {job && (job.status === "Failed" || job.status === "Cancelled") && retry && (
+          {recoverable && retry && (
             <Button size="md" variant="primary" onClick={retry}>
               {copy.retry}
             </Button>
           )}
+          {recoverable && !retry && editorHref && (
+            <Button asChild size="md" variant="primary">
+              <Link href={editorHref}>{copy.backEditor}</Link>
+            </Button>
+          )}
           {historyHref && !onHistory && (
             <Button asChild size="md" variant="ghost">
-              <a href={historyHref}>{copy.viewHistory}</a>
+              <Link href={historyHref}>{copy.viewHistory}</Link>
             </Button>
           )}
           {onHistory && (

@@ -158,7 +158,7 @@ export function ExportDialog({
                   })
                 }
               >
-                <option value="burn">{copy.burnIn}</option>
+                <option value="burn">{copy.sampleBurn}</option>
                 <option value="burn-srt">{copy.burnSrt}</option>
                 <option value="burn-vtt">{copy.burnVtt}</option>
                 <option value="srt">{copy.srtOnly}</option>

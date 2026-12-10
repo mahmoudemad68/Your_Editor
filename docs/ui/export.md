@@ -38,14 +38,36 @@ Mount the components inside the existing `WorkspaceProvider`. No transport, new 
 ## Graphify impact
 
 - `job-progress.tsx` fans out to media upload, the project screen, and the inspection job tests. It keeps its existing `MediaJobProgress` API and behavior. The export tracker uses the same workspace-provided `ProjectJobEventStream`.
-- `TimelineExports` and its controller own live start/read/cancel/download/validation. The editor proxy owns the same-origin allowlist; the job proxy also serves media subscribers. These server implementations remain in use.
+- `TimelineExports` and its controller own live start/read/cancel/download/validation. The editor proxy owns the same-origin allowlist. The job proxy also serves media subscribers. These server implementations remain in use.
 - `RendersPage` was an isolated route placeholder. The demo exports workspace now shares the B2 provider for the project layout. Existing per-page demo wrappers reuse that provider for the same scenario.
 - `ManualEditor` is entered from the editor page and exercised by the workspace route and manual editor tests. The orchestrator owns integration with B3.
 
 ## Design differences and gaps
 
 - The dialog uses source values in read-only rows, with a callout for unavailable live options. The demo options are native selects.
-- Active render and history use regional navigation built for the export route. The shared editor and activity drawer integration is pending. Live history has no server list. Known jobs can still be tracked and downloaded.
+- Activity and history use the export route’s navigation and omit the stand-alone Media destination, which has no list route on B2. The shared editor and activity drawer integration is pending. Live history has no server list. Known jobs can still be tracked and downloaded.
 - Live estimates remain indeterminate and a stage only advances as far as the reported values justify. The live API omits detailed failure reasons and the validation receipt. The UI shows the stream’s safe processing failure when received, or says no detail was available.
-- The sample history is empty before the first render. Demo history lasts for the project provider’s lifetime and a full reload creates a fresh sample workspace.
-- In progress on this branch. Unit checks and the requested Next build retry passed at this checkpoint. Browser evidence and the final check record are pending.
+- The sample history is empty before the first render. Demo history and each job’s caption choice last for the project provider’s lifetime. A full reload creates a fresh sample workspace.
+- The current sign-in return-target allowlist keeps the live renders pathname and drops the query. An expired session can return to the history page, from which the user can reopen the job link.
+- Standalone activity reached by a job link may lack saved timeline metadata. Its receipt displays saved version and duration only when the current UI submitted that exact snapshot. Retry from an individually opened live job leads back to the editor to choose a saved version.
+- On the B2 base, the standalone render page reads direction and theme from the document. The Arabic demo opens in Arabic by default. The editor can explicitly pass its current locale. B4 applies the account preference to the document root.
+
+## Verification
+
+| Command                                                        | Result                                                                                     |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pnpm install --frozen-lockfile`                               | Exit 0                                                                                     |
+| `pnpm --filter @editagent/web typecheck`                       | Exit 0                                                                                     |
+| `pnpm --filter @editagent/web test`                            | Exit 0, 215 passed                                                                         |
+| `pnpm --filter @editagent/web build`                           | Initial exit 1 with the pinned Next 16.4.1 `SecurityFatalError`. Identical retry exited 0. |
+| `pnpm exec turbo run build --filter='!@editagent/web'`         | Exit 0, 13 successful targets                                                              |
+| `pnpm architecture`                                            | Exit 0 following the dependency build                                                      |
+| `pnpm exec prettier --check --ignore-unknown` on changed paths | Exit 0                                                                                     |
+| `pnpm exec eslint apps/web --max-warnings=0`                   | Exit 0                                                                                     |
+| `pnpm --filter @editagent/web check:api-client`                | Exit 0. Generated client diff is empty.                                                    |
+
+The production build ran with `next start`. Chromium exercised live flows through a mock upstream and demo flows through the B2 adapters. The browser verified keyboard focus containment and return, one active SSE connection, cancellation and failure, authorized-link refresh and expiry, MP4 and VTT file contents, no live requests during demo navigation, RTL, light, 390 px, and real 404 status for a wrongly cased demo flag. The axe report has zero violations across 22 states. Axe also requested manual checks for the Radix confirmation focus and for captions in live media. Keyboard automation covered the former. Live media caption availability depends on the saved timeline.
+
+Chromium 159 and Firefox 151 passed the dialog and focus-return smoke at 1440, 1280, 1024, 768 and 390 px. Playwright could not launch WebKit on this host because required GTK and GStreamer libraries are missing.
+
+Evidence is in `.local/ui-program/evidence/ui-b8/` in the shared project checkout. It includes 23 screenshots, the axe report, browser logs and reproduction scripts. No graduation-demo, caption-demo, or walking-skeleton Playwright spec was edited. The full production-stack browser suites were outside this mock-upstream run.

@@ -1,3 +1,4 @@
+import type { ExportsPort } from "../../contracts/exports-port";
 import { isDemoId, isUuidV7 } from "../../contracts/identifiers";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
 
@@ -55,3 +56,22 @@ export function savedDuration(durationUs: string) {
   const seconds = String((ms / 1000n) % 60n).padStart(2, "0");
   return `${minutes}:${seconds}.${String(ms % 1000n).padStart(3, "0")}`;
 }
+
+// Presentation choices travel with a simulated job as long as its project workspace exists.
+const sampleCaptions = new WeakMap<ExportsPort, Map<string, DemoExportSettings["captions"]>>();
+
+export function rememberSampleCaptions(
+  exports: ExportsPort,
+  jobId: string,
+  choice: DemoExportSettings["captions"],
+) {
+  let choices = sampleCaptions.get(exports);
+  if (!choices) {
+    choices = new Map();
+    sampleCaptions.set(exports, choices);
+  }
+  choices.set(jobId, choice);
+}
+
+export const sampleCaptionsFor = (exports: ExportsPort, jobId: string) =>
+  sampleCaptions.get(exports)?.get(jobId);

@@ -11,6 +11,7 @@ import {
   demoDefaults,
   isExportId,
   isTerminalRender,
+  rememberSampleCaptions,
   type DemoExportSettings,
   type ExportBlocker,
 } from "./export-model";
@@ -56,7 +57,6 @@ export function ExportFlow({
   const [submission, setSubmission] = useState<{
     job: EditorRender;
     timeline: EditorTimeline;
-    captions: DemoExportSettings["captions"];
   } | null>(null);
   const [pending, setPending] = useState(false);
   const [active, setActive] = useState(false);
@@ -112,7 +112,9 @@ export function ExportFlow({
       if (result.kind === "success" && isExportId(mode.kind, result.data.jobId)) {
         idempotency.current = null;
         setActive(!isTerminalRender(result.data));
-        setSubmission({ job: result.data, timeline, captions: settings.captions });
+        if (mode.kind === "demo")
+          rememberSampleCaptions(exports, result.data.jobId, settings.captions);
+        setSubmission({ job: result.data, timeline });
         setOpen(false);
         onRenderAccepted?.(result.data);
       } else if (result.kind === "conflict") {
@@ -157,7 +159,6 @@ export function ExportFlow({
       jobId={submission.job.jobId}
       initialJob={submission.job}
       timeline={submission.timeline}
-      demoCaptions={submission.captions}
       canCancel={canRender}
       focusOnMount
       onActiveChange={setActive}

@@ -81,11 +81,11 @@ export function RenderHistory({
           </Button>
         </Banner>
       ) : !result.data.length ? (
-        <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface-raised p-ui-24 text-text-secondary">
+        <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface p-ui-24 text-text-secondary">
           {copy.emptyHistory}
         </p>
       ) : (
-        <ul className="mt-ui-24 divide-y divide-line rounded-12 border border-line bg-surface-raised">
+        <ul className="mt-ui-24 divide-y divide-line rounded-12 border border-line bg-surface">
           {result.data.map((row) => {
             const status = renderStatus(row.status, locale);
             const time = exportDate(row.createdAt, locale);

@@ -87,10 +87,11 @@ export class DemoExportSimulator {
         this.update(job, "Running", 1);
         const stopFinal = this.runtime.schedule(
           () => this.update(job, fails ? "Failed" : "Completed", 1),
-          2,
+          // Leave time to inspect progress and confirm cancellation in the sample workspace.
+          16,
         );
         job.stop = stopFinal;
-      });
+      }, 2);
       job.stop = stopRunning;
       return success({ ...job.view });
     });
