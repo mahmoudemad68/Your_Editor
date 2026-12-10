@@ -1,25 +1,13 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { EditorDownload, EditorRender, EditorTimeline } from "../editor-contract";
-import type { ApiResult } from "../project-contract";
 import type { JobEventStream } from "../job-contract";
 import { browserEditorApi, type EditorApi } from "./editor-api";
 import { projectJobEvents } from "./job-event-stream";
 import { Button } from "./ui/button";
 import { CaptionControls } from "./caption-controls";
 
-export function secondsToUs(text: string): string {
-  const match = /^(0|[1-9][0-9]{0,3})(?:\.([0-9]{1,6}))?$/.exec(text);
-  if (!match || match[0] !== text)
-    throw new Error("Enter non-negative seconds with at most six decimal places.");
-  return String(BigInt(match[1]!) * 1_000_000n + BigInt((match[2] ?? "").padEnd(6, "0")));
-}
-function seconds(value: string) {
-  const us = BigInt(value);
-  return `${us / 1_000_000n}.${String(us % 1_000_000n).padStart(6, "0")}`.replace(/\.?0+$/, "");
-}
-const terminal = (job: EditorRender | null) =>
-  job && ["Completed", "Failed", "Cancelled"].includes(job.status);
+import { seconds } from "./editor/time";
+import { useEditorController } from "./editor/use-editor-controller";
+export { secondsToUs } from "./editor/time";
 
 export function ManualEditor({
   projectId,
@@ -34,159 +22,30 @@ export function ManualEditor({
   api?: EditorApi;
   stream?: JobEventStream;
 }) {
-  const [stored, setStored] = useState<EditorTimeline | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [start, setStart] = useState("0"),
-    [end, setEnd] = useState("0"),
-    [split, setSplit] = useState("0");
-  const [error, setError] = useState<string | null>(null),
-    [busy, setBusy] = useState(false);
-  const [job, setJob] = useState<EditorRender | null>(null);
-  const [download, setDownload] = useState<EditorDownload | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const active = useRef<AbortController | null>(null);
-  const renderRequest = useRef<string | null>(null);
-  const clips = stored?.timeline.tracks.flatMap((t) => t.clips) ?? [];
-  const clip = clips.find((c) => c.id === selected) ?? clips[0];
-  const clipId = clip?.id,
-    clipIn = clip?.inPoint,
-    clipOut = clip?.outPoint,
-    clipStart = clip?.timelineStartUs;
-  const running = Boolean(job && !terminal(job));
-
-  const accept = useCallback(<T,>(result: ApiResult<T>): T | null => {
-    if (result.ok) return result.data;
-    setError(result.message);
-    if ([401, 403, 404].includes(result.status)) {
-      setStored(null);
-      setJob(null);
-      setDownload(null);
-    }
-    return null;
-  }, []);
-
-  const load = useCallback(
-    async (id: string) => {
-      active.current?.abort();
-      const controller = new AbortController();
-      active.current = controller;
-      setBusy(true);
-      setError(null);
-      setDownload(null);
-      const result = await api.read(projectId, id, controller.signal);
-      if (!controller.signal.aborted) {
-        const next = accept(result);
-        if (next) setStored(next);
-        setBusy(false);
-      }
-    },
-    [accept, api, projectId],
-  );
-  useEffect(() => {
-    if (initialTimelineId) void load(initialTimelineId);
-    return () => active.current?.abort();
-  }, [initialTimelineId, load]);
-  // Initialize a changed clip before paint, so a late passive effect cannot erase user input.
-  useLayoutEffect(() => {
-    if (!clipId || clipIn === undefined || clipOut === undefined || clipStart === undefined) return;
-    const a = BigInt(clipStart),
-      b = a + BigInt(clipOut) - BigInt(clipIn);
-    setStart(seconds(String(a)));
-    setEnd(seconds(String(b)));
-    setSplit(seconds(String((a + b) / 2n)));
-  }, [clipId, clipIn, clipOut, clipStart]);
-
-  useEffect(() => {
-    if (!job || terminal(job)) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      const result = await api.job(projectId, job.jobId, controller.signal);
-      if (controller.signal.aborted) return;
-      const next = accept(result);
-      if (next) setJob(next);
-      if (!next || !terminal(next)) timer = setTimeout(() => void refresh(), 1500);
-    };
-    timer = setTimeout(() => void refresh(), 500);
-    const stop = stream.subscribe(projectId, {
-      reconcile: () => {},
-      event: (event) => {
-        if (event.jobId === job.jobId && event.kind === "progress") setProgress(event.percentage);
-      },
-    });
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      stop();
-    };
-  }, [api, projectId, job?.jobId, job?.status, accept, stream]);
-
-  async function mutate(operation: "create" | "trim" | "split" | "render" | "cancel" | "download") {
-    active.current?.abort();
-    const controller = new AbortController();
-    active.current = controller;
-    setBusy(true);
-    setError(null);
-    const take = <T,>(result: ApiResult<T>) => (controller.signal.aborted ? null : accept(result));
-    try {
-      if (operation === "create" && mediaId) {
-        const next = take(await api.create(projectId, mediaId, controller.signal));
-        if (controller.signal.aborted) return;
-        if (next) {
-          setStored(next);
-          const url = new URL(window.location.href);
-          url.searchParams.set("timeline", next.timeline.id);
-          window.history.replaceState(null, "", url);
-        }
-      } else if ((operation === "trim" || operation === "split") && stored && clip) {
-        const body = {
-          stateSha256: stored.stateSha256,
-          clipId: clip.id,
-          ...(operation === "trim"
-            ? { startUs: secondsToUs(start), endUs: secondsToUs(end) }
-            : { atUs: secondsToUs(split) }),
-        };
-        const next = take(
-          await api.edit(projectId, stored.timeline.id, operation, body, controller.signal),
-        );
-        if (!controller.signal.aborted && next) {
-          setStored(next);
-          setDownload(null);
-          setJob(null);
-          renderRequest.current = null;
-        }
-      } else if (operation === "render" && stored) {
-        renderRequest.current ??= `req_${crypto.randomUUID().replace(/-/g, "")}`;
-        const next = take(
-          await api.render(
-            projectId,
-            stored.timeline.id,
-            stored.stateSha256,
-            renderRequest.current,
-            controller.signal,
-          ),
-        );
-        if (!controller.signal.aborted && next) {
-          setJob(next);
-          setDownload(null);
-          setProgress(null);
-          renderRequest.current = null;
-        }
-      } else if (operation === "cancel" && job) {
-        const next = take(await api.cancel(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) setJob(next);
-      } else if (operation === "download" && job?.status === "Completed") {
-        const next = take(await api.download(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) setDownload(next);
-      }
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setError(error instanceof Error ? error.message : "The edit could not be completed.");
-    } finally {
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
-
+  const {
+    stored,
+    clip,
+    clips,
+    setSelected,
+    start,
+    setStart,
+    end,
+    setEnd,
+    split,
+    setSplit,
+    error,
+    busy,
+    setBusy,
+    job,
+    download,
+    progress,
+    running,
+    load,
+    mutate,
+    onSaved,
+    onUnavailable,
+    onCaptionFailure,
+  } = useEditorController({ projectId, mediaId, initialTimelineId, api, stream });
   return (
     <main className="min-w-0 px-4 py-6 md:px-8">
       <a href={`/projects/${encodeURIComponent(projectId)}`} className="text-sm text-muted">
@@ -295,16 +154,9 @@ export function ManualEditor({
             assetId={clip?.sourceId ?? null}
             disabled={busy || running}
             onBusyChange={setBusy}
-            onUnavailable={() => {
-              setStored(null);
-              setJob(null);
-              setDownload(null);
-            }}
-            onSaved={(next) => {
-              setStored(next);
-              setDownload(null);
-              setJob(null);
-            }}
+            onUnavailable={onUnavailable}
+            onSaved={onSaved}
+            onFailure={onCaptionFailure}
           />
           {job ? (
             <section

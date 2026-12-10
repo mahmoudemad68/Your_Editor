@@ -13,8 +13,10 @@ export interface EditorTimeline {
     };
     tracks: {
       id: string;
+      kind?: "video" | "audio" | "text" | "overlay";
       clips: {
         id: string;
+        label?: string;
         sourceId: string | null;
         inPoint: string;
         outPoint: string;

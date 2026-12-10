@@ -19,6 +19,7 @@ export function CaptionControls({
   onSaved,
   onUnavailable,
   onBusyChange,
+  onFailure,
   api = request,
 }: {
   projectId: string;
@@ -27,6 +28,7 @@ export function CaptionControls({
   disabled: boolean;
   onSaved: (value: EditorTimeline) => void;
   onUnavailable?: () => void;
+  onFailure?: (status: number) => void;
   onBusyChange?: (busy: boolean) => void;
   api?: Api;
 }) {
@@ -77,6 +79,7 @@ export function CaptionControls({
   };
   const take = <T,>(r: ApiResult<T>): T => {
     if (!r.ok) {
+      onFailure?.(r.status);
       if ([401, 403, 404].includes(r.status)) onUnavailable?.();
       throw new Error(r.message);
     }
