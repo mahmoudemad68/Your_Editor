@@ -1,0 +1,128 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { CapabilityOutcome } from "../../contracts/capability-outcome";
+import type { RenderHistoryEntry } from "../../contracts/history-port";
+import { Banner } from "../ui/banner";
+import { Button } from "../ui/button";
+import { StatusBadge } from "../ui/badge";
+import { useWorkspace } from "../workspace/workspace-provider";
+import { exportCopy, exportDate, type ExportLocale } from "./export-copy";
+import { isExportId } from "./export-model";
+import { renderStatus } from "./render-activity";
+
+export function RenderHistory({
+  projectId,
+  locale,
+  onSelect,
+}: {
+  projectId: string;
+  locale: ExportLocale;
+  onSelect: (jobId: string) => void;
+}) {
+  const { mode, history } = useWorkspace();
+  const copy = exportCopy(locale);
+  const available = history.availability.listRenders.available;
+  const [result, setResult] = useState<CapabilityOutcome<readonly RenderHistoryEntry[]> | null>(
+    null,
+  );
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    if (!available || !isExportId(mode.kind, projectId)) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const { signal } = controller;
+    async function read() {
+      try {
+        const outcome = await history.listRenders(projectId, { signal });
+        if (signal.aborted) return;
+        setResult(outcome);
+        if (
+          outcome.kind === "success" &&
+          outcome.data.some(
+            ({ status }) => status === "Queued" || status === "Running" || status === "Retrying",
+          )
+        ) {
+          timer = setTimeout(() => void read(), 1500);
+        }
+      } catch {
+        if (!signal.aborted) setResult({ kind: "error", message: "", retryable: true });
+      }
+    }
+    void read();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [available, history, mode.kind, projectId, reload]);
+
+  return (
+    <section aria-label={copy.history}>
+      <p className="ui-caption font-semibold tracking-wide text-text-secondary uppercase">
+        {copy.projectExports}
+      </p>
+      <h1 tabIndex={-1} className="mt-ui-4 text-2xl font-semibold tracking-tight sm:text-[2rem]">
+        {copy.history}
+      </h1>
+      <p className="ui-body mt-ui-4 text-text-secondary">
+        {mode.kind === "demo" ? copy.sampleHistory : copy.historyDescription}
+      </p>
+      {!available ? (
+        <Banner className="mt-ui-24" title={copy.noHistory} />
+      ) : !result ? (
+        <p role="status" className="ui-body mt-ui-24">
+          {copy.loadingProject}
+        </p>
+      ) : result.kind !== "success" ? (
+        <Banner className="mt-ui-24" title={copy.statusUnavailable} variant="warning">
+          <Button size="sm" className="mt-ui-8" onClick={() => setReload((count) => count + 1)}>
+            {copy.tryAgain}
+          </Button>
+        </Banner>
+      ) : !result.data.length ? (
+        <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface-raised p-ui-24 text-text-secondary">
+          {copy.emptyHistory}
+        </p>
+      ) : (
+        <ul className="mt-ui-24 divide-y divide-line rounded-12 border border-line bg-surface-raised">
+          {result.data.map((row) => {
+            const status = renderStatus(row.status, locale);
+            const time = exportDate(row.createdAt, locale);
+            return (
+              <li
+                key={row.jobId}
+                className="flex flex-wrap items-center justify-between gap-ui-12 p-ui-16 sm:px-ui-24"
+              >
+                <div className="min-w-0">
+                  <Button size="md" variant="ghost" onClick={() => onSelect(row.jobId)}>
+                    {mode.kind === "demo" ? copy.sampleMp4 : copy.codec}
+                    <span className="sr-only">
+                      {" "}
+                      <bdi>{row.jobId}</bdi>
+                    </span>
+                  </Button>
+                  <p className="ui-caption break-all text-text-secondary">
+                    <bdi>{row.jobId}</bdi> · <bdi>{row.timelineId}</bdi>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-ui-12">
+                  {time && (
+                    <time
+                      dateTime={time.iso}
+                      title={time.absolute}
+                      className="ui-caption text-text-secondary"
+                    >
+                      {time.relative}
+                    </time>
+                  )}
+                  <StatusBadge status={status.status} label={status.label} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

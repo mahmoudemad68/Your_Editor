@@ -1,18 +1,27 @@
 import { notFound } from "next/navigation";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { PlannedRoute } from "../../../../../presentation/workspace/planned-route";
+import { RenderWorkspace } from "../../../../../presentation/export/render-workspace";
+import { ProtectedSession } from "../../../../../presentation/session-view";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
-export default async function RendersPage({ params }: { params: Promise<{ projectId: string }> }) {
-  const { projectId } = await params;
+export default async function RendersPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ job?: string | string[]; timeline?: string | string[] }>;
+}) {
+  const [{ projectId }, { job, timeline }] = await Promise.all([params, searchParams]);
   if (!isUuidV7(projectId)) notFound();
+  if (job !== undefined && !isUuidV7(job)) notFound();
+  if (timeline !== undefined && !isUuidV7(timeline)) notFound();
   return (
-    <PlannedRoute
-      title="Renders"
-      description="Render history and downloads for this project."
-      currentPath={`/projects/${projectId}/renders`}
-      backHref={`/projects/${projectId}`}
-      backLabel="Back to project"
-    />
+    <ProtectedSession>
+      <RenderWorkspace
+        key={`${projectId}:${job ?? ""}:${timeline ?? ""}`}
+        {...{ projectId }}
+        {...(job ? { jobId: job } : {})}
+        {...(timeline ? { timelineId: timeline } : {})}
+      />
+    </ProtectedSession>
   );
 }

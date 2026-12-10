@@ -5,7 +5,7 @@ import type { WorkspaceCapabilities } from "../contracts/capabilities";
 import type { DemoWorkspaceMode } from "../contracts/workspace-mode";
 import type { DemoStorage } from "../infrastructure/demo/runtime";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
-import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { useWorkspaceMode, WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
 function browserDemoStorage(): DemoStorage | null {
   try {
@@ -25,6 +25,22 @@ type DemoState =
  * disposed — timers and subscriptions stopped — when the workspace unmounts.
  */
 export function DemoWorkspaceClient({
+  mode,
+  children,
+}: {
+  mode: DemoWorkspaceMode;
+  children: ReactNode;
+}) {
+  const parent = useWorkspaceMode();
+  if (parent?.kind === "demo" && parent.scenarioId === mode.scenarioId) return children;
+  return (
+    <DemoWorkspaceBoundary key={mode.scenarioId} mode={mode}>
+      {children}
+    </DemoWorkspaceBoundary>
+  );
+}
+
+function DemoWorkspaceBoundary({
   mode,
   children,
 }: {

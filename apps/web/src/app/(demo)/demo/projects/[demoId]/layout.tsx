@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import { DemoWorkspaceClient } from "../../../../../composition/demo-workspace-client";
 import { resolveDemoWorkspace } from "../../../../../composition/workspace-mode";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export default async function DemoProjectLayout({
   params: Promise<{ demoId: string }>;
 }) {
   const { demoId } = await params;
-  if (!resolveDemoWorkspace(demoId)) notFound();
-  return children;
+  const workspace = resolveDemoWorkspace(demoId);
+  if (!workspace) notFound();
+  return <DemoWorkspaceClient mode={workspace.mode}>{children}</DemoWorkspaceClient>;
 }
