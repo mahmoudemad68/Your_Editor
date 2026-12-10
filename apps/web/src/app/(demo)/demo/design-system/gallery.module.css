@@ -6,7 +6,7 @@
   :global([data-gallery-state="Focus"]) :global([aria-checked="true"]),
   :global([data-gallery-state="Focus"][data-gallery-card]) a {
     outline: var(--border-2) solid var(--color-border-focus);
-    outline-offset: var(--space-2);
+    outline-offset: var(--spacing-ui-2);
   }
 
   :global([data-gallery-state="Hover"][data-gallery-variant="primary"]) {

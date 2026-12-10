@@ -96,7 +96,7 @@ function ButtonExamples({ rtl }: { rtl: boolean }) {
                       variant={variant}
                       size={size}
                       aria-label={labels[variant]}
-                      icon={<ArrowRight size={16} strokeWidth={1.5} className="rtl:-scale-x-100" />}
+                      icon={<ArrowRight size={16} strokeWidth={1.5} className="ui-mirror-rtl" />}
                     />
                   ))}
                 </div>
@@ -356,7 +356,11 @@ function OverlayExamples({ rtl }: { rtl: boolean }) {
               key={String(destructive)}
               label={destructive ? "With destructive action" : "Actions"}
             >
-              <Menu label={actions} icon={<ChevronDown size={16} strokeWidth={1.5} />}>
+              <Menu
+                label={actions}
+                heading={actions}
+                icon={<ChevronDown size={16} strokeWidth={1.5} />}
+              >
                 <ItemExamples rtl={rtl} destructive={destructive} />
               </Menu>
               <ContextMenu label={rtl ? "قائمة السياق" : "Clip context menu"}>
@@ -438,6 +442,7 @@ const notices = {
 function NotificationExamples({ rtl }: { rtl: boolean }) {
   const { notify } = useToast();
   const [dismissed, setDismissed] = useState<NoticeTone[]>([]);
+  const [dismissedToasts, setDismissedToasts] = useState<NoticeTone[]>([]);
   const dismissLabel = rtl ? "إغلاق الإشعار" : "Dismiss notification";
   return (
     <div className="grid gap-ui-12 lg:grid-cols-2">
@@ -478,7 +483,24 @@ function NotificationExamples({ rtl }: { rtl: boolean }) {
           const [title, description] = notices[rtl ? "ar" : "en"][index]!;
           return (
             <Example key={tone} label={tone}>
-              <Toast tone={tone} title={title} description={description} />
+              {dismissedToasts.includes(tone) ? (
+                <Button
+                  size="md"
+                  onClick={() =>
+                    setDismissedToasts((previous) => previous.filter((value) => value !== tone))
+                  }
+                >
+                  {title}
+                </Button>
+              ) : (
+                <Toast
+                  tone={tone}
+                  title={title}
+                  description={description}
+                  dismissLabel={dismissLabel}
+                  onDismiss={() => setDismissedToasts((previous) => [...previous, tone])}
+                />
+              )}
               <div>
                 <Button
                   size="sm"
