@@ -108,20 +108,21 @@ export function ShellFrame({
   const TopBar = bannerLandmark ? "header" : "div";
 
   return (
-    <div className="min-h-screen bg-bg text-text-primary">
-      <a
-        href="#main-content"
-        className="sr-only z-[60] rounded-6 bg-surface-raised px-ui-12 py-ui-8 text-text-primary shadow-ui-md focus:not-sr-only focus:fixed focus:start-ui-8 focus:top-ui-8"
-      >
-        {t.shell.skip}
-      </a>
+    <div className="flex min-h-screen flex-col bg-bg text-text-primary">
       <TopBar
         inert={open}
+        {...(bannerLandmark ? {} : { role: "region", "aria-label": t.shell.workspaceBar })}
         className={cn(
           sticky && "sticky top-0 z-30",
           "flex min-h-ui-56 items-center justify-between gap-ui-8 border-b border-border-default bg-surface px-ui-16 py-ui-8",
         )}
       >
+        <a
+          href="#main-content"
+          className="sr-only z-[60] rounded-6 bg-surface-raised px-ui-12 py-ui-8 text-text-primary shadow-ui-md focus:not-sr-only focus:fixed focus:start-ui-8 focus:top-ui-8"
+        >
+          {t.shell.skip}
+        </a>
         <div className="flex min-w-0 items-center gap-ui-8">
           <Button
             ref={toggle}
@@ -152,7 +153,7 @@ export function ShellFrame({
         </div>
         <div className="flex min-w-0 items-center justify-end gap-ui-8">{topActions}</div>
       </TopBar>
-      <div className="min-w-0 xl:grid xl:grid-cols-[14rem_minmax(0,1fr)]">
+      <div className="min-w-0 flex-1 xl:grid xl:grid-cols-[16rem_minmax(0,1fr)]">
         {open ? (
           <div
             aria-hidden="true"
@@ -160,7 +161,7 @@ export function ShellFrame({
             onClick={() => close(true)}
           />
         ) : null}
-        <aside
+        <div
           id="app-nav"
           {...(open
             ? { role: "dialog", "aria-modal": true, "aria-label": t.shell.drawerLabel }
@@ -205,11 +206,14 @@ export function ShellFrame({
             ))}
           </nav>
           {sidebarFooter ? (
-            <div className="mt-auto border-t border-border-default px-ui-12 py-ui-12">
+            <section
+              aria-label={t.shell.sessionRegion}
+              className="mt-auto border-t border-border-default px-ui-12 py-ui-12"
+            >
               {sidebarFooter}
-            </div>
+            </section>
           ) : null}
-        </aside>
+        </div>
         <div id="main-content" tabIndex={-1} inert={open} className="min-w-0 outline-none">
           {children}
         </div>
