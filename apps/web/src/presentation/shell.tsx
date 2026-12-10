@@ -73,19 +73,28 @@ export function ShellFrame({
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  // Focus can only return to the toggle after the top bar stops being inert, i.e. after the
+  // closing render commits; focusing it synchronously in the handler is silently ignored.
+  const restoreFocus = useRef(false);
 
   useEffect(() => {
     preferenceStore.apply();
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (restoreFocus.current) {
+        restoreFocus.current = false;
+        toggle.current?.focus();
+      }
+      return;
+    }
     closeButton.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
+        restoreFocus.current = true;
         setOpen(false);
-        toggle.current?.focus();
       }
     };
     const media = typeof window.matchMedia === "function" ? window.matchMedia(DRAWER_QUERY) : null;
@@ -101,8 +110,8 @@ export function ShellFrame({
   }, [open]);
 
   function close(restore: boolean) {
+    restoreFocus.current = restore;
     setOpen(false);
-    if (restore) toggle.current?.focus();
   }
 
   const TopBar = bannerLandmark ? "header" : "div";

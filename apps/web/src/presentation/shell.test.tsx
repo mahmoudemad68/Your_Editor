@@ -53,7 +53,7 @@ test("the shell exposes banner, navigation, session region, main and a skip link
   assert.ok(document.getElementById("main-content"));
   // The skip link is the first focusable element in the shell.
   const first = document.querySelector("a[href], button");
-  assert.equal(first, skip);
+  assert.ok(first === skip, "the skip link is the first focusable element");
 });
 
 test("without its own banner landmark (demo) the top bar is a named region", () => {
@@ -81,12 +81,18 @@ test("the drawer is a modal dialog only while open and closes with Escape", () =
   );
   // The page behind the drawer cannot be reached while it is open.
   assert.ok(document.getElementById("main-content")?.hasAttribute("inert"));
-  assert.equal(document.activeElement, within(drawer).getByRole("button", { name: "Close menu" }));
+  assert.ok(
+    document.activeElement === within(drawer).getByRole("button", { name: "Close menu" }),
+    "focus is on the expected control",
+  );
 
   fireEvent.keyDown(document, { key: "Escape" });
   assert.equal(screen.queryByRole("dialog"), null);
   assert.equal(document.getElementById("main-content")?.hasAttribute("inert"), false);
-  assert.equal(document.activeElement, screen.getByRole("button", { name: "Open navigation" }));
+  assert.ok(
+    document.activeElement === screen.getByRole("button", { name: "Open navigation" }),
+    "focus is on the expected control",
+  );
 });
 
 test("the drawer close button and choosing a destination close it", () => {
@@ -94,7 +100,10 @@ test("the drawer close button and choosing a destination close it", () => {
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
   assert.equal(screen.queryByRole("dialog"), null);
-  assert.equal(document.activeElement, screen.getByRole("button", { name: "Open navigation" }));
+  assert.ok(
+    document.activeElement === screen.getByRole("button", { name: "Open navigation" }),
+    "focus is on the expected control",
+  );
 
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "Projects" }));

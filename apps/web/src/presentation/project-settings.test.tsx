@@ -51,7 +51,7 @@ for (const role of ["owner", "editor"] as const) {
       },
     });
     settings(project(role), api);
-    const field = screen.getByLabelText("Project name");
+    const field = screen.getByRole("textbox", { name: "Project name" });
     assert.equal(field.hasAttribute("readonly"), false);
     fireEvent.change(field, { target: { value: "  Launch v2  " } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
@@ -73,7 +73,9 @@ test("a blank or unchanged name is not sent", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
   assert.ok(screen.getByText("Enter a different name to save."));
-  fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "   " } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Project name" }), {
+    target: { value: "   " },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
   assert.ok(screen.getByText("A Project name is required."));
   assert.equal(calls, 0);
@@ -86,15 +88,23 @@ test("a refused rename shows the API message and keeps the typed name", async ()
       renameProject: async () => ({ ok: false, status: 403, message: "You cannot rename this." }),
     }),
   );
-  fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "New" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Project name" }), {
+    target: { value: "New" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save name" }));
   await screen.findByText("You cannot rename this.");
-  assert.equal((screen.getByLabelText("Project name") as HTMLInputElement).value, "New");
+  assert.equal(
+    (screen.getByRole("textbox", { name: "Project name" }) as HTMLInputElement).value,
+    "New",
+  );
 });
 
 test("a viewer sees the name read-only with no rename or delete action", () => {
   settings(project("viewer"), fakeApi());
-  assert.equal(screen.getByLabelText("Project name").hasAttribute("readonly"), true);
+  assert.equal(
+    screen.getByRole("textbox", { name: "Project name" }).hasAttribute("readonly"),
+    true,
+  );
   assert.ok(screen.getByText("Viewers can read the name but not change it."));
   assert.equal(screen.queryByRole("button", { name: "Save name" }), null);
   assert.equal(screen.queryByRole("button", { name: "Delete project" }), null);
@@ -189,7 +199,10 @@ test("the project page shows the server-provided role and its settings tab", asy
   );
   await screen.findByRole("heading", { level: 1, name: "Launch" });
   assert.equal(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected"), "true");
-  assert.equal(screen.getByLabelText("Project name").hasAttribute("readonly"), true);
+  assert.equal(
+    screen.getByRole("textbox", { name: "Project name" }).hasAttribute("readonly"),
+    true,
+  );
   // Creative defaults are a demo-only preview in the live workspace.
   assert.ok(screen.getByText("Demo only"));
 });

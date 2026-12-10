@@ -9,6 +9,7 @@ This folder records the product UI program for `apps/web`: a complete product UI
 | [decisions.md](decisions.md)       | Binding program decisions D1–D10 and the branching model. The Owner may override any decision.                               |
 | [discovery.md](discovery.md)       | UI-01 discovery: current routes and components, backend readiness, UI inventory, route map, journeys, demo isolation, risks. |
 | [architecture.md](architecture.md) | The live/demo capability boundary as implemented: files, import rules and isolation guarantees.                              |
+| [workspace.md](workspace.md)       | UI-B4 shell, public/auth, workspace/project and settings screens: Figma component map, live vs demo matrix, known gaps.      |
 
 `decisions.md` and `discovery.md` are copies of the orchestrator's program records. They were normalized with Prettier (table padding and whitespace only) so the repository's `prettier --check` gate passes; the wording is unchanged.
 
@@ -28,6 +29,8 @@ Route groups organize layouts without changing URLs. Existing URLs are unchanged
 | `/health`, `/ready`, `/auth/*`, `/api/projects/*`                               | route handlers | unchanged                                                              |
 
 Placeholder pages say they are being built and show no data. Later batches fill them.
+
+Batch B4 replaced the `/welcome`, `/projects/new`, `/projects/[projectId]/{runs,renders,settings}` and `/account` placeholders with real screens. It also added `/recovery`, `/onboarding`, `/settings` and the demo workspace routes `/demo/workspaces/[scenarioId]` and `/demo/workspaces/[scenarioId]/projects/[demoId]`. See [workspace.md](workspace.md).
 
 ## Running the demo
 
