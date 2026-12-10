@@ -1,5 +1,5 @@
-import { AppShell } from "../../../../presentation/shell";
-import { ManualEditor } from "../../../../presentation/manual-editor";
+import { AppShell } from "../../../../../presentation/shell";
+import { ManualEditor } from "../../../../../presentation/manual-editor";
 export default async function EditorPage({
   params,
   searchParams,
