@@ -1,18 +1,17 @@
 import { notFound } from "next/navigation";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { PlannedRoute } from "../../../../../presentation/workspace/planned-route";
+import { demoEditorEntry } from "../../../../../composition/workspace-mode";
+import { LiveProjectRoute } from "../project-route";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
-export default async function RunsPage({ params }: { params: Promise<{ projectId: string }> }) {
+export const dynamic = "force-dynamic";
+
+/** Deep link to the project's Runs tab. */
+export default async function ProjectRunsPage({
+  params,
+}: {
+  params: Promise<{ projectId: string }>;
+}) {
   const { projectId } = await params;
   if (!isUuidV7(projectId)) notFound();
-  return (
-    <PlannedRoute
-      title="Runs"
-      description="History of AI editing runs in this project."
-      currentPath={`/projects/${projectId}/runs`}
-      backHref={`/projects/${projectId}`}
-      backLabel="Back to project"
-    />
-  );
+  return <LiveProjectRoute projectId={projectId} tab="runs" demoEditorHref={demoEditorEntry()} />;
 }
