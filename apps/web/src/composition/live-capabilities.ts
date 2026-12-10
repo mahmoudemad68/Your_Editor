@@ -202,16 +202,25 @@ const liveAgent: AgentPort = {
     startFromPrompt: off("PLANNER_NOT_CONFIGURED"),
     readRun: off("NO_WEB_ROUTE"),
     cancelRun: off("NO_WEB_ROUTE"),
+    approveRun: off("PLANNER_NOT_CONFIGURED"),
   },
   startFromPrompt: () => live("PLANNER_NOT_CONFIGURED"),
   readRun: () => live("NO_WEB_ROUTE"),
   cancelRun: () => live("NO_WEB_ROUTE"),
+  approveRun: () => live("PLANNER_NOT_CONFIGURED"),
 };
 
 const liveHistory: HistoryPort = {
-  availability: { listRuns: off("NO_BACKEND_API"), listRenders: off("NO_BACKEND_API") },
+  availability: {
+    listRuns: off("NO_BACKEND_API"),
+    listRenders: off("NO_BACKEND_API"),
+    undoTimeline: off("NO_BACKEND_API"),
+    redoTimeline: off("NO_BACKEND_API"),
+  },
   listRuns: () => live("NO_BACKEND_API"),
   listRenders: () => live("NO_BACKEND_API"),
+  undoTimeline: () => live("NO_BACKEND_API"),
+  redoTimeline: () => live("NO_BACKEND_API"),
 };
 
 const liveAssets: AssetsPort = {

@@ -30,3 +30,8 @@ export function useWorkspace(): WorkspaceCapabilities {
 export function useWorkspaceMode(): WorkspaceMode | null {
   return useContext(WorkspaceContext)?.mode ?? null;
 }
+
+/** The enclosing workspace's capabilities, or null outside one (for example in isolated tests). */
+export function useOptionalWorkspace(): WorkspaceCapabilities | null {
+  return useContext(WorkspaceContext);
+}

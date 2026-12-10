@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import EditorPage from "../app/(workspace)/projects/[projectId]/editor/page";
 import ProjectLayout from "../app/(workspace)/projects/[projectId]/layout";
+import { ProtectedSession } from "../presentation/session-view";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
 const PROJECT = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
@@ -49,9 +50,11 @@ test("live project routes keep rendering for UUIDv7 identifiers", async () => {
   for (const id of [PROJECT, PROJECT.toUpperCase()]) {
     assert.equal(await layout(id), "project content");
     const page = (await editor(id, { media: "m", timeline: "t" })) as {
-      props: { currentPath: string; children: { props: Record<string, unknown> } };
+      type: unknown;
+      props: { children: { props: Record<string, unknown> } };
     };
-    assert.equal(page.props.currentPath, `/projects/${id}`);
+    // The full-screen editor keeps the protected-session boundary (no app navigation shell).
+    assert.equal(page.type, ProtectedSession);
     assert.deepEqual(page.props.children.props, {
       projectId: id,
       mediaId: "m",
@@ -59,7 +62,9 @@ test("live project routes keep rendering for UUIDv7 identifiers", async () => {
     });
   }
   const bare = (await editor(PROJECT)) as {
+    type: unknown;
     props: { children: { props: Record<string, unknown> } };
   };
+  assert.equal(bare.type, ProtectedSession);
   assert.deepEqual(bare.props.children.props, { projectId: PROJECT });
 });

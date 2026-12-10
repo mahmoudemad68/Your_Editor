@@ -25,6 +25,14 @@ export class DemoTimelineState {
     return true;
   }
 
+  /** Moves back from the prepared after-state to the original. False when nothing to revert. */
+  revertPrepared(): boolean {
+    const prepared = this.fixture.editedTimeline;
+    if (!prepared || this.snapshot.stateSha256 !== prepared.stateSha256) return false;
+    this.snapshot = copy(this.fixture.timeline);
+    return true;
+  }
+
   reset(): void {
     this.snapshot = copy(this.fixture.timeline);
   }

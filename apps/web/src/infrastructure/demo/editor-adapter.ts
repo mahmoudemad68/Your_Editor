@@ -6,6 +6,26 @@ import type { DemoRuntime } from "./runtime";
 import type { DemoExportSimulator } from "./export-adapter";
 import type { DemoTimelineState } from "./timeline-state";
 
+/**
+ * True when the requested edit is exactly the one the fixture's prepared after-state shows: a
+ * trim of a clip to its prepared timeline range. Any other edit (including every split) has no
+ * prepared result, so the demo refuses it instead of showing an unrelated state.
+ */
+function matchesPrepared(
+  prepared: EditorTimeline | null,
+  operation: "trim" | "split",
+  body: Record<string, string>,
+): boolean {
+  if (!prepared || operation !== "trim") return false;
+  const clip = prepared.timeline.tracks
+    .flatMap((track) => track.clips)
+    .find((item) => item.id === body.clipId);
+  if (!clip) return false;
+  const start = BigInt(clip.timelineStartUs);
+  const end = start + BigInt(clip.outPoint) - BigInt(clip.inPoint);
+  return body.startUs === String(start) && body.endUs === String(end);
+}
+
 export function createDemoEditorAdapter(
   runtime: DemoRuntime,
   fixture: DemoFixture,
@@ -33,7 +53,7 @@ export function createDemoEditorAdapter(
           : notFoundApiResult(),
       ),
     read: (project, id, signal) => step("editor.read", signal, () => read(project, id)),
-    edit: (project, id, _operation, body, signal) =>
+    edit: (project, id, operation, body, signal) =>
       step("editor.edit", signal, () => {
         const current = read(project, id);
         if (!current.ok) return current;
@@ -43,7 +63,7 @@ export function createDemoEditorAdapter(
             status: 409,
             message: "Simulated conflict: the sample timeline changed. Reload to review it.",
           };
-        if (!timelines.applyPrepared())
+        if (!matchesPrepared(fixture.editedTimeline, operation, body) || !timelines.applyPrepared())
           return {
             ok: false,
             status: 422,

@@ -61,7 +61,7 @@ export function createDemoWorkspace(
     jobEvents: createDemoJobEventStream(runtime),
     analysis: createDemoAnalysisAdapter(runtime, fixture),
     agent: createDemoAgentAdapter(runtime, fixture, timelines, activity),
-    history: createDemoHistoryAdapter(runtime, fixture, activity),
+    history: createDemoHistoryAdapter(runtime, fixture, activity, timelines),
     assets: createDemoAssetsAdapter(runtime, fixture),
     captions: createDemoCaptionsAdapter(runtime, fixture, timelines),
     exports: createDemoExportsAdapter(runtime, exportsSimulator),

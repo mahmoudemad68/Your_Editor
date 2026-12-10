@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AudioLines,
   Captions,
   Command,
   Eye,
@@ -11,235 +12,124 @@ import {
   LockOpen,
   MoreHorizontal,
   Scissors,
+  Sparkles,
   Type,
   Volume2,
   VolumeX,
-  AudioLines,
 } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Button, IconButton } from "../ui/button";
-import { ContextMenu, MenuItem } from "../ui/menu";
-import { clockLabel, percent, timecode, type FrameRate } from "./time";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { cn } from "../cn";
+import { Button } from "../ui/button";
+import { ClipMenu, type ClipMenuAction, type ClipMenuOpening } from "./clip-menu";
 import { type PreviewClock, usePreviewTime } from "./preview-clock";
-import { TRACK_NAMES, type TimelineItem, type TrackKind, type TrackLane } from "./track-model";
-import styles from "./workspace.module.css";
+import {
+  clampUs,
+  clockLabel,
+  percent,
+  seconds,
+  snapToFrame,
+  timecode,
+  type FrameRate,
+} from "./time";
+import type { TimelineItem, TrackKind, TrackLane } from "./track-model";
 
 const icons = { video: Film, audio: AudioLines, text: Type, overlay: Layers, caption: Captions };
 
-export type TrackPreview = { locked?: boolean; muted?: boolean; solo?: boolean; hidden?: boolean };
+const tone: Record<TrackKind, string> = {
+  video: "bg-track-video-surface text-track-video-text border-track-video-text/40",
+  audio: "bg-track-audio-surface text-track-audio-text border-track-audio-text/40",
+  text: "bg-track-text-surface text-track-text-text border-track-text-text/40",
+  overlay: "bg-track-overlay-surface text-track-overlay-text border-track-overlay-text/40",
+  caption: "bg-track-caption-surface text-track-caption-text border-track-caption-text/40",
+};
+
+/** View-only lane settings. They change this editor view and the preview, never the saved timeline. */
+export interface LaneFlags {
+  locked?: boolean;
+  muted?: boolean;
+  solo?: boolean;
+  hidden?: boolean;
+}
+
+/** Above this many items in a lane, only items near the visible time range are mounted. */
+const WINDOW_THRESHOLD = 150;
+const LANE_HEIGHT = "h-ui-44";
 
 function TrackHeader({
   lane,
-  state,
+  flags,
   onToggle,
 }: {
   lane: TrackLane;
-  state: TrackPreview;
-  onToggle: (key: keyof TrackPreview) => void;
+  flags: LaneFlags;
+  onToggle: (key: keyof LaneFlags) => void;
 }) {
-  const label = TRACK_NAMES[lane.kind];
   const Icon = icons[lane.kind];
-  const settings = [
-    ["locked", "Lock", state.locked ? Lock : LockOpen],
-    ["muted", "Mute", state.muted ? VolumeX : Volume2],
-    ["solo", "Solo", null],
-    ["hidden", "Hide", state.hidden ? EyeOff : Eye],
-  ] as const;
-  return (
-    <div className={styles.trackHeader} data-kind={lane.kind}>
-      <span>
-        <Icon size={17} aria-hidden="true" />
-        {label}
-      </span>
-      <div className={styles.trackToggles}>
-        {settings.map(([key, action, Glyph]) => (
-          <IconButton
-            key={key}
-            size="sm"
-            variant="ghost"
-            aria-label={`${action} ${label} track`}
-            aria-pressed={Boolean(state[key])}
-            title={`${action} ${label} track (editor preview)`}
-            disabled={
-              (key === "muted" || key === "solo") && !["audio", "video"].includes(lane.kind)
-            }
-            icon={Glyph ? <Glyph size={16} /> : <span>S</span>}
-            onClick={() => onToggle(key)}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-interface ClipActions {
-  select(item: TimelineItem, kind: TrackKind): void;
-  canSplit(item: TimelineItem): boolean;
-  split(item: TimelineItem): void;
-  duplicate?: (item: TimelineItem) => void;
-  remove?: (item: TimelineItem) => void;
-}
-
-function TimelineClip({
-  item,
-  kind,
-  span,
-  selected,
-  changed,
-  disabled,
-  actions,
-  fps,
-  onFocus,
-}: {
-  item: TimelineItem;
-  kind: TrackKind;
-  span: bigint;
-  selected: boolean;
-  changed: boolean;
-  disabled: boolean;
-  actions: ClipActions;
-  fps: FrameRate;
-  onFocus: () => void;
-}) {
-  const Icon = icons[kind];
-  const canSplit = !disabled && actions.canSplit(item);
-  function split() {
-    if (!disabled && actions.canSplit(item)) actions.split(item);
-  }
+  const audible = lane.kind === "video" || lane.kind === "audio";
+  const toggles: { key: keyof LaneFlags; label: string; icon: ReactNode; disabled?: boolean }[] = [
+    {
+      key: "locked",
+      label: "Lock",
+      icon: flags.locked ? <Lock size={15} /> : <LockOpen size={15} />,
+    },
+    {
+      key: "muted",
+      label: "Mute",
+      icon: flags.muted ? <VolumeX size={15} /> : <Volume2 size={15} />,
+      disabled: !audible,
+    },
+    {
+      key: "solo",
+      label: "Solo",
+      icon: <span className="timecode text-[11px] font-semibold">S</span>,
+      disabled: !audible,
+    },
+    {
+      key: "hidden",
+      label: "Hide",
+      icon: flags.hidden ? <EyeOff size={15} /> : <Eye size={15} />,
+    },
+  ];
   return (
     <div
-      className={styles.clip}
-      data-kind={kind}
-      data-selected={selected}
-      data-changed={changed}
-      style={{
-        left: `${percent(item.from, span)}%`,
-        width: `${percent(item.to - item.from, span)}%`,
-      }}
-      onFocus={onFocus}
-    >
-      <button
-        type="button"
-        data-clip-id={item.clip && kind === "video" ? item.id : undefined}
-        aria-pressed={selected}
-        aria-label={item.label}
-        title={item.label}
-        aria-keyshortcuts={kind === "video" ? "S Shift+F10" : undefined}
-        className={styles.clipSelect}
-        onClick={() => actions.select(item, kind)}
-        onKeyDown={(event) => {
-          if (
-            event.key.toLowerCase() === "s" &&
-            !event.ctrlKey &&
-            !event.metaKey &&
-            !event.altKey &&
-            kind === "video"
-          ) {
-            event.preventDefault();
-            split();
-          }
-        }}
-      >
-        <span>
-          <Icon size={15} aria-hidden="true" />
-          <bdi>{item.label}</bdi>
-          {changed && <span className={styles.changeTag}>AI</span>}
-        </span>
-        <small dir="ltr">{timecode(item.to - item.from, fps)}</small>
-      </button>
-      {kind === "video" && (
-        <ContextMenu
-          className={styles.clipMenu}
-          label={`Actions for ${item.label}`}
-          heading={item.label}
-          icon={<MoreHorizontal size={16} />}
-          compact
-          siblingTarget
-          onOpen={() => actions.select(item, kind)}
-        >
-          <MenuItem disabled={!canSplit} onSelect={split} shortcut="S">
-            Split at playhead
-          </MenuItem>
-          <MenuItem
-            disabled={disabled || !actions.duplicate}
-            onSelect={() => actions.duplicate?.(item)}
-            shortcut="Alt+D"
-          >
-            Duplicate clip
-          </MenuItem>
-          <MenuItem
-            tone="destructive"
-            disabled={disabled || !actions.remove}
-            onSelect={() => actions.remove?.(item)}
-            shortcut="Delete"
-          >
-            Delete clip
-          </MenuItem>
-        </ContextMenu>
+      role="group"
+      aria-label={`${lane.name} track`}
+      data-kind={lane.kind}
+      className={cn(
+        LANE_HEIGHT,
+        "flex items-center justify-between gap-ui-4 border-b border-border-default px-ui-8",
       )}
-    </div>
-  );
-}
-
-export function CurrentTime({ clock, fps }: { clock: PreviewClock; fps: FrameRate }) {
-  return (
-    <span className={styles.time} dir="ltr">
-      {timecode(usePreviewTime(clock), fps)}
-    </span>
-  );
-}
-
-export function TimelineRuler({
-  clock,
-  span,
-  duration,
-  fps,
-}: {
-  clock: PreviewClock;
-  span: bigint;
-  duration: bigint;
-  fps: FrameRate;
-}) {
-  const current = usePreviewTime(clock);
-  const magnitude = span / 5n;
-  const divisions = [1n, 2n, 5n, 10n, 15n, 30n, 60n, 120n, 300n, 600n, 1800n].map(
-    (n) => n * 1_000_000n,
-  );
-  const tick = divisions.find((value) => value >= magnitude) ?? (magnitude || 1n);
-  const labelCount = Number((span - 1n) / tick) + 1;
-  return (
-    <div className={styles.ruler}>
-      {Array.from({ length: labelCount }, (_, index) => {
-        const at = BigInt(index) * tick;
-        return (
-          <span key={index} style={{ left: `${percent(at, span)}%` }}>
-            {clockLabel(at)}
-          </span>
-        );
-      })}
-      <input
-        aria-label="Timeline scrubber"
-        aria-valuetext={timecode(current, fps)}
-        type="range"
-        min="0"
-        max={String(span)}
-        step="1"
-        value={String(current > duration ? duration : current)}
-        disabled={duration === 0n}
-        onChange={(event) => {
-          const at = BigInt(event.target.value);
-          clock.seek(at > duration ? duration : at);
-        }}
-        onKeyDown={(event) => {
-          const multiplier = event.shiftKey ? 10n : 1n;
-          const step =
-            ((1_000_000n * BigInt(fps.denominator)) / BigInt(fps.numerator)) * multiplier;
-          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-          event.preventDefault();
-          const at = clock.get() + (event.key === "ArrowRight" ? step : -step);
-          clock.seek(at < 0n ? 0n : at > duration ? duration : at);
-        }}
-      />
+    >
+      <span className="ui-label flex min-w-0 items-center gap-ui-4 truncate">
+        <Icon size={16} aria-hidden="true" className={tone[lane.kind].split(" ")[1]} />
+        {lane.name}
+      </span>
+      <span className="flex shrink-0 items-center">
+        {toggles.map((toggle) => (
+          <button
+            key={toggle.key}
+            type="button"
+            aria-label={`${toggle.label} ${lane.name} track`}
+            aria-pressed={Boolean(flags[toggle.key])}
+            disabled={toggle.disabled}
+            title={`${toggle.label} ${lane.name} track (view setting, not saved)`}
+            onClick={() => onToggle(toggle.key)}
+            className="grid size-ui-24 place-items-center rounded-4 text-text-secondary hover:bg-action-neutral-hover hover:text-text-primary disabled:opacity-40 aria-pressed:bg-action-neutral-pressed aria-pressed:text-text-primary"
+          >
+            <span aria-hidden="true">{toggle.icon}</span>
+          </button>
+        ))}
+      </span>
     </div>
   );
 }
@@ -247,98 +137,372 @@ export function TimelineRuler({
 function Playhead({ clock, span }: { clock: PreviewClock; span: bigint }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    // Position is written directly as a transform: no React render and no layout per frame.
     const update = () => {
       if (ref.current) ref.current.style.transform = `translateX(${percent(clock.get(), span)}%)`;
     };
     update();
     return clock.subscribe(update);
   }, [clock, span]);
-  return <div className={styles.playhead} ref={ref} aria-hidden="true" />;
+  return (
+    <div
+      ref={ref}
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 start-0 w-full will-change-transform"
+      style={{ insetInlineStart: 0, left: 0 }}
+    >
+      <div className="absolute inset-y-0 left-0 w-0.5 -translate-x-1/2 bg-timeline-playhead">
+        <div className="absolute -top-0.5 left-1/2 size-ui-12 -translate-x-1/2 rounded-full bg-timeline-playhead" />
+      </div>
+    </div>
+  );
+}
+
+function Ruler({
+  clock,
+  span,
+  duration,
+  rate,
+  zoom,
+}: {
+  clock: PreviewClock;
+  span: bigint;
+  duration: bigint;
+  rate: FrameRate;
+  zoom: number;
+}) {
+  const current = usePreviewTime(clock);
+  const visible = span / BigInt(Math.max(1, zoom));
+  const divisions = [1n, 2n, 5n, 10n, 15n, 30n, 60n, 120n, 300n, 600n, 1800n, 3600n].map(
+    (n) => n * 1_000_000n,
+  );
+  const tick = divisions.find((value) => value * 6n >= visible) ?? 3600_000_000n;
+  const count = Number(span / tick) + 1;
+  const frame = (1_000_000n * BigInt(rate.denominator)) / BigInt(rate.numerator) || 1n;
+  return (
+    <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
+      {Array.from({ length: count }, (_, index) => {
+        const at = BigInt(index) * tick;
+        return (
+          <span
+            key={index}
+            aria-hidden="true"
+            className="timecode absolute top-0 h-full border-l border-border-strong ps-ui-4 text-[11px] leading-6 text-text-secondary"
+            style={{ left: `${percent(at, span)}%` }}
+          >
+            {clockLabel(at)}
+          </span>
+        );
+      })}
+      <input
+        type="range"
+        aria-label="Timeline scrubber"
+        aria-valuetext={`${timecode(current, rate)} of ${timecode(duration, rate)}`}
+        min="0"
+        max={String(span)}
+        step="1"
+        value={String(current > duration ? duration : current)}
+        disabled={duration === 0n}
+        className="absolute inset-0 h-full w-full cursor-ew-resize appearance-none bg-transparent opacity-0 focus-visible:opacity-100 [&::-webkit-slider-thumb]:size-0"
+        onChange={(event) => {
+          const at = BigInt(event.target.value);
+          clock.seek(clampUs(snapToFrame(at, rate), duration));
+        }}
+        onKeyDown={(event) => {
+          let next: bigint | null = null;
+          const now = clock.get();
+          const step = event.shiftKey ? frame * 10n : frame;
+          if (event.key === "ArrowRight" || event.key === "ArrowUp") next = now + step;
+          else if (event.key === "ArrowLeft" || event.key === "ArrowDown") next = now - step;
+          else if (event.key === "Home") next = 0n;
+          else if (event.key === "End") next = duration;
+          else if (event.key === "PageUp") next = now + 1_000_000n;
+          else if (event.key === "PageDown") next = now - 1_000_000n;
+          if (next === null) return;
+          event.preventDefault();
+          clock.seek(clampUs(snapToFrame(clampUs(next, duration), rate), duration));
+        }}
+      />
+    </div>
+  );
+}
+
+export interface ClipHandlers {
+  select(item: TimelineItem): void;
+  /** Actions shown in the clip's context menu, in order. */
+  actions(item: TimelineItem): ClipMenuAction[];
+  /** Keyboard shortcuts while a clip has focus. Return true when handled. */
+  shortcut(item: TimelineItem, event: KeyboardEvent<HTMLButtonElement>): boolean;
+  /** Pointer drag on a trim handle updates the draft (never saves). */
+  dragTrim?(item: TimelineItem, edge: "start" | "end", atUs: bigint): void;
+}
+
+function Clip({
+  item,
+  kind,
+  span,
+  rate,
+  selected,
+  aiChanged,
+  locked,
+  editable,
+  handlers,
+  onMenu,
+}: {
+  item: TimelineItem;
+  kind: TrackKind;
+  span: bigint;
+  rate: FrameRate;
+  selected: boolean;
+  aiChanged: boolean;
+  locked: boolean;
+  editable: boolean;
+  handlers: ClipHandlers;
+  onMenu: (item: TimelineItem, opening: ClipMenuOpening) => void;
+}) {
+  const Icon = icons[kind];
+  const button = useRef<HTMLButtonElement>(null);
+  const video = kind === "video" && item.clip;
+  const width = percent(item.to - item.from, span);
+  const description = item.clip
+    ? `${item.label}, source ${seconds(item.clip.inPoint)} to ${seconds(item.clip.outPoint)} seconds, at ${seconds(item.clip.timelineStartUs)} seconds${aiChanged ? ", changed by the assistant" : ""}${locked ? ", track locked" : ""}`
+    : `Caption: ${item.label}`;
+
+  function drag(edge: "start" | "end", event: PointerEvent<HTMLSpanElement>) {
+    const axis = (event.currentTarget.closest("[data-axis]") as HTMLElement | null) ?? null;
+    if (!axis || !handlers.dragTrim) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget;
+    target.setPointerCapture(event.pointerId);
+    const move = (moveEvent: globalThis.PointerEvent) => {
+      const rect = axis.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (moveEvent.clientX - rect.left) / rect.width));
+      const at = (span * BigInt(Math.round(ratio * 1_000_000))) / 1_000_000n;
+      handlers.dragTrim?.(item, edge, snapToFrame(at, rate));
+    };
+    const stop = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", stop);
+      target.removeEventListener("pointercancel", stop);
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", stop);
+    target.addEventListener("pointercancel", stop);
+  }
+
+  return (
+    <div
+      className={cn(
+        "absolute inset-y-ui-4 flex min-w-ui-8 overflow-hidden rounded-6 border",
+        tone[kind],
+        selected && "border-2 border-timeline-selection ring-2 ring-timeline-selection/40",
+        aiChanged && "border-status-ai-text bg-status-ai-surface",
+      )}
+      data-kind={kind}
+      data-selected={selected || undefined}
+      data-ai-changed={aiChanged || undefined}
+      style={{ left: `${percent(item.from, span)}%`, width: `${width}%` }}
+    >
+      <button
+        ref={button}
+        type="button"
+        data-clip-id={video ? item.id : undefined}
+        aria-pressed={kind === "video" ? selected : undefined}
+        aria-label={description}
+        aria-keyshortcuts={video ? "S Shift+F10 [ ]" : undefined}
+        className="flex min-w-0 flex-1 flex-col items-start justify-center gap-0.5 px-ui-8 text-start outline-offset-[-2px]"
+        onClick={() => handlers.select(item)}
+        onContextMenu={(event) => {
+          if (!video) return;
+          event.preventDefault();
+          handlers.select(item);
+          onMenu(item, {
+            anchor: event.currentTarget,
+            point: { x: event.clientX, y: event.clientY },
+          });
+        }}
+        onKeyDown={(event) => {
+          if (video && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+            event.preventDefault();
+            handlers.select(item);
+            onMenu(item, { anchor: event.currentTarget });
+            return;
+          }
+          if (handlers.shortcut(item, event)) event.preventDefault();
+        }}
+      >
+        <span className="ui-label flex w-full min-w-0 items-center gap-ui-4">
+          <Icon size={14} aria-hidden="true" className="shrink-0" />
+          <bdi className="truncate" dir="auto">
+            {item.label}
+          </bdi>
+          {aiChanged ? (
+            <span className="ms-auto inline-flex items-center gap-0.5 rounded-4 bg-status-ai-text px-1 text-[10px] font-semibold text-text-inverse">
+              <Sparkles size={10} aria-hidden="true" />
+              AI
+            </span>
+          ) : null}
+        </span>
+        {width > 4 ? (
+          <span className="timecode text-[11px] opacity-90" dir="ltr">
+            {timecode(item.to - item.from, rate)}
+          </span>
+        ) : null}
+      </button>
+      {video && selected && editable && !locked && handlers.dragTrim ? (
+        <>
+          <span
+            aria-hidden="true"
+            title="Drag to set the trim start draft"
+            className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-timeline-selection"
+            onPointerDown={(event) => drag("start", event)}
+          />
+          <span
+            aria-hidden="true"
+            title="Drag to set the trim end draft"
+            className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-timeline-selection"
+            onPointerDown={(event) => drag("end", event)}
+          />
+        </>
+      ) : null}
+      {video && width > 3 ? (
+        <button
+          type="button"
+          aria-label={`Actions for ${item.label}`}
+          aria-haspopup="menu"
+          className="m-ui-4 grid size-ui-24 shrink-0 place-items-center self-start rounded-4 hover:bg-action-neutral-hover"
+          onClick={(event) => {
+            handlers.select(item);
+            onMenu(item, { anchor: event.currentTarget });
+          }}
+        >
+          <MoreHorizontal size={14} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function CurrentTime({ clock, rate }: { clock: PreviewClock; rate: FrameRate }) {
+  return (
+    <span className="timecode text-status-warning-text" dir="ltr">
+      {timecode(usePreviewTime(clock), rate)}
+    </span>
+  );
 }
 
 export function Timeline({
-  lanes,
-  duration,
-  fps,
-  clock,
-  selected,
-  changed,
-  flags,
-  onFlag,
-  actions,
-  onTrim,
-  onShortcuts,
-  editingDisabled,
   timelineId,
   stateSha256,
-  empty,
+  lanes,
+  duration,
+  rate,
+  clock,
+  selectedId,
+  aiChanged,
+  flags,
+  onFlag,
+  handlers,
+  editable,
+  emptyLaneText,
+  onTrimSplit,
+  onShortcuts,
+  menuFooter,
+  variant = "full",
 }: {
+  variant?: "full" | "scrubber";
+  timelineId: string;
+  stateSha256: string;
   lanes: TrackLane[];
   duration: bigint;
-  fps: FrameRate;
+  rate: FrameRate;
   clock: PreviewClock;
-  selected: string | null;
-  changed: ReadonlySet<string>;
-  flags: Record<string, TrackPreview>;
-  onFlag: (id: string, key: keyof TrackPreview) => void;
-  actions: ClipActions;
-  onTrim: () => void;
+  selectedId: string | null;
+  aiChanged: ReadonlySet<string>;
+  flags: Record<string, LaneFlags>;
+  onFlag: (laneId: string, key: keyof LaneFlags) => void;
+  handlers: ClipHandlers;
+  editable: boolean;
+  emptyLaneText: (kind: TrackKind) => string;
+  onTrimSplit: () => void;
   onShortcuts: () => void;
-  editingDisabled: boolean;
-  timelineId?: string;
-  stateSha256?: string;
-  empty: React.ReactNode;
+  menuFooter?: ReactNode;
 }) {
   const [zoom, setZoom] = useState(1);
-  const [focused, setFocused] = useState<string | null>(null);
-  const [scroll, setScroll] = useState({ x: 0, width: 0 });
+  const [view, setView] = useState({ x: 0, width: 0 });
+  const [menu, setMenu] = useState<{ item: TimelineItem; opening: ClipMenuOpening } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const trackCount = lanes.reduce((sum, lane) => sum + lane.items.length, 0);
+  const span = duration > 0n ? (duration * 10n + 8n) / 9n : 50_000_000n;
+
   useEffect(() => {
     const node = viewport.current;
     if (!node || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() =>
-      setScroll({ x: node.scrollLeft, width: node.clientWidth }),
+      setView({ x: node.scrollLeft, width: node.clientWidth }),
     );
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const span = duration ? (duration * 10n + 8n) / 9n : 50_000_000n;
-  const width = BigInt(Math.max(1, Math.round(scroll.width * zoom)));
-  const start = (BigInt(Math.max(0, Math.floor(scroll.x - 180))) * span) / width;
-  const end = (BigInt(Math.ceil(scroll.x + scroll.width + 180)) * span) / width;
-  const windowed = trackCount > 120 && zoom > 1 && scroll.width > 0;
+
+  // Keep the playhead in view while playing or stepping, without re-rendering the timeline.
+  useEffect(
+    () =>
+      clock.subscribe(() => {
+        const node = viewport.current;
+        if (!node || zoom === 1) return;
+        const inner = node.scrollWidth;
+        const x = (Number((clock.get() * 10_000n) / span) / 10_000) * inner;
+        if (x < node.scrollLeft || x > node.scrollLeft + node.clientWidth)
+          node.scrollLeft = Math.max(0, x - node.clientWidth / 3);
+      }),
+    [clock, span, zoom],
+  );
+
+  const range = useMemo(() => {
+    if (view.width === 0) return null;
+    const inner = BigInt(Math.max(1, Math.round(view.width * zoom)));
+    const margin = view.width / 2;
+    const from = (BigInt(Math.max(0, Math.floor(view.x - margin))) * span) / inner;
+    const to = (BigInt(Math.ceil(view.x + view.width + margin)) * span) / inner;
+    return { from, to };
+  }, [view, zoom, span]);
+
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const solo = lanes.some((lane) => flags[lane.id]?.solo);
+
   return (
     <section
       aria-label="Timeline"
-      className={styles.timeline}
       data-timeline-id={timelineId}
       data-timeline-sha256={stateSha256}
+      className="flex min-h-0 min-w-0 flex-col border-t border-border-default bg-bg"
     >
-      <div className={styles.timelineToolbar}>
-        <h2>Timeline</h2>
-        <CurrentTime clock={clock} fps={fps} />
-        <div className={styles.timelineActions}>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Scissors size={16} />}
-            disabled={!timelineId}
-            onClick={onTrim}
-          >
+      <div className="flex flex-wrap items-center gap-x-ui-12 gap-y-ui-4 border-b border-border-default px-ui-12 py-ui-4">
+        <h2 className="text-base font-semibold">Timeline</h2>
+        <CurrentTime clock={clock} rate={rate} />
+        <div
+          role="toolbar"
+          aria-label="Timeline tools"
+          className="ms-auto flex flex-wrap items-center gap-ui-8"
+        >
+          <Button variant="ghost" size="sm" icon={<Scissors size={16} />} onClick={onTrimSplit}>
             Trim / split
           </Button>
           <Button variant="ghost" size="sm" icon={<Command size={16} />} onClick={onShortcuts}>
             Shortcuts
           </Button>
-          <label>
-            Zoom{" "}
+          <label className="ui-label flex items-center gap-ui-8">
+            Zoom
             <input
               type="range"
               aria-label="Timeline zoom"
+              aria-valuetext={`${zoom}×`}
               min={1}
-              max={10}
+              max={16}
+              step={1}
               value={zoom}
+              className="w-28 accent-(--color-action-default)"
               onChange={(event) => setZoom(Number(event.target.value))}
             />
           </label>
@@ -354,72 +518,104 @@ export function Timeline({
           </Button>
         </div>
       </div>
-      {timelineId ? (
-        <div className={styles.trackBoard}>
-          <div className={styles.headers}>
-            <div className={styles.trackTitle}>Tracks</div>
+      {variant === "scrubber" ? (
+        <div className="grid gap-ui-8 p-ui-12" dir="ltr" data-time-direction="ltr">
+          <Ruler clock={clock} span={span} duration={duration} rate={rate} zoom={1} />
+          <p className="ui-caption text-text-secondary" dir="auto">
+            Multi-track editing needs a larger screen. Use the exact trim and split fields here, or
+            open this project on a desktop for the full timeline.
+          </p>
+        </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(9rem,13rem)_1fr] overflow-y-auto">
+          <div className="border-e border-border-default bg-surface">
+            <div className="ui-caption flex h-ui-28 items-center border-b border-border-default px-ui-8 text-text-secondary">
+              Tracks
+            </div>
             {lanes.map((lane) => (
               <TrackHeader
                 key={lane.id}
                 lane={lane}
-                state={flags[lane.id] ?? {}}
+                flags={flags[lane.id] ?? {}}
                 onToggle={(key) => onFlag(lane.id, key)}
               />
             ))}
           </div>
+          {/* Time always runs left to right, also in right-to-left interfaces. */}
           <div
             ref={viewport}
-            className={styles.axisViewport}
             dir="ltr"
+            data-time-direction="ltr"
+            className="min-w-0 overflow-x-auto overflow-y-hidden"
             onScroll={(event) => {
               const node = event.currentTarget;
-              setScroll({ x: node.scrollLeft, width: node.clientWidth });
+              setView({ x: node.scrollLeft, width: node.clientWidth });
             }}
           >
             <div
-              className={styles.axis}
-              data-time-direction="ltr"
-              style={{ "--zoom": zoom } as CSSProperties}
+              data-axis
+              className="relative min-w-full"
+              style={{ width: `${zoom * 100}%` } as CSSProperties}
             >
-              <TimelineRuler clock={clock} span={span} duration={duration} fps={fps} />
-              {lanes.map((lane) => (
-                <div
-                  key={lane.id}
-                  className={styles.lane}
-                  data-kind={lane.kind}
-                  data-hidden={flags[lane.id]?.hidden ?? false}
-                >
-                  {lane.items
-                    .filter(
+              <Ruler clock={clock} span={span} duration={duration} rate={rate} zoom={zoom} />
+              {lanes.map((lane) => {
+                const laneFlags = flags[lane.id] ?? {};
+                const windowed = lane.items.length > WINDOW_THRESHOLD && range !== null;
+                const items = windowed
+                  ? lane.items.filter(
                       (item) =>
-                        !windowed ||
-                        item.id === focused ||
-                        item.id === selected ||
-                        (item.to >= start && item.from <= end),
+                        item.id === selectedId || (item.to >= range.from && item.from <= range.to),
                     )
-                    .map((item) => (
-                      <TimelineClip
-                        key={item.id}
-                        item={item}
-                        kind={lane.kind}
-                        span={span}
-                        fps={fps}
-                        selected={selected === item.id}
-                        changed={changed.has(item.id)}
-                        disabled={editingDisabled || Boolean(flags[lane.id]?.locked)}
-                        actions={actions}
-                        onFocus={() => setFocused(item.id)}
-                      />
-                    ))}
-                </div>
-              ))}
+                  : lane.items;
+                return (
+                  <div
+                    key={lane.id}
+                    data-kind={lane.kind}
+                    data-hidden={laneFlags.hidden || undefined}
+                    data-muted={laneFlags.muted || (solo && !laneFlags.solo) || undefined}
+                    className={cn(
+                      LANE_HEIGHT,
+                      "relative border-b border-border-default [contain:layout_paint]",
+                      laneFlags.hidden && "opacity-40",
+                    )}
+                  >
+                    {lane.items.length === 0 ? (
+                      <span className="ui-caption absolute inset-0 flex items-center px-ui-12 text-text-muted">
+                        {emptyLaneText(lane.kind)}
+                      </span>
+                    ) : (
+                      items.map((item) => (
+                        <Clip
+                          key={item.id}
+                          item={item}
+                          kind={lane.kind}
+                          span={span}
+                          rate={rate}
+                          selected={item.id === selectedId}
+                          aiChanged={aiChanged.has(item.id)}
+                          locked={Boolean(laneFlags.locked)}
+                          editable={editable}
+                          handlers={handlers}
+                          onMenu={(target, opening) => setMenu({ item: target, opening })}
+                        />
+                      ))
+                    )}
+                  </div>
+                );
+              })}
               <Playhead clock={clock} span={span} />
             </div>
           </div>
         </div>
-      ) : (
-        empty
       )}
+      <ClipMenu
+        label={menu ? `Actions for ${menu.item.label}` : "Clip actions"}
+        heading={menu?.item.label ?? ""}
+        opening={menu?.opening ?? null}
+        actions={menu ? handlers.actions(menu.item) : []}
+        onClose={closeMenu}
+        footer={menuFooter}
+      />
     </section>
   );
 }

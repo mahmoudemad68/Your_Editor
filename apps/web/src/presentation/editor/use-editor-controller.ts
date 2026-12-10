@@ -1,34 +1,64 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HistoryPort } from "../../contracts/history-port";
+import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type {
+  EditorApi,
   EditorDownload,
   EditorRender,
   EditorTimeline,
-  EditorApi,
 } from "../../editor-contract";
-import type { ApiResult } from "../../project-contract";
 import type { JobEventStream } from "../../job-contract";
-import { seconds, secondsToUs } from "./time";
+import type { ApiResult } from "../../project-contract";
+import { changedClipIds, videoClips } from "./track-model";
+import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
 const terminal = (job: EditorRender | null) =>
   job && ["Completed", "Failed", "Cancelled"].includes(job.status);
 
+export type SaveState =
+  "empty" | "loading" | "saved" | "unsaved" | "saving" | "conflict" | "offline";
+
+export type Operation = "create" | "trim" | "split" | "render" | "cancel" | "download";
+
+function useOnline() {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const update = () => setOnline(window.navigator.onLine !== false);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  return online;
+}
+
+/**
+ * Saved-timeline editing state for the editor workspace. It keeps the original manual editor's
+ * rules: every edit sends the saved state hash (compare-and-swap) and canonical integer
+ * microseconds; a response only counts once the server returns the new saved state; drafts in
+ * the numeric fields survive reloads that do not change the selected clip; a denied read clears
+ * protected content; and a conflict keeps the local draft until the user reviews or reloads.
+ */
 export function useEditorController({
   projectId,
   mediaId,
   initialTimelineId,
   api,
   stream,
+  history,
 }: {
   projectId: string;
   mediaId?: string;
   initialTimelineId?: string;
   api: EditorApi;
   stream: JobEventStream;
+  history: HistoryPort | null;
 }) {
-  const [conflict, setConflict] = useState(false);
-  const [review, setReview] = useState<EditorTimeline | null>(null);
-  const [loading, setLoading] = useState(Boolean(initialTimelineId));
   const [stored, setStored] = useState<EditorTimeline | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [start, setStart] = useState("0"),
@@ -36,73 +66,87 @@ export function useEditorController({
     [split, setSplit] = useState("0");
   const [error, setError] = useState<string | null>(null),
     [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | null>(null);
+  const [captionSaving, setCaptionSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [review, setReview] = useState<EditorTimeline | null>(null);
+  const [loading, setLoading] = useState(Boolean(initialTimelineId));
   const [job, setJob] = useState<EditorRender | null>(null);
   const [download, setDownload] = useState<EditorDownload | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
-  const mutating = useRef(false);
-  const active = useRef<AbortController | null>(null);
-  const renderRequest = useRef<string | null>(null);
-  const clips = useMemo(
-    () =>
-      stored?.timeline.tracks
-        .filter((track) => !track.kind || track.kind === "video")
-        .flatMap((track) => track.clips) ?? [],
-    [stored],
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [redoDepth, setRedoDepth] = useState(0);
+  const [changed, setChanged] = useState<{ ids: Set<string>; source: "ai" | "manual" } | null>(
+    null,
   );
-  const clip = clips.find((c) => c.id === selected) ?? clips[0];
+  const online = useOnline();
+  const active = useRef<AbortController | null>(null);
+  const mutating = useRef(false);
+  const renderRequest = useRef<string | null>(null);
+  const clips = useMemo(() => videoClips(stored), [stored]);
+  const clip: TimelineClipData | undefined = clips.find((c) => c.id === selected) ?? clips[0];
   const clipId = clip?.id,
     clipIn = clip?.inPoint,
     clipOut = clip?.outPoint,
     clipStart = clip?.timelineStartUs;
   const running = Boolean(job && !terminal(job));
 
-  const onUnavailable = useCallback(() => {
+  const clearProtected = useCallback(() => {
     setStored(null);
     setJob(null);
     setDownload(null);
     setReview(null);
+    setConflict(false);
+    setChanged(null);
+    setUndoDepth(0);
+    setRedoDepth(0);
   }, []);
+
   const accept = useCallback(
     <T>(result: ApiResult<T>): T | null => {
       if (result.ok) return result.data;
       setError(result.message);
-      if ([409, 412].includes(result.status)) setConflict(true);
-      if ([401, 403, 404].includes(result.status)) onUnavailable();
+      if (result.status === 409 || result.status === 412) setConflict(true);
+      if ([401, 403, 404].includes(result.status)) clearProtected();
       return null;
     },
-    [onUnavailable],
+    [clearProtected],
   );
 
   const load = useCallback(
-    async (id: string, reviewOnly = false) => {
-      if (mutating.current) return;
+    async (id: string, purpose: "replace" | "review" = "replace") => {
       active.current?.abort();
       const controller = new AbortController();
       active.current = controller;
       setBusy(true);
-      if (!reviewOnly) {
+      setPending("reload");
+      if (purpose === "replace") {
         setError(null);
         setDownload(null);
       }
       const result = await api.read(projectId, id, controller.signal);
       if (!controller.signal.aborted) {
         const next = accept(result);
-        if (next && reviewOnly) setReview(next);
-        if (next && !reviewOnly) {
+        if (next && purpose === "review") setReview(next);
+        if (next && purpose === "replace") {
           setStored(next);
           setConflict(false);
           setReview(null);
         }
         setBusy(false);
+        setPending(null);
         setLoading(false);
       }
     },
     [accept, api, projectId],
   );
+
   useEffect(() => {
     if (initialTimelineId) void load(initialTimelineId);
+    else setLoading(false);
     return () => active.current?.abort();
   }, [initialTimelineId, load]);
+
   // Initialize a changed clip before paint, so a late passive effect cannot erase user input.
   useLayoutEffect(() => {
     if (!clipId || clipIn === undefined || clipOut === undefined || clipStart === undefined) return;
@@ -127,11 +171,11 @@ export function useEditorController({
     };
     timer = setTimeout(() => void refresh(), 500);
     const stop = stream.subscribe(projectId, {
+      // After a transport gap, reconcile with the persisted job status instead of guessing.
       reconcile: () => {
-        if (!controller.signal.aborted) {
-          clearTimeout(timer);
-          timer = setTimeout(() => void refresh(), 0);
-        }
+        if (controller.signal.aborted) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => void refresh(), 0);
       },
       event: (event) => {
         if (event.jobId === jobId && event.kind === "progress") setProgress(event.percentage);
@@ -144,52 +188,48 @@ export function useEditorController({
     };
   }, [api, projectId, job?.jobId, job?.status, accept, stream]);
 
-  function invalidateExport() {
+  /** A new saved state replaces the old one; any export of the old state is no longer current. */
+  const onSaved = useCallback((next: EditorTimeline) => {
+    setStored((previous) => {
+      const ids = changedClipIds(previous, next);
+      setChanged(ids.size ? { ids, source: "manual" } : null);
+      return next;
+    });
+    setConflict(false);
     setDownload(null);
     setJob(null);
     renderRequest.current = null;
-  }
-
-  function onSaved(next: EditorTimeline) {
-    setStored(next);
-    invalidateExport();
-  }
-
-  function onCaptionFailure(status: number) {
-    if (status === 409 || status === 412) setConflict(true);
-  }
+  }, []);
 
   async function mutate(
-    operation: "create" | "trim" | "split" | "render" | "cancel" | "download",
-    options?: {
-      selectedMedia?: string;
-      atUs?: string;
-      clip?: typeof clip;
-      trim?: { startUs: string; endUs: string };
-    },
-  ) {
-    if (
-      busy ||
-      mutating.current ||
-      (conflict && operation !== "download" && operation !== "cancel")
-    )
-      return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    const source = options?.selectedMedia ?? mediaId;
+    operation: Operation,
+    options?: { media?: string; clip?: TimelineClipData; atUs?: string },
+  ): Promise<boolean> {
+    if (mutating.current) return false;
+    const editing = operation === "create" || operation === "trim" || operation === "split";
+    if ((editing || operation === "render") && conflict) return false;
+    if ((editing || operation === "render") && !online) {
+      setError("You are offline. Your draft stays on this page and was not saved.");
+      return false;
+    }
+    const source = options?.media ?? mediaId;
     const target = options?.clip ?? clip;
     mutating.current = true;
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setPending(operation);
     setError(null);
+    let applied = false;
     const take = <T>(result: ApiResult<T>) => (controller.signal.aborted ? null : accept(result));
     try {
       if (operation === "create" && source) {
         const next = take(await api.create(projectId, source, controller.signal));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return false;
         if (next) {
           setStored(next);
+          applied = true;
           const url = new URL(window.location.href);
           url.searchParams.set("timeline", next.timeline.id);
           window.history.replaceState(null, "", url);
@@ -199,7 +239,7 @@ export function useEditorController({
           stateSha256: stored.stateSha256,
           clipId: target.id,
           ...(operation === "trim"
-            ? (options?.trim ?? { startUs: secondsToUs(start), endUs: secondsToUs(end) })
+            ? { startUs: secondsToUs(start), endUs: secondsToUs(end) }
             : { atUs: options?.atUs ?? secondsToUs(split) }),
         };
         const next = take(
@@ -207,6 +247,9 @@ export function useEditorController({
         );
         if (!controller.signal.aborted && next) {
           onSaved(next);
+          setUndoDepth(1);
+          setRedoDepth(0);
+          applied = true;
         }
       } else if (operation === "render" && stored) {
         renderRequest.current ??= `req_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -224,28 +267,154 @@ export function useEditorController({
           setDownload(null);
           setProgress(null);
           renderRequest.current = null;
+          applied = true;
         }
       } else if (operation === "cancel" && job) {
         const next = take(await api.cancel(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) setJob(next);
+        if (!controller.signal.aborted && next) {
+          setJob(next);
+          applied = true;
+        }
       } else if (operation === "download" && job?.status === "Completed") {
         const next = take(await api.download(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) setDownload(next);
+        if (!controller.signal.aborted && next) {
+          setDownload(next);
+          applied = true;
+        }
       }
     } catch (error) {
       if (!controller.signal.aborted)
         setError(error instanceof Error ? error.message : "The edit could not be completed.");
     } finally {
       mutating.current = false;
-      if (!controller.signal.aborted) setBusy(false);
+      if (!controller.signal.aborted) {
+        setBusy(false);
+        setPending(null);
+      }
+    }
+    return applied;
+  }
+
+  /** Applies a port outcome that carries a new saved timeline (undo/redo). */
+  function acceptOutcome(outcome: CapabilityOutcome<EditorTimeline>): EditorTimeline | null {
+    switch (outcome.kind) {
+      case "success":
+        return outcome.data;
+      case "cancelled":
+        return null;
+      case "conflict":
+        setConflict(true);
+        setError(outcome.message);
+        return null;
+      case "unauthenticated":
+      case "forbidden":
+      case "not-found":
+        setError(outcome.message);
+        clearProtected();
+        return null;
+      default:
+        setError(outcome.message);
+        return null;
     }
   }
+
+  async function step(direction: "undo" | "redo"): Promise<boolean> {
+    if (!history || !stored || mutating.current || conflict) return false;
+    const availability =
+      direction === "undo" ? history.availability.undoTimeline : history.availability.redoTimeline;
+    if (!availability.available) return false;
+    mutating.current = true;
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setPending(direction);
+    setError(null);
+    try {
+      const call = direction === "undo" ? history.undoTimeline : history.redoTimeline;
+      const outcome = await call(projectId, stored.timeline.id, stored.stateSha256, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return false;
+      const next = acceptOutcome(outcome);
+      if (!next) return false;
+      onSaved(next);
+      if (direction === "undo") {
+        setUndoDepth(0);
+        setRedoDepth(1);
+        setChanged(null);
+      } else {
+        setUndoDepth(1);
+        setRedoDepth(0);
+      }
+      return true;
+    } finally {
+      mutating.current = false;
+      if (!controller.signal.aborted) {
+        setBusy(false);
+        setPending(null);
+      }
+    }
+  }
+
+  /**
+   * Adopts a saved state that changed outside the editor's own commands (a completed demo plan).
+   * The new state is read from the editor port, never assumed.
+   */
+  async function adoptExternalChange(source: "ai"): Promise<boolean> {
+    if (!stored) return false;
+    const before = stored;
+    const controller = new AbortController();
+    active.current?.abort();
+    active.current = controller;
+    setBusy(true);
+    setPending("reload");
+    const result = await api.read(projectId, stored.timeline.id, controller.signal);
+    if (controller.signal.aborted) return false;
+    const next = accept(result);
+    setBusy(false);
+    setPending(null);
+    if (!next) return false;
+    setStored(next);
+    setConflict(false);
+    setDownload(null);
+    setJob(null);
+    renderRequest.current = null;
+    const ids = changedClipIds(before, next);
+    setChanged(ids.size ? { ids, source } : null);
+    if (next.stateSha256 !== before.stateSha256) {
+      setUndoDepth(1);
+      setRedoDepth(0);
+    }
+    return true;
+  }
+
+  const savedStart = clip ? seconds(clip.timelineStartUs) : null;
+  const savedEnd = clip
+    ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
+    : null;
+  const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
+
+  const saveState: SaveState = !stored
+    ? loading
+      ? "loading"
+      : "empty"
+    : conflict
+      ? "conflict"
+      : !online
+        ? "offline"
+        : (busy && pending !== null && pending !== "download" && pending !== "reload") ||
+            captionSaving
+          ? "saving"
+          : draft
+            ? "unsaved"
+            : "saved";
 
   return {
     stored,
     clip,
     clips,
-    selected,
+    selected: clip?.id ?? null,
     setSelected,
     start,
     setStart,
@@ -254,8 +423,10 @@ export function useEditorController({
     split,
     setSplit,
     error,
+    setError,
     busy,
     setBusy,
+    pending,
     job,
     download,
     progress,
@@ -263,11 +434,22 @@ export function useEditorController({
     conflict,
     review,
     loading,
+    online,
+    saveState,
+    draft,
+    undoDepth,
+    redoDepth,
+    changed,
     load,
     mutate,
+    step,
     onSaved,
-    onUnavailable,
-    onCaptionFailure,
+    clearProtected,
+    adoptExternalChange,
+    setCaptionSaving,
+    onCaptionFailure: (status: number) => {
+      if (status === 409 || status === 412) setConflict(true);
+    },
   };
 }
 

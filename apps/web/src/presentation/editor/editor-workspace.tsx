@@ -1,0 +1,775 @@
+"use client";
+
+import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { WorkspaceCapabilities } from "../../contracts/capabilities";
+import type { EditorApi } from "../../editor-contract";
+import type { JobEventStream } from "../../job-contract";
+import type { LibraryItem } from "../../media-library-contract";
+import { cn } from "../cn";
+import { Button, IconButton } from "../ui/button";
+import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
+import { Tabs } from "../ui/tabs";
+import { ActivityDrawer } from "./activity-drawer";
+import { AiAssistant } from "./ai-assistant";
+import type { ClipMenuAction } from "./clip-menu";
+import { Inspector } from "./inspector";
+import { createPreviewClock } from "./preview-clock";
+import { PreviewStage, type PlaybackHandle } from "./preview-stage";
+import { ProjectBar } from "./project-bar";
+import { CaptionsPanel, ResourcePanel, ToolRail, type ResourceKind } from "./resource-panel";
+import { ShortcutsDialog } from "./shortcuts";
+import { DEFAULT_RATE, clampUs, seconds, snapToFrame } from "./time";
+import { Timeline, type ClipHandlers, type LaneFlags } from "./timeline";
+import {
+  captionItems,
+  clipLabel,
+  lanesFor,
+  type TimelineItem,
+  type TrackKind,
+} from "./track-model";
+import { useEditorController } from "./use-editor-controller";
+
+export type EditorLayout = "wide" | "desktop" | "compact" | "mobile";
+
+const QUERIES: readonly [EditorLayout, string][] = [
+  ["wide", "(min-width: 90rem)"],
+  ["desktop", "(min-width: 80rem)"],
+  ["compact", "(min-width: 48rem)"],
+];
+
+/** Layout from the viewport width; "wide" when media queries are unavailable. */
+function useEditorLayout(): EditorLayout {
+  const [layout, setLayout] = useState<EditorLayout>("wide");
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const lists = QUERIES.map(([, query]) => window.matchMedia(query));
+    const update = () => {
+      const index = lists.findIndex((list) => list.matches);
+      setLayout(index >= 0 ? QUERIES[index]![0] : "mobile");
+    };
+    update();
+    lists.forEach((list) => list.addEventListener("change", update));
+    return () => lists.forEach((list) => list.removeEventListener("change", update));
+  }, []);
+  return layout;
+}
+
+function isTyping(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest(
+      'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"]',
+    ),
+  );
+}
+
+const DEMO_NO_RESULT = "This sample has no prepared result for that edit.";
+const LIVE_NO_COMMAND = "The live editor has no command for this yet.";
+
+export function EditorWorkspace({
+  projectId,
+  mediaId,
+  initialTimelineId,
+  api,
+  stream,
+  workspace,
+}: {
+  projectId: string;
+  mediaId?: string;
+  initialTimelineId?: string;
+  api: EditorApi;
+  stream: JobEventStream;
+  workspace: WorkspaceCapabilities | null;
+}) {
+  const mode = workspace?.mode.kind ?? "live";
+  const history = workspace?.history ?? null;
+  const [chosenMedia, setChosenMedia] = useState<string | null>(null);
+  const controller = useEditorController({
+    projectId,
+    ...((chosenMedia ?? mediaId) ? { mediaId: (chosenMedia ?? mediaId)! } : {}),
+    ...(initialTimelineId ? { initialTimelineId } : {}),
+    api,
+    stream,
+    history,
+  });
+  const { stored, clip, saveState, conflict, review, error, busy } = controller;
+  const layout = useEditorLayout();
+  const clock = useMemo(() => createPreviewClock(), []);
+  const playback = useRef<PlaybackHandle>(null);
+  const renderButton = useRef<HTMLButtonElement>(null);
+  const previewRegion = useRef<HTMLDivElement>(null);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [resource, setResource] = useState<ResourceKind>("media");
+  const [rightTab, setRightTab] = useState("inspector");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [flags, setFlags] = useState<Record<string, LaneFlags>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [project, setProject] = useState<{ name: string; role: string | null } | null>(null);
+  const [mediaItems, setMediaItems] = useState<readonly LibraryItem[] | null>(null);
+
+  // Panel defaults per layout (Figma D/21, D/22, D/23): laptop opens one side panel at a time.
+  useEffect(() => {
+    setLeftOpen(layout === "wide");
+    setRightOpen(true);
+  }, [layout]);
+
+  const jobId = controller.job?.jobId;
+  useEffect(() => {
+    if (jobId) setDrawerOpen(true);
+  }, [jobId]);
+
+  useEffect(() => {
+    const projects = workspace?.projects;
+    if (!projects) return;
+    let alive = true;
+    void projects.listProjects().then((result) => {
+      if (!alive || !result.ok) return;
+      const found = result.data.find((item) => item.id === projectId);
+      if (found) setProject({ name: found.name, role: found.role });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [workspace, projectId]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const rate = stored?.timeline.composition.frameRate ?? DEFAULT_RATE;
+  const duration = stored ? BigInt(stored.timeline.composition.durationUs) : 0n;
+  const lanes = useMemo(() => lanesFor(stored), [stored]);
+  const captions = useMemo(() => (stored ? captionItems(stored) : []), [stored]);
+  const readOnly = project?.role === "viewer";
+  const editable = !readOnly;
+  const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
+  const aiChanged =
+    controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
+  const captionLane = lanes.find((lane) => lane.kind === "caption");
+  const videoLane = lanes.find((lane) => lane.kind === "video");
+  const soloed = lanes.some((lane) => flags[lane.id]?.solo);
+  const videoMuted = Boolean(
+    videoLane && (flags[videoLane.id]?.muted || (soloed && !flags[videoLane.id]?.solo)),
+  );
+
+  useEffect(() => {
+    if (clock.get() > duration) clock.seek(duration);
+  }, [clock, duration]);
+
+  const sourceName = useCallback(
+    (id: string | null) => mediaItems?.find((item) => item.id === id)?.displayFilename ?? null,
+    [mediaItems],
+  );
+
+  function chooseResource(kind: ResourceKind) {
+    if (leftOpen && resource === kind) {
+      setLeftOpen(false);
+      return;
+    }
+    setResource(kind);
+    setLeftOpen(true);
+    if (layout === "desktop") setRightOpen(false);
+  }
+
+  function toggleRight() {
+    const next = !rightOpen;
+    setRightOpen(next);
+    if (next && layout === "desktop") setLeftOpen(false);
+  }
+
+  function seekTimeline(at: bigint) {
+    clock.seek(clampUs(snapToFrame(at, rate), duration));
+  }
+
+  function seekSource(sourceUs: bigint) {
+    if (!clip) return;
+    const sourceIn = BigInt(clip.inPoint),
+      sourceOut = BigInt(clip.outPoint);
+    if (sourceUs < sourceIn || sourceUs >= sourceOut) {
+      setNotice(`That line is outside the part of the source ${clipLabel(stored, clip.id)} keeps.`);
+      return;
+    }
+    seekTimeline(BigInt(clip.timelineStartUs) + sourceUs - sourceIn);
+  }
+
+  function lockedReason(): string | null {
+    if (readOnlyReason) return readOnlyReason;
+    if (videoLane && flags[videoLane.id]?.locked) return "The video track is locked.";
+    if (conflict) return "Resolve the conflict before editing.";
+    return null;
+  }
+
+  function splitAtPlayhead(target = clip) {
+    if (!target || !stored) return;
+    const blocked = lockedReason();
+    if (blocked) {
+      setNotice(blocked);
+      return;
+    }
+    const at = snapToFrame(clock.get(), rate);
+    const from = BigInt(target.timelineStartUs);
+    const to = from + BigInt(target.outPoint) - BigInt(target.inPoint);
+    const label = clipLabel(stored, target.id);
+    if (at <= from || at >= to) {
+      setNotice(`Move the playhead inside ${label} to split it.`);
+      return;
+    }
+    controller.setSplit(seconds(String(at)));
+    void controller.mutate("split", { clip: target, atUs: String(at) });
+  }
+
+  function trimEdgeToPlayhead(edge: "start" | "end", target = clip) {
+    if (!target) return;
+    if (target.id !== clip?.id) controller.setSelected(target.id);
+    const at = seconds(String(snapToFrame(clock.get(), rate)));
+    if (edge === "start") controller.setStart(at);
+    else controller.setEnd(at);
+    setNotice(`Trim ${edge} draft set to ${at} s. Apply trim to save it.`);
+  }
+
+  const unavailableEdit = mode === "demo" ? DEMO_NO_RESULT : LIVE_NO_COMMAND;
+  const handlers: ClipHandlers = {
+    select(item: TimelineItem) {
+      if (item.clip) controller.setSelected(item.id);
+      else seekTimeline(item.from);
+    },
+    actions(item: TimelineItem): ClipMenuAction[] {
+      const target = item.clip;
+      const blocked =
+        lockedReason() ?? (busy || controller.running ? "Wait for the current operation." : null);
+      return [
+        {
+          label: "Split at playhead",
+          shortcut: "S",
+          unavailable: blocked,
+          onSelect: () => splitAtPlayhead(target),
+        },
+        {
+          label: "Set trim start to playhead",
+          shortcut: "[",
+          unavailable: readOnlyReason,
+          onSelect: () => trimEdgeToPlayhead("start", target),
+        },
+        {
+          label: "Set trim end to playhead",
+          shortcut: "]",
+          unavailable: readOnlyReason,
+          onSelect: () => trimEdgeToPlayhead("end", target),
+        },
+        {
+          label: "Duplicate clip",
+          shortcut: "Ctrl+D",
+          unavailable: unavailableEdit,
+          onSelect: () => {},
+        },
+        {
+          label: "Delete clip",
+          shortcut: "Delete",
+          tone: "destructive",
+          unavailable: unavailableEdit,
+          onSelect: () => {},
+        },
+      ];
+    },
+    shortcut(item, event) {
+      if (!item.clip || event.ctrlKey || event.metaKey || event.altKey) return false;
+      if (event.key === "s" || event.key === "S") {
+        splitAtPlayhead(item.clip);
+        return true;
+      }
+      if (event.code === "BracketLeft" || event.code === "BracketRight") {
+        trimEdgeToPlayhead(event.code === "BracketLeft" ? "start" : "end", item.clip);
+        return true;
+      }
+      if (event.key === "Delete" || event.key === "Backspace") {
+        setNotice(`Delete is not available: ${unavailableEdit}`);
+        return true;
+      }
+      return false;
+    },
+    dragTrim(item, edge, at) {
+      if (!item.clip || readOnly) return;
+      if (item.id !== clip?.id) controller.setSelected(item.id);
+      if (edge === "start") controller.setStart(seconds(String(at)));
+      else controller.setEnd(seconds(String(at)));
+    },
+  };
+
+  const undoAvailability = history?.availability.undoTimeline;
+  const redoAvailability = history?.availability.redoTimeline;
+  const undoReason = !undoAvailability?.available
+    ? (undoAvailability?.message ?? "Undo is not available here.") +
+      (mode === "live" ? " Caption edits have their own undo in the Inspector." : "")
+    : controller.undoDepth === 0
+      ? "Nothing to undo."
+      : null;
+  const redoReason = !redoAvailability?.available
+    ? (redoAvailability?.message ?? "Redo is not available here.")
+    : controller.redoDepth === 0
+      ? "Nothing to redo."
+      : null;
+
+  // Workspace shortcuts. They never fire while typing, or inside a dialog or menu.
+  const keys = useRef<(event: KeyboardEvent) => void>(() => {});
+  keys.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || isTyping(event.target)) return;
+    const target = event.target as HTMLElement | null;
+    const inside =
+      !target || target === document.body || Boolean(target.closest("[data-editor-root]"));
+    if (!inside) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && (event.key === "z" || event.key === "Z" || event.key === "y")) {
+      event.preventDefault();
+      const redo = event.key === "y" || event.shiftKey;
+      if (redo ? !redoReason : !undoReason) void controller.step(redo ? "redo" : "undo");
+      else setNotice((redo ? redoReason : undoReason) ?? "");
+      return;
+    }
+    if (mod || event.altKey) return;
+    if (event.key === "?") {
+      event.preventDefault();
+      setShortcutsOpen(true);
+    } else if (event.key === " " && !target?.closest("button, a, [role='tab'], [role='radio']")) {
+      event.preventDefault();
+      playback.current?.toggle();
+    } else if (event.code === "Comma" || event.code === "Period") {
+      event.preventDefault();
+      playback.current?.stepFrames((event.code === "Comma" ? -1 : 1) * (event.shiftKey ? 10 : 1));
+    } else if ((event.key === "s" || event.key === "S") && stored) {
+      event.preventDefault();
+      splitAtPlayhead();
+    } else if ((event.code === "BracketLeft" || event.code === "BracketRight") && stored) {
+      event.preventDefault();
+      trimEdgeToPlayhead(event.code === "BracketLeft" ? "start" : "end");
+    }
+  };
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => keys.current(event);
+    document.addEventListener("keydown", listener);
+    return () => document.removeEventListener("keydown", listener);
+  }, []);
+
+  const backHref = mode === "demo" ? "/demo" : `/projects/${encodeURIComponent(projectId)}`;
+  const creatingMedia = chosenMedia ?? mediaId;
+  const loadFailed = !stored && !controller.loading && Boolean(error) && Boolean(initialTimelineId);
+
+  const statusArea = (
+    <>
+      {conflict && stored ? (
+        <div
+          role="alert"
+          className="grid gap-ui-8 border-b border-status-danger-text/50 bg-status-danger-surface px-ui-12 py-ui-8 text-status-danger-text"
+        >
+          <p className="ui-label">
+            The saved timeline changed since you loaded it. Your draft values are kept and nothing
+            was overwritten.
+          </p>
+          {error ? <p className="ui-caption">{error}</p> : null}
+          <div className="flex flex-wrap gap-ui-8">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => void controller.load(stored.timeline.id, "review")}
+            >
+              Review saved version
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busy}
+              onClick={() => void controller.load(stored.timeline.id)}
+            >
+              Reload saved timeline
+            </Button>
+          </div>
+          {review ? (
+            <dl className="ui-caption grid grid-cols-[auto_1fr] gap-x-ui-12 gap-y-ui-4 text-text-primary">
+              <dt>Your draft is based on</dt>
+              <dd className="timecode">
+                state {stored.stateSha256.slice(-8)} · {controller.clips.length} clips ·{" "}
+                {seconds(stored.timeline.composition.durationUs)} s
+              </dd>
+              <dt>Saved version now</dt>
+              <dd className="timecode">
+                state {review.stateSha256.slice(-8)} ·{" "}
+                {review.timeline.tracks.flatMap((track) => track.clips).length} clips ·{" "}
+                {seconds(review.timeline.composition.durationUs)} s
+              </dd>
+            </dl>
+          ) : null}
+        </div>
+      ) : error && !loadFailed && !(stored === null && !controller.loading) ? (
+        <p
+          role="alert"
+          className="border-b border-border-default bg-status-danger-surface px-ui-12 py-ui-8 text-status-danger-text"
+        >
+          {error}
+        </p>
+      ) : null}
+      {saveState === "offline" ? (
+        <p className="border-b border-border-default bg-status-warning-surface px-ui-12 py-ui-4 text-sm text-status-warning-text">
+          You are offline. Edits stay as a local draft on this page; nothing is saved until you are
+          back online.
+        </p>
+      ) : null}
+      <p role="status" className="sr-only">
+        {notice ?? ""}
+      </p>
+      {notice ? (
+        <p
+          aria-hidden="true"
+          className="border-b border-border-default bg-status-info-surface px-ui-12 py-ui-4 text-sm text-status-info-text"
+        >
+          {notice}
+        </p>
+      ) : null}
+    </>
+  );
+
+  const inspectorPanel = stored ? (
+    <Inspector
+      mode={mode}
+      controller={controller}
+      projectId={projectId}
+      rate={rate}
+      editable={editable && !(videoLane && flags[videoLane.id]?.locked)}
+      readOnlyReason={lockedReason()}
+      sourceName={sourceName}
+      onSplitAtPlayhead={() => splitAtPlayhead()}
+    />
+  ) : (
+    <div className="grid gap-ui-8 p-ui-12">
+      {controller.loading ? (
+        <>
+          <Skeleton kind="text-block" />
+          <Skeleton kind="text-block" />
+        </>
+      ) : (
+        <p className="ui-caption text-text-secondary">
+          Select a timeline clip to inspect its properties.
+        </p>
+      )}
+    </div>
+  );
+
+  const targetLabel =
+    clip && stored ? `${clipLabel(stored, clip.id)} and the whole timeline` : "the whole timeline";
+  const rightTabs = [
+    { value: "inspector", label: "Inspector", panel: inspectorPanel },
+    {
+      value: "ai",
+      label: "AI assistant",
+      panel: (
+        <AiAssistant
+          mode={mode}
+          agent={workspace?.agent ?? null}
+          projectId={projectId}
+          controller={controller}
+          targetLabel={targetLabel}
+        />
+      ),
+    },
+    ...(layout === "mobile"
+      ? [
+          {
+            value: "captions",
+            label: "Captions",
+            panel: (
+              <div className="p-ui-12">
+                <CaptionsPanel mode={mode} stored={stored} rate={rate} onSeek={seekTimeline} />
+              </div>
+            ),
+          },
+        ]
+      : []),
+  ];
+
+  const resourcePanel = (
+    <ResourcePanel
+      kind={resource}
+      mode={mode}
+      projectId={projectId}
+      stored={stored}
+      clip={clip}
+      rate={rate}
+      media={workspace?.media ?? null}
+      analysis={workspace?.analysis ?? null}
+      assets={workspace?.assets ?? null}
+      mediaItems={mediaItems}
+      setMediaItems={setMediaItems}
+      onClose={() => setLeftOpen(false)}
+      onSeek={seekTimeline}
+      onSeekSource={seekSource}
+      onUseForTimeline={stored ? null : (id) => setChosenMedia(id)}
+      canCreate={!busy && editable}
+    />
+  );
+
+  const center = stored ? (
+    <PreviewStage
+      mode={mode}
+      clock={clock}
+      rate={rate}
+      duration={duration}
+      width={stored.timeline.composition.width}
+      height={stored.timeline.composition.height}
+      clip={clip}
+      captions={captions}
+      captionsHidden={Boolean(captionLane && flags[captionLane.id]?.hidden)}
+      muted={videoMuted}
+      projectId={projectId}
+      media={workspace?.media ?? null}
+      handle={playback}
+    />
+  ) : controller.loading ? (
+    <div aria-hidden="true" className="grid h-full place-items-center p-ui-16">
+      <Skeleton kind="card" className="h-full w-full max-w-md" />
+    </div>
+  ) : loadFailed ? (
+    <div className="grid h-full place-items-center p-ui-16">
+      <ErrorState
+        context="media"
+        title="The timeline could not be loaded"
+        description={
+          <span role="alert" className="block">
+            {error}
+          </span>
+        }
+        action={
+          initialTimelineId ? (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void controller.load(initialTimelineId)}
+            >
+              Retry
+            </Button>
+          ) : null
+        }
+      />
+    </div>
+  ) : (
+    <div className="grid h-full place-items-center p-ui-16">
+      <EmptyState
+        context="media"
+        title="No timeline yet"
+        description={
+          <span className="grid gap-ui-8">
+            <span>
+              {creatingMedia
+                ? "Create a single-video timeline from the selected source."
+                : "Choose a validated video in Media, or upload one first."}
+            </span>
+            {error ? (
+              <span role="alert" className="text-status-danger-text">
+                {error}
+              </span>
+            ) : null}
+          </span>
+        }
+        action={
+          <span className="flex flex-wrap justify-center gap-ui-8">
+            <Button
+              disabled={busy || !creatingMedia || !editable}
+              onClick={() => void controller.mutate("create")}
+            >
+              Create timeline from video
+            </Button>
+            {mode === "live" ? (
+              <Button asChild variant="secondary">
+                <a href={`/projects/${encodeURIComponent(projectId)}`}>
+                  <Upload size={16} aria-hidden="true" /> Upload media
+                </a>
+              </Button>
+            ) : null}
+          </span>
+        }
+      />
+    </div>
+  );
+
+  const timeline = stored ? (
+    <Timeline
+      variant={layout === "mobile" ? "scrubber" : "full"}
+      timelineId={stored.timeline.id}
+      stateSha256={stored.stateSha256}
+      lanes={lanes}
+      duration={duration}
+      rate={rate}
+      clock={clock}
+      selectedId={controller.selected}
+      aiChanged={aiChanged}
+      flags={flags}
+      onFlag={(laneId, key) =>
+        setFlags((current) => ({
+          ...current,
+          [laneId]: { ...current[laneId], [key]: !current[laneId]?.[key] },
+        }))
+      }
+      handlers={handlers}
+      editable={editable && !conflict}
+      emptyLaneText={(kind: TrackKind) =>
+        kind === "caption"
+          ? "No captions on this timeline"
+          : mode === "demo"
+            ? `No ${kind} items in this sample`
+            : `Separate ${kind} tracks are not available yet`
+      }
+      onTrimSplit={() => {
+        setRightOpen(true);
+        setRightTab("inspector");
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLInputElement>("#editor-trim-split input")
+            ?.focus({ preventScroll: false }),
+        );
+      }}
+      onShortcuts={() => setShortcutsOpen(true)}
+      menuFooter="Edits keep clip placement; ripple is off."
+    />
+  ) : (
+    <section
+      aria-label="Empty timeline"
+      aria-busy={controller.loading || undefined}
+      className="grid content-start gap-ui-8 border-t border-border-default bg-bg p-ui-12"
+    >
+      <h2 className="text-base font-semibold">Timeline</h2>
+      {controller.loading ? (
+        <>
+          <Skeleton kind="list-row" />
+          <Skeleton kind="list-row" />
+        </>
+      ) : (
+        <p className="ui-caption text-text-secondary">The timeline appears here once it exists.</p>
+      )}
+    </section>
+  );
+
+  const mobile = layout === "mobile";
+  const overlayLeft = layout === "compact";
+
+  return (
+    <main
+      aria-label="Video editor"
+      data-editor-root
+      data-layout={layout}
+      aria-busy={controller.loading || undefined}
+      className={cn(
+        "flex min-w-0 flex-col bg-bg text-text-primary",
+        mobile ? "min-h-dvh" : "h-dvh min-h-[40rem]",
+      )}
+    >
+      <ProjectBar
+        mode={mode}
+        projectName={project?.name ?? (mode === "demo" ? "Sample project" : "Project")}
+        backHref={backHref}
+        role={project?.role ?? null}
+        saveState={saveState}
+        version={stored ? stored.stateSha256.slice(-8) : null}
+        undo={{
+          disabled: Boolean(undoReason) || busy,
+          reason: undoReason,
+          run: () => void controller.step("undo"),
+        }}
+        redo={{
+          disabled: Boolean(redoReason) || busy,
+          reason: redoReason,
+          run: () => void controller.step("redo"),
+        }}
+        onReload={stored && !conflict ? () => void controller.load(stored.timeline.id) : null}
+        reloadDisabled={busy}
+        onPreview={() =>
+          previewRegion.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus()
+        }
+        onExport={() => {
+          setDrawerOpen(true);
+          requestAnimationFrame(() => renderButton.current?.focus());
+        }}
+      />
+      {statusArea}
+      <div className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}>
+        {!mobile ? <ToolRail active={resource} open={leftOpen} onChoose={chooseResource} /> : null}
+        {leftOpen && !mobile ? (
+          <aside
+            aria-label="Resources"
+            className={cn(
+              "flex min-h-0 w-72 shrink-0 flex-col border-e border-border-default",
+              overlayLeft && "absolute inset-y-0 start-ui-64 z-20 shadow-ui-lg",
+            )}
+            onKeyDown={(event) => {
+              if (overlayLeft && event.key === "Escape") setLeftOpen(false);
+            }}
+          >
+            {resourcePanel}
+          </aside>
+        ) : null}
+        <div
+          ref={previewRegion}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobile && "h-[50vh] flex-none")}
+        >
+          {center}
+        </div>
+        {rightOpen || mobile ? (
+          <aside
+            aria-label="Inspector and assistant"
+            className={cn(
+              "flex min-h-0 shrink-0 flex-col border-s border-border-default bg-surface",
+              mobile ? "w-full border-s-0 border-t" : layout === "compact" ? "w-80" : "w-[22rem]",
+            )}
+          >
+            <div className="flex items-start justify-between gap-ui-8 px-ui-8 pt-ui-8">
+              <div className="min-w-0 flex-1 overflow-y-auto">
+                <Tabs
+                  label="Inspector and assistant"
+                  value={rightTab}
+                  onValueChange={setRightTab}
+                  options={rightTabs}
+                  className="[&>[role=tabpanel]]:max-h-[calc(100dvh-24rem)] [&>[role=tabpanel]]:overflow-y-auto"
+                />
+              </div>
+              {!mobile ? (
+                <IconButton
+                  aria-label="Collapse inspector panel"
+                  size="sm"
+                  directional
+                  icon={<PanelRightClose size={16} />}
+                  onClick={toggleRight}
+                />
+              ) : null}
+            </div>
+          </aside>
+        ) : (
+          <IconButton
+            aria-label="Open inspector panel"
+            className="absolute end-ui-8 top-ui-8 z-10"
+            size="sm"
+            directional
+            icon={<PanelRightOpen size={16} />}
+            onClick={toggleRight}
+          />
+        )}
+      </div>
+      <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
+        {timeline}
+      </div>
+      <ActivityDrawer
+        mode={mode}
+        controller={controller}
+        projectId={projectId}
+        history={history}
+        exports={workspace?.exports ?? null}
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        editable={editable}
+        renderButtonRef={renderButton}
+      />
+      <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+    </main>
+  );
+}
