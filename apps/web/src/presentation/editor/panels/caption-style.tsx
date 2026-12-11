@@ -151,7 +151,7 @@ export function CaptionStyleFields({
         >
           <option>DejaVu Sans</option>
         </select>
-        <span id="caption-font-note" className={panelNote}>
+        <span id="caption-font-note" className={panelNote} dir="auto">
           Supported render font. Arabic shaping uses the workspace font in the guide.
         </span>
       </label>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Badge } from "../../ui/badge";
 
@@ -27,9 +27,39 @@ export function LiveToolUnavailable({ tool, children }: { tool: string; children
         <Badge tone="neutral">Coming later</Badge>
       </span>
       <h3 className="ui-label">{tool} unavailable in Live</h3>
-      <p className={panelNote}>{children} Explore this workflow in the separate demo workspace.</p>
+      <p className={panelNote} dir="auto">
+        {children} Explore this workflow in the separate demo workspace.
+      </p>
     </div>
   );
+}
+
+/** Keep React's portal container stable while its position in the workspace changes. */
+export function PanelPortal({
+  target,
+  children,
+}: {
+  target: HTMLElement | null;
+  children: ReactNode;
+}) {
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const element = document.createElement("div");
+    element.dataset.panelPortal = "";
+    setHost(element);
+    return () => element.remove();
+  }, []);
+  useLayoutEffect(() => {
+    if (!host || !target || host.parentElement === target) return;
+    const focused = document.activeElement;
+    if (typeof target.moveBefore === "function" && host.isConnected && target.isConnected) {
+      target.moveBefore(host, null);
+    } else {
+      target.appendChild(host);
+      if (focused instanceof HTMLElement && host.contains(focused)) focused.focus();
+    }
+  }, [host, target]);
+  return host ? createPortal(children, host) : null;
 }
 
 /** Wide editors reserve a column for tool properties; compact layouts keep them inline. */
@@ -40,6 +70,13 @@ export function PanelInspector({
   target: HTMLElement | null;
   children: ReactNode;
 }) {
-  const contents = <div className="grid min-w-0 content-start gap-ui-12">{children}</div>;
-  return target ? createPortal(contents, target) : contents;
+  const [inline, setInline] = useState<HTMLDivElement | null>(null);
+  return (
+    <>
+      <div ref={setInline} className="empty:hidden" />
+      <PanelPortal target={target ?? inline}>
+        <div className="grid min-w-0 content-start gap-ui-12">{children}</div>
+      </PanelPortal>
+    </>
+  );
 }

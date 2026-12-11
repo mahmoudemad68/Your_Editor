@@ -49,7 +49,9 @@ export function CaptionSidecar({
   return (
     <section aria-label="Demo caption file" className={panelCard}>
       <h3 className="ui-label">Caption sidecar · Demo</h3>
-      <p className={panelNote}>Export retained captions from the current sample timeline.</p>
+      <p className={panelNote} dir="auto">
+        Export retained captions from the current sample timeline.
+      </p>
       <label className="ui-label grid gap-ui-4">
         Caption file format
         <select
@@ -68,7 +70,7 @@ export function CaptionSidecar({
       <Button size="sm" disabled={!ready || state.kind === "pending"} onClick={() => void start()}>
         {state.kind === "error" ? "Retry demo caption file" : "Prepare demo caption file"}
       </Button>
-      <p role="status" className={panelNote}>
+      <p role="status" className={panelNote} dir="auto">
         {state.kind === "pending"
           ? "Preparing sample caption file…"
           : state.kind === "ready"

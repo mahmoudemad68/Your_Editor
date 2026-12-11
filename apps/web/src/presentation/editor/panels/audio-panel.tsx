@@ -97,7 +97,7 @@ function MixControls({
         Noise reduction
       </label>
       <div className="grid gap-ui-4">
-        <p className={panelNote}>
+        <p className={panelNote} dir="auto">
           True-peak guidance <bdi dir="ltr">≤ −1.5 dBTP</bdi>
         </p>
         <meter
@@ -114,8 +114,9 @@ function MixControls({
         >
           {value}
         </meter>
-        <p className={panelNote}>
+        <p className={panelNote} dir="auto">
           Simulated sample peak <bdi dir="ltr">{value}</bdi>
+          {peak > -1.5 ? " · Above guidance" : ""}
         </p>
       </div>
       <Button
@@ -163,7 +164,9 @@ export function AudioPanel({
           {DEMO_MUSIC.map((id) => (
             <li key={id} className={panelCard}>
               <p className="ui-label">{SAMPLE_MUSIC[id].name}</p>
-              <p className={panelNote}>{SAMPLE_MUSIC[id].description} · 4-second demo excerpt</p>
+              <p className={panelNote} dir="auto">
+                {SAMPLE_MUSIC[id].description} · 4-second demo excerpt
+              </p>
               <div className="flex flex-wrap gap-ui-8">
                 <Button
                   size="sm"
@@ -205,7 +208,9 @@ export function AudioPanel({
               >
                 This is a sample voiceover.
               </audio>
-              <p className={panelNote}>Transcript: “This is a sample voiceover.”</p>
+              <p className={panelNote} dir="auto">
+                Transcript: “This is a sample voiceover.”
+              </p>
               <Button
                 size="sm"
                 disabled={disabled}
@@ -216,7 +221,7 @@ export function AudioPanel({
             </>
           ) : (
             <>
-              <p role="status" className={panelNote}>
+              <p role="status" className={panelNote} dir="auto">
                 {recording ? "Simulated recording in progress." : ""}
               </p>
               {recording ? (

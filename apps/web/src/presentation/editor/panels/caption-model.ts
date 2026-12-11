@@ -41,8 +41,7 @@ export function demoCaptionView(stored: DemoPanelTimeline): EditorTimeline {
 }
 
 export type SidecarFormat = "srt" | "vtt";
-function sidecarTime(us: bigint, separator: string) {
-  const ms = us / 1_000n;
+function sidecarTime(ms: bigint, separator: string) {
   const seconds = ms / 1000n;
   const two = (value: bigint) => String(value).padStart(2, "0");
   return `${two(seconds / 3600n)}:${two((seconds / 60n) % 60n)}:${two(seconds % 60n)}${separator}${String(ms % 1000n).padStart(3, "0")}`;
@@ -56,16 +55,16 @@ export function serializeSidecar(stored: DemoPanelTimeline, format: SidecarForma
     (format === "vtt" ? "WEBVTT\n\n" : "") +
     cues
       .map((cue, index) => {
+        // Round outward to whole milliseconds so positive-length cues remain visible.
         const startMs = cue.from / 1000n;
         const endMs = (cue.to + 999n) / 1000n;
         const separator = format === "srt" ? "," : ".";
-        const text = (cue.text ?? "")
-          .replace(/\s+/gu, " ")
-          .trim()
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;");
-        return `${format === "srt" ? `${index + 1}\n` : ""}${sidecarTime(startMs * 1000n, separator)} --> ${sidecarTime(endMs * 1000n, separator)}\n${text}\n`;
+        const line = (cue.text ?? "").replace(/\s+/gu, " ").trim();
+        const text =
+          format === "srt"
+            ? line.replaceAll("-->", "→")
+            : line.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        return `${format === "srt" ? `${index + 1}\n` : ""}${sidecarTime(startMs, separator)} --> ${sidecarTime(endMs, separator)}\n${text}\n`;
       })
       .join("\n")
   );

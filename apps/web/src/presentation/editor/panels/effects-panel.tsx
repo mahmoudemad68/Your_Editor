@@ -69,7 +69,7 @@ function EffectInspector({
             value={effect.durationMs}
             onChange={(durationMs) => setEffect({ ...effect, durationMs })}
           />
-          <p className={panelNote}>
+          <p className={panelNote} dir="auto">
             The illustrative transition fades in at the selected clip’s leading edge.
           </p>
         </>
@@ -152,7 +152,9 @@ export function EffectsPanel({
   return (
     <div className="grid min-w-0 content-start gap-ui-12">
       <DemoBadge />
-      <p className={panelNote}>Browse transitions, filters and graphics for the sample timeline.</p>
+      <p className={panelNote} dir="auto">
+        Browse transitions, filters and graphics for the sample timeline.
+      </p>
       <SearchField
         label="Search effects"
         placeholder="Search effects"
@@ -170,7 +172,9 @@ export function EffectsPanel({
                 className="grid min-h-ui-44 w-full gap-ui-4 rounded-8 border border-border-strong bg-surface-raised p-ui-8 text-start hover:bg-action-neutral-hover aria-pressed:border-status-info-text aria-pressed:bg-status-info-surface"
               >
                 <span className="ui-label">{name}</span>
-                <span className={panelNote}>{description}</span>
+                <span className={panelNote} dir="auto">
+                  {description}
+                </span>
                 {applied?.[initial.kind] ? (
                   <span className="ui-caption text-text-primary">Applied in demo</span>
                 ) : null}
@@ -179,7 +183,7 @@ export function EffectsPanel({
           ))}
         </ul>
       ) : (
-        <p role="status" className={panelNote}>
+        <p role="status" className={panelNote} dir="auto">
           No sample effects match this search.
         </p>
       )}
@@ -195,9 +199,11 @@ export function EffectsPanel({
             onSave={onSave}
           />
         ) : (
-          <p className={panelNote}>Select a sample clip to apply an effect.</p>
+          <p className={panelNote} dir="auto">
+            Select a sample clip to apply an effect.
+          </p>
         )}
-        <p className={panelNote}>
+        <p className={panelNote} dir="auto">
           Use the editor’s Undo and Redo to review changes to the sample timeline.
         </p>
       </PanelInspector>

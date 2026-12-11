@@ -40,7 +40,7 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
         Licensing, upload, quarantine approval and generated components are planned.
       </PanelNotice>
       {assets?.availability.list.available && !outcome ? (
-        <p role="status" className={panelNote}>
+        <p role="status" className={panelNote} dir="auto">
           Loading sample asset review…
         </p>
       ) : null}
@@ -63,7 +63,7 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
                     ? "Sample rejected"
                     : "Sample pending review"}
               </Badge>
-              <p className={panelNote}>
+              <p className={panelNote} dir="auto">
                 <bdi dir="auto">{item.licence}</bdi>
               </p>
             </li>
@@ -92,7 +92,9 @@ export function AssetsPanel({
   return (
     <div className="grid min-w-0 content-start gap-ui-12">
       <DemoBadge />
-      <p className={panelNote}>Cairo at First Light sample brand kit</p>
+      <p className={panelNote} dir="auto">
+        Cairo at First Light sample brand kit
+      </p>
       <Tabs
         label="Sample brand kit"
         options={[
@@ -106,16 +108,22 @@ export function AssetsPanel({
                   <p lang="en" dir="ltr" className="font-sans">
                     Cairo at First Light
                   </p>
-                  <p className={panelNote}>Latin display and interface</p>
+                  <p className={panelNote} dir="auto">
+                    Latin display and interface
+                  </p>
                 </div>
                 <div className={panelCard}>
                   <p className="ui-label">Noto Sans Arabic</p>
                   <p lang="ar" dir="rtl">
                     القاهرة عند الفجر
                   </p>
-                  <p className={panelNote}>Arabic display and captions</p>
+                  <p className={panelNote} dir="auto">
+                    Arabic display and captions
+                  </p>
                 </div>
-                <p className={panelNote}>Custom font uploads and project font roles are planned.</p>
+                <p className={panelNote} dir="auto">
+                  Custom font uploads and project font roles are planned.
+                </p>
               </div>
             ),
           },
@@ -132,10 +140,14 @@ export function AssetsPanel({
                     >
                       Cairo at First Light
                     </p>
-                    <p className={panelNote}>Sample wordmark · project use</p>
+                    <p className={panelNote} dir="auto">
+                      Sample wordmark · project use
+                    </p>
                   </div>
                 ))}
-                <p className={panelNote}>Logo upload and management are planned.</p>
+                <p className={panelNote} dir="auto">
+                  Logo upload and management are planned.
+                </p>
               </div>
             ),
           },
@@ -157,10 +169,14 @@ export function AssetsPanel({
                         {value}
                       </bdi>
                     </p>
-                    <p className={panelNote}>{role}</p>
+                    <p className={panelNote} dir="auto">
+                      {role}
+                    </p>
                   </div>
                 ))}
-                <p className={panelNote}>Editing and applying project palettes is planned.</p>
+                <p className={panelNote} dir="auto">
+                  Editing and applying project palettes is planned.
+                </p>
               </div>
             ),
           },

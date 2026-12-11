@@ -122,7 +122,7 @@ export function CaptionGuide({
         <SafeZoneFrame platform={platform} />
         <SampleText style={style} text={text} active={highlight ? 0 : -1} compact />
       </div>
-      <figcaption className={panelNote}>
+      <figcaption className={panelNote} dir="auto">
         <bdi dir="ltr" lang="en">
           {safeZoneLabel(platform)}
         </bdi>

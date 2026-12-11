@@ -63,7 +63,7 @@ function CorrectionForm({
   return (
     <form className={panelCard} onSubmit={submit} aria-label="Demo caption correction">
       <h3 className="ui-label">Correct sample caption · Demo</h3>
-      <p className={panelNote}>
+      <p className={panelNote} dir="auto">
         Edits apply to the sample caption layer. Source evidence stays intact.
       </p>
       <fieldset disabled={disabled} className="grid min-w-0 gap-ui-8">
@@ -271,7 +271,7 @@ export function CaptionsPanel({
               >
                 Previous cues
               </Button>
-              <p role="status" className={panelNote}>
+              <p role="status" className={panelNote} dir="auto">
                 {page + 1} / {lastPage + 1}
               </p>
               <Button
@@ -285,7 +285,7 @@ export function CaptionsPanel({
           ) : null}
         </>
       ) : (
-        <p className={panelNote}>
+        <p className={panelNote} dir="auto">
           {stored
             ? "No captions for the selected source."
             : "Open a timeline to view its captions."}
@@ -378,7 +378,7 @@ export function CaptionsPanel({
             ) : null}
             <div className={panelCard}>
               <h3 className="ui-label">Caption export</h3>
-              <p className={panelNote}>
+              <p className={panelNote} dir="auto">
                 Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT
                 sidecars are available in demo.
               </p>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { isDemoIdentifier } from "../contracts/workspace-mode";
-import type { EditorTimeline } from "../editor-contract";
+import type { CaptionStyle, EditorTimeline } from "../editor-contract";
 import type { ApiResult } from "../project-contract";
 import { request } from "./browser-project-api";
 import {
@@ -50,12 +50,19 @@ export function useCaptionControls({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const width = stored?.timeline.composition.width;
-  const height = stored?.timeline.composition.height;
-  const [style, setStyle] = useState(() => existing?.style ?? initialCaptionStyle(stored));
-  useEffect(() => {
-    setStyle(existing?.style ?? initialCaptionStyle(stored));
-  }, [assetId, existing?.id, existing?.style, width, height, stored]);
+  const savedStyle = { ...initialCaptionStyle(stored), ...existing?.style };
+  const styleKey = JSON.stringify([
+    projectId,
+    stored?.timeline.id,
+    assetId,
+    existing?.id,
+    existing ? savedStyle : null,
+  ]);
+  const [draft, setDraft] = useState<{ key: string; style: CaptionStyle } | null>(null);
+  // Timeline writes can replace the caption track object without changing its saved style.
+  if (draft && draft.key !== styleKey) setDraft(null);
+  const style = draft?.key === styleKey ? draft.style : savedStyle;
+  const setStyle = (value: CaptionStyle) => setDraft({ key: styleKey, style: value });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
@@ -175,7 +182,7 @@ export function CaptionControlsForm({
       aria-busy={busy || undefined}
       className="grid gap-ui-12"
     >
-      <p className={panelNote}>
+      <p className={panelNote} dir="auto">
         Captions follow retained source content and require completed Small speech analysis.
       </p>
       {reason ? <p className="ui-caption text-status-warning-text">{reason}</p> : null}
@@ -199,7 +206,7 @@ export function CaptionControlsForm({
           Undo last caption edit
         </Button>
       </div>
-      <p role="status" className={panelNote} data-caption-id={existing?.id}>
+      <p role="status" className={panelNote} dir="auto" data-caption-id={existing?.id}>
         {notice ? `${notice} ` : ""}
         {existing ? `${existing.blocks.length} saved caption blocks` : ""}
       </p>

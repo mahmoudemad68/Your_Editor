@@ -239,7 +239,8 @@ export function buildFixture(seed: FixtureSeed): DemoFixture {
       kind: "audio",
       name: "Sample background music entry",
       eligibility: "pending-review",
-      licence: "Placeholder entry awaiting simulated licence review; no audio is included.",
+      licence:
+        "Sample entry awaiting simulated licence review. The Audio panel offers separate synthetic previews.",
       provenance,
     },
   ];

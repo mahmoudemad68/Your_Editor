@@ -253,14 +253,42 @@ test("caption form restores saved style and preserves fields outside the edited 
     fireEvent.change(screen.getByLabelText("Caption highlight color"), {
       target: { value: "#ff00ff" },
     });
+    fireEvent.change(screen.getByRole("slider", { name: "Font size" }), {
+      target: { value: "70" },
+    });
+    const afterSplit = structuredClone(stored);
+    afterSplit.stateSha256 = "d".repeat(64);
+    const clips = afterSplit.timeline.tracks[0]!.clips;
+    clips[0]!.outPoint = "1000000";
+    clips.push({
+      ...clips[0]!,
+      id: "new-clip",
+      inPoint: "1000000",
+      outPoint: "2000000",
+      timelineStartUs: "1000000",
+    });
+    view.rerender(<CaptionControls {...props} stored={afterSplit} />);
+    assert.equal(
+      (screen.getByLabelText("Caption highlight color") as HTMLInputElement).value,
+      "#ff00ff",
+    );
+    assert.equal(
+      (screen.getByRole("slider", { name: "Font size" }) as HTMLInputElement).value,
+      "70",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Update caption style" }));
     await waitFor(() => assert.notEqual(submitted, null));
     assert.deepEqual((submitted as unknown as { style: CaptionStyle }).style, {
       ...original,
       highlight: "#ff00ff",
+      fontSize: 70,
     });
     assert.equal(JSON.stringify(stored), originalSnapshot);
     assert.deepEqual(Object.keys(submitted!).sort(), ["requestId", "stateSha256", "style"]);
+    assert.equal(
+      (submitted as unknown as { stateSha256: string }).stateSha256,
+      afterSplit.stateSha256,
+    );
     const restored = structuredClone(stored);
     restored.timeline.captionsV1![0]!.style = {
       ...original,

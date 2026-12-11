@@ -197,9 +197,11 @@ test("demo captions save a reversible correction and download both formats while
     );
     fireEvent.click(captions.getByRole("button", { name: /Correct selected cue/ }));
     fireEvent.change(captions.getByLabelText("Sample caption text"), {
-      target: { value: "مرحبا Cairo\nfrom demo" },
+      target: { value: "مرحبا Cairo\n\nfrom demo & <sample> --> 00:00:03,000" },
     });
-    fireEvent.change(captions.getByLabelText("End (source seconds)"), { target: { value: "4.5" } });
+    fireEvent.change(captions.getByLabelText("End (source seconds)"), {
+      target: { value: "4.500001" },
+    });
     fireEvent.click(captions.getByRole("button", { name: "Save demo correction" }));
     await waitFor(() => assert.notEqual(sha(), before));
     assert.ok(captions.getByRole("button", { name: /مرحبا Cairo/ }));
@@ -223,8 +225,8 @@ test("demo captions save a reversible correction and download both formats while
     );
     await waitFor(() => assert.notEqual(sha(), corrected));
     for (const [format, label, stamp] of [
-      ["srt", "SRT", "00:00:04,500"],
-      ["vtt", "WebVTT", "00:00:04.500"],
+      ["srt", "SRT", "00:00:04,501"],
+      ["vtt", "WebVTT", "00:00:04.501"],
     ]) {
       fireEvent.change(properties("Captions").getByLabelText("Caption file format"), {
         target: { value: format },
@@ -238,6 +240,13 @@ test("demo captions save a reversible correction and download both formats while
       });
       const href = decodeURIComponent(download.getAttribute("href") ?? "");
       assert.match(href, /مرحبا Cairo from demo/);
+      assert.ok(
+        href.includes(
+          format === "srt"
+            ? "مرحبا Cairo from demo & <sample> → 00:00:03,000"
+            : "مرحبا Cairo from demo &amp; &lt;sample&gt; --&gt; 00:00:03,000",
+        ),
+      );
       assert.ok(href.includes(stamp!));
     }
     assert.equal(upstreamCalls, 0);

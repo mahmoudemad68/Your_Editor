@@ -39,6 +39,7 @@ import { CaptionsPanel } from "./panels/captions-panel";
 import { EffectsPanel } from "./panels/effects-panel";
 import { demoCaptionView, type CaptionPlatform } from "./panels/caption-model";
 import { demoToolLanes } from "./panels/demo-preview";
+import { PanelPortal } from "./panels/panel-ui";
 import { ShortcutsDialog } from "./shortcuts";
 import { DEFAULT_RATE, clampUs, seconds, snapToFrame } from "./time";
 import { Timeline, type ClipHandlers, type LaneFlags } from "./timeline";
@@ -58,16 +59,32 @@ const QUERIES: readonly [EditorLayout, string][] = [
   ["desktop", "(min-width: 80rem)"],
   ["compact", "(min-width: 48rem)"],
 ];
+const PANEL_TOOLS = [
+  { kind: "captions", label: "Captions" },
+  { kind: "effects", label: "Effects" },
+  { kind: "audio", label: "Audio" },
+  { kind: "graphics", label: "Assets" },
+] as const;
+const panelTool = (value: string) => PANEL_TOOLS.find(({ kind }) => value === kind)?.kind;
 
 /** Layout from the viewport width; "wide" when media queries are unavailable. */
-function useEditorLayout(): EditorLayout {
+function useEditorLayout(
+  change: (next: EditorLayout, previous: EditorLayout) => void,
+): EditorLayout {
   const [layout, setLayout] = useState<EditorLayout>("wide");
+  const onChange = useRef(change);
+  onChange.current = change;
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const lists = QUERIES.map(([, query]) => window.matchMedia(query));
+    let previous: EditorLayout = "wide";
     const update = () => {
       const index = lists.findIndex((list) => list.matches);
-      setLayout(index >= 0 ? QUERIES[index]![0] : "mobile");
+      const next = index >= 0 ? QUERIES[index]![0] : "mobile";
+      if (previous === next) return;
+      onChange.current(next, previous);
+      previous = next;
+      setLayout(next);
     };
     update();
     lists.forEach((list) => list.addEventListener("change", update));
@@ -132,13 +149,17 @@ export function EditorWorkspace({
     stream,
     history,
     // Read at call time, after this render has computed the role and the lane flags.
-    access: () => ({ readOnly: readOnlyReason, trackLocked: videoLocked }),
+    access: () => ({
+      readOnly: readOnlyReason,
+      trackLocked: videoLocked,
+      audioTrackLocked: audioLocked,
+    }),
     onBlocked: (reason) => setNotice(reason),
   });
   const { stored, clip, saveState, conflict, review, error } = controller;
   const guard = controller.blockReason;
-  const layout = useEditorLayout();
   const rootRef = useRef<HTMLElement>(null);
+  const resourceAside = useRef<HTMLElement>(null);
   useViewportOffset(rootRef);
   const clock = useMemo(() => createPreviewClock(), []);
   const playback = useRef<PlaybackHandle>(null);
@@ -148,6 +169,7 @@ export function EditorWorkspace({
   const [rightOpen, setRightOpen] = useState(true);
   const [resource, setResource] = useState<ResourceKind>("media");
   const [rightTab, setRightTab] = useState("inspector");
+  const [toolBody, setToolBody] = useState<HTMLDivElement | null>(null);
   const [toolInspector, setToolInspector] = useState<HTMLDivElement | null>(null);
   const [captionPlatform, setCaptionPlatform] = useState<CaptionPlatform>("Reels");
   const [captionHighlight, setCaptionHighlight] = useState(false);
@@ -158,11 +180,21 @@ export function EditorWorkspace({
   const [project, setProject] = useState<{ name: string; role: string | null } | null>(null);
   const [mediaItems, setMediaItems] = useState<readonly LibraryItem[] | null>(null);
 
-  // Panel defaults per layout (Figma D/21, D/22, D/23): laptop opens one side panel at a time.
-  useEffect(() => {
-    setLeftOpen(layout === "wide");
-    setRightOpen(true);
-  }, [layout]);
+  const layout = useEditorLayout((next, previous) => {
+    const active = previous === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
+    setLeftOpen(next === "wide" || (next !== "mobile" && Boolean(active)));
+    setRightOpen(next !== "desktop" || !active);
+    if (!active) return;
+    setResource(active);
+    setRightTab(next === "mobile" ? active : "inspector");
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest("[data-panel-portal]")) {
+      // A responsive slot can unmount before its replacement mounts. Restore the same DOM node.
+      requestAnimationFrame(() => {
+        if (focused.isConnected && document.activeElement === document.body) focused.focus();
+      });
+    }
+  });
 
   const jobId = controller.job?.jobId;
   useEffect(() => {
@@ -213,16 +245,18 @@ export function EditorWorkspace({
   const sourceTrack = captionView?.timeline.captionsV1?.find(
     (track) => track.assetId === clip?.sourceId,
   );
-  const captionVisible =
-    layout === "mobile" ? rightTab === "captions" : leftOpen && resource === "captions";
+  const activeTool = layout === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
+  const captionVisible = activeTool === "captions";
   const readOnly = project?.role === "viewer";
   const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
   const aiChanged =
     controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
   const captionLane = lanes.find((lane) => lane.kind === "caption");
   const videoLane = lanes.find((lane) => lane.kind === "video");
+  const audioLane = lanes.find((lane) => lane.kind === "audio");
   const soloed = lanes.some((lane) => flags[lane.id]?.solo);
   const videoLocked = Boolean(videoLane && flags[videoLane.id]?.locked);
+  const audioLocked = Boolean(audioLane && flags[audioLane.id]?.locked);
   const videoMuted = Boolean(
     videoLane && (flags[videoLane.id]?.muted || (soloed && !flags[videoLane.id]?.solo)),
   );
@@ -235,8 +269,9 @@ export function EditorWorkspace({
     (resource === "captions" || (demoApi && (resource === "effects" || resource === "audio")));
   const inspectorTarget = showToolInspector ? toolInspector : null;
   const captionBlocked = guard("caption");
-  const panelBlocked =
-    guard("panel") ?? (!demoTimeline ? "Open a sample timeline to make changes." : null);
+  const noDemoTimeline = !demoTimeline ? "Open a sample timeline to make changes." : null;
+  const panelBlocked = guard("panel") ?? noDemoTimeline;
+  const audioBlocked = guard("audio") ?? noDemoTimeline;
   const liveCaptions = useCaptionControls({
     projectId,
     stored: mode === "live" ? stored : null,
@@ -250,9 +285,9 @@ export function EditorWorkspace({
 
   async function saveDemoEdit(edit: DemoPanelEdit) {
     if (!demoApi || !demoTimeline) return false;
-    const caption = edit.kind === "caption-style" || edit.kind === "caption-correction";
+    const intent = edit.kind === "effect" ? "panel" : edit.kind === "mix" ? "audio" : "caption";
     return Boolean(
-      await controller.runPanelAction(caption ? "caption" : "panel", async (signal) => {
+      await controller.runPanelAction(intent, async (signal) => {
         try {
           const result = await demoApi.editDemoPanel(
             projectId,
@@ -650,7 +685,7 @@ export function EditorWorkspace({
           <AudioPanel
             demo={Boolean(demoApi)}
             mix={demoTimeline?.demoPanels?.mix}
-            blocked={panelBlocked}
+            blocked={audioBlocked}
             onSave={saveDemoEdit}
             inspectorTarget={inspectorTarget}
           />
@@ -684,20 +719,13 @@ export function EditorWorkspace({
       ),
     },
     ...(layout === "mobile"
-      ? (
-          [
-            { kind: "captions", label: "Captions" },
-            { kind: "effects", label: "Effects" },
-            { kind: "audio", label: "Audio" },
-            { kind: "graphics", label: "Assets" },
-          ] as const
-        ).map(({ kind, label }) => ({
+      ? PANEL_TOOLS.map(({ kind, label }) => ({
           value: kind,
           label,
           panel:
             rightTab === kind ? (
               <section aria-label={`${label} panel`} className="p-ui-12">
-                {renderTool(kind)}
+                <div ref={setToolBody} />
               </section>
             ) : null,
         }))
@@ -713,7 +741,7 @@ export function EditorWorkspace({
       rate={rate}
       media={workspace?.media ?? null}
       analysis={workspace?.analysis ?? null}
-      body={leftOpen && layout !== "mobile" ? renderTool(resource) : null}
+      body={activeTool && layout !== "mobile" ? <div ref={setToolBody} /> : null}
       mediaItems={mediaItems}
       setMediaItems={setMediaItems}
       onClose={closeResources}
@@ -877,6 +905,18 @@ export function EditorWorkspace({
       data-editor-root
       data-layout={layout}
       aria-busy={controller.loading || undefined}
+      onKeyDown={(event) => {
+        if (
+          !overlayLeft ||
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !resourceAside.current?.contains(event.target)
+        )
+          return;
+        event.preventDefault();
+        closeResources();
+      }}
       className={cn(
         "flex min-w-0 flex-col bg-bg text-text-primary",
         mobile ? "min-h-dvh" : "h-[calc(100dvh-var(--editor-top,0px))] min-h-[40rem]",
@@ -914,16 +954,12 @@ export function EditorWorkspace({
         {!mobile ? <ToolRail active={resource} open={leftOpen} onChoose={chooseResource} /> : null}
         {leftOpen && !mobile ? (
           <aside
+            ref={resourceAside}
             aria-label="Resources"
             className={cn(
               "flex min-h-0 w-72 shrink-0 flex-col border-e border-border-default",
               overlayLeft && "absolute inset-y-0 start-ui-64 z-20 shadow-ui-lg",
             )}
-            onKeyDown={(event) => {
-              if (!overlayLeft || event.key !== "Escape" || event.defaultPrevented) return;
-              event.preventDefault();
-              closeResources();
-            }}
           >
             {resourcePanel}
           </aside>
@@ -974,6 +1010,11 @@ export function EditorWorkspace({
           />
         )}
       </div>
+      {activeTool ? (
+        <PanelPortal key={activeTool} target={toolBody}>
+          {renderTool(activeTool)}
+        </PanelPortal>
+      ) : null}
       <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
         {timeline}
       </div>
