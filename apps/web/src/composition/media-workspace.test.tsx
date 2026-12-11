@@ -6,9 +6,13 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { MediaLibrary } from "../presentation/media-library";
 import { validateMediaFile, MAX_MEDIA_BYTES } from "../presentation/upload-policy";
-import { RunPage } from "../presentation/runs/run-pages";
+import { RunPanel } from "../presentation/runs/run-pages";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { waveformColumns } from "../presentation/media/waveform";
+import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
+import { DemoProject } from "../presentation/workspace/demo-workspace";
+import { ProjectScreen } from "../presentation/project-screen";
+import { browserProjectApi } from "../presentation/browser-project-api";
 
 afterEach(cleanup);
 
@@ -51,11 +55,17 @@ test("demo run history renders authored items and exposes independent per-change
   try {
     const app = (runId?: string) => (
       <WorkspaceProvider capabilities={workspace}>
-        <RunPage projectId={PROJECT} {...(runId ? { runId } : {})} />
+        <DemoProject
+          projectId={PROJECT}
+          scenario={demoScenarioSummaries().find((scenario) => scenario.projectId === PROJECT)!}
+          initialTab="runs"
+          {...(runId ? { runId } : {})}
+        />
       </WorkspaceProvider>
     );
     const view = render(app());
     const link = await screen.findByRole("link", { name: "45-second Reel edit" });
+    assert.equal(screen.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected"), "true");
     const runId = link.getAttribute("href")!.split("/").at(-1)!;
     view.rerender(app(runId));
     await screen.findByRole("heading", { name: "Applied changes" });
@@ -147,13 +157,19 @@ test("live runs show the planner capability without requesting run or prompt dat
   try {
     render(
       <LiveWorkspaceClient>
-        <RunPage projectId={liveProject} />
+        <ProjectScreen
+          projectId={liveProject}
+          api={browserProjectApi}
+          initialTab="runs"
+          runs={<RunPanel projectId={liveProject} />}
+        />
       </LiveWorkspaceClient>,
     );
     await screen.findByText("PLANNER_NOT_CONFIGURED");
     assert.equal(screen.queryByText("45-second Reel edit"), null);
     assert.equal(screen.queryByRole("link", { name: "Prompt history" }), null);
-    assert.deepEqual(requests, ["/auth/me", "/api/projects"]);
+    assert.equal(screen.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected"), "true");
+    assert.deepEqual(requests, ["/api/projects"]);
   } finally {
     globalThis.fetch = fetch;
   }

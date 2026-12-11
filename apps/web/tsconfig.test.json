@@ -35,7 +35,8 @@
     "src/composition/workspace-routes.test.tsx",
     "src/composition/route-boundaries.test.tsx",
     "src/composition/media-routes.test.tsx",
-    "src/composition/media-workspace.test.tsx"
+    "src/composition/media-workspace.test.tsx",
+    "src/composition/demo-workspace-routes.test.tsx"
   ],
   "exclude": [
     "node_modules",

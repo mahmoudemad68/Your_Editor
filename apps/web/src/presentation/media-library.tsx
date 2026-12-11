@@ -50,6 +50,7 @@ export function MediaLibrary({
   api = browserMediaLibraryApi,
   stream = projectJobEvents,
   dedicated = false,
+  legacyActions = !dedicated,
   demo = false,
   jobApi,
   canRetry = false,
@@ -59,6 +60,7 @@ export function MediaLibrary({
   api?: MediaLibraryApi;
   stream?: JobEventStream;
   dedicated?: boolean;
+  legacyActions?: boolean;
   demo?: boolean;
   jobApi?: JobStatusApi;
   canRetry?: boolean;
@@ -309,6 +311,7 @@ export function MediaLibrary({
                   editorHref={`${base}/editor?media=${encodeURIComponent(item.id)}`}
                   list={layout === "list"}
                   compact={dedicated}
+                  legacyActions={legacyActions}
                   readiness={readiness}
                   retrying={inspection.retrying === item.id}
                   onRetry={
@@ -337,6 +340,7 @@ export function MediaCard({
   editorHref,
   list = false,
   compact = false,
+  legacyActions = !compact,
   readiness,
   retrying,
   onRetry,
@@ -348,6 +352,7 @@ export function MediaCard({
   editorHref?: string;
   list?: boolean;
   compact?: boolean;
+  legacyActions?: boolean;
   readiness?: MediaReadiness | undefined;
   retrying?: boolean;
   onRetry?: (() => void) | undefined;
@@ -529,7 +534,7 @@ export function MediaCard({
             <bdi>{filename}</bdi>
           )}
         </h3>
-        {status === "Ready" && !compact ? (
+        {status === "Ready" && legacyActions ? (
           <a
             className="mt-3 inline-block text-sm underline"
             href={
@@ -590,7 +595,7 @@ export function MediaCard({
             {error}
           </p>
         ) : null}
-        {status === "Ready" && !compact ? (
+        {status === "Ready" && legacyActions ? (
           <Button
             className="mt-3"
             variant="secondary"
@@ -628,7 +633,7 @@ export function MediaCard({
             </Button>
           </div>
         ) : null}
-        {item.validationStatus === "validated" && !compact ? (
+        {item.validationStatus === "validated" && legacyActions ? (
           <Button
             className="mt-3"
             variant="secondary"

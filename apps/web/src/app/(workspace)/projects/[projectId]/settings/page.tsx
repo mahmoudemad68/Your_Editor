@@ -1,8 +1,11 @@
 import { notFound } from "next/navigation";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { PlannedRoute } from "../../../../../presentation/workspace/planned-route";
+import { demoEditorEntry } from "../../../../../composition/workspace-mode";
+import { LiveProjectRoute } from "../project-route";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
+export const dynamic = "force-dynamic";
+
+/** Deep link to the project's Settings tab. */
 export default async function ProjectSettingsPage({
   params,
 }: {
@@ -11,12 +14,6 @@ export default async function ProjectSettingsPage({
   const { projectId } = await params;
   if (!isUuidV7(projectId)) notFound();
   return (
-    <PlannedRoute
-      title="Project settings"
-      description="Name, members, output preset and creative settings for this project."
-      currentPath={`/projects/${projectId}/settings`}
-      backHref={`/projects/${projectId}`}
-      backLabel="Back to project"
-    />
+    <LiveProjectRoute projectId={projectId} tab="settings" demoEditorHref={demoEditorEntry()} />
   );
 }

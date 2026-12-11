@@ -1,8 +1,8 @@
 # Media and AI run history
 
-The Media section opens at `/projects/:projectId/media`. Project overview keeps the inline upload and library for existing callers and links to the full library and AI runs. The source details route remains `/projects/:projectId/media/:mediaAssetId`. Run history and detail use `/projects/:projectId/runs` and `/projects/:projectId/runs/:runId`.
+The project overview opens the Media tab with the inline uploader and library. The same tab opens the upload-dialog version at `/projects/:projectId/media`, and source details at `/projects/:projectId/media/:mediaAssetId`. Run history and detail use `/projects/:projectId/runs` and `/projects/:projectId/runs/:runId`, with the Runs tab selected.
 
-The demo adds the same routes under `/demo/projects/:demoId`, plus `/runs/prompts`. The demo scenario chooser links to Media and AI runs. The server requires `EDITAGENT_DEMO_MODE=enabled` by exact match and validates the demo project before mounting the workspace. Live routes accept UUIDv7 identifiers. Demo adapters, prompts, history state and mutations stay in the demo bundle.
+The demo project workspace uses the same Media and Runs panels for sample projects. Deep links under `/demo/projects/:demoId`, including `/runs/prompts`, open the relevant tab in the demo shell. The scenario chooser offers workspace, editor, Media library and AI runs links. The server requires `EDITAGENT_DEMO_MODE=enabled` by exact match and validates the demo project before mounting the workspace. Live routes accept UUIDv7 identifiers. Demo adapters, prompts, history state and mutations stay in the demo bundle.
 
 ## Figma implementation map
 
@@ -34,10 +34,10 @@ Figma sections are [C Media](https://www.figma.com/design/LyPuHjuwdc6JRU5lIBdPuL
 - The live project stream reports transcription progress against a job ID with no source ID, and its durable source endpoint supplies inspection jobs only. The interface identifies probing from a source's verified inspection job and leaves transcription unavailable or pending when it cannot associate activity with the source. The authored demo shows the explicit Transcribing state.
 - The live BFF does not expose analyzer retry or source deletion. Rejected media can require a replacement file and has no inspection retry button. The source response has no byte count. Missing previews, waveform, transcript and file size stay unavailable.
 - Archived demo runs use prepared before/after values. Their undo and revert affect that sample history, not the editor's active timeline. Demo library removal affects the fixture inventory, not the editor's prepared snapshot. Demo changes persist under the scenario/version storage namespace.
-- Arabic library copy and logical layout follow the root locale and direction. Screenshots on the B2 base set root `lang`, `dir` and `data-theme` because the B4 preference UI is delivered on a separate branch. Source/detail and run copy are currently English.
+- Arabic library copy and logical layout follow the workspace language and direction. B4 preferences apply the saved language and theme before paint. Source/detail and run copy are currently English.
 
 ## Verification
 
-Tests cover keyboard view selection, filtering, file validation, waveform positioning, demo media removal and persistence, authored history and per-change undo, exact flag gating, route ID isolation and post-sign-in return targets. Existing upload, resumable transport, SHA-256, analysis and media library tests remain in the web test command. Existing walking-skeleton, graduation-demo and caption-demo selectors are preserved.
+Tests cover keyboard view selection, filtering, file validation, waveform positioning, demo media removal and persistence, authored history and per-change undo, exact flag gating, route ID isolation and post-sign-in return targets. Existing upload, resumable transport, SHA-256, analysis and media library tests remain in the web test command. The walking-skeleton library spec now asserts the more specific Queued label while the inspection worker is stopped. The inline uploader keeps its existing file input ID for the walking-skeleton, graduation-demo, caption-demo and browser recovery specs.
 
 Browser evidence uses Chrome against `next start` with the demo enabled and same-origin browser fixtures for the live responses. The capture checks keyboard focus and restoration, narrow layouts, multipart recovery with one verified part, inspection retry, demo confirmation and undo, the live planner-unavailable state, and that demo visits issue no live API or authentication requests. The Docker-backed real journeys need access to the local Docker daemon.

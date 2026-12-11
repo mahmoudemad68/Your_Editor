@@ -119,7 +119,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
     );
     await page.getByLabel("Choose a video").setInputFiles(fixture);
     const card = library.getByRole("article", { name: "library-motion.mp4" });
-    await expect(card.getByText("Processing", { exact: true })).toBeVisible();
+    await expect(card.getByText("Queued", { exact: true })).toBeVisible();
     media = (await card.getAttribute("data-library-media-id"))!;
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("library-processing.png") });
@@ -127,7 +127,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
     await expect(
       library
         .getByRole("article", { name: "library-motion.mp4" })
-        .getByText("Processing", { exact: true }),
+        .getByText("Queued", { exact: true }),
     ).toBeVisible();
   } finally {
     if (workerStopped)

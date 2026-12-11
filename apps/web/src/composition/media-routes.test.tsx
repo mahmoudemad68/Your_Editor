@@ -5,10 +5,7 @@ import DemoMediaDetail from "../app/(demo)/demo/projects/[demoId]/media/[mediaAs
 import DemoRuns from "../app/(demo)/demo/projects/[demoId]/runs/page";
 import DemoRun from "../app/(demo)/demo/projects/[demoId]/runs/[runId]/page";
 import DemoPrompts from "../app/(demo)/demo/projects/[demoId]/runs/prompts/page";
-import LiveMedia from "../app/(workspace)/projects/[projectId]/media/page";
-import LiveMediaDetail from "../app/(workspace)/projects/[projectId]/media/[mediaAssetId]/page";
-import LiveRuns from "../app/(workspace)/projects/[projectId]/runs/page";
-import LiveRun from "../app/(workspace)/projects/[projectId]/runs/[runId]/page";
+import { safeReturnTo } from "../presentation/auth-validation";
 
 const demoId = "demo_project_mixed_language";
 const mediaAssetId = "demo_media_mixed_language_1";
@@ -43,15 +40,12 @@ test("new demo routes require the exact server flag and reject live identifiers"
   }
 });
 
-test("new live routes reject demo project, run and source identifiers before rendering or fetching", async () => {
-  for (const open of [LiveMedia, LiveMediaDetail, LiveRuns, LiveRun])
-    await assert.rejects(
-      open({ params: Promise.resolve({ projectId: demoId, mediaAssetId: uuid, runId: uuid }) }),
-      is404,
-    );
-  for (const open of [LiveMediaDetail, LiveRun])
-    await assert.rejects(
-      open({ params: Promise.resolve({ projectId: uuid, mediaAssetId, runId }) }),
-      is404,
-    );
+test("live media and run return paths refuse demo project, source and run identifiers", () => {
+  for (const path of [
+    `/projects/${demoId}/media`,
+    `/projects/${demoId}/runs`,
+    `/projects/${uuid}/media/${mediaAssetId}`,
+    `/projects/${uuid}/runs/${runId}`,
+  ])
+    assert.equal(safeReturnTo(path), "/");
 });

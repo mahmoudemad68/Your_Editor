@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { DemoWorkspaceClient } from "../../../../../../../composition/demo-workspace-client";
 import { resolveDemoWorkspace } from "../../../../../../../composition/workspace-mode";
 import { isDemoId } from "../../../../../../../contracts/identifiers";
-import { MediaDetailPage } from "../../../../../../../presentation/media/media-detail-page";
+import { DemoProject } from "../../../../../../../presentation/workspace/demo-workspace";
 
 export default async function Page({
   params,
@@ -14,7 +14,12 @@ export default async function Page({
   if (!resolved || !isDemoId(mediaAssetId)) notFound();
   return (
     <DemoWorkspaceClient mode={resolved.mode}>
-      <MediaDetailPage projectId={demoId} mediaId={mediaAssetId} scenario={resolved.scenario} />
+      <DemoProject
+        projectId={demoId}
+        scenario={resolved.scenario}
+        initialTab="media"
+        mediaId={mediaAssetId}
+      />
     </DemoWorkspaceClient>
   );
 }

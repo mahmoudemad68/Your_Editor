@@ -4,7 +4,6 @@ import { Film } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AnalysisOverview, TranscriptSegmentView } from "../../contracts/analysis-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
-import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
 import type { LibraryItem, MediaPreview } from "../../media-library-contract";
 import type { ApiResult, MediaDetails, ProjectRecord } from "../../project-contract";
 import { formatDuration } from "../media-library";
@@ -14,39 +13,15 @@ import { Dialog } from "../ui/dialog";
 import { StatusBadge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { ErrorState, Skeleton } from "../ui/surfaces";
-import { ProjectSection, projectSectionBase } from "../workspace/project-section";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
 import { Waveform } from "./waveform";
 import { useArabicMedia } from "./media-language";
 
-export function MediaDetailPage({
-  projectId,
-  mediaId,
-  scenario,
-}: {
-  projectId: string;
-  mediaId: string;
-  scenario?: DemoScenarioSummary;
-}) {
-  const { mode } = useWorkspace();
-  const base = projectSectionBase(projectId, mode.kind === "demo");
-  return (
-    <ProjectSection
-      projectId={projectId}
-      currentPath={`${base}/media/${encodeURIComponent(mediaId)}`}
-      section="media"
-      scenario={scenario}
-    >
-      {(project) => <MediaDetail key={mediaId} project={project} mediaId={mediaId} base={base} />}
-    </ProjectSection>
-  );
-}
-
 type Detail = { details: MediaDetails; library: LibraryItem | undefined };
 
-function MediaDetail({
+export function MediaDetail({
   project,
   mediaId,
   base,
@@ -201,9 +176,9 @@ function MediaDetail({
           <Button size="sm" asChild variant="ghost">
             <a href={redirect}>Back to media library</a>
           </Button>
-          <h1 className="overflow-anywhere mt-ui-8 text-3xl font-semibold" dir="auto">
+          <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold" dir="auto">
             {filename}
-          </h1>
+          </h2>
         </div>
         <div className="flex flex-wrap items-center gap-ui-8" aria-live="polite">
           <StatusBadge

@@ -29,12 +29,21 @@ export function DemoEntry({ scenarios }: { scenarios: readonly DemoScenarioSumma
               {scenario.languages.map((tag) => LANGUAGE_NAMES[tag] ?? tag).join(" and ")}
             </p>
             <p className="mt-1 text-xs text-muted">{scenario.provenance.note}</p>
-            <p className="mt-4 flex flex-wrap items-center gap-ui-12">
+            <p className="mt-ui-16 flex flex-wrap items-center gap-ui-12">
               <a
                 href={`/demo/projects/${encodeURIComponent(scenario.projectId)}/editor`}
-                className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-ink"
+                className="inline-flex min-h-ui-44 items-center rounded-6 bg-accent px-ui-16 font-medium text-accent-ink"
               >
                 Open demo
+                <span className="sr-only">
+                  : <ScenarioTitle scenario={scenario} />
+                </span>
+              </a>
+              <a
+                href={`/demo/workspaces/${encodeURIComponent(scenario.scenarioId)}`}
+                className="inline-flex min-h-ui-44 items-center rounded-6 border border-line px-ui-16 font-medium"
+              >
+                Open demo workspace
                 <span className="sr-only">
                   : <ScenarioTitle scenario={scenario} />
                 </span>

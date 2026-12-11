@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
+import { demoEditorEntry } from "../../../../../../composition/workspace-mode";
 import { isUuidV7 } from "../../../../../../contracts/identifiers";
-import { RunPage } from "../../../../../../presentation/runs/run-pages";
+import { LiveProjectRoute } from "../../project-route";
+
+export const dynamic = "force-dynamic";
 
 export default async function Page({
   params,
@@ -9,5 +12,12 @@ export default async function Page({
 }) {
   const { projectId, runId } = await params;
   if (!isUuidV7(projectId) || !isUuidV7(runId)) notFound();
-  return <RunPage projectId={projectId.toLowerCase()} runId={runId.toLowerCase()} />;
+  return (
+    <LiveProjectRoute
+      projectId={projectId}
+      tab="runs"
+      deepLink={`runs/${runId.toLowerCase()}`}
+      demoEditorHref={demoEditorEntry()}
+    />
+  );
 }

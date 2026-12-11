@@ -530,6 +530,7 @@ export function MediaWorkspace({
         <UploadDropZone
           busy={busyRef.current || isBusy(phase)}
           dragOver={dragOver}
+          legacyId={!dialog}
           invalid={phase.status === "error" && phase.validation === true}
           errorId={errorId}
           onDragOver={(event) => {
@@ -652,6 +653,7 @@ function isBusy(phase: Phase): boolean {
 function UploadDropZone({
   busy,
   dragOver,
+  legacyId,
   invalid,
   errorId,
   onDragOver,
@@ -661,6 +663,7 @@ function UploadDropZone({
 }: {
   busy: boolean;
   dragOver: boolean;
+  legacyId: boolean;
   invalid: boolean;
   errorId: string;
   onDragOver: (event: DragEvent<HTMLDivElement>) => void;
@@ -668,7 +671,8 @@ function UploadDropZone({
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   onFile: (file: File | undefined) => void;
 }) {
-  const inputId = useId();
+  const generatedId = useId();
+  const inputId = legacyId ? "media-file" : generatedId;
   const arabic = useArabicMedia();
   return (
     <div

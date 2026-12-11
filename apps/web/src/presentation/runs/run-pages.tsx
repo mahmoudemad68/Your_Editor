@@ -4,14 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRunStatus, AgentRunView } from "../../contracts/agent-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { RunHistoryEntry, SamplePromptSummary } from "../../contracts/history-port";
-import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
+import { useMessages } from "../i18n";
 import { Badge, StatusBadge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { SearchField, Select } from "../ui/fields";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
-import { ProjectSection, projectSectionBase } from "../workspace/project-section";
 import { useWorkspace } from "../workspace/workspace-provider";
 
 const statuses = {
@@ -28,50 +27,36 @@ const decisions = {
   "not-reached": "Approval not reached",
 } as const;
 
-export function RunPage({
+export function RunPanel({
   projectId,
-  scenario,
   runId,
   prompts = false,
 }: {
   projectId: string;
-  scenario?: DemoScenarioSummary;
-  runId?: string;
-  prompts?: boolean;
+  runId?: string | undefined;
+  prompts?: boolean | undefined;
 }) {
   const { agent, mode } = useWorkspace();
-  const base = `${projectSectionBase(projectId, mode.kind === "demo")}/runs`;
-  const path = runId ? `${base}/${encodeURIComponent(runId)}` : prompts ? `${base}/prompts` : base;
-
-  return (
-    <ProjectSection projectId={projectId} currentPath={path} section="runs" scenario={scenario}>
-      {() => {
-        if (mode.kind === "live") {
-          const availability = agent.availability.startFromPrompt;
-          return (
-            <div className="grid gap-ui-16">
-              <h1 className="text-3xl font-semibold tracking-tight">AI runs</h1>
-              <Banner
-                title="AI editing is currently unavailable in the live workspace."
-                description={
-                  !availability.available && <code dir="ltr">{availability.reason}</code>
-                }
-              />
-              <Button asChild size="md" className="w-fit">
-                <a href={projectSectionBase(projectId, false) + "/editor"}>Open editor</a>
-              </Button>
-            </div>
-          );
-        }
-        return runId ? (
-          <RunDetail projectId={projectId} runId={runId} base={base} />
-        ) : prompts ? (
-          <PromptHistory projectId={projectId} base={base} />
-        ) : (
-          <RunList projectId={projectId} base={base} />
-        );
-      }}
-    </ProjectSection>
+  const t = useMessages();
+  if (mode.kind === "live") {
+    const availability = agent.availability.startFromPrompt;
+    return (
+      <section className="grid gap-ui-12 pt-ui-8">
+        <h2 className="text-latin-heading-2 font-semibold tracking-tight">{t.project.runsTitle}</h2>
+        <Banner
+          title={t.project.runsBody}
+          description={!availability.available && <code dir="ltr">{availability.reason}</code>}
+        />
+      </section>
+    );
+  }
+  const base = `/demo/projects/${encodeURIComponent(projectId)}/runs`;
+  return runId ? (
+    <RunDetail projectId={projectId} runId={runId} base={base} />
+  ) : prompts ? (
+    <PromptHistory projectId={projectId} base={base} />
+  ) : (
+    <RunList projectId={projectId} base={base} />
   );
 }
 
@@ -170,7 +155,7 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
     <div className="grid gap-ui-16">
       <header className="flex flex-wrap items-start justify-between gap-ui-12">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">AI run history</h1>
+          <h2 className="text-3xl font-semibold tracking-tight">AI run history</h2>
           <p className="ui-body mt-ui-8 text-text-secondary">
             Review stages, approvals and changes from sample runs.
           </p>
@@ -259,7 +244,7 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
         <a href={base}>Back to run history</a>
       </Button>
       <header>
-        <h1 className="text-3xl font-semibold tracking-tight">Prompt history</h1>
+        <h2 className="text-3xl font-semibold tracking-tight">Prompt history</h2>
         <p className="ui-body mt-ui-8 text-text-secondary">
           Authored sample intent summaries from this demo scenario.
         </p>
@@ -345,9 +330,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
         <>
           <header className="flex flex-wrap items-start justify-between gap-ui-12">
             <div>
-              <h1 className="text-3xl font-semibold tracking-tight">
+              <h2 className="text-3xl font-semibold tracking-tight">
                 {audit?.title ?? "Sample run"}
-              </h1>
+              </h2>
               <p className="ui-caption mt-ui-8 text-text-secondary">
                 <bdi dir="ltr" className="font-mono">
                   {run.runId}

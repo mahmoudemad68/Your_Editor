@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { DemoWorkspaceClient } from "../../../../../../../composition/demo-workspace-client";
 import { resolveDemoWorkspace } from "../../../../../../../composition/workspace-mode";
-import { RunPage } from "../../../../../../../presentation/runs/run-pages";
+import { DemoProject } from "../../../../../../../presentation/workspace/demo-workspace";
 
 export default async function Page({ params }: { params: Promise<{ demoId: string }> }) {
   const { demoId } = await params;
@@ -9,7 +9,7 @@ export default async function Page({ params }: { params: Promise<{ demoId: strin
   if (!resolved) notFound();
   return (
     <DemoWorkspaceClient mode={resolved.mode}>
-      <RunPage projectId={demoId} scenario={resolved.scenario} prompts />
+      <DemoProject projectId={demoId} scenario={resolved.scenario} initialTab="runs" prompts />
     </DemoWorkspaceClient>
   );
 }

@@ -2,78 +2,79 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { DemoMediaPort } from "../../contracts/media-workspace-port";
-import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
+import type { ProjectRecord } from "../../project-contract";
+import type { HashOptions } from "../sha256-file";
 import { MediaLibrary } from "../media-library";
 import { MediaWorkspace } from "../media-upload";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Progress } from "../ui/progress";
-import { ProjectSection, projectSectionBase } from "../workspace/project-section";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useArabicMedia } from "./media-language";
 
-export function MediaPage({
-  projectId,
-  scenario,
+export function MediaPanel({
+  project,
+  hashFile,
+  inlineUpload = false,
 }: {
-  projectId: string;
-  scenario?: DemoScenarioSummary;
+  project: ProjectRecord;
+  hashFile?: (file: Blob, options?: HashOptions) => Promise<string>;
+  inlineUpload?: boolean;
 }) {
   const { mode, media, jobs, jobEvents, projects, demoMedia } = useWorkspace();
   const [revision, reload] = useState(0);
   const demo = mode.kind === "demo";
-  const base = projectSectionBase(projectId, demo);
   const arabic = useArabicMedia();
   const uploaded = () => reload((value) => value + 1);
-
+  const upload = demo ? (
+    demoMedia && <DemoUpload api={demoMedia} projectId={project.id} onAdded={uploaded} />
+  ) : (
+    <MediaWorkspace
+      project={project}
+      api={projects}
+      jobApi={jobs}
+      jobStream={jobEvents}
+      onUploaded={uploaded}
+      {...(hashFile ? { hashFile } : {})}
+      dialog={!inlineUpload}
+    />
+  );
   return (
-    <ProjectSection
-      projectId={projectId}
-      currentPath={`${base}/media`}
-      section="media"
-      scenario={scenario}
-    >
-      {(project) => (
-        <div className="grid gap-ui-20">
-          <header className="flex flex-wrap items-start justify-between gap-ui-12">
-            <div>
-              <h1 className="text-3xl font-semibold tracking-tight">
-                {arabic ? "مكتبة الوسائط" : "Media library"}
-              </h1>
-              <p className="ui-body mt-ui-8 text-text-secondary">
-                {arabic
-                  ? "تصفّح فيديوهات المشروع وتابع جاهزيتها."
-                  : "Browse source videos and track their readiness."}
-              </p>
-            </div>
-            <div>
-              {demo ? (
-                demoMedia && <DemoUpload api={demoMedia} projectId={projectId} onAdded={uploaded} />
-              ) : (
-                <MediaWorkspace
-                  project={project}
-                  api={projects}
-                  jobApi={jobs}
-                  jobStream={jobEvents}
-                  onUploaded={uploaded}
-                  dialog
-                />
-              )}
-            </div>
-          </header>
-          <MediaLibrary
-            projectId={project.id}
-            api={media}
-            stream={jobEvents}
-            refreshToken={revision}
-            jobApi={demo ? undefined : jobs}
-            canRetry={!demo && project.role !== "viewer"}
-            dedicated
-            demo={demo}
-          />
+    <div className="grid gap-ui-20">
+      <header className="flex flex-wrap items-start justify-between gap-ui-12">
+        <div>
+          <h2 className="text-latin-heading-2 font-semibold tracking-tight">
+            {arabic ? "مكتبة الوسائط" : "Media library"}
+          </h2>
+          <p className="ui-body mt-ui-8 text-text-secondary">
+            {arabic
+              ? "تصفّح فيديوهات المشروع وتابع جاهزيتها."
+              : "Browse source videos and track their readiness."}
+          </p>
         </div>
-      )}
-    </ProjectSection>
+        {inlineUpload ? (
+          <Button size="md" asChild>
+            <a href={`/projects/${encodeURIComponent(project.id)}/media`}>
+              {arabic ? "فتح مكتبة الوسائط" : "Open media library"}
+            </a>
+          </Button>
+        ) : (
+          <div>{upload}</div>
+        )}
+      </header>
+      {inlineUpload && upload}
+      <MediaLibrary
+        projectId={project.id}
+        api={media}
+        stream={jobEvents}
+        refreshToken={revision}
+        jobApi={demo ? undefined : jobs}
+        canRetry={!demo && project.role !== "viewer"}
+        dedicated
+        legacyActions={inlineUpload}
+        demo={demo}
+      />
+    </div>
   );
 }
 

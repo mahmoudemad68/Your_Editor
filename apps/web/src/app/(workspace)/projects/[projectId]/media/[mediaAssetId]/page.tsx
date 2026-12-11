@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
+import { demoEditorEntry } from "../../../../../../composition/workspace-mode";
 import { isUuidV7 } from "../../../../../../contracts/identifiers";
-import { MediaDetailPage } from "../../../../../../presentation/media/media-detail-page";
+import { LiveProjectRoute } from "../../project-route";
+
+export const dynamic = "force-dynamic";
 
 export default async function Page({
   params,
@@ -9,7 +12,14 @@ export default async function Page({
 }) {
   const { projectId, mediaAssetId } = await params;
   if (!isUuidV7(projectId) || !isUuidV7(mediaAssetId)) notFound();
+  const mediaId = mediaAssetId.toLowerCase();
   return (
-    <MediaDetailPage projectId={projectId.toLowerCase()} mediaId={mediaAssetId.toLowerCase()} />
+    <LiveProjectRoute
+      projectId={projectId}
+      tab="media"
+      deepLink={`media/${mediaId}`}
+      mediaId={mediaId}
+      demoEditorHref={demoEditorEntry()}
+    />
   );
 }
