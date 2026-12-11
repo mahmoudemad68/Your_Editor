@@ -12,7 +12,15 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
 import { cn } from "./cn";
-import { autoDir, formatDate, isoDate, roleLabel, useMessages, type Messages } from "./i18n";
+import {
+  autoDir,
+  formatDate,
+  projectName,
+  isoDate,
+  roleLabel,
+  useMessages,
+  type Messages,
+} from "./i18n";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { SearchField, Select } from "./ui/fields";
@@ -271,8 +279,8 @@ export function Dashboard({
                       >
                         <ProjectCover project={project} compact />
                         <span className="min-w-0">
-                          <bdi className="overflow-anywhere block font-semibold">
-                            {project.name}
+                          <bdi dir="auto" className="overflow-anywhere block font-semibold">
+                            {projectName(project.name, t)}
                           </bdi>
                           <span className="ui-caption block text-text-secondary">
                             {roleLabel(project.role, t)} ·{" "}
@@ -475,7 +483,9 @@ function ProjectCard({
       <ProjectCover project={project} />
       <div className="min-w-0">
         <h3 className="min-w-0 overflow-anywhere text-latin-heading-4 font-semibold">
-          <bdi className="overflow-anywhere">{project.name}</bdi>
+          <bdi dir="auto" className="overflow-anywhere">
+            {projectName(project.name, t)}
+          </bdi>
         </h3>
         <p className="ui-caption mt-ui-4 flex flex-wrap gap-x-ui-4 text-text-secondary">
           <span className="font-semibold text-text-primary">{roleLabel(project.role, t)}</span>
@@ -551,7 +561,9 @@ function ProjectTable({
                   href={href(project)}
                   className="overflow-anywhere inline-flex min-h-ui-24 items-center rounded-4 underline-offset-4 hover:underline"
                 >
-                  <bdi className="overflow-anywhere">{project.name}</bdi>
+                  <bdi dir="auto" className="overflow-anywhere">
+                    {projectName(project.name, t)}
+                  </bdi>
                 </a>
               </th>
               <td className="px-ui-12 py-ui-8">{roleLabel(project.role, t)}</td>
@@ -571,7 +583,7 @@ function ProjectTable({
                     variant="ghost"
                     size="sm"
                     className="text-status-danger-text"
-                    aria-label={`${t.dashboard.delete} ${project.name}`}
+                    aria-label={t.project.deleteNamed(projectName(project.name, t))}
                     onClick={(event) => onDelete(project, event.currentTarget)}
                   >
                     {t.dashboard.delete}
@@ -742,9 +754,15 @@ function DeleteProjectDialog({
         }
       }}
       // Same title as the project page's confirmation (Figma B/39): it names the project.
-      title={project === null ? t.project.deleteProject : t.project.deleteTitle(project.name)}
+      title={
+        project === null
+          ? t.project.deleteProject
+          : t.project.deleteTitle(projectName(project.name, t))
+      }
       restoreFocus={restoreFocus}
-      description={project === null ? undefined : t.dashboard.deleteDescription(project.name)}
+      description={
+        project === null ? undefined : t.dashboard.deleteDescription(projectName(project.name, t))
+      }
     >
       <p className="text-sm text-text-secondary">{t.dashboard.deleteConsequence}</p>
       {error ? (

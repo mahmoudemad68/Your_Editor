@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ProjectApi, ProjectRecord } from "../project-contract";
-import { autoDir, useMessages } from "./i18n";
+import { autoDir, projectName, useMessages } from "./i18n";
 import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
 
@@ -147,7 +147,7 @@ export function Onboarding({ api, demoEnabled }: { api: ProjectApi; demoEnabled:
             <>
               {created ? (
                 <p role="status" className="overflow-anywhere text-status-success-text">
-                  {t.onboarding.created(created.name)}
+                  {t.onboarding.created(projectName(created.name, t))}
                 </p>
               ) : null}
               <p className="text-text-secondary">{t.onboarding.uploadBody}</p>

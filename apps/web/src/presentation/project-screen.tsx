@@ -3,7 +3,7 @@
 import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
-import { autoDir, formatDate, isoDate, roleLabel, useMessages } from "./i18n";
+import { autoDir, formatDate, projectName, isoDate, roleLabel, useMessages } from "./i18n";
 import { MediaWorkspace } from "./media-upload";
 import { MediaLibrary } from "./media-library";
 import type { HashOptions } from "./sha256-file";
@@ -161,7 +161,7 @@ export function ProjectFrame({
           label={t.project.breadcrumb}
           items={[
             { label: t.shell.projects, href: projectsHref },
-            { label: <bdi>{state.project.name}</bdi> },
+            { label: <bdi dir="auto">{projectName(state.project.name, t)}</bdi> },
           ]}
         />
       ) : (
@@ -281,7 +281,9 @@ export function ProjectDetails({
       <div className="mt-ui-16 flex min-w-0 flex-wrap items-start justify-between gap-ui-16">
         <div className="min-w-0">
           <h1 className="min-w-0 overflow-anywhere text-latin-heading-1 font-bold tracking-tight">
-            <bdi className="overflow-anywhere">{project.name}</bdi>
+            <bdi dir="auto" className="overflow-anywhere">
+              {projectName(project.name, t)}
+            </bdi>
           </h1>
           <p className="mt-ui-8 flex flex-wrap items-center gap-ui-8 text-sm text-text-secondary">
             <Badge tone={project.role === "owner" ? "warning" : "info"}>
@@ -566,8 +568,8 @@ export function DeleteNamedProject({
           onOpenChange(next);
         }
       }}
-      title={t.project.deleteTitle(project.name)}
-      description={t.project.deleteBody(project.name)}
+      title={t.project.deleteTitle(projectName(project.name, t))}
+      description={t.project.deleteBody(projectName(project.name, t))}
       restoreFocus={restoreFocus}
     >
       {error ? (

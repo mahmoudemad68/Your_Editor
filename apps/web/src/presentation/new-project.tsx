@@ -4,6 +4,7 @@ import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectApi } from "../project-contract";
 import { autoDir, useMessages } from "./i18n";
+import { displayText } from "./text/display-text";
 import { CreativeDefaults } from "./project-screen";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -160,7 +161,7 @@ export function NewProjectWizard({
               <dl className="grid gap-ui-8 sm:grid-cols-[12rem_minmax(0,1fr)]">
                 <dt className="text-text-secondary">{t.newProject.nameRow}</dt>
                 <dd className="overflow-anywhere font-semibold">
-                  <bdi>{name.trim()}</bdi>
+                  <bdi dir="auto">{displayText(name.trim())}</bdi>
                 </dd>
                 <dt className="text-text-secondary">{t.newProject.setupRow}</dt>
                 <dd>

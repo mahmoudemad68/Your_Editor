@@ -2,14 +2,21 @@
 
 import { useSyncExternalStore } from "react";
 import { directionFor, preferenceStore, type Language, type Preferences } from "./preferences";
+import { displayTextOr, isolateText } from "./text/display-text";
 
 /**
- * Wraps user-supplied text interpolated into a sentence (a project name) in FIRST STRONG ISOLATE
- * … POP DIRECTIONAL ISOLATE, so its own direction cannot reorder the surrounding copy or
- * punctuation ("Launch cut (v2)!" inside an Arabic sentence, or an Arabic name in English).
+ * Interpolates user-supplied text (a project name) into a sentence: bidi controls and line breaks
+ * in the fragment are removed (`displayText`), then it is wrapped once in the application's own
+ * FIRST STRONG ISOLATE … POP DIRECTIONAL ISOLATE. Its direction then cannot reorder the
+ * surrounding copy or punctuation, and a PDI or override inside the name cannot escape.
  */
 export function isolate(text: string): string {
-  return `\u2068${text}\u2069`;
+  return isolateText(text);
+}
+
+/** A project name for display (cleaned), or the localized "Untitled project" if none is left. */
+export function projectName(name: string, t: Pick<Messages, "common">): string {
+  return displayTextOr(name, t.common.untitledProject);
 }
 
 /**
@@ -38,6 +45,7 @@ const en = {
     saving: "Saving…",
     loading: "Loading…",
     demoOnly: "Demo only",
+    untitledProject: "Untitled project",
     comingLater: "Coming later",
     notAvailableYet: "Not available yet",
     onThisDevice: "Saved on this device",
@@ -247,6 +255,7 @@ const en = {
       "Deleting removes the project from the workspace for every member. Only an Owner can delete.",
     deleteProject: "Delete project",
     deleteTitle: (name: string) => `Delete “${isolate(name)}”?`,
+    deleteNamed: (name: string) => `Delete ${isolate(name)}`,
     deleteBody: (name: string) =>
       `${isolate(name)} will be removed from your workspace and every member loses access. This cannot be undone from the app.`,
     deleting: "Deleting…",
@@ -369,6 +378,7 @@ const ar: Messages = {
     saving: "جارٍ الحفظ…",
     loading: "جارٍ التحميل…",
     demoOnly: "في العرض التجريبي فقط",
+    untitledProject: "مشروع بلا اسم",
     comingLater: "لاحقًا",
     notAvailableYet: "غير متاح بعد",
     onThisDevice: "محفوظ على هذا الجهاز",
@@ -570,6 +580,7 @@ const ar: Messages = {
     dangerBody: "الحذف يزيل المشروع من مساحة العمل لكل الأعضاء. المالك وحده يستطيع الحذف.",
     deleteProject: "حذف المشروع",
     deleteTitle: (name: string) => `حذف «${isolate(name)}»؟`,
+    deleteNamed: (name: string) => `حذف ${isolate(name)}`,
     deleteBody: (name: string) =>
       `سيُزال ${isolate(name)} من مساحة عملك ويفقد كل الأعضاء الوصول إليه. لا يمكن التراجع عن ذلك من التطبيق.`,
     deleting: "جارٍ الحذف…",
