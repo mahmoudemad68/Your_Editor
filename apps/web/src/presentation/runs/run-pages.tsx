@@ -16,11 +16,12 @@ import { useWorkspace } from "../workspace/workspace-provider";
 const statuses = {
   queued: "Queued",
   planning: "Planning",
+  "awaiting-approval": "Awaiting approval",
   applying: "Applying changes",
   completed: "Applied",
   failed: "Failed",
   cancelled: "Stopped",
-} as const;
+} satisfies Record<AgentRunStatus, string>;
 const decisions = {
   approved: "Approved",
   requested: "Approval requested",
@@ -369,7 +370,7 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                       }
                     >
                       {stage.status[0]?.toUpperCase()}
-                      {stage.status.slice(1)}
+                      {stage.status.slice(1).replaceAll("-", " ")}
                     </Badge>
                   </li>
                 ))}

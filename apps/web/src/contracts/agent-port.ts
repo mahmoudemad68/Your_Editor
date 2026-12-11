@@ -2,9 +2,23 @@ import type { CallOptions, CapabilityAvailability, CapabilityOutcome } from "./c
 import type { Provenance } from "./workspace-mode";
 
 export type AgentRunStatus =
-  "queued" | "planning" | "applying" | "completed" | "failed" | "cancelled";
+  | "queued"
+  | "planning"
+  /** The plan is ready and waits for the user's approval before any change is applied. */
+  | "awaiting-approval"
+  | "applying"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
-export type AgentStageStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+export type AgentStageStatus =
+  | "pending"
+  | "running"
+  /** The first change-making stage of a plan that waits for approval. */
+  | "needs-approval"
+  | "completed"
+  | "failed"
+  | "skipped";
 
 /**
  * Sanitized view of an agent run (D9): stage names, tool names, status and change summaries
@@ -44,6 +58,11 @@ export interface AgentPromptRequest {
   readonly timelineId: string;
   /** Saved timeline state the plan is based on (compare-and-swap identity). */
   readonly stateSha256: string;
+  /**
+   * Stop after planning, before any change is applied, until `approveRun` is called. The run
+   * then reports `awaiting-approval`.
+   */
+  readonly requireApproval?: boolean;
 }
 
 export interface AgentPort {
@@ -51,6 +70,7 @@ export interface AgentPort {
     readonly startFromPrompt: CapabilityAvailability;
     readonly readRun: CapabilityAvailability;
     readonly cancelRun: CapabilityAvailability;
+    readonly approveRun: CapabilityAvailability;
   };
   startFromPrompt(
     projectId: string,
@@ -64,6 +84,12 @@ export interface AgentPort {
   ): Promise<CapabilityOutcome<AgentRunView>>;
   /** Requests cancellation. The returned view is authoritative, including a completed race. */
   cancelRun(
+    projectId: string,
+    runId: string,
+    options?: CallOptions,
+  ): Promise<CapabilityOutcome<AgentRunView>>;
+  /** Approves a run that is `awaiting-approval`; its changes are then applied. */
+  approveRun(
     projectId: string,
     runId: string,
     options?: CallOptions,

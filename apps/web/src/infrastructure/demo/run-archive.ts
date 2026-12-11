@@ -113,6 +113,7 @@ export function createSampleRunArchive(runtime: DemoRuntime, fixture: DemoFixtur
           summary: summary.title,
           status: run.status,
           createdAt: String(BigInt(fixture.project.updatedAt) - BigInt(index * 60_000)),
+          archived: true,
           approval: run.sampleAudit!.approval,
           appliedCount: run.appliedChanges.length,
         };

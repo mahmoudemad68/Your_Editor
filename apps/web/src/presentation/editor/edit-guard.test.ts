@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { editBlockReason, GUARD_REASON, type EditGuardState, type EditIntent } from "./edit-guard";
+
+const idle: EditGuardState = {
+  readOnly: null,
+  trackLocked: false,
+  conflict: false,
+  online: true,
+  running: false,
+  captionSaving: false,
+  busy: false,
+};
+const ALL: EditIntent[] = [
+  "draft",
+  "create",
+  "trim",
+  "split",
+  "render",
+  "history",
+  "caption",
+  "cancel",
+  "download",
+  "reload",
+];
+const allowed = (state: Partial<EditGuardState>) =>
+  ALL.filter((intent) => editBlockReason(intent, { ...idle, ...state }) === null);
+
+test("an idle editor allows every intent", () => {
+  assert.deepEqual(allowed({}), ALL);
+});
+
+test("a running export blocks every timeline change and a second render, not cancel", () => {
+  assert.deepEqual(allowed({ running: true }), ["cancel", "download", "reload"]);
+  assert.equal(editBlockReason("split", { ...idle, running: true }), GUARD_REASON.running);
+});
+
+test("a caption save or any request in flight blocks everything", () => {
+  assert.deepEqual(allowed({ captionSaving: true }), []);
+  assert.equal(editBlockReason("split", { ...idle, captionSaving: true }), GUARD_REASON.caption);
+  assert.deepEqual(allowed({ busy: true }), []);
+  assert.equal(editBlockReason("trim", { ...idle, busy: true }), GUARD_REASON.busy);
+});
+
+test("conflict and offline block saves but keep the local draft editable", () => {
+  assert.deepEqual(allowed({ conflict: true }), ["draft", "cancel", "download", "reload"]);
+  assert.deepEqual(allowed({ online: false }), ["draft", "cancel", "download", "reload"]);
+  assert.equal(editBlockReason("render", { ...idle, online: false }), GUARD_REASON.offline);
+});
+
+test("view-only access and a locked video track name their own reason first", () => {
+  const readOnly = "You have view access only. Editing is disabled.";
+  assert.deepEqual(allowed({ readOnly }), ["download", "reload"]);
+  assert.equal(editBlockReason("split", { ...idle, readOnly, busy: true }), readOnly);
+  assert.deepEqual(allowed({ trackLocked: true }), [
+    "create",
+    "render",
+    "history",
+    "caption",
+    "cancel",
+    "download",
+    "reload",
+  ]);
+  assert.equal(
+    editBlockReason("split", { ...idle, trackLocked: true, running: true }),
+    GUARD_REASON.locked,
+  );
+});

@@ -13,7 +13,12 @@ const TERMINAL = new Set<AgentRunView["status"]>(["completed", "failed", "cancel
 interface SimulatedRun {
   view: AgentRunView;
   stop: () => void;
+  /** Index of the stage that waits for approval, or null when the run needs none. */
+  gate: number | null;
 }
+
+/** First stage that changes the timeline: the planning stages come before it. */
+const FIRST_CHANGE_STAGE = 2;
 
 /**
  * Scripted agent: replays the fixture's authored plan stage by stage. The prompt text selects
@@ -67,6 +72,13 @@ export function createDemoAgentAdapter(
       return;
     }
     if (index > 0) stages[index - 1] = { ...stages[index - 1]!, status: "completed" };
+    if (run.gate === index) {
+      stages[index] = { ...stages[index]!, status: "needs-approval" };
+      run.view = { ...run.view, status: "awaiting-approval", stages };
+      run.stop = () => undefined;
+      record(run);
+      return;
+    }
     stages[index] = { ...stages[index]!, status: "running" };
     run.view = { ...run.view, status: index < 2 ? "planning" : "applying", stages };
     record(run);
@@ -83,7 +95,12 @@ export function createDemoAgentAdapter(
     projectId === fixture.project.id ? runs.get(runId) : undefined;
 
   return {
-    availability: { startFromPrompt: AVAILABLE, readRun: AVAILABLE, cancelRun: AVAILABLE },
+    availability: {
+      startFromPrompt: AVAILABLE,
+      readRun: AVAILABLE,
+      cancelRun: AVAILABLE,
+      approveRun: AVAILABLE,
+    },
     startFromPrompt: (projectId, request, options) =>
       demoStep(runtime, "agent.request", options?.signal, () => {
         if (projectId !== fixture.project.id) return notFound();
@@ -113,10 +130,42 @@ export function createDemoAgentAdapter(
             provenance: fixture.provenance,
           },
           stop: () => undefined,
+          gate:
+            request.requireApproval && fixture.agentPlan.stages.length > FIRST_CHANGE_STAGE
+              ? FIRST_CHANGE_STAGE
+              : null,
         };
         runs.set(run.view.runId, run);
         record(run);
         run.stop = runtime.schedule(() => advance(run, 0));
+        return success(copy(run.view));
+      }),
+    approveRun: (projectId, runId, options) =>
+      demoStep(runtime, "agent.approve", options?.signal, () => {
+        const run = find(projectId, runId);
+        if (!run) return notFound("This sample run is not available.");
+        if (run.view.status !== "awaiting-approval" || run.gate === null)
+          return {
+            kind: "conflict",
+            message: "This sample plan is no longer waiting for approval.",
+          };
+        const index = run.gate;
+        run.gate = null;
+        const stages = run.view.stages.map((stage, position) =>
+          position === index ? { ...stage, status: "running" as const } : { ...stage },
+        );
+        run.view = { ...run.view, status: "applying", stages };
+        record(run);
+        run.stop = runtime.schedule(() => {
+          if (index === stages.length - 1) {
+            const done = run.view.stages.map((stage) => ({
+              ...stage,
+              status: "completed" as const,
+            }));
+            run.view = { ...run.view, stages: done };
+          }
+          advance(run, index + 1);
+        });
         return success(copy(run.view));
       }),
     readRun: (projectId, runId, options) =>

@@ -1,0 +1,580 @@
+import "../presentation/dom-setup";
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { EditorApi, EditorTimeline } from "../editor-contract";
+import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { MediaLibraryApi } from "../media-library-contract";
+import type { ApiResult, ProjectApi } from "../project-contract";
+import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
+import { createDemoWorkspace } from "../infrastructure/demo/workspace";
+import { DemoEditor } from "../presentation/editor/demo-editor";
+import { DemoLinkProvider } from "../presentation/editor/demo-link";
+import { ManualEditor } from "../presentation/manual-editor";
+import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { createLiveWorkspace } from "./live-capabilities";
+
+afterEach(cleanup);
+
+const PROJECT = "018f6b6e-7c3a-7000-8000-000000000001";
+const TIMELINE = "018f6b6e-7c3a-7000-8000-000000000002";
+const CLIP = "018f6b6e-7c3a-7000-8000-000000000003";
+const MEDIA = "018f6b6e-7c3a-7000-8000-000000000004";
+
+const fixture = (
+  sha = "a",
+  {
+    durationUs = "2000000",
+    frameRate = { numerator: "30", denominator: "1" },
+  }: { durationUs?: string; frameRate?: { numerator: string; denominator: string } } = {},
+): EditorTimeline => ({
+  stateSha256: sha.repeat(64),
+  timeline: {
+    id: TIMELINE,
+    projectId: PROJECT,
+    composition: { width: 640, height: 360, durationUs, frameRate },
+    tracks: [
+      {
+        id: TIMELINE,
+        clips: [
+          { id: CLIP, sourceId: MEDIA, inPoint: "0", outPoint: durationUs, timelineStartUs: "0" },
+        ],
+      },
+    ],
+  },
+});
+
+interface Edit {
+  operation: string;
+  body: Record<string, unknown>;
+}
+
+/** A live workspace whose editor transport is scripted; nothing reaches a network. */
+function liveWorkspace(
+  options: { edit?: (edit: Edit) => ApiResult<EditorTimeline>; reads?: EditorTimeline[] } = {},
+) {
+  const edits: Edit[] = [];
+  const reads: string[] = [];
+  const ok = <T,>(data: T) => (async () => ({ ok: true, data }) as ApiResult<T>) as never;
+  const queue = [...(options.reads ?? [])];
+  const editor: EditorApi = {
+    create: ok(fixture()),
+    read: async (_project, id) => {
+      reads.push(id);
+      return { ok: true, data: queue.shift() ?? fixture() };
+    },
+    edit: async (_project, _id, operation, body) => {
+      const edit = { operation, body: body as unknown as Record<string, unknown> };
+      edits.push(edit);
+      return options.edit?.(edit) ?? { ok: true, data: fixture("b") };
+    },
+    render: ok({ jobId: MEDIA, status: "Queued", attempt: 0, updatedAt: "1" }),
+    job: ok({ jobId: MEDIA, status: "Queued", attempt: 0, updatedAt: "1" }),
+    cancel: ok({ jobId: MEDIA, status: "Cancelled", attempt: 0, updatedAt: "1" }),
+    download: ok({ previewUrl: "p", downloadUrl: "d", expiresInSeconds: 60 }),
+  };
+  const projects = {
+    listProjects: ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
+  } as unknown as ProjectApi;
+  const media: MediaLibraryApi = { listMedia: ok([]), getMediaPreview: ok({}) };
+  const jobs: JobStatusApi = {
+    snapshot: async () => null,
+    retry: async () => {
+      throw new Error("not used");
+    },
+  };
+  const jobEvents: JobEventStream = { subscribe: () => () => undefined };
+  const workspace = createLiveWorkspace({
+    projects,
+    media,
+    editor,
+    jobs,
+    jobEvents,
+    loadAnalysis: async () => ({ ok: false, status: 404, message: "Analysis is not available." }),
+  });
+  return { workspace, edits, reads };
+}
+
+function renderLive(live: ReturnType<typeof liveWorkspace>, dir?: "rtl") {
+  return render(
+    <div dir={dir}>
+      <WorkspaceProvider capabilities={live.workspace}>
+        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+      </WorkspaceProvider>
+    </div>,
+  );
+}
+
+const timelineRegion = () => screen.findByRole("region", { name: "Timeline" });
+const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+const clipButton = () => document.querySelector<HTMLButtonElement>(`[data-clip-id="${CLIP}"]`)!;
+
+test("editor layout exposes its landmarks, toolbars, panels and track headers", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const main = screen.getByRole("main", { name: "Video editor" });
+  assert.ok(main.hasAttribute("data-editor-root"));
+  for (const name of ["Project bar", "Preview", "Timeline", "Activity and exports"])
+    assert.ok(screen.getByRole("region", { name }), name);
+  for (const name of ["Editing tools", "Playback controls", "Timeline tools"])
+    assert.ok(screen.getByRole("toolbar", { name }), name);
+  assert.ok(screen.getByRole("complementary", { name: "Inspector and assistant" }));
+  assert.ok(screen.getByRole("tablist", { name: "Inspector and assistant" }));
+  for (const name of ["Video", "Audio", "Text", "Overlay", "Captions"]) {
+    const header = screen.getByRole("group", { name: `${name} track` });
+    for (const action of ["Lock", "Mute", "Solo", "Hide"])
+      assert.ok(
+        within(header).getByRole("button", { name: `${action} ${name} track`, pressed: false }),
+      );
+  }
+  const projectBar = screen.getByRole("region", { name: "Project bar" });
+  assert.ok(within(projectBar).getByRole("status").textContent?.includes("Saved"));
+  assert.ok(screen.getByRole("slider", { name: "Timeline scrubber" }));
+  assert.equal(
+    screen.getByRole("radio", { name: "Composition preview" }).hasAttribute("disabled"),
+    true,
+  );
+});
+
+test("time axis stays left to right inside a right-to-left interface", async () => {
+  renderLive(liveWorkspace(), "rtl");
+  const region = await timelineRegion();
+  const axis = region.querySelector("[data-time-direction]");
+  assert.ok(axis);
+  assert.equal(axis.getAttribute("dir"), "ltr");
+  assert.equal(axis.getAttribute("data-time-direction"), "ltr");
+  assert.equal(region.closest("[dir]")?.getAttribute("dir"), "rtl");
+  // Media transport keeps its order too (play/step direction matches the time axis).
+  const transport = screen.getByRole("toolbar", { name: "Playback controls" });
+  assert.equal(transport.getAttribute("dir"), "ltr");
+  const buttons = within(transport)
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+  assert.deepEqual(buttons.slice(0, 3), ["Previous frame", "Play", "Next frame"]);
+  // Current time and duration are named by visible-to-AT text, not aria-label on a span.
+  assert.match(transport.textContent ?? "", /Current time 00:00:00:00 \/ , duration 00:00:02:00/);
+  assert.equal(transport.querySelector("span[aria-label]"), null);
+});
+
+test("keyboard trim and split use frame-snapped integer microseconds", async () => {
+  const live = liveWorkspace();
+  renderLive(live);
+  await timelineRegion();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" });
+  // Shift+→ moves ten frames at 30 fps: frame 10 starts at 333334 µs (ceil of 1e6/3).
+  fireEvent.keyDown(scrubber, { key: "ArrowRight", shiftKey: true });
+  assert.match(scrubber.getAttribute("aria-valuetext") ?? "", /^00:00:00:10 of/);
+  clipButton().focus();
+  fireEvent.keyDown(clipButton(), { key: "[", code: "BracketLeft" });
+  assert.equal(field("Trim start (timeline seconds)").value, "0.333334");
+  fireEvent.keyDown(scrubber, { key: "End" });
+  fireEvent.keyDown(scrubber, { key: "ArrowLeft", shiftKey: true });
+  fireEvent.keyDown(clipButton(), { key: "]", code: "BracketRight" });
+  assert.equal(field("Trim end (timeline seconds)").value, "1.666667");
+  fireEvent.keyDown(field("Trim end (timeline seconds)"), { key: "Enter" });
+  await waitFor(() => assert.equal(live.edits.length, 1));
+  assert.equal(live.edits[0]!.operation, "trim");
+  assert.equal(live.edits[0]!.body.startUs, "333334");
+  assert.equal(live.edits[0]!.body.endUs, "1666667");
+  assert.equal(live.edits[0]!.body.stateSha256, "a".repeat(64));
+
+  // Exact six-decimal typed values keep every microsecond.
+  await waitFor(() => assert.equal(field("Split at (timeline seconds)").disabled, false));
+  fireEvent.change(field("Split at (timeline seconds)"), { target: { value: "0.123457" } });
+  fireEvent.click(screen.getByRole("button", { name: "Split clip" }));
+  await waitFor(() => assert.equal(live.edits.length, 2));
+  assert.equal(live.edits[1]!.body.atUs, "123457");
+
+  // S splits at the frame that contains the playhead.
+  await waitFor(() => assert.equal(field("Split at (timeline seconds)").disabled, false));
+  fireEvent.keyDown(scrubber, { key: "Home" });
+  for (let index = 0; index < 3; index += 1) fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+  clipButton().focus();
+  fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+  await waitFor(() => assert.equal(live.edits.length, 3));
+  assert.equal(live.edits[2]!.operation, "split");
+  assert.equal(live.edits[2]!.body.atUs, "100000");
+});
+
+test("scrubber Page keys step whole timecode seconds without drift at 29.97", async () => {
+  const ntsc = fixture("a", {
+    durationUs: "10000000",
+    frameRate: { numerator: "30000", denominator: "1001" },
+  });
+  renderLive(liveWorkspace({ reads: [ntsc] }));
+  await timelineRegion();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+  fireEvent.keyDown(scrubber, { key: "Home" });
+  for (let index = 0; index < 3; index += 1) fireEvent.keyDown(scrubber, { key: "PageUp" });
+  // Three presses are exactly 90 frames: drop-frame label 00:00:03;00, slider value 90.
+  assert.match(scrubber.getAttribute("aria-valuetext") ?? "", /^00:00:03;00 of 00:00:09;29/);
+  assert.equal(scrubber.value, "90");
+  fireEvent.keyDown(scrubber, { key: "PageDown" });
+  assert.match(scrubber.getAttribute("aria-valuetext") ?? "", /^00:00:02;00 of/);
+  assert.equal(scrubber.value, "60");
+});
+
+test("scrubbing and splitting above 2^53 µs keep every microsecond", async () => {
+  const durationUs = String(2n ** 53n + 1_000_000n);
+  const live = liveWorkspace({ reads: [fixture("a", { durationUs })] });
+  renderLive(live);
+  await timelineRegion();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+  fireEvent.keyDown(scrubber, { key: "End" });
+  fireEvent.keyDown(scrubber, { key: "ArrowLeft" });
+  // The slider counts frame indexes, which stay exact as doubles.
+  const frame = (BigInt(durationUs) * 30n) / 1_000_000n - 1n;
+  assert.equal(scrubber.value, String(frame));
+  clipButton().focus();
+  fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+  await waitFor(() => assert.equal(live.edits.length, 1));
+  assert.equal(live.edits[0]!.body.atUs, String((frame * 1_000_000n + 29n) / 30n));
+});
+
+const announced = (text: RegExp) =>
+  screen.getAllByRole("status").some((node) => text.test(node.textContent ?? ""));
+
+/** Moves the playhead three frames in, so it sits inside the only clip. */
+function playheadIntoClip() {
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" });
+  fireEvent.keyDown(scrubber, { key: "Home" });
+  for (let index = 0; index < 3; index += 1) fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+}
+
+test("no edit runs while an export renders, and the running export stays tracked", async () => {
+  const live = liveWorkspace();
+  renderLive(live);
+  await timelineRegion();
+  fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
+  const job = await screen.findByRole("region", { name: "Export job" });
+  assert.ok(within(job).getByRole("button", { name: "Cancel render" }));
+  playheadIntoClip();
+  clipButton().focus();
+  // Every entry point: the clip shortcut, the global key, [ ], the field Enter and the menu.
+  fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+  fireEvent.keyDown(document.body, { key: "S", code: "KeyS" });
+  fireEvent.keyDown(clipButton(), { key: "[", code: "BracketLeft" });
+  fireEvent.keyDown(field("Trim end (timeline seconds)"), { key: "Enter" });
+  await waitFor(() => assert.ok(announced(/An export is rendering/)));
+  assert.equal(field("Trim start (timeline seconds)").value, "0", "[ left the draft alone");
+  for (const name of ["Apply trim", "Split clip", "Split at playhead"])
+    assert.equal((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, true, name);
+  // The reason is visible next to the disabled controls, not only announced.
+  const trimSection = document.getElementById("editor-trim-split")!;
+  assert.match(trimSection.textContent ?? "", /An export is rendering/);
+  fireEvent.keyDown(clipButton(), { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu");
+  const split = within(menu).getByRole("menuitem", { name: /Split at playhead/ });
+  assert.equal(split.getAttribute("aria-disabled"), "true");
+  fireEvent.click(split);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(live.edits.length, 0, "no edit request while the export renders");
+  assert.ok(screen.getByRole("region", { name: "Export job" }), "export still tracked");
+  assert.match(
+    screen.getByRole("region", { name: "Activity and exports" }).textContent ?? "",
+    /Export queued/,
+  );
+});
+
+test("no split runs while a caption change is being saved", async () => {
+  const live = liveWorkspace();
+  const original = globalThis.fetch;
+  const pending: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    pending.push(String(input));
+    // The caption request never settles while the test runs (it aborts on unmount).
+    return new Promise<Response>((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("Aborted", "AbortError")),
+      ),
+    );
+  }) as typeof fetch;
+  try {
+    renderLive(live);
+    await timelineRegion();
+    fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
+    await waitFor(() => assert.equal(pending.length, 1));
+    assert.match(pending[0]!, /\/captions\/sources\//);
+    playheadIntoClip();
+    clipButton().focus();
+    fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+    fireEvent.keyDown(document.body, { key: "s", code: "KeyS" });
+    await waitFor(() => assert.ok(announced(/caption change is being saved/)));
+    assert.equal(
+      (screen.getByRole("button", { name: "Split at playhead" }) as HTMLButtonElement).disabled,
+      true,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(live.edits.length, 0, "no split request during the caption save");
+    assert.equal(screen.queryByText("Conflict — saved version changed"), null);
+  } finally {
+    cleanup();
+    globalThis.fetch = original;
+  }
+});
+
+test("clip context menu opens from the keyboard and explains unavailable actions", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const clip = clipButton();
+  clip.focus();
+  fireEvent.keyDown(clip, { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu", { name: "Actions for Clip 1" });
+  const items = within(menu).getAllByRole("menuitem");
+  assert.deepEqual(
+    items.map((item) => item.textContent?.replace(/\s+/g, " ").trim()),
+    [
+      "Split at playheadS",
+      "Set trim start to playhead[",
+      "Set trim end to playhead]",
+      "Duplicate clipCtrl+D",
+      "Delete clipDelete",
+    ],
+  );
+  const duplicate = within(menu).getByRole("menuitem", { name: /Duplicate clip/ });
+  assert.equal(duplicate.getAttribute("aria-disabled"), "true");
+  assert.equal(
+    duplicate.getAttribute("aria-description"),
+    "The live editor has no command for this yet.",
+  );
+  // The reason is visible text in the menu, not only an accessible description.
+  const reasons = menu.querySelectorAll("[data-unavailable-reason]");
+  assert.equal(reasons.length, 2);
+  assert.equal(reasons[0]!.textContent, "The live editor has no command for this yet.");
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  assert.equal(document.activeElement, clip);
+});
+
+test("compact resources overlay returns focus to its tool-rail trigger on Escape", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query === "(min-width: 48rem)",
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })) as unknown as typeof window.matchMedia;
+  try {
+    renderLive(liveWorkspace());
+    await timelineRegion();
+    await waitFor(() =>
+      assert.equal(screen.getByRole("main").getAttribute("data-layout"), "compact"),
+    );
+    const rail = screen.getByRole("toolbar", { name: "Editing tools" });
+    const trigger = within(rail).getByRole("button", { name: /Media/ });
+    fireEvent.click(trigger);
+    const overlay = await screen.findByRole("complementary", { name: "Resources" });
+    const inside = overlay.querySelector<HTMLElement>("button, [tabindex]")!;
+    inside.focus();
+    fireEvent.keyDown(inside, { key: "Escape" });
+    await waitFor(() =>
+      assert.equal(screen.queryByRole("complementary", { name: "Resources" }), null),
+    );
+    assert.equal(document.activeElement, trigger);
+  } finally {
+    cleanup();
+    window.matchMedia = original;
+  }
+});
+
+test("the selected clip's actions open from the timeline toolbar, for clips too narrow for …", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const tools = screen.getByRole("toolbar", { name: "Timeline tools" });
+  const trigger = within(tools).getByRole("button", { name: "Clip actions" });
+  fireEvent.click(trigger);
+  const menu = await screen.findByRole("menu", { name: "Actions for Clip 1" });
+  assert.equal(document.activeElement, within(menu).getAllByRole("menuitem")[0]);
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  assert.equal(document.activeElement, trigger);
+});
+
+test("unavailable Undo and Redo stay focusable and show their reason in a tooltip", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const bar = screen.getByRole("region", { name: "Project bar" });
+  const undo = within(bar).getByRole("button", { name: "Undo" });
+  assert.equal(undo.getAttribute("aria-disabled"), "true");
+  assert.equal(undo.hasAttribute("disabled"), false, "focusable");
+  undo.focus();
+  const tip = await within(bar).findByRole("tooltip");
+  assert.match(tip.textContent ?? "", /Undo is not available|Caption edits have their own undo/);
+  assert.equal(undo.getAttribute("aria-describedby"), tip.id);
+  fireEvent.keyDown(undo, { key: "Escape" });
+  await waitFor(() => assert.equal(tip.hidden, true));
+});
+
+test("a stale-hash conflict keeps the draft, blocks edits and offers review and reload", async () => {
+  const live = liveWorkspace({
+    edit: () => ({ ok: false, status: 409, message: "The timeline changed." }),
+    reads: [fixture(), fixture("c"), fixture("c")],
+  });
+  renderLive(live);
+  await timelineRegion();
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply trim" }));
+  const alert = await screen.findByRole("alert");
+  assert.match(alert.textContent ?? "", /saved timeline changed.*nothing\s+was overwritten/s);
+  assert.equal(field("Trim end (timeline seconds)").value, "1.5");
+  assert.equal(
+    (screen.getByRole("button", { name: "Apply trim" }) as HTMLButtonElement).disabled,
+    true,
+  );
+  assert.ok(screen.getByText("Conflict — saved version changed"));
+  fireEvent.click(within(alert).getByRole("button", { name: "Review saved version" }));
+  await waitFor(() => assert.ok(within(alert).getByText("Saved version now")));
+  assert.match(alert.textContent ?? "", /state c{8}/);
+  assert.equal(live.edits.length, 1, "review never writes");
+  fireEvent.click(within(alert).getByRole("button", { name: "Reload saved timeline" }));
+  await waitFor(() =>
+    assert.equal(
+      document.querySelector("[data-timeline-sha256]")?.getAttribute("data-timeline-sha256"),
+      "c".repeat(64),
+    ),
+  );
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  assert.equal(live.reads.length, 3);
+});
+
+test("live AI tab is honestly unavailable and has no demo link unless the demo is enabled", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
+  const panel = screen.getByRole("tabpanel", { name: "AI assistant" });
+  assert.ok(within(panel).getByText("AI editing is not available here"));
+  assert.ok(within(panel).getByText("PLANNER_NOT_CONFIGURED"));
+  assert.equal(within(panel).queryByRole("link"), null, "no link to a demo that would 404");
+  assert.equal(within(panel).queryByRole("button", { name: "Plan edit" }), null);
+  assert.equal(within(panel).queryByText(/Simulated/), null);
+  cleanup();
+
+  // With the server-enabled demo, the editor route provides the demo entry.
+  render(
+    <DemoLinkProvider href="/demo">
+      <WorkspaceProvider capabilities={liveWorkspace().workspace}>
+        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+      </WorkspaceProvider>
+    </DemoLinkProvider>,
+  );
+  await timelineRegion();
+  fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
+  assert.equal(
+    within(screen.getByRole("tabpanel", { name: "AI assistant" }))
+      .getByRole("link", { name: "Explore AI editing in the demo workspace" })
+      .getAttribute("href"),
+    "/demo",
+  );
+});
+
+test("demo assistant plan waits for approval, applies, highlights and undoes", async () => {
+  const scenario = demoScenarioSummaries()[0]!;
+  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  assert.ok(demo);
+  try {
+    render(
+      <WorkspaceProvider capabilities={demo}>
+        <DemoEditor scenario={scenario} />
+      </WorkspaceProvider>,
+    );
+    const region = await timelineRegion();
+    const original = region.getAttribute("data-timeline-sha256");
+    assert.ok(original);
+    fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
+    const panel = screen.getByRole("tabpanel", { name: "AI assistant" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Plan edit" }));
+    const approve = await within(panel).findByRole(
+      "button",
+      { name: "Approve plan" },
+      { timeout: 4000 },
+    );
+    assert.ok(within(panel).getByText("Needs approval"));
+    assert.equal(region.getAttribute("data-timeline-sha256"), original, "nothing applied yet");
+    fireEvent.click(approve);
+    const undo = await within(panel).findByRole(
+      "button",
+      { name: "Undo AI changes" },
+      { timeout: 4000 },
+    );
+    await waitFor(() =>
+      assert.notEqual(
+        screen.getByRole("region", { name: "Timeline" }).getAttribute("data-timeline-sha256"),
+        original,
+      ),
+    );
+    const changed = document.querySelector("[data-clip-id]")!;
+    assert.match(changed.getAttribute("aria-label") ?? "", /changed by the assistant/);
+    assert.ok(within(panel).getByText("Applied changes (simulated)"));
+    fireEvent.click(undo);
+    await waitFor(() =>
+      assert.equal(
+        screen.getByRole("region", { name: "Timeline" }).getAttribute("data-timeline-sha256"),
+        original,
+      ),
+    );
+    assert.doesNotMatch(
+      document.querySelector("[data-clip-id]")!.getAttribute("aria-label") ?? "",
+      /changed by the assistant/,
+    );
+  } finally {
+    demo.dispose();
+  }
+});
+
+test("demo activity drawer lists the simulated render once it exists", async () => {
+  const scenario = demoScenarioSummaries()[0]!;
+  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  assert.ok(demo);
+  try {
+    render(
+      <WorkspaceProvider capabilities={demo}>
+        <DemoEditor scenario={scenario} />
+      </WorkspaceProvider>,
+    );
+    await timelineRegion();
+    const drawer = screen.getByRole("region", { name: "Activity and exports" });
+    assert.ok(within(drawer).getByText("No activity in this sample workspace yet."));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Render saved timeline" }));
+    const list = await within(drawer).findByRole(
+      "list",
+      { name: "Recent activity" },
+      { timeout: 4000 },
+    );
+    // The job poll (first read after 500 ms) and the history list settle independently.
+    await waitFor(
+      () => {
+        assert.match(list.textContent ?? "", /Render \(simulated\) · Completed/);
+        assert.match(drawer.textContent ?? "", /Simulated export completed/);
+      },
+      { timeout: 4000 },
+    );
+  } finally {
+    demo.dispose();
+  }
+});
+
+test("demo clip actions without a prepared result are disabled with the demo reason", async () => {
+  const scenario = demoScenarioSummaries()[0]!;
+  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  assert.ok(demo);
+  try {
+    render(
+      <WorkspaceProvider capabilities={demo}>
+        <DemoEditor scenario={scenario} />
+      </WorkspaceProvider>,
+    );
+    await timelineRegion();
+    const clip = document.querySelector<HTMLButtonElement>("[data-clip-id]")!;
+    fireEvent.contextMenu(clip, { clientX: 20, clientY: 20 });
+    const menu = await screen.findByRole("menu");
+    const remove = within(menu).getByRole("menuitem", { name: /Delete clip/ });
+    assert.equal(remove.getAttribute("aria-disabled"), "true");
+    assert.equal(
+      remove.getAttribute("aria-description"),
+      "This sample has no prepared result for that edit.",
+    );
+    assert.ok(screen.getByText("Demo · simulated"));
+  } finally {
+    demo.dispose();
+  }
+});
