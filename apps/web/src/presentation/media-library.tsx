@@ -201,7 +201,7 @@ export function MediaLibrary({
             variant="ghost"
             onClick={() => {
               void load();
-              refreshWindow(true);
+              refreshWindow();
             }}
           >
             {arabic ? "تحديث المكتبة" : "Refresh library"}

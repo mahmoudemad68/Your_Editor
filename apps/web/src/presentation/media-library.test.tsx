@@ -1,7 +1,7 @@
 import "./dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../media-library-contract";
 import type { JobEvent } from "@editagent/schemas";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
@@ -383,6 +383,92 @@ test("500 pending sources only read the current inspection window and apply mapp
     assert.ok(screen.getByText("Probing video streams"));
     assert.equal(reads.length, 24);
   } finally {
+    cleanup();
+  }
+});
+
+test("an unmatched burst discovers only current-page sources without a job", async () => {
+  const items = Array.from({ length: 30 }, (_, index) => ({
+    ...ITEM,
+    id: `m-${index}`,
+    displayFilename: `clip-${index}.mp4`,
+    inspectionStatus: "pending" as const,
+  }));
+  const reads: string[] = [];
+  let publish: ((event: JobEvent) => void) | undefined;
+  let resolveInitial: (() => void) | undefined;
+  const makeJob = (id: string, status: InspectionJob["status"]): InspectionJob => ({
+    jobId: `job-${id}`,
+    jobType: "media.inspect",
+    status,
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: status === "Running" ? 2 : 1,
+  });
+  const inspection: JobStatusApi = {
+    async snapshot(_project, id) {
+      const first = !reads.includes(id);
+      reads.push(id);
+      if (id !== "m-0") return makeJob(id, "Queued");
+      if (first) {
+        await new Promise<void>((resolve) => {
+          resolveInitial = resolve;
+        });
+        return null;
+      }
+      return makeJob(id, "Running");
+    },
+    async retry(_project, id) {
+      return makeJob(id, "Queued");
+    },
+  };
+  const events: JobEventStream = {
+    subscribe(_project, listener) {
+      publish = listener.event;
+      return () => {};
+    },
+  };
+  render(
+    <MediaLibrary
+      projectId="project"
+      api={api(items)}
+      jobApi={inspection}
+      stream={events}
+      dedicated
+    />,
+  );
+  try {
+    const card = await screen.findByRole("article", { name: "clip-0.mp4" });
+    await waitFor(() => assert.equal(reads.length, 24));
+    assert.ok(within(card).getByText("Queued"));
+    const event = {
+      kind: "state",
+      projectId: "project",
+      jobId: "job-m-0",
+      jobType: "media.inspect",
+      schemaVersion: 1,
+      eventId: "job-m-0:2",
+      sequence: 2,
+      attempt: 1,
+      occurredAt: "2026-12-11T00:00:00Z",
+      status: "Running",
+    } as const;
+    await act(async () => {
+      for (let index = 0; index < 12; index++) publish!(event);
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.equal(
+      reads.length,
+      24,
+      "discovery does not start a second request while the first is active",
+    );
+    resolveInitial!();
+    await within(card).findByText("Probing video streams");
+    assert.deepEqual(reads.slice(24), ["m-0"]);
+  } finally {
+    resolveInitial?.();
     cleanup();
   }
 });

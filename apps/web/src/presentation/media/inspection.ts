@@ -4,7 +4,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
 import { MediaRequestQueue } from "./request-queue";
 
-/** The stream identifies jobs, so obtain that mapping only for the current window. */
+const UNMATCHED_EVENT_DELAY_MS = 500;
+type ReadMode = "unsampled" | "unbound" | "all";
+type InspectionWindow = {
+  key: string;
+  controller: AbortController;
+  inFlight: Set<string>;
+  discoveryPending: Set<string>;
+};
+
+/**
+ * The stream identifies jobs, not sources, so obtain that mapping only for the current window.
+ * Known jobs update in place. Unmatched events trigger a bounded, debounced discovery pass
+ * for sources without a job in the current window.
+ */
 export function useLibraryInspection(
   projectId: string,
   api: JobStatusApi | undefined,
@@ -15,34 +28,33 @@ export function useLibraryInspection(
   const [retrying, setRetrying] = useState<string | null>(null);
   const [queue] = useState(() => new MediaRequestQueue(4));
   const action = useRef<AbortController | null>(null);
-  const snapshot = useRef<AbortController | null>(null);
-  const windowKey = useRef("");
+  const observed = useRef<InspectionWindow | null>(null);
   const sampled = useRef(new Set<string>());
+  const known = useRef<Readonly<Record<string, InspectionJob>>>({});
+  const sourceByJob = useRef(new Map<string, string>());
 
   const record = useCallback((id: string, job: InspectionJob) => {
-    setJobs((previous) => {
-      const existing = previous[id];
-      if (
-        existing &&
-        (existing.jobId === job.jobId
-          ? existing.sequence >= job.sequence
-          : BigInt(existing.createdAt) > BigInt(job.createdAt))
-      )
-        return previous;
-      return { ...previous, [id]: job };
-    });
+    const existing = known.current[id];
+    if (
+      existing &&
+      (existing.jobId === job.jobId
+        ? existing.sequence >= job.sequence
+        : BigInt(existing.createdAt) > BigInt(job.createdAt))
+    )
+      return;
+    if (existing) sourceByJob.current.delete(existing.jobId);
+    sourceByJob.current.set(job.jobId, id);
+    known.current = { ...known.current, [id]: job };
+    setJobs(known.current);
   }, []);
 
   const readWindow = useCallback(
-    (force = false) => {
-      if (!api || windowKey.current === "") return;
-      snapshot.current?.abort();
-      const controller = new AbortController();
-      snapshot.current = controller;
-      const { signal } = controller;
-      for (const entry of windowKey.current.split(",")) {
-        if (!force && sampled.current.has(entry)) continue;
-        const id = entry.split(":")[0]!;
+    (mode: ReadMode = "unsampled") => {
+      const current = observed.current;
+      if (!api || !current?.key) return;
+      const { signal } = current.controller;
+      const load = (entry: string, id: string) => {
+        current.inFlight.add(entry);
         void queue
           .run(signal, () => api.snapshot(projectId, id, signal))
           .then((job) => {
@@ -52,60 +64,93 @@ export function useLibraryInspection(
           })
           .catch(() => {
             // Durable source state remains available if an inspection read fails.
+          })
+          .finally(() => {
+            current.inFlight.delete(entry);
+            if (
+              current.discoveryPending.delete(entry) &&
+              !signal.aborted &&
+              !Object.hasOwn(known.current, id)
+            )
+              load(entry, id);
           });
+      };
+      for (const entry of current.key.split(",")) {
+        const id = entry.split(":")[0]!;
+        if (
+          (mode === "unsampled" && sampled.current.has(entry)) ||
+          (mode === "unbound" && Object.hasOwn(known.current, id))
+        )
+          continue;
+        if (!current.inFlight.has(entry)) load(entry, id);
+        // A snapshot already under way may have started before the job was created.
+        else if (mode === "unbound") current.discoveryPending.add(entry);
       }
     },
     [api, projectId, queue, record],
   );
 
   useEffect(() => {
-    setJobs({});
+    known.current = {};
+    sourceByJob.current.clear();
+    setJobs(known.current);
     sampled.current.clear();
+    setRetrying(null);
+    setError(null);
     if (!api) return;
     let connected = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let unmatched: ReturnType<typeof setTimeout> | undefined;
+    const discoverJobs = () => {
+      unmatched = undefined;
+      readWindow("unbound");
+    };
     const stop = stream.subscribe(projectId, {
       reconcile() {
         if (connected) {
-          clearTimeout(timer);
-          timer = setTimeout(() => readWindow(true), 250);
+          clearTimeout(reconnect);
+          reconnect = setTimeout(() => readWindow("all"), 250);
         }
         connected = true;
       },
       event(event) {
         if (event.jobType !== "media.inspect" || event.kind !== "state") return;
-        setJobs((previous) => {
-          const match = Object.entries(previous).find(([, job]) => job.jobId === event.jobId);
-          if (!match || match[1].sequence >= event.sequence) return previous;
-          const [id, job] = match;
-          return {
-            ...previous,
-            [id]: {
-              ...job,
-              status: event.status,
-              attempt: event.attempt,
-              reason: event.reason ?? null,
-              sequence: event.sequence,
-            },
-          };
+        const id = sourceByJob.current.get(event.jobId);
+        const job = id === undefined ? undefined : known.current[id];
+        if (!id || !job) {
+          unmatched ??= setTimeout(discoverJobs, UNMATCHED_EVENT_DELAY_MS);
+          return;
+        }
+        record(id, {
+          ...job,
+          status: event.status,
+          attempt: event.attempt,
+          reason: event.reason ?? null,
+          sequence: event.sequence,
         });
       },
     });
     return () => {
-      clearTimeout(timer);
+      clearTimeout(reconnect);
+      clearTimeout(unmatched);
       stop();
-      snapshot.current?.abort();
       action.current?.abort();
     };
-  }, [api, projectId, readWindow, stream]);
+  }, [api, projectId, readWindow, record, stream]);
 
   const observeWindow = useCallback(
     (key: string) => {
-      windowKey.current = key;
+      const current = {
+        key,
+        controller: new AbortController(),
+        inFlight: new Set<string>(),
+        discoveryPending: new Set<string>(),
+      };
+      observed.current = current;
       readWindow();
       return () => {
-        windowKey.current = "";
-        snapshot.current?.abort();
+        current.controller.abort();
+        if (observed.current === current) observed.current = null;
       };
     },
     [readWindow],
@@ -133,5 +178,6 @@ export function useLibraryInspection(
     },
     [api, projectId, record],
   );
-  return { jobs, retry, retrying, error, observeWindow, refreshWindow: readWindow };
+  const refreshWindow = useCallback(() => readWindow("all"), [readWindow]);
+  return { jobs, retry, retrying, error, observeWindow, refreshWindow };
 }
