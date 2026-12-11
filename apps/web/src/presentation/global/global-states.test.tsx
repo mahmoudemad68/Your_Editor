@@ -14,6 +14,8 @@ import { CommandPalette } from "./command-palette";
 import { OfflineBanner } from "./offline-banner";
 import { RouteLoading } from "./route-loading";
 import { workspaceShortcut } from "./shortcut-keys";
+import { ProjectActivityProvider, useWorkspaceActivity } from "./use-project-activity";
+import type { JobEventStream } from "../../job-contract";
 import {
   accessFromResponse,
   clearDemoStorage,
@@ -69,6 +71,43 @@ test("project activity rejects foreign and stale events and uses only reported p
   assert.equal(applyJobEvent(complete, project, { ...progress, sequence: 4 }), complete);
 });
 
+test("project activity survives in-project page changes and opens the stream only on demand", () => {
+  type Listener = Parameters<JobEventStream["subscribe"]>[1];
+  const listeners = new Set<Listener>();
+  let subscriptions = 0;
+  const stream: JobEventStream = {
+    subscribe(_projectId, listener) {
+      subscriptions++;
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  let activity: ReturnType<typeof useWorkspaceActivity> | undefined;
+  function Page({ name }: { name: string }) {
+    activity = useWorkspaceActivity();
+    return <p data-page={name}>{activity.items.length}</p>;
+  }
+  const tree = (page: string, id = project) => (
+    <ProjectActivityProvider key={id} projectId={id} stream={stream}>
+      <Page key={page} name={page} />
+    </ProjectActivityProvider>
+  );
+  const view = render(tree("media"));
+  assert.equal(subscriptions, 0, "no project page holds the stream before a pane needs it");
+  act(() => activity!.track(true));
+  assert.equal(subscriptions, 1);
+  act(() => listeners.forEach((listener) => listener.event(progress)));
+  assert.equal(activity!.items.length, 1);
+  // A different page in the same project remounts the page, not the provider (QA-UIB9a-1).
+  view.rerender(tree("runs"));
+  assert.equal(document.querySelector("[data-page=runs]")?.textContent, "1");
+  assert.equal(subscriptions, 1);
+  // Another project starts empty and untracked; the old subscription is released.
+  view.rerender(tree("media", "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e09"));
+  assert.equal(activity!.items.length, 0);
+  assert.equal(listeners.size, 0);
+});
+
 test("project scope separates demo routes and access comes from a returned project role", () => {
   const sample = "demo_project_podcast_en";
   const mode: DemoWorkspaceMode = {
@@ -103,10 +142,19 @@ test("project scope separates demo routes and access comes from a returned proje
     kind: "ready",
     role: "viewer",
   });
-  assert.deepEqual(projectRole([{ id: project, role: "operator" }], project), {
-    kind: "unavailable",
-  });
   assert.deepEqual(projectRole([{ id: jobId, role: "owner" }], project), { kind: "unavailable" });
+  // A malformed list is a generic error, not "you are not a member" (QA-UIB9a-5).
+  for (const malformed of [
+    { projects: [] },
+    null,
+    [{ id: project, role: "operator" }],
+    [{ id: 5, role: null }],
+    [
+      { id: jobId, role: "owner" },
+      { id: "../x", role: "owner" },
+    ],
+  ])
+    assert.deepEqual(projectRole(malformed, project), { kind: "error" });
 });
 
 test("rate limits honor delta seconds, HTTP date and generic BFF fallback", async () => {
@@ -114,8 +162,12 @@ test("rate limits honor delta seconds, HTTP date and generic BFF fallback", asyn
   assert.equal(retryDeadline("45", now), now + 45_000);
   assert.equal(retryDeadline("Fri, 11 Dec 2026 09:00:45 GMT", now), now + 45_000);
   assert.equal(retryDeadline("Fri, 11 Dec 2026 08:59:00 GMT", now), now);
-  for (const invalid of [null, "-1", "0.5", "Infinity", "2026-12-11", "90071992547409999"])
+  for (const invalid of [null, "-1", "0.5", "Infinity", "2026-12-11"])
     assert.equal(retryDeadline(invalid, now), null);
+  // Waits are capped at one hour so Retry cannot stay disabled indefinitely (QA-UIB9a-4).
+  assert.equal(retryDeadline("90071992547409999", now), now + 3_600_000);
+  assert.equal(retryDeadline("99999999", now), now + 3_600_000);
+  assert.equal(retryDeadline("Fri, 11 Dec 2099 09:00:00 GMT", now), now + 3_600_000);
 
   const header = new Date(Date.now() + 120_000).toUTCString();
   assert.deepEqual(
@@ -193,12 +245,18 @@ test("workspace hotkeys leave editable controls, composing text and consumed eve
   assert.equal(key({ key: "k", ctrlKey: true }), "palette");
   assert.equal(key({ key: "k", metaKey: true }), "palette");
   assert.equal(key({ key: "?", shiftKey: true }), "shortcuts");
+  // Arabic layout: the physical K key types ن and Shift+/ types ؟ (QA-UIB9a-2).
+  assert.equal(key({ key: "ن", code: "KeyK", ctrlKey: true }), "palette");
+  assert.equal(key({ key: "ن", code: "KeyK" }), undefined);
+  assert.equal(key({ key: "؟", code: "Slash", shiftKey: true }), "shortcuts");
   assert.equal(key({ key: "?", isComposing: true }), undefined);
   assert.equal(key({ key: "?", repeat: true }), undefined);
   for (const tag of ["input", "textarea", "select"]) {
     const target = document.createElement(tag);
     assert.equal(key({ key: "k", ctrlKey: true }, target), undefined);
     assert.equal(key({ key: "?" }, target), undefined);
+    assert.equal(key({ key: "ن", code: "KeyK", ctrlKey: true }, target), undefined);
+    assert.equal(key({ key: "؟", code: "Slash", shiftKey: true }, target), undefined);
   }
   const editable = document.createElement("div");
   editable.setAttribute("contenteditable", "plaintext-only");
@@ -246,17 +304,18 @@ test("the offline banner follows connectivity and makes no save claim", () => {
   });
   try {
     render(<OfflineBanner />);
-    assert.equal(screen.queryByText(/Keep your draft/), null);
+    assert.equal(screen.queryByText(/reconnect before trying to save/), null);
     online = false;
     act(() => {
       window.dispatchEvent(new Event("offline"));
     });
-    assert.ok(screen.getByText(/Keep your draft on this device/));
+    assert.ok(screen.getByText("Keep this tab open and reconnect before trying to save changes."));
+    assert.equal(screen.queryByText(/draft/i), null);
     online = true;
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
-    assert.equal(screen.queryByText(/Keep your draft/), null);
+    assert.equal(screen.queryByText(/reconnect before trying to save/), null);
     assert.equal(screen.getByRole("status").textContent, "Back online");
   } finally {
     if (original) Object.defineProperty(globalThis, "navigator", original);

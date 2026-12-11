@@ -1,8 +1,11 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { createContext, useContext, type ReactNode } from "react";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { WorkspaceMode } from "../../contracts/workspace-mode";
+import { ProjectActivityProvider } from "../global/use-project-activity";
+import { projectScope } from "../global/workspace-access";
 
 const WorkspaceContext = createContext<WorkspaceCapabilities | null>(null);
 
@@ -17,7 +20,19 @@ export function WorkspaceProvider({
   capabilities: WorkspaceCapabilities;
   children: ReactNode;
 }) {
-  return <WorkspaceContext.Provider value={capabilities}>{children}</WorkspaceContext.Provider>;
+  const pathname = usePathname();
+  const projectId = pathname ? projectScope(pathname, capabilities.mode)?.id : undefined;
+  return (
+    <WorkspaceContext.Provider value={capabilities}>
+      <ProjectActivityProvider
+        key={projectId}
+        projectId={projectId}
+        stream={capabilities.jobEvents}
+      >
+        {children}
+      </ProjectActivityProvider>
+    </WorkspaceContext.Provider>
+  );
 }
 
 export function useWorkspace(): WorkspaceCapabilities {

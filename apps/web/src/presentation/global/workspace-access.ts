@@ -55,31 +55,40 @@ export type Access =
   | { kind: "unavailable" | "maintenance" | "error" }
   | { kind: "limited"; retryAt: number | null };
 
+const MAX_RETRY_AFTER_SECONDS = 3600;
+
 export function retryDeadline(value: string | null, now = Date.now()): number | null {
   if (!value) return null;
   const text = value.trim();
   if (/^\d+$/.test(text)) {
-    const deadline = now + Number(text) * 1000;
-    return Number.isSafeInteger(deadline) ? deadline : null;
+    return now + Math.min(Number(text), MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   // Retry-After also permits an HTTP-date. Reject other strings accepted by Date.parse.
   if (!/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(text))
     return null;
   const date = Date.parse(text);
-  return Number.isFinite(date) ? Math.max(now, date) : null;
+  return Number.isFinite(date)
+    ? Math.min(Math.max(now, date), now + MAX_RETRY_AFTER_SECONDS * 1000)
+    : null;
 }
 
 export function projectRole(data: unknown, projectId: string): Access {
-  const project: unknown = Array.isArray(data)
-    ? data.find(
-        (row: unknown) => row && typeof row === "object" && "id" in row && row.id === projectId,
-      )
-    : undefined;
-  if (project && typeof project === "object" && "role" in project) {
-    const { role } = project;
-    if (role === "owner" || role === "editor" || role === "viewer") return { kind: "ready", role };
+  if (!Array.isArray(data)) return { kind: "error" };
+  let role: ProjectRecord["role"] | undefined;
+  for (const row of data as unknown[]) {
+    if (
+      !row ||
+      typeof row !== "object" ||
+      !("id" in row) ||
+      typeof row.id !== "string" ||
+      (!isUuidV7(row.id) && !isDemoId(row.id)) ||
+      !("role" in row) ||
+      (row.role !== "owner" && row.role !== "editor" && row.role !== "viewer")
+    )
+      return { kind: "error" };
+    if (row.id === projectId) role = row.role;
   }
-  return { kind: "unavailable" };
+  return role ? { kind: "ready", role } : { kind: "unavailable" };
 }
 
 /** The project BFF reports failures via an envelope, while a gateway can set HTTP status. */

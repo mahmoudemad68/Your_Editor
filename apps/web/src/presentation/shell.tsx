@@ -169,7 +169,7 @@ export function ShellFrame({
           />
           <a
             href={brandHref}
-            className="inline-flex min-h-ui-36 items-center gap-ui-8 rounded-6 px-ui-4 text-lg font-semibold tracking-tight"
+            className="inline-flex min-h-ui-36 min-w-ui-32 items-center gap-ui-8 rounded-6 px-ui-4 text-lg font-semibold tracking-tight"
           >
             <Clapperboard
               aria-hidden="true"
@@ -177,7 +177,7 @@ export function ShellFrame({
               strokeWidth={1.5}
               className="text-status-info-text"
             />
-            <span>{productLabel()}</span>
+            <span className="max-sm:sr-only">{productLabel()}</span>
           </a>
         </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-ui-4 sm:gap-ui-8">

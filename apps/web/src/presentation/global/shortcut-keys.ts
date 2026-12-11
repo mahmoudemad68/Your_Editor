@@ -17,8 +17,13 @@ export function workspaceShortcut(event: KeyboardEvent): "palette" | "shortcuts"
       ))
   )
     return undefined;
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "k")
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.shiftKey &&
+    (event.code === "KeyK" || event.key.toLowerCase() === "k")
+  )
     return "palette";
-  if (!event.ctrlKey && !event.metaKey && event.key === "?") return "shortcuts";
+  if (!event.ctrlKey && !event.metaKey && (event.key === "?" || event.key === "؟"))
+    return "shortcuts";
   return undefined;
 }
