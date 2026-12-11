@@ -27,7 +27,7 @@ interface ExportDialogProps {
   onSettingsChange: (settings: DemoExportSettings) => void;
   onSubmit: () => void;
   pending?: boolean;
-  issue?: { title: string; description: string };
+  issue?: { title: string; description?: string };
 }
 
 export function ExportDialog({
@@ -46,16 +46,19 @@ export function ExportDialog({
 }: ExportDialogProps) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const initialFocus = useRef<HTMLButtonElement>(null);
   const copy = exportCopy(locale);
   const demo = mode === "demo";
   const composition = timeline?.timeline.composition;
   const ready = blockers.length === 0 && Boolean(timeline);
+  const canSubmit = ready && !pending;
 
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!open || !element) return;
     const origin = element.ownerDocument.activeElement;
     element.showModal();
+    initialFocus.current?.focus();
     return () => {
       element.close();
       if (origin instanceof HTMLElement && origin.isConnected) origin.focus();
@@ -93,7 +96,7 @@ export function ExportDialog({
         aria-busy={pending}
         onSubmit={(event) => {
           event.preventDefault();
-          if (ready && !pending) onSubmit();
+          if (canSubmit) onSubmit();
         }}
       >
         <div className="grid min-w-0 gap-ui-16 sm:grid-cols-2">
@@ -132,7 +135,7 @@ export function ExportDialog({
                 <option value="1:1">1:1</option>
                 <option value="16:9">16:9</option>
               </Select>
-              <FixedSetting label={copy.format} value={copy.codec} />
+              <FixedSetting label={copy.format} value={copy.sampleCodec} />
               <Select
                 label={copy.quality}
                 value={settings.quality}
@@ -210,10 +213,21 @@ export function ExportDialog({
           />
         )}
         <div className="flex flex-wrap gap-ui-8">
-          <Button size="md" variant="primary" type="submit" disabled={!ready || pending}>
+          <Button
+            ref={canSubmit ? initialFocus : null}
+            size="md"
+            variant="primary"
+            type="submit"
+            disabled={!canSubmit}
+          >
             {pending ? copy.starts : demo ? copy.startSample : copy.start}
           </Button>
-          <Button size="md" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button
+            ref={canSubmit ? null : initialFocus}
+            size="md"
+            variant="ghost"
+            onClick={() => onOpenChange(false)}
+          >
             {pending ? copy.close : copy.cancel}
           </Button>
         </div>

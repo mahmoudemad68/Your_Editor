@@ -7,6 +7,8 @@ import DemoEditorPage from "../app/(demo)/demo/projects/[demoId]/editor/page";
 import DemoRendersPage from "../app/(demo)/demo/projects/[demoId]/renders/page";
 import { GET as sampleExport } from "../app/(demo)/demo/projects/[demoId]/renders/sample/[file]/route";
 import DemoProjectLayout from "../app/(demo)/demo/projects/[demoId]/layout";
+import DemoProjectGuardDefault from "../app/(demo)/demo/projects/[demoId]/@guard/default";
+import DemoRendersGuard from "../app/(demo)/demo/projects/[demoId]/@guard/renders/page";
 import { DEMO_MODE_ENV } from "./workspace-mode";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
@@ -46,7 +48,10 @@ const renders = (demoId: string, job?: string) =>
 const sample = (demoId: string, file: string) =>
   sampleExport(new Request("http://localhost/demo"), { params: Promise.resolve({ demoId, file }) });
 const projectLayout = (demoId: string) =>
-  DemoProjectLayout({ children: null, params: Promise.resolve({ demoId }) });
+  DemoProjectLayout({ children: null, guard: null, params: Promise.resolve({ demoId }) });
+// The guard slot renders outside the client workspace boundary, so its 404 is a real HTTP 404.
+const rendersGuard = (job?: string | string[]) =>
+  DemoRendersGuard({ searchParams: Promise.resolve(job === undefined ? {} : { job }) });
 
 for (const value of [undefined, "", "true", "ENABLED", "enabled "]) {
   test(
@@ -68,7 +73,21 @@ test(
     assert.ok(DemoLayout({ children: null }));
     assert.ok(DemoPage());
     assert.ok(await editor("demo_project_podcast_en"));
-    assert.equal((await projectLayout("demo_project_podcast_en")).props.children, null);
+    const layout = await projectLayout("demo_project_podcast_en");
+    const [guard, boundary] = layout.props.children;
+    assert.equal(guard, null);
+    assert.equal(boundary.props.children, null);
+    assert.equal(DemoProjectGuardDefault(), null);
+    assert.equal(await rendersGuard(), null);
+    assert.equal(await rendersGuard("demo_job_1"), null);
+    for (const job of [
+      "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f",
+      ["demo_job_1", "demo_job_2"],
+      "../../etc",
+      "<script>",
+    ]) {
+      await assertNotFound(() => rendersGuard(job));
+    }
     assert.ok(await renders("demo_project_podcast_en", "demo_job_1"));
     await assertNotFound(() =>
       renders("demo_project_podcast_en", "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f"),

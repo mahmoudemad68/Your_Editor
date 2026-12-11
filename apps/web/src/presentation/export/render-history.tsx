@@ -24,6 +24,7 @@ export function RenderHistory({
 }) {
   const { mode, history } = useWorkspace();
   const copy = exportCopy(locale);
+  const demo = mode.kind === "demo";
   const available = history.availability.listRenders.available;
   const title = available ? copy.history : unavailable.title;
   const [result, setResult] = useState<CapabilityOutcome<readonly RenderHistoryEntry[]> | null>(
@@ -70,7 +71,7 @@ export function RenderHistory({
       </h2>
       {available && (
         <p className="ui-body mt-ui-4 text-text-secondary">
-          {mode.kind === "demo" ? copy.sampleHistory : copy.historyDescription}
+          {demo ? copy.sampleHistory : copy.historyDescription}
         </p>
       )}
       {!available ? (
@@ -81,7 +82,7 @@ export function RenderHistory({
         <p role="status" className="ui-body mt-ui-24">
           {copy.loadingProject}
         </p>
-      ) : (mode.kind === "demo" && result.kind === "not-found") ||
+      ) : (demo && result.kind === "not-found") ||
         (result.kind === "success" && !result.data.length) ? (
         <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface p-ui-24 text-text-secondary">
           {result.kind === "not-found" ? copy.noSampleHistory : copy.emptyHistory}
@@ -96,7 +97,7 @@ export function RenderHistory({
         <ul className="mt-ui-24 divide-y divide-line rounded-12 border border-line bg-surface">
           {result.data.map((row) => {
             const status = renderStatus(row.status, locale);
-            const time = exportDate(row.createdAt, locale);
+            const time = exportDate(row.createdAt, locale, demo);
             return (
               <li
                 key={row.jobId}
@@ -104,7 +105,7 @@ export function RenderHistory({
               >
                 <div className="min-w-0">
                   <Button size="md" variant="ghost" onClick={() => onSelect(row.jobId)}>
-                    {mode.kind === "demo" ? copy.sampleMp4 : copy.codec}
+                    {demo ? copy.sampleMp4 : copy.codec}
                     <span className="sr-only">
                       {" "}
                       <bdi>{row.jobId}</bdi>
@@ -121,7 +122,8 @@ export function RenderHistory({
                       title={time.absolute}
                       className="ui-caption text-text-secondary"
                     >
-                      {time.relative}
+                      {demo && <>{copy.sampleTime} · </>}
+                      {time.display}
                     </time>
                   )}
                   <StatusBadge status={status.status} label={status.label} />

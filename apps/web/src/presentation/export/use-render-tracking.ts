@@ -6,6 +6,14 @@ import type { JobEventStream } from "../../job-contract";
 import type { ExportsPort } from "../../contracts/exports-port";
 import { isExportId, isTerminalRender, type ExportMode } from "./export-model";
 
+interface RenderSnapshot {
+  job: EditorRender | null;
+  progress: number | undefined;
+  upcoming: { attempt: number; percentage: number } | null;
+}
+
+const emptySnapshot: RenderSnapshot = { job: null, progress: undefined, upcoming: null };
+
 export function useRenderTracking({
   exports,
   stream,
@@ -21,8 +29,11 @@ export function useRenderTracking({
   jobId: string;
   initialJob?: EditorRender;
 }) {
-  const [job, setJob] = useState<EditorRender | null>(initialJob ?? null);
-  const [progress, setProgress] = useState<{ attempt: number; percentage: number } | null>(null);
+  const [snapshot, setSnapshot] = useState<RenderSnapshot>({
+    ...emptySnapshot,
+    job: initialJob ?? null,
+  });
+  const { job, progress } = snapshot;
   const [processingFailed, setProcessingFailed] = useState(false);
   const [issue, setIssue] = useState<"transient" | "access" | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
@@ -32,15 +43,30 @@ export function useRenderTracking({
   const accept = useCallback(
     (next: EditorRender) => {
       if (next.jobId !== jobId) return;
-      setJob((previous) => {
+      setSnapshot((previous) => {
+        const current = previous.job;
         if (
-          previous &&
-          (isTerminalRender(previous) ||
-            previous.attempt > next.attempt ||
-            Number(previous.updatedAt) > Number(next.updatedAt))
+          current &&
+          (isTerminalRender(current) ||
+            current.attempt > next.attempt ||
+            Number(current.updatedAt) > Number(next.updatedAt))
         )
           return previous;
-        return next;
+        return {
+          job: next,
+          progress:
+            next.status !== "Running"
+              ? undefined
+              : previous.upcoming?.attempt === next.attempt
+                ? previous.upcoming.percentage
+                : current?.attempt === next.attempt
+                  ? previous.progress
+                  : undefined,
+          upcoming:
+            previous.upcoming && previous.upcoming.attempt > next.attempt
+              ? previous.upcoming
+              : null,
+        };
       });
     },
     [jobId],
@@ -78,8 +104,7 @@ export function useRenderTracking({
           case "not-found":
           case "forbidden":
           case "unauthenticated":
-            setJob(null);
-            setProgress(null);
+            setSnapshot(emptySnapshot);
             setIssue("access");
             return;
           case "cancelled":
@@ -113,16 +138,32 @@ export function useRenderTracking({
           return;
         sequence = event.sequence;
         if (event.kind === "progress") {
-          setProgress({ attempt: event.attempt, percentage: event.percentage });
+          setSnapshot((previous) => {
+            const attempt = previous.job?.attempt;
+            if (event.attempt === attempt) return { ...previous, progress: event.percentage };
+            if (event.attempt < (attempt ?? 0) || event.attempt < (previous.upcoming?.attempt ?? 0))
+              return previous;
+            // Keep confirmed progress visible while the job read catches up to the next attempt.
+            return {
+              ...previous,
+              upcoming: { attempt: event.attempt, percentage: event.percentage },
+            };
+          });
         } else {
-          if (event.status === "Retrying") setProgress(null);
+          if (event.status === "Retrying") {
+            setSnapshot((previous) =>
+              previous.job?.attempt === event.attempt
+                ? { ...previous, progress: undefined }
+                : previous,
+            );
+          }
           if (event.status === "Failed" && event.reason === "processing_failed")
             setProcessingFailed(true);
           void read();
         }
       },
       reconcile: () => {
-        setProgress(null);
+        setSnapshot((previous) => ({ ...previous, progress: undefined, upcoming: null }));
         void read();
       },
     });
@@ -138,10 +179,7 @@ export function useRenderTracking({
     job,
     issue,
     processingFailed,
-    progress:
-      job?.status === "Running" && progress?.attempt === job.attempt
-        ? progress.percentage
-        : undefined,
+    progress: job?.status === "Running" ? progress : undefined,
     accept,
     refresh: () => {
       setIssue(null);

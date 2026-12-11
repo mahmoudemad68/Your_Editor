@@ -187,11 +187,19 @@ export function ExportReceipt({
             <dd>MP4</dd>
           </div>
           <div className="flex flex-wrap justify-between gap-ui-8">
-            <dt>{copy.codecs}</dt>
+            <dt>{copy.videoCodec}</dt>
             <dd>
-              <bdi>H.264 / AAC</bdi>
+              <bdi>H.264</bdi>
             </dd>
           </div>
+          {demo && (
+            <div className="flex flex-wrap justify-between gap-ui-8">
+              <dt>{copy.audioCodec}</dt>
+              <dd>
+                <bdi>AAC</bdi>
+              </dd>
+            </div>
+          )}
           {!demo && duration && (
             <div className="flex flex-wrap justify-between gap-ui-8">
               <dt>{copy.duration}</dt>

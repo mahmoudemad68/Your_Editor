@@ -150,7 +150,7 @@ export function ExportFlow({
     issue === "unavailable"
       ? { title: copy.unavailable, description: copy.renderService }
       : issue === "error"
-        ? { title: copy.blocked, description: copy.requestFailed }
+        ? { title: copy.admissionFailed }
         : undefined;
 
   const activity = submission && (

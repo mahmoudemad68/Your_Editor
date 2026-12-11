@@ -11,7 +11,8 @@ const en = {
   resolution: "Resolution",
   aspect: "Aspect ratio",
   format: "Format",
-  codec: "MP4 · H.264 / AAC",
+  codec: "MP4 · H.264",
+  sampleCodec: "MP4 · H.264 / AAC",
   quality: "Quality",
   defaultQuality: "Render service default",
   high: "High",
@@ -60,17 +61,18 @@ const en = {
   unavailable: "Rendering unavailable",
   statusUnavailable: "Render status is unavailable.",
   requestFailed: "The render request could not be completed.",
+  admissionFailed: "Render request failed",
   renderService: "The render service is unavailable or still needs configuration.",
   checking: "Checking render status…",
   waiting: "Waiting to start",
-  encoding: "Encoding video and audio",
+  encoding: "Encoding video",
   calculating: "Calculating…",
   eta: "Estimated time remaining",
   demoEta: "About 4 seconds · simulated",
   prepare: "Prepare",
   prepareText: "Resolve saved timeline and assets",
   encode: "Encode",
-  encodeText: "Render video and audio",
+  encodeText: "Render the timeline",
   verify: "Verify",
   verifyText: "Check and publish the output",
   statusReady: "Ready",
@@ -97,7 +99,8 @@ const en = {
   timeline: "Saved timeline",
   duration: "Saved duration",
   container: "Output container",
-  codecs: "Video / audio",
+  videoCodec: "Video codec",
+  audioCodec: "Audio codec",
   validation: "Validation report",
   unavailableValidation: "Detailed validation is unavailable in Live.",
   sampleValidation: "Validation is unavailable for sample output.",
@@ -120,6 +123,7 @@ const en = {
   activityLink: "You can also open an individual export from its activity link.",
   historyDescription: "Review output versions for this project.",
   sampleHistory: "Review sample output versions.",
+  sampleTime: "Simulated time",
   noSampleHistory: "Render history is unavailable for this sample project.",
   emptyHistory: "No sample renders yet. Start a sample render to add one here.",
   loadingProject: "Loading project export information…",
@@ -138,7 +142,8 @@ const ar: Record<keyof typeof en, string> = {
   resolution: "الدقة",
   aspect: "نسبة الأبعاد",
   format: "الصيغة",
-  codec: "MP4 · H.264 / AAC",
+  codec: "MP4 · H.264",
+  sampleCodec: "MP4 · H.264 / AAC",
   quality: "الجودة",
   defaultQuality: "الإعداد الافتراضي لخدمة التصيير",
   high: "عالية",
@@ -187,17 +192,18 @@ const ar: Record<keyof typeof en, string> = {
   unavailable: "التصيير غير متاح",
   statusUnavailable: "حالة التصيير غير متاحة.",
   requestFailed: "تعذر إكمال طلب التصيير.",
+  admissionFailed: "فشل طلب التصيير",
   renderService: "خدمة التصيير غير متاحة أو تتطلب إعدادًا.",
   checking: "جارٍ التحقق من حالة التصيير…",
   waiting: "بانتظار البدء",
-  encoding: "ترميز الفيديو والصوت",
+  encoding: "ترميز الفيديو",
   calculating: "جارٍ الحساب…",
   eta: "الوقت المتبقي المقدّر",
   demoEta: "نحو أربع ثوانٍ · محاكاة",
   prepare: "التحضير",
   prepareText: "تحميل الخط الزمني المحفوظ ووسائطه",
   encode: "الترميز",
-  encodeText: "تصيير الفيديو والصوت",
+  encodeText: "تصيير الخط الزمني",
   verify: "التحقق",
   verifyText: "فحص الملف ونشره",
   statusReady: "جاهز",
@@ -224,7 +230,8 @@ const ar: Record<keyof typeof en, string> = {
   timeline: "الخط الزمني المحفوظ",
   duration: "المدة المحفوظة",
   container: "حاوية الملف",
-  codecs: "الفيديو / الصوت",
+  videoCodec: "ترميز الفيديو",
+  audioCodec: "ترميز الصوت",
   validation: "تقرير التحقق",
   unavailableValidation: "تفاصيل التحقق غير متاحة في التصيير الفعلي.",
   sampleValidation: "لا يتوفر التحقق لملف العيّنة.",
@@ -247,6 +254,7 @@ const ar: Record<keyof typeof en, string> = {
   activityLink: "يمكنك أيضًا فتح تصدير منفرد عبر رابط نشاطه.",
   historyDescription: "راجع إصدارات التصدير لهذا المشروع.",
   sampleHistory: "راجع إصدارات التصدير التجريبية.",
+  sampleTime: "وقت محاكاة",
   noSampleHistory: "سجل التصيير غير متاح لهذا المشروع التجريبي.",
   emptyHistory: "لا توجد عمليات تصيير تجريبية. ابدأ تصيير عيّنة لإضافتها هنا.",
   loadingProject: "جارٍ تحميل معلومات تصدير المشروع…",
@@ -256,10 +264,18 @@ const ar: Record<keyof typeof en, string> = {
 
 export const exportCopy = (locale: ExportLocale) => (locale === "ar" ? ar : en);
 
-export function exportDate(timestamp: string, locale: ExportLocale) {
+export function exportDate(timestamp: string, locale: ExportLocale, simulated: boolean) {
   if (!/^\d{1,16}$/.test(timestamp)) return null;
   const date = new Date(Number(timestamp));
   if (Number.isNaN(date.getTime())) return null;
+  const absolute = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    ...(simulated ? { timeZone: "UTC" } : {}),
+  }).format(date);
+  const iso = date.toISOString();
+  if (simulated) return { iso, absolute, display: absolute };
+
   const delta = date.getTime() - Date.now();
   const units = [
     ["day", 86_400_000],
@@ -269,11 +285,9 @@ export function exportDate(timestamp: string, locale: ExportLocale) {
   const unit = units.find(([, milliseconds]) => Math.abs(delta) >= milliseconds);
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   return {
-    iso: date.toISOString(),
-    absolute: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
-      date,
-    ),
-    relative: unit
+    iso,
+    absolute,
+    display: unit
       ? relative.format(Math.trunc(delta / unit[1]), unit[0])
       : relative.format(0, "second"),
   };

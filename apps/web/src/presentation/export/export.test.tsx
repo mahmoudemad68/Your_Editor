@@ -13,6 +13,7 @@ import { WorkspaceProvider } from "../workspace/workspace-provider";
 import { ExportFlow } from "./export-flow";
 import { RenderActivity } from "./render-activity";
 import type { ExportBlocker } from "./export-model";
+import { exportDate } from "./export-copy";
 
 afterEach(cleanup);
 
@@ -160,7 +161,8 @@ test("live supplies only the saved source settings and reports unsupported optio
   const view = within(dialog);
   assert.ok(view.getByText("Source settings"));
   assert.ok(view.getByText("1080 × 1920"));
-  assert.ok(view.getByText("MP4 · H.264 / AAC"));
+  assert.ok(view.getByText("MP4 · H.264"));
+  assert.doesNotMatch(dialog.textContent!, /AAC/);
   assert.match(dialog.textContent!, /caption sidecars are unavailable/);
   assert.equal(view.queryByRole("combobox"), null);
 });
@@ -179,6 +181,7 @@ test("demo settings adjust the simulated summary and submit only the B2 request 
   });
   fireEvent.change(view.getByRole("combobox", { name: "Captions" }), { target: { value: "vtt" } });
   assert.ok(view.getByText("540 × 540"));
+  assert.ok(view.getByText("MP4 · H.264 / AAC"));
   fireEvent.click(view.getByRole("button", { name: "Render sample MP4" }));
   await screen.findByRole("heading", { name: "Render queued" });
   assert.deepEqual(Object.keys(f.requests[0]!).sort(), ["requestId", "stateSha256", "timelineId"]);
@@ -319,4 +322,89 @@ test("completed receipt acquires and refreshes the authorized download link", as
   await act(async () => {});
   assert.equal(download.getAttribute("href"), "https://example.invalid/download-2");
   assert.ok(screen.getByText("Detailed validation is unavailable in Live."));
+  // The live API does not report an audio stream, so no audio codec is claimed.
+  assert.ok(screen.getByText("Video codec"));
+  assert.equal(screen.queryByText("Audio codec"), null);
+  assert.doesNotMatch(document.body.textContent!, /AAC/);
+});
+
+test("the export dialog focuses the primary action, or Cancel when submission is blocked", () => {
+  const ready = flow();
+  assert.equal(
+    ready.dialog.ownerDocument.activeElement,
+    within(ready.dialog).getByRole("button", { name: "Start render" }),
+  );
+  cleanup();
+  const blocked = flow({ blockers: ["missingMedia"] });
+  assert.equal(
+    blocked.dialog.ownerDocument.activeElement,
+    within(blocked.dialog).getByRole("button", { name: "Cancel" }),
+  );
+});
+
+test("a failed start request is titled as a request failure, not a validation block", async () => {
+  const f = fixture(live, {
+    startRender: async () => ({ kind: "error", message: "Upstream failed.", retryable: true }),
+  });
+  const { dialog } = flow({ f });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start render" }));
+  assert.ok(await within(dialog).findByText("Render request failed"));
+  assert.equal(within(dialog).queryByText("Export blocked"), null);
+});
+
+test("unavailable render status is stated once and claims no output format", async () => {
+  const f = fixture(live, {
+    readRender: async () => ({ kind: "not-found", message: "" }),
+  });
+  render(
+    <WorkspaceProvider capabilities={f.capabilities}>
+      <RenderActivity projectId={PROJECT} projectName="Test project" jobId={JOB} />
+    </WorkspaceProvider>,
+  );
+  await screen.findByRole("button", { name: "Try again" });
+  // Visible once (the heading); the sr-only live region announces the same state.
+  const copies = screen.getAllByText("Render status is unavailable.");
+  assert.equal(copies.filter((element) => !element.classList.contains("sr-only")).length, 1);
+  assert.equal(screen.getByRole("heading").textContent, "Render status is unavailable.");
+  assert.equal(screen.queryByText(/MP4/), null);
+});
+
+test("progress for a later attempt keeps the confirmed value until the read catches up", async () => {
+  const f = fixture();
+  f.snapshot(snapshot("Running"));
+  render(
+    <WorkspaceProvider capabilities={f.capabilities}>
+      <RenderActivity projectId={PROJECT} projectName="Test project" jobId={JOB} />
+    </WorkspaceProvider>,
+  );
+  await screen.findByRole("heading", { name: "Rendering video" });
+  await f.event(reported(38, 1));
+  assert.equal(screen.getByRole("progressbar").getAttribute("value"), "38");
+  await f.event({ ...reported(12, 2), attempt: 2 });
+  assert.equal(screen.getByRole("progressbar").getAttribute("value"), "38");
+  f.snapshot({ ...snapshot("Running", JOB, "101"), attempt: 2 });
+  await f.event({
+    schemaVersion: 1,
+    eventId: `${JOB}:3`,
+    occurredAt: "2026-12-10T12:00:01.000Z",
+    jobId: JOB,
+    projectId: PROJECT,
+    jobType: "render.remotion",
+    attempt: 2,
+    sequence: 3,
+    kind: "state",
+    status: "Running",
+  });
+  await act(async () => {});
+  assert.equal(screen.getByRole("progressbar").getAttribute("value"), "12");
+});
+
+test("simulated timestamps render as absolute fixture time, not relative to now", () => {
+  const timestamp = String(Date.UTC(2025, 11, 10, 9, 30));
+  const simulated = exportDate(timestamp, "en", true)!;
+  assert.equal(simulated.display, simulated.absolute);
+  assert.doesNotMatch(simulated.display, /ago/);
+  assert.match(simulated.display, /2025/);
+  assert.match(exportDate(timestamp, "en", false)!.display, /ago/);
+  assert.equal(exportDate("not-a-time", "en", true), null);
 });

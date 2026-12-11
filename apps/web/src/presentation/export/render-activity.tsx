@@ -167,27 +167,28 @@ function TrackedRenderActivity({
         {title}
       </Heading>
       <p className="ui-body mt-ui-4 text-text-secondary">
-        <bdi>{projectName}</bdi> · {demo ? copy.sample : copy.saved}
+        <bdi>{projectName}</bdi>
+        {job && ` · ${demo ? copy.sample : copy.saved}`}
       </p>
       <div className="mt-ui-24 grid min-w-0 gap-ui-16 rounded-12 border border-line bg-surface p-ui-16 sm:p-ui-24">
-        <div className="flex flex-wrap items-center justify-between gap-ui-8">
-          <p className="font-semibold">
-            <bdi>{format}</bdi>
-          </p>
-          {status && (
+        {status && (
+          <div className="flex flex-wrap items-center justify-between gap-ui-8">
+            <p className="font-semibold">
+              <bdi>{format}</bdi>
+            </p>
             <StatusBadge
               status={cancelling ? "processing" : status.status}
               label={cancelling ? copy.statusRequested : status.label}
             />
-          )}
-        </div>
+          </div>
+        )}
         {demo && <p className="ui-caption text-status-warning-text">{copy.simulated}</p>}
         {!job && !issue && (
           <Progress state="indeterminate" label={copy.checking} workingLabel={copy.calculating} />
         )}
         {issue && (
-          <Banner variant="warning" role="status" title={copy.statusUnavailable}>
-            <Button size="sm" className="mt-ui-8" onClick={tracking.refresh}>
+          <Banner variant="warning" title={job ? copy.statusUnavailable : undefined}>
+            <Button size="sm" className={job ? "mt-ui-8" : undefined} onClick={tracking.refresh}>
               {copy.tryAgain}
             </Button>
           </Banner>
