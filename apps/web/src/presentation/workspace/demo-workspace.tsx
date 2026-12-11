@@ -11,6 +11,7 @@ import {
   Palette,
   Type,
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import type { RenderHistoryEntry, RunHistoryEntry } from "../../contracts/history-port";
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
@@ -150,6 +151,11 @@ export function DemoProject({
   const t = useMessages();
   const workspace = useWorkspace();
   const { state, setState, load } = useProject(workspace.projects, projectId);
+  const requestedTab = useSearchParams()?.get("tab");
+  const selectedTab =
+    requestedTab === "runs" || requestedTab === "renders" || requestedTab === "settings"
+      ? requestedTab
+      : initialTab;
   const sampleProject = projectId === scenario.projectId;
   const sampleBase = `/demo/projects/${encodeURIComponent(projectId)}`;
   return (
@@ -163,7 +169,7 @@ export function DemoProject({
         {(project) => (
           <ProjectDetails
             project={project}
-            initialTab={initialTab}
+            initialTab={selectedTab}
             badge={<ScenarioLabel scenario={scenario} />}
             actions={
               sampleProject ? (

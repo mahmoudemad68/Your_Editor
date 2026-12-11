@@ -1,17 +1,12 @@
 "use client";
 
-import { RouteError } from "../../presentation/workspace/route-states";
+import { RouteError } from "../../presentation/global/route-error";
 
-/** Safe error boundary: no message, digest or stack trace is shown. */
-export default function WorkspaceError({
+export default function ErrorBoundary({
   retry,
 }: {
   error: Error & { digest?: string };
   retry: () => void;
 }) {
-  return (
-    <div className="min-h-screen bg-ink text-paper">
-      <RouteError retry={retry} />
-    </div>
-  );
+  return <RouteError retry={retry} />;
 }

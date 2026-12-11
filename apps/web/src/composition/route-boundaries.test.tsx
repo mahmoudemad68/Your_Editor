@@ -6,6 +6,8 @@ import AuthError from "../app/(auth)/error";
 import DemoError from "../app/(demo)/error";
 import DemoNotFound from "../app/(demo)/not-found";
 import RootNotFound from "../app/not-found";
+import { RouteError } from "../presentation/global/route-error";
+import { renderToStaticMarkup } from "react-dom/server";
 import PublicError from "../app/(public)/error";
 import WorkspaceError from "../app/(workspace)/error";
 import WorkspaceNotFound from "../app/(workspace)/not-found";
@@ -24,6 +26,12 @@ function hostileError(): Error & { digest: string } {
 }
 
 const boundaries = [
+  {
+    name: "root content",
+    Boundary: ({ retry }: { error: Error; retry: () => void }) => <RouteError retry={retry} />,
+    home: "/",
+    label: "Go to projects",
+  },
   { name: "(auth)", Boundary: AuthError, home: "/", label: "Go to projects" },
   { name: "(public)", Boundary: PublicError, home: "/", label: "Go to projects" },
   { name: "(workspace)", Boundary: WorkspaceError, home: "/", label: "Go to projects" },
@@ -47,7 +55,7 @@ for (const { name, Boundary, home, label } of boundaries) {
       assert.equal(html.includes(secret), false, `markup leaks ${secret}`);
     }
     const heading = screen.getByRole("heading", { level: 1 });
-    assert.equal(heading.textContent, "This page could not be shown");
+    assert.equal(heading.textContent, "Something went wrong");
     assert.equal(document.activeElement, heading, "focus moves to the heading");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     assert.equal(retries, 1);
@@ -63,9 +71,15 @@ const notFoundPages = [
 
 for (const { name, Page, home, label } of notFoundPages) {
   test(`${name} not-found page is non-disclosing and links to ${home}`, () => {
+    const html = renderToStaticMarkup(<Page />);
+    assert.match(html, /<h1[^>]*>.*Page unavailable.*<\/h1>/);
+    assert.match(html, /Check the address or return to your projects\./);
+    assert.match(html, /الصفحة غير متاحة/);
     render(<Page />);
-    assert.equal(screen.getByRole("heading", { level: 1 }).textContent, "Page not found");
-    assert.ok(screen.getByText("This page does not exist, or you do not have access to it."));
-    assert.equal(screen.getByRole("link", { name: label }).getAttribute("href"), home);
+    assert.ok(
+      screen.getByRole("heading", { level: 1 }).contains(screen.getByText("Page unavailable")),
+    );
+    assert.ok(screen.getByText("Check the address or return to your projects."));
+    assert.equal(screen.getByText(label).closest("a")?.getAttribute("href"), home);
   });
 }

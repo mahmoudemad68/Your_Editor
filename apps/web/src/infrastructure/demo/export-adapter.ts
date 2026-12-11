@@ -14,6 +14,7 @@ import type {
 import type { ApiResult } from "../../project-contract";
 import type { DemoActivity } from "./activity";
 import type { DemoFixture } from "./fixtures";
+import type { DemoJobEvent } from "./media-adapter";
 import { demoStep } from "./outcomes";
 import type { DemoRuntime } from "./runtime";
 import type { DemoTimelineState } from "./timeline-state";
@@ -41,6 +42,7 @@ export class DemoExportSimulator {
     private readonly fixture: DemoFixture,
     private readonly timelines: DemoTimelineState,
     private readonly activity: DemoActivity,
+    private readonly publish: (event: DemoJobEvent) => void,
   ) {}
 
   private timestamp(): string {
@@ -55,6 +57,18 @@ export class DemoExportSimulator {
       status,
       timelineId: job.timelineId,
       createdAt: job.view.updatedAt,
+    });
+    this.publish({
+      schemaVersion: 1,
+      kind: "state",
+      jobType: "render.remotion",
+      jobId: job.view.jobId,
+      projectId: this.fixture.project.id,
+      eventId: `${job.view.jobId}:${this.sequence}`,
+      sequence: this.sequence,
+      attempt,
+      status,
+      occurredAt: new Date(Number(job.view.updatedAt)).toISOString(),
     });
   }
 

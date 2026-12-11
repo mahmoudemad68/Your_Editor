@@ -63,22 +63,36 @@ export function createDemoJobStatusAdapter(runtime: DemoRuntime): JobStatusApi {
   };
 }
 
-/** Event stream with no network connection. Listeners are released on dispose. */
+export type DemoJobEvent = Parameters<Parameters<JobEventStream["subscribe"]>[1]["event"]>[0];
+
+/** Project-scoped event stream with no network connection. */
 export function createDemoJobEventStream(runtime: DemoRuntime): JobEventStream & {
   readonly listenerCount: number;
+  publish(event: DemoJobEvent): void;
 } {
-  const listeners = new Set<object>();
+  const listeners = new Set<{
+    projectId: string;
+    listener: Parameters<JobEventStream["subscribe"]>[1];
+  }>();
   runtime.onDispose(() => listeners.clear());
   return {
     get listenerCount() {
       return listeners.size;
     },
-    subscribe(_projectId, listener) {
+    subscribe(projectId, listener) {
       if (runtime.disposed) return () => undefined;
-      listeners.add(listener);
+      const entry = { projectId, listener };
+      listeners.add(entry);
       return () => {
-        listeners.delete(listener);
+        listeners.delete(entry);
       };
+    },
+    publish(event) {
+      if (!runtime.disposed) {
+        for (const entry of listeners) {
+          if (entry.projectId === event.projectId) entry.listener.event(event);
+        }
+      }
     },
   };
 }
