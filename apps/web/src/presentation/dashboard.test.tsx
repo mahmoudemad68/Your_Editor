@@ -150,7 +150,7 @@ test("delete asks for confirmation and can be cancelled", async () => {
   assert.ok(screen.getByRole("dialog", { name: deleteTitle("Launch") }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
-    assert.equal(screen.queryByRole("heading", { name: deleteTitle("Launch") }), null),
+    assert.ok(screen.queryByRole("heading", { name: deleteTitle("Launch") }) === null),
   );
   assert.ok(screen.getByRole("heading", { name: "Launch" }));
   assert.equal(deletes, 0);
@@ -338,7 +338,7 @@ test("escape returns focus to the original delete button", async () => {
   const opener = await openDelete("Launch");
   fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
   await waitFor(() => assertUsableFocus(opener));
-  assert.equal(screen.queryByRole("heading", { name: deleteTitle("Launch") }), null);
+  assert.ok(screen.queryByRole("heading", { name: deleteTitle("Launch") }) === null);
   cleanup();
 });
 
