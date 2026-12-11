@@ -7,6 +7,7 @@ import type { DemoStorage } from "../infrastructure/demo/runtime";
 import { createDemoWorkspace, type DemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoGlobalProject, GlobalControls } from "../presentation/global/global-controls";
 import { OfflineBanner } from "../presentation/global/offline-banner";
+import { RouteLoading } from "../presentation/global/route-loading";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
 function browserDemoStorage(): DemoStorage | null {
@@ -31,7 +32,9 @@ export function DemoWorkspaceClient({
   mode: DemoWorkspaceMode;
   children: ReactNode;
 }) {
-  const editor = usePathname()?.endsWith("/editor");
+  const pathname = usePathname();
+  const editor = pathname?.endsWith("/editor");
+  const loadingKind = editor ? "editor" : pathname?.includes("/projects/") ? "detail" : "list";
   const [state, setState] = useState<DemoState>({ status: "loading" });
   useEffect(() => {
     const created = createDemoWorkspace(mode.scenarioId, { storage: browserDemoStorage() });
@@ -55,15 +58,12 @@ export function DemoWorkspaceClient({
         </DemoGlobalProject.Provider>
       </WorkspaceProvider>
     );
+  if (state.status === "loading") return <RouteLoading kind={loadingKind} />;
   return (
     <main className="min-w-0 px-4 py-10 md:px-8">
-      {state.status === "loading" ? (
-        <progress aria-label="Loading sample workspace" className="h-1 w-48 accent-accent" />
-      ) : (
-        <p role="alert" className="text-danger">
-          The sample workspace could not be loaded.
-        </p>
-      )}
+      <p role="alert" className="text-danger">
+        The sample workspace could not be loaded.
+      </p>
     </main>
   );
 }

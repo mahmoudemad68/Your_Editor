@@ -52,7 +52,7 @@ export function StateFrame({
       <Container
         className={standalone ? "grid min-h-[calc(100dvh-3.5rem)] place-items-center p-ui-16" : ""}
       >
-        <section className="grid w-full max-w-xl gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20 sm:p-ui-32">
+        <section className="grid w-full max-w-[38rem] gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20 sm:p-ui-32">
           <Icon aria-hidden="true" size={28} className="text-text-secondary" />
           <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
             {title}

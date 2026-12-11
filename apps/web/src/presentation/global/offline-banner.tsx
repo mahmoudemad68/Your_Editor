@@ -35,6 +35,8 @@ export function OfflineBanner() {
       {!online && (
         <Banner
           className="m-ui-16"
+          role="region"
+          aria-label={copy.offline}
           variant="warning"
           title={copy.offline}
           description={copy.offlineBody}

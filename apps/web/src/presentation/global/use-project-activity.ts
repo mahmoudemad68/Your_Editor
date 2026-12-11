@@ -10,7 +10,10 @@ const EMPTY: readonly ActivityItem[] = [];
 export function useProjectActivity(projectId: string | undefined, stream: JobEventStream) {
   const [snapshot, setSnapshot] = useState<{ projectId: string; items: readonly ActivityItem[] }>();
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId) {
+      setSnapshot(undefined);
+      return;
+    }
     let mounted = true;
     const unsubscribe = stream.subscribe(projectId, {
       event(event) {

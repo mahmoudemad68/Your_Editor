@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMessages } from "../i18n";
 import { Button } from "../ui/button";
 import { globalCopy } from "./copy";
@@ -49,6 +49,10 @@ export function AccessPanel({
   const { language } = useMessages();
   const copy = globalCopy[language];
   const seconds = useRetryWait(access.kind === "limited" ? access.retryAt : null);
+  const homeLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    homeLink.current?.focus({ preventScroll: true });
+  }, []);
   return (
     <div className="grid gap-ui-12">
       {seconds > 0 && (
@@ -61,7 +65,7 @@ export function AccessPanel({
           </Button>
         )}
         <Button asChild size="md">
-          <a href={home} onClick={close}>
+          <a ref={homeLink} href={home} onClick={close}>
             {copy.projects}
           </a>
         </Button>

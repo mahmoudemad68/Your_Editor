@@ -10,19 +10,25 @@ export function RouteLoading({ kind }: { kind: "list" | "detail" | "editor" }) {
       <p role="status" className="ui-body mt-ui-8 text-text-secondary">
         <StateText name="loading" />
       </p>
-      <div aria-busy="true" aria-hidden="true" className="mt-ui-24 grid gap-ui-16">
+      <div
+        aria-busy="true"
+        aria-hidden="true"
+        className="mt-ui-24 grid gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-16 sm:p-ui-24"
+      >
         {kind === "list" && (
-          <div className="grid gap-ui-16 sm:grid-cols-2 xl:grid-cols-3">
-            <Skeleton />
-            <Skeleton />
-            <Skeleton />
-          </div>
+          <>
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
+          </>
         )}
         {kind === "detail" && (
           <>
-            <Skeleton kind="text-block" className="min-h-28" />
-            <Skeleton kind="list-row" />
-            <Skeleton kind="list-row" />
+            <Skeleton kind="text-block" className="max-w-lg" />
+            <Skeleton kind="text-block" className="min-h-40 sm:min-h-72" />
+            <Skeleton kind="text-block" className="max-w-3xl" />
           </>
         )}
         {kind === "editor" && (
@@ -31,7 +37,9 @@ export function RouteLoading({ kind }: { kind: "list" | "detail" | "editor" }) {
               <Skeleton kind="text-block" className="min-h-48 sm:min-h-72" />
               <Skeleton kind="text-block" className="min-h-24" />
             </div>
-            <Skeleton kind="list-row" className="min-h-32" />
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
+            <Skeleton kind="list-row" />
           </>
         )}
       </div>

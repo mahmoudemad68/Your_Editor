@@ -29,6 +29,22 @@ type Pane = "palette" | "shortcuts" | "notifications" | "activity" | "reset";
 export const DemoGlobalProject = createContext<string | null>(null);
 
 const HELP_PREFERENCE = "editagent:shortcut-help";
+const PANEL_LAYOUT = `
+.ui-dialog:has([data-global-pane="palette"]) {
+  inline-size: min(41.5rem, calc(100% - 2rem));
+  inset-block-start: clamp(1rem, 10dvb, 6rem);
+  margin-block-start: 0;
+  max-block-size: min(calc(100dvb - 2rem), 85dvb);
+}
+
+.ui-dialog:has([data-global-pane="shortcuts"]) {
+  inline-size: min(40rem, calc(100% - 2rem));
+}
+
+.ui-dialog:has([data-global-pane="activity"], [data-global-pane="notifications"]) {
+  inline-size: min(30rem, calc(100% - 2rem));
+}
+`;
 
 export function GlobalControls({ home }: { home: string }) {
   const mode = useWorkspaceMode();
@@ -113,7 +129,13 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
 
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (pane || document.querySelector('[role="dialog"], [role="menu"], dialog[open]')) return;
+      if (
+        pane ||
+        document.querySelector(
+          '[role="dialog"]:not([hidden]), [role="menu"]:not([hidden]), dialog[open]',
+        )
+      )
+        return;
       const shortcut = workspaceShortcut(event);
       if (!shortcut || (shortcut === "shortcuts" && !helpKey)) return;
       event.preventDefault();
@@ -195,6 +217,9 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
 
   return (
     <>
+      <style href="global-controls" precedence="default">
+        {PANEL_LAYOUT}
+      </style>
       <IconButton
         ref={paletteButton}
         size="md"
@@ -242,47 +267,50 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
           else paletteButton.current?.focus({ preventScroll: true });
         }}
       >
-        {demo && <p className="ui-caption mb-ui-8 text-status-warning-text">{copy.simulated}</p>}
-        {failure && (
-          <AccessPanel access={failure} retry={() => void check()} home={home} close={close} />
-        )}
-        {pane === "palette" && !failure && <CommandPalette commands={routes} />}
-        {pane === "shortcuts" && (
-          <>
-            <Switch
-              label={shortcutSwitch}
-              checked={helpKey}
-              onChange={(event) => toggleHelp(event.target.checked)}
-            />
-            <div className="mt-ui-12">
-              <ShortcutHelp close={close} editor={pathname.endsWith("/editor")} />
-            </div>
-          </>
-        )}
-        {projectPane &&
-          !failure &&
-          (checking || (scope && !access) ? (
-            <p role="status" className="ui-label text-text-secondary">
-              {copy.loading}
-            </p>
-          ) : (
-            <ActivityPanel items={items} scope={scope} notifications={pane === "notifications"} />
-          ))}
-        {pane === "reset" && (
-          <>
-            {resetError && (
-              <Banner className="mb-ui-8" variant="error" role="alert" title={copy.resetFailed} />
-            )}
-            <div className="flex flex-wrap gap-ui-8">
-              <Button size="md" onClick={close}>
-                {copy.continueDemo}
-              </Button>
-              <Button size="md" variant="danger" onClick={reset}>
-                {copy.reset}
-              </Button>
-            </div>
-          </>
-        )}
+        <div data-global-pane={pane ?? undefined}>
+          {demo && <p className="ui-caption mb-ui-8 text-status-warning-text">{copy.simulated}</p>}
+          {failure && (
+            <AccessPanel access={failure} retry={() => void check()} home={home} close={close} />
+          )}
+          {pane === "palette" && !failure && <CommandPalette commands={routes} />}
+          {pane === "shortcuts" && (
+            <>
+              <Switch
+                autoFocus
+                label={shortcutSwitch}
+                checked={helpKey}
+                onChange={(event) => toggleHelp(event.target.checked)}
+              />
+              <div className="mt-ui-12">
+                <ShortcutHelp close={close} editor={pathname.endsWith("/editor")} />
+              </div>
+            </>
+          )}
+          {projectPane &&
+            !failure &&
+            (checking || (scope && !access) ? (
+              <p role="status" className="ui-label text-text-secondary">
+                {copy.loading}
+              </p>
+            ) : (
+              <ActivityPanel items={items} scope={scope} notifications={pane === "notifications"} />
+            ))}
+          {pane === "reset" && (
+            <>
+              {resetError && (
+                <Banner className="mb-ui-8" variant="error" role="alert" title={copy.resetFailed} />
+              )}
+              <div className="flex flex-wrap gap-ui-8">
+                <Button size="md" autoFocus onClick={close}>
+                  {copy.continueDemo}
+                </Button>
+                <Button size="md" variant="danger" onClick={reset}>
+                  {copy.reset}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
       </Dialog>
     </>
   );
