@@ -17,6 +17,10 @@ The UI-05 source file is [Your AI Editor](https://www.figma.com/design/LyPuHjuwd
 
 Figma sections are [C Media](https://www.figma.com/design/LyPuHjuwdc6JRU5lIBdPuL?node-id=57-22725) and [E AI Run History](https://www.figma.com/design/LyPuHjuwdc6JRU5lIBdPuL?node-id=59-26194). The implementation uses the shared application shell and responsive project navigation. It shows real posters when available and semantic placeholders otherwise. The focused upload dialog uses the B1 dialog width and native file chooser instead of the wider prototype queue.
 
+- Cards show durations over the thumbnail. The overlay stays on the right in RTL. The list response does not include frame size or frame rate, which are shown on source details.
+- Grid/List appears beside the filters. The library shows a filtered count such as “13 of 13 files” and a Refresh library action. The type filter also exposes audio and image assets already in a project. Live media cannot produce a per-source Transcribing badge, even though the shared filter includes that choice.
+- Search, sorting and filtering cover the complete media list. Cards are rendered 24 per page. Signed previews are requested when a card approaches the viewport or the user activates it. Inspection snapshots are limited to the current page and matched job events update known sources through the project stream.
+
 ## Live and demo behavior
 
 | Capability          | Live                                                                                                                                                                                                                                        | Demo                                                                                                                                                                 |
