@@ -1,6 +1,6 @@
 import { PlannedRoute } from "../../../presentation/workspace/planned-route";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
+/** Coming-later area (labelled in the navigation too). Protected like the dashboard. */
 export default function FontsPage() {
   return (
     <PlannedRoute
@@ -9,6 +9,7 @@ export default function FontsPage() {
       currentPath="/fonts"
       backHref="/"
       backLabel="Back to projects"
+      section="fonts"
     />
   );
 }

@@ -57,3 +57,25 @@ export function resolveDemoWorkspace(
     scenario,
   };
 }
+
+/**
+ * Link to the first sample editor for "Explore editor demo" on live pages, or null when the demo
+ * is disabled. It is a plain URL: live pages never load demo adapters.
+ */
+export function demoEditorEntry(env: ServerEnv = process.env): string | null {
+  const first = demoScenarioCatalog(env)?.[0];
+  return first ? `/demo/projects/${encodeURIComponent(first.projectId)}/editor` : null;
+}
+
+/**
+ * Demo workspace for a scenario route (`/demo/workspaces/<scenarioId>`), or null (→ 404) when the
+ * demo is disabled or the scenario is unknown.
+ */
+export function resolveDemoScenario(
+  scenarioId: string,
+  env: ServerEnv = process.env,
+): { readonly mode: DemoWorkspaceMode; readonly scenario: DemoScenarioSummary } | null {
+  if (!isDemoModeEnabled(env)) return null;
+  const scenario = demoScenarioSummaries().find((item) => item.scenarioId === scenarioId);
+  return scenario ? resolveDemoWorkspace(scenario.projectId, env) : null;
+}

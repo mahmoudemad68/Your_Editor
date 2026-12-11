@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { resolveDemoWorkspace } from "../../../../../../composition/workspace-mode";
 import { isDemoId } from "../../../../../../contracts/identifiers";
-import { RenderWorkspace } from "../../../../../../presentation/export/render-workspace";
+import { DemoProject } from "../../../../../../presentation/workspace/demo-workspace";
 
 export const dynamic = "force-dynamic";
 
@@ -16,12 +16,12 @@ export default async function DemoRendersPage({
   const resolved = resolveDemoWorkspace(demoId);
   if (!resolved || (job !== undefined && !isDemoId(job))) notFound();
   return (
-    <RenderWorkspace
+    <DemoProject
       key={`${demoId}:${job ?? ""}`}
       projectId={demoId}
-      timelineId={resolved.scenario.timelineId}
-      defaultLocale={resolved.scenario.languages[0] === "ar" ? "ar" : "en"}
-      {...(job ? { jobId: job } : {})}
+      scenario={resolved.scenario}
+      initialTab="renders"
+      {...(job ? { renderJobId: job } : {})}
     />
   );
 }

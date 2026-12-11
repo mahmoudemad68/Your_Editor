@@ -1,27 +1,23 @@
-import { notFound } from "next/navigation";
-import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { RenderWorkspace } from "../../../../../presentation/export/render-workspace";
-import { ProtectedSession } from "../../../../../presentation/session-view";
+import { demoEditorEntry } from "../../../../../composition/workspace-mode";
+import { LiveProjectRoute } from "../project-route";
+import { renderRouteParameters, type RenderSearchParams } from "./route-parameters";
 
+export const dynamic = "force-dynamic";
+
+/** Deep link to the project's Renders tab and, optionally, an individual job or saved timeline. */
 export default async function RendersPage({
   params,
   searchParams,
 }: {
   params: Promise<{ projectId: string }>;
-  searchParams: Promise<{ job?: string | string[]; timeline?: string | string[] }>;
+  searchParams: Promise<RenderSearchParams>;
 }) {
-  const [{ projectId }, { job, timeline }] = await Promise.all([params, searchParams]);
-  if (!isUuidV7(projectId)) notFound();
-  if (job !== undefined && !isUuidV7(job)) notFound();
-  if (timeline !== undefined && !isUuidV7(timeline)) notFound();
+  const [{ projectId }, query] = await Promise.all([params, searchParams]);
   return (
-    <ProtectedSession>
-      <RenderWorkspace
-        key={`${projectId}:${job ?? ""}:${timeline ?? ""}`}
-        {...{ projectId }}
-        {...(job ? { jobId: job } : {})}
-        {...(timeline ? { timelineId: timeline } : {})}
-      />
-    </ProtectedSession>
+    <LiveProjectRoute
+      {...renderRouteParameters(projectId, query)}
+      tab="renders"
+      demoEditorHref={demoEditorEntry()}
+    />
   );
 }

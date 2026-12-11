@@ -14,15 +14,18 @@ import { renderStatus } from "./render-activity";
 export function RenderHistory({
   projectId,
   locale,
+  unavailable,
   onSelect,
 }: {
   projectId: string;
   locale: ExportLocale;
+  unavailable: { title: string; description: string };
   onSelect: (jobId: string) => void;
 }) {
   const { mode, history } = useWorkspace();
   const copy = exportCopy(locale);
   const available = history.availability.listRenders.available;
+  const title = available ? copy.history : unavailable.title;
   const [result, setResult] = useState<CapabilityOutcome<readonly RenderHistoryEntry[]> | null>(
     null,
   );
@@ -58,21 +61,30 @@ export function RenderHistory({
   }, [available, history, mode.kind, projectId, reload]);
 
   return (
-    <section aria-label={copy.history}>
+    <section aria-label={title}>
       <p className="ui-caption font-semibold tracking-wide text-text-secondary uppercase">
         {copy.projectExports}
       </p>
-      <h1 tabIndex={-1} className="mt-ui-4 text-2xl font-semibold tracking-tight sm:text-[2rem]">
-        {copy.history}
-      </h1>
-      <p className="ui-body mt-ui-4 text-text-secondary">
-        {mode.kind === "demo" ? copy.sampleHistory : copy.historyDescription}
-      </p>
+      <h2 tabIndex={-1} className="mt-ui-4 text-latin-heading-2 font-semibold tracking-tight">
+        {title}
+      </h2>
+      {available && (
+        <p className="ui-body mt-ui-4 text-text-secondary">
+          {mode.kind === "demo" ? copy.sampleHistory : copy.historyDescription}
+        </p>
+      )}
       {!available ? (
-        <Banner className="mt-ui-24" title={copy.noHistory} />
+        <Banner className="mt-ui-24" description={unavailable.description}>
+          <p className="ui-body">{copy.activityLink}</p>
+        </Banner>
       ) : !result ? (
         <p role="status" className="ui-body mt-ui-24">
           {copy.loadingProject}
+        </p>
+      ) : (mode.kind === "demo" && result.kind === "not-found") ||
+        (result.kind === "success" && !result.data.length) ? (
+        <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface p-ui-24 text-text-secondary">
+          {result.kind === "not-found" ? copy.noSampleHistory : copy.emptyHistory}
         </p>
       ) : result.kind !== "success" ? (
         <Banner className="mt-ui-24" title={copy.statusUnavailable} variant="warning">
@@ -80,10 +92,6 @@ export function RenderHistory({
             {copy.tryAgain}
           </Button>
         </Banner>
-      ) : !result.data.length ? (
-        <p className="ui-body mt-ui-24 rounded-12 border border-line bg-surface p-ui-24 text-text-secondary">
-          {copy.emptyHistory}
-        </p>
       ) : (
         <ul className="mt-ui-24 divide-y divide-line rounded-12 border border-line bg-surface">
           {result.data.map((row) => {

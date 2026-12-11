@@ -1,14 +1,13 @@
-import { PlannedRoute } from "../../../presentation/workspace/planned-route";
+"use client";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
+import { AccountScreen } from "../../../presentation/settings-screens";
+import { AppShell } from "../../../presentation/shell";
+
+/** Account and current session (Figma I/01–I/02). */
 export default function AccountPage() {
   return (
-    <PlannedRoute
-      title="Account"
-      description="Your sign-in identity and session."
-      currentPath="/account"
-      backHref="/"
-      backLabel="Back to projects"
-    />
+    <AppShell currentPath="/account">
+      <AccountScreen />
+    </AppShell>
   );
 }

@@ -1,12 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { ProjectApi, ProjectRecord } from "../project-contract";
+import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
+import { formatDate, isoDate, roleLabel, useMessages } from "./i18n";
 import { MediaWorkspace } from "./media-upload";
 import { MediaLibrary } from "./media-library";
 import type { HashOptions } from "./sha256-file";
 import type { SignedPutRequest, SignedPutResult } from "./signed-upload";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { Dialog } from "./ui/dialog";
+import { Select } from "./ui/fields";
+import { Breadcrumb, Skeleton } from "./ui/surfaces";
+import { Switch } from "./ui/choices";
+import { Tabs } from "./ui/tabs";
+
+export type ProjectTab = "media" | "runs" | "renders" | "settings";
 
 type ScreenState =
   | { status: "loading" }
@@ -15,101 +25,638 @@ type ScreenState =
   | { status: "error"; message: string }
   | { status: "ready"; project: ProjectRecord };
 
-/** Project shell for a later upload page. It reuses the project list. There is no get-by-id route. */
-export function ProjectScreen({
-  projectId,
-  api,
-  hashFile,
-  putObject,
-}: {
-  projectId: string;
-  api: ProjectApi;
-  hashFile?: (file: Blob, options?: HashOptions) => Promise<string>;
-  putObject?: (request: SignedPutRequest) => Promise<SignedPutResult>;
-}) {
-  const [state, setState] = useState<ScreenState>({ status: "loading" });
-  const [libraryRevision, setLibraryRevision] = useState(0);
-  const uploaded = useCallback(() => setLibraryRevision((revision) => revision + 1), []);
+/** Status codes that must not reveal whether a project exists (revoked, foreign or unknown). */
+function isUnavailable(result: { status: number }): boolean {
+  return result.status === 403 || result.status === 404;
+}
 
-  async function load(): Promise<void> {
+/**
+ * Loads one project from the caller's project list (there is no get-by-id route) and tells the
+ * screen whether it is ready, unavailable (unknown, revoked or foreign — the same copy for all),
+ * unauthenticated or failed.
+ */
+export function useProject(api: ProjectApi, projectId: string) {
+  const [state, setState] = useState<ScreenState>({ status: "loading" });
+  const load = useCallback(async () => {
     setState({ status: "loading" });
     const result = await api.listProjects();
     if (!result.ok) {
       setState(
         result.status === 401
           ? { status: "unauthorized" }
-          : { status: "error", message: result.message },
+          : isUnavailable(result)
+            ? { status: "missing" }
+            : { status: "error", message: result.message },
       );
       return;
     }
     const project = result.data.find((item) => item.id === projectId);
     setState(project === undefined ? { status: "missing" } : { status: "ready", project });
-  }
-
+  }, [api, projectId]);
   useEffect(() => {
     void load();
-  }, [api, projectId]);
+  }, [load]);
+  return { state, setState, load };
+}
+
+/** Live project page (Figma B/24–B/40). */
+export function ProjectScreen({
+  projectId,
+  api,
+  hashFile,
+  putObject,
+  initialTab = "media",
+  demoEditorHref = null,
+  renderRenders,
+}: {
+  projectId: string;
+  api: ProjectApi;
+  hashFile?: (file: Blob, options?: HashOptions) => Promise<string>;
+  putObject?: (request: SignedPutRequest) => Promise<SignedPutResult>;
+  initialTab?: ProjectTab;
+  /** Shown as "Explore editor demo" only when the server enabled the demo. */
+  demoEditorHref?: string | null;
+  renderRenders?: (project: ProjectRecord) => ReactNode;
+}) {
+  const t = useMessages();
+  const { state, setState, load } = useProject(api, projectId);
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const uploaded = useCallback(() => setLibraryRevision((revision) => revision + 1), []);
 
   return (
-    <main className="min-w-0 px-4 py-6 md:px-8">
-      <a className="text-sm text-muted" href="/">
-        Back to projects
-      </a>
+    <ProjectFrame
+      state={state}
+      onRetry={() => void load()}
+      projectsHref="/"
+      signInHref={`/sign-in?returnTo=${encodeURIComponent(`/projects/${projectId}`)}`}
+    >
+      {(project) => (
+        <ProjectDetails
+          project={project}
+          initialTab={initialTab}
+          actions={
+            <>
+              <Button asChild variant="primary" size="lg">
+                <a href={`/projects/${encodeURIComponent(project.id)}/editor`}>
+                  <ArrowRight
+                    aria-hidden="true"
+                    size={16}
+                    strokeWidth={1.5}
+                    className="ui-mirror-rtl"
+                  />
+                  {t.project.openEditor}
+                </a>
+              </Button>
+              {demoEditorHref ? (
+                <Button asChild variant="ghost" size="lg">
+                  <a href={demoEditorHref}>{t.project.exploreDemo}</a>
+                </Button>
+              ) : null}
+            </>
+          }
+          media={
+            <>
+              <MediaWorkspace
+                project={project}
+                api={api}
+                onUploaded={uploaded}
+                {...(hashFile === undefined ? {} : { hashFile })}
+                {...(putObject === undefined ? {} : { putObject })}
+              />
+              <MediaLibrary projectId={project.id} refreshToken={libraryRevision} />
+            </>
+          }
+          renders={renderRenders?.(project)}
+          settings={
+            <ProjectSettingsPanel
+              project={project}
+              api={api}
+              onRenamed={(renamed) => setState({ status: "ready", project: renamed })}
+              onDeleted={() => window.location.assign("/")}
+              defaults={<CreativeDefaults live />}
+            />
+          }
+        />
+      )}
+    </ProjectFrame>
+  );
+}
+
+/** Breadcrumb plus the loading, unavailable, unauthenticated and error states of a project page. */
+export function ProjectFrame({
+  state,
+  onRetry,
+  projectsHref,
+  signInHref,
+  children,
+}: {
+  state: ScreenState;
+  onRetry: () => void;
+  projectsHref: string;
+  signInHref: string | null;
+  children: (project: ProjectRecord) => ReactNode;
+}) {
+  const t = useMessages();
+  return (
+    <main className="min-w-0 px-ui-16 py-ui-24 md:px-ui-32">
+      {state.status === "ready" ? (
+        <Breadcrumb
+          label={t.project.breadcrumb}
+          items={[{ label: t.shell.projects, href: projectsHref }, { label: state.project.name }]}
+        />
+      ) : (
+        <a
+          className="ui-label inline-flex min-h-ui-24 items-center gap-ui-4 rounded-4 text-text-secondary underline underline-offset-2"
+          href={projectsHref}
+        >
+          <ArrowLeft aria-hidden="true" size={14} strokeWidth={1.5} className="ui-mirror-rtl" />
+          {t.project.backToProjects}
+        </a>
+      )}
       {state.status === "loading" ? (
-        <p className="mt-6" aria-busy="true">
-          Loading project…
-        </p>
+        <div className="mt-ui-24" aria-busy="true">
+          <p role="status">{t.project.loading}</p>
+          <div aria-hidden="true" className="mt-ui-16 grid gap-ui-12 md:grid-cols-3">
+            <Skeleton kind="text-block" />
+            <Skeleton kind="card" />
+            <Skeleton kind="card" />
+          </div>
+        </div>
       ) : null}
       {state.status === "unauthorized" ? (
-        <section className="mt-6 min-w-0">
-          <h1 className="text-2xl font-semibold">Sign-in is required</h1>
-          <p className="mt-2 max-w-xl text-sm text-muted">
-            Production sign-in is not available yet. The Project service requires an authenticated
-            caller.
-          </p>
-        </section>
+        <StateSection
+          icon={LogIn}
+          title={t.project.unauthorizedTitle}
+          body={t.project.unauthorizedBody}
+        >
+          {signInHref ? (
+            <Button asChild variant="primary" size="md">
+              <a href={signInHref}>{t.project.signInAgain}</a>
+            </Button>
+          ) : null}
+        </StateSection>
       ) : null}
       {state.status === "error" ? (
-        <section className="mt-6 min-w-0">
-          <h1 className="text-2xl font-semibold">Project could not be opened</h1>
-          <p className="overflow-anywhere mt-2 text-sm text-muted">{state.message}</p>
-          <Button className="mt-4" onClick={() => void load()}>
-            Retry
+        <StateSection
+          icon={CircleAlert}
+          tone="error"
+          title={t.project.errorTitle}
+          body={state.message}
+        >
+          <Button size="md" onClick={onRetry}>
+            {t.common.retry}
           </Button>
-        </section>
+        </StateSection>
       ) : null}
       {state.status === "missing" ? (
-        <section className="mt-6 min-w-0">
-          <h1 className="text-2xl font-semibold">Project is not available</h1>
-          <p className="mt-2 text-sm text-muted">
-            It is not in the project list returned for this caller.
-          </p>
-        </section>
+        <StateSection
+          icon={Lock}
+          title={t.project.unavailableTitle}
+          body={t.project.unavailableBody}
+        >
+          <Button asChild variant="secondary" size="md">
+            <a href={projectsHref}>{t.project.backToProjects}</a>
+          </Button>
+        </StateSection>
       ) : null}
-      {state.status === "ready" ? (
-        <section className="mt-6 min-w-0">
-          <p className="text-sm text-muted">{roleName(state.project.role)}</p>
-          <h1 className="min-w-0 overflow-anywhere text-2xl font-semibold">{state.project.name}</h1>
-          <MediaWorkspace
-            project={state.project}
-            api={api}
-            onUploaded={uploaded}
-            {...(hashFile === undefined ? {} : { hashFile })}
-            {...(putObject === undefined ? {} : { putObject })}
-          />
-          <MediaLibrary projectId={state.project.id} refreshToken={libraryRevision} />
-        </section>
-      ) : null}
+      {state.status === "ready" ? children(state.project) : null}
     </main>
   );
 }
 
-function roleName(role: ProjectRecord["role"]): string {
-  if (role === "owner") {
-    return "Owner";
-  }
-  if (role === "editor") {
-    return "Editor";
-  }
-  return "Viewer";
+function StateSection({
+  icon: Icon,
+  tone = "neutral",
+  title,
+  body,
+  children,
+}: {
+  icon: typeof Lock;
+  tone?: "neutral" | "error";
+  title: string;
+  body: string;
+  children?: ReactNode;
+}) {
+  return (
+    <section className="mt-ui-24 grid min-w-0 max-w-2xl gap-ui-12 rounded-12 border border-border-default bg-surface p-ui-24">
+      <span
+        className={
+          tone === "error"
+            ? "grid size-ui-44 place-items-center rounded-12 bg-status-danger-surface text-status-danger-text"
+            : "grid size-ui-44 place-items-center rounded-12 bg-surface-raised text-text-secondary"
+        }
+      >
+        <Icon aria-hidden="true" size={20} strokeWidth={1.5} />
+      </span>
+      <h1 className="text-latin-heading-2 font-semibold">{title}</h1>
+      <p className="overflow-anywhere text-sm text-text-secondary">{body}</p>
+      {children ? <div className="flex flex-wrap gap-ui-8">{children}</div> : null}
+    </section>
+  );
 }
+
+/** Header, actions and the Media / Runs / Renders / Settings tabs of a loaded project. */
+export function ProjectDetails({
+  project,
+  initialTab,
+  actions,
+  media,
+  runs,
+  renders,
+  settings,
+  badge,
+}: {
+  project: ProjectRecord;
+  initialTab: ProjectTab;
+  actions: ReactNode;
+  media: ReactNode;
+  runs?: ReactNode;
+  renders?: ReactNode;
+  settings: ReactNode;
+  badge?: ReactNode;
+}) {
+  const t = useMessages();
+  return (
+    <>
+      <div className="mt-ui-16 flex min-w-0 flex-wrap items-start justify-between gap-ui-16">
+        <div className="min-w-0">
+          <h1 className="min-w-0 overflow-anywhere text-latin-heading-1 font-bold tracking-tight">
+            {project.name}
+          </h1>
+          <p className="mt-ui-8 flex flex-wrap items-center gap-ui-8 text-sm text-text-secondary">
+            <Badge tone={project.role === "owner" ? "warning" : "info"}>
+              {roleLabel(project.role, t)}
+            </Badge>
+            <time dateTime={isoDate(project.createdAt)}>
+              {t.project.created(formatDate(project.createdAt, t))}
+            </time>
+            <span aria-hidden="true">·</span>
+            <time dateTime={isoDate(project.updatedAt)}>
+              {t.project.updated(formatDate(project.updatedAt, t))}
+            </time>
+            {badge}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-ui-8">{actions}</div>
+      </div>
+      <Tabs
+        className="mt-ui-24"
+        label={t.project.tabsLabel}
+        defaultValue={initialTab}
+        options={[
+          { value: "media", label: t.project.media, panel: <div className="pt-ui-8">{media}</div> },
+          {
+            value: "runs",
+            label: t.project.runs,
+            panel: runs ?? (
+              <Unavailable icon={History} title={t.project.runsTitle} body={t.project.runsBody} />
+            ),
+          },
+          {
+            value: "renders",
+            label: t.project.renders,
+            panel: renders ?? (
+              <Unavailable
+                icon={History}
+                title={t.project.rendersTitle}
+                body={t.project.rendersBody}
+              />
+            ),
+          },
+          { value: "settings", label: t.project.settings, panel: settings },
+        ]}
+      />
+    </>
+  );
+}
+
+function Unavailable({
+  icon: Icon,
+  title,
+  body,
+}: {
+  icon: typeof History;
+  title: string;
+  body: string;
+}) {
+  const t = useMessages();
+  return (
+    <section className="mt-ui-8 grid max-w-2xl gap-ui-8 rounded-12 border border-border-default bg-surface p-ui-20">
+      <h2 className="flex flex-wrap items-center gap-ui-8 text-latin-heading-3 font-semibold">
+        <Icon aria-hidden="true" size={20} strokeWidth={1.5} />
+        {title}
+        <Badge tone="neutral">{t.common.notAvailableYet}</Badge>
+      </h2>
+      <p className="text-sm text-text-secondary">{body}</p>
+    </section>
+  );
+}
+
+const inputClass =
+  "ui-body mt-ui-4 block min-h-ui-36 w-full min-w-0 rounded-6 border border-border-strong bg-surface-sunken px-ui-12 text-start text-text-primary read-only:border-border-default read-only:text-text-secondary aria-invalid:border-status-danger-text";
+
+/**
+ * Project settings tab (Figma B/28, B/37–B/40, I/04–I/07). Rename is offered to Owner and Editor
+ * and delete to Owner, as the server-provided role says; the Project API authorizes both again.
+ */
+export function ProjectSettingsPanel({
+  project,
+  api,
+  onRenamed,
+  onDeleted,
+  defaults,
+}: {
+  project: ProjectRecord;
+  api: ProjectApi;
+  onRenamed: (project: ProjectRecord) => void;
+  onDeleted: () => void;
+  defaults: ReactNode;
+}) {
+  const t = useMessages();
+  const canRename = project.role === "owner" || project.role === "editor";
+  const canDelete = project.role === "owner";
+  const [name, setName] = useState(project.name);
+  const [feedback, setFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(
+    null,
+  );
+  const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => setName(project.name), [project.name]);
+
+  async function rename(): Promise<void> {
+    const trimmed = name.trim();
+    if (trimmed.length === 0) {
+      setFeedback({ tone: "error", text: t.project.renameRequired });
+      document.getElementById("project-rename")?.focus();
+      return;
+    }
+    if (trimmed === project.name) {
+      setFeedback({ tone: "error", text: t.project.unchanged });
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    const result: ApiResult<ProjectRecord> = await api.renameProject(project.id, trimmed);
+    setSaving(false);
+    if (!result.ok) {
+      setFeedback({ tone: "error", text: result.message });
+      return;
+    }
+    setFeedback({ tone: "success", text: t.project.renamed });
+    onRenamed(result.data);
+  }
+
+  return (
+    <div className="grid max-w-3xl gap-ui-16 pt-ui-8">
+      <section
+        aria-labelledby="settings-name"
+        className="rounded-12 border border-border-default bg-surface p-ui-20"
+      >
+        <h2 id="settings-name" className="text-latin-heading-3 font-semibold">
+          {t.project.nameSection}
+        </h2>
+        <form
+          noValidate
+          className="mt-ui-12"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canRename) void rename();
+          }}
+        >
+          <label htmlFor="project-rename" className="ui-label block">
+            {t.dashboard.nameLabel}
+          </label>
+          <input
+            id="project-rename"
+            value={name}
+            readOnly={!canRename}
+            onChange={(event) => setName(event.target.value)}
+            autoComplete="off"
+            aria-invalid={feedback?.tone === "error"}
+            aria-describedby="project-rename-help"
+            className={inputClass}
+          />
+          <p id="project-rename-help" className="ui-caption mt-ui-4 text-text-secondary">
+            {canRename ? t.project.nameHelp : t.project.nameReadOnly}
+          </p>
+          <div aria-live="polite">
+            {feedback ? (
+              <p
+                role={feedback.tone === "error" ? "alert" : "status"}
+                className={
+                  feedback.tone === "error"
+                    ? "overflow-anywhere mt-ui-8 text-sm text-status-danger-text"
+                    : "mt-ui-8 text-sm text-status-success-text"
+                }
+              >
+                {feedback.text}
+              </p>
+            ) : null}
+          </div>
+          {canRename ? (
+            <Button type="submit" variant="primary" size="md" className="mt-ui-12" loading={saving}>
+              {saving ? t.common.saving : t.project.rename}
+            </Button>
+          ) : null}
+        </form>
+      </section>
+      {defaults}
+      <section
+        aria-labelledby="settings-members"
+        className="rounded-12 border border-border-default bg-surface p-ui-20"
+      >
+        <h2
+          id="settings-members"
+          className="flex flex-wrap items-center gap-ui-8 text-latin-heading-3 font-semibold"
+        >
+          <Users aria-hidden="true" size={20} strokeWidth={1.5} />
+          {t.project.membersSection}
+          <Badge tone="neutral">{t.common.notAvailableYet}</Badge>
+        </h2>
+        <p className="mt-ui-8 text-sm text-text-secondary">{t.project.membersBody}</p>
+        <dl className="mt-ui-12 flex flex-wrap gap-ui-8 text-sm">
+          <dt className="text-text-secondary">{t.project.yourRole}:</dt>
+          <dd className="font-semibold">{roleLabel(project.role, t)}</dd>
+        </dl>
+      </section>
+      {canDelete ? (
+        <section
+          aria-labelledby="settings-danger"
+          className="rounded-12 border border-status-danger-text bg-surface p-ui-20"
+        >
+          <h2
+            id="settings-danger"
+            className="text-latin-heading-3 font-semibold text-status-danger-text"
+          >
+            {t.project.dangerSection}
+          </h2>
+          <p className="mt-ui-8 text-sm text-text-secondary">{t.project.dangerBody}</p>
+          <Button
+            ref={deleteTrigger}
+            variant="danger"
+            size="md"
+            className="mt-ui-12"
+            onClick={() => setConfirming(true)}
+          >
+            {t.project.deleteProject}
+          </Button>
+          <DeleteNamedProject
+            project={project}
+            api={api}
+            open={confirming}
+            onOpenChange={setConfirming}
+            restoreFocus={() => deleteTrigger.current?.focus()}
+            onDeleted={onDeleted}
+          />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+/** Destructive confirmation that names the project (Figma B/39). */
+export function DeleteNamedProject({
+  project,
+  api,
+  open,
+  onOpenChange,
+  restoreFocus,
+  onDeleted,
+}: {
+  project: ProjectRecord;
+  api: ProjectApi;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  restoreFocus: () => void;
+  onDeleted: () => void;
+}) {
+  const t = useMessages();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (error !== null) confirmRef.current?.focus();
+  }, [error]);
+
+  async function confirm() {
+    setPending(true);
+    setError(null);
+    const result = await api.deleteProject(project.id);
+    setPending(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    onOpenChange(false);
+    onDeleted();
+  }
+
+  return (
+    <Dialog
+      open={open}
+      variant="destructive"
+      closeLabel={t.common.close}
+      onOpenChange={(next) => {
+        if (!pending) {
+          setError(null);
+          onOpenChange(next);
+        }
+      }}
+      title={t.project.deleteTitle(project.name)}
+      description={t.project.deleteBody(project.name)}
+      restoreFocus={restoreFocus}
+    >
+      {error ? (
+        <p role="alert" className="overflow-anywhere text-sm text-status-danger-text">
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-ui-16 flex flex-wrap justify-end gap-ui-8">
+        <Button
+          variant="secondary"
+          size="md"
+          disabled={pending}
+          onClick={() => onOpenChange(false)}
+        >
+          {t.common.cancel}
+        </Button>
+        <Button
+          ref={confirmRef}
+          variant="danger"
+          size="md"
+          disabled={pending}
+          onClick={() => void confirm()}
+        >
+          {pending ? t.project.deleting : t.project.deleteConfirm}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Creative defaults (preset, duration, language, captions). The live workspace cannot save them,
+ * so in live mode the controls are read-only and labelled demo-only; the demo shows sample values
+ * that are not persisted either.
+ */
+export function CreativeDefaults({ live, sample }: { live: boolean; sample?: CreativeSample }) {
+  const t = useMessages();
+  const values = sample ?? DEFAULT_SAMPLE;
+  return (
+    <section
+      aria-labelledby="settings-defaults"
+      className="rounded-12 border border-border-default bg-surface p-ui-20"
+    >
+      <h2
+        id="settings-defaults"
+        className="flex flex-wrap items-center gap-ui-8 text-latin-heading-3 font-semibold"
+      >
+        {t.project.defaultsSection}
+        <Badge tone="warning">{t.common.demoOnly}</Badge>
+      </h2>
+      <p className="mt-ui-8 text-sm text-text-secondary">{t.project.defaultsBody}</p>
+      <fieldset disabled={live} className="mt-ui-12 grid gap-ui-12 md:grid-cols-2">
+        <legend className="sr-only">
+          {t.project.defaultsSection} — {live ? t.common.demoOnly : t.project.previewOnly}
+        </legend>
+        <Select label={t.project.preset} defaultValue={values.preset}>
+          <option value="reels">Reels 9:16</option>
+          <option value="shorts">Shorts 9:16</option>
+          <option value="landscape">Landscape 16:9</option>
+        </Select>
+        <Select label={t.project.duration} defaultValue={values.duration}>
+          <option value="30">30 s</option>
+          <option value="45">45 s</option>
+          <option value="60">60 s</option>
+        </Select>
+        <Select label={t.project.contentLanguage} defaultValue={values.language}>
+          <option value="en">English</option>
+          <option value="ar">العربية</option>
+        </Select>
+        <div className="flex items-end">
+          <Switch label={t.project.captionsDefault} defaultChecked={values.captions} />
+        </div>
+      </fieldset>
+      {!live ? (
+        <p className="ui-caption mt-ui-8 text-text-secondary">{t.project.previewOnly}</p>
+      ) : null}
+    </section>
+  );
+}
+
+export interface CreativeSample {
+  readonly preset: string;
+  readonly duration: string;
+  readonly language: string;
+  readonly captions: boolean;
+}
+
+const DEFAULT_SAMPLE: CreativeSample = {
+  preset: "reels",
+  duration: "45",
+  language: "en",
+  captions: true,
+};

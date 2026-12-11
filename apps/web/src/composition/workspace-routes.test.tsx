@@ -2,7 +2,7 @@ import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import EditorPage from "../app/(workspace)/projects/[projectId]/editor/page";
-import RendersPage from "../app/(workspace)/projects/[projectId]/renders/page";
+import { renderRouteParameters } from "../app/(workspace)/projects/[projectId]/renders/route-parameters";
 import ProjectLayout from "../app/(workspace)/projects/[projectId]/layout";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
@@ -26,9 +26,6 @@ const layout = (projectId: string) =>
 const editor = (projectId: string, query: { media?: string; timeline?: string } = {}) =>
   EditorPage({ params: Promise.resolve({ projectId }), searchParams: Promise.resolve(query) });
 
-const renders = (projectId: string, query: { job?: string } = {}) =>
-  RendersPage({ params: Promise.resolve({ projectId }), searchParams: Promise.resolve(query) });
-
 const INVALID = [
   "demo_project_podcast_en",
   "Demo_project_podcast_en",
@@ -46,7 +43,7 @@ test("live project routes are a 404 for identifiers that are not UUIDv7", async 
   for (const id of INVALID) {
     await assertNotFound(() => layout(id), `layout ${JSON.stringify(id)}`);
     await assertNotFound(() => editor(id), `editor ${JSON.stringify(id)}`);
-    await assertNotFound(() => renders(id), `renders ${JSON.stringify(id)}`);
+    await assertNotFound(() => renderRouteParameters(id, {}), `renders ${JSON.stringify(id)}`);
   }
 });
 
@@ -69,7 +66,22 @@ test("live project routes keep rendering for UUIDv7 identifiers", async () => {
   assert.deepEqual(bare.props.children.props, { projectId: PROJECT });
 });
 
-test("live render activity rejects demo identities as job IDs", async () => {
-  await assertNotFound(() => renders(PROJECT, { job: "demo_job_1" }), "live render job");
-  assert.ok(await renders(PROJECT));
+test("live renders validates deep-link identities and forwards a valid job and timeline", async () => {
+  const job = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e50";
+  const timeline = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e51";
+  await assertNotFound(
+    () => renderRouteParameters(PROJECT, { job: "demo_job_1" }),
+    "live render job",
+  );
+  await assertNotFound(
+    () => renderRouteParameters(PROJECT, { timeline: "demo_timeline_1" }),
+    "live render timeline",
+  );
+  await assertNotFound(() => renderRouteParameters(PROJECT, { job: [job, job] }), "duplicate job");
+  assert.deepEqual(renderRouteParameters(PROJECT, {}), { projectId: PROJECT });
+  assert.deepEqual(renderRouteParameters(PROJECT, { job, timeline }), {
+    projectId: PROJECT,
+    renderJobId: job,
+    renderTimelineId: timeline,
+  });
 });
