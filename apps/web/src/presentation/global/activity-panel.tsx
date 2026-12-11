@@ -45,12 +45,7 @@ export function ActivityPanel({
                   <StatusBadge status={status} label={copy.status[status]} />
                 </div>
                 {status === "processing" && progress !== undefined && (
-                  <progress
-                    aria-label={title}
-                    max={100}
-                    value={progress}
-                    className="h-ui-8 w-full accent-action-default"
-                  />
+                  <progress aria-label={title} max={100} value={progress} className="ui-progress" />
                 )}
                 {notifications && Number.isFinite(Date.parse(event.occurredAt)) && (
                   <time dateTime={event.occurredAt} className="ui-caption text-text-secondary">
