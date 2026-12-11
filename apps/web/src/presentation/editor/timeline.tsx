@@ -65,6 +65,13 @@ export interface LaneFlags {
   hidden?: boolean;
 }
 
+/**
+ * Trim handles appear only on a selected clip at least this wide (px), so the two 6 px handles
+ * never cover the clip's own click and context-menu target. Narrower clips trim through the
+ * inspector fields or the [ and ] keys.
+ */
+const MIN_HANDLE_CLIP_PX = 32;
+
 /** Above this many items in a lane, only items near the visible time range are mounted. */
 const WINDOW_THRESHOLD = 150;
 const LANE_HEIGHT = "h-ui-44";
@@ -286,13 +293,29 @@ function Clip({
 }) {
   const Icon = icons[kind];
   const button = useRef<HTMLButtonElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const video = kind === "video" && item.clip;
+  const wantsHandles = Boolean(video && selected && editable && !locked && handlers.dragTrim);
+  const [wideEnough, setWideEnough] = useState(false);
+  // Measure only the clip that could show handles (the selected one), and follow zoom changes.
+  useEffect(() => {
+    const node = frame.current;
+    if (!wantsHandles || !node) return;
+    const update = () => setWideEnough(node.getBoundingClientRect().width >= MIN_HANDLE_CLIP_PX);
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [wantsHandles]);
   const width = percent(item.to - item.from, span);
   const description = item.clip
     ? `${item.label}, source ${seconds(item.clip.inPoint)} to ${seconds(item.clip.outPoint)} seconds, at ${seconds(item.clip.timelineStartUs)} seconds${aiChanged ? ", changed by the assistant" : ""}${locked ? ", track locked" : ""}`
     : `Caption: ${item.label}`;
 
   function drag(edge: "start" | "end", event: PointerEvent<HTMLSpanElement>) {
+    // Only the primary button drags; a right click must reach the clip's context menu.
+    if (event.button !== 0) return;
     const axis = (event.currentTarget.closest("[data-axis]") as HTMLElement | null) ?? null;
     if (!axis || !handlers.dragTrim) return;
     event.preventDefault();
@@ -317,6 +340,7 @@ function Clip({
 
   return (
     <div
+      ref={frame}
       className={cn(
         "absolute inset-y-ui-4 flex min-w-ui-8 overflow-hidden rounded-6 border",
         tone[kind],
@@ -374,18 +398,20 @@ function Clip({
           </span>
         ) : null}
       </button>
-      {video && selected && editable && !locked && handlers.dragTrim ? (
+      {wantsHandles && wideEnough ? (
         <>
           <span
             aria-hidden="true"
             title="Drag to set the trim start draft"
             className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-timeline-selection"
+            data-trim-handle="start"
             onPointerDown={(event) => drag("start", event)}
           />
           <span
             aria-hidden="true"
             title="Drag to set the trim end draft"
             className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-timeline-selection"
+            data-trim-handle="end"
             onPointerDown={(event) => drag("end", event)}
           />
         </>
@@ -493,6 +519,14 @@ export function Timeline({
   }, [view, zoom, span]);
 
   const closeMenu = useCallback(() => setMenu(null), []);
+  // The selected clip's menu is also reachable from the toolbar, for clips too narrow for "…".
+  const selectedItem = useMemo(
+    () =>
+      lanes
+        .find((lane) => lane.kind === "video")
+        ?.items.find((item) => item.id === selectedId && item.clip) ?? null,
+    [lanes, selectedId],
+  );
   const solo = lanes.some((lane) => flags[lane.id]?.solo);
 
   return (
@@ -512,6 +546,19 @@ export function Timeline({
         >
           <Button variant="ghost" size="sm" icon={<Scissors size={16} />} onClick={onTrimSplit}>
             Trim / split
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<MoreHorizontal size={16} />}
+            aria-haspopup="menu"
+            disabled={!selectedItem}
+            onClick={(event) => {
+              if (selectedItem)
+                setMenu({ item: selectedItem, opening: { anchor: event.currentTarget } });
+            }}
+          >
+            Clip actions
           </Button>
           <Button variant="ghost" size="sm" icon={<Command size={16} />} onClick={onShortcuts}>
             Shortcuts

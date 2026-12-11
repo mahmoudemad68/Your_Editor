@@ -376,6 +376,19 @@ test("compact resources overlay returns focus to its tool-rail trigger on Escape
   }
 });
 
+test("the selected clip's actions open from the timeline toolbar, for clips too narrow for …", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const tools = screen.getByRole("toolbar", { name: "Timeline tools" });
+  const trigger = within(tools).getByRole("button", { name: "Clip actions" });
+  fireEvent.click(trigger);
+  const menu = await screen.findByRole("menu", { name: "Actions for Clip 1" });
+  assert.equal(document.activeElement, within(menu).getAllByRole("menuitem")[0]);
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  assert.equal(document.activeElement, trigger);
+});
+
 test("unavailable Undo and Redo stay focusable and show their reason in a tooltip", async () => {
   renderLive(liveWorkspace());
   await timelineRegion();
