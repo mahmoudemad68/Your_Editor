@@ -25,12 +25,56 @@ export function frameAt(us: bigint, rate: FrameRate): bigint {
   return (us * BigInt(rate.numerator)) / (BigInt(rate.denominator) * 1_000_000n);
 }
 
+/** Frames per timecode second: the rate rounded up (30 for 30000/1001, 24 for 24000/1001). */
+export function nominalFps(rate: FrameRate): bigint {
+  const numerator = BigInt(rate.numerator),
+    denominator = BigInt(rate.denominator);
+  return (numerator + denominator - 1n) / denominator;
+}
+
+/**
+ * Frame labels dropped at each minute boundary except every tenth minute (SMPTE ST 12-1 drop
+ * frame), or 0n for non-drop timecode. Only 30000/1001 (29.97) and 60000/1001 (59.94) use drop
+ * frame; every other rate, including 24000/1001 (23.976), uses non-drop frame.
+ */
+export function dropFrames(rate: FrameRate): bigint {
+  const numerator = BigInt(rate.numerator),
+    denominator = BigInt(rate.denominator);
+  // Reduce first so 60000/2002 and 30000/1001 are treated alike.
+  let a = numerator,
+    b = denominator;
+  while (b !== 0n) [a, b] = [b, a % b];
+  const n = numerator / a,
+    d = denominator / a;
+  if (d !== 1001n) return 0n;
+  if (n === 30000n) return 2n;
+  if (n === 60000n) return 4n;
+  return 0n;
+}
+
+/**
+ * SMPTE timecode of the frame that contains `us`, computed only with integer math on the frame
+ * index (never floats on microseconds). The frame field is always below the nominal rate, and
+ * every frame has exactly one label. Drop-frame timecode separates frames with ";"
+ * (HH:MM:SS;FF), non-drop with ":" (HH:MM:SS:FF). Non-drop labels at 23.976 fps run 0.1 %
+ * behind wall-clock time, as in any NLE; drop frame keeps 29.97 and 59.94 aligned with it.
+ * Hours are not wrapped at 24.
+ */
 export function timecode(us: bigint, rate: FrameRate): string {
-  const wholeSeconds = us / 1_000_000n;
-  const frame = frameAt(us, rate) - frameAt(wholeSeconds * 1_000_000n, rate);
-  return [wholeSeconds / 3600n, (wholeSeconds / 60n) % 60n, wholeSeconds % 60n, frame]
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
+  const fps = nominalFps(rate);
+  const drop = dropFrames(rate);
+  let label = frameAt(us < 0n ? 0n : us, rate);
+  if (drop > 0n) {
+    const perMinute = fps * 60n - drop;
+    const perTenMinutes = fps * 600n - drop * 9n;
+    const tens = label / perTenMinutes,
+      rest = label % perTenMinutes;
+    label += drop * 9n * tens + (rest > drop ? drop * ((rest - drop) / perMinute) : 0n);
+  }
+  const frames = label % fps,
+    totalSeconds = label / fps;
+  const pad = (part: bigint) => String(part).padStart(2, "0");
+  return `${pad(totalSeconds / 3600n)}:${pad((totalSeconds / 60n) % 60n)}:${pad(totalSeconds % 60n)}${drop > 0n ? ";" : ":"}${pad(frames)}`;
 }
 
 export function clockLabel(us: bigint): string {

@@ -11,6 +11,8 @@ import {
   secondsToUs,
   snapToFrame,
   stepFrameIndex,
+  dropFrames,
+  nominalFps,
   timecode,
   type FrameRate,
 } from "./time";
@@ -76,6 +78,91 @@ test("timecodes and percentages are computed from integer microseconds", () => {
   assert.equal(timecode(3_723_500_000n, THIRTY), "01:02:03:15");
   assert.equal(percent(1n, 3n), 33.333);
   assert.equal(percent(5n, 0n), 0);
+});
+
+const FILM: FrameRate = { numerator: "24000", denominator: "1001" };
+const NTSC60: FrameRate = { numerator: "60000", denominator: "1001" };
+
+test("timecode at fractional rates: frame field stays below the nominal rate, one frame one label", () => {
+  assert.equal(nominalFps(NTSC), 30n);
+  assert.equal(nominalFps(FILM), 24n);
+  assert.equal(nominalFps(NTSC60), 60n);
+  assert.equal(dropFrames(NTSC), 2n);
+  assert.equal(dropFrames(NTSC60), 4n);
+  assert.equal(dropFrames({ numerator: "60000", denominator: "2002" }), 2n);
+  assert.equal(dropFrames(FILM), 0n);
+  assert.equal(dropFrames(THIRTY), 0n);
+  for (const [rate, frames] of [
+    [NTSC, 40_000n],
+    [FILM, 40_000n],
+    [NTSC60, 80_000n],
+    [THIRTY, 40_000n],
+  ] as const) {
+    const fps = nominalFps(rate);
+    const seen = new Set<string>();
+    let previous = "";
+    for (let index = 0n; index < frames; index++) {
+      const start = frameUs(index, rate);
+      const label = timecode(start, rate);
+      // The last microsecond of the frame carries the same label as its first.
+      assert.equal(timecode(frameUs(index + 1n, rate) - 1n, rate), label, `${label} end`);
+      const field = BigInt(label.slice(-2));
+      assert.ok(field < fps, `${rate.numerator}/${rate.denominator} frame ${index} → ${label}`);
+      assert.ok(!seen.has(label), `duplicate label ${label}`);
+      assert.ok(label > previous, `labels increase: ${previous} → ${label}`);
+      seen.add(label);
+      previous = label;
+    }
+  }
+});
+
+test("timecode boundaries: second rollover, drop-frame minutes and non-drop 23.976", () => {
+  const at = (index: bigint, rate: FrameRate) => timecode(frameUs(index, rate), rate);
+  // 29.97 drop frame: ";" separator; frames 00 and 01 are skipped at each minute except every tenth.
+  assert.equal(at(0n, NTSC), "00:00:00;00");
+  assert.equal(at(29n, NTSC), "00:00:00;29");
+  assert.equal(at(30n, NTSC), "00:00:01;00");
+  assert.equal(at(59n, NTSC), "00:00:01;29");
+  assert.equal(at(60n, NTSC), "00:00:02;00");
+  assert.equal(at(89n, NTSC), "00:00:02;29");
+  assert.equal(at(1799n, NTSC), "00:00:59;29");
+  assert.equal(at(1800n, NTSC), "00:01:00;02");
+  assert.equal(at(3597n, NTSC), "00:01:59;29");
+  assert.equal(at(3598n, NTSC), "00:02:00;02");
+  assert.equal(at(17_981n, NTSC), "00:09:59;29");
+  assert.equal(at(17_982n, NTSC), "00:10:00;00");
+  assert.equal(at(107_892n, NTSC), "01:00:00;00");
+  // The second-boundary instant that QA-UIB3-2 found labelled twice now has one label.
+  assert.equal(timecode(1_968_634n, NTSC), "00:00:01;29");
+  assert.equal(timecode(2_000_000n, NTSC), "00:00:01;29");
+  assert.equal(timecode(2_002_000n, NTSC), "00:00:02;00");
+  // 59.94 drop frame drops four labels per minute.
+  assert.equal(at(59n, NTSC60), "00:00:00;59");
+  assert.equal(at(60n, NTSC60), "00:00:01;00");
+  assert.equal(at(3599n, NTSC60), "00:00:59;59");
+  assert.equal(at(3600n, NTSC60), "00:01:00;04");
+  assert.equal(at(35_964n, NTSC60), "00:10:00;00");
+  assert.equal(at(215_784n, NTSC60), "01:00:00;00");
+  // 23.976 non-drop: frame field 0..23, ":" separator, labels count frames (not wall-clock).
+  assert.equal(at(23n, FILM), "00:00:00:23");
+  assert.equal(at(24n, FILM), "00:00:01:00");
+  assert.equal(at(1439n, FILM), "00:00:59:23");
+  assert.equal(at(1440n, FILM), "00:01:00:00");
+  assert.equal(at(86_400n, FILM), "01:00:00:00");
+});
+
+test("timecode stays exact above 2^53 microseconds", () => {
+  const big = 2n ** 53n + 12_345n;
+  for (const rate of [NTSC, FILM, NTSC60, THIRTY]) {
+    const index = frameAt(big, rate);
+    const label = timecode(big, rate);
+    assert.equal(timecode(frameUs(index, rate), rate), label);
+    assert.notEqual(timecode(frameUs(index + 1n, rate), rate), label);
+    assert.ok(BigInt(label.slice(-2)) < nominalFps(rate), label);
+  }
+  // 2^53 + 1 µs = 9 007 199 254.740993 s: 2 501 999 h 47 min 34 s, frame 22 at 30/1.
+  assert.equal(frameAt(2n ** 53n + 1n, THIRTY), 270_215_977_642n);
+  assert.equal(timecode(2n ** 53n + 1n, THIRTY), "2501999:47:34:22");
 });
 
 const snapshot = (captions: CaptionTrack[] = []): EditorTimeline => ({

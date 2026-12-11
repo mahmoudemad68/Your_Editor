@@ -75,6 +75,10 @@ Pointer drag on the selected clip's edges only fills the trim draft; applying al
 
 - All times are integer microseconds as decimal strings or `BigInt` (ADR-008). Typed seconds accept up to six decimals and convert without floats (`secondsToUs`).
 - Playhead-derived times are frame-snapped with rational mapping: `frameUs` ceils, `frameAt` floors, `snapToFrame` returns the start of the containing frame, and frame steps count frame indexes (`stepFrameIndex`), so they are exact at 30000/1001.
+- Timecode labels the frame that contains a time, computed from the frame index with integer math (`timecode`, `nominalFps`, `dropFrames`). The frame field is always below the nominal rate (`ceil(numerator/denominator)`) and every frame has exactly one label.
+  - 30000/1001 (29.97) and 60000/1001 (59.94) use SMPTE drop-frame timecode, written `HH:MM:SS;FF` with a semicolon: labels `;00` and `;01` (`;00`–`;03` at 59.94) are skipped at every minute except each tenth, so labels stay aligned with wall-clock time.
+  - Every other rate uses non-drop timecode `HH:MM:SS:FF`. At 24000/1001 (23.976) non-drop labels count frames, so they run 0.1 % behind wall-clock time (about 3.6 s per hour), as in other editors.
+  - Hours are not wrapped at 24. Values above 2^53 µs stay exact because nothing is converted to a float.
 - Every edit sends the loaded `stateSha256`. A 409/412 keeps the draft, blocks further edits, and offers "Review saved version" (read-only comparison) and "Reload saved timeline". Nothing is overwritten silently.
 - Offline: edits are blocked with "Your draft stays on this page and was not saved." No success is claimed.
 - The time axis is `dir="ltr"` (`data-time-direction="ltr"`) in every interface direction. Caption text uses `dir="auto"`; Arabic captions get `lang="ar"` and the Arabic font.
