@@ -23,6 +23,7 @@ import {
 } from "./resumable-upload";
 import { sessionClient } from "./session-client";
 import type { MultipartApi } from "../project-contract";
+import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { Upload } from "lucide-react";
@@ -505,9 +506,8 @@ export function MediaWorkspace({
       {savedUpload ? (
         <div className="mb-4 rounded-lg border border-line p-4" aria-live="polite">
           <p className="text-sm">
-            Resume {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
-            <bdi>{savedUpload.filename}</bdi>. Reselect the same video to verify its SHA-256 and
-            upload only missing parts.
+            Resume <bdi dir="auto">{displayTextOr(savedUpload.filename, "Untitled media")}</bdi>.
+            Reselect the same video to verify its SHA-256 and upload only missing parts.
           </p>
           {!busyRef.current && selectedFile.current ? (
             <Button
@@ -745,15 +745,16 @@ function UploadStatus({
         <div className="mt-ui-12 rounded-8 border border-border-default bg-surface p-ui-12">
           {"name" in phase ? (
             <p className="overflow-anywhere text-sm">
-              {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper to this filename and the progress name. */}
-              <bdi className="overflow-anywhere">{phase.name}</bdi>{" "}
+              <bdi dir="auto" className="overflow-anywhere">
+                {displayTextOr(phase.name ?? "", "Untitled media")}
+              </bdi>{" "}
               {"size" in phase ? <bdi dir="ltr">{formatBytes(phase.size)}</bdi> : ""}
             </p>
           ) : null}
           {progress !== null ? (
             <div className="mt-ui-8">
               <progress
-                aria-label={`${phase.status === "hashing" ? "Checking" : "Uploading"} ${"name" in phase ? phase.name : "video"}`}
+                aria-label={`${phase.status === "hashing" ? "Checking" : "Uploading"} ${"name" in phase ? isolateText(displayTextOr(phase.name ?? "", "Untitled media")) : "video"}`}
                 className="ui-progress"
                 value={progress.loaded}
                 max={progress.total}
@@ -784,7 +785,7 @@ function UploadStatus({
           ) : null}
           {phase.status === "error" ? (
             <p id={errorId} className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-              <bdi>{phase.message}</bdi>
+              <bdi dir="auto">{displayText(phase.message)}</bdi>
             </p>
           ) : null}
           {phase.status === "error" || phase.status === "cancelled" ? (

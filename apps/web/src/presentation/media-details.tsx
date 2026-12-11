@@ -1,5 +1,6 @@
 "use client";
 
+import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import type { MediaDetails } from "../project-contract";
 import { formatDuration } from "./media-library";
 import { Button } from "./ui/button";
@@ -37,12 +38,11 @@ export function MediaDetailsPanel({
       </div>
       {refreshError ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          <bdi>{refreshError}</bdi>
+          <bdi dir="auto">{displayText(refreshError)}</bdi>
         </p>
       ) : null}
       <p className="overflow-anywhere mt-2 text-sm text-muted">
-        {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
-        <bdi>{details.displayFilename ?? "Unavailable"}</bdi>
+        <bdi dir="auto">{displayTextOr(details.displayFilename ?? "", "Unavailable")}</bdi>
       </p>
       <p className="mt-2 text-sm">
         Inspection <span className="text-paper">{inspectionStatus}</span>
@@ -63,12 +63,12 @@ export function MediaDetailsPanel({
       ) : null}
       {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          <bdi>{failureText(details.inspectionError)}</bdi>
+          <bdi dir="auto">{failureText(details.inspectionError)}</bdi>
         </p>
       ) : null}
       {!technical && details.rejectionMessage ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          <bdi>{details.rejectionMessage}</bdi>
+          <bdi dir="auto">{displayText(details.rejectionMessage)}</bdi>
         </p>
       ) : null}
       <dl className="mt-4 grid min-w-0 gap-2 text-sm sm:grid-cols-2">
@@ -161,5 +161,5 @@ function failureText(error: string | null): string {
   if (error === null || error.length === 0 || error.length > 80 || error.includes("\n")) {
     return "Inspection failed.";
   }
-  return `Inspection failed: ${error}`;
+  return `Inspection failed: ${isolateText(error)}`;
 }

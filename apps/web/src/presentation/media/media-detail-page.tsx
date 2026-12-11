@@ -17,6 +17,7 @@ import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
 import { Waveform } from "./waveform";
+import { displayText, displayTextOr } from "../text/display-text";
 import { useArabicMedia } from "./media-language";
 
 type Detail = { details: MediaDetails; library: LibraryItem | undefined };
@@ -156,7 +157,7 @@ export function MediaDetail({
             details.status === 403 || details.status === 404 ? (
               "The source could not be opened."
             ) : (
-              <bdi>{details.message}</bdi>
+              <bdi dir="auto">{displayText(details.message)}</bdi>
             )
           }
           action={
@@ -168,8 +169,10 @@ export function MediaDetail({
       </div>
     );
   const source = details.data.details;
-  // TODO(QA-UIB5-2/11): Apply the shared filename display helper to visible text and accessible names.
-  const filename = source.displayFilename ?? "Untitled media";
+  const filename = displayTextOr(
+    source.displayFilename ?? "",
+    arabic ? "وسائط بلا عنوان" : "Untitled media",
+  );
   const readiness = mediaReadiness(
     {
       ...source,
@@ -196,8 +199,8 @@ export function MediaDetail({
           <Button size="sm" asChild variant="ghost">
             <a href={redirect}>Back to media library</a>
           </Button>
-          <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold" dir="auto">
-            {filename}
+          <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold">
+            <bdi dir="auto">{filename}</bdi>
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-ui-8">
@@ -230,17 +233,27 @@ export function MediaDetail({
         </div>
       </header>
       {(inspection.error || message) && (
-        <Banner role="alert" variant="error" title={<bdi>{inspection.error ?? message}</bdi>} />
+        <Banner
+          role="alert"
+          variant="error"
+          title={<bdi dir="auto">{displayText(inspection.error ?? message)}</bdi>}
+        />
       )}
       {readiness === "failed" && (
         <Banner
           variant="error"
           title={rejected ? "Source rejected" : "Inspection failed"}
           description={
-            <bdi>
+            <bdi dir="auto">
               {rejected
-                ? (source.rejectionMessage ?? "This source did not pass validation.")
-                : (source.inspectionError ?? "This source could not be inspected.")}
+                ? displayTextOr(
+                    source.rejectionMessage ?? "",
+                    "This source did not pass validation.",
+                  )
+                : displayTextOr(
+                    source.inspectionError ?? "",
+                    "This source could not be inspected.",
+                  )}
             </bdi>
           }
         />
@@ -269,7 +282,7 @@ export function MediaDetail({
               {transcript?.status === "completed" ? (
                 `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
               ) : transcript?.status === "failed" ? (
-                <bdi>{transcript.reason}</bdi>
+                <bdi dir="auto">{displayText(transcript.reason)}</bdi>
               ) : transcript?.status === "pending" || readiness === "transcribing" ? (
                 "Transcript pending."
               ) : refreshing ? (
@@ -339,7 +352,7 @@ export function MediaDetail({
                 title="Remove sample source?"
                 description={
                   <>
-                    Remove <bdi>{filename}</bdi> from this demo media library.
+                    Remove <bdi dir="auto">{filename}</bdi> from this demo media library.
                   </>
                 }
                 trigger={

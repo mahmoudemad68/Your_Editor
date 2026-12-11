@@ -149,12 +149,12 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
   await expect
     .poll(() => automaticDerivation(project, media), { timeout: 30_000 })
     .toEqual(["Completed"]);
-  const poster = card.getByAltText("Thumbnail for library-motion.mp4");
+  const poster = card.getByAltText("Thumbnail for \u2068library-motion.mp4\u2069");
   await expect
     .poll(() => poster.evaluate((node) => (node as HTMLImageElement).naturalWidth))
     .toBe(320);
   await page.screenshot({ path: testInfo.outputPath("library-ready.png") });
-  const scrub = card.getByRole("button", { name: "Play proxy for library-motion.mp4" });
+  const scrub = card.getByRole("button", { name: "Play proxy for \u2068library-motion.mp4\u2069" });
   await scrub.scrollIntoViewIfNeeded();
   const box = (await scrub.boundingBox())!;
   const frames: number[] = [];
@@ -180,7 +180,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
   await page.mouse.move(0, 0);
   await scrub.focus();
   await page.keyboard.press("Enter");
-  const player = card.getByLabel("Proxy player for library-motion.mp4");
+  const player = card.getByLabel("Proxy player for \u2068library-motion.mp4\u2069");
   await expect
     .poll(() => player.evaluate((node) => (node as HTMLVideoElement).readyState))
     .toBeGreaterThanOrEqual(1);

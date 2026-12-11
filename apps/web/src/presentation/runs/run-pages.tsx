@@ -5,6 +5,7 @@ import type { AgentRunStatus, AgentRunView } from "../../contracts/agent-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { RunHistoryEntry, SamplePromptSummary } from "../../contracts/history-port";
 import { useMessages } from "../i18n";
+import { displayText, displayTextOr, isolateText } from "../text/display-text";
 import { Badge, StatusBadge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -107,7 +108,13 @@ function RequestState({
       <ErrorState
         context="projects"
         title="Sample history unavailable"
-        description={outcome.kind === "cancelled" ? "The request was cancelled." : outcome.message}
+        description={
+          outcome.kind === "cancelled" ? (
+            "The request was cancelled."
+          ) : (
+            <bdi dir="auto">{displayText(outcome.message)}</bdi>
+          )
+        }
         action={
           <Button size="md" onClick={reload}>
             Retry
@@ -201,7 +208,7 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
                       href={`${base}/${encodeURIComponent(run.runId)}`}
                       className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                     >
-                      {run.summary}
+                      <bdi dir="auto">{displayTextOr(run.summary, "Untitled run")}</bdi>
                     </a>
                   </h2>
                   {(run.approval || run.appliedCount !== undefined) && (
@@ -266,10 +273,12 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
                   className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                   href={`${base}/${encodeURIComponent(prompt.runId)}`}
                 >
-                  {prompt.title}
+                  <bdi dir="auto">{displayTextOr(prompt.title, "Untitled run")}</bdi>
                 </a>
               </h2>
-              <p className="ui-body text-text-secondary">{prompt.intent}</p>
+              <p className="ui-body text-text-secondary">
+                <bdi dir="auto">{prompt.intent}</bdi>
+              </p>
             </li>
           ))}
         </ul>
@@ -335,12 +344,12 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
           <header className="flex flex-wrap items-start justify-between gap-ui-12">
             <div>
               <h2 className="text-3xl font-semibold tracking-tight">
-                {audit?.title ?? "Sample run"}
+                <bdi dir="auto">{displayTextOr(audit?.title ?? "", "Sample run")}</bdi>
               </h2>
             </div>
             <RunBadge status={run.status} />
           </header>
-          {run.stopReason && <Banner title={run.stopReason} />}
+          {run.stopReason && <Banner title={<bdi dir="auto">{displayText(run.stopReason)}</bdi>} />}
           <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-2">
             <section className="grid gap-ui-12 rounded-8 border border-border-default bg-surface p-ui-16">
               <h2 className="font-semibold">Run stages</h2>
@@ -389,7 +398,7 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                 <Banner
                   role={notice.error ? "alert" : undefined}
                   variant={notice.error ? "error" : "success"}
-                  title={notice.message}
+                  title={<bdi dir="auto">{notice.message}</bdi>}
                 />
               )}
               {audit?.changes.length ? (
@@ -400,7 +409,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                       className="flex flex-wrap items-center justify-between gap-ui-8 rounded-6 bg-surface-sunken p-ui-8"
                     >
                       <div>
-                        <p className="ui-label">{change.label}</p>
+                        <p className="ui-label">
+                          <bdi dir="auto">{displayText(change.label)}</bdi>
+                        </p>
                         <p className="ui-caption text-text-secondary">
                           {change.undone ? change.before : change.after}
                         </p>
@@ -412,7 +423,7 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                           size="sm"
                           disabled={busy !== undefined && busy !== change.id}
                           loading={busy === change.id}
-                          aria-label={`Undo ${change.label}`}
+                          aria-label={`Undo ${isolateText(change.label)}`}
                           onClick={() => void undo(change.id)}
                         >
                           Undo
@@ -424,7 +435,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
               ) : run.appliedChanges.length ? (
                 <ul className="list-disc ps-ui-20 ui-body">
                   {run.appliedChanges.map((change, index) => (
-                    <li key={index}>{change}</li>
+                    <li key={index}>
+                      <bdi dir="auto">{displayText(change)}</bdi>
+                    </li>
                   ))}
                 </ul>
               ) : (

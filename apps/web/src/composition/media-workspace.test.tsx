@@ -75,9 +75,9 @@ test("demo run history renders authored items and exposes independent per-change
     view.rerender(app(runId));
     await screen.findByRole("heading", { name: "Applied changes" });
     assert.equal(screen.queryByText(runId, { exact: false }), null);
-    fireEvent.click(screen.getByRole("button", { name: "Undo Opening clip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo \u2068Opening clip\u2069" }));
     await screen.findByText("Opening pause included");
-    assert.ok(screen.getByRole("button", { name: "Undo Timeline length" }));
+    assert.ok(screen.getByRole("button", { name: "Undo \u2068Timeline length\u2069" }));
     const reverted = await workspace.history.revertRun!(PROJECT, runId);
     assert.equal(reverted.kind, "success");
     if (reverted.kind === "success") assert.equal(reverted.data.appliedChanges.length, 0);
@@ -141,6 +141,46 @@ test("upload limits and waveform use supported inputs and source positions", () 
       [479, { minimum: 0, maximum: 0 }],
     ],
   );
+});
+
+test("run titles in the Runs tab cannot be bidi-spoofed and blank titles get a name", async () => {
+  const workspace = demo();
+  const listRuns = workspace.history.listRuns.bind(workspace.history);
+  const spoofed = {
+    ...workspace,
+    history: {
+      ...workspace.history,
+      async listRuns(...args: Parameters<typeof listRuns>) {
+        const result = await listRuns(...args);
+        if (result.kind !== "success") return result;
+        const [first, second, ...rest] = result.data;
+        return {
+          ...result,
+          data: [
+            { ...first!, summary: "Reel\u2069\u202Egnp.exe" },
+            { ...second!, summary: "\u200B\u2060" },
+            ...rest,
+          ],
+        };
+      },
+    },
+  };
+  try {
+    render(
+      <WorkspaceProvider capabilities={spoofed}>
+        <DemoProject
+          projectId={PROJECT}
+          scenario={demoScenarioSummaries().find((scenario) => scenario.projectId === PROJECT)!}
+          initialTab="runs"
+        />
+      </WorkspaceProvider>,
+    );
+    const link = await screen.findByRole("link", { name: "Reelgnp.exe" });
+    assert.equal(link.querySelector("bdi")?.getAttribute("dir"), "auto");
+    assert.ok(screen.getByRole("link", { name: "Untitled run" }));
+  } finally {
+    workspace.dispose();
+  }
 });
 
 test("live runs show the planner capability without requesting run or prompt data", async () => {
