@@ -32,6 +32,7 @@ import { ShellFrame, type ShellNavGroup } from "../shell";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScenarioTitle } from "./scenario-title";
+import { displayTextOr } from "../text/display-text";
 import { useWorkspace } from "./workspace-provider";
 
 export function demoWorkspaceHref(scenarioId: string): string {
@@ -261,9 +262,9 @@ function DemoMedia({ projectId }: { projectId: string }) {
                 <Film size={18} strokeWidth={1.5} />
               </span>
               <span className="min-w-0">
-                <span className="overflow-anywhere block font-semibold">
-                  {item.displayFilename ?? item.id}
-                </span>
+                <bdi dir="auto" className="overflow-anywhere block font-semibold">
+                  {displayTextOr(item.displayFilename ?? "", item.id)}
+                </bdi>
                 <span className="ui-caption block text-text-secondary">
                   {item.kind} · {formatDate(item.createdAt, t)}
                 </span>

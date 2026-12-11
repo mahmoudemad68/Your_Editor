@@ -138,6 +138,27 @@ test("the boot script applies stored theme and Arabic direction before hydration
   assert.equal(document.documentElement.getAttribute("dir"), "ltr");
 });
 
+// QA-UIB4R-1 (option c, interim): the round-1 body gate is rolled back. The script sets theme and
+// lang/dir only, from constants, and never hides the page or schedules work.
+test("the boot script is constant-only and never hides the page", () => {
+  assert.doesNotMatch(
+    PREFERENCES_BOOT_SCRIPT,
+    /setTimeout|visibility|pending|innerHTML|eval|Function/,
+  );
+  assert.match(PREFERENCES_BOOT_SCRIPT, /^\(function\(\)\{try\{.*\}catch\(e\)\{\}\}\)\(\);$/);
+  window.localStorage.setItem(LANGUAGE_STORAGE_KEY, "ar");
+  new Function(PREFERENCES_BOOT_SCRIPT)();
+  const root = document.documentElement;
+  assert.deepEqual(
+    root
+      .getAttributeNames()
+      .filter((name) => !["lang", "dir", "data-theme", "class", "style"].includes(name)),
+    [],
+  );
+  assert.equal(root.getAttribute("lang"), "ar");
+  assert.equal(root.getAttribute("dir"), "rtl");
+});
+
 test("settings switch theme and language, persist them, and say account sync is unavailable", () => {
   render(<SettingsScreen />);
   assert.ok(screen.getByText(/Saving appearance to your account is not available yet/));

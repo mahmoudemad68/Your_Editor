@@ -76,6 +76,11 @@ export function ShellFrame({
   // Focus can only return to the toggle after the top bar stops being inert, i.e. after the
   // closing render commits; focusing it synchronously in the handler is silently ignored.
   const restoreFocus = useRef(false);
+  // Set when the viewport grows past the drawer breakpoint while the drawer is open. The toggle is
+  // hidden then, so focus that was lost with the drawer header moves into the now-static nav.
+  const focusAfterResize = useRef(false);
+  const navRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     preferenceStore.apply();
@@ -86,6 +91,16 @@ export function ShellFrame({
       if (restoreFocus.current) {
         restoreFocus.current = false;
         toggle.current?.focus();
+      } else if (focusAfterResize.current) {
+        focusAfterResize.current = false;
+        const active = document.activeElement;
+        if (active === null || active === document.body || !active.isConnected) {
+          const target =
+            navRef.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
+            navRef.current?.querySelector<HTMLElement>("a[href]") ??
+            mainRef.current;
+          target?.focus();
+        }
       }
       return;
     }
@@ -99,7 +114,10 @@ export function ShellFrame({
     };
     const media = typeof window.matchMedia === "function" ? window.matchMedia(DRAWER_QUERY) : null;
     const onResize = () => {
-      if (media && !media.matches) setOpen(false);
+      if (media && !media.matches) {
+        focusAfterResize.current = true;
+        setOpen(false);
+      }
     };
     document.addEventListener("keydown", onKey);
     media?.addEventListener?.("change", onResize);
@@ -196,7 +214,11 @@ export function ShellFrame({
               />
             </div>
           ) : null}
-          <nav aria-label={t.shell.navigationLabel} className="grid gap-ui-16 px-ui-12 py-ui-16">
+          <nav
+            ref={navRef}
+            aria-label={t.shell.navigationLabel}
+            className="grid gap-ui-16 px-ui-12 py-ui-16"
+          >
             {nav.map((group) => (
               <div key={group.key} className="grid gap-ui-4">
                 {group.label ? (
@@ -223,7 +245,13 @@ export function ShellFrame({
             </section>
           ) : null}
         </div>
-        <div id="main-content" tabIndex={-1} inert={open} className="min-w-0 outline-none">
+        <div
+          ref={mainRef}
+          id="main-content"
+          tabIndex={-1}
+          inert={open}
+          className="min-w-0 outline-none"
+        >
           {children}
         </div>
       </div>

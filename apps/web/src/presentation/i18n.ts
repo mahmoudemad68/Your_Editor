@@ -2,6 +2,31 @@
 
 import { useSyncExternalStore } from "react";
 import { directionFor, preferenceStore, type Language, type Preferences } from "./preferences";
+import { displayTextOr, isolateText } from "./text/display-text";
+
+/**
+ * Interpolates user-supplied text (a project name) into a sentence: bidi controls and line breaks
+ * in the fragment are removed (`displayText`), then it is wrapped once in the application's own
+ * FIRST STRONG ISOLATE … POP DIRECTIONAL ISOLATE. Its direction then cannot reorder the
+ * surrounding copy or punctuation, and a PDI or override inside the name cannot escape.
+ */
+export function isolate(text: string): string {
+  return isolateText(text);
+}
+
+/** A project name for display (cleaned), or the localized "Untitled project" if none is left. */
+export function projectName(name: string, t: Pick<Messages, "common">): string {
+  return displayTextOr(name, t.common.untitledProject);
+}
+
+/**
+ * `dir="auto"` for a field holding user text, once it has any. An empty field keeps the page
+ * direction so its caret and placeholder follow the interface. Plain text inputs only: never
+ * sliders or mirrored controls (QA-UIB1R-3).
+ */
+export function autoDir(value: string): "auto" | undefined {
+  return value.trim() === "" ? undefined : "auto";
+}
 
 /**
  * Interface copy for the shell, public/auth, workspace/projects and settings surfaces in English
@@ -20,6 +45,7 @@ const en = {
     saving: "Saving…",
     loading: "Loading…",
     demoOnly: "Demo only",
+    untitledProject: "Untitled project",
     comingLater: "Coming later",
     notAvailableYet: "Not available yet",
     onThisDevice: "Saved on this device",
@@ -171,9 +197,8 @@ const en = {
     signInRequired: "Sign-in is required.",
     creating: "Creating…",
     createConfirm: "Create",
-    deleteTitle: "Delete project",
     deleteDescription: (name: string) =>
-      `Delete ${name}. The Project service confirms the removal.`,
+      `Delete ${isolate(name)}. The Project service confirms the removal.`,
     deleteConsequence:
       "The project leaves your workspace and everyone with access loses it. Source files are not shown again here.",
     deleting: "Deleting…",
@@ -218,6 +243,7 @@ const en = {
       "Output preset, target duration, content language and default captions are shown in the demo only. The live workspace does not save them yet.",
     preset: "Output preset",
     duration: "Target duration",
+    seconds: (count: number) => `${count} s`,
     contentLanguage: "Content language",
     captionsDefault: "Captions by default",
     membersSection: "Members and roles",
@@ -228,9 +254,10 @@ const en = {
     dangerBody:
       "Deleting removes the project from the workspace for every member. Only an Owner can delete.",
     deleteProject: "Delete project",
-    deleteTitle: (name: string) => `Delete “${name}”?`,
+    deleteTitle: (name: string) => `Delete “${isolate(name)}”?`,
+    deleteNamed: (name: string) => `Delete ${isolate(name)}`,
     deleteBody: (name: string) =>
-      `${name} will be removed from your workspace and every member loses access. This cannot be undone from the app.`,
+      `${isolate(name)} will be removed from your workspace and every member loses access. This cannot be undone from the app.`,
     deleting: "Deleting…",
     deleteConfirm: "Delete project",
     previewOnly: "Preview — not saved",
@@ -299,7 +326,7 @@ const en = {
     projectBody: "A project holds the source media, timeline, captions and exports for one edit.",
     createAndContinue: "Create and continue",
     later: "Do this later",
-    created: (name: string) => `Created ${name}.`,
+    created: (name: string) => `Created ${isolate(name)}.`,
     uploadTitle: "Upload source media",
     uploadBody:
       "Open a project and choose a video in its media library. Large files upload in verified parts and can resume.",
@@ -351,6 +378,7 @@ const ar: Messages = {
     saving: "جارٍ الحفظ…",
     loading: "جارٍ التحميل…",
     demoOnly: "في العرض التجريبي فقط",
+    untitledProject: "مشروع بلا اسم",
     comingLater: "لاحقًا",
     notAvailableYet: "غير متاح بعد",
     onThisDevice: "محفوظ على هذا الجهاز",
@@ -497,8 +525,7 @@ const ar: Messages = {
     signInRequired: "يلزم تسجيل الدخول.",
     creating: "جارٍ الإنشاء…",
     createConfirm: "إنشاء",
-    deleteTitle: "حذف المشروع",
-    deleteDescription: (name: string) => `حذف ${name}. تؤكد خدمة المشاريع الإزالة.`,
+    deleteDescription: (name: string) => `حذف ${isolate(name)}. تؤكد خدمة المشاريع الإزالة.`,
     deleteConsequence: "يغادر المشروع مساحة عملك ويفقد كل من لديه صلاحية الوصول إليه.",
     deleting: "جارٍ الحذف…",
     deleteConfirm: "حذف المشروع",
@@ -542,6 +569,7 @@ const ar: Messages = {
       "إعداد الإخراج والمدة المستهدفة ولغة المحتوى والترجمات الافتراضية تظهر في العرض التجريبي فقط ولا تحفظها مساحة العمل الحية بعد.",
     preset: "إعداد الإخراج",
     duration: "المدة المستهدفة",
+    seconds: (count: number) => `${count} ثانية`,
     contentLanguage: "لغة المحتوى",
     captionsDefault: "ترجمات افتراضيًا",
     membersSection: "الأعضاء والأدوار",
@@ -551,9 +579,10 @@ const ar: Messages = {
     dangerSection: "منطقة الخطر",
     dangerBody: "الحذف يزيل المشروع من مساحة العمل لكل الأعضاء. المالك وحده يستطيع الحذف.",
     deleteProject: "حذف المشروع",
-    deleteTitle: (name: string) => `حذف «${name}»؟`,
+    deleteTitle: (name: string) => `حذف «${isolate(name)}»؟`,
+    deleteNamed: (name: string) => `حذف ${isolate(name)}`,
     deleteBody: (name: string) =>
-      `سيُزال ${name} من مساحة عملك ويفقد كل الأعضاء الوصول إليه. لا يمكن التراجع عن ذلك من التطبيق.`,
+      `سيُزال ${isolate(name)} من مساحة عملك ويفقد كل الأعضاء الوصول إليه. لا يمكن التراجع عن ذلك من التطبيق.`,
     deleting: "جارٍ الحذف…",
     deleteConfirm: "حذف المشروع",
     previewOnly: "معاينة — غير محفوظة",
@@ -620,7 +649,7 @@ const ar: Messages = {
     projectBody: "يضم المشروع الوسائط المصدرية والخط الزمني والترجمات والتصديرات لتحرير واحد.",
     createAndContinue: "إنشاء ومتابعة",
     later: "لاحقًا",
-    created: (name: string) => `أُنشئ ${name}.`,
+    created: (name: string) => `أُنشئ ${isolate(name)}.`,
     uploadTitle: "ارفع الوسائط المصدرية",
     uploadBody:
       "افتح مشروعًا واختر مقطع فيديو من مكتبة الوسائط. تُرفع الملفات الكبيرة على أجزاء موثّقة ويمكن استئنافها.",

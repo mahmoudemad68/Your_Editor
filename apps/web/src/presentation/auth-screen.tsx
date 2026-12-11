@@ -134,6 +134,18 @@ function returnParam(): string | null {
     : new URLSearchParams(window.location.search).get("returnTo");
 }
 
+/**
+ * The validated page a protected route sent the visitor from, or null. `/` is treated as no
+ * return target: ProtectedSession also sends a first-time visitor of the dashboard there, so it is
+ * not evidence that a session existed. Post-authentication navigation still uses
+ * `safeReturnTo(returnParam())` unchanged; this only decides the notice and the switch links.
+ */
+export function returnTarget(raw: string | null): string | null {
+  if (raw === null) return null;
+  const target = safeReturnTo(raw);
+  return new URL(target, "https://internal.invalid").pathname === "/" ? null : target;
+}
+
 export function AuthScreen({
   mode,
   client = sessionClient,
@@ -156,13 +168,13 @@ export function AuthScreen({
   const action = registering ? t.auth.signUp : t.auth.signIn;
 
   useEffect(() => {
-    // A returnTo parameter is only added when a protected page sent the visitor here.
-    const raw = returnParam();
-    setReturning(raw !== null && safeReturnTo(raw) === raw);
+    // Only a validated deep link from a protected page is evidence of an ended session.
+    setReturning(returnTarget(returnParam()) !== null);
   }, []);
 
-  function switchHref(target: "/sign-in" | "/sign-up"): string {
-    return `${target}?returnTo=${encodeURIComponent(safeReturnTo(returnParam()))}`;
+  function switchHref(path: "/sign-in" | "/sign-up"): string {
+    const target = returnTarget(returnParam());
+    return target === null ? path : `${path}?returnTo=${encodeURIComponent(target)}`;
   }
 
   async function submit(event: FormEvent) {
