@@ -11,15 +11,17 @@ import {
   Palette,
   Type,
 } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import type { RenderHistoryEntry, RunHistoryEntry } from "../../contracts/history-port";
+import type { RunHistoryEntry } from "../../contracts/history-port";
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
 import type { LibraryItem } from "../../media-library-contract";
 import { Dashboard } from "../dashboard";
 import { MediaPanel } from "../media/media-page";
 import { MediaDetail } from "../media/media-detail-page";
 import { RunPanel } from "../runs/run-pages";
+import { RenderWorkspace } from "../export/render-workspace";
 import { formatDate, useMessages, type Messages } from "../i18n";
 import {
   CreativeDefaults,
@@ -141,6 +143,7 @@ export function DemoProject({
   mediaId,
   runId,
   prompts,
+  renderJobId,
 }: {
   scenario: DemoScenarioSummary;
   projectId: string;
@@ -148,6 +151,7 @@ export function DemoProject({
   mediaId?: string;
   runId?: string;
   prompts?: boolean;
+  renderJobId?: string;
 }) {
   const t = useMessages();
   const workspace = useWorkspace();
@@ -175,7 +179,7 @@ export function DemoProject({
             actions={
               sampleProject ? (
                 <Button asChild variant="primary" size="lg">
-                  <a href={`/demo/projects/${encodeURIComponent(project.id)}/editor`}>
+                  <Link href={`/demo/projects/${encodeURIComponent(project.id)}/editor`}>
                     <ArrowRight
                       aria-hidden="true"
                       size={16}
@@ -183,7 +187,7 @@ export function DemoProject({
                       className="ui-mirror-rtl"
                     />
                     {t.project.exploreDemo}
-                  </a>
+                  </Link>
                 </Button>
               ) : (
                 <p className="max-w-xs text-sm text-text-secondary">{t.demo.sampleEditorOnly}</p>
@@ -209,10 +213,16 @@ export function DemoProject({
               sampleProject ? (
                 <RunPanel projectId={project.id} runId={runId} prompts={prompts} />
               ) : (
-                <DemoHistory kind="runs" projectId={project.id} />
+                <DemoRuns projectId={project.id} />
               )
             }
-            renders={<DemoHistory kind="renders" projectId={project.id} />}
+            renders={
+              <RenderWorkspace
+                project={project}
+                jobId={renderJobId}
+                timelineId={sampleProject ? scenario.timelineId : undefined}
+              />
+            }
             settings={
               <ProjectSettingsPanel
                 project={project}
@@ -283,35 +293,28 @@ function DemoMedia({ projectId }: { projectId: string }) {
   );
 }
 
-function DemoHistory({ kind, projectId }: { kind: "runs" | "renders"; projectId: string }) {
+function DemoRuns({ projectId }: { projectId: string }) {
   const t = useMessages();
   const workspace = useWorkspace();
-  const [entries, setEntries] = useState<readonly (RunHistoryEntry | RenderHistoryEntry)[] | null>(
-    null,
-  );
+  const [entries, setEntries] = useState<readonly RunHistoryEntry[] | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const call =
-      kind === "runs"
-        ? workspace.history.listRuns(projectId, { signal: controller.signal })
-        : workspace.history.listRenders(projectId, { signal: controller.signal });
-    void call.then((outcome) => {
+    void workspace.history.listRuns(projectId, { signal: controller.signal }).then((outcome) => {
       if (!controller.signal.aborted) setEntries(outcome.kind === "success" ? outcome.data : []);
     });
     return () => controller.abort();
-  }, [workspace, projectId, kind]);
-  const title = kind === "runs" ? t.project.runsTitle : t.project.rendersTitle;
+  }, [workspace, projectId]);
   return (
     <section
-      aria-labelledby={`demo-${kind}`}
+      aria-labelledby="demo-runs"
       className="mt-ui-8 grid max-w-2xl gap-ui-8 rounded-12 border border-border-default bg-surface p-ui-20"
     >
       <h2
-        id={`demo-${kind}`}
+        id="demo-runs"
         className="flex flex-wrap items-center gap-ui-8 text-latin-heading-3 font-semibold"
       >
         <History aria-hidden="true" size={20} strokeWidth={1.5} />
-        {title}
+        {t.project.runsTitle}
         <Badge tone="warning">Demo</Badge>
       </h2>
       {entries === null ? (
@@ -321,13 +324,8 @@ function DemoHistory({ kind, projectId }: { kind: "runs" | "renders"; projectId:
       ) : (
         <ul className="grid gap-ui-8 text-sm">
           {entries.map((entry) => (
-            <li
-              key={"runId" in entry ? entry.runId : entry.jobId}
-              className="flex flex-wrap gap-ui-8"
-            >
-              <span className="font-semibold">
-                {"summary" in entry ? entry.summary : entry.jobId}
-              </span>
+            <li key={entry.runId} className="flex flex-wrap gap-ui-8">
+              <span className="font-semibold">{entry.summary}</span>
               <span className="text-text-secondary">{entry.status}</span>
             </li>
           ))}

@@ -8,7 +8,7 @@ import { createDemoWorkspace, type DemoWorkspace } from "../infrastructure/demo/
 import { DemoGlobalProject, GlobalControls } from "../presentation/global/global-controls";
 import { OfflineBanner } from "../presentation/global/offline-banner";
 import { RouteLoading } from "../presentation/global/route-loading";
-import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { useWorkspaceMode, WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
 function browserDemoStorage(): DemoStorage | null {
   try {
@@ -26,6 +26,22 @@ type DemoState =
  * disposed — timers and subscriptions stopped — when the workspace unmounts.
  */
 export function DemoWorkspaceClient({
+  mode,
+  children,
+}: {
+  mode: DemoWorkspaceMode;
+  children: ReactNode;
+}) {
+  const parent = useWorkspaceMode();
+  if (parent?.kind === "demo" && parent.scenarioId === mode.scenarioId) return children;
+  return (
+    <DemoWorkspaceBoundary key={mode.scenarioId} mode={mode}>
+      {children}
+    </DemoWorkspaceBoundary>
+  );
+}
+
+function DemoWorkspaceBoundary({
   mode,
   children,
 }: {

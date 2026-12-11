@@ -4,6 +4,7 @@ import { browserProjectApi } from "../../../../presentation/browser-project-api"
 import { MediaDetail } from "../../../../presentation/media/media-detail-page";
 import { MediaPanel } from "../../../../presentation/media/media-page";
 import { RunPanel } from "../../../../presentation/runs/run-pages";
+import { RenderWorkspace } from "../../../../presentation/export/render-workspace";
 import { ProjectScreen, type ProjectTab } from "../../../../presentation/project-screen";
 import { AppShell } from "../../../../presentation/shell";
 import { hashFileInWorker } from "../../../../presentation/upload-hash";
@@ -15,12 +16,16 @@ export function LiveProjectRoute({
   demoEditorHref,
   deepLink,
   mediaId,
+  renderJobId,
+  renderTimelineId,
 }: {
   projectId: string;
   tab: ProjectTab;
   demoEditorHref: string | null;
   deepLink?: string;
   mediaId?: string;
+  renderJobId?: string;
+  renderTimelineId?: string;
 }) {
   const id = projectId.toLowerCase();
   const base = `/projects/${id}`;
@@ -46,6 +51,14 @@ export function LiveProjectRoute({
           )
         }
         runs={<RunPanel projectId={id} />}
+        renderRenders={(project) => (
+          <RenderWorkspace
+            key={`${project.id}:${renderJobId ?? ""}:${renderTimelineId ?? ""}`}
+            project={project}
+            jobId={renderJobId}
+            timelineId={renderTimelineId}
+          />
+        )}
       />
     </AppShell>
   );

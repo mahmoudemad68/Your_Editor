@@ -7,6 +7,8 @@ function install(name: string, value: unknown): void {
 }
 
 install("window", window);
+// next/link prefetching reads `self` (the browser global object); Node has no such global.
+install("self", globalThis);
 install("document", window.document);
 install("Event", window.Event);
 install("CustomEvent", window.CustomEvent);

@@ -69,6 +69,7 @@ export function ProjectScreen({
   demoEditorHref = null,
   renderMedia,
   runs,
+  renderRenders,
 }: {
   projectId: string;
   api: ProjectApi;
@@ -79,6 +80,7 @@ export function ProjectScreen({
   demoEditorHref?: string | null;
   renderMedia?: (project: ProjectRecord) => ReactNode;
   runs?: ReactNode;
+  renderRenders?: (project: ProjectRecord) => ReactNode;
 }) {
   const t = useMessages();
   const { state, setState, load } = useProject(api, projectId);
@@ -133,6 +135,7 @@ export function ProjectScreen({
             )
           }
           runs={runs}
+          renders={renderRenders?.(project)}
           settings={
             <ProjectSettingsPanel
               project={project}
