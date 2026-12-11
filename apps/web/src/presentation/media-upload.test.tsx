@@ -1094,16 +1094,16 @@ test("the inline uploader confirms discard and keeps the saved transfer on Cance
     const dialog = screen.getByRole("dialog", { name: "Discard resumable upload?" });
     assert.ok(dialog);
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    assert.equal(document.activeElement, cancel);
+    assert.ok(document.activeElement === cancel, "The safe Cancel action has focus");
     fireEvent.click(cancel);
     assert.equal(discarded, 0);
-    assert.equal(screen.queryByRole("dialog"), null);
+    assert.ok(!screen.queryByRole("dialog"));
     assert.ok(screen.getByText("Paused / interrupted. Completed parts are saved."));
     fireEvent.click(trigger);
     fireEvent.click(screen.getByRole("button", { name: "Discard upload" }));
     await screen.findByText("The upload was cancelled.");
     assert.equal(discarded, 1);
-    assert.equal(screen.queryByRole("button", { name: "Discard resumable upload" }), null);
+    assert.ok(!screen.queryByRole("button", { name: "Discard resumable upload" }));
   } finally {
     cleanup();
   }

@@ -9,7 +9,7 @@ type ReadMode = "unsampled" | "unbound" | "all";
 type InspectionWindow = {
   key: string;
   controller: AbortController;
-  inFlight: Set<string>;
+  inFlight: Map<string, Promise<void>>;
   discoveryPending: Set<string>;
 };
 
@@ -53,9 +53,8 @@ export function useLibraryInspection(
       const current = observed.current;
       if (!api || !current?.key) return;
       const { signal } = current.controller;
-      const load = (entry: string, id: string) => {
-        current.inFlight.add(entry);
-        void queue
+      const snapshot = (entry: string, id: string) =>
+        queue
           .run(signal, () => api.snapshot(projectId, id, signal))
           .then((job) => {
             if (signal.aborted) return;
@@ -64,17 +63,7 @@ export function useLibraryInspection(
           })
           .catch(() => {
             // Durable source state remains available if an inspection read fails.
-          })
-          .finally(() => {
-            current.inFlight.delete(entry);
-            if (
-              current.discoveryPending.delete(entry) &&
-              !signal.aborted &&
-              !Object.hasOwn(known.current, id)
-            )
-              load(entry, id);
           });
-      };
       for (const entry of current.key.split(",")) {
         const id = entry.split(":")[0]!;
         if (
@@ -82,9 +71,26 @@ export function useLibraryInspection(
           (mode === "unbound" && Object.hasOwn(known.current, id))
         )
           continue;
-        if (!current.inFlight.has(entry)) load(entry, id);
-        // A snapshot already under way may have started before the job was created.
-        else if (mode === "unbound") current.discoveryPending.add(entry);
+        const inFlight = current.inFlight.get(entry);
+        if (inFlight && (mode !== "unbound" || current.discoveryPending.has(entry))) continue;
+
+        // An earlier read may have started before job creation. Wait for it and check once
+        // more if it found no job. Only an event batch can schedule this follow-up.
+        let request: Promise<void>;
+        if (inFlight) {
+          current.discoveryPending.add(entry);
+          request = inFlight.then(async () => {
+            if (!signal.aborted && !Object.hasOwn(known.current, id)) await snapshot(entry, id);
+          });
+        } else {
+          request = snapshot(entry, id);
+        }
+        const tracked = request.finally(() => {
+          if (current.inFlight.get(entry) !== tracked) return;
+          current.inFlight.delete(entry);
+          current.discoveryPending.delete(entry);
+        });
+        current.inFlight.set(entry, tracked);
       }
     },
     [api, projectId, queue, record],
@@ -144,7 +150,7 @@ export function useLibraryInspection(
       const current = {
         key,
         controller: new AbortController(),
-        inFlight: new Set<string>(),
+        inFlight: new Map<string, Promise<void>>(),
         discoveryPending: new Set<string>(),
       };
       observed.current = current;

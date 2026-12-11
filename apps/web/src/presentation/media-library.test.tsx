@@ -411,6 +411,7 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     async snapshot(_project, id) {
       const first = !reads.includes(id);
       reads.push(id);
+      if (id === "m-1") return null;
       if (id !== "m-0") return makeJob(id, "Queued");
       if (first) {
         await new Promise<void>((resolve) => {
@@ -460,14 +461,13 @@ test("an unmatched burst discovers only current-page sources without a job", asy
       for (let index = 0; index < 12; index++) publish!(event);
       await new Promise((resolve) => setTimeout(resolve, 550));
     });
-    assert.equal(
-      reads.length,
-      24,
-      "discovery does not start a second request while the first is active",
-    );
+    assert.deepEqual(reads.slice(24), ["m-1"], "discovery waits for the active request");
     resolveInitial!();
     await within(card).findByText("Probing video streams");
-    assert.deepEqual(reads.slice(24), ["m-0"]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "a null snapshot schedules no further reads");
   } finally {
     resolveInitial?.();
     cleanup();
@@ -512,10 +512,9 @@ test("retry keeps focus on the source status, or the filter when the card stops 
     if (filterByFailure) fireEvent.change(filter, { target: { value: "failed" } });
     button.focus();
     fireEvent.click(button);
-    await waitFor(() =>
-      assert.equal(screen.queryByRole("button", { name: "Retry inspection" }), null),
-    );
-    if (filterByFailure) assert.equal(document.activeElement, filter);
+    await waitFor(() => assert.ok(!screen.queryByRole("button", { name: "Retry inspection" })));
+    if (filterByFailure)
+      assert.ok(document.activeElement === filter, "The status filter has focus");
     else assert.equal(document.activeElement?.textContent, "Queued");
     view.unmount();
   }
