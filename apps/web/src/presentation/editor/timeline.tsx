@@ -195,19 +195,22 @@ function Ruler({
   const count = Number(span / tick) + 1;
   return (
     <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
-      {Array.from({ length: count }, (_, index) => {
-        const at = BigInt(index) * tick;
-        return (
-          <span
-            key={index}
-            aria-hidden="true"
-            className="timecode absolute top-0 h-full border-l border-border-strong ps-ui-4 text-[11px] leading-6 text-text-secondary"
-            style={{ left: `${percent(at, span)}%` }}
-          >
-            {clockLabel(at)}
-          </span>
-        );
-      })}
+      {/* A tick at the very end would put its label past the edge; clip the decorative ticks
+          only, so the scrubber's focus indicator is never cut off. */}
+      <div aria-hidden="true" className="absolute inset-0 overflow-clip">
+        {Array.from({ length: count }, (_, index) => {
+          const at = BigInt(index) * tick;
+          return (
+            <span
+              key={index}
+              className="timecode absolute top-0 h-full border-l border-border-strong ps-ui-4 text-[11px] leading-6 text-text-secondary"
+              style={{ left: `${percent(at, span)}%` }}
+            >
+              {clockLabel(at)}
+            </span>
+          );
+        })}
+      </div>
       {/*
         The range input counts frame indexes, not microseconds: an index stays far below 2^53 for
         any duration the API accepts (2^53 µs is about 2.7e11 frames at 30 fps), so the browser's
