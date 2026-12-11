@@ -20,22 +20,23 @@ const TIMELINE = "018f6b6e-7c3a-7000-8000-000000000002";
 const CLIP = "018f6b6e-7c3a-7000-8000-000000000003";
 const MEDIA = "018f6b6e-7c3a-7000-8000-000000000004";
 
-const fixture = (sha = "a"): EditorTimeline => ({
+const fixture = (
+  sha = "a",
+  {
+    durationUs = "2000000",
+    frameRate = { numerator: "30", denominator: "1" },
+  }: { durationUs?: string; frameRate?: { numerator: string; denominator: string } } = {},
+): EditorTimeline => ({
   stateSha256: sha.repeat(64),
   timeline: {
     id: TIMELINE,
     projectId: PROJECT,
-    composition: {
-      width: 640,
-      height: 360,
-      durationUs: "2000000",
-      frameRate: { numerator: "30", denominator: "1" },
-    },
+    composition: { width: 640, height: 360, durationUs, frameRate },
     tracks: [
       {
         id: TIMELINE,
         clips: [
-          { id: CLIP, sourceId: MEDIA, inPoint: "0", outPoint: "2000000", timelineStartUs: "0" },
+          { id: CLIP, sourceId: MEDIA, inPoint: "0", outPoint: durationUs, timelineStartUs: "0" },
         ],
       },
     ],
@@ -182,6 +183,41 @@ test("keyboard trim and split use frame-snapped integer microseconds", async () 
   await waitFor(() => assert.equal(live.edits.length, 3));
   assert.equal(live.edits[2]!.operation, "split");
   assert.equal(live.edits[2]!.body.atUs, "100000");
+});
+
+test("scrubber Page keys step whole timecode seconds without drift at 29.97", async () => {
+  const ntsc = fixture("a", {
+    durationUs: "10000000",
+    frameRate: { numerator: "30000", denominator: "1001" },
+  });
+  renderLive(liveWorkspace({ reads: [ntsc] }));
+  await timelineRegion();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+  fireEvent.keyDown(scrubber, { key: "Home" });
+  for (let index = 0; index < 3; index += 1) fireEvent.keyDown(scrubber, { key: "PageUp" });
+  // Three presses are exactly 90 frames: drop-frame label 00:00:03;00, slider value 90.
+  assert.match(scrubber.getAttribute("aria-valuetext") ?? "", /^00:00:03;00 of 00:00:09;29/);
+  assert.equal(scrubber.value, "90");
+  fireEvent.keyDown(scrubber, { key: "PageDown" });
+  assert.match(scrubber.getAttribute("aria-valuetext") ?? "", /^00:00:02;00 of/);
+  assert.equal(scrubber.value, "60");
+});
+
+test("scrubbing and splitting above 2^53 µs keep every microsecond", async () => {
+  const durationUs = String(2n ** 53n + 1_000_000n);
+  const live = liveWorkspace({ reads: [fixture("a", { durationUs })] });
+  renderLive(live);
+  await timelineRegion();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+  fireEvent.keyDown(scrubber, { key: "End" });
+  fireEvent.keyDown(scrubber, { key: "ArrowLeft" });
+  // The slider counts frame indexes, which stay exact as doubles.
+  const frame = (BigInt(durationUs) * 30n) / 1_000_000n - 1n;
+  assert.equal(scrubber.value, String(frame));
+  clipButton().focus();
+  fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+  await waitFor(() => assert.equal(live.edits.length, 1));
+  assert.equal(live.edits[0]!.body.atUs, String((frame * 1_000_000n + 29n) / 30n));
 });
 
 test("clip context menu opens from the keyboard and explains unavailable actions", async () => {

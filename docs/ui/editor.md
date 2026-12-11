@@ -56,18 +56,18 @@ Port changes (additive, in `apps/web/src/contracts/`): `AgentPort.approveRun` pl
 
 Workspace shortcuts work while focus is in the editor and not in a text field, dialog or menu.
 
-| Keys                                                   | Action                                           |
-| ------------------------------------------------------ | ------------------------------------------------ |
-| Space                                                  | Play or pause the preview                        |
-| `,` `.` (Shift: 10 frames)                             | Previous or next frame                           |
-| ← → ↑ ↓ (Shift: 10 frames), Home, End, PgUp/PgDn (1 s) | On the timeline scrubber                         |
-| S                                                      | Split the selected clip at the playhead          |
-| `[` `]`                                                | Set the trim start or end draft to the playhead  |
-| Enter (in a trim or split field)                       | Apply that field                                 |
-| Shift+F10, Menu key, right click, `…` button           | Open the clip's actions                          |
-| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y                 | Undo, redo (where the workspace supports it)     |
-| ?                                                      | Keyboard shortcuts                               |
-| Esc                                                    | Close a menu, dialog or the compact media drawer |
+| Keys                                                                                                     | Action                                           |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Space                                                                                                    | Play or pause the preview                        |
+| `,` `.` (Shift: 10 frames)                                                                               | Previous or next frame                           |
+| ← → ↑ ↓ (Shift: 10 frames), Home, End, PgUp/PgDn (one timecode second: the nominal rate in whole frames) | On the timeline scrubber                         |
+| S                                                                                                        | Split the selected clip at the playhead          |
+| `[` `]`                                                                                                  | Set the trim start or end draft to the playhead  |
+| Enter (in a trim or split field)                                                                         | Apply that field                                 |
+| Shift+F10, Menu key, right click, `…` button                                                             | Open the clip's actions                          |
+| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y                                                                   | Undo, redo (where the workspace supports it)     |
+| ?                                                                                                        | Keyboard shortcuts                               |
+| Esc                                                                                                      | Close a menu, dialog or the compact media drawer |
 
 Pointer drag on the selected clip's edges only fills the trim draft; applying always goes through "Apply trim".
 
@@ -79,6 +79,7 @@ Pointer drag on the selected clip's edges only fills the trim draft; applying al
   - 30000/1001 (29.97) and 60000/1001 (59.94) use SMPTE drop-frame timecode, written `HH:MM:SS;FF` with a semicolon: labels `;00` and `;01` (`;00`–`;03` at 59.94) are skipped at every minute except each tenth, so labels stay aligned with wall-clock time.
   - Every other rate uses non-drop timecode `HH:MM:SS:FF`. At 24000/1001 (23.976) non-drop labels count frames, so they run 0.1 % behind wall-clock time (about 3.6 s per hour), as in other editors.
   - Hours are not wrapped at 24. Values above 2^53 µs stay exact because nothing is converted to a float.
+- The timeline scrubber's range input counts frame indexes, not microseconds, so its double-precision value is exact for any duration (2^53 µs is about 2.7 × 10^11 frames at 30 fps) and the playhead time comes back through `frameUs`. Page keys step a whole number of frames, so repeated presses never drift. Only display values use `Number`: clip and playhead positions as percentages, the pointer drag ratio (whose result is frame-snapped in BigInt) and the video element's `currentTime`.
 - Every edit sends the loaded `stateSha256`. A 409/412 keeps the draft, blocks further edits, and offers "Review saved version" (read-only comparison) and "Reload saved timeline". Nothing is overwritten silently.
 - Offline: edits are blocked with "Your draft stays on this page and was not saved." No success is claimed.
 - The time axis is `dir="ltr"` (`data-time-direction="ltr"`) in every interface direction. Caption text uses `dir="auto"`; Arabic captions get `lang="ar"` and the Arabic font.

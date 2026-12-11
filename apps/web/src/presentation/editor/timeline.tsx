@@ -35,6 +35,9 @@ import { type PreviewClock, usePreviewTime } from "./preview-clock";
 import {
   clampUs,
   clockLabel,
+  frameAt,
+  frameUs,
+  nominalFps,
   percent,
   seconds,
   snapToFrame,
@@ -177,7 +180,11 @@ function Ruler({
   const divisions = [1n, 2n, 5n, 10n, 15n, 30n, 60n, 120n, 300n, 600n, 1800n, 3600n].map(
     (n) => n * 1_000_000n,
   );
-  const tick = divisions.find((value) => value * 6n >= visible) ?? 3600_000_000n;
+  // About six labelled ticks per visible width; beyond an hour, whole hours (so very long
+  // timelines never mount millions of ticks).
+  const hour = 3600_000_000n;
+  const tick =
+    divisions.find((value) => value * 6n >= visible) ?? ((visible / 6n + hour - 1n) / hour) * hour;
   const count = Number(span / tick) + 1;
   return (
     <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
@@ -194,32 +201,47 @@ function Ruler({
           </span>
         );
       })}
+      {/*
+        The range input counts frame indexes, not microseconds: an index stays far below 2^53 for
+        any duration the API accepts (2^53 µs is about 2.7e11 frames at 30 fps), so the browser's
+        double-precision value is exact. Microseconds stay BigInt and come from frameUs().
+      */}
       <input
         type="range"
         aria-label="Timeline scrubber"
         aria-valuetext={`${timecode(current, rate)} of ${timecode(duration, rate)}`}
         min="0"
-        max={String(span)}
+        max={String(frameAt(span, rate))}
         step="1"
-        value={String(current > duration ? duration : current)}
+        value={String(frameAt(current > duration ? duration : current, rate))}
         disabled={duration === 0n}
         className="absolute inset-0 h-full w-full cursor-ew-resize appearance-none bg-transparent opacity-0 focus-visible:opacity-100 [&::-webkit-slider-thumb]:size-0"
         onChange={(event) => {
-          const at = BigInt(event.target.value);
-          clock.seek(clampUs(snapToFrame(at, rate), duration));
+          if (!/^[0-9]+$/.test(event.target.value)) return;
+          const at = frameUs(BigInt(event.target.value), rate);
+          clock.seek(clampUs(snapToFrame(clampUs(at, duration), rate), duration));
         }}
         onKeyDown={(event) => {
           let next: bigint | null = null;
           const now = clock.get();
-          const frames = event.shiftKey ? 10n : 1n;
-          if (event.key === "ArrowRight" || event.key === "ArrowUp")
+          // Arrows step one frame (Shift: ten); Page keys step one timecode second, which is a
+          // whole number of frames (the nominal rate), so repeated presses never drift.
+          const frames =
+            event.key === "PageUp" || event.key === "PageDown"
+              ? nominalFps(rate)
+              : event.shiftKey
+                ? 10n
+                : 1n;
+          if (event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "PageUp")
             next = stepFrameIndex(now, frames, rate, duration);
-          else if (event.key === "ArrowLeft" || event.key === "ArrowDown")
+          else if (
+            event.key === "ArrowLeft" ||
+            event.key === "ArrowDown" ||
+            event.key === "PageDown"
+          )
             next = stepFrameIndex(now, -frames, rate, duration);
           else if (event.key === "Home") next = 0n;
           else if (event.key === "End") next = duration;
-          else if (event.key === "PageUp") next = now + 1_000_000n;
-          else if (event.key === "PageDown") next = now - 1_000_000n;
           if (next === null) return;
           event.preventDefault();
           clock.seek(clampUs(snapToFrame(clampUs(next, duration), rate), duration));
