@@ -1,7 +1,7 @@
 import "./dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { FolderOpen, Settings } from "lucide-react";
 import { messagesFor } from "./i18n";
 import { ShellFrame, liveNavigation, type ShellNavGroup } from "./shell";
@@ -108,6 +108,68 @@ test("the drawer close button and choosing a destination close it", () => {
   fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("link", { name: "Projects" }));
   assert.equal(screen.queryByRole("dialog"), null);
+});
+
+/** A controllable `(max-width: 79.99rem)` media query for the drawer breakpoint. */
+function fakeDrawerQuery(matches: boolean) {
+  const listeners = new Set<() => void>();
+  const query = {
+    matches,
+    media: "(max-width: 79.99rem)",
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  };
+  const original = window.matchMedia;
+  window.matchMedia = (() => query) as unknown as typeof window.matchMedia;
+  return {
+    grow() {
+      query.matches = false;
+      act(() => {
+        for (const listener of [...listeners]) listener();
+      });
+    },
+    restore() {
+      window.matchMedia = original;
+    },
+  };
+}
+
+test("growing to the wide layout while the drawer is open moves focus to the current nav item", () => {
+  const viewport = fakeDrawerQuery(true);
+  try {
+    renderShell();
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    assert.ok(
+      document.activeElement === within(drawer).getByRole("button", { name: "Close menu" }),
+    );
+    viewport.grow();
+    assert.equal(screen.queryByRole("dialog"), null);
+    assert.equal(document.getElementById("main-content")?.hasAttribute("inert"), false);
+    // The toggle is hidden at this width, so focus goes to the current page's nav link, not <body>.
+    const current = within(screen.getByRole("navigation", { name: "Application" })).getByRole(
+      "link",
+      { name: "Projects" },
+    );
+    assert.ok(document.activeElement === current, "focus is on the current nav item");
+  } finally {
+    viewport.restore();
+  }
+});
+
+test("a nav item focused in the drawer keeps focus when the layout grows", () => {
+  const viewport = fakeDrawerQuery(true);
+  try {
+    renderShell();
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const signOut = within(screen.getByRole("dialog")).getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    viewport.grow();
+    assert.equal(screen.queryByRole("dialog"), null);
+    assert.ok(document.activeElement === signOut, "focus stays where the user put it");
+  } finally {
+    viewport.restore();
+  }
 });
 
 test("live navigation marks planned areas consistently and highlights the project section", () => {
