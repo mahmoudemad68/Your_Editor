@@ -26,7 +26,7 @@ import {
   type TimelineClipData,
 } from "./time";
 import type { TimelineItem } from "./track-model";
-import { CAPTION_GUIDES, type CaptionPlatform } from "./panels/caption-model";
+import { safeZoneLabel, type CaptionPlatform } from "./panels/caption-model";
 import { DemoCaptionOverlay, SafeZoneFrame } from "./panels/caption-preview";
 import { DemoEffectOverlay } from "./panels/demo-preview";
 
@@ -367,10 +367,8 @@ export function PreviewStage({
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
-          {captionPlatform} safe-zone guide{" "}
-          <bdi dir="ltr">
-            · L {CAPTION_GUIDES[captionPlatform].left}% · R {CAPTION_GUIDES[captionPlatform].right}%
-            · T {CAPTION_GUIDES[captionPlatform].top}% · B {CAPTION_GUIDES[captionPlatform].bottom}%
+          <bdi dir="ltr" lang="en">
+            {safeZoneLabel(captionPlatform)}
           </bdi>
         </p>
       ) : null}

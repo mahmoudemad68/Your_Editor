@@ -9,6 +9,11 @@ export const CAPTION_GUIDES = {
 } as const;
 export type CaptionPlatform = keyof typeof CAPTION_GUIDES;
 
+export function safeZoneLabel(platform: CaptionPlatform) {
+  const { left, right, top, bottom } = CAPTION_GUIDES[platform];
+  return `${platform} safe-zone guide · L ${left}% · R ${right}% · T ${top}% · B ${bottom}%`;
+}
+
 export const captionLanguage = (text: string) => (/\p{Script=Arabic}/u.test(text) ? "ar" : "en");
 export const blockText = (block: CaptionTrack["blocks"][number]) =>
   block.lines.map((line) => line.map((word) => word.text).join(" ")).join("\n");

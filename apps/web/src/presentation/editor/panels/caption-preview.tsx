@@ -8,6 +8,7 @@ import {
   CAPTION_GUIDES,
   captionLanguage,
   demoHighlight,
+  safeZoneLabel,
   type CaptionPlatform,
 } from "./caption-model";
 import { isHexColor } from "./caption-style";
@@ -115,7 +116,6 @@ export function CaptionGuide({
   highlight: boolean;
   demo: boolean;
 }) {
-  const { left, right, top, bottom } = CAPTION_GUIDES[platform];
   return (
     <figure className="grid gap-ui-8">
       <div className="relative isolate overflow-hidden rounded-6 bg-[#29252a] [container-type:inline-size] aspect-[16/9]">
@@ -123,9 +123,8 @@ export function CaptionGuide({
         <SampleText style={style} text={text} active={highlight ? 0 : -1} compact />
       </div>
       <figcaption className={panelNote}>
-        {platform} safe-zone guide{" "}
-        <bdi dir="ltr">
-          · L {left}% · R {right}% · T {top}% · B {bottom}%
+        <bdi dir="ltr" lang="en">
+          {safeZoneLabel(platform)}
         </bdi>
         <span className="block">
           {demo ? "Illustrative demo style sample" : "Caption style sample"}

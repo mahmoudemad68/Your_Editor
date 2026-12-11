@@ -11,7 +11,7 @@ export const panelField =
 export function PanelNotice({ children }: { children: ReactNode }) {
   return (
     <p className="ui-caption rounded-6 bg-status-info-surface p-ui-8 text-status-info-text">
-      {children}
+      <bdi dir="auto">{children}</bdi>
     </p>
   );
 }
