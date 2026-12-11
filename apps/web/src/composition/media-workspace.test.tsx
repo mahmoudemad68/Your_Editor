@@ -1,4 +1,7 @@
 import "../presentation/dom-setup";
+import type { InspectionJob } from "../job-contract";
+import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
+import { MediaDetail } from "../presentation/media/media-detail-page";
 import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -172,5 +175,80 @@ test("live runs show the planner capability without requesting run or prompt dat
     assert.deepEqual(requests, ["/api/projects"]);
   } finally {
     globalThis.fetch = fetch;
+  }
+});
+
+test("source details distinguish a rejection from an inspection failure and clear the old reason after retry", async () => {
+  const sample = demo();
+  const record = await sample.projects.getMediaDetails(PROJECT, SOURCE);
+  const projects = await sample.projects.listProjects();
+  assert.ok(record.ok && projects.ok);
+  const project = projects.data[0]!;
+  const original = record.data;
+  const job: InspectionJob = {
+    jobId: "old",
+    jobType: "media.inspect",
+    status: "Failed",
+    attempt: 1,
+    reason: "processing_failed",
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  try {
+    for (const rejected of [true, false]) {
+      const source = rejected
+        ? {
+            ...original,
+            validationStatus: "rejected" as const,
+            rejectionMessage: "The file is not recognized.",
+          }
+        : {
+            ...original,
+            inspectionStatus: "failed" as const,
+            validationStatus: "pending" as const,
+            inspectionError: "The video stream could not be read.",
+          };
+      const workspace = {
+        ...sample,
+        mode: LIVE_WORKSPACE_MODE,
+        projects: {
+          ...sample.projects,
+          getMediaDetails: async () => ({ ok: true as const, data: source }),
+        },
+        jobs: {
+          snapshot: async () => job,
+          retry: async (): Promise<InspectionJob> => ({
+            ...job,
+            jobId: "new",
+            status: "Queued",
+            createdAt: "2",
+            reason: null,
+          }),
+        },
+      };
+      const view = render(
+        <WorkspaceProvider capabilities={workspace}>
+          <MediaDetail project={project} mediaId={SOURCE} base="/projects/sample" />
+        </WorkspaceProvider>,
+      );
+      if (rejected) {
+        await screen.findByText("Source rejected");
+        assert.ok(screen.getByText("The file is not recognized."));
+        assert.equal(screen.queryByText("Inspection failed"), null);
+      } else {
+        await screen.findByText("The video stream could not be read.");
+        assert.ok(screen.getByText("Inspection failed"));
+        const retry = await screen.findByRole("button", { name: "Retry inspection" });
+        retry.focus();
+        fireEvent.click(retry);
+        await screen.findByText("Queued");
+        assert.equal(document.activeElement?.textContent, "Queued");
+        assert.equal(screen.queryByText("The video stream could not be read."), null);
+      }
+      view.unmount();
+    }
+  } finally {
+    sample.dispose();
   }
 });

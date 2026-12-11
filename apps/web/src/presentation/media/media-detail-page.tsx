@@ -167,11 +167,20 @@ export function MediaDetail({
     );
   const source = details.data.details;
   const filename = source.displayFilename ?? "Untitled media";
-  const readiness = item
-    ? mediaReadiness(item, job, demo)
-    : source.inspectionStatus === "failed"
-      ? "failed"
-      : "processing";
+  const readiness = mediaReadiness(
+    {
+      ...source,
+      ...(item?.demoStage && { demoStage: item.demoStage }),
+      previews: item?.previews ?? { proxy: false, poster: false, sprite: false },
+    },
+    job,
+    demo,
+  );
+  const rejected = source.validationStatus === "rejected";
+  const inspectionPending =
+    readiness === "queued" ||
+    readiness === "probing" ||
+    (readiness === "processing" && source.inspectionStatus === "failed");
   const overview = analysis?.kind === "success" ? analysis.data : undefined;
   const transcript = overview?.transcript;
   const analysisRetry = workspace.analysis.availability.requestRetry;
@@ -223,8 +232,12 @@ export function MediaDetail({
       {readiness === "failed" && (
         <Banner
           variant="error"
-          title="Inspection failed"
-          description={source.rejectionMessage ?? "This source could not be inspected."}
+          title={rejected ? "Source rejected" : "Inspection failed"}
+          description={
+            rejected
+              ? (source.rejectionMessage ?? "This source did not pass validation.")
+              : (source.inspectionError ?? "This source could not be inspected.")
+          }
         />
       )}
       <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -240,6 +253,7 @@ export function MediaDetail({
         <div className="grid min-w-0 gap-ui-16">
           <MediaDetailsPanel
             details={source}
+            inspectionPending={inspectionPending}
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             technical

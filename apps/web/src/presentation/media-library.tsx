@@ -540,7 +540,7 @@ export function MediaCard({
   const reason =
     item.validationStatus === "rejected"
       ? (item.rejectionMessage ?? "Media was rejected.")
-      : item.inspectionStatus === "failed"
+      : item.inspectionStatus === "failed" && (readiness === undefined || readiness === "failed")
         ? `Inspection failed${item.inspectionError ? `: ${item.inspectionError}` : "."}`
         : null;
   return (

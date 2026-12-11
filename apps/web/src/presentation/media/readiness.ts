@@ -14,7 +14,7 @@ export const readinessLabels = {
 } as const;
 
 export function mediaReadiness(
-  item: LibraryItem,
+  item: Pick<LibraryItem, "validationStatus" | "inspectionStatus" | "previews" | "demoStage">,
   job?: InspectionJob | null,
   demo = false,
 ): MediaReadiness {
@@ -26,14 +26,14 @@ export function mediaReadiness(
   )
     return "queued";
   if (item.inspectionStatus !== "completed" && job?.status === "Running") return "probing";
+  if (item.inspectionStatus !== "completed" && job?.status === "Completed") return "processing";
   if (
     item.inspectionStatus === "failed" ||
     (item.inspectionStatus === "pending" &&
       (job?.status === "Failed" || job?.status === "Cancelled"))
   )
     return "failed";
-  if (item.inspectionStatus === "pending")
-    return job?.status === "Completed" ? "processing" : "queued";
+  if (item.inspectionStatus === "pending") return "queued";
   if (
     item.validationStatus === "validated" &&
     (demo || (item.previews.proxy && item.previews.poster && item.previews.sprite))

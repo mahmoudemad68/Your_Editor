@@ -433,3 +433,50 @@ test("retry keeps focus on the source status, or the filter when the card stops 
     view.unmount();
   }
 });
+
+test("the card drops the old inspection error once a retry is accepted", async () => {
+  const failed = {
+    ...ITEM,
+    inspectionStatus: "failed",
+    inspectionError: "Old failure.",
+    validationStatus: "pending",
+  } as const;
+  const job: InspectionJob = {
+    jobId: "old",
+    jobType: "media.inspect",
+    status: "Failed",
+    attempt: 1,
+    reason: "processing_failed",
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  render(
+    <MediaLibrary
+      projectId="project"
+      api={api([failed])}
+      stream={stream}
+      jobApi={{
+        snapshot: async () => job,
+        retry: async () => ({
+          ...job,
+          jobId: "new",
+          status: "Queued",
+          createdAt: "2",
+          reason: null,
+        }),
+      }}
+      dedicated
+      canRetry
+    />,
+  );
+  try {
+    const button = await screen.findByRole("button", { name: "Retry inspection" });
+    assert.ok(screen.getByText("Inspection failed: Old failure."));
+    fireEvent.click(button);
+    await screen.findByText("Waiting for inspection");
+    assert.equal(screen.queryByText("Inspection failed: Old failure."), null);
+  } finally {
+    cleanup();
+  }
+});

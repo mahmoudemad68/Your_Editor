@@ -11,15 +11,16 @@ export function MediaDetailsPanel({
   refreshError,
   onRefresh,
   technical = false,
+  inspectionPending = false,
 }: {
   details: MediaDetails;
   refreshing: boolean;
   refreshError?: string | null;
   onRefresh: () => void;
   technical?: boolean;
+  inspectionPending?: boolean;
 }) {
-  const pending = details.inspectionStatus === "pending";
-  const failed = details.inspectionStatus === "failed";
+  const inspectionStatus = inspectionPending ? "pending" : details.inspectionStatus;
   return (
     <section
       className={`${technical ? "" : "mt-6"} min-w-0 rounded-8 border border-border-default bg-surface p-ui-16`}
@@ -43,7 +44,7 @@ export function MediaDetailsPanel({
         {details.displayFilename ?? "Unavailable"}
       </p>
       <p className="mt-2 text-sm">
-        Inspection <span className="text-paper">{details.inspectionStatus}</span>
+        Inspection <span className="text-paper">{inspectionStatus}</span>
       </p>
       <p className="mt-2 text-sm">
         {
@@ -54,17 +55,17 @@ export function MediaDetailsPanel({
           }[details.validationStatus]
         }
       </p>
-      {pending ? (
+      {inspectionStatus === "pending" ? (
         <p className="mt-2 max-w-xl text-sm text-muted">
           Inspection is pending. Live job status appears above as processing starts.
         </p>
       ) : null}
-      {failed ? (
+      {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
           {failureText(details.inspectionError)}
         </p>
       ) : null}
-      {details.rejectionMessage ? (
+      {!technical && details.rejectionMessage ? (
         <p className="mt-2 text-sm text-danger" role="alert">
           {details.rejectionMessage}
         </p>
