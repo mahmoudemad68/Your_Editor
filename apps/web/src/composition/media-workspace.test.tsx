@@ -70,8 +70,11 @@ test("demo run history renders authored items and exposes independent per-change
     const link = await screen.findByRole("link", { name: "45-second Reel edit" });
     assert.equal(screen.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected"), "true");
     const runId = link.getAttribute("href")!.split("/").at(-1)!;
+    assert.match(runId, /^demo_run_/);
+    assert.equal(screen.queryByText(runId, { exact: false }), null);
     view.rerender(app(runId));
     await screen.findByRole("heading", { name: "Applied changes" });
+    assert.equal(screen.queryByText(runId, { exact: false }), null);
     fireEvent.click(screen.getByRole("button", { name: "Undo Opening clip" }));
     await screen.findByText("Opening pause included");
     assert.ok(screen.getByRole("button", { name: "Undo Timeline length" }));

@@ -203,13 +203,16 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
                       {run.summary}
                     </a>
                   </h2>
-                  <p className="overflow-anywhere ui-caption text-text-secondary">
-                    <bdi dir="ltr" className="font-mono">
-                      {run.runId}
-                    </bdi>
-                    {run.approval && ` · ${decisions[run.approval]}`}
-                    {run.appliedCount !== undefined && ` · ${run.appliedCount} applied changes`}
-                  </p>
+                  {(run.approval || run.appliedCount !== undefined) && (
+                    <p className="overflow-anywhere ui-caption text-text-secondary">
+                      {[
+                        run.approval && decisions[run.approval],
+                        run.appliedCount !== undefined && `${run.appliedCount} applied changes`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
                 </div>
                 <RunBadge status={run.status} />
               </li>
@@ -333,11 +336,6 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
               <h2 className="text-3xl font-semibold tracking-tight">
                 {audit?.title ?? "Sample run"}
               </h2>
-              <p className="ui-caption mt-ui-8 text-text-secondary">
-                <bdi dir="ltr" className="font-mono">
-                  {run.runId}
-                </bdi>
-              </p>
             </div>
             <RunBadge status={run.status} />
           </header>
