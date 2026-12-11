@@ -12,7 +12,18 @@ import { Button } from "../ui/button";
 import type { EditIntent } from "./edit-guard";
 import type { EditorController } from "./use-editor-controller";
 
-function ActivityList({ history, projectId }: { history: HistoryPort | null; projectId: string }) {
+function ActivityList({
+  mode,
+  history,
+  projectId,
+  refreshKey,
+}: {
+  mode: "live" | "demo";
+  history: HistoryPort | null;
+  projectId: string;
+  /** Changes when a job or the saved state changes, so the list reads the history again. */
+  refreshKey: string;
+}) {
   const [renders, setRenders] = useState<readonly RenderHistoryEntry[] | null>(null);
   const [runs, setRuns] = useState<readonly RunHistoryEntry[] | null>(null);
   const available = Boolean(
@@ -30,16 +41,18 @@ function ActivityList({ history, projectId }: { history: HistoryPort | null; pro
       if (runOutcome.kind === "success") setRuns(runOutcome.data);
     });
     return () => controller.abort();
-  }, [history, available, projectId]);
+  }, [history, available, projectId, refreshKey]);
   if (!available)
     return (
       <p className="ui-caption text-text-secondary">
         Project activity history is not available yet. The current export stays listed here.
       </p>
     );
+  // Demo history only ever holds simulated work; say so on every entry.
+  const kind = (label: string) => (mode === "demo" ? `${label} (simulated)` : label);
   const entries = [
-    ...(runs ?? []).map((run) => `Plan · ${run.summary} · ${run.status}`),
-    ...(renders ?? []).map((render) => `Render · ${render.status}`),
+    ...(runs ?? []).map((run) => `${kind("Plan")} · ${run.summary} · ${run.status}`),
+    ...(renders ?? []).map((render) => `${kind("Render")} · ${render.status}`),
   ];
   return entries.length === 0 ? (
     <p className="ui-caption text-text-secondary">No activity in this sample workspace yet.</p>
@@ -115,7 +128,9 @@ export function ActivityDrawer({
           Activity &amp; exports
         </Button>
         <span className="ui-caption text-text-secondary">
-          {job ? `Export ${job.status.toLocaleLowerCase()}` : "No active jobs"}
+          {job
+            ? `${mode === "demo" ? "Simulated export" : "Export"} ${job.status.toLocaleLowerCase()}`
+            : "No active jobs"}
         </span>
         {stored ? (
           <Button
@@ -217,7 +232,12 @@ export function ActivityDrawer({
               : "Create a timeline to render an export."}
           </p>
         )}
-        <ActivityList history={history} projectId={projectId} />
+        <ActivityList
+          mode={mode}
+          history={history}
+          projectId={projectId}
+          refreshKey={`${job?.jobId ?? ""}:${job?.status ?? ""}:${stored?.stateSha256 ?? ""}`}
+        />
       </div>
     </section>
   );

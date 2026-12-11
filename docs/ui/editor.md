@@ -88,6 +88,8 @@ Pointer drag on the selected clip's edges only fills the trim draft; applying al
 - Offline: edits are blocked with "Your draft stays on this page and was not saved." No success is claimed.
 - The time axis is `dir="ltr"` (`data-time-direction="ltr"`) in every interface direction. The playback transport (previous frame, play, next frame, time, volume) is also `dir="ltr"`, so frame-step direction matches the time axis, while the panels around it mirror. Caption text uses `dir="auto"`; Arabic captions get `lang="ar"` and the Arabic font.
 
+The activity drawer reads project history again whenever the current export or the saved state changes. In the demo, every entry and the export summary are labelled simulated (for example "Render (simulated) · Completed").
+
 ## Performance
 
 - The playhead and current time subscribe to `preview-clock` and write a CSS transform or text directly; a playhead move does not re-render the timeline.

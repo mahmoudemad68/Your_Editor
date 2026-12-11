@@ -521,6 +521,34 @@ test("demo assistant plan waits for approval, applies, highlights and undoes", a
   }
 });
 
+test("demo activity drawer lists the simulated render once it exists", async () => {
+  const scenario = demoScenarioSummaries()[0]!;
+  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  assert.ok(demo);
+  try {
+    render(
+      <WorkspaceProvider capabilities={demo}>
+        <DemoEditor scenario={scenario} />
+      </WorkspaceProvider>,
+    );
+    await timelineRegion();
+    const drawer = screen.getByRole("region", { name: "Activity and exports" });
+    assert.ok(within(drawer).getByText("No activity in this sample workspace yet."));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Render saved timeline" }));
+    const list = await within(drawer).findByRole(
+      "list",
+      { name: "Recent activity" },
+      { timeout: 4000 },
+    );
+    await waitFor(() => assert.match(list.textContent ?? "", /Render \(simulated\) · Completed/), {
+      timeout: 4000,
+    });
+    assert.match(drawer.textContent ?? "", /Simulated export completed/);
+  } finally {
+    demo.dispose();
+  }
+});
+
 test("demo clip actions without a prepared result are disabled with the demo reason", async () => {
   const scenario = demoScenarioSummaries()[0]!;
   const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
