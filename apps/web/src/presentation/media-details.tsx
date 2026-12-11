@@ -41,7 +41,8 @@ export function MediaDetailsPanel({
         </p>
       ) : null}
       <p className="overflow-anywhere mt-2 text-sm text-muted">
-        {details.displayFilename ?? "Unavailable"}
+        {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
+        <bdi>{details.displayFilename ?? "Unavailable"}</bdi>
       </p>
       <p className="mt-2 text-sm">
         Inspection <span className="text-paper">{inspectionStatus}</span>

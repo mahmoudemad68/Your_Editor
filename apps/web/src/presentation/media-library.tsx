@@ -437,6 +437,7 @@ export function MediaCard({
 }) {
   const arabic = useArabicMedia();
   const status = libraryStatus(item);
+  // TODO(QA-UIB5-2/11): Apply the shared filename display helper to visible text and accessible names.
   const filename = item.displayFilename ?? "Untitled media";
   const previewTarget = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);

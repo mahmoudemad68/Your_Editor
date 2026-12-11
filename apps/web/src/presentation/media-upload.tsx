@@ -505,8 +505,9 @@ export function MediaWorkspace({
       {savedUpload ? (
         <div className="mb-4 rounded-lg border border-line p-4" aria-live="polite">
           <p className="text-sm">
-            Resume {savedUpload.filename}. Reselect the same video to verify its SHA-256 and upload
-            only missing parts.
+            Resume {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
+            <bdi>{savedUpload.filename}</bdi>. Reselect the same video to verify its SHA-256 and
+            upload only missing parts.
           </p>
           {!busyRef.current && selectedFile.current ? (
             <Button
@@ -744,6 +745,7 @@ function UploadStatus({
         <div className="mt-ui-12 rounded-8 border border-border-default bg-surface p-ui-12">
           {"name" in phase ? (
             <p className="overflow-anywhere text-sm">
+              {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper to this filename and the progress name. */}
               <bdi className="overflow-anywhere">{phase.name}</bdi>{" "}
               {"size" in phase ? <bdi dir="ltr">{formatBytes(phase.size)}</bdi> : ""}
             </p>

@@ -168,6 +168,7 @@ export function MediaDetail({
       </div>
     );
   const source = details.data.details;
+  // TODO(QA-UIB5-2/11): Apply the shared filename display helper to visible text and accessible names.
   const filename = source.displayFilename ?? "Untitled media";
   const readiness = mediaReadiness(
     {
