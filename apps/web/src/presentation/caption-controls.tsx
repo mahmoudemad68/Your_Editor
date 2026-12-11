@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { isDemoIdentifier } from "../contracts/workspace-mode";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
 import type { ApiResult } from "../project-contract";
@@ -161,6 +161,8 @@ export function useCaptionControls({
     style,
     setStyle,
     edit,
+    /** A style change that is not saved yet. */
+    dirty: draft?.key === styleKey && JSON.stringify(draft.style) !== JSON.stringify(savedStyle),
     blocked: disabled || busy || isolated,
   };
 }
@@ -176,6 +178,9 @@ export function CaptionControlsForm({
 }) {
   const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
   const invalid = !validCaptionColors(style);
+  const reasonId = useId();
+  // QA-UIB3R-1: every disabled command names its reason, visibly and as its description.
+  const describedBy = reason ? reasonId : undefined;
   return (
     <section
       aria-label="Word-synchronized captions"
@@ -185,11 +190,16 @@ export function CaptionControlsForm({
       <p className={panelNote} dir="auto">
         Captions follow retained source content and require completed Small speech analysis.
       </p>
-      {reason ? <p className="ui-caption text-status-warning-text">{reason}</p> : null}
+      {reason ? (
+        <p id={reasonId} className="ui-caption text-status-warning-text">
+          {reason}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-ui-8">
         <Button
           size="sm"
           disabled={blocked || invalid || Boolean(existing)}
+          aria-describedby={describedBy}
           onClick={() => void edit("add")}
         >
           Add word-synchronized captions
@@ -198,11 +208,17 @@ export function CaptionControlsForm({
           size="sm"
           variant="primary"
           disabled={blocked || invalid || !existing}
+          aria-describedby={describedBy}
           onClick={() => void edit("style")}
         >
           Update caption style
         </Button>
-        <Button size="sm" disabled={blocked} onClick={() => void edit("undo")}>
+        <Button
+          size="sm"
+          disabled={blocked}
+          aria-describedby={describedBy}
+          onClick={() => void edit("undo")}
+        >
           Undo last caption edit
         </Button>
       </div>

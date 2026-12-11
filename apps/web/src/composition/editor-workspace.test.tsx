@@ -231,6 +231,16 @@ test("scrubbing and splitting above 2^53 µs keep every microsecond", async () =
   assert.equal(live.edits[0]!.body.atUs, String((frame * 1_000_000n + 29n) / 30n));
 });
 
+/** Opens the export dialog from the drawer and starts the render of the saved timeline. */
+async function startRender(scope: HTMLElement = document.body) {
+  fireEvent.click(within(scope).getByRole("button", { name: "Render saved timeline" }));
+  const dialog = await screen.findByRole("dialog", { name: "Export video" });
+  // Live: "Start render". Demo: the simulated "Render sample MP4".
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: /^(Start render|Render sample MP4)$/ }),
+  );
+}
+
 const announced = (text: RegExp) =>
   screen.getAllByRole("status").some((node) => text.test(node.textContent ?? ""));
 
@@ -245,7 +255,7 @@ test("no edit runs while an export renders, and the running export stays tracked
   const live = liveWorkspace();
   renderLive(live);
   await timelineRegion();
-  fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
+  await startRender();
   const job = await screen.findByRole("region", { name: "Export job" });
   assert.ok(within(job).getByRole("button", { name: "Cancel render" }));
   playheadIntoClip();
@@ -272,7 +282,7 @@ test("no edit runs while an export renders, and the running export stays tracked
   assert.ok(screen.getByRole("region", { name: "Export job" }), "export still tracked");
   assert.match(
     screen.getByRole("region", { name: "Activity and exports" }).textContent ?? "",
-    /Export queued/,
+    /Export in progress/,
   );
 });
 
@@ -489,6 +499,12 @@ test("demo assistant plan waits for approval, applies, highlights and undoes", a
       { timeout: 4000 },
     );
     assert.ok(within(panel).getByText("Needs approval"));
+    // QA-UII1-4: each plan line is run content in its own direction-isolated span.
+    const conversation = within(panel).getByRole("list", { name: "Conversation" });
+    const lines = conversation.querySelectorAll("ul > li");
+    assert.ok(lines.length > 0);
+    for (const line of lines)
+      assert.equal(line.querySelector(":scope > bdi")?.getAttribute("dir"), "auto");
     assert.equal(region.getAttribute("data-timeline-sha256"), original, "nothing applied yet");
     fireEvent.click(approve);
     const undo = await within(panel).findByRole(
@@ -533,8 +549,11 @@ test("demo activity drawer lists the simulated render once it exists", async () 
     );
     await timelineRegion();
     const drawer = screen.getByRole("region", { name: "Activity and exports" });
+    // The scenario has archived sample runs; the drawer lists only this session's activity.
+    const runs = await demo.history.listRuns(scenario.projectId);
+    assert.ok(runs.kind === "success" && runs.data.some((run) => run.archived));
     assert.ok(within(drawer).getByText("No activity in this sample workspace yet."));
-    fireEvent.click(within(drawer).getByRole("button", { name: "Render saved timeline" }));
+    await startRender(drawer);
     const list = await within(drawer).findByRole(
       "list",
       { name: "Recent activity" },
@@ -544,7 +563,10 @@ test("demo activity drawer lists the simulated render once it exists", async () 
     await waitFor(
       () => {
         assert.match(list.textContent ?? "", /Render \(simulated\) · Completed/);
-        assert.match(drawer.textContent ?? "", /Simulated export completed/);
+        assert.doesNotMatch(list.textContent ?? "", /Plan \(simulated\)/);
+        const job = within(drawer).getByRole("region", { name: "Export job" });
+        assert.equal(within(job).getAllByRole("status")[0]!.textContent, "Completed");
+        assert.match(drawer.textContent ?? "", /No active jobs/);
       },
       { timeout: 4000 },
     );
@@ -577,4 +599,114 @@ test("demo clip actions without a prepared result are disabled with the demo rea
   } finally {
     demo.dispose();
   }
+});
+
+test("an unsaved trim draft blocks the export dialog and sends no render (QA-Q8)", async () => {
+  const live = liveWorkspace();
+  let renders = 0;
+  const render0 = live.workspace.editor.render;
+  live.workspace.editor.render = (async (...args: Parameters<EditorApi["render"]>) => {
+    renders += 1;
+    return render0(...args);
+  }) as EditorApi["render"];
+  renderLive(live);
+  await timelineRegion();
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
+  const dialog = await screen.findByRole("dialog", { name: "Export video" });
+  assert.ok(within(dialog).getByText("Save your timeline changes before starting a render."));
+  const start = within(dialog).getByRole("button", { name: "Start render" }) as HTMLButtonElement;
+  assert.equal(start.disabled || start.getAttribute("aria-disabled") === "true", true);
+  fireEvent.click(start);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(renders, 0, "no render request with an unsaved draft");
+});
+
+test("the project bar Export opens the dialog; a completed export opens and downloads", async () => {
+  const live = liveWorkspace();
+  live.workspace.editor.job = (async () => ({
+    ok: true,
+    data: { jobId: MEDIA, status: "Completed", attempt: 0, updatedAt: "2" },
+  })) as EditorApi["job"];
+  live.workspace.editor.render = (async () => ({
+    ok: true,
+    data: { jobId: MEDIA, status: "Completed", attempt: 0, updatedAt: "2" },
+  })) as EditorApi["render"];
+  renderLive(live);
+  await timelineRegion();
+  const bar = screen.getByRole("region", { name: "Project bar" });
+  fireEvent.click(within(bar).getByRole("button", { name: "Export" }));
+  const dialog = await screen.findByRole("dialog", { name: "Export video" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start render" }));
+  const job = await screen.findByRole("region", { name: "Export job" });
+  assert.equal(job.getAttribute("data-export-job-id"), MEDIA);
+  const open = await within(job).findByRole("button", { name: "Open export" });
+  fireEvent.click(open);
+  const download = await within(job).findByRole("link", { name: "Download MP4" });
+  assert.equal(download.getAttribute("href"), "d");
+});
+
+test("inside a workspace the editor leaves ? to the global shortcut and its preference", async () => {
+  const live = liveWorkspace();
+  renderLive(live);
+  await timelineRegion();
+  // The global controls (mounted in the project bar under the Next.js router) own "?" and its
+  // on/off preference; the editor neither opens its own dialog nor consumes the key.
+  const event = new KeyboardEvent("keydown", { key: "?", bubbles: true, cancelable: true });
+  document.body.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(screen.queryByRole("dialog", { name: "Keyboard shortcuts" }), null);
+  // The timeline toolbar button still opens the editor's full list.
+  fireEvent.click(screen.getByRole("button", { name: "Shortcuts" }));
+  assert.ok(await screen.findByRole("dialog", { name: "Keyboard shortcuts" }));
+});
+
+test("caption commands name their disabled reason as visible text and description", async () => {
+  const live = liveWorkspace();
+  renderLive(live);
+  await timelineRegion();
+  await startRender();
+  await screen.findByRole("region", { name: "Export job" });
+  const captions = screen.getByRole("region", { name: "Word-synchronized captions" });
+  for (const name of [
+    "Add word-synchronized captions",
+    "Update caption style",
+    "Undo last caption edit",
+  ]) {
+    const button = within(captions).getByRole("button", { name }) as HTMLButtonElement;
+    assert.equal(button.disabled, true, name);
+    const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    assert.match(reason?.textContent ?? "", /An export is rendering/, name);
+  }
+});
+
+test("a viewer sees why Create timeline from video is disabled", async () => {
+  const live = liveWorkspace();
+  live.workspace.projects.listProjects = (async () => ({
+    ok: true,
+    data: [{ id: PROJECT, name: "Launch interview", role: "viewer" }],
+  })) as never;
+  render(
+    <WorkspaceProvider capabilities={live.workspace}>
+      <ManualEditor projectId={PROJECT} mediaId={MEDIA} />
+    </WorkspaceProvider>,
+  );
+  const create = await screen.findByRole("button", { name: "Create timeline from video" });
+  await waitFor(() => assert.ok(create.getAttribute("aria-describedby")));
+  const reason = document.getElementById(create.getAttribute("aria-describedby")!);
+  assert.equal(reason?.textContent, "You have view access only. Editing is disabled.");
+});
+
+test("a project name with bidi controls is displayed cleaned and isolated", async () => {
+  const live = liveWorkspace();
+  live.workspace.projects.listProjects = (async () => ({
+    ok: true,
+    data: [{ id: PROJECT, name: "\u202Eevil\u202C name", role: "owner" }],
+  })) as never;
+  renderLive(live);
+  await timelineRegion();
+  const bar = screen.getByRole("region", { name: "Project bar" });
+  const crumb = await within(bar).findByText("evil name");
+  assert.equal(crumb.tagName, "BDI");
+  assert.equal(crumb.getAttribute("dir"), "auto");
 });

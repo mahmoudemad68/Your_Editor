@@ -2,6 +2,7 @@
 
 import type { CaptionTrack } from "../../editor-contract";
 import { cn } from "../cn";
+import { displayTextOr } from "../text/display-text";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/surfaces";
@@ -250,7 +251,9 @@ export function Inspector({
             </label>
             <dl className="grid gap-ui-8">
               <PropertyRow label="Source">
-                <bdi dir="auto">{sourceName(clip.sourceId) ?? "Saved source"}</bdi>
+                <bdi dir="auto">
+                  {displayTextOr(sourceName(clip.sourceId) ?? "", "Saved source")}
+                </bdi>
               </PropertyRow>
               <PropertyRow label="Source in">{timecode(BigInt(clip.inPoint), rate)}</PropertyRow>
               <PropertyRow label="Source out">{timecode(BigInt(clip.outPoint), rate)}</PropertyRow>

@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
+import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { SearchField } from "../ui/fields";
 import { timecode, type FrameRate, type TimelineClipData } from "./time";
@@ -207,7 +208,7 @@ function MediaPanel({
                     <Film size={14} aria-hidden="true" />
                   )}
                   <bdi dir="auto" className="truncate">
-                    {item.displayFilename ?? "Untitled media"}
+                    {displayTextOr(item.displayFilename ?? "", "Untitled media")}
                   </bdi>
                 </span>
                 <span className="ui-caption timecode text-text-secondary">

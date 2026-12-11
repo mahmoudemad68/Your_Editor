@@ -56,7 +56,7 @@ const api = { read: (_project, timelineId, signal) => new Promise(resolve => rea
 const host = document.createElement("div"); document.body.append(host);
 const root = createRoot(host);
 const render = timelineId => root.render(React.createElement(ManualEditor, {
-  projectId: project, initialTimelineId: timelineId, api, stream: { subscribe: () => () => {} }
+  projectId: project, initialTimelineId: timelineId, api
 }));
 const reload = async () => { fireEvent.click(getByRole(document.body, "button", { name: "Reload saved timeline" })); await tick(); flush("pending-read"); assert.deepEqual(disabled(), [true, true, true]); };
 const respond = async (index, result, phase, paint = false) => {
@@ -198,7 +198,6 @@ const fixture = (): EditorTimeline => ({
     ],
   },
 });
-const stream = { subscribe: () => () => {} };
 test("caption form restores saved style and preserves fields outside the edited controls", async () => {
   const stored = fixture();
   const original: CaptionStyle = {
@@ -350,7 +349,7 @@ test("trim submits the saved basis and canonical times; a stale response cannot 
     calls.push({ project, id, operation, body });
     return { ok: false, status: 409, message: "Reload the timeline." };
   };
-  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} stream={stream} />);
+  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} />);
   await screen.findByRole("region", { name: "Timeline" });
   fireEvent.change(screen.getByLabelText("Trim start (timeline seconds)"), {
     target: { value: "0.300001" },
@@ -381,7 +380,7 @@ test("trim submits the saved basis and canonical times; a stale response cannot 
 });
 test("a metadata-only reload must not overwrite draft trim and split coordinates", async () => {
   cleanup();
-  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={api()} stream={stream} />);
+  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={api()} />);
   await screen.findByRole("region", { name: "Timeline" });
   fireEvent.change(screen.getByLabelText("Trim end (timeline seconds)"), {
     target: { value: "1.6" },
@@ -417,7 +416,7 @@ test("time entry is disabled during a pending response and draft coordinates sur
       : new Promise((resolve) => {
           resume = resolve;
         });
-  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} stream={stream} />);
+  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} />);
   await screen.findByRole("region", { name: "Timeline" });
   fireEvent.change(screen.getByLabelText("Trim end (timeline seconds)"), {
     target: { value: "1.6" },
@@ -444,34 +443,6 @@ test("time entry is disabled during a pending response and draft coordinates sur
   cleanup();
 });
 
-test("a completed export is fetched explicitly and cleared by a subsequent edit", async () => {
-  cleanup();
-  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={api()} stream={stream} />);
-  await screen.findByRole("region", { name: "Timeline" });
-  await waitFor(() =>
-    assert.equal(
-      (screen.getByRole("button", { name: "Render saved timeline" }) as HTMLButtonElement).disabled,
-      false,
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
-  const open = await screen.findByRole("button", { name: "Open export" });
-  await waitFor(() => assert.equal((open as HTMLButtonElement).disabled, false));
-  fireEvent.click(open);
-  const download = await screen.findByRole("link", { name: "Download MP4" });
-  assert.equal(download.getAttribute("href"), "https://storage.test/download");
-  await waitFor(() =>
-    assert.equal(
-      (screen.getByRole("button", { name: "Apply trim" }) as HTMLButtonElement).disabled,
-      false,
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Apply trim" }));
-  await waitFor(() => assert.ok(screen.queryByRole("link", { name: "Download MP4" }) === null));
-  assert.equal(screen.queryByRole("region", { name: "Export job" }), null);
-  cleanup();
-});
-
 test("unmount aborts the timeline read and denied refresh clears previously loaded content", async () => {
   cleanup();
   const pending = api();
@@ -480,9 +451,7 @@ test("unmount aborts the timeline read and denied refresh clears previously load
     signal = requestSignal;
     return new Promise<never>(() => {});
   };
-  const mounted = render(
-    <ManualEditor projectId={PROJECT} initialTimelineId={ID} api={pending} stream={stream} />,
-  );
+  const mounted = render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={pending} />);
   await waitFor(() => assert.ok(signal));
   mounted.unmount();
   assert.equal(signal?.aborted, true);
@@ -492,7 +461,7 @@ test("unmount aborts the timeline read and denied refresh clears previously load
     ++reads === 1
       ? { ok: true, data: fixture() }
       : { ok: false, status: 403, message: "Access revoked." };
-  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} stream={stream} />);
+  render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} />);
   await screen.findByRole("region", { name: "Timeline" });
   fireEvent.click(screen.getByRole("button", { name: "Reload saved timeline" }));
   await screen.findByRole("alert");

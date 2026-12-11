@@ -118,6 +118,13 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     [live.projectSettings.update(PROJECT, { targetPlatform: "reels" }), "NO_BACKEND_API"],
     [live.analysis.requestRetry(PROJECT, MEDIA), "NO_WEB_ROUTE"],
     [live.exports.validateOutput(PROJECT, MEDIA), "NO_WEB_ROUTE"],
+    // QA-UII1-6: live approval, timeline undo/redo and the sample archive have no backend.
+    [live.agent.approveRun(PROJECT, MEDIA), "PLANNER_NOT_CONFIGURED"],
+    [live.history.undoTimeline(PROJECT, TIMELINE, "a".repeat(64)), "NO_BACKEND_API"],
+    [live.history.redoTimeline(PROJECT, TIMELINE, "a".repeat(64)), "NO_BACKEND_API"],
+    [live.history.listPromptSummaries!(PROJECT), "DEMO_ONLY"],
+    [live.history.undoRunChange!(PROJECT, MEDIA, "change"), "DEMO_ONLY"],
+    [live.history.revertRun!(PROJECT, MEDIA), "DEMO_ONLY"],
     [
       live.captions.proposeCorrection(PROJECT, TIMELINE, {
         trackId: TIMELINE,

@@ -4,6 +4,7 @@ import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -18,10 +19,14 @@ import type {
 import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { EditorApi } from "../../editor-contract";
-import type { JobEventStream } from "../../job-contract";
 import type { LibraryItem } from "../../media-library-contract";
 import { CaptionControlsForm, useCaptionControls } from "../caption-controls";
 import { cn } from "../cn";
+import type { ExportBlocker } from "../export/export-model";
+import { GlobalControls } from "../global/global-controls";
+import { OfflineBanner } from "../global/offline-banner";
+import { useMessages } from "../i18n";
+import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
 import { Tabs } from "../ui/tabs";
@@ -128,16 +133,15 @@ export function EditorWorkspace({
   mediaId,
   initialTimelineId,
   api,
-  stream,
   workspace,
 }: {
   projectId: string;
   mediaId?: string;
   initialTimelineId?: string;
   api: EditorApi;
-  stream: JobEventStream;
   workspace: WorkspaceCapabilities | null;
 }) {
+  const { language } = useMessages();
   const mode = workspace?.mode.kind ?? "live";
   const history = workspace?.history ?? null;
   const [chosenMedia, setChosenMedia] = useState<string | null>(null);
@@ -146,7 +150,6 @@ export function EditorWorkspace({
     ...((chosenMedia ?? mediaId) ? { mediaId: (chosenMedia ?? mediaId)! } : {}),
     ...(initialTimelineId ? { initialTimelineId } : {}),
     api,
-    stream,
     history,
     // Read at call time, after this render has computed the role and the lane flags.
     access: () => ({
@@ -196,11 +199,6 @@ export function EditorWorkspace({
     }
   });
 
-  const jobId = controller.job?.jobId;
-  useEffect(() => {
-    if (jobId) setDrawerOpen(true);
-  }, [jobId]);
-
   useEffect(() => {
     const projects = workspace?.projects;
     if (!projects) return;
@@ -249,6 +247,10 @@ export function EditorWorkspace({
   const captionVisible = activeTool === "captions";
   const readOnly = project?.role === "viewer";
   const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
+  const projectName = displayTextOr(
+    project?.name ?? "",
+    mode === "demo" ? "Sample project" : "Project",
+  );
   const aiChanged =
     controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
   const captionLane = lanes.find((lane) => lane.kind === "caption");
@@ -507,6 +509,8 @@ export function EditorWorkspace({
     }
     if (mod || event.altKey) return;
     if (event.key === "?") {
+      // In a workspace the global shortcut owns "?" and its on/off preference (UI-B9a).
+      if (workspace) return;
       event.preventDefault();
       setShortcutsOpen(true);
     } else if (event.key === " " && !target?.closest("button, a, [role='tab'], [role='radio']")) {
@@ -530,6 +534,19 @@ export function EditorWorkspace({
   }, []);
 
   const backHref = mode === "demo" ? "/demo" : `/projects/${encodeURIComponent(projectId)}`;
+  const createReason = guard("create");
+  const createReasonId = useId();
+  // What the export dialog must refuse in addition to the reasons it derives itself.
+  const exportBlockers: ExportBlocker[] = [
+    ...(controller.draft || liveCaptions.dirty || controller.saveState === "saving"
+      ? (["unsaved"] as const)
+      : []),
+    ...(conflict ? (["conflict"] as const) : []),
+  ];
+  const home =
+    workspace?.mode.kind === "demo"
+      ? `/demo/workspaces/${encodeURIComponent(workspace.mode.scenarioId)}`
+      : "/";
   const creatingMedia = chosenMedia ?? mediaId;
   const loadFailed = !stored && !controller.loading && Boolean(error) && Boolean(initialTimelineId);
 
@@ -587,12 +604,8 @@ export function EditorWorkspace({
           {error}
         </p>
       ) : null}
-      {saveState === "offline" ? (
-        <p className="border-b border-border-default bg-status-warning-surface px-ui-12 py-ui-4 text-sm text-status-warning-text">
-          You are offline. Edits stay as a local draft on this page; nothing is saved until you are
-          back online.
-        </p>
-      ) : null}
+      {/* The global offline state (UI-05 J/07). Edits stay blocked by the guard while offline. */}
+      <OfflineBanner />
       <p role="status" className="sr-only">
         {notice ?? ""}
       </p>
@@ -820,7 +833,8 @@ export function EditorWorkspace({
         action={
           <span className="flex flex-wrap justify-center gap-ui-8">
             <Button
-              disabled={Boolean(guard("create")) || !creatingMedia}
+              disabled={Boolean(createReason) || !creatingMedia}
+              aria-describedby={createReason ? createReasonId : undefined}
               onClick={() => void controller.mutate("create")}
             >
               Create timeline from video
@@ -831,6 +845,11 @@ export function EditorWorkspace({
                   <Upload size={16} aria-hidden="true" /> Upload media
                 </a>
               </Button>
+            ) : null}
+            {createReason ? (
+              <span id={createReasonId} className="ui-caption basis-full text-text-secondary">
+                {createReason}
+              </span>
             ) : null}
           </span>
         }
@@ -924,7 +943,7 @@ export function EditorWorkspace({
     >
       <ProjectBar
         mode={mode}
-        projectName={project?.name ?? (mode === "demo" ? "Sample project" : "Project")}
+        projectName={projectName}
         backHref={backHref}
         role={project?.role ?? null}
         saveState={loadFailed ? "unloaded" : saveState}
@@ -946,8 +965,12 @@ export function EditorWorkspace({
         }
         onExport={() => {
           setDrawerOpen(true);
-          requestAnimationFrame(() => renderButton.current?.focus());
+          // Open the export dialog directly; a disabled render button shows its reason instead.
+          const button = renderButton.current;
+          if (button && !button.disabled) button.click();
+          else requestAnimationFrame(() => renderButton.current?.focus());
         }}
+        utilities={workspace ? <GlobalControls home={home} /> : null}
       />
       {statusArea}
       <div className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}>
@@ -1020,13 +1043,20 @@ export function EditorWorkspace({
       </div>
       <ActivityDrawer
         mode={mode}
-        controller={controller}
+        available={Boolean(workspace)}
         projectId={projectId}
+        projectName={projectName}
+        stored={stored}
+        canRender={!readOnly}
+        blockers={exportBlockers}
+        locale={language}
         history={history}
-        exports={workspace?.exports ?? null}
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         guard={guard}
+        onActiveChange={controller.setRunning}
+        onConflict={controller.markConflict}
+        overlay={!mobile}
         renderButtonRef={renderButton}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

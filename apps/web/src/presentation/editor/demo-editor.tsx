@@ -15,7 +15,6 @@ export function DemoEditor({ scenario }: { scenario: DemoScenarioSummary }) {
       projectId={scenario.projectId}
       initialTimelineId={scenario.timelineId}
       api={workspace.editor}
-      stream={workspace.jobEvents}
       workspace={workspace}
     />
   );

@@ -163,3 +163,69 @@ test("a demo run that requires approval stops before its first change", async ()
     demo.dispose();
   }
 });
+
+test("archived sample runs are marked archived (QA-UII1-6)", async () => {
+  const { demo } = setup();
+  try {
+    const runs = await demo.history.listRuns(PROJECT);
+    assert.equal(runs.kind, "success");
+    const archived = runs.kind === "success" ? runs.data.filter((run) => run.archived) : [];
+    assert.ok(archived.length > 0, "the scenario has an archived sample run");
+    for (const run of archived) assert.equal(run.archived, true);
+  } finally {
+    demo.dispose();
+  }
+});
+
+test("history.undoChange and history.undo are scripted independently (QA-UII1-6)", async () => {
+  const runId = async (demo: NonNullable<ReturnType<typeof createDemoWorkspace>>) => {
+    const runs = await demo.history.listRuns(PROJECT);
+    assert.equal(runs.kind, "success");
+    return runs.kind === "success" ? runs.data.find((run) => run.archived)!.runId : "";
+  };
+  const changeFails = createDemoWorkspace(SCENARIO, {
+    stepMs: 1,
+    storage: null,
+    script: { "history.undoChange": "failure" },
+  });
+  const timelineFails = createDemoWorkspace(SCENARIO, {
+    stepMs: 1,
+    storage: null,
+    script: { "history.undo": "failure" },
+  });
+  const fixture = demoFixture(SCENARIO);
+  assert.ok(changeFails && timelineFails && fixture?.editedTimeline);
+  try {
+    const failedChange = await changeFails.history.undoRunChange!(
+      PROJECT,
+      await runId(changeFails),
+      "change",
+    );
+    assert.equal(failedChange.kind, "error");
+    // The timeline undo of the same workspace keeps its own (unscripted) behaviour.
+    await changeFails.history.redoTimeline(PROJECT, TIMELINE, fixture.timeline.stateSha256);
+    const undo = await changeFails.history.undoTimeline(
+      PROJECT,
+      TIMELINE,
+      fixture.editedTimeline.stateSha256,
+    );
+    assert.equal(undo.kind, "success");
+
+    await timelineFails.history.redoTimeline(PROJECT, TIMELINE, fixture.timeline.stateSha256);
+    const failedUndo = await timelineFails.history.undoTimeline(
+      PROJECT,
+      TIMELINE,
+      fixture.editedTimeline.stateSha256,
+    );
+    assert.equal(failedUndo.kind, "error");
+    const change = await timelineFails.history.undoRunChange!(
+      PROJECT,
+      await runId(timelineFails),
+      "change",
+    );
+    assert.notEqual(change.kind, "error", "the run-change undo is not scripted to fail");
+  } finally {
+    changeFails.dispose();
+    timelineFails.dispose();
+  }
+});

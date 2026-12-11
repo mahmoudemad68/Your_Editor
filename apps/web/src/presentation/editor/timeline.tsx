@@ -200,10 +200,18 @@ function Ruler({
       <div aria-hidden="true" className="absolute inset-0 overflow-clip">
         {Array.from({ length: count }, (_, index) => {
           const at = BigInt(index) * tick;
+          // QA-UII1-5: a tick on the end of the timeline labels it from the inside, so the end
+          // time stays visible. The ruler is always left to right, so physical sides are right.
+          const end = at > 0n && at >= span;
           return (
             <span
               key={index}
-              className="timecode absolute top-0 h-full border-l border-border-strong ps-ui-4 text-[11px] leading-6 text-text-secondary"
+              className={cn(
+                "timecode absolute top-0 h-full text-[11px] leading-6 text-text-secondary",
+                end
+                  ? "-translate-x-full border-r border-border-strong pe-ui-4"
+                  : "border-l border-border-strong ps-ui-4",
+              )}
               style={{ left: `${percent(at, span)}%` }}
             >
               {clockLabel(at)}
@@ -226,6 +234,10 @@ function Ruler({
         value={String(frameAt(current > duration ? duration : current, rate))}
         disabled={duration === 0n}
         className="absolute inset-0 h-full w-full cursor-ew-resize appearance-none bg-transparent opacity-0 focus-visible:opacity-100 [&::-webkit-slider-thumb]:size-0"
+        // QA-UII1-3: the global focus ring sits outside the element, where the timeline's scroll
+        // container clips it at desktop widths. Draw it inside instead (unlayered rules beat
+        // utilities, so this is an inline style).
+        style={{ outlineOffset: "calc(-1 * var(--border-2))" }}
         onChange={(event) => {
           if (!/^[0-9]+$/.test(event.target.value)) return;
           const at = frameUs(BigInt(event.target.value), rate);

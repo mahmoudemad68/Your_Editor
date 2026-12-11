@@ -14,6 +14,7 @@ import {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AgentPort, AgentRunView, AgentStageStatus } from "../../contracts/agent-port";
 import { cn } from "../cn";
+import { displayText, isolateText } from "../text/display-text";
 import { Badge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -98,10 +99,17 @@ export function AiPlanStep({
         {stage.icon}
       </span>
       <span className="grid min-w-0">
-        <span className="ui-label">{name}</span>
+        <bdi dir="auto" className="ui-label">
+          {displayText(name)}
+        </bdi>
         <span className={cn("ui-caption", stage.className)}>
           {stage.label}
-          {tool ? <span className="text-text-muted"> · {tool}</span> : null}
+          {tool ? (
+            <span className="text-text-muted">
+              {" · "}
+              <bdi dir="auto">{displayText(tool)}</bdi>
+            </span>
+          ) : null}
         </span>
       </span>
     </li>
@@ -125,9 +133,11 @@ function statusMessage(run: AgentRunView | null, applied: boolean): string {
         ? "Sample changes applied."
         : "The plan finished without changing the timeline.";
     case "failed":
-      return run.stopReason ?? "The sample plan failed. No changes were applied.";
+      return run.stopReason
+        ? isolateText(run.stopReason)
+        : "The sample plan failed. No changes were applied.";
     case "cancelled":
-      return run.stopReason ?? "The plan was cancelled.";
+      return run.stopReason ? isolateText(run.stopReason) : "The plan was cancelled.";
   }
 }
 
@@ -325,12 +335,17 @@ function DemoAssistant({
         {turns.map((turn, index) => (
           <li key={turn.id} className="contents">
             <ol className="grid gap-ui-8">
-              <AiMessage from="user">{turn.prompt}</AiMessage>
+              <AiMessage from="user">
+                <bdi dir="auto">{displayText(turn.prompt)}</bdi>
+              </AiMessage>
               {index === turns.length - 1 && run ? (
                 <AiMessage from="assistant">
                   <ul className="list-disc ps-ui-16">
+                    {/* Plan lines are run content: isolate each one (QA-UII1-4). */}
                     {run.planSummary.map((line) => (
-                      <li key={line}>{line}</li>
+                      <li key={line}>
+                        <bdi dir="auto">{displayText(line)}</bdi>
+                      </li>
                     ))}
                   </ul>
                 </AiMessage>
@@ -381,7 +396,9 @@ function DemoAssistant({
               <p className="ui-label text-status-ai-text">Applied changes (simulated)</p>
               <ul className="list-disc ps-ui-16 text-sm">
                 {run.appliedChanges.map((line) => (
-                  <li key={line}>{line}</li>
+                  <li key={line}>
+                    <bdi dir="auto">{displayText(line)}</bdi>
+                  </li>
                 ))}
               </ul>
               <p className="ui-caption text-text-secondary">

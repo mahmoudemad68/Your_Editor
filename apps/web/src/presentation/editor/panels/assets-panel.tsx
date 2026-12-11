@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { AssetsPort, AssetSummary } from "../../../contracts/assets-port";
+import { displayText } from "../../text/display-text";
 import { Badge } from "../../ui/badge";
 import { Tabs } from "../../ui/tabs";
 import { DemoBadge, LiveToolUnavailable, panelCard, panelNote, PanelNotice } from "./panel-ui";
@@ -54,7 +55,7 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
           {outcome.items.map((item) => (
             <li key={item.assetId} className={panelCard}>
               <bdi dir="auto" className="ui-label overflow-anywhere">
-                {item.name}
+                {displayText(item.name)}
               </bdi>
               <Badge tone={item.eligibility === "approved" ? "success" : "warning"}>
                 {item.eligibility === "approved"
@@ -64,7 +65,7 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
                     : "Sample pending review"}
               </Badge>
               <p className={panelNote} dir="auto">
-                <bdi dir="auto">{item.licence}</bdi>
+                <bdi dir="auto">{displayText(item.licence)}</bdi>
               </p>
             </li>
           ))}

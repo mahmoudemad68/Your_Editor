@@ -2,26 +2,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HistoryPort } from "../../contracts/history-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
-import type {
-  EditorApi,
-  EditorDownload,
-  EditorRender,
-  EditorTimeline,
-} from "../../editor-contract";
-import type { JobEventStream } from "../../job-contract";
+import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import { changedClipIds, videoClips } from "./track-model";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
-const terminal = (job: EditorRender | null) =>
-  job && ["Completed", "Failed", "Cancelled"].includes(job.status);
-
 /** "unloaded" is set by the workspace when a requested timeline could not be read. */
 export type SaveState =
   "empty" | "loading" | "unloaded" | "saved" | "unsaved" | "saving" | "conflict" | "offline";
 
-export type Operation = "create" | "trim" | "split" | "render" | "cancel" | "download";
+/** Saved-timeline edits. Rendering goes through the export flow (`presentation/export`). */
+export type Operation = "create" | "trim" | "split";
 
 function useOnline() {
   const [online, setOnline] = useState(true);
@@ -51,7 +43,6 @@ export function useEditorController({
   mediaId,
   initialTimelineId,
   api,
-  stream,
   history,
   access,
   onBlocked,
@@ -60,7 +51,6 @@ export function useEditorController({
   mediaId?: string;
   initialTimelineId?: string;
   api: EditorApi;
-  stream: JobEventStream;
   history: HistoryPort | null;
   /** View-level editing limits (view-only role, locked video track), read at call time. */
   access?: () => { readOnly: string | null; trackLocked: boolean; audioTrackLocked?: boolean };
@@ -79,9 +69,8 @@ export function useEditorController({
   const [conflict, setConflict] = useState(false);
   const [review, setReview] = useState<EditorTimeline | null>(null);
   const [loading, setLoading] = useState(Boolean(initialTimelineId));
-  const [job, setJob] = useState<EditorRender | null>(null);
-  const [download, setDownload] = useState<EditorDownload | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
+  // Reported by the export flow: a queued or rendering export of the saved timeline.
+  const [running, setRunning] = useState(false);
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
   const [changed, setChanged] = useState<{ ids: Set<string>; source: "ai" | "manual" } | null>(
@@ -90,14 +79,12 @@ export function useEditorController({
   const online = useOnline();
   const active = useRef<AbortController | null>(null);
   const mutating = useRef(false);
-  const renderRequest = useRef<string | null>(null);
   const clips = useMemo(() => videoClips(stored), [stored]);
   const clip: TimelineClipData | undefined = clips.find((c) => c.id === selected) ?? clips[0];
   const clipId = clip?.id,
     clipIn = clip?.inPoint,
     clipOut = clip?.outPoint,
     clipStart = clip?.timelineStartUs;
-  const running = Boolean(job && !terminal(job));
 
   /**
    * The single editing guard (edit-guard.ts). Every entry point asks it, and `mutate` and `step`
@@ -126,8 +113,6 @@ export function useEditorController({
 
   const clearProtected = useCallback(() => {
     setStored(null);
-    setJob(null);
-    setDownload(null);
     setReview(null);
     setConflict(false);
     setChanged(null);
@@ -153,10 +138,7 @@ export function useEditorController({
       active.current = controller;
       setBusy(true);
       setPending("reload");
-      if (purpose === "replace") {
-        setError(null);
-        setDownload(null);
-      }
+      if (purpose === "replace") setError(null);
       const result = await api.read(projectId, id, controller.signal);
       if (!controller.signal.aborted) {
         const next = accept(result);
@@ -190,41 +172,9 @@ export function useEditorController({
     setSplit(seconds(String((a + b) / 2n)));
   }, [clipId, clipIn, clipOut, clipStart]);
 
-  useEffect(() => {
-    if (!job || terminal(job)) return;
-    const controller = new AbortController();
-    const jobId = job.jobId;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      const result = await api.job(projectId, jobId, controller.signal);
-      if (controller.signal.aborted) return;
-      const next = accept(result);
-      if (next) setJob(next);
-      if (!next || !terminal(next)) timer = setTimeout(() => void refresh(), 1500);
-    };
-    timer = setTimeout(() => void refresh(), 500);
-    const stop = stream.subscribe(projectId, {
-      // After a transport gap, reconcile with the persisted job status instead of guessing.
-      reconcile: () => {
-        if (controller.signal.aborted) return;
-        clearTimeout(timer);
-        timer = setTimeout(() => void refresh(), 0);
-      },
-      event: (event) => {
-        if (event.jobId === jobId && event.kind === "progress") setProgress(event.percentage);
-      },
-    });
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      stop();
-    };
-  }, [api, projectId, job?.jobId, job?.status, accept, stream]);
-
   /**
-   * A new saved state replaces the old one; a finished export of the old state is no longer
-   * current. A queued or rendering export stays tracked (the guard refuses edits while one runs,
-   * so this only matters if the server changed the state anyway).
+   * A new saved state replaces the old one. The export flow keeps its own job and the snapshot it
+   * rendered, and the guard refuses edits while an export is queued or rendering.
    */
   const onSaved = useCallback((next: EditorTimeline) => {
     setStored((previous) => {
@@ -233,9 +183,6 @@ export function useEditorController({
       return next;
     });
     setConflict(false);
-    setDownload(null);
-    setJob((current) => (current && !terminal(current) ? current : null));
-    renderRequest.current = null;
   }, []);
 
   async function mutate(
@@ -280,36 +227,6 @@ export function useEditorController({
           onSaved(next);
           setUndoDepth(1);
           setRedoDepth(0);
-          applied = true;
-        }
-      } else if (operation === "render" && stored) {
-        renderRequest.current ??= `req_${crypto.randomUUID().replace(/-/g, "")}`;
-        const next = take(
-          await api.render(
-            projectId,
-            stored.timeline.id,
-            stored.stateSha256,
-            renderRequest.current,
-            controller.signal,
-          ),
-        );
-        if (!controller.signal.aborted && next) {
-          setJob(next);
-          setDownload(null);
-          setProgress(null);
-          renderRequest.current = null;
-          applied = true;
-        }
-      } else if (operation === "cancel" && job) {
-        const next = take(await api.cancel(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) {
-          setJob(next);
-          applied = true;
-        }
-      } else if (operation === "download" && job?.status === "Completed") {
-        const next = take(await api.download(projectId, job.jobId, controller.signal));
-        if (!controller.signal.aborted && next) {
-          setDownload(next);
           applied = true;
         }
       }
@@ -435,9 +352,6 @@ export function useEditorController({
     if (!next) return false;
     setStored(next);
     setConflict(false);
-    setDownload(null);
-    setJob((current) => (current && !terminal(current) ? current : null));
-    renderRequest.current = null;
     const ids = changedClipIds(before, next);
     setChanged(ids.size ? { ids, source } : null);
     if (next.stateSha256 !== before.stateSha256) {
@@ -461,8 +375,7 @@ export function useEditorController({
       ? "conflict"
       : !online
         ? "offline"
-        : (busy && pending !== null && pending !== "download" && pending !== "reload") ||
-            captionSaving
+        : (busy && pending !== null && pending !== "reload") || captionSaving
           ? "saving"
           : draft
             ? "unsaved"
@@ -485,10 +398,9 @@ export function useEditorController({
     busy,
     setBusy,
     pending,
-    job,
-    download,
-    progress,
     running,
+    /** The export flow reports whether its render is queued or rendering. */
+    setRunning,
     conflict,
     review,
     loading,
@@ -511,6 +423,8 @@ export function useEditorController({
     onCaptionFailure: (status: number) => {
       if (status === 409 || status === 412) setConflict(true);
     },
+    /** The export flow found that the saved state changed: keep the draft, offer a reload. */
+    markConflict: () => setConflict(true),
   };
 }
 

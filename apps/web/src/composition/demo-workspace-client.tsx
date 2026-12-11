@@ -5,8 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { DemoWorkspaceMode } from "../contracts/workspace-mode";
 import type { DemoStorage } from "../infrastructure/demo/runtime";
 import { createDemoWorkspace, type DemoWorkspace } from "../infrastructure/demo/workspace";
-import { DemoGlobalProject, GlobalControls } from "../presentation/global/global-controls";
-import { OfflineBanner } from "../presentation/global/offline-banner";
+import { DemoGlobalProject } from "../presentation/global/global-controls";
 import { RouteLoading } from "../presentation/global/route-loading";
 import { useWorkspaceMode, WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
@@ -62,14 +61,7 @@ function DemoWorkspaceBoundary({
     return (
       <WorkspaceProvider capabilities={state.capabilities}>
         <DemoGlobalProject.Provider value={state.capabilities.sampleProjectId}>
-          {editor && (
-            <>
-              <div className="flex justify-end gap-ui-4 border-b border-border-default bg-surface p-ui-8">
-                <GlobalControls home={`/demo/workspaces/${encodeURIComponent(mode.scenarioId)}`} />
-              </div>
-              <OfflineBanner />
-            </>
-          )}
+          {/* The editor mounts the global controls and offline state in its own project bar. */}
           {children}
         </DemoGlobalProject.Provider>
       </WorkspaceProvider>

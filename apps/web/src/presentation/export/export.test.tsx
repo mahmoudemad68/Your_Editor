@@ -13,7 +13,7 @@ import { WorkspaceProvider } from "../workspace/workspace-provider";
 import { ExportFlow } from "./export-flow";
 import { RenderActivity } from "./render-activity";
 import type { ExportBlocker } from "./export-model";
-import { exportDate } from "./export-copy";
+import { exportCopy, exportDate } from "./export-copy";
 
 afterEach(cleanup);
 
@@ -407,4 +407,12 @@ test("simulated timestamps render as absolute fixture time, not relative to now"
   assert.match(simulated.display, /2025/);
   assert.match(exportDate(timestamp, "en", false)!.display, /ago/);
   assert.equal(exportDate("not-a-time", "en", true), null);
+});
+
+test("each locale names the video codec and the encoding stage differently (QA-UIB8R-2)", () => {
+  for (const locale of ["en", "ar"] as const) {
+    const copy = exportCopy(locale);
+    assert.notEqual(copy.videoCodec, copy.encoding, locale);
+    assert.notEqual(copy.audioCodec, copy.encoding, locale);
+  }
 });
