@@ -20,6 +20,7 @@ The API still authorizes every request. Role-gated controls (rename, delete) rea
   - `useSyncExternalStore` uses the defaults (dark, English) as its server snapshot, so hydration always matches.
   - Saving preferences to the account has no API, and Settings states this.
 - **Arabic coverage.** Arabic covers the shell, auth, welcome, dashboard, project, settings, onboarding and planned pages. Some text stays English: server error messages that have no known mapping, the B2 demo entry page, the media upload and library components, and the Progress stepper's status words. Dates use `Intl.DateTimeFormat` with the selected locale. Project names and email addresses keep their own direction.
+- **Directional glyphs.** The Open editor, Back to projects and Explore editor demo arrows flip with the B1 `ui-mirror-rtl` class, which reads `--ui-inline-direction` from the nearest `dir` attribute. B4 files never use Tailwind `rtl:`/`ltr:` variants (see the design system); `presentation/workspace-direction.test.ts` enforces this.
 
 ## Routes
 

@@ -100,7 +100,7 @@ export function ProjectScreen({
                     aria-hidden="true"
                     size={16}
                     strokeWidth={1.5}
-                    className="rtl:-scale-x-100"
+                    className="ui-mirror-rtl"
                   />
                   {t.project.openEditor}
                 </a>
@@ -166,7 +166,7 @@ export function ProjectFrame({
           className="ui-label inline-flex min-h-ui-24 items-center gap-ui-4 rounded-4 text-text-secondary underline underline-offset-2"
           href={projectsHref}
         >
-          <ArrowLeft aria-hidden="true" size={14} strokeWidth={1.5} className="rtl:-scale-x-100" />
+          <ArrowLeft aria-hidden="true" size={14} strokeWidth={1.5} className="ui-mirror-rtl" />
           {t.project.backToProjects}
         </a>
       )}
