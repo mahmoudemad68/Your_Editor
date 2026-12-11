@@ -101,10 +101,17 @@ export function MediaDetail({
   const item = details?.ok ? details.data.library : undefined;
   const inspection = useLibraryInspection(
     project.id,
-    item ? [item] : null,
     demo ? undefined : workspace.jobs,
     workspace.jobEvents,
   );
+  const observation =
+    details?.ok &&
+    details.data.details.inspectionStatus !== "completed" &&
+    details.data.details.validationStatus !== "rejected"
+      ? `${mediaId}:${details.data.details.inspectionStatus}`
+      : "";
+  const { observeWindow } = inspection;
+  useEffect(() => observeWindow(observation), [observeWindow, observation]);
   const job = inspection.jobs[mediaId];
   const canEdit = project.role !== "viewer";
 

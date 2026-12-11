@@ -18,7 +18,10 @@ import { SegmentedControl } from "./ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
 import { useArabicMedia } from "./media/media-language";
 import { useLibraryInspection } from "./media/inspection";
+import { MediaRequestQueue } from "./media/request-queue";
 import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
+
+const PAGE_SIZE = 24;
 
 export function formatDuration(duration: string | null): string {
   if (duration === null || !/^[0-9]+$/.test(duration)) return "Duration unavailable";
@@ -72,6 +75,9 @@ export function MediaLibrary({
   const [filter, setFilter] = useState("all");
   const [kind, setKind] = useState("all");
   const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState(0);
+  const [previewQueue] = useState(() => new MediaRequestQueue(4));
+  const resultsRef = useRef<HTMLUListElement>(null);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
@@ -109,7 +115,11 @@ export function MediaLibrary({
     const stop = stream.subscribe(projectId, {
       reconcile,
       event: (event) => {
-        if (["media.inspect", "media.derive"].includes(event.jobType) && event.kind === "state")
+        if (
+          event.kind === "state" &&
+          ["media.inspect", "media.derive"].includes(event.jobType) &&
+          ["Completed", "Failed", "Cancelled"].includes(event.status)
+        )
           reconcile();
       },
     });
@@ -118,7 +128,14 @@ export function MediaLibrary({
       stop();
     };
   }, [stream, projectId, load]);
-  const inspection = useLibraryInspection(projectId, items, jobApi, stream);
+  const {
+    jobs,
+    observeWindow,
+    refreshWindow,
+    retry,
+    retrying,
+    error: inspectionError,
+  } = useLibraryInspection(projectId, jobApi, stream);
   const base = `${demo ? "/demo" : ""}/projects/${encodeURIComponent(projectId)}`;
   const visible = items?.filter((item) => {
     const matches = (item.displayFilename ?? "")
@@ -127,7 +144,7 @@ export function MediaLibrary({
     return (
       matches &&
       (kind === "all" || item.kind === kind) &&
-      (filter === "all" || mediaReadiness(item, inspection.jobs[item.id], demo) === filter)
+      (filter === "all" || mediaReadiness(item, jobs[item.id], demo) === filter)
     );
   });
   if (dedicated && visible) {
@@ -136,6 +153,20 @@ export function MediaLibrary({
         ? (a.displayFilename ?? "").localeCompare(b.displayFilename ?? "")
         : Number(b.createdAt) - Number(a.createdAt),
     );
+  }
+  const pages = Math.max(1, Math.ceil((visible?.length ?? 0) / PAGE_SIZE));
+  const pageIndex = Math.min(page, pages - 1);
+  const windowItems = visible?.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE);
+  const inspectionKey = (windowItems ?? [])
+    .filter((item) => item.inspectionStatus !== "completed" && item.validationStatus !== "rejected")
+    .map((item) => `${item.id}:${item.inspectionStatus}`)
+    .sort()
+    .join(",");
+  useEffect(() => observeWindow(inspectionKey), [observeWindow, inspectionKey]);
+
+  function changePage(value: number) {
+    setPage(value);
+    resultsRef.current?.focus();
   }
   return (
     <section
@@ -164,7 +195,14 @@ export function MediaLibrary({
               </Button>
             </>
           )}
-          <Button size="md" variant="ghost" onClick={() => void load()}>
+          <Button
+            size="md"
+            variant="ghost"
+            onClick={() => {
+              void load();
+              refreshWindow(true);
+            }}
+          >
             {arabic ? "تحديث المكتبة" : "Refresh library"}
           </Button>
         </div>
@@ -176,13 +214,19 @@ export function MediaLibrary({
               label={arabic ? "البحث في الوسائط" : "Search media"}
               placeholder={arabic ? "ابحث عن فيديو" : "Find a video"}
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+              }}
             />
           </div>
           <Select
             label={arabic ? "الحالة" : "Status"}
             value={filter}
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              setPage(0);
+            }}
           >
             <option value="all">{arabic ? "كل الحالات" : "All statuses"}</option>
             {Object.entries(readinessLabels).map(([value, labels]) => (
@@ -194,7 +238,10 @@ export function MediaLibrary({
           <Select
             label={arabic ? "النوع" : "Type"}
             value={kind}
-            onChange={(event) => setKind(event.target.value)}
+            onChange={(event) => {
+              setKind(event.target.value);
+              setPage(0);
+            }}
           >
             <option value="all">{arabic ? "كل الأنواع" : "All types"}</option>
             <option value="video">{arabic ? "فيديو" : "Video"}</option>
@@ -204,7 +251,10 @@ export function MediaLibrary({
           <Select
             label={arabic ? "الترتيب" : "Sort"}
             value={sort}
-            onChange={(event) => setSort(event.target.value)}
+            onChange={(event) => {
+              setSort(event.target.value);
+              setPage(0);
+            }}
           >
             <option value="newest">{arabic ? "الأحدث أولًا" : "Newest first"}</option>
             <option value="name">{arabic ? "اسم الملف" : "Filename"}</option>
@@ -250,9 +300,9 @@ export function MediaLibrary({
           />
         </div>
       )}
-      {inspection.error && (
+      {inspectionError && (
         <p role="alert" className="mt-ui-12 text-status-danger-text">
-          {inspection.error}
+          {inspectionError}
         </p>
       )}
       {items === null && !error && (
@@ -286,8 +336,10 @@ export function MediaLibrary({
           }
         />
       )}
-      {visible && visible.length > 0 && (
+      {windowItems && windowItems.length > 0 && (
         <ul
+          ref={resultsRef}
+          tabIndex={-1}
           aria-label={arabic ? "ملفات المشروع" : "Source files"}
           className={
             layout === "list"
@@ -297,29 +349,28 @@ export function MediaLibrary({
                 : "mt-4 grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
           }
         >
-          {visible.map((item) => {
-            const readiness = dedicated
-              ? mediaReadiness(item, inspection.jobs[item.id], demo)
-              : undefined;
+          {windowItems.map((item) => {
+            const readiness = dedicated ? mediaReadiness(item, jobs[item.id], demo) : undefined;
             return (
               <li className="min-w-0" key={item.id}>
                 <MediaCard
                   projectId={projectId}
                   item={item}
                   api={api}
+                  previewQueue={previewQueue}
                   detailsHref={`${base}/media/${encodeURIComponent(item.id)}`}
                   editorHref={`${base}/editor?media=${encodeURIComponent(item.id)}`}
                   list={layout === "list"}
                   compact={dedicated}
                   legacyActions={legacyActions}
                   readiness={readiness}
-                  retrying={inspection.retrying === item.id}
+                  retrying={retrying === item.id}
                   onRetry={
                     canRetry &&
                     readiness === "failed" &&
-                    inspection.jobs[item.id]?.status === "Failed" &&
+                    jobs[item.id]?.status === "Failed" &&
                     item.validationStatus !== "rejected"
-                      ? () => void inspection.retry(item.id)
+                      ? () => void retry(item.id)
                       : undefined
                   }
                 />
@@ -327,6 +378,26 @@ export function MediaLibrary({
             );
           })}
         </ul>
+      )}
+      {pages > 1 && (
+        <nav
+          aria-label={arabic ? "صفحات الوسائط" : "Media pages"}
+          className="mt-ui-16 flex flex-wrap items-center gap-ui-12"
+        >
+          <Button size="md" disabled={pageIndex === 0} onClick={() => changePage(pageIndex - 1)}>
+            {arabic ? "السابق" : "Previous"}
+          </Button>
+          <p role="status" className="ui-label text-text-secondary">
+            {arabic ? `صفحة ${pageIndex + 1} من ${pages}` : `Page ${pageIndex + 1} of ${pages}`}
+          </p>
+          <Button
+            size="md"
+            disabled={pageIndex === pages - 1}
+            onClick={() => changePage(pageIndex + 1)}
+          >
+            {arabic ? "التالي" : "Next"}
+          </Button>
+        </nav>
       )}
     </section>
   );
@@ -338,6 +409,7 @@ export function MediaCard({
   api,
   detailsHref,
   editorHref,
+  previewQueue,
   list = false,
   compact = false,
   legacyActions = !compact,
@@ -349,6 +421,7 @@ export function MediaCard({
   item: LibraryItem;
   api: MediaLibraryApi;
   detailsHref?: string;
+  previewQueue?: MediaRequestQueue;
   editorHref?: string;
   list?: boolean;
   compact?: boolean;
@@ -360,6 +433,7 @@ export function MediaCard({
   const arabic = useArabicMedia();
   const status = libraryStatus(item);
   const filename = item.displayFilename ?? "Untitled media";
+  const previewTarget = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<MediaPreview | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [spriteRequested, setSpriteRequested] = useState(false);
@@ -382,11 +456,13 @@ export function MediaCard({
     const request = new AbortController();
     requestRef.current = request;
     setLoading(true);
-    const result = await api.getMediaPreview(projectId, item.id, { signal: request.signal });
-    if (!mounted.current || request.signal.aborted) return false;
+    const { signal } = request;
+    const read = () => api.getMediaPreview(projectId, item.id, { signal });
+    const result = await (previewQueue ? previewQueue.run(signal, read) : read()).catch(() => null);
+    if (!mounted.current || signal.aborted) return false;
     setLoading(false);
-    if (!result.ok) {
-      setError(result.message);
+    if (!result?.ok) {
+      setError(result?.message ?? "The preview could not be loaded.");
       return false;
     }
     setPreview(result.data);
@@ -395,20 +471,35 @@ export function MediaCard({
     setSpriteFailed(false);
     setError(null);
     return result.data.proxy.available;
-  }, [api, projectId, item.id]);
+  }, [api, projectId, item.id, previewQueue]);
   useEffect(() => {
     mounted.current = true;
-    if (status === "Ready") void refresh();
-    else {
-      requestRef.current?.abort();
+    let observer: IntersectionObserver | undefined;
+    const target = previewTarget.current;
+    if (status !== "Ready") {
       setPreview(null);
       setPlayerOpen(false);
+      setLoading(false);
+    } else if (!previewQueue || typeof IntersectionObserver === "undefined" || !target) {
+      void refresh();
+    } else {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          observer?.disconnect();
+          if (!requestRef.current) void refresh();
+        },
+        { rootMargin: "160px" },
+      );
+      observer.observe(target);
     }
     return () => {
+      observer?.disconnect();
       mounted.current = false;
       requestRef.current?.abort();
+      requestRef.current = null;
     };
-  }, [status, refresh]);
+  }, [status, refresh, previewQueue]);
   async function openPlayer() {
     setPlayerOpen(false);
     playerRetry.current = false;
@@ -454,14 +545,16 @@ export function MediaCard({
     >
       <button
         type="button"
-        disabled={status !== "Ready" || loading}
+        ref={previewTarget}
+        disabled={status !== "Ready"}
+        aria-busy={loading || undefined}
         aria-label={`Play proxy for ${filename}`}
         className={`relative block w-full overflow-hidden bg-surface-sunken text-text-secondary focus-visible:outline-offset-[-3px] disabled:cursor-default ${compact && !list ? "aspect-[2.9]" : "aspect-video"}`}
         onClick={() => void openPlayer()}
         onPointerEnter={(event) => {
           if (event.pointerType !== "touch" && status === "Ready") {
             setSpriteRequested(true);
-            if (Date.now() >= expiresAt.current) void refresh();
+            if (!loading && Date.now() >= expiresAt.current) void refresh();
           }
         }}
         onPointerMove={(event) => {
