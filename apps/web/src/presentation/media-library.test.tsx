@@ -480,3 +480,41 @@ test("the card drops the old inspection error once a retry is accepted", async (
     cleanup();
   }
 });
+
+test("source reasons and server errors are isolated inside an Arabic layout", async () => {
+  const rejected = {
+    ...ITEM,
+    validationStatus: "rejected",
+    rejectionMessage: "This source did not pass validation.",
+  } as const;
+  render(
+    <div lang="ar" dir="rtl">
+      <MediaCard projectId="project" item={rejected} api={api()} />
+    </div>,
+  );
+  try {
+    const message = screen.getByText("This source did not pass validation.");
+    assert.equal(message.tagName, "BDI");
+    assert.ok(message.closest('[dir="rtl"]'));
+  } finally {
+    cleanup();
+  }
+  const service = api();
+  service.listMedia = async () => ({
+    ok: false,
+    status: 503,
+    message: "The media service is unavailable.",
+  });
+  render(
+    <div lang="ar" dir="rtl">
+      <MediaLibrary projectId="project" api={service} stream={stream} />
+    </div>,
+  );
+  try {
+    const message = await screen.findByText("The media service is unavailable.");
+    assert.equal(message.tagName, "BDI");
+    assert.ok(message.closest('[dir="rtl"]'));
+  } finally {
+    cleanup();
+  }
+});

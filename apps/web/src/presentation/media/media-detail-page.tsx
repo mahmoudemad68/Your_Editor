@@ -153,9 +153,11 @@ export function MediaDetail({
           context="media"
           title="Source unavailable"
           description={
-            details.status === 403 || details.status === 404
-              ? "The source could not be opened."
-              : details.message
+            details.status === 403 || details.status === 404 ? (
+              "The source could not be opened."
+            ) : (
+              <bdi>{details.message}</bdi>
+            )
           }
           action={
             <Button size="md" onClick={() => void refresh()}>
@@ -227,16 +229,18 @@ export function MediaDetail({
         </div>
       </header>
       {(inspection.error || message) && (
-        <Banner role="alert" variant="error" title={inspection.error ?? message} />
+        <Banner role="alert" variant="error" title={<bdi>{inspection.error ?? message}</bdi>} />
       )}
       {readiness === "failed" && (
         <Banner
           variant="error"
           title={rejected ? "Source rejected" : "Inspection failed"}
           description={
-            rejected
-              ? (source.rejectionMessage ?? "This source did not pass validation.")
-              : (source.inspectionError ?? "This source could not be inspected.")
+            <bdi>
+              {rejected
+                ? (source.rejectionMessage ?? "This source did not pass validation.")
+                : (source.inspectionError ?? "This source could not be inspected.")}
+            </bdi>
           }
         />
       )}
@@ -261,15 +265,17 @@ export function MediaDetail({
           <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
             <h2 className="font-semibold">Analysis summary</h2>
             <p className="ui-body text-text-secondary" role="status">
-              {transcript?.status === "completed"
-                ? `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
-                : transcript?.status === "failed"
-                  ? transcript.reason
-                  : transcript?.status === "pending" || readiness === "transcribing"
-                    ? "Transcript pending."
-                    : refreshing
-                      ? "Loading analysis…"
-                      : "Transcript unavailable."}
+              {transcript?.status === "completed" ? (
+                `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
+              ) : transcript?.status === "failed" ? (
+                <bdi>{transcript.reason}</bdi>
+              ) : transcript?.status === "pending" || readiness === "transcribing" ? (
+                "Transcript pending."
+              ) : refreshing ? (
+                "Loading analysis…"
+              ) : (
+                "Transcript unavailable."
+              )}
             </p>
             {transcript?.status === "completed" && transcript.languageRegions?.length ? (
               <p className="ui-caption text-text-secondary">
@@ -330,7 +336,11 @@ export function MediaDetail({
                 onOpenChange={setConfirm}
                 variant="destructive"
                 title="Remove sample source?"
-                description={`Remove ${filename} from this demo media library.`}
+                description={
+                  <>
+                    Remove <bdi>{filename}</bdi> from this demo media library.
+                  </>
+                }
                 trigger={
                   <Button className="w-fit" size="md" variant="danger" loading={mutating}>
                     Remove source

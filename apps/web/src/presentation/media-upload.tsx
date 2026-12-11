@@ -782,7 +782,7 @@ function UploadStatus({
           ) : null}
           {phase.status === "error" ? (
             <p id={errorId} className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-              {phase.message}
+              <bdi>{phase.message}</bdi>
             </p>
           ) : null}
           {phase.status === "error" || phase.status === "cancelled" ? (

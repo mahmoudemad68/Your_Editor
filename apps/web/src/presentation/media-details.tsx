@@ -37,7 +37,7 @@ export function MediaDetailsPanel({
       </div>
       {refreshError ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {refreshError}
+          <bdi>{refreshError}</bdi>
         </p>
       ) : null}
       <p className="overflow-anywhere mt-2 text-sm text-muted">
@@ -62,12 +62,12 @@ export function MediaDetailsPanel({
       ) : null}
       {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          {failureText(details.inspectionError)}
+          <bdi>{failureText(details.inspectionError)}</bdi>
         </p>
       ) : null}
       {!technical && details.rejectionMessage ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {details.rejectionMessage}
+          <bdi>{details.rejectionMessage}</bdi>
         </p>
       ) : null}
       <dl className="mt-4 grid min-w-0 gap-2 text-sm sm:grid-cols-2">

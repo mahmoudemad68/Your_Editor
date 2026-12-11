@@ -234,7 +234,7 @@ test("source details distinguish a rejection from an inspection failure and clea
       );
       if (rejected) {
         await screen.findByText("Source rejected");
-        assert.ok(screen.getByText("The file is not recognized."));
+        assert.equal(screen.getByText("The file is not recognized.").tagName, "BDI");
         assert.equal(screen.queryByText("Inspection failed"), null);
       } else {
         await screen.findByText("The video stream could not be read.");
@@ -248,6 +248,28 @@ test("source details distinguish a rejection from an inspection failure and clea
       }
       view.unmount();
     }
+  } finally {
+    sample.dispose();
+  }
+});
+
+test("the sample removal dialog describes the source using an isolated filename", async () => {
+  const sample = demo();
+  try {
+    const projects = await sample.projects.listProjects();
+    assert.ok(projects.ok);
+    render(
+      <WorkspaceProvider capabilities={sample}>
+        <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/demo/projects/sample" />
+      </WorkspaceProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Remove source" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove sample source?" });
+    const descriptionId = dialog.getAttribute("aria-describedby");
+    assert.ok(descriptionId);
+    const description = document.getElementById(descriptionId);
+    assert.equal(description?.querySelector("bdi")?.textContent, "sample-bilingual-talk.mp4");
+    assert.match(description?.textContent ?? "", /from this demo media library/);
   } finally {
     sample.dispose();
   }

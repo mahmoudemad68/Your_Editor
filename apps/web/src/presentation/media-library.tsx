@@ -293,7 +293,7 @@ export function MediaLibrary({
           <ErrorState
             context="media"
             title={arabic ? "تعذّر تحميل الوسائط" : "Media could not be loaded"}
-            description={error}
+            description={<bdi>{error}</bdi>}
             action={
               <Button size="md" onClick={() => void load()}>
                 {arabic ? "إعادة المحاولة" : "Retry"}
@@ -683,7 +683,11 @@ export function MediaCard({
                 : "Awaiting preview derivatives."}
           </p>
         ) : null}
-        {reason ? <p className="overflow-anywhere mt-3 text-sm text-danger">{reason}</p> : null}
+        {reason ? (
+          <p className="overflow-anywhere mt-3 text-sm text-danger">
+            <bdi>{reason}</bdi>
+          </p>
+        ) : null}
         {onRetry && (
           <Button
             className="mt-ui-8"
@@ -699,7 +703,7 @@ export function MediaCard({
         )}
         {error ? (
           <p role="alert" className="mt-3 text-sm text-danger">
-            {error}
+            <bdi>{error}</bdi>
           </p>
         ) : null}
         {status === "Ready" && legacyActions ? (

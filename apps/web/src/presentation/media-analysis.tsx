@@ -119,7 +119,7 @@ export function MediaAnalysisPanel({
       ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger">
-          {error}
+          <bdi>{error}</bdi>
         </p>
       ) : null}
       {analysis ? (
@@ -136,12 +136,12 @@ export function MediaAnalysisPanel({
           </dl>
           {transcript?.status === "failed" ? (
             <p className="mt-2 text-sm text-danger">
-              {failureMessage("transcript", transcript.failure.reason)}
+              <bdi>{failureMessage("transcript", transcript.failure.reason)}</bdi>
             </p>
           ) : null}
           {analysis.sections.audio.status === "failed" ? (
             <p className="mt-2 text-sm text-danger">
-              {failureMessage("audio", analysis.sections.audio.failure.reason)}
+              <bdi>{failureMessage("audio", analysis.sections.audio.failure.reason)}</bdi>
             </p>
           ) : null}
           {transcript?.status === "completed" ? (
