@@ -540,10 +540,14 @@ test("demo activity drawer lists the simulated render once it exists", async () 
       { name: "Recent activity" },
       { timeout: 4000 },
     );
-    await waitFor(() => assert.match(list.textContent ?? "", /Render \(simulated\) · Completed/), {
-      timeout: 4000,
-    });
-    assert.match(drawer.textContent ?? "", /Simulated export completed/);
+    // The job poll (first read after 500 ms) and the history list settle independently.
+    await waitFor(
+      () => {
+        assert.match(list.textContent ?? "", /Render \(simulated\) · Completed/);
+        assert.match(drawer.textContent ?? "", /Simulated export completed/);
+      },
+      { timeout: 4000 },
+    );
   } finally {
     demo.dispose();
   }
