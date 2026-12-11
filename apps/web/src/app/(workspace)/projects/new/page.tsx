@@ -1,14 +1,14 @@
-import { PlannedRoute } from "../../../../presentation/workspace/planned-route";
+"use client";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
+import { browserProjectApi } from "../../../../presentation/browser-project-api";
+import { NewProjectWizard } from "../../../../presentation/new-project";
+import { AppShell } from "../../../../presentation/shell";
+
+/** New project wizard (Figma B/19–B/23). Only the name is sent to the Project API. */
 export default function NewProjectPage() {
   return (
-    <PlannedRoute
-      title="New project"
-      description="Create a project and choose its output and creative settings."
-      currentPath="/projects/new"
-      backHref="/"
-      backLabel="Back to projects"
-    />
+    <AppShell currentPath="/projects/new">
+      <NewProjectWizard api={browserProjectApi} />
+    </AppShell>
   );
 }

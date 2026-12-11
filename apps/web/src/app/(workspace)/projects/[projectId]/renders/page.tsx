@@ -1,18 +1,19 @@
 import { notFound } from "next/navigation";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
-import { PlannedRoute } from "../../../../../presentation/workspace/planned-route";
+import { demoEditorEntry } from "../../../../../composition/workspace-mode";
+import { LiveProjectRoute } from "../project-route";
 
-/** Placeholder; a later batch builds this page. Protected like the dashboard. */
-export default async function RendersPage({ params }: { params: Promise<{ projectId: string }> }) {
+export const dynamic = "force-dynamic";
+
+/** Deep link to the project's Renders tab. */
+export default async function ProjectRendersPage({
+  params,
+}: {
+  params: Promise<{ projectId: string }>;
+}) {
   const { projectId } = await params;
   if (!isUuidV7(projectId)) notFound();
   return (
-    <PlannedRoute
-      title="Renders"
-      description="Render history and downloads for this project."
-      currentPath={`/projects/${projectId}/renders`}
-      backHref={`/projects/${projectId}`}
-      backLabel="Back to project"
-    />
+    <LiveProjectRoute projectId={projectId} tab="renders" demoEditorHref={demoEditorEntry()} />
   );
 }

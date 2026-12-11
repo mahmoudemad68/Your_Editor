@@ -1,17 +1,13 @@
-"use client";
+import { notFound } from "next/navigation";
+import { demoEditorEntry } from "../../../../composition/workspace-mode";
+import { isUuidV7 } from "../../../../contracts/identifiers";
+import { LiveProjectRoute } from "./project-route";
 
-import { useParams } from "next/navigation";
-import { hashFileInWorker } from "../../../../presentation/upload-hash";
-import { browserProjectApi } from "../../../../presentation/browser-project-api";
-import { ProjectScreen } from "../../../../presentation/project-screen";
-import { AppShell } from "../../../../presentation/shell";
+// The demo link depends on a server-only flag read per request.
+export const dynamic = "force-dynamic";
 
-export default function ProjectPage() {
-  const params = useParams<{ projectId: string }>();
-  const projectId = params.projectId;
-  return (
-    <AppShell currentPath={`/projects/${projectId}`}>
-      <ProjectScreen projectId={projectId} api={browserProjectApi} hashFile={hashFileInWorker} />
-    </AppShell>
-  );
+export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params;
+  if (!isUuidV7(projectId)) notFound();
+  return <LiveProjectRoute projectId={projectId} tab="media" demoEditorHref={demoEditorEntry()} />;
 }

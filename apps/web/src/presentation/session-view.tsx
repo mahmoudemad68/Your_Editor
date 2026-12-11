@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import { sessionClient } from "./session-client";
 import { safeReturnTo } from "./auth-validation";
 import { Button } from "./ui/button";
+import { useMessages } from "./i18n";
 
 export function useSession() {
   return useSyncExternalStore(
@@ -15,6 +16,7 @@ export function useSession() {
 
 export function ProtectedSession({ children }: { children: ReactNode }) {
   const session = useSession();
+  const t = useMessages();
   useEffect(() => {
     void sessionClient.bootstrap();
   }, []);
@@ -28,14 +30,18 @@ export function ProtectedSession({ children }: { children: ReactNode }) {
   }, [session.status]);
   if (session.status === "authenticated") return children;
   return (
-    <main className="min-h-screen bg-ink p-8 text-paper" aria-live="polite">
+    <main
+      className="min-h-screen bg-ink p-8 text-paper"
+      aria-live="polite"
+      aria-busy={session.status === "checking"}
+    >
       {session.status === "error" ? (
         <>
           <p role="alert">{session.message}</p>
-          <Button onClick={() => void sessionClient.bootstrap()}>Retry</Button>
+          <Button onClick={() => void sessionClient.bootstrap()}>{t.common.retry}</Button>
         </>
       ) : (
-        <p role="status">Checking your session…</p>
+        <p role="status">{t.shell.checkingSession}</p>
       )}
     </main>
   );
