@@ -518,10 +518,7 @@ export function MediaWorkspace({
             </Button>
           ) : null}
           {!busyRef.current ? (
-            <Button
-              variant="secondary"
-              onClick={() => (dialog ? setConfirmDiscard(true) : void discard())}
-            >
+            <Button variant="secondary" onClick={() => setConfirmDiscard(true)}>
               Discard resumable upload
             </Button>
           ) : null}
@@ -580,14 +577,24 @@ export function MediaWorkspace({
         />
       </>
     ) : null;
-  if (!dialog)
+  const discardConfirmation = (
+    <Dialog
+      open={confirmDiscard}
+      onOpenChange={setConfirmDiscard}
+      title="Discard resumable upload?"
+      description="Verified parts from this transfer will be discarded."
+      variant="destructive"
+      confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
+    />
+  );
+  if (!dialog || !canUpload)
     return (
       <div className="mt-6 min-w-0">
         {transfer}
         {result}
+        {discardConfirmation}
       </div>
     );
-  if (!canUpload) return transfer;
   return (
     <>
       <Dialog
@@ -621,14 +628,7 @@ export function MediaWorkspace({
             </a>
           </Button>
         )}
-        <Dialog
-          open={confirmDiscard}
-          onOpenChange={setConfirmDiscard}
-          title="Discard resumable upload?"
-          description="Verified parts from this transfer will be discarded."
-          variant="destructive"
-          confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
-        />
+        {discardConfirmation}
       </Dialog>
       {!open && (
         <div role="status" className="ui-caption mt-ui-4 text-text-secondary">

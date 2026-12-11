@@ -1073,3 +1073,37 @@ test("the recovery instruction isolates the filename from its surrounding text",
     cleanup();
   }
 });
+
+test("the inline uploader confirms discard and keeps the saved transfer on Cancel", async () => {
+  let discarded = 0;
+  const { uploadState, multipartApi } = savedTransfer(() => {
+    discarded += 1;
+  });
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const trigger = await screen.findByRole("button", { name: "Discard resumable upload" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Discard resumable upload?" });
+    assert.ok(dialog);
+    const cancel = screen.getByRole("button", { name: "Cancel", exact: true });
+    assert.equal(document.activeElement, cancel);
+    fireEvent.click(cancel);
+    assert.equal(discarded, 0);
+    assert.equal(screen.queryByRole("dialog"), null);
+    assert.ok(screen.getByText("Paused / interrupted. Completed parts are saved."));
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Discard upload", exact: true }));
+    await screen.findByText("The upload was cancelled.");
+    assert.equal(discarded, 1);
+    assert.equal(screen.queryByRole("button", { name: "Discard resumable upload" }), null);
+  } finally {
+    cleanup();
+  }
+});
