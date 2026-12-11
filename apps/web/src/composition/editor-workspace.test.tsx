@@ -9,6 +9,7 @@ import type { ApiResult, ProjectApi } from "../project-contract";
 import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
+import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { createLiveWorkspace } from "./live-capabilities";
@@ -436,21 +437,34 @@ test("a stale-hash conflict keeps the draft, blocks edits and offers review and 
   assert.equal(live.reads.length, 3);
 });
 
-test("live AI tab is honestly unavailable and links to the demo", async () => {
+test("live AI tab is honestly unavailable and has no demo link unless the demo is enabled", async () => {
   renderLive(liveWorkspace());
   await timelineRegion();
   fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
   const panel = screen.getByRole("tabpanel", { name: "AI assistant" });
   assert.ok(within(panel).getByText("AI editing is not available here"));
   assert.ok(within(panel).getByText("PLANNER_NOT_CONFIGURED"));
+  assert.equal(within(panel).queryByRole("link"), null, "no link to a demo that would 404");
+  assert.equal(within(panel).queryByRole("button", { name: "Plan edit" }), null);
+  assert.equal(within(panel).queryByText(/Simulated/), null);
+  cleanup();
+
+  // With the server-enabled demo, the editor route provides the demo entry.
+  render(
+    <DemoLinkProvider href="/demo">
+      <WorkspaceProvider capabilities={liveWorkspace().workspace}>
+        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+      </WorkspaceProvider>
+    </DemoLinkProvider>,
+  );
+  await timelineRegion();
+  fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
   assert.equal(
-    within(panel)
+    within(screen.getByRole("tabpanel", { name: "AI assistant" }))
       .getByRole("link", { name: "Explore AI editing in the demo workspace" })
       .getAttribute("href"),
     "/demo",
   );
-  assert.equal(within(panel).queryByRole("button", { name: "Plan edit" }), null);
-  assert.equal(within(panel).queryByText(/Simulated/), null);
 });
 
 test("demo assistant plan waits for approval, applies, highlights and undoes", async () => {

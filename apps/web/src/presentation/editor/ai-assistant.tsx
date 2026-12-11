@@ -18,6 +18,7 @@ import { Badge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/fields";
+import { useDemoLink } from "./demo-link";
 import type { EditorController } from "./use-editor-controller";
 
 const STAGE: Record<AgentStageStatus, { label: string; icon: ReactNode; className: string }> = {
@@ -131,6 +132,7 @@ function statusMessage(run: AgentRunView | null, applied: boolean): string {
 }
 
 function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
+  const demoHref = useDemoLink();
   const availability = agent?.availability.startFromPrompt;
   const message =
     availability && !availability.available
@@ -151,14 +153,16 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
         Reason code <code className="timecode">{reason}</code>. The live editor never shows
         simulated plans. Manual trim, split, captions and rendering keep working.
       </p>
-      <p>
-        <a
-          href="/demo"
-          className="ui-label inline-flex min-h-ui-28 items-center underline underline-offset-4"
-        >
-          Explore AI editing in the demo workspace
-        </a>
-      </p>
+      {demoHref ? (
+        <p>
+          <a
+            href={demoHref}
+            className="ui-label inline-flex min-h-ui-28 items-center underline underline-offset-4"
+          >
+            Explore AI editing in the demo workspace
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }

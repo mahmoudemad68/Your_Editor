@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
+import { isDemoModeEnabled } from "../../../../../composition/workspace-mode";
 import { isUuidV7 } from "../../../../../contracts/identifiers";
+import { DemoLinkProvider } from "../../../../../presentation/editor/demo-link";
 import { ManualEditor } from "../../../../../presentation/manual-editor";
 import { ProtectedSession } from "../../../../../presentation/session-view";
 
@@ -18,11 +20,14 @@ export default async function EditorPage({
   // protected session boundary without the app navigation shell.
   return (
     <ProtectedSession>
-      <ManualEditor
-        projectId={projectId}
-        {...(typeof query.media === "string" ? { mediaId: query.media } : {})}
-        {...(typeof query.timeline === "string" ? { initialTimelineId: query.timeline } : {})}
-      />
+      {/* The live AI panel links to the demo only when the server has enabled it (no 404 link). */}
+      <DemoLinkProvider href={isDemoModeEnabled() ? "/demo" : null}>
+        <ManualEditor
+          projectId={projectId}
+          {...(typeof query.media === "string" ? { mediaId: query.media } : {})}
+          {...(typeof query.timeline === "string" ? { initialTimelineId: query.timeline } : {})}
+        />
+      </DemoLinkProvider>
     </ProtectedSession>
   );
 }

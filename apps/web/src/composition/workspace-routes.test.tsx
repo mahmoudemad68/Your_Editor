@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import EditorPage from "../app/(workspace)/projects/[projectId]/editor/page";
 import ProjectLayout from "../app/(workspace)/projects/[projectId]/layout";
+import { DemoLinkProvider } from "../presentation/editor/demo-link";
+import { ManualEditor } from "../presentation/manual-editor";
 import { ProtectedSession } from "../presentation/session-view";
+import { DEMO_MODE_ENV } from "./workspace-mode";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
 const PROJECT = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
@@ -46,25 +49,44 @@ test("live project routes are a 404 for identifiers that are not UUIDv7", async 
   }
 });
 
+type Element = { type: unknown; props: Record<string, unknown> & { children: Element } };
+
 test("live project routes keep rendering for UUIDv7 identifiers", async () => {
   for (const id of [PROJECT, PROJECT.toUpperCase()]) {
     assert.equal(await layout(id), "project content");
-    const page = (await editor(id, { media: "m", timeline: "t" })) as {
-      type: unknown;
-      props: { children: { props: Record<string, unknown> } };
-    };
+    const page = (await editor(id, { media: "m", timeline: "t" })) as Element;
     // The full-screen editor keeps the protected-session boundary (no app navigation shell).
     assert.equal(page.type, ProtectedSession);
-    assert.deepEqual(page.props.children.props, {
+    const links = page.props.children;
+    assert.equal(links.type, DemoLinkProvider);
+    assert.equal(links.props.href, null, "no demo link while the demo is disabled");
+    assert.equal(links.props.children.type, ManualEditor);
+    assert.deepEqual(links.props.children.props, {
       projectId: id,
       mediaId: "m",
       initialTimelineId: "t",
     });
   }
-  const bare = (await editor(PROJECT)) as {
-    type: unknown;
-    props: { children: { props: Record<string, unknown> } };
-  };
+  const bare = (await editor(PROJECT)) as Element;
   assert.equal(bare.type, ProtectedSession);
-  assert.deepEqual(bare.props.children.props, { projectId: PROJECT });
+  assert.deepEqual(bare.props.children.props.children.props, { projectId: PROJECT });
+});
+
+test("the live editor offers the demo link only when the server enabled the demo", async () => {
+  const previous = process.env[DEMO_MODE_ENV];
+  try {
+    for (const [value, href] of [
+      ["enabled", "/demo"],
+      ["true", null],
+      ["ENABLED", null],
+      ["", null],
+    ] as const) {
+      process.env[DEMO_MODE_ENV] = value;
+      const page = (await editor(PROJECT)) as Element;
+      assert.equal(page.props.children.props.href, href, JSON.stringify(value));
+    }
+  } finally {
+    if (previous === undefined) delete process.env[DEMO_MODE_ENV];
+    else process.env[DEMO_MODE_ENV] = previous;
+  }
 });
