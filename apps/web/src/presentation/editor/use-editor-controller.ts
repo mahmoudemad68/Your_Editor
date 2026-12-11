@@ -388,6 +388,33 @@ export function useEditorController({
     }
   }
 
+  /** Shares the synchronous command lock and cancellation lifetime with timeline edits. */
+  async function runPanelAction<T>(
+    intent: "caption" | "panel",
+    action: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | null> {
+    if (!allow(intent)) return null;
+    mutating.current = true;
+    const current = new AbortController();
+    active.current = current;
+    setBusy(true);
+    setCaptionSaving(intent === "caption");
+    try {
+      return await action(current.signal);
+    } finally {
+      mutating.current = false;
+      setBusy(false);
+      setCaptionSaving(false);
+    }
+  }
+
+  function onDemoPanelSaved(next: EditorTimeline) {
+    if (next.stateSha256 === stored?.stateSha256) return;
+    onSaved(next);
+    setUndoDepth(1);
+    setRedoDepth(0);
+  }
+
   /**
    * Adopts a saved state that changed outside the editor's own commands (a completed demo plan).
    * The new state is read from the editor port, never assumed.
@@ -474,6 +501,8 @@ export function useEditorController({
     load,
     mutate,
     step,
+    runPanelAction,
+    onDemoPanelSaved,
     blockReason,
     onSaved,
     clearProtected,

@@ -1,0 +1,32 @@
+import type { ReactNode } from "react";
+import { Badge } from "../../ui/badge";
+
+export const panelCard =
+  "grid min-w-0 gap-ui-8 rounded-8 border border-border-default bg-surface-raised p-ui-12";
+export const panelNote = "ui-caption text-text-secondary";
+export const panelField =
+  "block w-full min-w-0 min-h-ui-36 rounded-6 border border-border-strong bg-surface-sunken px-ui-8 py-ui-4 text-sm text-text-primary disabled:text-text-disabled";
+
+export function PanelNotice({ children }: { children: ReactNode }) {
+  return (
+    <p className="ui-caption rounded-6 bg-status-info-surface p-ui-8 text-status-info-text">
+      {children}
+    </p>
+  );
+}
+
+export function DemoBadge() {
+  return <Badge tone="info">Demo · simulated</Badge>;
+}
+
+export function LiveToolUnavailable({ tool, children }: { tool: string; children: ReactNode }) {
+  return (
+    <div className={panelCard}>
+      <span className="justify-self-start">
+        <Badge tone="neutral">Coming later</Badge>
+      </span>
+      <h3 className="ui-label">{tool} unavailable in Live</h3>
+      <p className={panelNote}>{children} Explore this workflow in the separate demo workspace.</p>
+    </div>
+  );
+}

@@ -1,4 +1,5 @@
-import type { EditorApi, EditorTimeline } from "../../editor-contract";
+import type { DemoPanelEditorApi, DemoPanelTimeline } from "../../contracts/demo-panels-port";
+import type { EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import type { DemoFixture } from "./fixtures";
 import { cancelledApiResult, notFoundApiResult, scriptedApiResult } from "./outcomes";
@@ -31,7 +32,7 @@ export function createDemoEditorAdapter(
   fixture: DemoFixture,
   timelines: DemoTimelineState,
   exports: DemoExportSimulator,
-): EditorApi {
+): DemoPanelEditorApi {
   const owns = (project: string) => project === fixture.project.id;
   async function step<T>(
     operation: string,
@@ -41,7 +42,7 @@ export function createDemoEditorAdapter(
     if (!(await runtime.wait(signal))) return cancelledApiResult();
     return scriptedApiResult<T>(runtime.outcome(operation)) ?? produce();
   }
-  const read = (project: string, id: string): ApiResult<EditorTimeline> => {
+  const read = (project: string, id: string): ApiResult<DemoPanelTimeline> => {
     const current = owns(project) ? timelines.current(id) : null;
     return current ? { ok: true, data: current } : notFoundApiResult();
   };
@@ -70,6 +71,34 @@ export function createDemoEditorAdapter(
             message: "The demo has no prepared result for this edit, so it was not applied.",
           };
         return read(project, id);
+      }),
+    editDemoPanel: (project, id, stateSha256, edit, signal) =>
+      step(edit.kind === "caption-correction" ? "captions.correct" : "editor.panel", signal, () => {
+        const current = read(project, id);
+        if (!current.ok) return current;
+        if (current.data.stateSha256 !== stateSha256)
+          return {
+            ok: false,
+            status: 409,
+            message: "Simulated conflict: the sample timeline changed. Reload to review it.",
+          };
+        return timelines.applyPanelEdit(edit)
+          ? read(project, id)
+          : {
+              ok: false,
+              status: 422,
+              message: "This edit is outside the sample’s supported range.",
+            };
+      }),
+    prepareDemoSidecar: (project, id, hash, signal) =>
+      step("captions.sidecar", signal, () => {
+        const current = read(project, id);
+        if (!current.ok || current.data.stateSha256 === hash) return current;
+        return {
+          ok: false,
+          status: 409,
+          message: "The sample changed while the caption file was preparing. Try again.",
+        };
       }),
     render: async (project, id, hash, requestId, signal) => {
       const outcome = await exports.start(

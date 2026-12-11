@@ -10,8 +10,7 @@ import type { DemoTimelineState } from "./timeline-state";
 
 /**
  * History of runs and renders started in this demo workspace (in memory), plus undo/redo between
- * the fixture's two known timeline snapshots. Nothing is computed: undo returns to the original
- * sample and redo returns to the prepared after-state.
+ * the current and previous sample timeline snapshots.
  */
 export function createDemoHistoryAdapter(
   runtime: DemoRuntime,
@@ -32,7 +31,7 @@ export function createDemoHistoryAdapter(
         kind: "conflict",
         message: "Simulated conflict: the sample timeline changed. Reload to review it.",
       };
-    const moved = direction === "undo" ? timelines.revertPrepared() : timelines.applyPrepared();
+    const moved = direction === "undo" ? timelines.undo() : timelines.redo();
     if (!moved)
       return unavailable(
         "NO_PREPARED_RESULT",

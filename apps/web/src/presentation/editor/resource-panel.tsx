@@ -8,20 +8,16 @@ import {
   Music,
   PanelLeftClose,
   Sparkles,
-  Type,
+  Shapes,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
-import type { AssetKind, AssetsPort, AssetSummary } from "../../contracts/assets-port";
-import type { EditorTimeline } from "../../editor-contract";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
-import { Badge } from "../ui/badge";
 import { Button, IconButton } from "../ui/button";
 import { SearchField } from "../ui/fields";
 import { timecode, type FrameRate, type TimelineClipData } from "./time";
-import { captionItems } from "./track-model";
 
 export type ResourceKind = "media" | "analysis" | "captions" | "effects" | "audio" | "graphics";
 
@@ -31,7 +27,7 @@ export const RESOURCES: { kind: ResourceKind; label: string; icon: typeof Film }
   { kind: "captions", label: "Captions", icon: Captions },
   { kind: "effects", label: "Effects", icon: Sparkles },
   { kind: "audio", label: "Audio", icon: Music },
-  { kind: "graphics", label: "Graphics", icon: Type },
+  { kind: "graphics", label: "Assets", icon: Shapes },
 ];
 
 /** Vertical tool rail. One tab stop; Up/Down/Home/End move between tools. */
@@ -311,156 +307,18 @@ function AnalysisPanel({
   );
 }
 
-export function CaptionsPanel({
-  mode,
-  stored,
-  rate,
-  onSeek,
-}: {
-  mode: "live" | "demo";
-  stored: EditorTimeline | null;
-  rate: FrameRate;
-  onSeek: (timelineUs: bigint) => void;
-}) {
-  const cues = stored ? captionItems(stored) : [];
-  return (
-    <div className="grid gap-ui-8">
-      <p className="ui-caption text-text-secondary">
-        {mode === "live"
-          ? "Caption text comes from source analysis and stays read-only. Change the style in the Inspector."
-          : "Authored sample cues. Timing is read-only; a correction workflow is planned."}
-      </p>
-      {cues.length === 0 ? (
-        <p className="ui-caption text-text-secondary">No captions on this timeline yet.</p>
-      ) : (
-        <ul aria-label="Caption cues" className="grid gap-ui-4">
-          {cues.map((cue) => (
-            <li key={cue.id}>
-              <button
-                type="button"
-                className="grid w-full gap-0.5 rounded-6 border border-border-default p-ui-8 text-start hover:bg-action-neutral-hover"
-                onClick={() => onSeek(cue.from)}
-              >
-                <span className="timecode ui-caption text-text-secondary" dir="ltr">
-                  {timecode(cue.from, rate)} – {timecode(cue.to, rate)}
-                </span>
-                <span dir="auto" className="text-sm">
-                  {cue.text}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function AssetsPanel({
-  kind,
-  assets,
-  projectId,
-}: {
-  kind: "effects" | "audio" | "graphics";
-  assets: AssetsPort | null;
-  projectId: string;
-}) {
-  const [list, setList] = useState<readonly AssetSummary[] | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const wanted: AssetKind | null = kind === "audio" ? "audio" : kind === "graphics" ? "font" : null;
-  const available = assets?.availability.list.available ?? false;
-  useEffect(() => {
-    if (!assets || !available || !wanted) return;
-    const controller = new AbortController();
-    setList(null);
-    setMessage(null);
-    void assets.list(projectId, wanted, { signal: controller.signal }).then((outcome) => {
-      if (controller.signal.aborted || outcome.kind === "cancelled") return;
-      if (outcome.kind === "success") setList(outcome.data);
-      else setMessage(outcome.message);
-    });
-    return () => controller.abort();
-  }, [assets, available, projectId, wanted]);
-  const title =
-    kind === "effects" ? "Effects" : kind === "audio" ? "Audio and music" : "Graphics and fonts";
-  if (!assets || !available) {
-    const reason =
-      assets && !assets.availability.list.available ? assets.availability.list.message : null;
-    return (
-      <Unavailable
-        title={`${title}: not available yet`}
-        message={reason ?? "There is no API for this library in the live workspace yet."}
-      />
-    );
-  }
-  if (!wanted)
-    return (
-      <Unavailable
-        title="Effects: planned"
-        message="This sample has no effects library. Effects are a planned workflow."
-      />
-    );
-  if (message) return <p className="ui-caption text-status-danger-text">{message}</p>;
-  if (!list)
-    return (
-      <p className="ui-caption text-text-secondary" aria-busy="true">
-        Loading…
-      </p>
-    );
-  return (
-    <div className="grid gap-ui-8">
-      {list.length === 0 ? (
-        <p className="ui-caption text-text-secondary">
-          No {title.toLocaleLowerCase()} in this sample. This library is planned.
-        </p>
-      ) : (
-        <ul className="grid gap-ui-8">
-          {list.map((item) => (
-            <li
-              key={item.assetId}
-              className="grid gap-ui-4 rounded-8 border border-border-default p-ui-8"
-            >
-              <span className="ui-label">{item.name}</span>
-              <span className="flex flex-wrap items-center gap-ui-4">
-                <Badge tone={item.eligibility === "approved" ? "success" : "warning"}>
-                  {item.eligibility === "approved"
-                    ? "Approved"
-                    : item.eligibility === "rejected"
-                      ? "Rejected"
-                      : "Pending review"}
-                </Badge>
-                <span className="ui-caption text-text-secondary">{item.licence}</span>
-              </span>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled
-                title="No prepared result in this sample."
-              >
-                Add to timeline (unavailable)
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
 export function ResourcePanel({
   kind,
   mode,
   projectId,
-  stored,
   clip,
   rate,
   media,
   analysis,
-  assets,
+  body,
   mediaItems,
   setMediaItems,
   onClose,
-  onSeek,
   onSeekSource,
   onUseForTimeline,
   canCreate,
@@ -468,16 +326,14 @@ export function ResourcePanel({
   kind: ResourceKind;
   mode: "live" | "demo";
   projectId: string;
-  stored: EditorTimeline | null;
   clip: TimelineClipData | undefined;
   rate: FrameRate;
   media: MediaLibraryApi | null;
   analysis: AnalysisPort | null;
-  assets: AssetsPort | null;
+  body: ReactNode;
   mediaItems: readonly LibraryItem[] | null;
   setMediaItems: (items: readonly LibraryItem[]) => void;
   onClose: () => void;
-  onSeek: (timelineUs: bigint) => void;
   onSeekSource: (sourceUs: bigint) => void;
   onUseForTimeline: ((id: string) => void) | null;
   canCreate: boolean;
@@ -485,7 +341,7 @@ export function ResourcePanel({
   const label = RESOURCES.find((item) => item.kind === kind)?.label ?? "";
   const title = kind === "media" ? "Project media" : label;
   return (
-    <section aria-label={`${label} panel`} className="flex min-h-0 flex-col bg-surface">
+    <section aria-label={`${label} panel`} className="flex min-h-0 flex-1 flex-col bg-surface">
       <div className="flex items-center justify-between gap-ui-8 border-b border-border-default px-ui-12 py-ui-8">
         <h2 className="text-base font-semibold">{title}</h2>
         <IconButton
@@ -517,10 +373,8 @@ export function ResourcePanel({
             rate={rate}
             onSeekSource={onSeekSource}
           />
-        ) : kind === "captions" ? (
-          <CaptionsPanel mode={mode} stored={stored} rate={rate} onSeek={onSeek} />
         ) : (
-          <AssetsPanel kind={kind} assets={assets} projectId={projectId} />
+          body
         )}
       </div>
     </section>

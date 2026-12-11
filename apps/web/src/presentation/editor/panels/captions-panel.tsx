@@ -1,0 +1,380 @@
+"use client";
+
+import { useId, useState, type FormEvent } from "react";
+import type {
+  DemoCaptionCorrection,
+  DemoPanelEdit,
+  DemoPanelEditorApi,
+  DemoPanelTimeline,
+} from "../../../contracts/demo-panels-port";
+import type { CaptionTrack } from "../../../editor-contract";
+import { CaptionControlsForm, type LiveCaptionControls } from "../../caption-controls";
+import { useMessages } from "../../i18n";
+import { Button } from "../../ui/button";
+import { seconds, secondsToUs, timecode, type FrameRate } from "../time";
+import { blockText, CAPTION_GUIDES, type CaptionPlatform } from "./caption-model";
+import { CaptionGuide, CaptionText } from "./caption-preview";
+import { CaptionSidecar } from "./caption-sidecar";
+import { CaptionStyleFields, initialCaptionStyle, validCaptionColors } from "./caption-style";
+import { DemoBadge, panelCard, panelField, panelNote, PanelNotice } from "./panel-ui";
+
+const PAGE_SIZE = 16;
+
+export type SaveDemoEdit = (edit: DemoPanelEdit) => Promise<boolean>;
+
+function CorrectionForm({
+  block,
+  onSave,
+  disabled,
+}: {
+  block: CaptionTrack["blocks"][number];
+  onSave: (value: DemoCaptionCorrection) => Promise<boolean>;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState(() => blockText(block));
+  const [start, setStart] = useState(() => seconds(block.startUs));
+  const [end, setEnd] = useState(() => seconds(block.endUs));
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setError(null);
+    try {
+      const startUs = secondsToUs(start.trim());
+      const endUs = secondsToUs(end.trim());
+      if (BigInt(startUs) >= BigInt(endUs))
+        throw new Error("Enter an end time after the start time.");
+      if (!text.trim()) throw new Error("Enter replacement caption text.");
+      void onSave({ text: text.trim(), startUs, endUs });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Check the sample caption timing.");
+    }
+  }
+
+  return (
+    <form className={panelCard} onSubmit={submit} aria-label="Demo caption correction">
+      <h3 className="ui-label">Correct sample caption · Demo</h3>
+      <p className={panelNote}>
+        Edits apply to the sample caption layer. Source evidence stays intact.
+      </p>
+      <fieldset disabled={disabled} className="grid min-w-0 gap-ui-8">
+        <label className="ui-label grid gap-ui-4">
+          Sample caption text
+          <textarea
+            dir="auto"
+            rows={3}
+            maxLength={300}
+            required
+            value={text}
+            className={panelField}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-ui-8">
+          <label className="ui-label grid gap-ui-4">
+            Start (source seconds)
+            <input
+              dir="ltr"
+              className={`${panelField} timecode`}
+              inputMode="decimal"
+              required
+              value={start}
+              aria-describedby={error ? errorId : undefined}
+              onChange={(event) => setStart(event.target.value)}
+            />
+          </label>
+          <label className="ui-label grid gap-ui-4">
+            End (source seconds)
+            <input
+              dir="ltr"
+              className={`${panelField} timecode`}
+              inputMode="decimal"
+              required
+              value={end}
+              aria-describedby={error ? errorId : undefined}
+              onChange={(event) => setEnd(event.target.value)}
+            />
+          </label>
+        </div>
+        {error ? (
+          <p id={errorId} role="alert" className="ui-caption text-status-danger-text">
+            {error}
+          </p>
+        ) : null}
+        <Button variant="primary" size="sm" type="submit">
+          Save demo correction
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
+function DemoCaptionStyle({
+  track,
+  stored,
+  disabled,
+  onChange,
+  onSave,
+}: {
+  track: CaptionTrack;
+  stored: DemoPanelTimeline;
+  disabled: boolean;
+  onChange: (value: CaptionTrack["style"]) => void;
+  onSave: SaveDemoEdit;
+}) {
+  const [style, setStyle] = useState(() => track.style ?? initialCaptionStyle(stored));
+  return (
+    <div className={panelCard}>
+      <CaptionStyleFields
+        style={style}
+        disabled={disabled}
+        onChange={(value) => {
+          setStyle(value);
+          onChange(value);
+        }}
+      >
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!validCaptionColors(style)}
+          onClick={() => void onSave({ kind: "caption-style", trackId: track.id, style })}
+        >
+          Save demo caption style
+        </Button>
+      </CaptionStyleFields>
+    </div>
+  );
+}
+
+export function CaptionsPanel({
+  projectId,
+  mode,
+  stored,
+  track,
+  rate,
+  onSeekSource,
+  live,
+  demo,
+  onSave,
+  blocked,
+  platform,
+  setPlatform,
+  highlight,
+  setHighlight,
+  captionsAvailable,
+}: {
+  projectId: string;
+  mode: "live" | "demo";
+  stored: DemoPanelTimeline | null;
+  track: CaptionTrack | undefined;
+  rate: FrameRate;
+  onSeekSource: (time: bigint) => void;
+  live: LiveCaptionControls;
+  demo: DemoPanelEditorApi | null;
+  onSave: SaveDemoEdit;
+  blocked: string | null;
+  platform: CaptionPlatform;
+  setPlatform: (value: CaptionPlatform) => void;
+  highlight: boolean;
+  setHighlight: (value: boolean) => void;
+  captionsAvailable: boolean;
+}) {
+  const { language } = useMessages();
+  const [selection, setSelection] = useState<{ page: number; index: number }>({
+    page: 0,
+    index: 0,
+  });
+  const [correcting, setCorrecting] = useState(false);
+  const [draft, setDraft] = useState<{
+    from: CaptionTrack["style"];
+    style: CaptionTrack["style"];
+  } | null>(null);
+  const isDemo = mode === "demo";
+  const blocks = track?.blocks ?? [];
+  const lastPage = Math.max(0, Math.ceil(blocks.length / PAGE_SIZE) - 1);
+  const page = Math.min(selection.page, lastPage);
+  const selected = blocks[selection.index];
+  const selectedText = selected
+    ? blockText(selected)
+    : language === "ar"
+      ? "معاينة الترجمة"
+      : "Caption sample";
+  const style = isDemo
+    ? ((draft && draft.from === track?.style ? draft.style : track?.style) ??
+      initialCaptionStyle(stored))
+    : live.style;
+  const heading = language === "ar" ? "مقاطع الترجمة" : "Caption segments";
+  return (
+    <section
+      aria-label={language === "ar" ? "مسار الترجمة" : "Caption track"}
+      className="grid min-w-0 content-start gap-ui-12"
+    >
+      <div className="grid gap-ui-8">
+        {isDemo ? (
+          <span className="justify-self-start">
+            <DemoBadge />
+          </span>
+        ) : null}
+        <h3 className="text-sm font-semibold">{heading}</h3>
+        <PanelNotice>
+          {isDemo
+            ? "Demo correction edits the sample captions. The source transcript stays intact."
+            : language === "ar"
+              ? "النص والتوقيت للقراءة فقط. التصحيح متاح في الوضع التجريبي."
+              : "Source wording and timing are read-only. Correction is available in demo."}
+        </PanelNotice>
+      </div>
+      {blocks.length > 0 ? (
+        <>
+          <ul aria-label="Caption cues" className="grid gap-ui-4">
+            {blocks.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((block, offset) => {
+              const index = page * PAGE_SIZE + offset;
+              return (
+                <li key={index}>
+                  <button
+                    type="button"
+                    aria-pressed={selection.index === index}
+                    className="grid min-h-ui-44 w-full min-w-0 gap-ui-4 rounded-6 border border-border-strong p-ui-8 text-start hover:bg-action-neutral-hover aria-pressed:bg-timeline-selection-surface aria-pressed:border-timeline-selection"
+                    onClick={() => {
+                      setSelection({ page, index });
+                      setCorrecting(false);
+                      onSeekSource(BigInt(block.startUs));
+                    }}
+                  >
+                    <span className="timecode ui-caption text-text-secondary" dir="ltr">
+                      {timecode(BigInt(block.startUs), rate)} –{" "}
+                      {timecode(BigInt(block.endUs), rate)}
+                    </span>
+                    <CaptionText text={blockText(block)} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {lastPage > 0 ? (
+            <div className="flex flex-wrap items-center gap-ui-8">
+              <Button
+                size="sm"
+                disabled={page === 0}
+                onClick={() => setSelection({ page: page - 1, index: (page - 1) * PAGE_SIZE })}
+              >
+                Previous cues
+              </Button>
+              <p role="status" className={panelNote}>
+                {page + 1} / {lastPage + 1}
+              </p>
+              <Button
+                size="sm"
+                disabled={page === lastPage}
+                onClick={() => setSelection({ page: page + 1, index: (page + 1) * PAGE_SIZE })}
+              >
+                Next cues
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <p className={panelNote}>
+          {stored
+            ? "No captions for the selected source."
+            : "Open a timeline to view its captions."}
+        </p>
+      )}
+      {isDemo && blocked ? <p className="ui-caption text-status-warning-text">{blocked}</p> : null}
+      {isDemo && track && selected && demo ? (
+        <>
+          <Button
+            size="sm"
+            aria-expanded={correcting}
+            disabled={Boolean(blocked)}
+            onClick={() => setCorrecting((value) => !value)}
+          >
+            {correcting ? "Close demo correction" : "Correct selected cue · Demo"}
+          </Button>
+          {correcting ? (
+            <CorrectionForm
+              key={`${track.id}:${selection.index}:${selected.startUs}:${selected.endUs}:${selectedText}`}
+              block={selected}
+              disabled={Boolean(blocked)}
+              onSave={(correction) =>
+                onSave({
+                  kind: "caption-correction",
+                  trackId: track.id,
+                  index: selection.index,
+                  correction,
+                })
+              }
+            />
+          ) : null}
+        </>
+      ) : null}
+      <div className={panelCard}>
+        <h3 className="ui-label">Caption style guide</h3>
+        <label className="ui-label grid gap-ui-4">
+          Platform guide
+          <select
+            className={panelField}
+            value={platform}
+            onChange={(event) => setPlatform(event.target.value as CaptionPlatform)}
+          >
+            {Object.keys(CAPTION_GUIDES).map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <CaptionGuide
+          platform={platform}
+          style={style}
+          text={selectedText}
+          highlight={isDemo && highlight}
+          demo={isDemo}
+        />
+        {isDemo ? (
+          <Button size="sm" aria-pressed={highlight} onClick={() => setHighlight(!highlight)}>
+            Word-highlight preview · Demo
+          </Button>
+        ) : null}
+      </div>
+      {isDemo ? (
+        <>
+          {track && stored && demo ? (
+            <DemoCaptionStyle
+              key={JSON.stringify(track.style)}
+              track={track}
+              stored={stored}
+              disabled={Boolean(blocked)}
+              onChange={(value) => setDraft({ from: track.style, style: value })}
+              onSave={onSave}
+            />
+          ) : null}
+          {demo && stored ? (
+            <CaptionSidecar
+              key={stored.stateSha256}
+              ready={captionsAvailable}
+              prepare={(signal) =>
+                demo.prepareDemoSidecar(projectId, stored.timeline.id, stored.stateSha256, signal)
+              }
+            />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {stored ? (
+            <div className={panelCard}>
+              <CaptionControlsForm controls={live} reason={blocked} />
+            </div>
+          ) : null}
+          <div className={panelCard}>
+            <h3 className="ui-label">Caption export</h3>
+            <p className={panelNote}>
+              Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT sidecars
+              are available in demo.
+            </p>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

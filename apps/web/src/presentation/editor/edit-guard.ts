@@ -14,6 +14,7 @@ export type EditIntent =
   /** Undo or redo of the saved timeline. */
   | "history"
   | "caption"
+  | "panel"
   | "cancel"
   | "download"
   | "reload";
@@ -42,7 +43,15 @@ export const GUARD_REASON = {
   busy: "Wait for the current operation to finish.",
 } as const;
 
-const SAVES = new Set<EditIntent>(["create", "trim", "split", "render", "history", "caption"]);
+const SAVES = new Set<EditIntent>([
+  "create",
+  "trim",
+  "split",
+  "render",
+  "history",
+  "caption",
+  "panel",
+]);
 const CHANGES_TIMELINE = new Set<EditIntent>([
   "draft",
   "create",
@@ -50,8 +59,9 @@ const CHANGES_TIMELINE = new Set<EditIntent>([
   "split",
   "history",
   "caption",
+  "panel",
 ]);
-const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split"]);
+const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel"]);
 
 /** Why `intent` cannot run now, or null when it can. The first matching reason wins. */
 export function editBlockReason(intent: EditIntent, state: EditGuardState): string | null {
