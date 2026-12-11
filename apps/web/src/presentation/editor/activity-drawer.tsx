@@ -1,16 +1,20 @@
 "use client";
 
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import type { ExportsPort } from "../../contracts/exports-port";
+import { useCallback, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   HistoryPort,
   RenderHistoryEntry,
   RunHistoryEntry,
 } from "../../contracts/history-port";
+import type { EditorRender, EditorTimeline } from "../../editor-contract";
+import type { ExportLocale } from "../export/export-copy";
+import { ExportFlow } from "../export/export-flow";
+import type { ExportBlocker } from "../export/export-model";
+import { isolateText } from "../text/display-text";
 import { Button } from "../ui/button";
 import type { EditIntent } from "./edit-guard";
-import type { EditorController } from "./use-editor-controller";
 
 function ActivityList({
   mode,
@@ -51,9 +55,10 @@ function ActivityList({
   // Demo history only ever holds simulated work; say so on every entry.
   const kind = (label: string) => (mode === "demo" ? `${label} (simulated)` : label);
   const entries = [
+    // A run summary is run content: isolate it so it keeps its own direction (QA-UII1-4).
     ...(runs ?? [])
       .filter((run) => !run.archived)
-      .map((run) => `${kind("Plan")} · ${run.summary} · ${run.status}`),
+      .map((run) => `${kind("Plan")} · ${isolateText(run.summary)} · ${run.status}`),
     ...(renders ?? []).map((render) => `${kind("Render")} · ${render.status}`),
   ];
   return entries.length === 0 ? (
@@ -69,57 +74,86 @@ function ActivityList({
   );
 }
 
+/**
+ * The editor's activity drawer. Rendering goes through the shared export flow (UI-05 H): the
+ * render button opens the export dialog for the saved timeline, the dialog applies the editor's
+ * blockers, and the tracked job appears in the drawer body. The body stays mounted while the
+ * drawer is closed, so cancellation and the receipt keep their state.
+ */
 export function ActivityDrawer({
   mode,
-  controller,
+  available,
   projectId,
+  projectName,
+  stored,
+  canRender,
+  blockers,
+  locale,
   history,
-  exports,
   open,
   onOpenChange,
   guard,
+  onActiveChange,
+  onConflict,
+  overlay,
   renderButtonRef,
 }: {
   mode: "live" | "demo";
-  controller: EditorController;
+  /** False outside a workspace, where no export port exists. */
+  available: boolean;
   projectId: string;
+  projectName: string;
+  /** The persisted timeline. Exports only ever use the saved state. */
+  stored: EditorTimeline | null;
+  canRender: boolean;
+  blockers: readonly ExportBlocker[];
+  locale: ExportLocale;
   history: HistoryPort | null;
-  exports: ExportsPort | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The editor's single editing guard: why an intent cannot run, or null. */
   guard: (intent: EditIntent) => string | null;
+  onActiveChange: (active: boolean) => void;
+  onConflict: () => void;
+  /**
+   * Show the open body above the timeline instead of in the column, so a tracked export (the
+   * full UI-05 H activity) never squeezes the fixed-height editor. The mobile editor scrolls.
+   */
+  overlay: boolean;
   renderButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
-  const { stored, job, running, progress, download, mutate } = controller;
+  const [active, setActive] = useState(false);
+  const [lastJob, setLastJob] = useState<string | null>(null);
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
   const renderReasonId = useId();
   const renderReason = stored ? guard("render") : null;
   // An export that is rendering is not a reason to hide: the job section below shows it.
-  const visibleRenderReason = running ? null : renderReason;
-  const [sample, setSample] = useState<string | null>(null);
-  const [sampleError, setSampleError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSample(null);
-    setSampleError(null);
-  }, [job?.jobId]);
-
-  async function openSample() {
-    if (!exports || !job) return;
-    const outcome = await exports.readResult(projectId, job.jobId);
-    if (outcome.kind === "success" && outcome.data.kind === "demo-sample")
-      setSample(outcome.data.label);
-    else if (outcome.kind !== "success" && outcome.kind !== "cancelled")
-      setSampleError(outcome.message);
-  }
+  const visibleRenderReason = active ? null : renderReason;
+  const changeActive = useCallback(
+    (next: boolean) => {
+      setActive(next);
+      onActiveChange(next);
+    },
+    [onActiveChange],
+  );
+  const accepted = useCallback(
+    (job: EditorRender) => {
+      setLastJob(job.jobId);
+      onOpenChange(true);
+    },
+    [onOpenChange],
+  );
+  const base = mode === "demo" ? "/demo/projects" : "/projects";
+  const toggleId = useId();
 
   return (
     <section
       aria-label="Activity and exports"
-      className="border-t border-border-default bg-surface"
+      className="relative border-t border-border-default bg-surface"
     >
       <div className="flex flex-wrap items-center gap-ui-8 px-ui-12 py-ui-4">
         <Button
+          id={toggleId}
           variant="ghost"
           size="sm"
           aria-expanded={open}
@@ -130,23 +164,37 @@ export function ActivityDrawer({
           Activity &amp; exports
         </Button>
         <span className="ui-caption text-text-secondary">
-          {job
-            ? `${mode === "demo" ? "Simulated export" : "Export"} ${job.status.toLocaleLowerCase()}`
+          {active
+            ? `${mode === "demo" ? "Simulated export" : "Export"} in progress`
             : "No active jobs"}
         </span>
-        {stored ? (
-          <Button
-            ref={renderButtonRef}
-            className="ms-auto"
-            disabled={Boolean(renderReason)}
-            aria-describedby={renderReason ? renderReasonId : undefined}
-            onClick={() => {
-              onOpenChange(true);
-              void mutate("render");
-            }}
-          >
-            Render saved timeline
-          </Button>
+        {stored && available ? (
+          <div className="ms-auto flex flex-wrap items-center gap-ui-8 [&>[role=status]]:basis-full">
+            <ExportFlow
+              projectId={projectId}
+              projectName={projectName}
+              timeline={stored}
+              canRender={canRender}
+              blockers={blockers}
+              locale={locale}
+              historyHref={`${base}/${encodeURIComponent(projectId)}/renders`}
+              onRenderAccepted={accepted}
+              onActiveChange={changeActive}
+              onConflict={onConflict}
+              trigger={(show) => (
+                <Button
+                  ref={renderButtonRef}
+                  disabled={Boolean(renderReason)}
+                  aria-describedby={renderReason ? renderReasonId : undefined}
+                  aria-haspopup="dialog"
+                  onClick={show}
+                >
+                  Render saved timeline
+                </Button>
+              )}
+              renderActivity={(activity) => (body ? createPortal(activity, body) : null)}
+            />
+          </div>
         ) : null}
         {renderReason ? (
           <p
@@ -159,86 +207,36 @@ export function ActivityDrawer({
           </p>
         ) : null}
       </div>
-      <div id="editor-activity-body" hidden={!open} className="grid gap-ui-12 px-ui-12 pb-ui-12">
-        {job ? (
-          <section
-            aria-label="Export job"
-            className="rounded-8 border border-border-default p-ui-12"
-            data-export-job-id={job.jobId}
-          >
-            <h2 className="font-semibold">Export</h2>
-            <p role="status">
-              {job.status}
-              {running && progress !== null ? ` · ${progress}%` : ""}
-            </p>
-            {running ? (
-              <Button
-                variant="secondary"
-                disabled={Boolean(guard("cancel"))}
-                onClick={() => void mutate("cancel")}
-              >
-                Cancel render
-              </Button>
-            ) : null}
-            {job.status === "Failed" ? (
-              <p>The render failed. Reload the timeline and start a new render.</p>
-            ) : null}
-            {job.status === "Completed" && mode === "live" ? (
-              <Button
-                className="mt-3"
-                disabled={Boolean(guard("download"))}
-                onClick={() => void mutate("download")}
-              >
-                Open export
-              </Button>
-            ) : null}
-            {job.status === "Completed" && mode === "demo" ? (
-              <Button
-                className="mt-3"
-                disabled={Boolean(guard("download"))}
-                onClick={() => void openSample()}
-              >
-                View sample result
-              </Button>
-            ) : null}
-            {sample ? <p className="mt-2 text-sm">{sample}</p> : null}
-            {sampleError ? (
-              <p className="mt-2 text-sm text-status-danger-text">{sampleError}</p>
-            ) : null}
-            {download ? (
-              <div className="mt-4">
-                <video
-                  aria-label="Rendered export"
-                  className="w-full max-w-3xl"
-                  controls
-                  preload="metadata"
-                  src={download.previewUrl}
-                />
-                <a
-                  className="mt-3 inline-block underline"
-                  href={download.downloadUrl}
-                  download="export.mp4"
-                >
-                  Download MP4
-                </a>
-                <p className="mt-2 text-sm text-muted">
-                  Links expire after one minute. Use Open export to refresh them.
-                </p>
-              </div>
-            ) : null}
-          </section>
-        ) : (
+      <div
+        id="editor-activity-body"
+        hidden={!open}
+        onKeyDown={(event) => {
+          if (!overlay || event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          onOpenChange(false);
+          document.getElementById(toggleId)?.focus();
+        }}
+        className={
+          overlay
+            ? "absolute inset-x-0 bottom-full z-30 grid max-h-[min(60dvh,34rem)] gap-ui-12 overflow-y-auto overscroll-contain border-t border-border-default bg-surface p-ui-12 shadow-ui-lg"
+            : "grid gap-ui-12 px-ui-12 pb-ui-12"
+        }
+      >
+        <div ref={setBody} className="empty:hidden" />
+        {lastJob ? null : (
           <p className="ui-caption text-text-secondary">
-            {stored
-              ? "Render the saved timeline to create an export. Rendering uses the saved state only."
-              : "Create a timeline to render an export."}
+            {!available
+              ? "Rendering is available in the project workspace."
+              : stored
+                ? "Render the saved timeline to create an export. Rendering uses the saved state only."
+                : "Create a timeline to render an export."}
           </p>
         )}
         <ActivityList
           mode={mode}
           history={history}
           projectId={projectId}
-          refreshKey={`${job?.jobId ?? ""}:${job?.status ?? ""}:${stored?.stateSha256 ?? ""}`}
+          refreshKey={`${lastJob ?? ""}:${active}:${stored?.stateSha256 ?? ""}`}
         />
       </div>
     </section>

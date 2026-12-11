@@ -113,7 +113,6 @@ test("live captions display source intervals and bidi text, with exact-hash styl
           projectId={projectId}
           initialTimelineId={timelineId}
           api={api}
-          stream={workspace.jobEvents}
           workspace={null}
         />
       </div>,

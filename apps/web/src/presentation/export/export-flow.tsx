@@ -30,6 +30,8 @@ type ExportFlowProps = {
   onRenderAccepted?: (job: EditorRender) => void;
   /** Notification for an editor whose working copy needs to be reloaded. */
   onConflict?: () => void;
+  /** Whether the tracked render is queued or running, so an editor can hold its edits. */
+  onActiveChange?: (active: boolean) => void;
   trigger?: (open: () => void) => ReactNode;
   /** Optional editor activity drawer slot. Keep its children mounted while tracking. */
   renderActivity?: (activity: ReactNode) => ReactNode;
@@ -47,6 +49,7 @@ export function ExportFlow({
   headingLevel,
   onRenderAccepted,
   onConflict,
+  onActiveChange,
   trigger,
   renderActivity,
 }: ExportFlowProps) {
@@ -66,6 +69,7 @@ export function ExportFlow({
   const idempotency = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => onActiveChange?.(active), [active, onActiveChange]);
   const identityValid =
     isExportId(mode.kind, projectId) &&
     isExportId(mode.kind, timeline?.timeline.id) &&

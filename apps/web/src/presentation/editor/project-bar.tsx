@@ -54,7 +54,8 @@ const SAVE: Record<SaveState, { label: string; icon: ReactNode; className: strin
     className: "border-status-danger-text/60 bg-status-danger-surface text-status-danger-text",
   },
   offline: {
-    label: "Offline — local draft only",
+    // The offline banner (UI-05 J/07) explains the draft; the chip only states the save status.
+    label: "Offline",
     icon: <CloudOff size={14} />,
     className: "border-status-warning-text/60 bg-status-warning-surface text-status-warning-text",
   },
@@ -106,6 +107,7 @@ export function ProjectBar({
   reloadDisabled,
   onPreview,
   onExport,
+  utilities,
 }: {
   mode: "live" | "demo";
   projectName: string;
@@ -119,6 +121,8 @@ export function ProjectBar({
   reloadDisabled: boolean;
   onPreview: () => void;
   onExport: () => void;
+  /** The workspace's global controls: command palette, shortcuts, notifications, activity. */
+  utilities?: ReactNode;
 }) {
   const save = SAVE[saveState];
   return (
@@ -187,6 +191,11 @@ export function ProjectBar({
         <Button variant="primary" size="sm" icon={<Share size={16} />} onClick={onExport}>
           Export
         </Button>
+        {utilities ? (
+          <div className="flex items-center gap-ui-4 sm:border-s sm:border-border-default sm:ps-ui-8">
+            {utilities}
+          </div>
+        ) : null}
       </div>
     </section>
   );
