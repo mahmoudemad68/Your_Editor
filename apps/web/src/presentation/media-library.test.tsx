@@ -386,3 +386,50 @@ test("500 pending sources only read the current inspection window and apply mapp
     cleanup();
   }
 });
+
+test("retry keeps focus on the source status, or the filter when the card stops matching", async () => {
+  const failed = { ...ITEM, inspectionStatus: "failed", validationStatus: "pending" } as const;
+  const job: InspectionJob = {
+    jobId: "first-job",
+    jobType: "media.inspect",
+    status: "Failed",
+    attempt: 1,
+    reason: "processing_failed",
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  const jobs: JobStatusApi = {
+    snapshot: async () => job,
+    retry: async () => ({
+      ...job,
+      jobId: "retry-job",
+      status: "Queued",
+      createdAt: "2",
+      reason: null,
+    }),
+  };
+  for (const filterByFailure of [false, true]) {
+    const view = render(
+      <MediaLibrary
+        projectId="project"
+        api={api([failed])}
+        stream={stream}
+        jobApi={jobs}
+        dedicated
+        canRetry
+      />,
+    );
+    const button = await screen.findByRole("button", { name: "Retry inspection" });
+    const filter = screen.getByLabelText("Status");
+    if (filterByFailure) fireEvent.change(filter, { target: { value: "failed" } });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() =>
+      assert.equal(screen.queryByRole("button", { name: "Retry inspection" }), null),
+    );
+    if (filterByFailure) assert.equal(document.activeElement, filter);
+    else assert.equal(document.activeElement?.textContent, "Queued");
+    view.unmount();
+  }
+});

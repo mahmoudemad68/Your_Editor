@@ -78,6 +78,7 @@ export function MediaLibrary({
   const [page, setPage] = useState(0);
   const [previewQueue] = useState(() => new MediaRequestQueue(4));
   const resultsRef = useRef<HTMLUListElement>(null);
+  const statusFilterRef = useRef<HTMLSelectElement>(null);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
@@ -222,6 +223,7 @@ export function MediaLibrary({
           </div>
           <Select
             label={arabic ? "الحالة" : "Status"}
+            ref={statusFilterRef}
             value={filter}
             onChange={(event) => {
               setFilter(event.target.value);
@@ -365,6 +367,7 @@ export function MediaLibrary({
                   legacyActions={legacyActions}
                   readiness={readiness}
                   retrying={retrying === item.id}
+                  retryFocus={filter === "failed" ? statusFilterRef : undefined}
                   onRetry={
                     canRetry &&
                     readiness === "failed" &&
@@ -415,6 +418,7 @@ export function MediaCard({
   legacyActions = !compact,
   readiness,
   retrying,
+  retryFocus,
   onRetry,
 }: {
   projectId: string;
@@ -428,12 +432,14 @@ export function MediaCard({
   legacyActions?: boolean;
   readiness?: MediaReadiness | undefined;
   retrying?: boolean;
+  retryFocus?: React.RefObject<HTMLElement | null> | undefined;
   onRetry?: (() => void) | undefined;
 }) {
   const arabic = useArabicMedia();
   const status = libraryStatus(item);
   const filename = item.displayFilename ?? "Untitled media";
   const previewTarget = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const [preview, setPreview] = useState<MediaPreview | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [spriteRequested, setSpriteRequested] = useState(false);
@@ -638,7 +644,7 @@ export function MediaCard({
             Edit video
           </a>
         ) : null}
-        <p className="mt-ui-4" aria-live="polite">
+        <p ref={statusRef} tabIndex={-1} className="mt-ui-4" role="status">
           <StatusBadge
             status={
               readiness === "queued"
@@ -679,7 +685,15 @@ export function MediaCard({
         ) : null}
         {reason ? <p className="overflow-anywhere mt-3 text-sm text-danger">{reason}</p> : null}
         {onRetry && (
-          <Button className="mt-ui-8" size="sm" loading={retrying ?? false} onClick={onRetry}>
+          <Button
+            className="mt-ui-8"
+            size="sm"
+            loading={retrying ?? false}
+            onClick={() => {
+              (retryFocus?.current ?? statusRef.current)?.focus();
+              onRetry();
+            }}
+          >
             {arabic ? "إعادة الفحص" : "Retry inspection"}
           </Button>
         )}

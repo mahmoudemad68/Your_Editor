@@ -40,6 +40,7 @@ export function MediaDetail({
   const [message, setMessage] = useState("");
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
   const redirect = `${base}/media`;
   const refresh = useCallback(async () => {
@@ -187,15 +188,17 @@ export function MediaDetail({
             {filename}
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-ui-8" aria-live="polite">
-          <StatusBadge
-            status={
-              readiness === "queued" || readiness === "failed" || readiness === "ready"
-                ? readiness
-                : "processing"
-            }
-            label={readinessLabels[readiness][arabic ? 1 : 0]}
-          />
+        <div className="flex flex-wrap items-center gap-ui-8">
+          <p ref={statusRef} tabIndex={-1} role="status">
+            <StatusBadge
+              status={
+                readiness === "queued" || readiness === "failed" || readiness === "ready"
+                  ? readiness
+                  : "processing"
+              }
+              label={readinessLabels[readiness][arabic ? 1 : 0]}
+            />
+          </p>
           {!demo &&
             canEdit &&
             readiness === "failed" &&
@@ -204,7 +207,10 @@ export function MediaDetail({
               <Button
                 size="md"
                 loading={inspection.retrying === mediaId}
-                onClick={() => void inspection.retry(mediaId)}
+                onClick={() => {
+                  statusRef.current?.focus();
+                  void inspection.retry(mediaId);
+                }}
               >
                 Retry inspection
               </Button>
