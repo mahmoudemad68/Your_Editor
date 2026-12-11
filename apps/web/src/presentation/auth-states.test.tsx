@@ -78,6 +78,66 @@ for (const unsafe of ["//evil.example/path", "https://evil.example/", "/not-a-ro
   });
 }
 
+// QA-UIB4-1: "Your session ended" needs evidence of a session. `/` is also where a first-time
+// visitor of the dashboard is sent, so it is not evidence; neither is switching between forms.
+for (const search of [
+  "",
+  "?returnTo=%2F",
+  "?returnTo=%2F%3Fview%3Drecent",
+  "?returnTo=%2F%2Fevil.test",
+]) {
+  test(`sign-in with "${search}" shows no session-ended notice and links without a return target`, () => {
+    visit(search);
+    const visited: string[] = [];
+    render(<AuthScreen mode="login" navigate={(path) => visited.push(path)} />);
+    assert.equal(screen.queryByText("Sign in to continue"), null);
+    assert.equal(screen.queryByText(/Your session ended/), null);
+    fireEvent.click(screen.getByRole("link", { name: "New to EditAgent? Sign up" }));
+    assert.deepEqual(visited, ["/sign-up"]);
+  });
+}
+
+test("sign-up → Sign in on a fresh visit lands on sign-in without the notice", () => {
+  visit("");
+  const visited: string[] = [];
+  render(<AuthScreen mode="register" navigate={(path) => visited.push(path)} />);
+  fireEvent.click(screen.getByRole("link", { name: "Already have an account? Sign in" }));
+  assert.deepEqual(visited, ["/sign-in"]);
+  cleanup();
+  window.history.replaceState(null, "", visited[0]);
+  render(<AuthScreen mode="login" navigate={() => {}} />);
+  assert.equal(screen.queryByText("Sign in to continue"), null);
+});
+
+test("a 409 without a return target offers plain Sign in instead (no notice after it)", async () => {
+  visit("");
+  const visited: string[] = [];
+  const client = new SessionClient(async () =>
+    Response.json({ message: "server detail" }, { status: 409 }),
+  );
+  render(<AuthScreen mode="register" client={client} navigate={(path) => visited.push(path)} />);
+  fill("owner@example.test", "correct-horse-battery");
+  fireEvent.click(screen.getByRole("button", { name: "Sign up" }));
+  const instead = await screen.findByRole("link", { name: "Sign in instead" });
+  assert.equal(instead.getAttribute("href"), "/sign-in");
+  fireEvent.click(instead);
+  assert.deepEqual(visited, ["/sign-in"]);
+  cleanup();
+  window.history.replaceState(null, "", "/sign-in");
+  render(<AuthScreen mode="login" navigate={() => {}} />);
+  assert.equal(screen.queryByText("Sign in to continue"), null);
+});
+
+test("a deep link whose query safeReturnTo strips still counts as a return target", async () => {
+  const settings = `${PROJECT_PATH}/settings`;
+  visit(`?returnTo=${encodeURIComponent(`${settings}?x=1`)}`);
+  const visited: string[] = [];
+  render(<AuthScreen mode="login" navigate={(path) => visited.push(path)} />);
+  await screen.findByText("Sign in to continue");
+  fireEvent.click(screen.getByRole("link", { name: "New to EditAgent? Sign up" }));
+  assert.deepEqual(visited, [`/sign-up?returnTo=${encodeURIComponent(settings)}`]);
+});
+
 test("incorrect credentials and an unreachable service have distinct messages", async () => {
   let status = 401;
   const client = new SessionClient(async () =>
