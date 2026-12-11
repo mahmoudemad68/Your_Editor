@@ -143,6 +143,16 @@ test("time axis stays left to right inside a right-to-left interface", async () 
   assert.equal(axis.getAttribute("dir"), "ltr");
   assert.equal(axis.getAttribute("data-time-direction"), "ltr");
   assert.equal(region.closest("[dir]")?.getAttribute("dir"), "rtl");
+  // Media transport keeps its order too (play/step direction matches the time axis).
+  const transport = screen.getByRole("toolbar", { name: "Playback controls" });
+  assert.equal(transport.getAttribute("dir"), "ltr");
+  const buttons = within(transport)
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+  assert.deepEqual(buttons.slice(0, 3), ["Previous frame", "Play", "Next frame"]);
+  // Current time and duration are named by visible-to-AT text, not aria-label on a span.
+  assert.match(transport.textContent ?? "", /Current time 00:00:00:00 \/ , duration 00:00:02:00/);
+  assert.equal(transport.querySelector("span[aria-label]"), null);
 });
 
 test("keyboard trim and split use frame-snapped integer microseconds", async () => {

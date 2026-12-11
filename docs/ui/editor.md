@@ -34,21 +34,21 @@ Responsive frames: D/21 27:15153 and D/29 (1280), D/22 27:15820, D/30, D/31 (102
 
 The live column lists only what the live `EditorApi` and existing routes do. Everything else is shown as unavailable with a reason.
 
-| Capability                           | Live                                                           | Demo                                                                                      |
-| ------------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Create single-video timeline         | Yes (`POST /api/projects/:p/editor`)                           | Returns the sample timeline                                                               |
-| Trim, split (exact µs, hash-checked) | Yes; 409/412 enters the conflict state                         | Only the prepared trim applies; other edits return "no prepared result"; stale hash → 409 |
-| Duplicate, delete, ripple, speed     | Shown disabled: "The live editor has no command for this yet." | Shown disabled: "This sample has no prepared result for that edit."                       |
-| Undo / redo                          | Disabled: `NO_BACKEND_API`                                     | Between the original and prepared snapshots, hash-checked                                 |
-| Captions add / style / undo          | Yes (existing `CaptionControls`, exact-hash)                   | Read-only cue list; correction is marked planned                                          |
-| Render, cancel, download             | Yes                                                            | Simulated job and sample result                                                           |
-| AI assistant                         | Unavailable: `PLANNER_NOT_CONFIGURED`, link to `/demo`         | Scripted plan with approval gate, apply, revise, undo; labelled simulated                 |
-| Source preview                       | Load on demand through `media.getMediaPreview`                 | No media ships; illustrative CSS frame only                                               |
-| Composition preview                  | Disabled (no composition render route)                         | "Composition preview (illustrative)", labelled "Illustrative — not a render" (D4)         |
-| Transcript / analysis                | Existing analysis route                                        | Sample analysis                                                                           |
-| Audio and font assets, effects       | Unavailable                                                    | Sample lists; effects planned                                                             |
-| Activity (runs, renders)             | Unavailable text                                               | In-memory activity                                                                        |
-| Project name and role                | `listProjects()`; viewer role makes the editor read-only       | Sample project, role from the fixture                                                     |
+| Capability                           | Live                                                           | Demo                                                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Create single-video timeline         | Yes (`POST /api/projects/:p/editor`)                           | Returns the sample timeline                                                                                               |
+| Trim, split (exact µs, hash-checked) | Yes; 409/412 enters the conflict state                         | Only the prepared trim applies; other edits return "no prepared result"; stale hash → 409                                 |
+| Duplicate, delete, ripple, speed     | Shown disabled: "The live editor has no command for this yet." | Shown disabled: "This sample has no prepared result for that edit."                                                       |
+| Undo / redo                          | Disabled: `NO_BACKEND_API`                                     | Between the original and prepared snapshots, hash-checked                                                                 |
+| Captions add / style / undo          | Yes (existing `CaptionControls`, exact-hash)                   | Read-only cue list; correction is marked planned                                                                          |
+| Render, cancel, download             | Yes                                                            | Simulated job and sample result                                                                                           |
+| AI assistant                         | Unavailable: `PLANNER_NOT_CONFIGURED`, link to `/demo`         | Scripted plan with approval gate, apply, revise, undo; labelled simulated                                                 |
+| Source preview                       | Load on demand through `media.getMediaPreview`                 | No media ships; illustrative CSS frame only                                                                               |
+| Composition preview                  | Disabled (no composition render route)                         | "Composition preview (illustrative)", labelled "Illustrative — not a render" (D4; the label wraps and is never truncated) |
+| Transcript / analysis                | Existing analysis route                                        | Sample analysis                                                                                                           |
+| Audio and font assets, effects       | Unavailable                                                    | Sample lists; effects planned                                                                                             |
+| Activity (runs, renders)             | Unavailable text                                               | In-memory activity                                                                                                        |
+| Project name and role                | `listProjects()`; viewer role makes the editor read-only       | Sample project, role from the fixture                                                                                     |
 
 Port changes (additive, in `apps/web/src/contracts/`): `AgentPort.approveRun` plus `awaiting-approval` / `needs-approval` statuses and `requireApproval` on prompts; `HistoryPort.undoTimeline` / `redoTimeline`. Live implementations return typed `unavailable`. No live API or BFF behaviour changed.
 
@@ -86,7 +86,7 @@ Pointer drag on the selected clip's edges only fills the trim draft; applying al
 - One editing guard (`edit-guard.ts`, `controller.blockReason`) decides every entry point: S, `[` `]`, Enter in a field, the clip menu, the inspector and drawer buttons, pointer drag, undo/redo, captions, render and the demo plan approval. `mutate` and `step` enforce it again, so no path sends an edit the controls would refuse. It carries the base manual editor's rule (every edit control disabled while a request is in flight or an export is running, captions included) plus conflict, offline, view-only role and a locked video track. A refused action announces its reason in the status region, and the reason is also shown as visible text next to the disabled controls.
 - While an export is queued or rendering, nothing may replace the saved state, so the running export always stays in the activity drawer with Cancel. A finished export of an older state is cleared when the state changes.
 - Offline: edits are blocked with "Your draft stays on this page and was not saved." No success is claimed.
-- The time axis is `dir="ltr"` (`data-time-direction="ltr"`) in every interface direction. Caption text uses `dir="auto"`; Arabic captions get `lang="ar"` and the Arabic font.
+- The time axis is `dir="ltr"` (`data-time-direction="ltr"`) in every interface direction. The playback transport (previous frame, play, next frame, time, volume) is also `dir="ltr"`, so frame-step direction matches the time axis, while the panels around it mirror. Caption text uses `dir="auto"`; Arabic captions get `lang="ar"` and the Arabic font.
 
 ## Performance
 

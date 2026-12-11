@@ -66,10 +66,14 @@ function TransportTime({
 }) {
   const now = usePreviewTime(clock);
   return (
+    // Visually hidden words name each value; aria-label on a plain span is not reliably read.
+    // No live region: the time changes every frame while playing.
     <span className="timecode px-ui-8 text-sm" dir="ltr">
-      <span aria-label="Current time">{timecode(now, rate)}</span>
+      <span className="sr-only">Current time </span>
+      <span data-current-time>{timecode(now, rate)}</span>
       <span aria-hidden="true"> / </span>
-      <span aria-label="Duration">{timecode(duration, rate)}</span>
+      <span className="sr-only">, duration </span>
+      <span data-duration>{timecode(duration, rate)}</span>
     </span>
   );
 }
@@ -350,14 +354,22 @@ export function PreviewStage({
               </span>
             </div>
           ) : null}
-          <span className="absolute top-ui-8 start-ui-8 max-w-[60%] truncate rounded-4 bg-black/70 px-ui-4 text-[11px] text-white">
+          {/* D4 label: wraps instead of truncating, so the whole wording is always visible. */}
+          <span
+            data-preview-label
+            dir="auto"
+            className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-var(--spacing-ui-16))] rounded-4 bg-black/70 px-ui-4 text-[11px] leading-tight text-balance break-words text-white"
+          >
             {illustrative ? "Illustrative — not a render" : "Source"}
           </span>
         </div>
       </div>
+      {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}
       <div
         role="toolbar"
         aria-label="Playback controls"
+        dir="ltr"
+        data-time-direction="ltr"
         className="mx-auto mb-ui-8 flex flex-wrap items-center justify-center gap-ui-4 rounded-8 border border-border-default bg-surface px-ui-8 py-ui-4"
       >
         <IconButton
