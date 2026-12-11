@@ -114,13 +114,14 @@ export function useLibraryInspection(
         connected = true;
       },
       event(event) {
-        if (event.jobType !== "media.inspect" || event.kind !== "state") return;
+        if (event.jobType !== "media.inspect") return;
         const id = sourceByJob.current.get(event.jobId);
         const job = id === undefined ? undefined : known.current[id];
         if (!id || !job) {
           unmatched ??= setTimeout(discoverJobs, UNMATCHED_EVENT_DELAY_MS);
           return;
         }
+        if (event.kind !== "state") return;
         record(id, {
           ...job,
           status: event.status,

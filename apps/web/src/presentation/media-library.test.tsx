@@ -444,7 +444,7 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     await waitFor(() => assert.equal(reads.length, 24));
     assert.ok(within(card).getByText("Queued"));
     const event = {
-      kind: "state",
+      kind: "progress",
       projectId: "project",
       jobId: "job-m-0",
       jobType: "media.inspect",
@@ -453,7 +453,8 @@ test("an unmatched burst discovers only current-page sources without a job", asy
       sequence: 2,
       attempt: 1,
       occurredAt: "2026-12-11T00:00:00Z",
-      status: "Running",
+      stage: "probing",
+      percentage: 25,
     } as const;
     await act(async () => {
       for (let index = 0; index < 12; index++) publish!(event);
