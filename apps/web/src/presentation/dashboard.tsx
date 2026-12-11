@@ -741,7 +741,8 @@ function DeleteProjectDialog({
           onOpenChange(open);
         }
       }}
-      title={t.dashboard.deleteTitle}
+      // Same title as the project page's confirmation (Figma B/39): it names the project.
+      title={project === null ? t.project.deleteProject : t.project.deleteTitle(project.name)}
       restoreFocus={restoreFocus}
       description={project === null ? undefined : t.dashboard.deleteDescription(project.name)}
     >

@@ -146,9 +146,11 @@ test("delete asks for confirmation and can be cancelled", async () => {
   render(<Dashboard api={api} />);
   await screen.findByRole("heading", { name: "Launch" });
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  // The confirmation names the project, like the project page's (QA-UIB4-5, Figma B/39).
+  assert.ok(screen.getByRole("dialog", { name: deleteTitle("Launch") }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
-    assert.equal(screen.queryByRole("heading", { name: "Delete project" }), null),
+    assert.equal(screen.queryByRole("heading", { name: deleteTitle("Launch") }), null),
   );
   assert.ok(screen.getByRole("heading", { name: "Launch" }));
   assert.equal(deletes, 0);
@@ -305,6 +307,11 @@ function assertUsableFocus(element: HTMLElement): void {
   assert.notEqual(element.getAttribute("aria-hidden"), "true");
 }
 
+/** The dashboard delete dialog title, with the project name bidi-isolated (FSI … PDI). */
+function deleteTitle(name: string): string {
+  return `Delete “\u2068${name}\u2069”?`;
+}
+
 async function openDelete(name: string): Promise<HTMLElement> {
   const heading = await screen.findByRole("heading", { name });
   const card = heading.closest("article");
@@ -314,7 +321,7 @@ async function openDelete(name: string): Promise<HTMLElement> {
   const opener = within(card).getByRole("button", { name: "Delete" });
   opener.focus();
   fireEvent.click(opener);
-  await screen.findByRole("heading", { name: "Delete project" });
+  await screen.findByRole("heading", { name: deleteTitle(name) });
   return opener;
 }
 
@@ -331,7 +338,7 @@ test("escape returns focus to the original delete button", async () => {
   const opener = await openDelete("Launch");
   fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
   await waitFor(() => assertUsableFocus(opener));
-  assert.equal(screen.queryByRole("heading", { name: "Delete project" }), null);
+  assert.equal(screen.queryByRole("heading", { name: deleteTitle("Launch") }), null);
   cleanup();
 });
 

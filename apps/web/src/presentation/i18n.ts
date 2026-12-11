@@ -189,7 +189,6 @@ const en = {
     signInRequired: "Sign-in is required.",
     creating: "Creating…",
     createConfirm: "Create",
-    deleteTitle: "Delete project",
     deleteDescription: (name: string) =>
       `Delete ${isolate(name)}. The Project service confirms the removal.`,
     deleteConsequence:
@@ -516,7 +515,6 @@ const ar: Messages = {
     signInRequired: "يلزم تسجيل الدخول.",
     creating: "جارٍ الإنشاء…",
     createConfirm: "إنشاء",
-    deleteTitle: "حذف المشروع",
     deleteDescription: (name: string) => `حذف ${isolate(name)}. تؤكد خدمة المشاريع الإزالة.`,
     deleteConsequence: "يغادر المشروع مساحة عملك ويفقد كل من لديه صلاحية الوصول إليه.",
     deleting: "جارٍ الحذف…",
