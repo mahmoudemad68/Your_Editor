@@ -208,6 +208,15 @@ export function EditorWorkspace({
     if (layout === "desktop") setRightOpen(false);
   }
 
+  /** Closes the resource panel; as a compact overlay, focus returns to its tool-rail trigger. */
+  function closeResources() {
+    setLeftOpen(false);
+    if (layout !== "compact") return;
+    rootRef.current
+      ?.querySelector<HTMLButtonElement>('[aria-label="Editing tools"] button[tabindex="0"]')
+      ?.focus();
+  }
+
   function toggleRight() {
     const next = !rightOpen;
     setRightOpen(next);
@@ -532,7 +541,7 @@ export function EditorWorkspace({
       assets={workspace?.assets ?? null}
       mediaItems={mediaItems}
       setMediaItems={setMediaItems}
-      onClose={() => setLeftOpen(false)}
+      onClose={closeResources}
       onSeek={seekTimeline}
       onSeekSource={seekSource}
       onUseForTimeline={stored ? null : (id) => setChosenMedia(id)}
@@ -733,7 +742,9 @@ export function EditorWorkspace({
               overlayLeft && "absolute inset-y-0 start-ui-64 z-20 shadow-ui-lg",
             )}
             onKeyDown={(event) => {
-              if (overlayLeft && event.key === "Escape") setLeftOpen(false);
+              if (!overlayLeft || event.key !== "Escape" || event.defaultPrevented) return;
+              event.preventDefault();
+              closeResources();
             }}
           >
             {resourcePanel}

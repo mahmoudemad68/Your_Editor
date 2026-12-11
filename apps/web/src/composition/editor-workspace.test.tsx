@@ -345,6 +345,37 @@ test("clip context menu opens from the keyboard and explains unavailable actions
   assert.equal(document.activeElement, clip);
 });
 
+test("compact resources overlay returns focus to its tool-rail trigger on Escape", async () => {
+  const original = window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    matches: query === "(min-width: 48rem)",
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })) as unknown as typeof window.matchMedia;
+  try {
+    renderLive(liveWorkspace());
+    await timelineRegion();
+    await waitFor(() =>
+      assert.equal(screen.getByRole("main").getAttribute("data-layout"), "compact"),
+    );
+    const rail = screen.getByRole("toolbar", { name: "Editing tools" });
+    const trigger = within(rail).getByRole("button", { name: /Media/ });
+    fireEvent.click(trigger);
+    const overlay = await screen.findByRole("complementary", { name: "Resources" });
+    const inside = overlay.querySelector<HTMLElement>("button, [tabindex]")!;
+    inside.focus();
+    fireEvent.keyDown(inside, { key: "Escape" });
+    await waitFor(() =>
+      assert.equal(screen.queryByRole("complementary", { name: "Resources" }), null),
+    );
+    assert.equal(document.activeElement, trigger);
+  } finally {
+    cleanup();
+    window.matchMedia = original;
+  }
+});
+
 test("unavailable Undo and Redo stay focusable and show their reason in a tooltip", async () => {
   renderLive(liveWorkspace());
   await timelineRegion();
