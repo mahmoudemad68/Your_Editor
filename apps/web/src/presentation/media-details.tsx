@@ -11,15 +11,16 @@ export function MediaDetailsPanel({
   refreshError,
   onRefresh,
   technical = false,
+  inspectionPending = false,
 }: {
   details: MediaDetails;
   refreshing: boolean;
   refreshError?: string | null;
   onRefresh: () => void;
   technical?: boolean;
+  inspectionPending?: boolean;
 }) {
-  const pending = details.inspectionStatus === "pending";
-  const failed = details.inspectionStatus === "failed";
+  const inspectionStatus = inspectionPending ? "pending" : details.inspectionStatus;
   return (
     <section
       className={`${technical ? "" : "mt-6"} min-w-0 rounded-8 border border-border-default bg-surface p-ui-16`}
@@ -36,14 +37,15 @@ export function MediaDetailsPanel({
       </div>
       {refreshError ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {refreshError}
+          <bdi>{refreshError}</bdi>
         </p>
       ) : null}
       <p className="overflow-anywhere mt-2 text-sm text-muted">
-        {details.displayFilename ?? "Unavailable"}
+        {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
+        <bdi>{details.displayFilename ?? "Unavailable"}</bdi>
       </p>
       <p className="mt-2 text-sm">
-        Inspection <span className="text-paper">{details.inspectionStatus}</span>
+        Inspection <span className="text-paper">{inspectionStatus}</span>
       </p>
       <p className="mt-2 text-sm">
         {
@@ -54,19 +56,19 @@ export function MediaDetailsPanel({
           }[details.validationStatus]
         }
       </p>
-      {pending ? (
+      {inspectionStatus === "pending" ? (
         <p className="mt-2 max-w-xl text-sm text-muted">
           Inspection is pending. Live job status appears above as processing starts.
         </p>
       ) : null}
-      {failed ? (
+      {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          {failureText(details.inspectionError)}
+          <bdi>{failureText(details.inspectionError)}</bdi>
         </p>
       ) : null}
-      {details.rejectionMessage ? (
+      {!technical && details.rejectionMessage ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {details.rejectionMessage}
+          <bdi>{details.rejectionMessage}</bdi>
         </p>
       ) : null}
       <dl className="mt-4 grid min-w-0 gap-2 text-sm sm:grid-cols-2">

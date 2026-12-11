@@ -155,6 +155,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
     .toBe(320);
   await page.screenshot({ path: testInfo.outputPath("library-ready.png") });
   const scrub = card.getByRole("button", { name: "Play proxy for library-motion.mp4" });
+  await scrub.scrollIntoViewIfNeeded();
   const box = (await scrub.boundingBox())!;
   const frames: number[] = [];
   const frameHashes: string[] = [];

@@ -2,9 +2,10 @@ import "./dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { MediaDetails, ProjectApi, ProjectRecord } from "../project-contract";
+import type { MediaDetails, MultipartApi, ProjectApi, ProjectRecord } from "../project-contract";
 import { MediaDetailsPanel } from "./media-details";
 import { MediaWorkspace } from "./media-upload";
+import type { SavedUpload, UploadStateStore } from "./upload-state";
 import { MAX_MEDIA_BYTES } from "./upload-policy";
 
 const PROJECT = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f";
@@ -1013,6 +1014,97 @@ test("late begin, complete, and details results do not update an unmounted page"
     );
   } finally {
     console.error = original;
+    cleanup();
+  }
+});
+
+function savedTransfer(onDiscard: () => void = () => {}) {
+  const record: SavedUpload = {
+    projectId: PROJECT,
+    scope: `anonymous:${PROJECT}`,
+    uploadSessionId: MEDIA,
+    filename: "مقابلة (2)!.mp4",
+    byteSize: 20 * 1024 * 1024,
+    mimeType: "video/mp4",
+    sha256: "ab".repeat(32),
+    partSize: 8 * 1024 * 1024,
+    updatedAt: 1,
+    lastModified: 1,
+  };
+  const uploadState: UploadStateStore = {
+    get: async () => record,
+    save: async () => {},
+    remove: async () => {},
+  };
+  const unused = async () => {
+    throw new Error("Unexpected upload operation.");
+  };
+  const multipartApi: MultipartApi = {
+    start: unused,
+    state: async () => ({
+      ...record,
+      expiresAt: "123",
+      status: "active",
+      mediaAssetId: null,
+      parts: [],
+    }),
+    sign: unused,
+    record: unused,
+    complete: unused,
+    abort: async () => onDiscard(),
+  };
+  return { record, uploadState, multipartApi };
+}
+
+test("the recovery instruction isolates the filename from its surrounding text", async () => {
+  const { record, uploadState, multipartApi } = savedTransfer();
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const instruction = await screen.findByText(/Reselect the same video/);
+    assert.equal(instruction.querySelector("bdi")?.textContent, record.filename);
+    assert.match(instruction.textContent ?? "", /^Resume .+\. Reselect the same video/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("the inline uploader confirms discard and keeps the saved transfer on Cancel", async () => {
+  let discarded = 0;
+  const { uploadState, multipartApi } = savedTransfer(() => {
+    discarded += 1;
+  });
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const trigger = await screen.findByRole("button", { name: "Discard resumable upload" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Discard resumable upload?" });
+    assert.ok(dialog);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    assert.ok(document.activeElement === cancel, "The safe Cancel action has focus");
+    fireEvent.click(cancel);
+    assert.equal(discarded, 0);
+    assert.ok(!screen.queryByRole("dialog"));
+    assert.ok(screen.getByText("Paused / interrupted. Completed parts are saved."));
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Discard upload" }));
+    await screen.findByText("The upload was cancelled.");
+    assert.equal(discarded, 1);
+    assert.ok(!screen.queryByRole("button", { name: "Discard resumable upload" }));
+  } finally {
     cleanup();
   }
 });

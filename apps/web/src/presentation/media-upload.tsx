@@ -505,8 +505,9 @@ export function MediaWorkspace({
       {savedUpload ? (
         <div className="mb-4 rounded-lg border border-line p-4" aria-live="polite">
           <p className="text-sm">
-            Resume {savedUpload.filename}. Reselect the same video to verify its SHA-256 and upload
-            only missing parts.
+            Resume {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper here. */}
+            <bdi>{savedUpload.filename}</bdi>. Reselect the same video to verify its SHA-256 and
+            upload only missing parts.
           </p>
           {!busyRef.current && selectedFile.current ? (
             <Button
@@ -517,10 +518,7 @@ export function MediaWorkspace({
             </Button>
           ) : null}
           {!busyRef.current ? (
-            <Button
-              variant="secondary"
-              onClick={() => (dialog ? setConfirmDiscard(true) : void discard())}
-            >
+            <Button variant="secondary" onClick={() => setConfirmDiscard(true)}>
               Discard resumable upload
             </Button>
           ) : null}
@@ -579,14 +577,24 @@ export function MediaWorkspace({
         />
       </>
     ) : null;
-  if (!dialog)
+  const discardConfirmation = (
+    <Dialog
+      open={confirmDiscard}
+      onOpenChange={setConfirmDiscard}
+      title="Discard resumable upload?"
+      description="Verified parts from this transfer will be discarded."
+      variant="destructive"
+      confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
+    />
+  );
+  if (!dialog || !canUpload)
     return (
       <div className="mt-6 min-w-0">
         {transfer}
         {result}
+        {discardConfirmation}
       </div>
     );
-  if (!canUpload) return transfer;
   return (
     <>
       <Dialog
@@ -620,14 +628,7 @@ export function MediaWorkspace({
             </a>
           </Button>
         )}
-        <Dialog
-          open={confirmDiscard}
-          onOpenChange={setConfirmDiscard}
-          title="Discard resumable upload?"
-          description="Verified parts from this transfer will be discarded."
-          variant="destructive"
-          confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
-        />
+        {discardConfirmation}
       </Dialog>
       {!open && (
         <div role="status" className="ui-caption mt-ui-4 text-text-secondary">
@@ -744,6 +745,7 @@ function UploadStatus({
         <div className="mt-ui-12 rounded-8 border border-border-default bg-surface p-ui-12">
           {"name" in phase ? (
             <p className="overflow-anywhere text-sm">
+              {/* TODO(QA-UIB5-2/11): Apply the shared filename display helper to this filename and the progress name. */}
               <bdi className="overflow-anywhere">{phase.name}</bdi>{" "}
               {"size" in phase ? <bdi dir="ltr">{formatBytes(phase.size)}</bdi> : ""}
             </p>
@@ -782,7 +784,7 @@ function UploadStatus({
           ) : null}
           {phase.status === "error" ? (
             <p id={errorId} className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-              {phase.message}
+              <bdi>{phase.message}</bdi>
             </p>
           ) : null}
           {phase.status === "error" || phase.status === "cancelled" ? (

@@ -2,95 +2,189 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
-import type { LibraryItem } from "../../media-library-contract";
+import { MediaRequestQueue } from "./request-queue";
 
-/** Bind project events to a verified inspection job ID before updating a source. */
+const UNMATCHED_EVENT_DELAY_MS = 500;
+type ReadMode = "unsampled" | "unbound" | "all";
+type InspectionWindow = {
+  key: string;
+  controller: AbortController;
+  inFlight: Map<string, Promise<void>>;
+  discoveryPending: Set<string>;
+};
+
+/**
+ * The stream identifies jobs, not sources, so obtain that mapping only for the current window.
+ * Known jobs update in place. Unmatched events trigger a bounded, debounced discovery pass
+ * for sources without a job in the current window.
+ */
 export function useLibraryInspection(
   projectId: string,
-  items: readonly LibraryItem[] | null,
   api: JobStatusApi | undefined,
   stream: JobEventStream,
 ) {
   const [jobs, setJobs] = useState<Readonly<Record<string, InspectionJob>>>({});
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [queue] = useState(() => new MediaRequestQueue(4));
   const action = useRef<AbortController | null>(null);
-  const activeIds = (items ?? [])
-    .filter((item) => item.inspectionStatus !== "completed")
-    .map((item) => item.id)
-    .join(",");
-  useEffect(() => {
-    if (!api || activeIds === "") return;
-    const inspectionApi = api;
-    const controller = new AbortController();
-    let request: AbortController | undefined;
-    function reload() {
-      request?.abort();
-      const current = new AbortController();
-      request = current;
-      const ids = activeIds.split(",");
-      void (async () => {
-        // Limit concurrent snapshots for projects with a large number of pending sources.
-        for (let offset = 0; offset < ids.length && !current.signal.aborted; offset += 6) {
-          await Promise.all(
-            ids.slice(offset, offset + 6).map(async (id) => {
-              try {
-                const job = await inspectionApi.snapshot(projectId, id, current.signal);
-                if (job && !current.signal.aborted && !controller.signal.aborted) {
-                  setJobs((previous) => {
-                    const existing = previous[id];
-                    if (
-                      existing &&
-                      (existing.jobId === job.jobId
-                        ? existing.sequence > job.sequence
-                        : BigInt(existing.createdAt) > BigInt(job.createdAt))
-                    )
-                      return previous;
-                    return { ...previous, [id]: job };
-                  });
-                }
-              } catch {
-                // The durable media status still describes this source.
-              }
-            }),
-          );
+  const observed = useRef<InspectionWindow | null>(null);
+  const sampled = useRef(new Set<string>());
+  const known = useRef<Readonly<Record<string, InspectionJob>>>({});
+  const sourceByJob = useRef(new Map<string, string>());
+
+  const record = useCallback((id: string, job: InspectionJob) => {
+    const existing = known.current[id];
+    if (
+      existing &&
+      (existing.jobId === job.jobId
+        ? existing.sequence >= job.sequence
+        : BigInt(existing.createdAt) > BigInt(job.createdAt))
+    )
+      return;
+    if (existing) sourceByJob.current.delete(existing.jobId);
+    sourceByJob.current.set(job.jobId, id);
+    known.current = { ...known.current, [id]: job };
+    setJobs(known.current);
+  }, []);
+
+  const readWindow = useCallback(
+    (mode: ReadMode = "unsampled") => {
+      const current = observed.current;
+      if (!api || !current?.key) return;
+      const { signal } = current.controller;
+      const snapshot = (entry: string, id: string) =>
+        queue
+          .run(signal, () => api.snapshot(projectId, id, signal))
+          .then((job) => {
+            if (signal.aborted) return;
+            sampled.current.add(entry);
+            if (job) record(id, job);
+          })
+          .catch(() => {
+            // Durable source state remains available if an inspection read fails.
+          });
+      for (const entry of current.key.split(",")) {
+        const id = entry.split(":")[0]!;
+        if (
+          (mode === "unsampled" && sampled.current.has(entry)) ||
+          (mode === "unbound" && Object.hasOwn(known.current, id))
+        )
+          continue;
+        const inFlight = current.inFlight.get(entry);
+        if (inFlight && (mode !== "unbound" || current.discoveryPending.has(entry))) continue;
+
+        // An earlier read may have started before job creation. Wait for it and check once
+        // more if it found no job. Only an event batch can schedule this follow-up.
+        let request: Promise<void>;
+        if (inFlight) {
+          current.discoveryPending.add(entry);
+          request = inFlight.then(async () => {
+            if (!signal.aborted && !Object.hasOwn(known.current, id)) await snapshot(entry, id);
+          });
+        } else {
+          request = snapshot(entry, id);
         }
-      })();
-    }
-    reload();
+        const tracked = request.finally(() => {
+          if (current.inFlight.get(entry) !== tracked) return;
+          current.inFlight.delete(entry);
+          current.discoveryPending.delete(entry);
+        });
+        current.inFlight.set(entry, tracked);
+      }
+    },
+    [api, projectId, queue, record],
+  );
+
+  useEffect(() => {
+    known.current = {};
+    sourceByJob.current.clear();
+    setJobs(known.current);
+    sampled.current.clear();
+    setRetrying(null);
+    setError(null);
+    if (!api) return;
+    let connected = false;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let unmatched: ReturnType<typeof setTimeout> | undefined;
+    const discoverJobs = () => {
+      unmatched = undefined;
+      readWindow("unbound");
+    };
     const stop = stream.subscribe(projectId, {
-      reconcile: reload,
+      reconcile() {
+        if (connected) {
+          clearTimeout(reconnect);
+          reconnect = setTimeout(() => readWindow("all"), 250);
+        }
+        connected = true;
+      },
       event(event) {
         if (event.jobType !== "media.inspect") return;
-        if (event.kind === "state") reload();
+        const id = sourceByJob.current.get(event.jobId);
+        const job = id === undefined ? undefined : known.current[id];
+        if (!id || !job) {
+          unmatched ??= setTimeout(discoverJobs, UNMATCHED_EVENT_DELAY_MS);
+          return;
+        }
+        if (event.kind !== "state") return;
+        record(id, {
+          ...job,
+          status: event.status,
+          attempt: event.attempt,
+          reason: event.reason ?? null,
+          sequence: event.sequence,
+        });
       },
     });
     return () => {
-      controller.abort();
-      request?.abort();
+      clearTimeout(reconnect);
+      clearTimeout(unmatched);
       stop();
+      action.current?.abort();
     };
-  }, [api, activeIds, projectId, stream]);
-  useEffect(() => () => action.current?.abort(), [projectId]);
+  }, [api, projectId, readWindow, record, stream]);
+
+  const observeWindow = useCallback(
+    (key: string) => {
+      const current = {
+        key,
+        controller: new AbortController(),
+        inFlight: new Map<string, Promise<void>>(),
+        discoveryPending: new Set<string>(),
+      };
+      observed.current = current;
+      readWindow();
+      return () => {
+        current.controller.abort();
+        if (observed.current === current) observed.current = null;
+      };
+    },
+    [readWindow],
+  );
 
   const retry = useCallback(
     async (id: string) => {
-      if (!api || action.current) return;
+      if (!api || action.current) return false;
       const request = new AbortController();
       action.current = request;
       setRetrying(id);
       setError(null);
       try {
         const job = await api.retry(projectId, id, request.signal);
-        if (!request.signal.aborted) setJobs((previous) => ({ ...previous, [id]: job }));
+        if (request.signal.aborted) return false;
+        record(id, job);
+        return true;
       } catch {
         if (!request.signal.aborted) setError("Inspection could not be retried.");
+        return false;
       } finally {
         action.current = null;
         if (!request.signal.aborted) setRetrying(null);
       }
     },
-    [api, projectId],
+    [api, projectId, record],
   );
-  return { jobs, retry, retrying, error };
+  const refreshWindow = useCallback(() => readWindow("all"), [readWindow]);
+  return { jobs, retry, retrying, error, observeWindow, refreshWindow };
 }

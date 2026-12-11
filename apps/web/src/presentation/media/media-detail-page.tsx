@@ -40,6 +40,7 @@ export function MediaDetail({
   const [message, setMessage] = useState("");
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
   const redirect = `${base}/media`;
   const refresh = useCallback(async () => {
@@ -101,10 +102,17 @@ export function MediaDetail({
   const item = details?.ok ? details.data.library : undefined;
   const inspection = useLibraryInspection(
     project.id,
-    item ? [item] : null,
     demo ? undefined : workspace.jobs,
     workspace.jobEvents,
   );
+  const observation =
+    details?.ok &&
+    details.data.details.inspectionStatus !== "completed" &&
+    details.data.details.validationStatus !== "rejected"
+      ? `${mediaId}:${details.data.details.inspectionStatus}`
+      : "";
+  const { observeWindow } = inspection;
+  useEffect(() => observeWindow(observation), [observeWindow, observation]);
   const job = inspection.jobs[mediaId];
   const canEdit = project.role !== "viewer";
 
@@ -145,9 +153,11 @@ export function MediaDetail({
           context="media"
           title="Source unavailable"
           description={
-            details.status === 403 || details.status === 404
-              ? "The source could not be opened."
-              : details.message
+            details.status === 403 || details.status === 404 ? (
+              "The source could not be opened."
+            ) : (
+              <bdi>{details.message}</bdi>
+            )
           }
           action={
             <Button size="md" onClick={() => void refresh()}>
@@ -158,12 +168,22 @@ export function MediaDetail({
       </div>
     );
   const source = details.data.details;
+  // TODO(QA-UIB5-2/11): Apply the shared filename display helper to visible text and accessible names.
   const filename = source.displayFilename ?? "Untitled media";
-  const readiness = item
-    ? mediaReadiness(item, job, demo)
-    : source.inspectionStatus === "failed"
-      ? "failed"
-      : "processing";
+  const readiness = mediaReadiness(
+    {
+      ...source,
+      ...(item?.demoStage && { demoStage: item.demoStage }),
+      previews: item?.previews ?? { proxy: false, poster: false, sprite: false },
+    },
+    job,
+    demo,
+  );
+  const rejected = source.validationStatus === "rejected";
+  const inspectionPending =
+    readiness === "queued" ||
+    readiness === "probing" ||
+    (readiness === "processing" && source.inspectionStatus === "failed");
   const overview = analysis?.kind === "success" ? analysis.data : undefined;
   const transcript = overview?.transcript;
   const analysisRetry = workspace.analysis.availability.requestRetry;
@@ -180,15 +200,17 @@ export function MediaDetail({
             {filename}
           </h2>
         </div>
-        <div className="flex flex-wrap items-center gap-ui-8" aria-live="polite">
-          <StatusBadge
-            status={
-              readiness === "queued" || readiness === "failed" || readiness === "ready"
-                ? readiness
-                : "processing"
-            }
-            label={readinessLabels[readiness][arabic ? 1 : 0]}
-          />
+        <div className="flex flex-wrap items-center gap-ui-8">
+          <p ref={statusRef} tabIndex={-1} role="status">
+            <StatusBadge
+              status={
+                readiness === "queued" || readiness === "failed" || readiness === "ready"
+                  ? readiness
+                  : "processing"
+              }
+              label={readinessLabels[readiness][arabic ? 1 : 0]}
+            />
+          </p>
           {!demo &&
             canEdit &&
             readiness === "failed" &&
@@ -197,7 +219,10 @@ export function MediaDetail({
               <Button
                 size="md"
                 loading={inspection.retrying === mediaId}
-                onClick={() => void inspection.retry(mediaId)}
+                onClick={() => {
+                  statusRef.current?.focus();
+                  void inspection.retry(mediaId);
+                }}
               >
                 Retry inspection
               </Button>
@@ -205,13 +230,19 @@ export function MediaDetail({
         </div>
       </header>
       {(inspection.error || message) && (
-        <Banner role="alert" variant="error" title={inspection.error ?? message} />
+        <Banner role="alert" variant="error" title={<bdi>{inspection.error ?? message}</bdi>} />
       )}
       {readiness === "failed" && (
         <Banner
           variant="error"
-          title="Inspection failed"
-          description={source.rejectionMessage ?? "This source could not be inspected."}
+          title={rejected ? "Source rejected" : "Inspection failed"}
+          description={
+            <bdi>
+              {rejected
+                ? (source.rejectionMessage ?? "This source did not pass validation.")
+                : (source.inspectionError ?? "This source could not be inspected.")}
+            </bdi>
+          }
         />
       )}
       <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -227,6 +258,7 @@ export function MediaDetail({
         <div className="grid min-w-0 gap-ui-16">
           <MediaDetailsPanel
             details={source}
+            inspectionPending={inspectionPending}
             refreshing={refreshing}
             onRefresh={() => void refresh()}
             technical
@@ -234,15 +266,17 @@ export function MediaDetail({
           <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
             <h2 className="font-semibold">Analysis summary</h2>
             <p className="ui-body text-text-secondary" role="status">
-              {transcript?.status === "completed"
-                ? `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
-                : transcript?.status === "failed"
-                  ? transcript.reason
-                  : transcript?.status === "pending" || readiness === "transcribing"
-                    ? "Transcript pending."
-                    : refreshing
-                      ? "Loading analysis…"
-                      : "Transcript unavailable."}
+              {transcript?.status === "completed" ? (
+                `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
+              ) : transcript?.status === "failed" ? (
+                <bdi>{transcript.reason}</bdi>
+              ) : transcript?.status === "pending" || readiness === "transcribing" ? (
+                "Transcript pending."
+              ) : refreshing ? (
+                "Loading analysis…"
+              ) : (
+                "Transcript unavailable."
+              )}
             </p>
             {transcript?.status === "completed" && transcript.languageRegions?.length ? (
               <p className="ui-caption text-text-secondary">
@@ -303,7 +337,11 @@ export function MediaDetail({
                 onOpenChange={setConfirm}
                 variant="destructive"
                 title="Remove sample source?"
-                description={`Remove ${filename} from this demo media library.`}
+                description={
+                  <>
+                    Remove <bdi>{filename}</bdi> from this demo media library.
+                  </>
+                }
                 trigger={
                   <Button className="w-fit" size="md" variant="danger" loading={mutating}>
                     Remove source
