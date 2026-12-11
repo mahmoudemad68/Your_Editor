@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowRight, ChevronDown, Film, Layers, Play, Scissors, Trash2, Type } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, StatusBadge, type Status } from "../../../../presentation/ui/badge";
-import { Banner, type NoticeTone } from "../../../../presentation/ui/banner";
+import { Banner } from "../../../../presentation/ui/banner";
 import { Button, IconButton } from "../../../../presentation/ui/button";
 import { Checkbox, Radio, RadioGroup, Switch } from "../../../../presentation/ui/choices";
 import { Dialog } from "../../../../presentation/ui/dialog";
@@ -439,33 +439,75 @@ const notices = {
   ],
 } as const;
 
+const toastNotices = {
+  en: [
+    ["Upload started", "Transfer has started."],
+    ["Changes saved", "The project reflects your latest revision."],
+    ["Connection interrupted", "Waiting for connectivity."],
+    ["Export failed", "Open the job for recovery details."],
+  ],
+  ar: [
+    ["بدأ الرفع", "بدأ نقل الملف."],
+    ["حُفظت التغييرات", "يعرض المشروع الآن أحدث مراجعة."],
+    ["انقطع الاتصال", "بانتظار عودة الاتصال."],
+    ["فشل التصدير", "افتح المهمة للاطّلاع على خطوات الاسترداد."],
+  ],
+} as const;
+
+function RestorableNotice({
+  label,
+  children,
+}: {
+  label: string;
+  children: (dismiss: () => void) => ReactNode;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  const specimen = useRef<HTMLDivElement>(null);
+  const changed = useRef(false);
+  function show(value: boolean) {
+    changed.current = true;
+    setDismissed(!value);
+  }
+  useLayoutEffect(() => {
+    if (changed.current) {
+      changed.current = false;
+      specimen.current?.querySelector("button")?.focus({ preventScroll: true });
+    }
+  }, [dismissed]);
+  return (
+    <div ref={specimen}>
+      {dismissed ? (
+        <Button size="md" onClick={() => show(true)}>
+          {label}
+        </Button>
+      ) : (
+        children(() => show(false))
+      )}
+    </div>
+  );
+}
+
 function NotificationExamples({ rtl }: { rtl: boolean }) {
   const { notify } = useToast();
-  const [dismissed, setDismissed] = useState<NoticeTone[]>([]);
-  const [dismissedToasts, setDismissedToasts] = useState<NoticeTone[]>([]);
   const dismissLabel = rtl ? "إغلاق الإشعار" : "Dismiss notification";
+  const restore = (title: string) => (rtl ? `عرض «${title}» مجددًا` : `Show ${title} again`);
   return (
     <div className="grid gap-ui-12 lg:grid-cols-2">
       <Family title="Banner">
         {tones.map((tone, index) => {
           const [title, description] = notices[rtl ? "ar" : "en"][index]!;
-          return dismissed.includes(tone) ? (
-            <Button
-              key={tone}
-              size="md"
-              onClick={() => setDismissed((previous) => previous.filter((value) => value !== tone))}
-            >
-              {title}
-            </Button>
-          ) : (
-            <Banner
-              key={tone}
-              variant={tone}
-              title={title}
-              description={description}
-              dismissLabel={dismissLabel}
-              onDismiss={() => setDismissed((previous) => [...previous, tone])}
-            />
+          return (
+            <RestorableNotice key={tone} label={restore(title)}>
+              {(dismiss) => (
+                <Banner
+                  variant={tone}
+                  title={title}
+                  description={description}
+                  dismissLabel={dismissLabel}
+                  onDismiss={dismiss}
+                />
+              )}
+            </RestorableNotice>
           );
         })}
         <Banner
@@ -480,27 +522,20 @@ function NotificationExamples({ rtl }: { rtl: boolean }) {
       </Family>
       <Family title="Toast">
         {tones.map((tone, index) => {
-          const [title, description] = notices[rtl ? "ar" : "en"][index]!;
+          const [title, description] = toastNotices[rtl ? "ar" : "en"][index]!;
           return (
             <Example key={tone} label={tone}>
-              {dismissedToasts.includes(tone) ? (
-                <Button
-                  size="md"
-                  onClick={() =>
-                    setDismissedToasts((previous) => previous.filter((value) => value !== tone))
-                  }
-                >
-                  {title}
-                </Button>
-              ) : (
-                <Toast
-                  tone={tone}
-                  title={title}
-                  description={description}
-                  dismissLabel={dismissLabel}
-                  onDismiss={() => setDismissedToasts((previous) => [...previous, tone])}
-                />
-              )}
+              <RestorableNotice label={restore(title)}>
+                {(dismiss) => (
+                  <Toast
+                    tone={tone}
+                    title={title}
+                    description={description}
+                    dismissLabel={dismissLabel}
+                    onDismiss={dismiss}
+                  />
+                )}
+              </RestorableNotice>
               <div>
                 <Button
                   size="sm"
@@ -590,7 +625,6 @@ function FeedbackExamples({ rtl }: { rtl: boolean }) {
 function ContentExamples({ rtl }: { rtl: boolean }) {
   const projectName = rtl ? "جولة في المدينة" : "City walk";
   const projectLabel = rtl ? "المشاريع" : "Projects";
-  const crumbLabel = rtl ? "مسار التنقل" : "Breadcrumb";
   const empty = rtl
     ? ["لا توجد مشاريع بعد", "لا توجد وسائط بعد", "لا توجد نتائج"]
     : ["No projects yet", "No media yet", "No results"];
@@ -652,11 +686,11 @@ function ContentExamples({ rtl }: { rtl: boolean }) {
         </Family>
         <Family title="Breadcrumb">
           <Breadcrumb
-            label={crumbLabel}
+            label={rtl ? "مسار التنقل في المشروع" : "Project breadcrumb"}
             items={[{ label: projectLabel, href: "#gallery-top" }, { label: projectName }]}
           />
           <Breadcrumb
-            label={crumbLabel}
+            label={rtl ? "مسار التنقل في المحرّر" : "Editor breadcrumb"}
             items={[
               { label: projectLabel, href: "#gallery-top" },
               { label: projectName, href: "#gallery-top" },

@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "./cn";
+import { GlobalControls } from "./global/global-controls";
+import { OfflineBanner } from "./global/offline-banner";
 import { localizeAuthMessage, useMessages, type Messages } from "./i18n";
 import { preferenceStore } from "./preferences";
 import { productLabel } from "./product-label";
@@ -178,7 +180,10 @@ export function ShellFrame({
             <span>{productLabel()}</span>
           </a>
         </div>
-        <div className="flex min-w-0 items-center justify-end gap-ui-8">{topActions}</div>
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-ui-4 sm:gap-ui-8">
+          <GlobalControls home={brandHref} />
+          {topActions}
+        </div>
       </TopBar>
       <div className="min-w-0 flex-1 xl:grid xl:grid-cols-[16rem_minmax(0,1fr)]">
         {open ? (
@@ -252,6 +257,7 @@ export function ShellFrame({
           inert={open}
           className="min-w-0 outline-none"
         >
+          <OfflineBanner />
           {children}
         </div>
       </div>

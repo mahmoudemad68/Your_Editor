@@ -1,0 +1,79 @@
+import type { ReactNode } from "react";
+import { Clapperboard, CircleAlert, FolderClosed } from "lucide-react";
+import { productLabel } from "../product-label";
+import { globalCopy } from "./copy";
+
+type BilingualKey = {
+  [Key in keyof typeof globalCopy.en]: (typeof globalCopy.en)[Key] extends string ? Key : never;
+}[keyof typeof globalCopy.en];
+
+/** Both translations are present in server HTML. The document language selects the visible copy. */
+export function StateText({ name }: { name: BilingualKey }) {
+  return (
+    <>
+      <span lang="en" className="[html:lang(ar)_&]:hidden">
+        {globalCopy.en[name]}
+      </span>
+      <span lang="ar" className="hidden [html:lang(ar)_&]:inline">
+        {globalCopy.ar[name]}
+      </span>
+    </>
+  );
+}
+
+export const stateLink =
+  "ui-label inline-flex min-h-ui-44 items-center justify-center rounded-6 border border-border-strong px-ui-16 text-text-primary hover:bg-action-neutral-hover";
+
+export function StateFrame({
+  title,
+  message,
+  children,
+  headingRef,
+  danger = false,
+  standalone = true,
+}: {
+  title: ReactNode;
+  message: ReactNode;
+  children?: ReactNode;
+  headingRef?: React.Ref<HTMLHeadingElement>;
+  danger?: boolean;
+  standalone?: boolean;
+}) {
+  const Icon = danger ? CircleAlert : FolderClosed;
+  const Container = standalone ? "main" : "div";
+  return (
+    <div className={standalone ? "min-h-dvh bg-bg text-text-primary" : undefined}>
+      {standalone && (
+        <header className="flex min-h-ui-56 items-center gap-ui-8 border-b border-border-default bg-surface px-ui-16">
+          <Clapperboard aria-hidden="true" size={22} className="text-status-info-text" />
+          <span className="font-semibold">{productLabel()}</span>
+        </header>
+      )}
+      <Container
+        className={standalone ? "grid min-h-[calc(100dvh-3.5rem)] place-items-center p-ui-16" : ""}
+      >
+        <section className="grid w-full max-w-[38rem] gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20 sm:p-ui-32">
+          <Icon aria-hidden="true" size={28} className="text-text-secondary" />
+          <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
+            {title}
+          </h1>
+          <p className="ui-body text-text-secondary">{message}</p>
+          {children && <div className="flex flex-wrap gap-ui-8">{children}</div>}
+        </section>
+      </Container>
+    </div>
+  );
+}
+
+export function UnavailablePage({ demo = false }: { demo?: boolean }) {
+  return (
+    <StateFrame
+      title={<StateText name="unavailable" />}
+      message={<StateText name="unavailableBody" />}
+    >
+      <a className={stateLink} href={demo ? "/demo" : "/"}>
+        <StateText name={demo ? "scenarios" : "projects"} />
+      </a>
+    </StateFrame>
+  );
+}

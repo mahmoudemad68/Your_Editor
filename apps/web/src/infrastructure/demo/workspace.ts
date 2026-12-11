@@ -30,6 +30,7 @@ export interface DemoWorkspaceOptions {
 
 export interface DemoWorkspace extends WorkspaceCapabilities {
   readonly mode: DemoWorkspaceMode;
+  readonly sampleProjectId: string;
   /** Exposed for tests and diagnostics: zero once disposed. */
   readonly runtime: Pick<DemoRuntime, "pendingTimers" | "disposed">;
 }
@@ -55,7 +56,14 @@ export function createDemoWorkspace(
   const activity = new DemoActivity();
   const media = createDemoMediaState(runtime, fixture);
   const archive = createSampleRunArchive(runtime, fixture);
-  const exportsSimulator = new DemoExportSimulator(runtime, fixture, timelines, activity);
+  const jobEvents = createDemoJobEventStream(runtime);
+  const exportsSimulator = new DemoExportSimulator(
+    runtime,
+    fixture,
+    timelines,
+    activity,
+    jobEvents.publish,
+  );
   return {
     mode: { kind: "demo", label: DEMO_LABEL, scenarioId, provenance: fixture.provenance },
     projects: createDemoProjectAdapter(runtime, fixture, media),
@@ -63,7 +71,8 @@ export function createDemoWorkspace(
     media: createDemoMediaAdapter(runtime, fixture, media),
     editor: createDemoEditorAdapter(runtime, fixture, timelines, exportsSimulator),
     jobs: createDemoJobStatusAdapter(runtime),
-    jobEvents: createDemoJobEventStream(runtime),
+    jobEvents,
+    sampleProjectId: fixture.project.id,
     analysis: createDemoAnalysisAdapter(runtime, fixture, media),
     agent: createDemoAgentAdapter(runtime, fixture, timelines, activity, archive),
     history: createDemoHistoryAdapter(runtime, fixture, activity, archive, timelines),

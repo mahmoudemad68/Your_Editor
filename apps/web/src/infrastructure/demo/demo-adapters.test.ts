@@ -271,6 +271,40 @@ async function renderToEnd(demo: DemoWorkspace, project: string, timelineId: str
   return { jobId: started.data.jobId, final };
 }
 
+test("simulated render state is published only to the owning project's job stream", async () => {
+  const demo = workspace();
+  const events: { status: string; sequence: number }[] = [];
+  let foreign = 0;
+  const own = demo.jobEvents.subscribe("demo_project_podcast_en", {
+    reconcile() {},
+    event(event) {
+      if (event.kind === "state") events.push({ status: event.status, sequence: event.sequence });
+    },
+  });
+  const other = demo.jobEvents.subscribe("demo_project_failures", {
+    reconcile() {},
+    event() {
+      foreign++;
+    },
+  });
+  try {
+    await renderToEnd(demo, "demo_project_podcast_en", "demo_timeline_podcast_en");
+    assert.deepEqual(
+      events.map(({ status }) => status),
+      ["Queued", "Running", "Completed"],
+    );
+    assert.deepEqual(
+      events.map(({ sequence }) => sequence),
+      [1, 2, 3],
+    );
+    assert.equal(foreign, 0);
+  } finally {
+    own();
+    other();
+    demo.dispose();
+  }
+});
+
 test("render success scenario ends in a labelled sample, never a user render", async () => {
   const demo = workspace();
   try {
