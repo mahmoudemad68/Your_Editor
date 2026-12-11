@@ -230,9 +230,9 @@ function DemoMedia({ projectId }: { projectId: string }) {
                 <Film size={18} strokeWidth={1.5} />
               </span>
               <span className="min-w-0">
-                <span className="overflow-anywhere block font-semibold">
+                <bdi className="overflow-anywhere block font-semibold">
                   {item.displayFilename ?? item.id}
-                </span>
+                </bdi>
                 <span className="ui-caption block text-text-secondary">
                   {item.kind} · {formatDate(item.createdAt, t)}
                 </span>

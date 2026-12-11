@@ -19,7 +19,11 @@ The API still authorizes every request. Role-gated controls (rename, delete) rea
   - An inline boot script in the root layout applies `data-theme`, `lang` and `dir` before first paint.
   - `useSyncExternalStore` uses the defaults (dark, English) as its server snapshot, so hydration always matches.
   - Saving preferences to the account has no API, and Settings states this.
-- **Arabic coverage.** Arabic covers the shell, auth, welcome, dashboard, project, settings, onboarding and planned pages. Some text stays English: server error messages that have no known mapping, the B2 demo entry page, the media upload and library components, and the Progress stepper's status words. Dates use `Intl.DateTimeFormat` with the selected locale. Project names and email addresses keep their own direction.
+- **Arabic coverage.** Arabic covers the shell, auth, welcome, dashboard, project, settings, onboarding and planned pages. Some text stays English: server error messages that have no known mapping, the B2 demo entry page, the media upload and library components, and the Progress stepper's status words. Dates use `Intl.DateTimeFormat` with the selected locale. Email addresses are `dir="ltr"`. Project names keep their own direction (QA-UIB4-2):
+  - Displayed names (project h1, breadcrumb, dashboard cards, Recent, the list-view link, the wizard review) are wrapped in `<bdi>`. The containing heading keeps the interface direction and alignment.
+  - Names interpolated into copy (delete titles and bodies, the onboarding "Created …" status) are wrapped in FSI … PDI (U+2068 … U+2069) by `isolate()` in `i18n.ts`.
+  - Name fields (create dialog, wizard, onboarding, rename) get `dir="auto"` from `autoDir()` once they hold text; an empty field follows the interface direction. `dir="auto"` is only for plain text fields, never sliders or mirrored controls.
+  - The Arabic creative-defaults durations read "45 ثانية" rather than "45 s". Scenario native-script names were already isolated by `ScenarioTitle`.
 - **Directional glyphs.** The Open editor, Back to projects and Explore editor demo arrows flip with the B1 `ui-mirror-rtl` class, which reads `--ui-inline-direction` from the nearest `dir` attribute. B4 files never use Tailwind `rtl:`/`ltr:` variants (see the design system); `presentation/workspace-direction.test.ts` enforces this.
 
 ## Routes

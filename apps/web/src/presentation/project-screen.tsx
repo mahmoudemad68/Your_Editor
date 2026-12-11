@@ -3,7 +3,7 @@
 import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
-import { formatDate, isoDate, roleLabel, useMessages } from "./i18n";
+import { autoDir, formatDate, isoDate, roleLabel, useMessages } from "./i18n";
 import { MediaWorkspace } from "./media-upload";
 import { MediaLibrary } from "./media-library";
 import type { HashOptions } from "./sha256-file";
@@ -159,7 +159,10 @@ export function ProjectFrame({
       {state.status === "ready" ? (
         <Breadcrumb
           label={t.project.breadcrumb}
-          items={[{ label: t.shell.projects, href: projectsHref }, { label: state.project.name }]}
+          items={[
+            { label: t.shell.projects, href: projectsHref },
+            { label: <bdi>{state.project.name}</bdi> },
+          ]}
         />
       ) : (
         <a
@@ -278,7 +281,7 @@ export function ProjectDetails({
       <div className="mt-ui-16 flex min-w-0 flex-wrap items-start justify-between gap-ui-16">
         <div className="min-w-0">
           <h1 className="min-w-0 overflow-anywhere text-latin-heading-1 font-bold tracking-tight">
-            {project.name}
+            <bdi className="overflow-anywhere">{project.name}</bdi>
           </h1>
           <p className="mt-ui-8 flex flex-wrap items-center gap-ui-8 text-sm text-text-secondary">
             <Badge tone={project.role === "owner" ? "warning" : "info"}>
@@ -428,6 +431,7 @@ export function ProjectSettingsPanel({
           <input
             id="project-rename"
             value={name}
+            dir={autoDir(name)}
             readOnly={!canRename}
             onChange={(event) => setName(event.target.value)}
             autoComplete="off"
@@ -625,9 +629,11 @@ export function CreativeDefaults({ live, sample }: { live: boolean; sample?: Cre
           <option value="landscape">Landscape 16:9</option>
         </Select>
         <Select label={t.project.duration} defaultValue={values.duration}>
-          <option value="30">30 s</option>
-          <option value="45">45 s</option>
-          <option value="60">60 s</option>
+          {[30, 45, 60].map((seconds) => (
+            <option key={seconds} value={String(seconds)}>
+              {t.project.seconds(seconds)}
+            </option>
+          ))}
         </Select>
         <Select label={t.project.contentLanguage} defaultValue={values.language}>
           <option value="en">English</option>

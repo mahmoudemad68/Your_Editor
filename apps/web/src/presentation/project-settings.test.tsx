@@ -133,8 +133,11 @@ test("the owner deletes only after confirming in a dialog that names the project
     },
   );
   fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
-  const dialog = screen.getByRole("dialog", { name: "Delete “Cairo at First Light”?" });
-  assert.ok(within(dialog).getByText(/Cairo at First Light will be removed/));
+  // The name is bidi-isolated (FSI … PDI) inside the sentence (QA-UIB4-2).
+  const dialog = screen.getByRole("dialog", {
+    name: "Delete “\u2068Cairo at First Light\u2069”?",
+  });
+  assert.ok(within(dialog).getByText(/^\u2068Cairo at First Light\u2069 will be removed/));
   assert.equal(deleted.length, 0);
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));

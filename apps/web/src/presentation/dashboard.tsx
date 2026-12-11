@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
 import { cn } from "./cn";
-import { formatDate, isoDate, roleLabel, useMessages, type Messages } from "./i18n";
+import { autoDir, formatDate, isoDate, roleLabel, useMessages, type Messages } from "./i18n";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { SearchField, Select } from "./ui/fields";
@@ -271,9 +271,9 @@ export function Dashboard({
                       >
                         <ProjectCover project={project} compact />
                         <span className="min-w-0">
-                          <span className="overflow-anywhere block font-semibold">
+                          <bdi className="overflow-anywhere block font-semibold">
                             {project.name}
-                          </span>
+                          </bdi>
                           <span className="ui-caption block text-text-secondary">
                             {roleLabel(project.role, t)} ·{" "}
                             {t.dashboard.updatedOn(formatDate(project.updatedAt, t))}
@@ -475,7 +475,7 @@ function ProjectCard({
       <ProjectCover project={project} />
       <div className="min-w-0">
         <h3 className="min-w-0 overflow-anywhere text-latin-heading-4 font-semibold">
-          {project.name}
+          <bdi className="overflow-anywhere">{project.name}</bdi>
         </h3>
         <p className="ui-caption mt-ui-4 flex flex-wrap gap-x-ui-4 text-text-secondary">
           <span className="font-semibold text-text-primary">{roleLabel(project.role, t)}</span>
@@ -551,7 +551,7 @@ function ProjectTable({
                   href={href(project)}
                   className="overflow-anywhere inline-flex min-h-ui-24 items-center rounded-4 underline-offset-4 hover:underline"
                 >
-                  {project.name}
+                  <bdi className="overflow-anywhere">{project.name}</bdi>
                 </a>
               </th>
               <td className="px-ui-12 py-ui-8">{roleLabel(project.role, t)}</td>
@@ -656,6 +656,7 @@ export function CreateProjectDialog({
           id="project-name"
           className={inputClass}
           value={name}
+          dir={autoDir(name)}
           onChange={(event) => setName(event.target.value)}
           autoComplete="off"
           required

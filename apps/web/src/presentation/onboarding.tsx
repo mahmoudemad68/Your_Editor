@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ProjectApi, ProjectRecord } from "../project-contract";
-import { useMessages } from "./i18n";
+import { autoDir, useMessages } from "./i18n";
 import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
 
@@ -113,6 +113,7 @@ export function Onboarding({ api, demoEnabled }: { api: ProjectApi; demoEnabled:
               <input
                 id="onboarding-name"
                 value={name}
+                dir={autoDir(name)}
                 onChange={(event) => setName(event.target.value)}
                 autoComplete="off"
                 required
