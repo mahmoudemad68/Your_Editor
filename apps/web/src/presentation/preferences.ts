@@ -69,34 +69,16 @@ export function applyPreferences(
 }
 
 /**
- * Set on `<html>` by the boot script while a stored Arabic preference is waiting for the client to
- * render Arabic strings. The server HTML is always English, so showing it with `lang="ar"
- * dir="rtl"` would lay English out right-to-left and announce it with an Arabic voice (QA-UIB4-3).
- * The root layout hides `<body>` (visibility only, so nothing shifts) while it is present.
- */
-export const PREFERENCES_PENDING_ATTRIBUTE = "data-preferences-pending";
-
-/**
- * Failsafe: if the client has not rendered the stored language by then (slow or failed JS), the
- * boot script reveals the English server HTML with a matching `lang="en" dir="ltr"` instead.
- */
-export const PREFERENCES_REVEAL_TIMEOUT_MS = 1500;
-
-/**
  * Runs before first paint (inline in the root layout) so a stored theme or Arabic direction does
- * not flash the defaults. It mirrors `readPreferences` + `applyPreferences`; for Arabic it also
- * marks the page pending until `PreferencesReady` sees Arabic strings rendered. It is built only
- * from compile-time constants (never storage, URL or user data), so its CSP hash is fixed.
+ * not flash the defaults. It mirrors `readPreferences` + `applyPreferences` and does nothing else.
  */
-export const PREFERENCES_BOOT_SCRIPT = `(function(){try{var d=document.documentElement,s=window.localStorage,p=${JSON.stringify(
-  PREFERENCES_PENDING_ATTRIBUTE,
-)},t=s.getItem(${JSON.stringify(THEME_STORAGE_KEY)}),l=s.getItem(${JSON.stringify(
+export const PREFERENCES_BOOT_SCRIPT = `(function(){try{var d=document.documentElement,s=window.localStorage,t=s.getItem(${JSON.stringify(
+  THEME_STORAGE_KEY,
+)}),l=s.getItem(${JSON.stringify(
   LANGUAGE_STORAGE_KEY,
 )});if(t==="system")t=window.matchMedia&&window.matchMedia(${JSON.stringify(
   LIGHT_QUERY,
-)}).matches?"light":"dark";if(t==="light"||t==="dark")d.setAttribute("data-theme",t);if(l==="ar"){d.setAttribute("lang","ar");d.setAttribute("dir","rtl");d.setAttribute(p,"");setTimeout(function(){if(d.hasAttribute(p)){d.setAttribute("lang","en");d.setAttribute("dir","ltr");d.removeAttribute(p)}},${JSON.stringify(
-  PREFERENCES_REVEAL_TIMEOUT_MS,
-)})}}catch(e){}})();`;
+)}).matches?"light":"dark";if(t==="light"||t==="dark")d.setAttribute("data-theme",t);if(l==="ar"){d.setAttribute("lang","ar");d.setAttribute("dir","rtl")}}catch(e){}})();`;
 
 function browserStorage(): PreferenceStorage | null {
   try {
