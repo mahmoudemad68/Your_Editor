@@ -154,19 +154,30 @@ export function ClipMenu({
       </div>
       <div role="none" className="grid gap-ui-4">
         {actions.map((action) => (
-          <MenuItem
-            key={action.label}
-            shortcut={action.shortcut}
-            tone={action.tone}
-            disabled={Boolean(action.unavailable)}
-            aria-description={action.unavailable ?? undefined}
-            onSelect={() => {
-              close();
-              action.onSelect();
-            }}
-          >
-            {action.label}
-          </MenuItem>
+          <div key={action.label} role="none" className="grid">
+            <MenuItem
+              shortcut={action.shortcut}
+              tone={action.tone}
+              disabled={Boolean(action.unavailable)}
+              aria-description={action.unavailable ?? undefined}
+              onSelect={() => {
+                close();
+                action.onSelect();
+              }}
+            >
+              {action.label}
+            </MenuItem>
+            {/* The visible reason; assistive technology reads it as the item's description. */}
+            {action.unavailable ? (
+              <span
+                aria-hidden="true"
+                className="ui-caption px-ui-8 pb-ui-4 text-text-secondary"
+                data-unavailable-reason
+              >
+                {action.unavailable}
+              </span>
+            ) : null}
+          </div>
         ))}
       </div>
       {footer ? (

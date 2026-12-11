@@ -69,6 +69,8 @@ Workspace shortcuts work while focus is in the editor and not in a text field, d
 | ?                                                                                                        | Keyboard shortcuts                               |
 | Esc                                                                                                      | Close a menu, dialog or the compact media drawer |
 
+Unavailable actions say why in visible text: Undo and Redo stay focusable (`aria-disabled`) and show the reason in a tooltip on hover or focus, which is also their accessible description; clip menu items show the reason under the item; the inspector, render button and demo plan approval show it next to the disabled control.
+
 Pointer drag on the selected clip's edges only fills the trim draft; applying always goes through "Apply trim".
 
 ## Time and integrity

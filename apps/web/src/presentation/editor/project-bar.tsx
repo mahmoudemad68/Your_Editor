@@ -18,6 +18,7 @@ import { cn } from "../cn";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Breadcrumb } from "../ui/surfaces";
+import { Tooltip } from "../ui/tooltip";
 import type { SaveState } from "./use-editor-controller";
 
 const SAVE: Record<SaveState, { label: string; icon: ReactNode; className: string }> = {
@@ -58,6 +59,39 @@ const SAVE: Record<SaveState, { label: string; icon: ReactNode; className: strin
     className: "border-status-warning-text/60 bg-status-warning-surface text-status-warning-text",
   },
 };
+
+/**
+ * Undo or Redo. An unavailable button stays focusable (`aria-disabled`) so keyboard and pointer
+ * users can reach the visible tooltip that says why, which is also its accessible description.
+ */
+function HistoryButton({
+  label,
+  shortcut,
+  keys,
+  icon,
+  action,
+}: {
+  label: string;
+  shortcut: string;
+  keys: string;
+  icon: ReactNode;
+  action: { disabled: boolean; reason: string | null; run: () => void };
+}) {
+  return (
+    <Tooltip placement="below" content={action.disabled ? action.reason : `${label} (${shortcut})`}>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={icon}
+        aria-disabled={action.disabled || undefined}
+        aria-keyshortcuts={keys}
+        onClick={action.disabled ? undefined : action.run}
+      >
+        <span className="max-xl:sr-only">{label}</span>
+      </Button>
+    </Tooltip>
+  );
+}
 
 export function ProjectBar({
   mode,
@@ -133,30 +167,20 @@ export function ProjectBar({
           </Badge>
         ) : null}
         {role ? <Badge tone="neutral">{role[0]!.toUpperCase() + role.slice(1)}</Badge> : null}
-        <Button
-          variant="ghost"
-          size="sm"
+        <HistoryButton
+          label="Undo"
+          shortcut="Ctrl+Z"
+          keys="Control+Z Meta+Z"
           icon={<Undo2 size={16} />}
-          disabled={undo.disabled}
-          title={undo.reason ?? "Undo"}
-          aria-keyshortcuts="Control+Z Meta+Z"
-          aria-description={undo.reason ?? undefined}
-          onClick={undo.run}
-        >
-          <span className="max-xl:sr-only">Undo</span>
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
+          action={undo}
+        />
+        <HistoryButton
+          label="Redo"
+          shortcut="Ctrl+Shift+Z"
+          keys="Control+Shift+Z Meta+Shift+Z"
           icon={<Redo2 size={16} />}
-          disabled={redo.disabled}
-          title={redo.reason ?? "Redo"}
-          aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"
-          aria-description={redo.reason ?? undefined}
-          onClick={redo.run}
-        >
-          <span className="max-xl:sr-only">Redo</span>
-        </Button>
+          action={redo}
+        />
         <Button variant="ghost" size="sm" icon={<Eye size={16} />} onClick={onPreview}>
           <span className="max-xl:sr-only">Preview</span>
         </Button>

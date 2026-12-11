@@ -326,9 +326,28 @@ test("clip context menu opens from the keyboard and explains unavailable actions
     duplicate.getAttribute("aria-description"),
     "The live editor has no command for this yet.",
   );
+  // The reason is visible text in the menu, not only an accessible description.
+  const reasons = menu.querySelectorAll("[data-unavailable-reason]");
+  assert.equal(reasons.length, 2);
+  assert.equal(reasons[0]!.textContent, "The live editor has no command for this yet.");
   fireEvent.keyDown(menu, { key: "Escape" });
   await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
   assert.equal(document.activeElement, clip);
+});
+
+test("unavailable Undo and Redo stay focusable and show their reason in a tooltip", async () => {
+  renderLive(liveWorkspace());
+  await timelineRegion();
+  const bar = screen.getByRole("region", { name: "Project bar" });
+  const undo = within(bar).getByRole("button", { name: "Undo" });
+  assert.equal(undo.getAttribute("aria-disabled"), "true");
+  assert.equal(undo.hasAttribute("disabled"), false, "focusable");
+  undo.focus();
+  const tip = await within(bar).findByRole("tooltip");
+  assert.match(tip.textContent ?? "", /Undo is not available|Caption edits have their own undo/);
+  assert.equal(undo.getAttribute("aria-describedby"), tip.id);
+  fireEvent.keyDown(undo, { key: "Escape" });
+  await waitFor(() => assert.equal(tip.hidden, true));
 });
 
 test("a stale-hash conflict keeps the draft, blocks edits and offers review and reload", async () => {
