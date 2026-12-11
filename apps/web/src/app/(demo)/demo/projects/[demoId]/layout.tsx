@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * Validates the demo project identifier before anything streams, so an unknown or production
- * identifier returns a real 404 status. The `guard` slot validates route search parameters
+ * identifier returns a real 404 status. The `guard` slot validates child route identifiers
  * outside the client workspace boundary, which renders a loading state on the server and so
  * would otherwise turn a nested 404 into a streamed 200.
  */

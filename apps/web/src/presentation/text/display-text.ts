@@ -32,6 +32,7 @@ export const BIDI_CONTROL_CHARACTERS: readonly string[] = Object.freeze([
   "\u2069",
 ]);
 
+const INVISIBLE_NAME_CHARACTERS = /[\p{Default_Ignorable_Code_Point}\s]/gu;
 const BIDI_CONTROLS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 /** Bidi paragraph separators (class B), LINE SEPARATOR, and the other JS line terminators. */
 // Matching these separator control characters is the purpose of this pattern.
@@ -48,11 +49,11 @@ export function displayText(value: string): string {
 
 /**
  * The display form, or `fallback` when nothing visible is left (for example a name made only of
- * bidi controls), so a control or heading always has a name.
+ * bidi controls, spaces or zero-width characters), so a control or heading always has a name.
  */
 export function displayTextOr(value: string, fallback: string): string {
   const shown = displayText(value);
-  return shown.trim() === "" ? fallback : shown;
+  return shown.replace(INVISIBLE_NAME_CHARACTERS, "") === "" ? fallback : shown;
 }
 
 /**

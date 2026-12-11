@@ -78,6 +78,11 @@ test("names made only of controls are empty and take the fallback", () => {
   assert.equal(displayTextOr(onlyControls, "Untitled project"), "Untitled project");
   assert.equal(displayTextOr(` ${RLO} `, "Untitled project"), "Untitled project");
   assert.equal(displayTextOr("Launch", "Untitled project"), "Launch");
+  // Zero-width and other default-ignorable characters alone are blank too (QA-UIB4R2-2).
+  for (const blank of ["\u200B", "\u2060\u200B", "\uFEFF \u200D", "\u3164", "\u200C\u00AD"])
+    assert.equal(displayTextOr(blank, "Untitled project"), "Untitled project");
+  // They stay inside visible text, where Arabic joiners carry meaning.
+  assert.equal(displayTextOr("عربي\u200Cنص", "Untitled project"), "عربي\u200Cنص");
 });
 
 test("mixed Arabic, Latin, digits, punctuation, diacritics, joiners and emoji are kept", () => {

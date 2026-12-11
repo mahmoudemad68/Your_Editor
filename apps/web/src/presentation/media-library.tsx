@@ -1,6 +1,6 @@
 "use client";
 import { Film, LayoutGrid, List } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   LibraryItem,
   MediaLibraryApi,
@@ -10,6 +10,7 @@ import type {
 import type { JobEventStream, JobStatusApi } from "../job-contract";
 import { projectJobEvents } from "./job-event-stream";
 import { browserMediaLibraryApi } from "./media-library-api";
+import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import { Button } from "./ui/button";
 import { MediaAnalysisPanel } from "./media-analysis";
 import { StatusBadge } from "./ui/badge";
@@ -78,6 +79,7 @@ export function MediaLibrary({
   const [page, setPage] = useState(0);
   const [previewQueue] = useState(() => new MediaRequestQueue(4));
   const resultsRef = useRef<HTMLUListElement>(null);
+  const statusCoverageId = useId();
   const statusFilterRef = useRef<HTMLSelectElement>(null);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
@@ -224,6 +226,7 @@ export function MediaLibrary({
           <Select
             label={arabic ? "الحالة" : "Status"}
             ref={statusFilterRef}
+            aria-describedby={demo ? undefined : statusCoverageId}
             value={filter}
             onChange={(event) => {
               setFilter(event.target.value);
@@ -286,6 +289,13 @@ export function MediaLibrary({
               },
             ]}
           />
+          {!demo && (
+            <p id={statusCoverageId} className="ui-caption basis-full text-text-secondary">
+              {arabic
+                ? "تعتمد حالات الفحص المباشرة على الملفات التي فُتحت صفحاتها. اعرض كل الحالات لتصفّح بقية الملفات."
+                : "Live inspection statuses reflect pages you’ve opened. Choose All statuses to browse the remaining files."}
+            </p>
+          )}
         </div>
       )}
       {error && (
@@ -293,7 +303,7 @@ export function MediaLibrary({
           <ErrorState
             context="media"
             title={arabic ? "تعذّر تحميل الوسائط" : "Media could not be loaded"}
-            description={<bdi>{error}</bdi>}
+            description={<bdi dir="auto">{displayText(error)}</bdi>}
             action={
               <Button size="md" onClick={() => void load()}>
                 {arabic ? "إعادة المحاولة" : "Retry"}
@@ -437,8 +447,11 @@ export function MediaCard({
 }) {
   const arabic = useArabicMedia();
   const status = libraryStatus(item);
-  // TODO(QA-UIB5-2/11): Apply the shared filename display helper to visible text and accessible names.
-  const filename = item.displayFilename ?? "Untitled media";
+  const filenameId = useId();
+  const filename = displayTextOr(
+    item.displayFilename ?? "",
+    arabic ? "وسائط بلا عنوان" : "Untitled media",
+  );
   const previewTarget = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [preview, setPreview] = useState<MediaPreview | null>(null);
@@ -547,7 +560,7 @@ export function MediaCard({
   return (
     <article
       className={`min-w-0 overflow-hidden rounded-8 border border-border-default bg-surface ${list ? "grid grid-cols-[minmax(0,5rem)_1fr] items-start sm:grid-cols-[minmax(0,8rem)_1fr]" : ""}`}
-      aria-label={filename}
+      aria-labelledby={filenameId}
       data-library-media-id={item.id}
     >
       <button
@@ -555,7 +568,7 @@ export function MediaCard({
         ref={previewTarget}
         disabled={status !== "Ready"}
         aria-busy={loading || undefined}
-        aria-label={`Play proxy for ${filename}`}
+        aria-label={`Play proxy for ${isolateText(filename)}`}
         className={`relative block w-full overflow-hidden bg-surface-sunken text-text-secondary focus-visible:outline-offset-[-3px] disabled:cursor-default ${compact && !list ? "aspect-[2.9]" : "aspect-video"}`}
         onClick={() => void openPlayer()}
         onPointerEnter={(event) => {
@@ -578,7 +591,7 @@ export function MediaCard({
           <img
             className={`absolute inset-0 h-full w-full ${compact && !list ? "object-cover" : "object-contain"}`}
             src={preview.poster.url}
-            alt={`Thumbnail for ${filename}`}
+            alt={`Thumbnail for ${isolateText(filename)}`}
             loading="lazy"
             decoding="async"
             onError={() => imageError("poster")}
@@ -628,10 +641,14 @@ export function MediaCard({
               href={detailsHref}
               className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
             >
-              <bdi>{filename}</bdi>
+              <bdi id={filenameId} dir="auto">
+                {filename}
+              </bdi>
             </a>
           ) : (
-            <bdi>{filename}</bdi>
+            <bdi id={filenameId} dir="auto">
+              {filename}
+            </bdi>
           )}
         </h3>
         {status === "Ready" && legacyActions ? (
@@ -686,7 +703,7 @@ export function MediaCard({
         ) : null}
         {reason ? (
           <p className="overflow-anywhere mt-3 text-sm text-danger">
-            <bdi>{reason}</bdi>
+            <bdi dir="auto">{displayText(reason)}</bdi>
           </p>
         ) : null}
         {onRetry && (
@@ -704,7 +721,7 @@ export function MediaCard({
         )}
         {error ? (
           <p role="alert" className="mt-3 text-sm text-danger">
-            <bdi>{error}</bdi>
+            <bdi dir="auto">{displayText(error)}</bdi>
           </p>
         ) : null}
         {status === "Ready" && legacyActions ? (
@@ -729,7 +746,7 @@ export function MediaCard({
               controls
               preload="metadata"
               playsInline
-              aria-label={`Proxy player for ${filename}`}
+              aria-label={`Proxy player for ${isolateText(filename)}`}
               className="aspect-video w-full bg-black"
               src={preview.proxy.url}
               onError={() => void retryPlayer()}

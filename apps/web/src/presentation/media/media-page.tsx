@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DemoMediaPort } from "../../contracts/media-workspace-port";
 import type { ProjectRecord } from "../../project-contract";
 import type { HashOptions } from "../sha256-file";
+import { displayText } from "../text/display-text";
 import { MediaLibrary } from "../media-library";
 import { MediaWorkspace } from "../media-upload";
 import { Button } from "../ui/button";
@@ -129,7 +130,7 @@ function DemoUpload({
     >
       {busy && <Progress label="Adding sample video" state="indeterminate" />}
       <p className="ui-body mb-ui-12 text-text-secondary" role="status">
-        {message}
+        <bdi dir="auto">{displayText(message)}</bdi>
       </p>
       <div className="flex flex-wrap gap-ui-8">
         <Button size="md" variant="primary" loading={busy} onClick={() => void add()}>

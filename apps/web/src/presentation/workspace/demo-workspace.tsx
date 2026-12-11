@@ -325,7 +325,12 @@ function DemoRuns({ projectId }: { projectId: string }) {
         <ul className="grid gap-ui-8 text-sm">
           {entries.map((entry) => (
             <li key={entry.runId} className="flex flex-wrap gap-ui-8">
-              <span className="font-semibold">{entry.summary}</span>
+              <bdi dir="auto" className="overflow-anywhere font-semibold">
+                {displayTextOr(
+                  entry.summary,
+                  t.language === "ar" ? "تشغيل بلا عنوان" : "Untitled run",
+                )}
+              </bdi>
               <span className="text-text-secondary">{entry.status}</span>
             </li>
           ))}

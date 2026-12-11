@@ -162,18 +162,17 @@ export function AuthScreen({
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [returning, setReturning] = useState(false);
+  const [target, setTarget] = useState<string | null>(null);
   const registering = mode === "register";
   const title = registering ? t.auth.signUpTitle : t.auth.signInTitle;
   const action = registering ? t.auth.signUp : t.auth.signIn;
 
   useEffect(() => {
     // Only a validated deep link from a protected page is evidence of an ended session.
-    setReturning(returnTarget(returnParam()) !== null);
+    setTarget(returnTarget(returnParam()));
   }, []);
 
   function switchHref(path: "/sign-in" | "/sign-up"): string {
-    const target = returnTarget(returnParam());
     return target === null ? path : `${path}?returnTo=${encodeURIComponent(target)}`;
   }
 
@@ -208,7 +207,7 @@ export function AuthScreen({
         <p className="mt-ui-8 text-text-secondary">
           {registering ? t.auth.signUpIntro : t.auth.signInIntro}
         </p>
-        {returning && !registering ? (
+        {target !== null && !registering ? (
           <div className="mt-ui-16">
             <Notice tone="info" title={t.auth.expiredTitle}>
               <p>{t.auth.expiredBody}</p>
@@ -330,8 +329,9 @@ export function AuthScreen({
                   href={switchHref("/sign-in")}
                   className="ui-label w-fit rounded-4 py-ui-4 underline underline-offset-2"
                   onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
                     event.preventDefault();
-                    navigate(switchHref("/sign-in"));
+                    navigate(event.currentTarget.pathname + event.currentTarget.search);
                   }}
                 >
                   {t.auth.signInInstead}
@@ -346,10 +346,11 @@ export function AuthScreen({
         <p className="mt-ui-24 text-sm">
           <a
             className="rounded-4 py-ui-4 underline underline-offset-2"
-            href={registering ? "/sign-in" : "/sign-up"}
+            href={switchHref(registering ? "/sign-in" : "/sign-up")}
             onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
               event.preventDefault();
-              navigate(switchHref(registering ? "/sign-in" : "/sign-up"));
+              navigate(event.currentTarget.pathname + event.currentTarget.search);
             }}
           >
             {registering ? t.auth.toSignIn : t.auth.toSignUp}

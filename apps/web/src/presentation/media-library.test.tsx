@@ -88,8 +88,11 @@ test("processing, validation pending, missing derivatives, and safe failed reaso
   ]) {
     render(<MediaCard projectId="project" item={item} api={service} />);
     assert.equal(
-      (screen.getByRole("button", { name: "Play proxy for clip.mp4" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Play proxy for \u2068clip.mp4\u2069",
+        }) as HTMLButtonElement
+      ).disabled,
       true,
     );
     assert.ok(screen.getByText(libraryStatus(item), { exact: true }));
@@ -105,10 +108,10 @@ test("processing, validation pending, missing derivatives, and safe failed reaso
 test("ready thumbnail, duration, touch fallback, and first/middle/last hover cells", async () => {
   cleanup();
   render(<MediaCard projectId="project" item={ITEM} api={api()} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
   assert.ok(screen.getByText("1:05"));
   assert.ok(screen.getByText("Ready"));
-  const button = screen.getByRole("button", { name: "Play proxy for clip.mp4" });
+  const button = screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" });
   button.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
   fireEvent.pointerMove(button, { pointerType: "touch", clientX: 50 });
   assert.equal(document.querySelector("[data-sprite-sample]"), null);
@@ -154,28 +157,28 @@ test("player opens on keyboard button activation with fresh signed proxy and ret
     };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
   assert.equal(document.querySelector("video"), null);
-  const button = screen.getByRole("button", { name: "Play proxy for clip.mp4" });
+  const button = screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" });
   button.focus();
   fireEvent.click(button);
   await waitFor(() =>
     assert.equal(
-      (screen.getByLabelText("Proxy player for clip.mp4") as HTMLVideoElement).src,
+      (screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069") as HTMLVideoElement).src,
       "https://private.test/proxy.mp4?generation=2",
     ),
   );
-  let player = screen.getByLabelText("Proxy player for clip.mp4");
+  let player = screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069");
   assert.equal(player.getAttribute("preload"), "metadata");
   assert.ok(player.hasAttribute("controls"));
   fireEvent.error(player);
   await waitFor(() =>
     assert.equal(
-      (screen.getByLabelText("Proxy player for clip.mp4") as HTMLVideoElement).src,
+      (screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069") as HTMLVideoElement).src,
       "https://private.test/proxy.mp4?generation=3",
     ),
   );
-  player = screen.getByLabelText("Proxy player for clip.mp4");
+  player = screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069");
   fireEvent.error(player);
   await screen.findByRole("alert");
   assert.equal(calls, 3);
@@ -195,9 +198,9 @@ test("missing poster fallback retries once, then explicit recovery remains possi
     return { ok: true, data: PREVIEW };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  fireEvent.error(await screen.findByAltText("Thumbnail for clip.mp4"));
+  fireEvent.error(await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069"));
   await waitFor(() => assert.equal(calls, 2));
-  fireEvent.error(await screen.findByAltText("Thumbnail for clip.mp4"));
+  fireEvent.error(await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069"));
   await screen.findByText("Thumbnail unavailable");
   assert.equal(calls, 2);
   cleanup();
@@ -212,10 +215,13 @@ test("idle pointer interaction refreshes expired preview URLs", async () => {
     return { ok: true, data: { ...PREVIEW, expiresInSeconds: 1 } };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
-  fireEvent.pointerEnter(screen.getByRole("button", { name: "Play proxy for clip.mp4" }), {
-    pointerType: "mouse",
-  });
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
+  fireEvent.pointerEnter(
+    screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" }),
+    {
+      pointerType: "mouse",
+    },
+  );
   await waitFor(() => assert.equal(calls, 2));
   cleanup();
 });
@@ -468,6 +474,13 @@ test("an unmatched burst discovers only current-page sources without a job", asy
       await new Promise((resolve) => setTimeout(resolve, 550));
     });
     assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "a null snapshot schedules no further reads");
+    // A steady stream of unknown jobs must not re-read job-less sources each burst (QA-UIB5R-1).
+    await act(async () => {
+      for (let index = 0; index < 12; index++)
+        publish!({ ...event, jobId: `job-unknown-${index}`, eventId: `job-unknown-${index}:2` });
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "job-less sources back off");
   } finally {
     resolveInitial?.();
     cleanup();
@@ -562,6 +575,19 @@ test("the card drops the old inspection error once a retry is accepted", async (
     fireEvent.click(button);
     await screen.findByText("Waiting for inspection");
     assert.equal(screen.queryByText("Inspection failed: Old failure."), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("library filenames are cleaned in visible text and accessible names", () => {
+  const spoof = { ...ITEM, displayFilename: "clip\u2069\u202Egnp.exe" };
+  render(<MediaCard projectId="project" item={spoof} api={api()} />);
+  try {
+    const card = screen.getByRole("article", { name: "clipgnp.exe" });
+    assert.doesNotMatch(card.textContent ?? "", /[\u202A-\u202E\u2066-\u2069]/);
+    // Only the helper's own isolate pair remains in the accessible name.
+    assert.ok(within(card).getByRole("button", { name: "Play proxy for \u2068clipgnp.exe\u2069" }));
   } finally {
     cleanup();
   }

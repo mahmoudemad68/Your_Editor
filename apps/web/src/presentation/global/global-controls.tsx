@@ -16,7 +16,7 @@ import { CommandPalette, type Command } from "./command-palette";
 import { globalCopy } from "./copy";
 import { ShortcutHelp } from "./shortcut-help";
 import { workspaceShortcut } from "./shortcut-keys";
-import { useProjectActivity } from "./use-project-activity";
+import { useWorkspaceActivity } from "./use-project-activity";
 import {
   clearDemoStorage,
   projectRole,
@@ -70,43 +70,45 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const origin = useRef<HTMLElement | null>(null);
   const paletteButton = useRef<HTMLButtonElement>(null);
   const lookup = useRef<AbortController | null>(null);
-  const items = useProjectActivity(
-    access?.kind === "unavailable" ? undefined : projectId,
-    workspace.jobEvents,
-  );
+  const { items, track } = useWorkspaceActivity();
 
-  const check = useCallback(async () => {
-    if (
-      !projectId ||
-      lookup.current ||
-      (access?.kind === "limited" && (access.retryAt ?? 0) > Date.now())
-    )
-      return;
-    const controller = new AbortController();
-    lookup.current = controller;
-    setChecking(true);
-    let next: Access;
-    try {
-      if (demo) {
-        const result = await workspace.projects.listProjects();
-        next = result.ok ? projectRole(result.data, projectId) : { kind: "unavailable" };
-      } else {
-        // Resolve current membership only when requested. The existing authenticated transport
-        // handles refresh and sign-in. Read Retry-After from the response when the BFF exposes it.
-        const response = await sessionClient.authenticatedFetch("/api/projects", {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
-        });
-        next = await accessFromResponse(response, projectId);
+  const check = useCallback(
+    async (trackActivity: boolean) => {
+      if (
+        !projectId ||
+        lookup.current ||
+        (access?.kind === "limited" && (access.retryAt ?? 0) > Date.now())
+      )
+        return;
+      const controller = new AbortController();
+      lookup.current = controller;
+      setChecking(true);
+      let next: Access;
+      try {
+        if (demo) {
+          const result = await workspace.projects.listProjects();
+          next = result.ok ? projectRole(result.data, projectId) : { kind: "unavailable" };
+        } else {
+          // Resolve current membership only when requested. The existing authenticated transport
+          // handles refresh and sign-in. Read Retry-After from the response when the BFF exposes it.
+          const response = await sessionClient.authenticatedFetch("/api/projects", {
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+          });
+          next = await accessFromResponse(response, projectId);
+        }
+      } catch {
+        next = { kind: "error" };
       }
-    } catch {
-      next = { kind: "error" };
-    }
-    if (!controller.signal.aborted) {
-      setAccess(next);
-      setChecking(false);
-    }
-    if (lookup.current === controller) lookup.current = null;
-  }, [access, demo, projectId, workspace.projects]);
+      if (!controller.signal.aborted) {
+        if (next.kind === "unavailable") track(false);
+        else if (trackActivity && next.kind === "ready") track(true);
+        setAccess(next);
+        setChecking(false);
+      }
+      if (lookup.current === controller) lookup.current = null;
+    },
+    [access, demo, projectId, track, workspace.projects],
+  );
 
   useEffect(() => () => lookup.current?.abort(), []);
   useEffect(() => {
@@ -122,7 +124,8 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       const target = trigger ?? document.activeElement;
       origin.current = target instanceof HTMLElement && target !== document.body ? target : null;
       setPane(next);
-      if (next === "palette" || next === "notifications" || next === "activity") void check();
+      if (next === "palette" || next === "notifications" || next === "activity")
+        void check(next !== "palette");
     },
     [check],
   );
@@ -232,7 +235,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       <IconButton
         size="md"
         aria-label={copy.shortcuts}
-        aria-keyshortcuts={helpKey ? "?" : undefined}
+        aria-keyshortcuts={helpKey ? (language === "ar" ? "؟" : "?") : undefined}
         aria-haspopup="dialog"
         icon={<CircleHelp size={18} />}
         onClick={(event) => show("shortcuts", event.currentTarget)}
@@ -270,7 +273,12 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
         <div data-global-pane={pane ?? undefined}>
           {demo && <p className="ui-caption mb-ui-8 text-status-warning-text">{copy.simulated}</p>}
           {failure && (
-            <AccessPanel access={failure} retry={() => void check()} home={home} close={close} />
+            <AccessPanel
+              access={failure}
+              retry={() => void check(projectPane)}
+              home={home}
+              close={close}
+            />
           )}
           {pane === "palette" && !failure && <CommandPalette commands={routes} />}
           {pane === "shortcuts" && (

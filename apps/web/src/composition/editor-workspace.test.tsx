@@ -352,7 +352,7 @@ test("clip context menu opens from the keyboard and explains unavailable actions
   assert.equal(reasons.length, 2);
   assert.equal(reasons[0]!.textContent, "The live editor has no command for this yet.");
   fireEvent.keyDown(menu, { key: "Escape" });
-  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  await waitFor(() => assert.ok(screen.queryByRole("menu") === null));
   assert.equal(document.activeElement, clip);
 });
 
@@ -378,7 +378,7 @@ test("compact resources overlay returns focus to its tool-rail trigger on Escape
     inside.focus();
     fireEvent.keyDown(inside, { key: "Escape" });
     await waitFor(() =>
-      assert.equal(screen.queryByRole("complementary", { name: "Resources" }), null),
+      assert.ok(screen.queryByRole("complementary", { name: "Resources" }) === null),
     );
     assert.equal(document.activeElement, trigger);
   } finally {
@@ -396,7 +396,7 @@ test("the selected clip's actions open from the timeline toolbar, for clips too 
   const menu = await screen.findByRole("menu", { name: "Actions for Clip 1" });
   assert.equal(document.activeElement, within(menu).getAllByRole("menuitem")[0]);
   fireEvent.keyDown(menu, { key: "Escape" });
-  await waitFor(() => assert.equal(screen.queryByRole("menu"), null));
+  await waitFor(() => assert.ok(screen.queryByRole("menu") === null));
   assert.equal(document.activeElement, trigger);
 });
 

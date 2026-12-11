@@ -5,12 +5,15 @@ import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-cont
 import { MediaRequestQueue } from "./request-queue";
 
 const UNMATCHED_EVENT_DELAY_MS = 500;
+const INITIAL_DISCOVERY_BACKOFF_MS = 2_000;
+const MAX_DISCOVERY_BACKOFF_MS = 30_000;
 type ReadMode = "unsampled" | "unbound" | "all";
 type InspectionWindow = {
   key: string;
   controller: AbortController;
   inFlight: Map<string, Promise<void>>;
   discoveryPending: Set<string>;
+  backoff: Map<string, { delay: number; nextReadAt: number }>;
 };
 
 /**
@@ -53,22 +56,36 @@ export function useLibraryInspection(
       const current = observed.current;
       if (!api || !current?.key) return;
       const { signal } = current.controller;
+      if (mode === "all") current.backoff.clear();
       const snapshot = (entry: string, id: string) =>
         queue
           .run(signal, () => api.snapshot(projectId, id, signal))
           .then((job) => {
             if (signal.aborted) return;
             sampled.current.add(entry);
-            if (job) record(id, job);
+            if (job) {
+              current.backoff.delete(entry);
+              record(id, job);
+            }
           })
           .catch(() => {
             // Durable source state remains available if an inspection read fails.
+          })
+          .then(() => {
+            if (mode !== "unbound" || signal.aborted || Object.hasOwn(known.current, id)) return;
+            const previous = current.backoff.get(entry);
+            const delay = previous
+              ? Math.min(previous.delay * 2, MAX_DISCOVERY_BACKOFF_MS)
+              : INITIAL_DISCOVERY_BACKOFF_MS;
+            current.backoff.set(entry, { delay, nextReadAt: Date.now() + delay });
           });
       for (const entry of current.key.split(",")) {
         const id = entry.split(":")[0]!;
         if (
           (mode === "unsampled" && sampled.current.has(entry)) ||
-          (mode === "unbound" && Object.hasOwn(known.current, id))
+          (mode === "unbound" &&
+            (Object.hasOwn(known.current, id) ||
+              (current.backoff.get(entry)?.nextReadAt ?? 0) > Date.now()))
         )
           continue;
         const inFlight = current.inFlight.get(entry);
@@ -152,6 +169,7 @@ export function useLibraryInspection(
         controller: new AbortController(),
         inFlight: new Map<string, Promise<void>>(),
         discoveryPending: new Set<string>(),
+        backoff: new Map(),
       };
       observed.current = current;
       readWindow();

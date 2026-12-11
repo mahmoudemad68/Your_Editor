@@ -9,6 +9,7 @@ import {
 } from "@editagent/schemas";
 import type { ApiResult } from "../project-contract";
 import { request } from "./browser-project-api";
+import { displayText } from "./text/display-text";
 import { Button } from "./ui/button";
 
 type Analysis = ReturnType<typeof parseMediaAnalysis>;
@@ -99,7 +100,7 @@ export function MediaAnalysisPanel({
       (entry) =>
         entry.analyzer === analyzer || (analyzer === "audio" && entry.analyzer === "speech"),
     );
-    return detail ? failureDetail(detail.category).message : fallback;
+    return detail ? failureDetail(detail.category).message : displayText(fallback);
   };
   return (
     <section aria-label="Media analysis" className="mt-4 border-t border-line pt-3">
@@ -119,7 +120,7 @@ export function MediaAnalysisPanel({
       ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger">
-          <bdi>{error}</bdi>
+          <bdi dir="auto">{displayText(error)}</bdi>
         </p>
       ) : null}
       {analysis ? (
@@ -136,12 +137,14 @@ export function MediaAnalysisPanel({
           </dl>
           {transcript?.status === "failed" ? (
             <p className="mt-2 text-sm text-danger">
-              <bdi>{failureMessage("transcript", transcript.failure.reason)}</bdi>
+              <bdi dir="auto">{failureMessage("transcript", transcript.failure.reason)}</bdi>
             </p>
           ) : null}
           {analysis.sections.audio.status === "failed" ? (
             <p className="mt-2 text-sm text-danger">
-              <bdi>{failureMessage("audio", analysis.sections.audio.failure.reason)}</bdi>
+              <bdi dir="auto">
+                {failureMessage("audio", analysis.sections.audio.failure.reason)}
+              </bdi>
             </p>
           ) : null}
           {transcript?.status === "completed" ? (

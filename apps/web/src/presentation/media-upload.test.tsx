@@ -1018,12 +1018,12 @@ test("late begin, complete, and details results do not update an unmounted page"
   }
 });
 
-function savedTransfer(onDiscard: () => void = () => {}) {
+function savedTransfer(onDiscard: () => void = () => {}, filename = "مقابلة (2)!.mp4") {
   const record: SavedUpload = {
     projectId: PROJECT,
     scope: `anonymous:${PROJECT}`,
     uploadSessionId: MEDIA,
-    filename: "مقابلة (2)!.mp4",
+    filename,
     byteSize: 20 * 1024 * 1024,
     mimeType: "video/mp4",
     sha256: "ab".repeat(32),
@@ -1072,6 +1072,48 @@ test("the recovery instruction isolates the filename from its surrounding text",
     assert.match(instruction.textContent ?? "", /^Resume .+\. Reselect the same video/);
   } finally {
     cleanup();
+  }
+});
+
+// A name that closes the <bdi> isolate early (U+2069) and then overrides (U+202E) (QA-UIB5-2/11).
+const SPOOF = "clip\u2069\u202Egnp.exe";
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+
+test("recovery copy and the details filename cannot be bidi-spoofed", async () => {
+  const { uploadState, multipartApi } = savedTransfer(() => {}, SPOOF);
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const instruction = await screen.findByText(/Reselect the same video/);
+    assert.equal(instruction.querySelector("bdi")?.textContent, "clipgnp.exe");
+    assert.doesNotMatch(instruction.textContent ?? "", BIDI);
+  } finally {
+    cleanup();
+  }
+  for (const [name, shown] of [
+    [SPOOF, "clipgnp.exe"],
+    ["\u202E\u2069", "Unavailable"],
+  ] as const) {
+    render(
+      <MediaDetailsPanel
+        refreshing={false}
+        onRefresh={() => undefined}
+        details={details("pending", { displayFilename: name })}
+      />,
+    );
+    try {
+      const filename = document.querySelector("p.overflow-anywhere > bdi");
+      assert.equal(filename?.textContent, shown);
+      assert.equal(filename?.getAttribute("dir"), "auto");
+    } finally {
+      cleanup();
+    }
   }
 });
 
