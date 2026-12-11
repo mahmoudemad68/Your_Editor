@@ -10,8 +10,8 @@ import type { DemoActivity } from "./activity";
 import type { DemoTimelineState } from "./timeline-state";
 
 /**
- * Simulated project activity and archived samples, with undo/redo between the fixture's two
- * timeline snapshots. Undoing an archived change updates only the archived run.
+ * Simulated project activity and archived samples, with undo/redo between the current and
+ * previous sample timeline snapshots. Undoing an archived change updates only the archived run.
  */
 export function createDemoHistoryAdapter(
   runtime: DemoRuntime,
@@ -33,7 +33,7 @@ export function createDemoHistoryAdapter(
         kind: "conflict",
         message: "Simulated conflict: the sample timeline changed. Reload to review it.",
       };
-    const moved = direction === "undo" ? timelines.revertPrepared() : timelines.applyPrepared();
+    const moved = direction === "undo" ? timelines.undo() : timelines.redo();
     if (!moved)
       return unavailable(
         "NO_PREPARED_RESULT",

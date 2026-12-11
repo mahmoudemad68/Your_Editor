@@ -10,10 +10,17 @@ import {
   useState,
   type RefObject,
 } from "react";
+import type {
+  DemoPanelEdit,
+  DemoPanelEditorApi,
+  DemoPanelTimeline,
+} from "../../contracts/demo-panels-port";
+import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { EditorApi } from "../../editor-contract";
 import type { JobEventStream } from "../../job-contract";
 import type { LibraryItem } from "../../media-library-contract";
+import { CaptionControlsForm, useCaptionControls } from "../caption-controls";
 import { cn } from "../cn";
 import { Button, IconButton } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
@@ -25,7 +32,14 @@ import { Inspector } from "./inspector";
 import { createPreviewClock } from "./preview-clock";
 import { PreviewStage, type PlaybackHandle } from "./preview-stage";
 import { ProjectBar } from "./project-bar";
-import { CaptionsPanel, ResourcePanel, ToolRail, type ResourceKind } from "./resource-panel";
+import { ResourcePanel, ToolRail, type ResourceKind } from "./resource-panel";
+import { AssetsPanel } from "./panels/assets-panel";
+import { AudioPanel } from "./panels/audio-panel";
+import { CaptionsPanel } from "./panels/captions-panel";
+import { EffectsPanel } from "./panels/effects-panel";
+import { demoCaptionView, type CaptionPlatform } from "./panels/caption-model";
+import { demoToolLanes } from "./panels/demo-preview";
+import { PanelPortal } from "./panels/panel-ui";
 import { ShortcutsDialog } from "./shortcuts";
 import { DEFAULT_RATE, clampUs, seconds, snapToFrame } from "./time";
 import { Timeline, type ClipHandlers, type LaneFlags } from "./timeline";
@@ -45,16 +59,32 @@ const QUERIES: readonly [EditorLayout, string][] = [
   ["desktop", "(min-width: 80rem)"],
   ["compact", "(min-width: 48rem)"],
 ];
+const PANEL_TOOLS = [
+  { kind: "captions", label: "Captions" },
+  { kind: "effects", label: "Effects" },
+  { kind: "audio", label: "Audio" },
+  { kind: "graphics", label: "Assets" },
+] as const;
+const panelTool = (value: string) => PANEL_TOOLS.find(({ kind }) => value === kind)?.kind;
 
 /** Layout from the viewport width; "wide" when media queries are unavailable. */
-function useEditorLayout(): EditorLayout {
+function useEditorLayout(
+  change: (next: EditorLayout, previous: EditorLayout) => void,
+): EditorLayout {
   const [layout, setLayout] = useState<EditorLayout>("wide");
+  const onChange = useRef(change);
+  onChange.current = change;
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const lists = QUERIES.map(([, query]) => window.matchMedia(query));
+    let previous: EditorLayout = "wide";
     const update = () => {
       const index = lists.findIndex((list) => list.matches);
-      setLayout(index >= 0 ? QUERIES[index]![0] : "mobile");
+      const next = index >= 0 ? QUERIES[index]![0] : "mobile";
+      if (previous === next) return;
+      onChange.current(next, previous);
+      previous = next;
+      setLayout(next);
     };
     update();
     lists.forEach((list) => list.addEventListener("change", update));
@@ -119,13 +149,17 @@ export function EditorWorkspace({
     stream,
     history,
     // Read at call time, after this render has computed the role and the lane flags.
-    access: () => ({ readOnly: readOnlyReason, trackLocked: videoLocked }),
+    access: () => ({
+      readOnly: readOnlyReason,
+      trackLocked: videoLocked,
+      audioTrackLocked: audioLocked,
+    }),
     onBlocked: (reason) => setNotice(reason),
   });
   const { stored, clip, saveState, conflict, review, error } = controller;
   const guard = controller.blockReason;
-  const layout = useEditorLayout();
   const rootRef = useRef<HTMLElement>(null);
+  const resourceAside = useRef<HTMLElement>(null);
   useViewportOffset(rootRef);
   const clock = useMemo(() => createPreviewClock(), []);
   const playback = useRef<PlaybackHandle>(null);
@@ -135,6 +169,10 @@ export function EditorWorkspace({
   const [rightOpen, setRightOpen] = useState(true);
   const [resource, setResource] = useState<ResourceKind>("media");
   const [rightTab, setRightTab] = useState("inspector");
+  const [toolBody, setToolBody] = useState<HTMLDivElement | null>(null);
+  const [toolInspector, setToolInspector] = useState<HTMLDivElement | null>(null);
+  const [captionPlatform, setCaptionPlatform] = useState<CaptionPlatform>("Reels");
+  const [captionHighlight, setCaptionHighlight] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [flags, setFlags] = useState<Record<string, LaneFlags>>({});
@@ -142,11 +180,21 @@ export function EditorWorkspace({
   const [project, setProject] = useState<{ name: string; role: string | null } | null>(null);
   const [mediaItems, setMediaItems] = useState<readonly LibraryItem[] | null>(null);
 
-  // Panel defaults per layout (Figma D/21, D/22, D/23): laptop opens one side panel at a time.
-  useEffect(() => {
-    setLeftOpen(layout === "wide");
-    setRightOpen(true);
-  }, [layout]);
+  const layout = useEditorLayout((next, previous) => {
+    const active = previous === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
+    setLeftOpen(next === "wide" || (next !== "mobile" && Boolean(active)));
+    setRightOpen(next !== "desktop" || !active);
+    if (!active) return;
+    setResource(active);
+    setRightTab(next === "mobile" ? active : "inspector");
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest("[data-panel-portal]")) {
+      // A responsive slot can unmount before its replacement mounts. Restore the same DOM node.
+      requestAnimationFrame(() => {
+        if (focused.isConnected && document.activeElement === document.body) focused.focus();
+      });
+    }
+  });
 
   const jobId = controller.job?.jobId;
   useEffect(() => {
@@ -175,19 +223,105 @@ export function EditorWorkspace({
 
   const rate = stored?.timeline.composition.frameRate ?? DEFAULT_RATE;
   const duration = stored ? BigInt(stored.timeline.composition.durationUs) : 0n;
-  const lanes = useMemo(() => lanesFor(stored), [stored]);
-  const captions = useMemo(() => (stored ? captionItems(stored) : []), [stored]);
+  const demoApi =
+    mode === "demo" && isDemoId(projectId) && "editDemoPanel" in api && "prepareDemoSidecar" in api
+      ? (api as DemoPanelEditorApi)
+      : null;
+  const demoTimeline =
+    demoApi && stored && isDemoId(stored.timeline.id) ? (stored as DemoPanelTimeline) : null;
+  const captionView = useMemo(
+    () => (demoTimeline ? demoCaptionView(demoTimeline) : stored),
+    [demoTimeline, stored],
+  );
+  const lanes = useMemo(() => {
+    const base = lanesFor(captionView);
+    return demoTimeline ? demoToolLanes(base, demoTimeline) : base;
+  }, [captionView, demoTimeline]);
+  const captions = useMemo(() => (captionView ? captionItems(captionView) : []), [captionView]);
+  const captionStyles = useMemo(
+    () => new Map(captionView?.timeline.captionsV1?.map((track) => [track.id, track.style])),
+    [captionView],
+  );
+  const sourceTrack = captionView?.timeline.captionsV1?.find(
+    (track) => track.assetId === clip?.sourceId,
+  );
+  const activeTool = layout === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
+  const captionVisible = activeTool === "captions";
   const readOnly = project?.role === "viewer";
   const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
   const aiChanged =
     controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
   const captionLane = lanes.find((lane) => lane.kind === "caption");
   const videoLane = lanes.find((lane) => lane.kind === "video");
+  const audioLane = lanes.find((lane) => lane.kind === "audio");
   const soloed = lanes.some((lane) => flags[lane.id]?.solo);
   const videoLocked = Boolean(videoLane && flags[videoLane.id]?.locked);
+  const audioLocked = Boolean(audioLane && flags[audioLane.id]?.locked);
   const videoMuted = Boolean(
     videoLane && (flags[videoLane.id]?.muted || (soloed && !flags[videoLane.id]?.solo)),
   );
+
+  const showToolInspector =
+    layout === "wide" &&
+    rightOpen &&
+    rightTab === "inspector" &&
+    leftOpen &&
+    (resource === "captions" || (demoApi && (resource === "effects" || resource === "audio")));
+  const inspectorTarget = showToolInspector ? toolInspector : null;
+  const captionBlocked = guard("caption");
+  const noDemoTimeline = !demoTimeline ? "Open a sample timeline to make changes." : null;
+  const panelBlocked = guard("panel") ?? noDemoTimeline;
+  const audioBlocked = guard("audio") ?? noDemoTimeline;
+  const liveCaptions = useCaptionControls({
+    projectId,
+    stored: mode === "live" ? stored : null,
+    assetId: clip?.sourceId ?? null,
+    disabled: mode !== "live" || Boolean(captionBlocked),
+    onSaved: controller.onSaved,
+    onUnavailable: controller.clearProtected,
+    onFailure: controller.onCaptionFailure,
+    run: (action) => controller.runPanelAction("caption", action),
+  });
+
+  async function saveDemoEdit(edit: DemoPanelEdit) {
+    if (!demoApi || !demoTimeline) return false;
+    const intent = edit.kind === "effect" ? "panel" : edit.kind === "mix" ? "audio" : "caption";
+    return Boolean(
+      await controller.runPanelAction(intent, async (signal) => {
+        try {
+          const result = await demoApi.editDemoPanel(
+            projectId,
+            demoTimeline.timeline.id,
+            demoTimeline.stateSha256,
+            edit,
+            signal,
+          );
+          if (signal.aborted) return false;
+          if (!result.ok) {
+            controller.onCaptionFailure(result.status);
+            controller.setError(result.message);
+            return false;
+          }
+          controller.setError(null);
+          controller.onDemoPanelSaved(result.data);
+          setNotice(
+            edit.kind === "caption-style"
+              ? "Sample caption style saved."
+              : edit.kind === "caption-correction"
+                ? "Sample caption correction saved."
+                : edit.kind === "mix"
+                  ? "Sample mix saved."
+                  : "Sample effect updated.",
+          );
+          return true;
+        } catch {
+          if (!signal.aborted)
+            controller.setError("The sample timeline edit could not be completed.");
+          return false;
+        }
+      }),
+    );
+  }
 
   useEffect(() => {
     if (clock.get() > duration) clock.seek(duration);
@@ -206,6 +340,8 @@ export function EditorWorkspace({
     setResource(kind);
     setLeftOpen(true);
     if (layout === "desktop") setRightOpen(false);
+    if (layout === "wide" && (kind === "captions" || kind === "effects" || kind === "audio"))
+      setRightTab("inspector");
   }
 
   /** Closes the resource panel; as a compact overlay, focus returns to its tool-rail trigger. */
@@ -343,7 +479,7 @@ export function EditorWorkspace({
   const historyBlocked = stored ? guard("history") : null;
   const undoReason = !undoAvailability?.available
     ? (undoAvailability?.message ?? "Undo is not available here.") +
-      (mode === "live" ? " Caption edits have their own undo in the Inspector." : "")
+      (mode === "live" ? " Caption edits have their own undo in Captions or the Inspector." : "")
     : controller.undoDepth === 0
       ? "Nothing to undo."
       : historyBlocked;
@@ -471,11 +607,22 @@ export function EditorWorkspace({
     </>
   );
 
-  const inspectorPanel = stored ? (
+  const inspectorPanel = showToolInspector ? (
+    <div
+      ref={setToolInspector}
+      aria-label="Tool properties"
+      role="region"
+      className="min-w-0 p-ui-8"
+    />
+  ) : stored ? (
     <Inspector
       mode={mode}
       controller={controller}
-      projectId={projectId}
+      captionTools={
+        mode === "live" && !captionVisible ? (
+          <CaptionControlsForm controls={liveCaptions} reason={captionBlocked} />
+        ) : undefined
+      }
       rate={rate}
       guard={guard}
       sourceName={sourceName}
@@ -498,6 +645,64 @@ export function EditorWorkspace({
 
   const targetLabel =
     clip && stored ? `${clipLabel(stored, clip.id)} and the whole timeline` : "the whole timeline";
+  function renderTool(kind: ResourceKind) {
+    switch (kind) {
+      case "captions":
+        return (
+          <CaptionsPanel
+            key={`${stored?.timeline.id ?? ""}:${sourceTrack?.id ?? ""}`}
+            mode={mode}
+            projectId={projectId}
+            stored={stored}
+            track={sourceTrack}
+            rate={rate}
+            onSeekSource={seekSource}
+            live={liveCaptions}
+            demo={demoApi}
+            onSave={saveDemoEdit}
+            blocked={captionBlocked}
+            platform={captionPlatform}
+            setPlatform={setCaptionPlatform}
+            highlight={captionHighlight}
+            setHighlight={setCaptionHighlight}
+            captionsAvailable={captions.length > 0}
+            inspectorTarget={inspectorTarget}
+          />
+        );
+      case "effects":
+        return (
+          <EffectsPanel
+            demo={Boolean(demoApi)}
+            clip={clip}
+            effects={demoTimeline?.demoPanels?.effects}
+            blocked={panelBlocked}
+            onSave={saveDemoEdit}
+            inspectorTarget={inspectorTarget}
+          />
+        );
+      case "audio":
+        return (
+          <AudioPanel
+            demo={Boolean(demoApi)}
+            mix={demoTimeline?.demoPanels?.mix}
+            blocked={audioBlocked}
+            onSave={saveDemoEdit}
+            inspectorTarget={inspectorTarget}
+          />
+        );
+      case "graphics":
+        return (
+          <AssetsPanel
+            demo={mode === "demo"}
+            assets={workspace?.assets ?? null}
+            projectId={projectId}
+          />
+        );
+      default:
+        return null;
+    }
+  }
+
   const rightTabs = [
     { value: "inspector", label: "Inspector", panel: inspectorPanel },
     {
@@ -514,17 +719,16 @@ export function EditorWorkspace({
       ),
     },
     ...(layout === "mobile"
-      ? [
-          {
-            value: "captions",
-            label: "Captions",
-            panel: (
-              <div className="p-ui-12">
-                <CaptionsPanel mode={mode} stored={stored} rate={rate} onSeek={seekTimeline} />
-              </div>
-            ),
-          },
-        ]
+      ? PANEL_TOOLS.map(({ kind, label }) => ({
+          value: kind,
+          label,
+          panel:
+            rightTab === kind ? (
+              <section aria-label={`${label} panel`} className="p-ui-12">
+                <div ref={setToolBody} />
+              </section>
+            ) : null,
+        }))
       : []),
   ];
 
@@ -533,16 +737,14 @@ export function EditorWorkspace({
       kind={resource}
       mode={mode}
       projectId={projectId}
-      stored={stored}
       clip={clip}
       rate={rate}
       media={workspace?.media ?? null}
       analysis={workspace?.analysis ?? null}
-      assets={workspace?.assets ?? null}
+      body={activeTool && layout !== "mobile" ? <div ref={setToolBody} /> : null}
       mediaItems={mediaItems}
       setMediaItems={setMediaItems}
       onClose={closeResources}
-      onSeek={seekTimeline}
       onSeekSource={seekSource}
       onUseForTimeline={stored ? null : (id) => setChosenMedia(id)}
       canCreate={!guard("create")}
@@ -559,6 +761,10 @@ export function EditorWorkspace({
       height={stored.timeline.composition.height}
       clip={clip}
       captions={captions}
+      captionStyles={captionStyles}
+      captionPlatform={captionVisible ? captionPlatform : undefined}
+      highlightCaptions={captionHighlight}
+      effects={clip ? demoTimeline?.demoPanels?.effects?.[clip.id] : undefined}
       captionsHidden={Boolean(captionLane && flags[captionLane.id]?.hidden)}
       muted={videoMuted}
       projectId={projectId}
@@ -699,6 +905,18 @@ export function EditorWorkspace({
       data-editor-root
       data-layout={layout}
       aria-busy={controller.loading || undefined}
+      onKeyDown={(event) => {
+        if (
+          !overlayLeft ||
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !resourceAside.current?.contains(event.target)
+        )
+          return;
+        event.preventDefault();
+        closeResources();
+      }}
       className={cn(
         "flex min-w-0 flex-col bg-bg text-text-primary",
         mobile ? "min-h-dvh" : "h-[calc(100dvh-var(--editor-top,0px))] min-h-[40rem]",
@@ -736,16 +954,12 @@ export function EditorWorkspace({
         {!mobile ? <ToolRail active={resource} open={leftOpen} onChoose={chooseResource} /> : null}
         {leftOpen && !mobile ? (
           <aside
+            ref={resourceAside}
             aria-label="Resources"
             className={cn(
               "flex min-h-0 w-72 shrink-0 flex-col border-e border-border-default",
               overlayLeft && "absolute inset-y-0 start-ui-64 z-20 shadow-ui-lg",
             )}
-            onKeyDown={(event) => {
-              if (!overlayLeft || event.key !== "Escape" || event.defaultPrevented) return;
-              event.preventDefault();
-              closeResources();
-            }}
           >
             {resourcePanel}
           </aside>
@@ -796,6 +1010,11 @@ export function EditorWorkspace({
           />
         )}
       </div>
+      {activeTool ? (
+        <PanelPortal key={activeTool} target={toolBody}>
+          {renderTool(activeTool)}
+        </PanelPortal>
+      ) : null}
       <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
         {timeline}
       </div>

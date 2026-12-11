@@ -134,7 +134,7 @@ function timeline(seed: FixtureSeed, mediaId: string, outPointUs: string): Edito
     fontSize: 48,
     direction: seed.direction,
     preset: "vertical",
-    marginPermille: 120,
+    marginPermille: 100,
   };
   const end = BigInt(outPointUs);
   const captions: CaptionTrack = {
@@ -239,7 +239,8 @@ export function buildFixture(seed: FixtureSeed): DemoFixture {
       kind: "audio",
       name: "Sample background music entry",
       eligibility: "pending-review",
-      licence: "Placeholder entry awaiting simulated licence review; no audio is included.",
+      licence:
+        "Sample entry awaiting simulated licence review. The Audio panel offers separate synthetic previews.",
       provenance,
     },
   ];

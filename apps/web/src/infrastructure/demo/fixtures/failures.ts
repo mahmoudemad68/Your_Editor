@@ -9,7 +9,7 @@ export const failures = buildFixture({
   key: "failures",
   title: "Failure and recovery rehearsal",
   description:
-    "Analysis fails, an edit conflicts, rendering and the AI plan fail, and one upload is rejected.",
+    "Analysis, caption export, rendering and the AI plan fail. An edit conflicts and one upload is rejected.",
   languages: ["en"],
   projectName: "Sample recovery rehearsal",
   mediaFilename: "sample-recovery-clip.mp4",
@@ -22,6 +22,7 @@ export const failures = buildFixture({
   script: {
     "analysis.retry": "failure",
     "editor.edit": "conflict",
+    "captions.sidecar": "failure",
     "exports.render": "failure",
     "agent.start": "failure",
     "settings.update": "forbidden",

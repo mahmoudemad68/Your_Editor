@@ -19,6 +19,8 @@ const ALL: EditIntent[] = [
   "render",
   "history",
   "caption",
+  "panel",
+  "audio",
   "cancel",
   "download",
   "reload",
@@ -57,6 +59,7 @@ test("view-only access and a locked video track name their own reason first", ()
     "render",
     "history",
     "caption",
+    "audio",
     "cancel",
     "download",
     "reload",
@@ -65,4 +68,19 @@ test("view-only access and a locked video track name their own reason first", ()
     editBlockReason("split", { ...idle, trackLocked: true, running: true }),
     GUARD_REASON.locked,
   );
+});
+
+test("clip effects and audio commands honour their own track locks and shared write guards", () => {
+  assert.equal(editBlockReason("panel", { ...idle, trackLocked: true }), GUARD_REASON.locked);
+  assert.equal(editBlockReason("audio", { ...idle, trackLocked: true }), null);
+  assert.equal(editBlockReason("panel", { ...idle, audioTrackLocked: true }), null);
+  assert.equal(
+    editBlockReason("audio", { ...idle, audioTrackLocked: true }),
+    GUARD_REASON.audioLocked,
+  );
+  for (const intent of ["panel", "audio"] as const) {
+    assert.equal(editBlockReason(intent, { ...idle, running: true }), GUARD_REASON.running);
+    assert.equal(editBlockReason(intent, { ...idle, conflict: true }), GUARD_REASON.conflict);
+    assert.equal(editBlockReason(intent, { ...idle, online: false }), GUARD_REASON.offline);
+  }
 });

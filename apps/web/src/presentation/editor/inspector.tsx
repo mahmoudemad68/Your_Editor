@@ -1,7 +1,6 @@
 "use client";
 
 import type { CaptionTrack } from "../../editor-contract";
-import { CaptionControls } from "../caption-controls";
 import { cn } from "../cn";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -198,7 +197,7 @@ function DemoCaptionInspector({ track }: { track: CaptionTrack | undefined }) {
 export function Inspector({
   mode,
   controller,
-  projectId,
+  captionTools,
   rate,
   guard,
   sourceName,
@@ -206,7 +205,7 @@ export function Inspector({
 }: {
   mode: "live" | "demo";
   controller: EditorController;
-  projectId: string;
+  captionTools?: ReactNode;
   rate: FrameRate;
   /** The editor's single editing guard: why an intent cannot run, or null. */
   guard: (intent: EditIntent) => string | null;
@@ -272,25 +271,11 @@ export function Inspector({
           <TrimSplit controller={controller} guard={guard} onSplitAtPlayhead={onSplitAtPlayhead} />
         </>
       ) : null}
-      <div className="p-ui-12 [&>section]:mt-0">
-        {mode === "live" ? (
-          <CaptionControls
-            projectId={projectId}
-            stored={stored}
-            assetId={clip?.sourceId ?? null}
-            disabled={Boolean(guard("caption"))}
-            onBusyChange={(value) => {
-              controller.setBusy(value);
-              controller.setCaptionSaving(value);
-            }}
-            onUnavailable={controller.clearProtected}
-            onSaved={controller.onSaved}
-            onFailure={controller.onCaptionFailure}
-          />
-        ) : (
-          <DemoCaptionInspector track={track} />
-        )}
-      </div>
+      {mode === "demo" || captionTools ? (
+        <div className="p-ui-12">
+          {mode === "demo" ? <DemoCaptionInspector track={track} /> : captionTools}
+        </div>
+      ) : null}
     </div>
   );
 }

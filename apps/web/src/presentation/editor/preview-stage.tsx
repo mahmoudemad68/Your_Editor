@@ -12,8 +12,9 @@ import {
   VolumeX,
 } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import type { DemoEffect } from "../../contracts/demo-panels-port";
+import type { CaptionStyle } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
-import { cn } from "../cn";
 import { Button, IconButton } from "../ui/button";
 import { SegmentedControl } from "../ui/tabs";
 import { type PreviewClock, usePreviewTime } from "./preview-clock";
@@ -25,34 +26,15 @@ import {
   type TimelineClipData,
 } from "./time";
 import type { TimelineItem } from "./track-model";
+import { safeZoneLabel, type CaptionPlatform } from "./panels/caption-model";
+import { DemoCaptionOverlay, SafeZoneFrame } from "./panels/caption-preview";
+import { DemoEffectOverlay } from "./panels/demo-preview";
 
 export type PreviewView = "composition" | "source";
 
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
-}
-
-const ARABIC = /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/;
-
-/** Composition caption text at the playhead (illustrative preview only). */
-function CaptionOverlay({ clock, items }: { clock: PreviewClock; items: readonly TimelineItem[] }) {
-  const now = usePreviewTime(clock);
-  const current = items.find((item) => item.from <= now && now < item.to);
-  if (!current?.text) return null;
-  const arabic = ARABIC.test(current.text);
-  return (
-    <p
-      dir="auto"
-      lang={arabic ? "ar" : undefined}
-      className={cn(
-        "absolute inset-x-[8%] bottom-[14%] rounded-6 bg-black/70 px-ui-8 py-ui-4 text-center text-sm leading-snug text-white",
-        arabic && "font-arabic",
-      )}
-    >
-      {current.text}
-    </p>
-  );
 }
 
 function TransportTime({
@@ -88,6 +70,10 @@ export function PreviewStage({
   clip,
   captions,
   captionsHidden,
+  captionStyles,
+  captionPlatform,
+  highlightCaptions,
+  effects,
   muted: laneMuted,
   projectId,
   media,
@@ -102,6 +88,10 @@ export function PreviewStage({
   clip: TimelineClipData | undefined;
   captions: readonly TimelineItem[];
   captionsHidden: boolean;
+  captionStyles: ReadonlyMap<string, CaptionStyle>;
+  captionPlatform?: CaptionPlatform | undefined;
+  highlightCaptions: boolean;
+  effects?: Partial<Record<DemoEffect["kind"], DemoEffect>> | undefined;
   muted: boolean;
   projectId: string;
   media: MediaLibraryApi | null;
@@ -276,7 +266,7 @@ export function PreviewStage({
       </div>
       <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden p-ui-12">
         <div
-          className="relative max-h-full max-w-full overflow-hidden rounded-6 bg-black"
+          className="relative isolate max-h-full max-w-full overflow-hidden rounded-6 bg-black [container-type:inline-size]"
           style={{ aspectRatio: ratio, height: "100%" }}
         >
           {usingVideo && source ? (
@@ -341,10 +331,21 @@ export function PreviewStage({
               </div>
             </div>
           )}
-          {illustrative && !captionsHidden ? (
-            <CaptionOverlay clock={clock} items={captions} />
+          {illustrative && clip && effects ? (
+            <DemoEffectOverlay clock={clock} clip={clip} effects={effects} />
           ) : null}
-          {guide ? (
+          {illustrative && !captionsHidden ? (
+            <DemoCaptionOverlay
+              clock={clock}
+              items={captions}
+              tracks={captionStyles}
+              highlight={highlightCaptions}
+            />
+          ) : null}
+          {guide && (illustrative || mode === "live") && captionPlatform ? (
+            <SafeZoneFrame platform={captionPlatform} />
+          ) : null}
+          {guide && (illustrative || mode === "live") && !captionPlatform ? (
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-[6%] top-[8%] bottom-[18%] rounded-4 border border-dashed border-white/70"
@@ -364,6 +365,13 @@ export function PreviewStage({
           </span>
         </div>
       </div>
+      {guide && captionPlatform && (illustrative || mode === "live") ? (
+        <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
+          <bdi dir="ltr" lang="en">
+            {safeZoneLabel(captionPlatform)}
+          </bdi>
+        </p>
+      ) : null}
       {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}
       <div
         role="toolbar"

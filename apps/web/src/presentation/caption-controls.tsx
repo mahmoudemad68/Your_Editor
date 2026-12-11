@@ -1,8 +1,16 @@
 "use client";
+
 import { useEffect, useRef, useState } from "react";
+import { isDemoIdentifier } from "../contracts/workspace-mode";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
 import type { ApiResult } from "../project-contract";
 import { request } from "./browser-project-api";
+import {
+  CaptionStyleFields,
+  initialCaptionStyle,
+  validCaptionColors,
+} from "./editor/panels/caption-style";
+import { panelNote } from "./editor/panels/panel-ui";
 import { Button } from "./ui/button";
 
 const uuid = () => {
@@ -11,7 +19,22 @@ const uuid = () => {
   return `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${r.slice(13, 16)}-${r.slice(16, 20)}-${r.slice(20)}`;
 };
 type Api = <T>(url: string, options?: RequestInit) => Promise<ApiResult<T>>;
-export function CaptionControls({
+type Operation = "add" | "style" | "undo";
+interface CaptionControlOptions {
+  projectId: string;
+  stored: EditorTimeline | null;
+  assetId: string | null;
+  disabled: boolean;
+  onSaved: (value: EditorTimeline) => void;
+  onUnavailable?: () => void;
+  onFailure?: (status: number) => void;
+  onBusyChange?: (busy: boolean) => void;
+  run?: (action: (signal: AbortSignal) => Promise<void>) => Promise<void | null>;
+  api?: Api;
+}
+
+/** One live caption command path for the Inspector and Captions panel. */
+export function useCaptionControls({
   projectId,
   stored,
   assetId,
@@ -20,189 +43,184 @@ export function CaptionControls({
   onUnavailable,
   onBusyChange,
   onFailure,
+  run,
   api = request,
-}: {
-  projectId: string;
-  stored: EditorTimeline;
-  assetId: string | null;
-  disabled: boolean;
-  onSaved: (value: EditorTimeline) => void;
-  onUnavailable?: () => void;
-  onFailure?: (status: number) => void;
-  onBusyChange?: (busy: boolean) => void;
-  api?: Api;
-}) {
-  const existing = stored.timeline.captionsV1?.find((c) => c.assetId === assetId);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null);
-  const defaultPreset: CaptionStyle["preset"] =
-    stored.timeline.composition.height > stored.timeline.composition.width
-      ? "vertical"
-      : stored.timeline.composition.height === stored.timeline.composition.width
-        ? "square"
-        : "landscape";
-  const [highlight, setHighlight] = useState(existing?.style.highlight ?? "#ffff00"),
-    [direction, setDirection] = useState<CaptionStyle["direction"]>(
-      existing?.style.direction ?? "auto",
-    ),
-    [preset, setPreset] = useState<CaptionStyle["preset"]>(existing?.style.preset ?? defaultPreset);
-  useEffect(() => {
-    setHighlight(existing?.style.highlight ?? "#ffff00");
-    setDirection(existing?.style.direction ?? "auto");
-    setPreset(existing?.style.preset ?? defaultPreset);
-  }, [
+}: CaptionControlOptions) {
+  const existing = stored?.timeline.captionsV1?.find((track) => track.assetId === assetId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const savedStyle = { ...initialCaptionStyle(stored), ...existing?.style };
+  const styleKey = JSON.stringify([
+    projectId,
+    stored?.timeline.id,
     assetId,
     existing?.id,
-    existing?.style.highlight,
-    existing?.style.direction,
-    existing?.style.preset,
-    defaultPreset,
+    existing ? savedStyle : null,
   ]);
-  const active = useRef(false);
-  const activeController = useRef<AbortController | null>(null);
-  useEffect(() => () => activeController.current?.abort(), []);
-  const base = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(stored.timeline.id)}/captions`;
-  const style: CaptionStyle = {
-    ...(existing?.style ?? {
-      color: "#ffffff",
-      background: "#000000",
-      outline: "#000000",
-      outlinePx: 0,
-      shadowPx: 1,
-      font: "DejaVu Sans",
-      fontSize: Math.max(14, Math.min(48, Math.floor(stored.timeline.composition.width * 0.04))),
-      marginPermille: 0,
-    }),
-    highlight,
-    direction,
-    preset,
-  };
-  const take = <T,>(r: ApiResult<T>): T => {
-    if (!r.ok) {
-      onFailure?.(r.status);
-      if ([401, 403, 404].includes(r.status)) onUnavailable?.();
-      throw new Error(r.message);
-    }
-    return r.data;
-  };
-  async function edit(operation: "add" | "style" | "undo") {
-    if (active.current || !assetId) return;
-    active.current = true;
-    setBusy(true);
-    onBusyChange?.(true);
-    setError(null);
+  const [draft, setDraft] = useState<{ key: string; style: CaptionStyle } | null>(null);
+  // Timeline writes can replace the caption track object without changing its saved style.
+  if (draft && draft.key !== styleKey) setDraft(null);
+  const style = draft?.key === styleKey ? draft.style : savedStyle;
+  const setStyle = (value: CaptionStyle) => setDraft({ key: styleKey, style: value });
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  const isolated =
+    !stored || !assetId || [projectId, stored.timeline.id, assetId].some(isDemoIdentifier);
+  async function edit(operation: Operation) {
+    if (disabled || isolated || active.current) return;
+    if (operation === "add" && existing) return;
+    if (operation === "style" && !existing) return;
+    if (operation !== "undo" && !validCaptionColors(style)) return;
+    const base = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(stored.timeline.id)}/captions`;
     const controller = new AbortController();
-    activeController.current = controller;
-    try {
-      let path = base,
-        body: object;
-      if (operation === "add") {
-        const source = take(
-          await api<{ assetId: string; sourceSha256: string; analysisSha256: string }>(
-            `${base}/sources/${encodeURIComponent(assetId)}`,
-            { signal: controller.signal },
-          ),
-        );
-        body = { ...source, stateSha256: stored.stateSha256, requestId: uuid(), style };
-      } else if (operation === "style" && existing) {
-        path += `/${encodeURIComponent(existing.id)}/style`;
-        body = { stateSha256: stored.stateSha256, requestId: uuid(), style };
-      } else {
-        const history = take(
-          await api<{ id: string; status: string }[]>(`${base}/history`, {
-            signal: controller.signal,
+    active.current = controller;
+    async function submit(signal: AbortSignal) {
+      const take = <T,>(result: ApiResult<T>, source = false): T => {
+        if (!result.ok) {
+          if (!signal.aborted) {
+            onFailure?.(result.status);
+            if ([401, 403, 404].includes(result.status) && !(source && result.status === 404))
+              onUnavailable?.();
+          }
+          throw new Error(result.message);
+        }
+        return result.data;
+      };
+      if (!stored || !assetId) return;
+      setBusy(true);
+      onBusyChange?.(true);
+      setError(null);
+      setNotice(null);
+      try {
+        let path = base;
+        let body: object;
+        if (operation === "add") {
+          const source = take(
+            await api<{ assetId: string; sourceSha256: string; analysisSha256: string }>(
+              `${base}/sources/${encodeURIComponent(assetId)}`,
+              { signal },
+            ),
+            true,
+          );
+          body = { ...source, stateSha256: stored.stateSha256, requestId: uuid(), style };
+        } else if (operation === "style" && existing) {
+          path += `/${encodeURIComponent(existing.id)}/style`;
+          body = { stateSha256: stored.stateSha256, requestId: uuid(), style };
+        } else {
+          const history = take(
+            await api<{ id: string; status: string }[]>(`${base}/history`, { signal }),
+          );
+          const last = history.find((item) => item.status === "committed");
+          if (!last) throw new Error("No caption command is available to undo.");
+          path += `/${encodeURIComponent(last.id)}/undo`;
+          body = { stateSha256: stored.stateSha256 };
+        }
+        if (signal.aborted) return;
+        const saved = take(
+          await api<EditorTimeline>(path, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            signal,
           }),
         );
-        const last = history.find((h) => h.status === "committed");
-        if (!last) throw new Error("No caption command is available to undo.");
-        path += `/${encodeURIComponent(last.id)}/undo`;
-        body = { stateSha256: stored.stateSha256 };
+        if (signal.aborted) return;
+        onSaved(saved);
+        setNotice(
+          operation === "undo"
+            ? "Caption edit undone."
+            : operation === "style"
+              ? "Caption style saved."
+              : "Source-bound captions saved.",
+        );
+      } catch (failure) {
+        if (!signal.aborted)
+          setError(
+            failure instanceof Error ? failure.message : "The caption edit could not be completed.",
+          );
+      } finally {
+        setBusy(false);
+        onBusyChange?.(false);
       }
-      const saved = take(
-        await api<EditorTimeline>(path, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        }),
-      );
-      if (!controller.signal.aborted) onSaved(saved);
-    } catch (e) {
-      if (!controller.signal.aborted)
-        setError(e instanceof Error ? e.message : "The caption edit could not be completed.");
+    }
+    try {
+      if (run) await run(submit);
+      else await submit(controller.signal);
     } finally {
-      active.current = false;
-      setBusy(false);
-      onBusyChange?.(false);
+      active.current = null;
     }
   }
+
+  return {
+    existing,
+    busy,
+    error,
+    notice,
+    style,
+    setStyle,
+    edit,
+    blocked: disabled || busy || isolated,
+  };
+}
+
+export type LiveCaptionControls = ReturnType<typeof useCaptionControls>;
+
+export function CaptionControlsForm({
+  controls,
+  reason,
+}: {
+  controls: LiveCaptionControls;
+  reason?: string | null;
+}) {
+  const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
+  const invalid = !validCaptionColors(style);
   return (
     <section
       aria-label="Word-synchronized captions"
-      className="mt-6 rounded-lg border border-line p-4"
+      aria-busy={busy || undefined}
+      className="grid gap-ui-12"
     >
-      <h2 className="font-semibold">Word-synchronized captions</h2>
-      <p className="mt-2 text-sm text-muted">
-        Uses completed Small-model word timing for the selected source. Captions follow retained
-        source content. No face tracking is assumed.
+      <p className={panelNote} dir="auto">
+        Captions follow retained source content and require completed Small speech analysis.
       </p>
-      <div className="mt-3 flex flex-wrap gap-3">
-        <label>
-          Safe zone{" "}
-          <select
-            aria-label="Caption safe zone"
-            value={preset}
-            onChange={(e) => setPreset(e.target.value as CaptionStyle["preset"])}
-          >
-            <option value="vertical">9:16 Reel / Short / TikTok</option>
-            <option value="square">1:1</option>
-            <option value="landscape">16:9</option>
-          </select>
-        </label>
-        <label>
-          Direction{" "}
-          <select
-            aria-label="Caption direction"
-            value={direction}
-            onChange={(e) => setDirection(e.target.value as CaptionStyle["direction"])}
-          >
-            <option value="auto">Automatic Bidi</option>
-            <option value="rtl">Right to left</option>
-            <option value="ltr">Left to right</option>
-          </select>
-        </label>
-        <label>
-          Active word{" "}
-          <input
-            aria-label="Caption highlight color"
-            type="color"
-            value={highlight}
-            onChange={(e) => setHighlight(e.target.value)}
-          />
-        </label>
+      {reason ? <p className="ui-caption text-status-warning-text">{reason}</p> : null}
+      <div className="flex flex-wrap gap-ui-8">
         <Button
-          disabled={disabled || busy || !assetId || Boolean(existing)}
+          size="sm"
+          disabled={blocked || invalid || Boolean(existing)}
           onClick={() => void edit("add")}
         >
           Add word-synchronized captions
         </Button>
         <Button
-          variant="secondary"
-          disabled={disabled || busy || !existing}
+          size="sm"
+          variant="primary"
+          disabled={blocked || invalid || !existing}
           onClick={() => void edit("style")}
         >
           Update caption style
         </Button>
-        <Button variant="secondary" disabled={disabled || busy} onClick={() => void edit("undo")}>
+        <Button size="sm" disabled={blocked} onClick={() => void edit("undo")}>
           Undo last caption edit
         </Button>
       </div>
-      {existing ? (
-        <p role="status" data-caption-id={existing.id}>
-          {existing.blocks.length} saved caption blocks
+      <p role="status" className={panelNote} dir="auto" data-caption-id={existing?.id}>
+        {notice ? `${notice} ` : ""}
+        {existing ? `${existing.blocks.length} saved caption blocks` : ""}
+      </p>
+      {error ? (
+        <p role="alert" className="ui-caption text-status-danger-text">
+          {error}
         </p>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      <CaptionStyleFields style={style} onChange={setStyle} disabled={blocked} />
     </section>
   );
+}
+
+export function CaptionControls(options: CaptionControlOptions) {
+  const controls = useCaptionControls(options);
+  return <CaptionControlsForm controls={controls} />;
 }

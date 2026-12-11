@@ -14,6 +14,8 @@ export type EditIntent =
   /** Undo or redo of the saved timeline. */
   | "history"
   | "caption"
+  | "panel"
+  | "audio"
   | "cancel"
   | "download"
   | "reload";
@@ -23,6 +25,8 @@ export interface EditGuardState {
   readOnly: string | null;
   /** The video track is locked in this view. */
   trackLocked: boolean;
+  /** The audio track is locked in this view. */
+  audioTrackLocked?: boolean;
   conflict: boolean;
   online: boolean;
   /** An export of the saved timeline is queued or rendering. */
@@ -37,12 +41,22 @@ export const GUARD_REASON = {
   conflict: "Resolve the conflict before editing.",
   offline: "You are offline. Your draft stays on this page and was not saved.",
   locked: "The video track is locked.",
+  audioLocked: "The audio track is locked.",
   running: "An export is rendering. Wait for it to finish, or cancel it, before editing.",
   caption: "A caption change is being saved. Wait for it to finish.",
   busy: "Wait for the current operation to finish.",
 } as const;
 
-const SAVES = new Set<EditIntent>(["create", "trim", "split", "render", "history", "caption"]);
+const SAVES = new Set<EditIntent>([
+  "create",
+  "trim",
+  "split",
+  "render",
+  "history",
+  "caption",
+  "panel",
+  "audio",
+]);
 const CHANGES_TIMELINE = new Set<EditIntent>([
   "draft",
   "create",
@@ -50,14 +64,17 @@ const CHANGES_TIMELINE = new Set<EditIntent>([
   "split",
   "history",
   "caption",
+  "panel",
+  "audio",
 ]);
-const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split"]);
+const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel"]);
 
 /** Why `intent` cannot run now, or null when it can. The first matching reason wins. */
 export function editBlockReason(intent: EditIntent, state: EditGuardState): string | null {
   if (state.readOnly && (SAVES.has(intent) || intent === "draft" || intent === "cancel"))
     return state.readOnly;
   if (state.trackLocked && CLIP_EDITS.has(intent)) return GUARD_REASON.locked;
+  if (state.audioTrackLocked && intent === "audio") return GUARD_REASON.audioLocked;
   if (state.conflict && SAVES.has(intent)) return GUARD_REASON.conflict;
   if (!state.online && SAVES.has(intent)) return GUARD_REASON.offline;
   // A running export keeps its job tracked: nothing may replace the saved state under it.
