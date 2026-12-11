@@ -118,8 +118,12 @@ export function EditorWorkspace({
     api,
     stream,
     history,
+    // Read at call time, after this render has computed the role and the lane flags.
+    access: () => ({ readOnly: readOnlyReason, trackLocked: videoLocked }),
+    onBlocked: (reason) => setNotice(reason),
   });
-  const { stored, clip, saveState, conflict, review, error, busy } = controller;
+  const { stored, clip, saveState, conflict, review, error } = controller;
+  const guard = controller.blockReason;
   const layout = useEditorLayout();
   const rootRef = useRef<HTMLElement>(null);
   useViewportOffset(rootRef);
@@ -174,13 +178,13 @@ export function EditorWorkspace({
   const lanes = useMemo(() => lanesFor(stored), [stored]);
   const captions = useMemo(() => (stored ? captionItems(stored) : []), [stored]);
   const readOnly = project?.role === "viewer";
-  const editable = !readOnly;
   const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
   const aiChanged =
     controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
   const captionLane = lanes.find((lane) => lane.kind === "caption");
   const videoLane = lanes.find((lane) => lane.kind === "video");
   const soloed = lanes.some((lane) => flags[lane.id]?.solo);
+  const videoLocked = Boolean(videoLane && flags[videoLane.id]?.locked);
   const videoMuted = Boolean(
     videoLane && (flags[videoLane.id]?.muted || (soloed && !flags[videoLane.id]?.solo)),
   );
@@ -225,16 +229,9 @@ export function EditorWorkspace({
     seekTimeline(BigInt(clip.timelineStartUs) + sourceUs - sourceIn);
   }
 
-  function lockedReason(): string | null {
-    if (readOnlyReason) return readOnlyReason;
-    if (videoLane && flags[videoLane.id]?.locked) return "The video track is locked.";
-    if (conflict) return "Resolve the conflict before editing.";
-    return null;
-  }
-
   function splitAtPlayhead(target = clip) {
     if (!target || !stored) return;
-    const blocked = lockedReason();
+    const blocked = guard("split");
     if (blocked) {
       setNotice(blocked);
       return;
@@ -253,6 +250,11 @@ export function EditorWorkspace({
 
   function trimEdgeToPlayhead(edge: "start" | "end", target = clip) {
     if (!target) return;
+    const blocked = guard("draft");
+    if (blocked) {
+      setNotice(blocked);
+      return;
+    }
     if (target.id !== clip?.id) controller.setSelected(target.id);
     const at = seconds(String(snapToFrame(clock.get(), rate)));
     if (edge === "start") controller.setStart(at);
@@ -268,25 +270,24 @@ export function EditorWorkspace({
     },
     actions(item: TimelineItem): ClipMenuAction[] {
       const target = item.clip;
-      const blocked =
-        lockedReason() ?? (busy || controller.running ? "Wait for the current operation." : null);
+      const draftBlocked = guard("draft");
       return [
         {
           label: "Split at playhead",
           shortcut: "S",
-          unavailable: blocked,
+          unavailable: guard("split"),
           onSelect: () => splitAtPlayhead(target),
         },
         {
           label: "Set trim start to playhead",
           shortcut: "[",
-          unavailable: readOnlyReason,
+          unavailable: draftBlocked,
           onSelect: () => trimEdgeToPlayhead("start", target),
         },
         {
           label: "Set trim end to playhead",
           shortcut: "]",
-          unavailable: readOnlyReason,
+          unavailable: draftBlocked,
           onSelect: () => trimEdgeToPlayhead("end", target),
         },
         {
@@ -321,7 +322,7 @@ export function EditorWorkspace({
       return false;
     },
     dragTrim(item, edge, at) {
-      if (!item.clip || readOnly) return;
+      if (!item.clip || guard("draft")) return;
       if (item.id !== clip?.id) controller.setSelected(item.id);
       if (edge === "start") controller.setStart(seconds(String(at)));
       else controller.setEnd(seconds(String(at)));
@@ -330,17 +331,18 @@ export function EditorWorkspace({
 
   const undoAvailability = history?.availability.undoTimeline;
   const redoAvailability = history?.availability.redoTimeline;
+  const historyBlocked = stored ? guard("history") : null;
   const undoReason = !undoAvailability?.available
     ? (undoAvailability?.message ?? "Undo is not available here.") +
       (mode === "live" ? " Caption edits have their own undo in the Inspector." : "")
     : controller.undoDepth === 0
       ? "Nothing to undo."
-      : null;
+      : historyBlocked;
   const redoReason = !redoAvailability?.available
     ? (redoAvailability?.message ?? "Redo is not available here.")
     : controller.redoDepth === 0
       ? "Nothing to redo."
-      : null;
+      : historyBlocked;
 
   // Workspace shortcuts. They never fire while typing, or inside a dialog or menu.
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -402,7 +404,7 @@ export function EditorWorkspace({
             <Button
               variant="secondary"
               size="sm"
-              disabled={busy}
+              disabled={Boolean(guard("reload"))}
               onClick={() => void controller.load(stored.timeline.id, "review")}
             >
               Review saved version
@@ -410,7 +412,7 @@ export function EditorWorkspace({
             <Button
               variant="primary"
               size="sm"
-              disabled={busy}
+              disabled={Boolean(guard("reload"))}
               onClick={() => void controller.load(stored.timeline.id)}
             >
               Reload saved timeline
@@ -466,8 +468,7 @@ export function EditorWorkspace({
       controller={controller}
       projectId={projectId}
       rate={rate}
-      editable={editable && !(videoLane && flags[videoLane.id]?.locked)}
-      readOnlyReason={lockedReason()}
+      guard={guard}
       sourceName={sourceName}
       onSplitAtPlayhead={() => splitAtPlayhead()}
     />
@@ -535,7 +536,7 @@ export function EditorWorkspace({
       onSeek={seekTimeline}
       onSeekSource={seekSource}
       onUseForTimeline={stored ? null : (id) => setChosenMedia(id)}
-      canCreate={!busy && editable}
+      canCreate={!guard("create")}
     />
   );
 
@@ -573,7 +574,7 @@ export function EditorWorkspace({
           initialTimelineId ? (
             <Button
               variant="secondary"
-              disabled={busy}
+              disabled={Boolean(guard("reload"))}
               onClick={() => void controller.load(initialTimelineId)}
             >
               Retry
@@ -604,7 +605,7 @@ export function EditorWorkspace({
         action={
           <span className="flex flex-wrap justify-center gap-ui-8">
             <Button
-              disabled={busy || !creatingMedia || !editable}
+              disabled={Boolean(guard("create")) || !creatingMedia}
               onClick={() => void controller.mutate("create")}
             >
               Create timeline from video
@@ -641,7 +642,7 @@ export function EditorWorkspace({
         }))
       }
       handlers={handlers}
-      editable={editable && !conflict}
+      editable={!guard("draft") && !conflict}
       emptyLaneText={(kind: TrackKind) =>
         kind === "caption"
           ? "No captions on this timeline"
@@ -702,17 +703,17 @@ export function EditorWorkspace({
         saveState={loadFailed ? "unloaded" : saveState}
         version={stored ? stored.stateSha256.slice(-8) : null}
         undo={{
-          disabled: Boolean(undoReason) || busy,
+          disabled: Boolean(undoReason),
           reason: undoReason,
           run: () => void controller.step("undo"),
         }}
         redo={{
-          disabled: Boolean(redoReason) || busy,
+          disabled: Boolean(redoReason),
           reason: redoReason,
           run: () => void controller.step("redo"),
         }}
         onReload={stored && !conflict ? () => void controller.load(stored.timeline.id) : null}
-        reloadDisabled={busy}
+        reloadDisabled={Boolean(guard("reload"))}
         onPreview={() =>
           previewRegion.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus()
         }
@@ -795,7 +796,7 @@ export function EditorWorkspace({
         exports={workspace?.exports ?? null}
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
-        editable={editable}
+        guard={guard}
         renderButtonRef={renderButton}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

@@ -11,7 +11,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { AgentPort, AgentRunView, AgentStageStatus } from "../../contracts/agent-port";
 import { cn } from "../cn";
 import { Badge } from "../ui/badge";
@@ -214,6 +214,7 @@ function DemoAssistant({
   const [undone, setUndone] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
   const adopted = useRef<string | null>(null);
+  const approveReasonId = useId();
   const { stored } = controller;
 
   useEffect(() => () => controllerRef.current?.abort(), []);
@@ -274,7 +275,7 @@ function DemoAssistant({
   }
 
   async function approve() {
-    if (!run) return;
+    if (!run || controller.blockReason("history")) return;
     setWorking(true);
     setError(null);
     const outcome = await agent.approveRun(projectId, run.runId);
@@ -302,6 +303,8 @@ function DemoAssistant({
   }
 
   const waiting = run?.status === "awaiting-approval";
+  // Approving applies the plan to the saved sample timeline, so it follows the editing guard.
+  const approveReason = waiting ? controller.blockReason("history") : null;
   const composerVisible = !run || revising || run.status === "failed" || run.status === "cancelled";
 
   return (
@@ -342,9 +345,21 @@ function DemoAssistant({
           <p role="status" className="ui-caption text-text-secondary">
             {statusMessage(run, applied)}
           </p>
+          {approveReason ? (
+            <p id={approveReasonId} className="ui-caption text-status-warning-text">
+              {approveReason}
+            </p>
+          ) : null}
           {waiting ? (
             <div className="flex flex-wrap gap-ui-8">
-              <Button variant="primary" size="sm" loading={working} onClick={() => void approve()}>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={working}
+                disabled={Boolean(approveReason)}
+                aria-describedby={approveReason ? approveReasonId : undefined}
+                onClick={() => void approve()}
+              >
                 Approve plan
               </Button>
               <Button
@@ -371,7 +386,7 @@ function DemoAssistant({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={controller.busy || controller.undoDepth === 0}
+                disabled={Boolean(controller.blockReason("history")) || controller.undoDepth === 0}
                 onClick={() => void undo()}
               >
                 Undo AI changes

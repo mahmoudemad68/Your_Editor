@@ -1,12 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
 import type { CaptionTrack } from "../../editor-contract";
 import { CaptionControls } from "../caption-controls";
 import { cn } from "../cn";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/surfaces";
+import { useId, type ReactNode } from "react";
+import type { EditIntent } from "./edit-guard";
 import { seconds, timecode, type FrameRate } from "./time";
 import type { EditorController } from "./use-editor-controller";
 import { clipLabel } from "./track-model";
@@ -69,26 +70,33 @@ const fieldClass =
 
 function TrimSplit({
   controller,
-  editable,
-  reason,
+  guard,
   onSplitAtPlayhead,
 }: {
   controller: EditorController;
-  editable: boolean;
-  reason: string | null;
+  guard: (intent: EditIntent) => string | null;
   onSplitAtPlayhead: () => void;
 }) {
-  const { busy, running, start, end, split, setStart, setEnd, setSplit, mutate, conflict } =
-    controller;
-  const inputsDisabled = busy || running || !editable;
-  const applyDisabled = inputsDisabled || conflict;
+  const { start, end, split, setStart, setEnd, setSplit, mutate } = controller;
+  const reasonId = useId();
+  const draftReason = guard("draft");
+  const applyReason = guard("trim") ?? guard("split");
+  const inputsDisabled = Boolean(draftReason);
+  const applyDisabled = Boolean(applyReason);
+  const reason = applyReason ?? draftReason;
+  const describedBy = reason ? reasonId : undefined;
   return (
     <Section title="Exact trim and split" id="editor-trim-split">
       <p className="ui-caption text-text-secondary">
         Trim preserves clip placement and composition duration. Empty ranges render as black. Times
         are timeline seconds with up to six decimals (exact microseconds).
       </p>
-      {reason ? <p className="ui-caption text-status-warning-text">{reason}</p> : null}
+      {/* Visible reason for the disabled controls below; they reference it as their description. */}
+      {reason ? (
+        <p id={reasonId} className="ui-caption text-status-warning-text">
+          {reason}
+        </p>
+      ) : null}
       <div className="grid grid-cols-2 gap-ui-8">
         <label className="ui-label">
           Trim start (timeline seconds)
@@ -119,7 +127,11 @@ function TrimSplit({
           />
         </label>
       </div>
-      <Button disabled={applyDisabled} onClick={() => void mutate("trim")}>
+      <Button
+        disabled={applyDisabled}
+        aria-describedby={describedBy}
+        onClick={() => void mutate("trim")}
+      >
         Apply trim
       </Button>
       <label className="ui-label">
@@ -136,10 +148,19 @@ function TrimSplit({
         />
       </label>
       <div className="flex flex-wrap gap-ui-8">
-        <Button disabled={applyDisabled} onClick={() => void mutate("split")}>
+        <Button
+          disabled={applyDisabled}
+          aria-describedby={describedBy}
+          onClick={() => void mutate("split")}
+        >
           Split clip
         </Button>
-        <Button variant="secondary" disabled={applyDisabled} onClick={onSplitAtPlayhead}>
+        <Button
+          variant="secondary"
+          disabled={applyDisabled}
+          aria-describedby={describedBy}
+          onClick={onSplitAtPlayhead}
+        >
           Split at playhead
         </Button>
       </div>
@@ -179,8 +200,7 @@ export function Inspector({
   controller,
   projectId,
   rate,
-  editable,
-  readOnlyReason,
+  guard,
   sourceName,
   onSplitAtPlayhead,
 }: {
@@ -188,12 +208,12 @@ export function Inspector({
   controller: EditorController;
   projectId: string;
   rate: FrameRate;
-  editable: boolean;
-  readOnlyReason: string | null;
+  /** The editor's single editing guard: why an intent cannot run, or null. */
+  guard: (intent: EditIntent) => string | null;
   sourceName: (id: string | null) => string | null;
   onSplitAtPlayhead: () => void;
 }) {
-  const { stored, clip, clips, setSelected, busy, running } = controller;
+  const { stored, clip, clips, setSelected } = controller;
   if (!stored) return null;
   const composition = stored.timeline.composition;
   const track = stored.timeline.captionsV1?.find((c) => c.assetId === clip?.sourceId);
@@ -249,12 +269,7 @@ export function Inspector({
               </PropertyRow>
             </dl>
           </Section>
-          <TrimSplit
-            controller={controller}
-            editable={editable}
-            reason={readOnlyReason}
-            onSplitAtPlayhead={onSplitAtPlayhead}
-          />
+          <TrimSplit controller={controller} guard={guard} onSplitAtPlayhead={onSplitAtPlayhead} />
         </>
       ) : null}
       <div className="p-ui-12 [&>section]:mt-0">
@@ -263,7 +278,7 @@ export function Inspector({
             projectId={projectId}
             stored={stored}
             assetId={clip?.sourceId ?? null}
-            disabled={busy || running || !editable || controller.conflict}
+            disabled={Boolean(guard("caption"))}
             onBusyChange={(value) => {
               controller.setBusy(value);
               controller.setCaptionSaving(value);

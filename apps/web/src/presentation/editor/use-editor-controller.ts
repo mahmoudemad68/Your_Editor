@@ -11,6 +11,7 @@ import type {
 import type { JobEventStream } from "../../job-contract";
 import type { ApiResult } from "../../project-contract";
 import { changedClipIds, videoClips } from "./track-model";
+import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
 const terminal = (job: EditorRender | null) =>
@@ -52,6 +53,8 @@ export function useEditorController({
   api,
   stream,
   history,
+  access,
+  onBlocked,
 }: {
   projectId: string;
   mediaId?: string;
@@ -59,6 +62,10 @@ export function useEditorController({
   api: EditorApi;
   stream: JobEventStream;
   history: HistoryPort | null;
+  /** View-level editing limits (view-only role, locked video track), read at call time. */
+  access?: () => { readOnly: string | null; trackLocked: boolean };
+  /** Announces why a requested action did not run. */
+  onBlocked?: (reason: string) => void;
 }) {
   const [stored, setStored] = useState<EditorTimeline | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -91,6 +98,31 @@ export function useEditorController({
     clipOut = clip?.outPoint,
     clipStart = clip?.timelineStartUs;
   const running = Boolean(job && !terminal(job));
+
+  /**
+   * The single editing guard (edit-guard.ts). Every entry point asks it, and `mutate` and `step`
+   * enforce it again, so no path can send an edit the controls would refuse.
+   */
+  function blockReason(intent: EditIntent): string | null {
+    const limits = access?.() ?? { readOnly: null, trackLocked: false };
+    return editBlockReason(intent, {
+      ...limits,
+      conflict,
+      online,
+      running,
+      captionSaving,
+      busy: busy || mutating.current,
+    });
+  }
+
+  /** Returns true when `intent` may run; otherwise announces the reason. */
+  function allow(intent: EditIntent): boolean {
+    const reason = blockReason(intent);
+    if (!reason) return true;
+    if (reason === GUARD_REASON.offline) setError(reason);
+    else onBlocked?.(reason);
+    return false;
+  }
 
   const clearProtected = useCallback(() => {
     setStored(null);
@@ -189,7 +221,11 @@ export function useEditorController({
     };
   }, [api, projectId, job?.jobId, job?.status, accept, stream]);
 
-  /** A new saved state replaces the old one; any export of the old state is no longer current. */
+  /**
+   * A new saved state replaces the old one; a finished export of the old state is no longer
+   * current. A queued or rendering export stays tracked (the guard refuses edits while one runs,
+   * so this only matters if the server changed the state anyway).
+   */
   const onSaved = useCallback((next: EditorTimeline) => {
     setStored((previous) => {
       const ids = changedClipIds(previous, next);
@@ -198,7 +234,7 @@ export function useEditorController({
     });
     setConflict(false);
     setDownload(null);
-    setJob(null);
+    setJob((current) => (current && !terminal(current) ? current : null));
     renderRequest.current = null;
   }, []);
 
@@ -206,13 +242,7 @@ export function useEditorController({
     operation: Operation,
     options?: { media?: string; clip?: TimelineClipData; atUs?: string },
   ): Promise<boolean> {
-    if (mutating.current) return false;
-    const editing = operation === "create" || operation === "trim" || operation === "split";
-    if ((editing || operation === "render") && conflict) return false;
-    if ((editing || operation === "render") && !online) {
-      setError("You are offline. Your draft stays on this page and was not saved.");
-      return false;
-    }
+    if (!allow(operation)) return false;
     const source = options?.media ?? mediaId;
     const target = options?.clip ?? clip;
     mutating.current = true;
@@ -320,10 +350,10 @@ export function useEditorController({
   }
 
   async function step(direction: "undo" | "redo"): Promise<boolean> {
-    if (!history || !stored || mutating.current || conflict) return false;
+    if (!history || !stored) return false;
     const availability =
       direction === "undo" ? history.availability.undoTimeline : history.availability.redoTimeline;
-    if (!availability.available) return false;
+    if (!availability.available || !allow("history")) return false;
     mutating.current = true;
     active.current?.abort();
     const controller = new AbortController();
@@ -379,7 +409,7 @@ export function useEditorController({
     setStored(next);
     setConflict(false);
     setDownload(null);
-    setJob(null);
+    setJob((current) => (current && !terminal(current) ? current : null));
     renderRequest.current = null;
     const ids = changedClipIds(before, next);
     setChanged(ids.size ? { ids, source } : null);
@@ -444,6 +474,7 @@ export function useEditorController({
     load,
     mutate,
     step,
+    blockReason,
     onSaved,
     clearProtected,
     adoptExternalChange,

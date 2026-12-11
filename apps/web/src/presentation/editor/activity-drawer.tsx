@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ExportsPort } from "../../contracts/exports-port";
 import type {
   HistoryPort,
@@ -9,6 +9,7 @@ import type {
   RunHistoryEntry,
 } from "../../contracts/history-port";
 import { Button } from "../ui/button";
+import type { EditIntent } from "./edit-guard";
 import type { EditorController } from "./use-editor-controller";
 
 function ActivityList({ history, projectId }: { history: HistoryPort | null; projectId: string }) {
@@ -61,7 +62,7 @@ export function ActivityDrawer({
   exports,
   open,
   onOpenChange,
-  editable,
+  guard,
   renderButtonRef,
 }: {
   mode: "live" | "demo";
@@ -71,10 +72,15 @@ export function ActivityDrawer({
   exports: ExportsPort | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  editable: boolean;
+  /** The editor's single editing guard: why an intent cannot run, or null. */
+  guard: (intent: EditIntent) => string | null;
   renderButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
-  const { stored, job, busy, running, progress, download, mutate, conflict } = controller;
+  const { stored, job, running, progress, download, mutate } = controller;
+  const renderReasonId = useId();
+  const renderReason = stored ? guard("render") : null;
+  // An export that is rendering is not a reason to hide: the job section below shows it.
+  const visibleRenderReason = running ? null : renderReason;
   const [sample, setSample] = useState<string | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
 
@@ -115,7 +121,8 @@ export function ActivityDrawer({
           <Button
             ref={renderButtonRef}
             className="ms-auto"
-            disabled={busy || running || conflict || !editable}
+            disabled={Boolean(renderReason)}
+            aria-describedby={renderReason ? renderReasonId : undefined}
             onClick={() => {
               onOpenChange(true);
               void mutate("render");
@@ -123,6 +130,16 @@ export function ActivityDrawer({
           >
             Render saved timeline
           </Button>
+        ) : null}
+        {renderReason ? (
+          <p
+            id={renderReasonId}
+            className={
+              visibleRenderReason ? "ui-caption basis-full text-end text-text-secondary" : "sr-only"
+            }
+          >
+            {renderReason}
+          </p>
         ) : null}
       </div>
       <div id="editor-activity-body" hidden={!open} className="grid gap-ui-12 px-ui-12 pb-ui-12">
@@ -138,7 +155,11 @@ export function ActivityDrawer({
               {running && progress !== null ? ` · ${progress}%` : ""}
             </p>
             {running ? (
-              <Button variant="secondary" disabled={busy} onClick={() => void mutate("cancel")}>
+              <Button
+                variant="secondary"
+                disabled={Boolean(guard("cancel"))}
+                onClick={() => void mutate("cancel")}
+              >
                 Cancel render
               </Button>
             ) : null}
@@ -146,12 +167,20 @@ export function ActivityDrawer({
               <p>The render failed. Reload the timeline and start a new render.</p>
             ) : null}
             {job.status === "Completed" && mode === "live" ? (
-              <Button className="mt-3" disabled={busy} onClick={() => void mutate("download")}>
+              <Button
+                className="mt-3"
+                disabled={Boolean(guard("download"))}
+                onClick={() => void mutate("download")}
+              >
                 Open export
               </Button>
             ) : null}
             {job.status === "Completed" && mode === "demo" ? (
-              <Button className="mt-3" disabled={busy} onClick={() => void openSample()}>
+              <Button
+                className="mt-3"
+                disabled={Boolean(guard("download"))}
+                onClick={() => void openSample()}
+              >
                 View sample result
               </Button>
             ) : null}

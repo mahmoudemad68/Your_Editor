@@ -220,6 +220,88 @@ test("scrubbing and splitting above 2^53 µs keep every microsecond", async () =
   assert.equal(live.edits[0]!.body.atUs, String((frame * 1_000_000n + 29n) / 30n));
 });
 
+const announced = (text: RegExp) =>
+  screen.getAllByRole("status").some((node) => text.test(node.textContent ?? ""));
+
+/** Moves the playhead three frames in, so it sits inside the only clip. */
+function playheadIntoClip() {
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" });
+  fireEvent.keyDown(scrubber, { key: "Home" });
+  for (let index = 0; index < 3; index += 1) fireEvent.keyDown(scrubber, { key: "ArrowRight" });
+}
+
+test("no edit runs while an export renders, and the running export stays tracked", async () => {
+  const live = liveWorkspace();
+  renderLive(live);
+  await timelineRegion();
+  fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
+  const job = await screen.findByRole("region", { name: "Export job" });
+  assert.ok(within(job).getByRole("button", { name: "Cancel render" }));
+  playheadIntoClip();
+  clipButton().focus();
+  // Every entry point: the clip shortcut, the global key, [ ], the field Enter and the menu.
+  fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+  fireEvent.keyDown(document.body, { key: "S", code: "KeyS" });
+  fireEvent.keyDown(clipButton(), { key: "[", code: "BracketLeft" });
+  fireEvent.keyDown(field("Trim end (timeline seconds)"), { key: "Enter" });
+  await waitFor(() => assert.ok(announced(/An export is rendering/)));
+  assert.equal(field("Trim start (timeline seconds)").value, "0", "[ left the draft alone");
+  for (const name of ["Apply trim", "Split clip", "Split at playhead"])
+    assert.equal((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, true, name);
+  // The reason is visible next to the disabled controls, not only announced.
+  const trimSection = document.getElementById("editor-trim-split")!;
+  assert.match(trimSection.textContent ?? "", /An export is rendering/);
+  fireEvent.keyDown(clipButton(), { key: "F10", shiftKey: true });
+  const menu = await screen.findByRole("menu");
+  const split = within(menu).getByRole("menuitem", { name: /Split at playhead/ });
+  assert.equal(split.getAttribute("aria-disabled"), "true");
+  fireEvent.click(split);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(live.edits.length, 0, "no edit request while the export renders");
+  assert.ok(screen.getByRole("region", { name: "Export job" }), "export still tracked");
+  assert.match(
+    screen.getByRole("region", { name: "Activity and exports" }).textContent ?? "",
+    /Export queued/,
+  );
+});
+
+test("no split runs while a caption change is being saved", async () => {
+  const live = liveWorkspace();
+  const original = globalThis.fetch;
+  const pending: string[] = [];
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    pending.push(String(input));
+    // The caption request never settles while the test runs (it aborts on unmount).
+    return new Promise<Response>((_resolve, reject) =>
+      init?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("Aborted", "AbortError")),
+      ),
+    );
+  }) as typeof fetch;
+  try {
+    renderLive(live);
+    await timelineRegion();
+    fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
+    await waitFor(() => assert.equal(pending.length, 1));
+    assert.match(pending[0]!, /\/captions\/sources\//);
+    playheadIntoClip();
+    clipButton().focus();
+    fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
+    fireEvent.keyDown(document.body, { key: "s", code: "KeyS" });
+    await waitFor(() => assert.ok(announced(/caption change is being saved/)));
+    assert.equal(
+      (screen.getByRole("button", { name: "Split at playhead" }) as HTMLButtonElement).disabled,
+      true,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(live.edits.length, 0, "no split request during the caption save");
+    assert.equal(screen.queryByText("Conflict — saved version changed"), null);
+  } finally {
+    cleanup();
+    globalThis.fetch = original;
+  }
+});
+
 test("clip context menu opens from the keyboard and explains unavailable actions", async () => {
   renderLive(liveWorkspace());
   await timelineRegion();
