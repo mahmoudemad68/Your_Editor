@@ -134,7 +134,7 @@ function timeline(seed: FixtureSeed, mediaId: string, outPointUs: string): Edito
     fontSize: 48,
     direction: seed.direction,
     preset: "vertical",
-    marginPermille: 120,
+    marginPermille: 100,
   };
   const end = BigInt(outPointUs);
   const captions: CaptionTrack = {

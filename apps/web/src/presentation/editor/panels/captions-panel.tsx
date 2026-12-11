@@ -16,7 +16,14 @@ import { blockText, CAPTION_GUIDES, type CaptionPlatform } from "./caption-model
 import { CaptionGuide, CaptionText } from "./caption-preview";
 import { CaptionSidecar } from "./caption-sidecar";
 import { CaptionStyleFields, initialCaptionStyle, validCaptionColors } from "./caption-style";
-import { DemoBadge, panelCard, panelField, panelNote, PanelNotice } from "./panel-ui";
+import {
+  DemoBadge,
+  panelCard,
+  panelField,
+  panelNote,
+  PanelInspector,
+  PanelNotice,
+} from "./panel-ui";
 
 const PAGE_SIZE = 16;
 
@@ -164,6 +171,7 @@ export function CaptionsPanel({
   highlight,
   setHighlight,
   captionsAvailable,
+  inspectorTarget,
 }: {
   projectId: string;
   mode: "live" | "demo";
@@ -180,6 +188,7 @@ export function CaptionsPanel({
   highlight: boolean;
   setHighlight: (value: boolean) => void;
   captionsAvailable: boolean;
+  inspectorTarget: HTMLElement | null;
 }) {
   const { language } = useMessages();
   const [selection, setSelection] = useState<{ page: number; index: number }>({
@@ -310,71 +319,73 @@ export function CaptionsPanel({
           ) : null}
         </>
       ) : null}
-      <div className={panelCard}>
-        <h3 className="ui-label">Caption style guide</h3>
-        <label className="ui-label grid gap-ui-4">
-          Platform guide
-          <select
-            className={panelField}
-            value={platform}
-            onChange={(event) => setPlatform(event.target.value as CaptionPlatform)}
-          >
-            {Object.keys(CAPTION_GUIDES).map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-        <CaptionGuide
-          platform={platform}
-          style={style}
-          text={selectedText}
-          highlight={isDemo && highlight}
-          demo={isDemo}
-        />
+      <PanelInspector target={inspectorTarget}>
+        <div className={panelCard}>
+          <h3 className="ui-label">Caption style guide</h3>
+          <label className="ui-label grid gap-ui-4">
+            Platform guide
+            <select
+              className={panelField}
+              value={platform}
+              onChange={(event) => setPlatform(event.target.value as CaptionPlatform)}
+            >
+              {Object.keys(CAPTION_GUIDES).map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <CaptionGuide
+            platform={platform}
+            style={style}
+            text={selectedText}
+            highlight={isDemo && highlight}
+            demo={isDemo}
+          />
+          {isDemo ? (
+            <Button size="sm" aria-pressed={highlight} onClick={() => setHighlight(!highlight)}>
+              Word-highlight preview · Demo
+            </Button>
+          ) : null}
+        </div>
         {isDemo ? (
-          <Button size="sm" aria-pressed={highlight} onClick={() => setHighlight(!highlight)}>
-            Word-highlight preview · Demo
-          </Button>
-        ) : null}
-      </div>
-      {isDemo ? (
-        <>
-          {track && stored && demo ? (
-            <DemoCaptionStyle
-              key={JSON.stringify(track.style)}
-              track={track}
-              stored={stored}
-              disabled={Boolean(blocked)}
-              onChange={(value) => setDraft({ from: track.style, style: value })}
-              onSave={onSave}
-            />
-          ) : null}
-          {demo && stored ? (
-            <CaptionSidecar
-              key={stored.stateSha256}
-              ready={captionsAvailable}
-              prepare={(signal) =>
-                demo.prepareDemoSidecar(projectId, stored.timeline.id, stored.stateSha256, signal)
-              }
-            />
-          ) : null}
-        </>
-      ) : (
-        <>
-          {stored ? (
+          <>
+            {track && stored && demo ? (
+              <DemoCaptionStyle
+                key={JSON.stringify(track.style)}
+                track={track}
+                stored={stored}
+                disabled={Boolean(blocked)}
+                onChange={(value) => setDraft({ from: track.style, style: value })}
+                onSave={onSave}
+              />
+            ) : null}
+            {demo && stored ? (
+              <CaptionSidecar
+                key={stored.stateSha256}
+                ready={captionsAvailable}
+                prepare={(signal) =>
+                  demo.prepareDemoSidecar(projectId, stored.timeline.id, stored.stateSha256, signal)
+                }
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            {stored ? (
+              <div className={panelCard}>
+                <CaptionControlsForm controls={live} reason={blocked} />
+              </div>
+            ) : null}
             <div className={panelCard}>
-              <CaptionControlsForm controls={live} reason={blocked} />
+              <h3 className="ui-label">Caption export</h3>
+              <p className={panelNote}>
+                Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT
+                sidecars are available in demo.
+              </p>
             </div>
-          ) : null}
-          <div className={panelCard}>
-            <h3 className="ui-label">Caption export</h3>
-            <p className={panelNote}>
-              Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT sidecars
-              are available in demo.
-            </p>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </PanelInspector>
     </section>
   );
 }

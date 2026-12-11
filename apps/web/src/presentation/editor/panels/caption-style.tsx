@@ -28,10 +28,12 @@ export const validCaptionColors = (style: CaptionStyle) =>
 
 function ColorField({
   name,
+  hexLabel,
   value,
   onChange,
 }: {
   name: string;
+  hexLabel: string;
   value: string;
   onChange: (value: string) => void;
 }) {
@@ -50,7 +52,7 @@ function ColorField({
         />
         <input
           type="text"
-          aria-label={`${name} hex`}
+          aria-label={hexLabel}
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? help : undefined}
           autoComplete="off"
@@ -71,6 +73,30 @@ function ColorField({
   );
 }
 
+const PRESETS = {
+  readable: {
+    label: "Readable",
+    background: "#000000",
+    highlight: "#ffffff",
+    outlinePx: 1,
+    marginPermille: 0,
+  },
+  highlight: {
+    label: "Word highlight",
+    background: "#000000",
+    highlight: "#ffbf47",
+    outlinePx: 0,
+    marginPermille: 0,
+  },
+  quiet: {
+    label: "Quiet title",
+    background: "#252426",
+    highlight: "#ffffff",
+    outlinePx: 0,
+    marginPermille: 60,
+  },
+} as const;
+
 export function CaptionStyleFields({
   style,
   onChange,
@@ -83,6 +109,15 @@ export function CaptionStyleFields({
   children?: ReactNode;
 }) {
   const update = (patch: Partial<CaptionStyle>) => onChange({ ...style, ...patch });
+  const selected =
+    Object.entries(PRESETS).find(
+      ([, preset]) =>
+        style.color === "#ffffff" &&
+        style.background === preset.background &&
+        style.highlight === preset.highlight &&
+        style.outlinePx === preset.outlinePx &&
+        style.marginPermille === preset.marginPermille,
+    )?.[0] ?? "";
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-ui-12">
       <legend className="mb-ui-8 text-sm font-semibold">Caption style</legend>
@@ -90,23 +125,20 @@ export function CaptionStyleFields({
         Style preset
         <select
           className={panelField}
-          value=""
+          value={selected}
           onChange={(event) => {
-            const preset = event.target.value;
+            const preset = PRESETS[event.target.value as keyof typeof PRESETS];
             if (!preset) return;
-            update({
-              color: "#ffffff",
-              background: preset === "quiet" ? "#252426" : "#000000",
-              highlight: preset === "highlight" ? "#ffbf47" : "#ffffff",
-              outlinePx: preset === "readable" ? 1 : 0,
-              marginPermille: preset === "quiet" ? 60 : 0,
-            });
+            const { background, highlight, outlinePx, marginPermille } = preset;
+            update({ color: "#ffffff", background, highlight, outlinePx, marginPermille });
           }}
         >
           <option value="">Choose a preset</option>
-          <option value="readable">Readable</option>
-          <option value="highlight">Word highlight</option>
-          <option value="quiet">Quiet title</option>
+          {Object.entries(PRESETS).map(([value, { label }]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
         </select>
       </label>
       <label className="ui-label grid gap-ui-4">
@@ -133,16 +165,19 @@ export function CaptionStyleFields({
       />
       <ColorField
         name="Caption text color"
+        hexLabel="Text hex value"
         value={style.color}
         onChange={(color) => update({ color })}
       />
       <ColorField
         name="Caption background color"
+        hexLabel="Background hex value"
         value={style.background}
         onChange={(background) => update({ background })}
       />
       <ColorField
         name="Caption highlight color"
+        hexLabel="Highlight hex value"
         value={style.highlight}
         onChange={(highlight) => update({ highlight })}
       />

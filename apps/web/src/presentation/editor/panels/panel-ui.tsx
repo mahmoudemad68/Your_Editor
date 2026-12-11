@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Badge } from "../../ui/badge";
 
 export const panelCard =
@@ -29,4 +30,16 @@ export function LiveToolUnavailable({ tool, children }: { tool: string; children
       <p className={panelNote}>{children} Explore this workflow in the separate demo workspace.</p>
     </div>
   );
+}
+
+/** Wide editors reserve a column for tool properties; compact layouts keep them inline. */
+export function PanelInspector({
+  target,
+  children,
+}: {
+  target: HTMLElement | null;
+  children: ReactNode;
+}) {
+  const contents = <div className="grid min-w-0 content-start gap-ui-12">{children}</div>;
+  return target ? createPortal(contents, target) : contents;
 }

@@ -35,7 +35,8 @@
     "src/composition/workspace-routes.test.tsx",
     "src/composition/route-boundaries.test.tsx",
     "src/composition/editor-workspace.test.tsx",
-    "src/composition/demo-workspace-routes.test.tsx"
+    "src/composition/demo-workspace-routes.test.tsx",
+    "src/composition/editor-panels.test.tsx"
   ],
   "exclude": [
     "node_modules",

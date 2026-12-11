@@ -10,7 +10,14 @@ import {
 import { Button } from "../../ui/button";
 import type { SaveDemoEdit } from "./captions-panel";
 import { StyleRange } from "./caption-style";
-import { DemoBadge, LiveToolUnavailable, panelCard, panelNote, PanelNotice } from "./panel-ui";
+import {
+  DemoBadge,
+  LiveToolUnavailable,
+  panelCard,
+  panelNote,
+  PanelInspector,
+  PanelNotice,
+} from "./panel-ui";
 import { SAMPLE_MUSIC, sampleMusicUrl } from "./sample-music";
 import { SAMPLE_VOICE_URL } from "./sample-voice";
 
@@ -129,11 +136,13 @@ export function AudioPanel({
   mix = DEFAULT_DEMO_MIX,
   blocked,
   onSave,
+  inspectorTarget,
 }: {
   demo: boolean;
   mix: DemoMix | undefined;
   blocked: string | null;
   onSave: SaveDemoEdit;
+  inspectorTarget: HTMLElement | null;
 }) {
   const [preview, setPreview] = useState<DemoMusic | null>(null);
   const [recording, setRecording] = useState(false);
@@ -178,62 +187,64 @@ export function AudioPanel({
           ))}
         </ul>
       </section>
-      <MixControls key={JSON.stringify(mix)} current={mix} disabled={disabled} onSave={onSave} />
-      <section aria-label="Demo voiceover" className={panelCard}>
-        <h3 className="text-sm font-semibold">Voiceover</h3>
-        <PanelNotice>
-          Demo recording uses prepared audio. Microphone access is never requested.
-        </PanelNotice>
-        {mix.voiceover ? (
-          <>
-            <audio
-              className="w-full"
-              aria-label="Prepared demo voiceover"
-              controls
-              src={SAMPLE_VOICE_URL}
-              preload="metadata"
-            >
-              This is a sample voiceover.
-            </audio>
-            <p className={panelNote}>Transcript: “This is a sample voiceover.”</p>
-            <Button
-              size="sm"
-              disabled={disabled}
-              onClick={() => void onSave({ kind: "mix", values: { voiceover: false } })}
-            >
-              Remove demo voiceover
-            </Button>
-          </>
-        ) : (
-          <>
-            <p role="status" className={panelNote}>
-              {recording ? "Simulated recording in progress." : ""}
-            </p>
-            {recording ? (
-              <div className="flex flex-wrap gap-ui-8">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={disabled}
-                  onClick={async () => {
-                    if (await onSave({ kind: "mix", values: { voiceover: true } }))
-                      setRecording(false);
-                  }}
-                >
-                  Finish demo recording
-                </Button>
-                <Button size="sm" onClick={() => setRecording(false)}>
-                  Cancel recording
-                </Button>
-              </div>
-            ) : (
-              <Button size="sm" disabled={disabled} onClick={() => setRecording(true)}>
-                Start demo recording
+      <PanelInspector target={inspectorTarget}>
+        <MixControls key={JSON.stringify(mix)} current={mix} disabled={disabled} onSave={onSave} />
+        <section aria-label="Demo voiceover" className={panelCard}>
+          <h3 className="text-sm font-semibold">Voiceover</h3>
+          <PanelNotice>
+            Demo recording uses prepared audio. Microphone access is never requested.
+          </PanelNotice>
+          {mix.voiceover ? (
+            <>
+              <audio
+                className="w-full"
+                aria-label="Prepared demo voiceover"
+                controls
+                src={SAMPLE_VOICE_URL}
+                preload="metadata"
+              >
+                This is a sample voiceover.
+              </audio>
+              <p className={panelNote}>Transcript: “This is a sample voiceover.”</p>
+              <Button
+                size="sm"
+                disabled={disabled}
+                onClick={() => void onSave({ kind: "mix", values: { voiceover: false } })}
+              >
+                Remove demo voiceover
               </Button>
-            )}
-          </>
-        )}
-      </section>
+            </>
+          ) : (
+            <>
+              <p role="status" className={panelNote}>
+                {recording ? "Simulated recording in progress." : ""}
+              </p>
+              {recording ? (
+                <div className="flex flex-wrap gap-ui-8">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={disabled}
+                    onClick={async () => {
+                      if (await onSave({ kind: "mix", values: { voiceover: true } }))
+                        setRecording(false);
+                    }}
+                  >
+                    Finish demo recording
+                  </Button>
+                  <Button size="sm" onClick={() => setRecording(false)}>
+                    Cancel recording
+                  </Button>
+                </div>
+              ) : (
+                <Button size="sm" disabled={disabled} onClick={() => setRecording(true)}>
+                  Start demo recording
+                </Button>
+              )}
+            </>
+          )}
+        </section>
+      </PanelInspector>
     </div>
   );
 }

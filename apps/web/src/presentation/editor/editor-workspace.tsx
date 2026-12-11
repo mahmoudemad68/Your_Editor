@@ -148,6 +148,7 @@ export function EditorWorkspace({
   const [rightOpen, setRightOpen] = useState(true);
   const [resource, setResource] = useState<ResourceKind>("media");
   const [rightTab, setRightTab] = useState("inspector");
+  const [toolInspector, setToolInspector] = useState<HTMLDivElement | null>(null);
   const [captionPlatform, setCaptionPlatform] = useState<CaptionPlatform>("Reels");
   const [captionHighlight, setCaptionHighlight] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -226,6 +227,13 @@ export function EditorWorkspace({
     videoLane && (flags[videoLane.id]?.muted || (soloed && !flags[videoLane.id]?.solo)),
   );
 
+  const showToolInspector =
+    layout === "wide" &&
+    rightOpen &&
+    rightTab === "inspector" &&
+    leftOpen &&
+    (resource === "captions" || (demoApi && (resource === "effects" || resource === "audio")));
+  const inspectorTarget = showToolInspector ? toolInspector : null;
   const captionBlocked = guard("caption");
   const panelBlocked =
     guard("panel") ?? (!demoTimeline ? "Open a sample timeline to make changes." : null);
@@ -297,6 +305,8 @@ export function EditorWorkspace({
     setResource(kind);
     setLeftOpen(true);
     if (layout === "desktop") setRightOpen(false);
+    if (layout === "wide" && (kind === "captions" || kind === "effects" || kind === "audio"))
+      setRightTab("inspector");
   }
 
   /** Closes the resource panel; as a compact overlay, focus returns to its tool-rail trigger. */
@@ -562,7 +572,14 @@ export function EditorWorkspace({
     </>
   );
 
-  const inspectorPanel = stored ? (
+  const inspectorPanel = showToolInspector ? (
+    <div
+      ref={setToolInspector}
+      aria-label="Tool properties"
+      role="region"
+      className="min-w-0 p-ui-8"
+    />
+  ) : stored ? (
     <Inspector
       mode={mode}
       controller={controller}
@@ -614,6 +631,7 @@ export function EditorWorkspace({
             highlight={captionHighlight}
             setHighlight={setCaptionHighlight}
             captionsAvailable={captions.length > 0}
+            inspectorTarget={inspectorTarget}
           />
         );
       case "effects":
@@ -624,6 +642,7 @@ export function EditorWorkspace({
             effects={demoTimeline?.demoPanels?.effects}
             blocked={panelBlocked}
             onSave={saveDemoEdit}
+            inspectorTarget={inspectorTarget}
           />
         );
       case "audio":
@@ -633,6 +652,7 @@ export function EditorWorkspace({
             mix={demoTimeline?.demoPanels?.mix}
             blocked={panelBlocked}
             onSave={saveDemoEdit}
+            inspectorTarget={inspectorTarget}
           />
         );
       case "graphics":

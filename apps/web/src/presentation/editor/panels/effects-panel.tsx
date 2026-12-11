@@ -7,7 +7,14 @@ import { SearchField } from "../../ui/fields";
 import type { TimelineClipData } from "../time";
 import { StyleRange } from "./caption-style";
 import type { SaveDemoEdit } from "./captions-panel";
-import { DemoBadge, LiveToolUnavailable, panelCard, panelField, panelNote } from "./panel-ui";
+import {
+  DemoBadge,
+  LiveToolUnavailable,
+  panelCard,
+  panelField,
+  panelNote,
+  PanelInspector,
+} from "./panel-ui";
 
 export const EFFECTS = [
   {
@@ -119,12 +126,14 @@ export function EffectsPanel({
   effects,
   blocked,
   onSave,
+  inspectorTarget,
 }: {
   demo: boolean;
   clip: TimelineClipData | undefined;
   effects: DemoPanelState["effects"];
   blocked: string | null;
   onSave: SaveDemoEdit;
+  inspectorTarget: HTMLElement | null;
 }) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Kind>("dissolve");
@@ -174,22 +183,24 @@ export function EffectsPanel({
           No sample effects match this search.
         </p>
       )}
-      {blocked ? <p className="ui-caption text-status-warning-text">{blocked}</p> : null}
-      {clip ? (
-        <EffectInspector
-          key={`${clip.id}:${JSON.stringify(saved ?? current.initial)}`}
-          clip={clip}
-          initial={saved ?? current.initial}
-          saved={Boolean(saved)}
-          disabled={Boolean(blocked)}
-          onSave={onSave}
-        />
-      ) : (
-        <p className={panelNote}>Select a sample clip to apply an effect.</p>
-      )}
-      <p className={panelNote}>
-        Use the editor’s Undo and Redo to review changes to the sample timeline.
-      </p>
+      <PanelInspector target={inspectorTarget}>
+        {blocked ? <p className="ui-caption text-status-warning-text">{blocked}</p> : null}
+        {clip ? (
+          <EffectInspector
+            key={`${clip.id}:${JSON.stringify(saved ?? current.initial)}`}
+            clip={clip}
+            initial={saved ?? current.initial}
+            saved={Boolean(saved)}
+            disabled={Boolean(blocked)}
+            onSave={onSave}
+          />
+        ) : (
+          <p className={panelNote}>Select a sample clip to apply an effect.</p>
+        )}
+        <p className={panelNote}>
+          Use the editor’s Undo and Redo to review changes to the sample timeline.
+        </p>
+      </PanelInspector>
     </div>
   );
 }

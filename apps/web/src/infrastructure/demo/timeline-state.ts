@@ -1,5 +1,3 @@
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
 import type {
   DemoPanelEdit,
   DemoPanelState,
@@ -15,6 +13,7 @@ export class DemoTimelineState {
   private currentState: { base: EditorTimeline; snapshot: DemoPanelTimeline };
   private previous: typeof this.currentState | null = null;
   private undone: typeof this.currentState | null = null;
+  private revision = 0;
 
   constructor(private readonly fixture: DemoFixture) {
     this.currentState = { base: fixture.timeline, snapshot: copy(fixture.timeline) };
@@ -26,14 +25,16 @@ export class DemoTimelineState {
   }
 
   private commit(base: EditorTimeline, demoPanels?: DemoPanelState) {
+    if (
+      base === this.currentState.base &&
+      JSON.stringify(demoPanels) === JSON.stringify(this.currentState.snapshot.demoPanels)
+    )
+      return false;
     const snapshot = copy(base) as DemoPanelTimeline;
     if (demoPanels) {
       snapshot.demoPanels = copy(demoPanels);
-      snapshot.stateSha256 = bytesToHex(
-        sha256(new TextEncoder().encode(JSON.stringify([base.stateSha256, demoPanels]))),
-      );
+      snapshot.stateSha256 = `demo_sha_${base.timeline.id.slice(5)}_${++this.revision}`;
     }
-    if (snapshot.stateSha256 === this.currentState.snapshot.stateSha256) return false;
     this.previous = this.currentState;
     this.undone = null;
     this.currentState = { base, snapshot };
