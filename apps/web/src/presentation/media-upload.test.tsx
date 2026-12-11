@@ -1067,8 +1067,9 @@ test("the recovery instruction isolates the filename from its surrounding text",
     />,
   );
   try {
-    const name = await screen.findByText(record.filename, { selector: "bdi" });
-    assert.match(name.parentElement?.textContent ?? "", /^Resume .+\. Reselect the same video/);
+    const instruction = await screen.findByText(/Reselect the same video/);
+    assert.equal(instruction.querySelector("bdi")?.textContent, record.filename);
+    assert.match(instruction.textContent ?? "", /^Resume .+\. Reselect the same video/);
   } finally {
     cleanup();
   }
@@ -1092,14 +1093,14 @@ test("the inline uploader confirms discard and keeps the saved transfer on Cance
     fireEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Discard resumable upload?" });
     assert.ok(dialog);
-    const cancel = screen.getByRole("button", { name: "Cancel", exact: true });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
     assert.equal(document.activeElement, cancel);
     fireEvent.click(cancel);
     assert.equal(discarded, 0);
     assert.equal(screen.queryByRole("dialog"), null);
     assert.ok(screen.getByText("Paused / interrupted. Completed parts are saved."));
     fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("button", { name: "Discard upload", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard upload" }));
     await screen.findByText("The upload was cancelled.");
     assert.equal(discarded, 1);
     assert.equal(screen.queryByRole("button", { name: "Discard resumable upload" }), null);
