@@ -61,6 +61,9 @@ const SAVE: Record<SaveState, { label: string; icon: ReactNode; className: strin
   },
 };
 
+const saveBadge =
+  "ui-label col-start-1 row-start-1 inline-flex min-h-ui-24 items-center gap-ui-4 rounded-6 border border-transparent px-ui-8";
+
 /**
  * Undo or Redo. An unavailable button stays focusable (`aria-disabled`) so keyboard and pointer
  * users can reach the visible tooltip that says why, which is also its accessible description.
@@ -133,44 +136,75 @@ export function ProjectBar({
       <Clapperboard size={20} aria-hidden="true" className="shrink-0 text-text-secondary" />
       <Breadcrumb
         label="Breadcrumb"
+        className="xl:flex-1"
         items={[
           { label: mode === "demo" ? "Demo" : "Projects", href: mode === "demo" ? "/demo" : "/" },
           { label: <bdi dir="auto">{projectName}</bdi>, href: backHref },
           { label: "Editor" },
         ]}
       />
-      <span
-        role="status"
-        className={cn(
-          "ui-label inline-flex min-h-ui-24 items-center gap-ui-4 rounded-6 border border-transparent px-ui-8",
-          save.className,
-        )}
-      >
-        {save.icon ? <span aria-hidden="true">{save.icon}</span> : null}
-        {save.label}
-      </span>
-      {version ? (
-        <span
-          className="ui-caption timecode hidden text-text-muted 2xl:inline"
-          title="Saved timeline state"
-        >
-          {mode === "demo" ? "Sample state" : "State"} {version}
+      <div className="flex flex-wrap items-center gap-x-ui-12 gap-y-ui-4">
+        {/* Size this grid for both badges so loading the timeline cannot change flex wrapping. */}
+        <span className="grid justify-items-start">
+          <span role="status" className={cn(saveBadge, save.className)}>
+            {save.icon ? <span aria-hidden="true">{save.icon}</span> : null}
+            {save.label}
+          </span>
+          {[SAVE.loading.label, SAVE.saved.label].map((label) => (
+            <span key={label} aria-hidden="true" className={cn(saveBadge, "invisible")}>
+              <span className="size-[14px]" />
+              {label}
+            </span>
+          ))}
         </span>
-      ) : null}
-      {onReload ? (
-        <Button variant="ghost" size="sm" disabled={reloadDisabled} onClick={onReload}>
+        {/* Reserve the same space before the timeline is available. */}
+        <span
+          aria-hidden={!version || undefined}
+          className={cn(
+            "ui-caption timecode hidden text-text-muted 2xl:inline",
+            !version && "invisible",
+          )}
+          title={version ? "Saved timeline state" : undefined}
+        >
+          {mode === "demo" ? "Sample state" : "State"} {version ?? "00000000"}
+        </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-hidden={!onReload || undefined}
+          className={onReload ? undefined : "invisible"}
+          disabled={!onReload || reloadDisabled}
+          onClick={onReload ?? undefined}
+        >
           <span>
             Reload<span className="max-xl:sr-only"> saved timeline</span>
           </span>
         </Button>
-      ) : null}
+      </div>
       <div className="ms-auto flex flex-wrap items-center gap-ui-8">
         {mode === "demo" ? (
           <Badge tone="warning" title={DEMO_LABEL}>
             Demo · simulated
           </Badge>
         ) : null}
-        {role ? <Badge tone="neutral">{role[0]!.toUpperCase() + role.slice(1)}</Badge> : null}
+        {/* Project details load independently; keep the controls in place when the role arrives. */}
+        <span className="grid justify-items-start">
+          {role ? (
+            <Badge tone="neutral" className="col-start-1 row-start-1">
+              {role[0]!.toUpperCase() + role.slice(1)}
+            </Badge>
+          ) : null}
+          {["Owner", "Editor", "Viewer"].map((label) => (
+            <Badge
+              key={label}
+              tone="neutral"
+              aria-hidden="true"
+              className="invisible col-start-1 row-start-1"
+            >
+              {label}
+            </Badge>
+          ))}
+        </span>
         <HistoryButton
           label="Undo"
           shortcut="Ctrl+Z"
