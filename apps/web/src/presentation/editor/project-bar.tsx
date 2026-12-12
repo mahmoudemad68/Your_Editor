@@ -102,8 +102,10 @@ export function ProjectBar({
   projectName,
   backHref,
   role,
+  projectPending,
   saveState,
   version,
+  timelinePending,
   undo,
   redo,
   onReload,
@@ -116,8 +118,10 @@ export function ProjectBar({
   projectName: string;
   backHref: string;
   role: string | null;
+  projectPending: boolean;
   saveState: SaveState;
   version: string | null;
+  timelinePending: boolean;
   undo: { disabled: boolean; reason: string | null; run: () => void };
   redo: { disabled: boolean; reason: string | null; run: () => void };
   onReload: (() => void) | null;
@@ -128,6 +132,7 @@ export function ProjectBar({
   utilities?: ReactNode;
 }) {
   const save = SAVE[saveState];
+  const hasTimeline = timelinePending || version !== null;
   return (
     <section
       aria-label="Project bar"
@@ -150,61 +155,74 @@ export function ProjectBar({
             {save.icon ? <span aria-hidden="true">{save.icon}</span> : null}
             {save.label}
           </span>
-          {[SAVE.loading.label, SAVE.saved.label].map((label) => (
-            <span key={label} aria-hidden="true" className={cn(saveBadge, "invisible")}>
-              <span className="size-[14px]" />
-              {label}
-            </span>
-          ))}
+          {hasTimeline
+            ? [SAVE.loading.label, SAVE.saved.label].map((label) => (
+                <span key={label} aria-hidden="true" className={cn(saveBadge, "invisible")}>
+                  <span className="size-[14px]" />
+                  {label}
+                </span>
+              ))
+            : null}
         </span>
-        {/* Reserve the same space before the timeline is available. */}
-        <span
-          aria-hidden={!version || undefined}
-          className={cn(
-            "ui-caption timecode hidden text-text-muted 2xl:inline",
-            !version && "invisible",
-          )}
-          title={version ? "Saved timeline state" : undefined}
-        >
-          {mode === "demo" ? "Sample state" : "State"} {version ?? "00000000"}
-        </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-hidden={!onReload || undefined}
-          className={onReload ? undefined : "invisible"}
-          disabled={!onReload || reloadDisabled}
-          onClick={onReload ?? undefined}
-        >
-          <span>
-            Reload<span className="max-xl:sr-only"> saved timeline</span>
+        {hasTimeline ? (
+          <span
+            aria-hidden={!version || undefined}
+            className={cn(
+              "ui-caption timecode hidden text-text-muted 2xl:inline",
+              !version && "invisible",
+            )}
+            title={version ? "Saved timeline state" : undefined}
+          >
+            {mode === "demo" ? "Sample state" : "State"} {version ?? "00000000"}
           </span>
-        </Button>
+        ) : null}
+        {timelinePending || onReload ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-hidden={!onReload || undefined}
+            className={onReload ? undefined : "invisible"}
+            disabled={!onReload || reloadDisabled}
+            onClick={onReload ?? undefined}
+          >
+            <span>
+              Reload<span className="max-xl:sr-only"> saved timeline</span>
+            </span>
+          </Button>
+        ) : null}
       </div>
-      <div className="ms-auto flex flex-wrap items-center gap-ui-8">
+      {/* In an empty editor, let the controls share the save status row on narrow screens. */}
+      <div
+        className={cn(
+          "ms-auto flex flex-wrap items-center gap-ui-8",
+          !hasTimeline && "max-sm:contents",
+        )}
+      >
         {mode === "demo" ? (
           <Badge tone="warning" title={DEMO_LABEL}>
             Demo · simulated
           </Badge>
         ) : null}
         {/* Project details load independently; keep the controls in place when the role arrives. */}
-        <span className="grid justify-items-start">
-          {role ? (
-            <Badge tone="neutral" className="col-start-1 row-start-1">
-              {role[0]!.toUpperCase() + role.slice(1)}
-            </Badge>
-          ) : null}
-          {["Owner", "Editor", "Viewer"].map((label) => (
-            <Badge
-              key={label}
-              tone="neutral"
-              aria-hidden="true"
-              className="invisible col-start-1 row-start-1"
-            >
-              {label}
-            </Badge>
-          ))}
-        </span>
+        {role || projectPending ? (
+          <span className="grid justify-items-start">
+            {role ? (
+              <Badge tone="neutral" className="col-start-1 row-start-1">
+                {role[0]!.toUpperCase() + role.slice(1)}
+              </Badge>
+            ) : null}
+            {["Owner", "Editor", "Viewer"].map((label) => (
+              <Badge
+                key={label}
+                tone="neutral"
+                aria-hidden="true"
+                className="invisible col-start-1 row-start-1"
+              >
+                {label}
+              </Badge>
+            ))}
+          </span>
+        ) : null}
         <HistoryButton
           label="Undo"
           shortcut="Ctrl+Z"

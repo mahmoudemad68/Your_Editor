@@ -54,6 +54,8 @@ function liveWorkspace(
   options: {
     edit?: (edit: Edit) => ApiResult<EditorTimeline>;
     reads?: EditorTimeline[];
+    read?: EditorApi["read"];
+    listProjects?: ProjectApi["listProjects"];
     startRender?: EditorApi["render"];
   } = {},
 ) {
@@ -63,10 +65,12 @@ function liveWorkspace(
   const queue = [...(options.reads ?? [])];
   const editor: EditorApi = {
     create: ok(fixture()),
-    read: async (_project, id) => {
-      reads.push(id);
-      return { ok: true, data: queue.shift() ?? fixture() };
-    },
+    read:
+      options.read ??
+      (async (_project, id) => {
+        reads.push(id);
+        return { ok: true, data: queue.shift() ?? fixture() };
+      }),
     edit: async (_project, _id, operation, body) => {
       const edit = { operation, body: body as unknown as Record<string, unknown> };
       edits.push(edit);
@@ -79,7 +83,8 @@ function liveWorkspace(
     download: ok({ previewUrl: "p", downloadUrl: "d", expiresInSeconds: 60 }),
   };
   const projects = {
-    listProjects: ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
+    listProjects:
+      options.listProjects ?? ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
   } as unknown as ProjectApi;
   const media: MediaLibraryApi = { listMedia: ok([]), getMediaPreview: ok({}) };
   const jobs: JobStatusApi = {
@@ -100,11 +105,18 @@ function liveWorkspace(
   return { workspace, edits, reads };
 }
 
-function renderLive(live: ReturnType<typeof liveWorkspace>, dir?: "rtl") {
+function renderLive(
+  live: ReturnType<typeof liveWorkspace>,
+  dir?: "rtl",
+  timelineId: string | null = TIMELINE,
+) {
   return render(
     <div dir={dir}>
       <WorkspaceProvider capabilities={live.workspace}>
-        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+        <ManualEditor
+          projectId={PROJECT}
+          {...(timelineId ? { initialTimelineId: timelineId } : {})}
+        />
       </WorkspaceProvider>
     </div>,
   );
@@ -113,6 +125,50 @@ function renderLive(live: ReturnType<typeof liveWorkspace>, dir?: "rtl") {
 const timelineRegion = () => screen.findByRole("region", { name: "Timeline" });
 const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const clipButton = () => document.querySelector<HTMLButtonElement>(`[data-clip-id="${CLIP}"]`)!;
+
+test("project bar removes reserved slots as absent project and timeline requests settle", async () => {
+  let resolveProjects!: (result: Awaited<ReturnType<ProjectApi["listProjects"]>>) => void;
+  const projects = new Promise<Awaited<ReturnType<ProjectApi["listProjects"]>>>((resolve) => {
+    resolveProjects = resolve;
+  });
+  let resolveTimeline!: (result: ApiResult<EditorTimeline>) => void;
+  const timeline = new Promise<ApiResult<EditorTimeline>>((resolve) => {
+    resolveTimeline = resolve;
+  });
+  renderLive(liveWorkspace({ listProjects: () => projects, read: () => timeline }));
+  const bar = within(screen.getByRole("region", { name: "Project bar" }));
+  assert.equal(bar.getByRole("status").textContent, "Loading…");
+  assert.equal(bar.getByText("Owner").getAttribute("aria-hidden"), "true");
+  assert.equal(bar.getByText("State 00000000").getAttribute("aria-hidden"), "true");
+  const reload = bar.getByText("Reload").closest("button");
+  assert.ok(reload);
+  assert.equal(reload.getAttribute("aria-hidden"), "true");
+  assert.equal(reload.disabled, true);
+
+  await act(async () => resolveProjects({ ok: true, data: [] }));
+  assert.equal(bar.queryByText("Owner"), null);
+  assert.ok(bar.getByText("State 00000000"));
+  assert.ok(reload.isConnected);
+
+  await act(async () =>
+    resolveTimeline({ ok: false, status: 404, message: "Timeline unavailable" }),
+  );
+  assert.equal(bar.getByRole("status").textContent, "Not loaded");
+  assert.equal(bar.queryByText("State 00000000"), null);
+  assert.equal(bar.queryByText("Reload"), null);
+});
+
+test("project bar shows the Owner role without reserving timeline controls on an empty route", async () => {
+  const live = liveWorkspace();
+  renderLive(live, undefined, null);
+  const bar = within(screen.getByRole("region", { name: "Project bar" }));
+  assert.equal(bar.getByRole("status").textContent, "No timeline yet");
+  assert.equal(bar.queryByText("Reload"), null);
+  assert.equal(bar.queryByText("State 00000000"), null);
+  await bar.findByRole("link", { name: "Launch interview" });
+  assert.ok(bar.getAllByText("Owner").some((badge) => !badge.hasAttribute("aria-hidden")));
+  assert.deepEqual(live.reads, []);
+});
 
 test("editor layout exposes its landmarks, toolbars, panels and track headers", async () => {
   renderLive(liveWorkspace());

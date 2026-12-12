@@ -20,6 +20,7 @@ import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { EditorApi } from "../../editor-contract";
 import type { LibraryItem } from "../../media-library-contract";
+import type { ProjectRecord } from "../../project-contract";
 import { CaptionControlsForm, useCaptionControls } from "../caption-controls";
 import { cn } from "../cn";
 import type { ExportBlocker } from "../export/export-model";
@@ -183,8 +184,18 @@ export function EditorWorkspace({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [flags, setFlags] = useState<Record<string, LaneFlags>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const [project, setProject] = useState<{ name: string; role: string | null } | null>(null);
+  const [projectLookup, setProjectLookup] = useState<{
+    projects: WorkspaceCapabilities["projects"];
+    projectId: string;
+    project: ProjectRecord | null;
+  } | null>(null);
   const [mediaItems, setMediaItems] = useState<readonly LibraryItem[] | null>(null);
+  const projects = workspace?.projects;
+  const currentProjectLookup =
+    projectLookup?.projects === projects && projectLookup?.projectId === projectId
+      ? projectLookup
+      : null;
+  const project = currentProjectLookup?.project ?? null;
 
   const layout = useEditorLayout((next, previous) => {
     const active = previous === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
@@ -203,18 +214,20 @@ export function EditorWorkspace({
   });
 
   useEffect(() => {
-    const projects = workspace?.projects;
     if (!projects) return;
     let alive = true;
-    void projects.listProjects().then((result) => {
-      if (!alive || !result.ok) return;
-      const found = result.data.find((item) => item.id === projectId);
-      if (found) setProject({ name: found.name, role: found.role });
-    });
+    const settle = (project: ProjectRecord | null) => {
+      if (alive) setProjectLookup({ projects, projectId, project });
+    };
+    void projects.listProjects().then(
+      (result) =>
+        settle(result.ok ? (result.data.find((item) => item.id === projectId) ?? null) : null),
+      () => settle(null),
+    );
     return () => {
       alive = false;
     };
-  }, [workspace, projectId]);
+  }, [projects, projectId]);
 
   useEffect(() => {
     if (!notice) return;
@@ -975,8 +988,10 @@ export function EditorWorkspace({
         projectName={projectName}
         backHref={backHref}
         role={project?.role ?? null}
+        projectPending={Boolean(projects && !currentProjectLookup)}
         saveState={loadFailed ? "unloaded" : saveState}
         version={stored ? stored.stateSha256.slice(-8) : null}
+        timelinePending={!stored && (controller.loading || controller.pending === "reload")}
         undo={{
           disabled: Boolean(undoReason),
           reason: undoReason,
