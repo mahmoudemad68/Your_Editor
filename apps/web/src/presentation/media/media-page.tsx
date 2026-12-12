@@ -79,7 +79,7 @@ export function MediaPanel({
   );
 }
 
-function DemoUpload({
+export function DemoUpload({
   api,
   projectId,
   onAdded,
@@ -127,8 +127,8 @@ function DemoUpload({
       title={title}
       description={
         arabic
-          ? "أضف فيديو جاهزًا إلى هذا المشروع التجريبي. لا يقرأ العرض التجريبي ملفات من جهازك."
-          : "Add a prepared fixture to this demo project. The demo never reads files from your device."
+          ? "أضف فيديو جاهزًا إلى مكتبة الوسائط النموذجية في هذا السيناريو. لا يقرأ العرض التجريبي ملفات من جهازك."
+          : "Add a prepared video to this scenario’s sample media library. The demo never reads files from your device."
       }
       trigger={
         <Button size="lg" variant="primary">

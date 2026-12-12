@@ -15,6 +15,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
+import { useMessages } from "../i18n";
+import Link from "../locale-link";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { SearchField } from "../ui/fields";
@@ -112,6 +114,7 @@ function MediaPanel({
   items: readonly LibraryItem[] | null;
   setItems: (items: readonly LibraryItem[]) => void;
 }) {
+  const t = useMessages();
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
@@ -145,6 +148,7 @@ function MediaPanel({
       ),
     [items, query],
   );
+  const emptyDemo = mode === "demo" && items?.length === 0;
 
   return (
     <div className="grid gap-ui-12">
@@ -162,7 +166,7 @@ function MediaPanel({
               <Upload size={14} aria-hidden="true" /> Upload
             </a>
           </Button>
-        ) : (
+        ) : emptyDemo ? null : (
           <Button
             variant="secondary"
             size="sm"
@@ -182,6 +186,15 @@ function MediaPanel({
         </p>
       ) : state === "error" ? (
         <p className="ui-caption text-status-danger-text">{message}</p>
+      ) : emptyDemo ? (
+        <div className="grid justify-items-start gap-ui-8">
+          <p className="ui-caption text-text-secondary">{t.demo.emptyEditorMedia}</p>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={`/demo/projects/${encodeURIComponent(projectId)}/media`}>
+              {t.demo.openMediaLibrary}
+            </Link>
+          </Button>
+        </div>
       ) : filtered.length === 0 ? (
         <p className="ui-caption text-text-secondary">
           {items?.length ? "No media matches this search." : "No media in this project yet."}

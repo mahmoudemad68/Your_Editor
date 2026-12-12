@@ -10,6 +10,9 @@ import { DemoEditor } from "../presentation/editor/demo-editor";
 import { EditorWorkspace } from "../presentation/editor/editor-workspace";
 import { CAPTION_GUIDES, serializeSidecar } from "../presentation/editor/panels/caption-model";
 import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
+import { ResourcePanel } from "../presentation/editor/resource-panel";
+import { DEFAULT_RATE } from "../presentation/editor/time";
+import { PreferencesProvider } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
 afterEach(cleanup);
@@ -40,6 +43,64 @@ async function demo(script?: Record<string, "failure">) {
   );
   await timeline();
   return { workspace, scenario };
+}
+
+for (const { language, copy, action } of [
+  {
+    language: "en",
+    copy: "No media in this project yet. Open the media library to add a sample video.",
+    action: "Open media library",
+  },
+  {
+    language: "ar",
+    copy: "لا توجد وسائط في هذا المشروع بعد. افتح مكتبة الوسائط لإضافة فيديو تجريبي.",
+    action: "فتح مكتبة الوسائط",
+  },
+] as const) {
+  for (const mode of ["demo", "live"] as const) {
+    test(`empty ${mode} editor media shows the appropriate action in ${language}`, () => {
+      const projectId = "demo_project_mixed_language";
+      render(
+        <PreferencesProvider language={language}>
+          <ResourcePanel
+            kind="media"
+            mode={mode}
+            projectId={projectId}
+            clip={undefined}
+            rate={DEFAULT_RATE}
+            media={{
+              listMedia: async () => ({ ok: true, data: [] }),
+              getMediaPreview: async () => ({ ok: false, status: 404, message: "Unavailable" }),
+            }}
+            analysis={null}
+            body={null}
+            mediaItems={[]}
+            setMediaItems={() => {}}
+            onClose={() => {}}
+            onSeekSource={() => {}}
+            onUseForTimeline={null}
+            canCreate={false}
+          />
+        </PreferencesProvider>,
+      );
+      if (mode === "demo") {
+        assert.ok(screen.getByText(copy));
+        assert.equal(
+          screen.getByRole("link", { name: action }).getAttribute("href"),
+          `/demo/projects/${projectId}/media`,
+        );
+        assert.equal(screen.queryByRole("button", { name: "Upload" }), null);
+      } else {
+        assert.ok(screen.getByText("No media in this project yet."));
+        assert.equal(
+          screen.getByRole("link", { name: "Upload" }).getAttribute("href"),
+          `/projects/${projectId}`,
+        );
+        assert.equal(screen.queryByRole("link", { name: action }), null);
+      }
+      assert.equal(document.querySelector('input[type="file"]'), null);
+    });
+  }
 }
 
 test("live captions display source intervals and bidi text, with exact-hash style-only writes", async () => {

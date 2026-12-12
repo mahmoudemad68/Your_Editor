@@ -17,8 +17,9 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { RunHistoryEntry } from "../../contracts/history-port";
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
 import type { LibraryItem } from "../../media-library-contract";
+import type { ApiResult } from "../../project-contract";
 import { Dashboard } from "../dashboard";
-import { MediaPanel } from "../media/media-page";
+import { DemoUpload, MediaPanel } from "../media/media-page";
 import { MediaDetail } from "../media/media-detail-page";
 import { RunPanel } from "../runs/run-pages";
 import { RenderWorkspace } from "../export/render-workspace";
@@ -220,7 +221,7 @@ export function DemoProject({
                   <MediaPanel project={project} />
                 )
               ) : (
-                <DemoMedia projectId={project.id} />
+                <DemoMedia sampleProjectId={scenario.projectId} />
               )
             }
             runs={
@@ -253,17 +254,9 @@ export function DemoProject({
   );
 }
 
-function DemoMedia({ projectId }: { projectId: string }) {
+function DemoMedia({ sampleProjectId }: { sampleProjectId: string }) {
   const t = useMessages();
-  const workspace = useWorkspace();
-  const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    void workspace.media.listMedia(projectId, { signal: controller.signal }).then((result) => {
-      if (!controller.signal.aborted) setItems(result.ok ? result.data : []);
-    });
-    return () => controller.abort();
-  }, [workspace, projectId]);
+  const [expanded, setExpanded] = useState(false);
   return (
     <section aria-labelledby="demo-media" className="grid gap-ui-12 pt-ui-8">
       <h2
@@ -274,13 +267,59 @@ function DemoMedia({ projectId }: { projectId: string }) {
         <Badge tone="warning">Demo</Badge>
       </h2>
       <p className="text-sm text-text-secondary">{t.demo.mediaBody}</p>
-      {items === null ? (
+      <p>{t.demo.noMedia}</p>
+      <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary className="ui-label w-fit min-h-ui-36 cursor-pointer rounded-4 py-ui-8 underline underline-offset-2">
+          {t.demo.browseScenarioMedia}
+        </summary>
+        {expanded && <ScenarioMediaList key={sampleProjectId} projectId={sampleProjectId} />}
+      </details>
+    </section>
+  );
+}
+
+function ScenarioMediaList({ projectId }: { projectId: string }) {
+  const t = useMessages();
+  const { media, demoMedia } = useWorkspace();
+  const [result, setResult] = useState<ApiResult<readonly LibraryItem[]> | null>(null);
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((value) => value + 1);
+  useEffect(() => {
+    const controller = new AbortController();
+    void media.listMedia(projectId, { signal: controller.signal }).then((next) => {
+      if (!controller.signal.aborted) setResult(next);
+    });
+    return () => controller.abort();
+  }, [media, projectId, revision]);
+  return (
+    <div className="mt-ui-8 grid gap-ui-12">
+      {demoMedia && (
+        <div>
+          <DemoUpload api={demoMedia} projectId={projectId} onAdded={reload} />
+        </div>
+      )}
+      {result === null ? (
         <p role="status">{t.common.loading}</p>
-      ) : items.length === 0 ? (
-        <p>{t.demo.noMedia}</p>
+      ) : !result.ok ? (
+        <div>
+          <p role="alert" className="text-status-danger-text">
+            {t.demo.scenarioMediaError}
+          </p>
+          <Button
+            className="mt-ui-8"
+            onClick={() => {
+              setResult(null);
+              reload();
+            }}
+          >
+            {t.common.retry}
+          </Button>
+        </div>
+      ) : result.data.length === 0 ? (
+        <p>{t.demo.noScenarioMedia}</p>
       ) : (
         <ul className="grid gap-ui-12 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((item) => (
+          {result.data.map((item) => (
             <li
               key={item.id}
               className="flex min-w-0 items-center gap-ui-12 rounded-8 border border-border-default bg-surface p-ui-12"
@@ -296,14 +335,14 @@ function DemoMedia({ projectId }: { projectId: string }) {
                   {displayTextOr(item.displayFilename ?? "", item.id)}
                 </bdi>
                 <span className="ui-caption block text-text-secondary">
-                  {item.kind} · {formatDate(item.createdAt, t)}
+                  {formatDate(item.createdAt, t)}
                 </span>
               </span>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }
 

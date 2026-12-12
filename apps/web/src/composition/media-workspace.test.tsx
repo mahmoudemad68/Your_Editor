@@ -16,6 +16,7 @@ import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
 import { DemoProject } from "../presentation/workspace/demo-workspace";
 import { ProjectScreen } from "../presentation/project-screen";
 import { browserProjectApi } from "../presentation/browser-project-api";
+import { PreferencesProvider } from "../presentation/preferences-provider";
 
 afterEach(cleanup);
 
@@ -23,6 +24,56 @@ const PROJECT = "demo_project_mixed_language";
 const SOURCE = "demo_media_mixed_language_1";
 const demo = (storage?: Storage) =>
   createDemoWorkspace("mixed-language", { stepMs: 0, storage: storage ?? null })!;
+
+for (const { language, empty, browse, add, confirm } of [
+  {
+    language: "en",
+    empty: "No sample media in this project.",
+    browse: "Browse scenario sample videos",
+    add: "Add sample video",
+    confirm: "Add sample source",
+  },
+  {
+    language: "ar",
+    empty: "لا توجد وسائط نموذجية في هذا المشروع.",
+    browse: "تصفّح الفيديوهات النموذجية للسيناريو",
+    add: "إضافة فيديو تجريبي",
+    confirm: "إضافة المصدر التجريبي",
+  },
+] as const) {
+  test(`a new demo project's empty media can show and add scenario samples in ${language}`, async () => {
+    const workspace = demo();
+    try {
+      assert.ok((await workspace.projects.deleteProject(PROJECT)).ok);
+      const created = await workspace.projects.createProject("New demo project");
+      assert.ok(created.ok);
+      render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={workspace}>
+            <DemoProject
+              projectId={created.data.id}
+              scenario={demoScenarioSummaries().find((scenario) => scenario.projectId === PROJECT)!}
+            />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      await screen.findByText(empty);
+      assert.equal(screen.queryByText("sample-bilingual-talk.mp4"), null);
+      const details = screen.getByText(browse).closest("details");
+      assert.ok(details);
+      details.open = true;
+      fireEvent(details, new Event("toggle"));
+      await screen.findByText("sample-bilingual-talk.mp4");
+      fireEvent.click(screen.getByRole("button", { name: add }));
+      fireEvent.click(await screen.findByRole("button", { name: confirm }));
+      await screen.findByText("sample-close-up.mp4");
+      assert.ok(screen.getByText(empty));
+      assert.equal(document.querySelector('input[type="file"]'), null);
+    } finally {
+      workspace.dispose();
+    }
+  });
+}
 
 test("the dedicated library supports keyboard view changes, search and authored stage filters", async () => {
   const workspace = demo();

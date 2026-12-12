@@ -357,6 +357,11 @@ const en = {
     mediaTitle: "Sample media",
     mediaBody: "Authored sample media. The demo does not upload or process files.",
     noMedia: "No sample media in this project.",
+    browseScenarioMedia: "Browse scenario sample videos",
+    noScenarioMedia: "No videos in the scenario’s sample library.",
+    scenarioMediaError: "The scenario’s sample videos could not be loaded.",
+    emptyEditorMedia: "No media in this project yet. Open the media library to add a sample video.",
+    openMediaLibrary: "Open media library",
     historyEmpty:
       "Nothing yet. Runs and renders you start in the sample editor appear here for this visit.",
   },
@@ -679,6 +684,11 @@ const ar: Messages = {
     mediaTitle: "وسائط نموذجية",
     mediaBody: "وسائط نموذجية مؤلَّفة. لا يرفع العرض التجريبي الملفات ولا يعالجها.",
     noMedia: "لا توجد وسائط نموذجية في هذا المشروع.",
+    browseScenarioMedia: "تصفّح الفيديوهات النموذجية للسيناريو",
+    noScenarioMedia: "لا توجد فيديوهات في مكتبة الوسائط النموذجية للسيناريو.",
+    scenarioMediaError: "تعذّر تحميل الفيديوهات النموذجية للسيناريو.",
+    emptyEditorMedia: "لا توجد وسائط في هذا المشروع بعد. افتح مكتبة الوسائط لإضافة فيديو تجريبي.",
+    openMediaLibrary: "فتح مكتبة الوسائط",
     historyEmpty:
       "لا شيء بعد. تظهر هنا التشغيلات والعروض التي تبدأها في المحرر النموذجي خلال هذه الزيارة.",
   },
