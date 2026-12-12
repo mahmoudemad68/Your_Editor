@@ -295,11 +295,6 @@ body {
   body {
     @apply font-sans;
   }
-
-  :lang(ar),
-  [dir="rtl"] {
-    @apply font-arabic;
-  }
 }
 
 :focus-visible {
