@@ -3,6 +3,7 @@
 - **Status:** Proposed
 - **Date:** 2026-12-12
 - **Direction approved by:** Project Owner, 2026-12-11. The approval covers cookie-based EN/AR selection that keeps the user-facing URLs, and is conditional on Technical Advisor consultation and this record.
+- **Amended:** 2026-12-12 after UI-L1 probe evidence (decision 1 route classification; decision 6 `Vary`).
 - **Acceptance:** this record is Proposed until the Owner accepts it. The implementation (UI-L1) and its QA (UI-QL1) are the evidence for acceptance.
 
 ## Context
@@ -45,7 +46,7 @@ Prototype probes run for the Advisor (UI-A2), recorded in `.local/ui-program/adv
 1. **One locale-bearing root.** Pages move under `apps/web/src/app/[locale]/…`, with one root layout. `generateStaticParams` returns `en` and `ar`.
    - The layout validates the parameter. Anything other than exactly `en` or `ar` is `notFound()`.
    - It renders `<html lang dir>` from the validated parameter, and hydration seeds the client from that same value. There is one source of truth, so no flash and no mismatch.
-   - Each page keeps its current static or dynamic classification. Static pages prerender twice, once per locale, and nothing becomes dynamic because of locale.
+   - No page becomes dynamic because of locale. A page that is static (`○`) today is prerendered once per locale and is reported as SSG (`●`), because `generateStaticParams` supplies the locale. That is still build-time HTML. A page that is dynamic (`ƒ`) today stays dynamic. A page that was `○` or `●` must never become `ƒ`.
    - `api/`, `auth/`, `health` and `ready` route handlers stay outside `[locale]` and are unchanged.
 2. **Request-time selection in `apps/web/src/proxy.ts`.**
    - The proxy rewrites page requests (documents, RSC navigations and prefetches) to `/<locale>/<path>` with `NextResponse.rewrite()`, preserving the query string.
@@ -66,7 +67,8 @@ Prototype probes run for the Advisor (UI-A2), recorded in `.local/ui-program/adv
 
 6. **Caching.**
    - Every cookie-selected HTML and RSC response, public pages included, carries `Cache-Control: private, no-store`.
-   - It also carries `Vary: Cookie, RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch`, merged with any values Next already emits (for example `Accept-Encoding`, `Next-Url`).
+   - The isolation control is `no-store`: no shared or browser HTTP cache may store these responses, so none can serve one locale's or one user's response to another request.
+   - `Vary` is defence in depth, not the control. Next.js 16.4.1's App Router page runtime replaces any `Vary` set in `proxy.ts` with its own list (`rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch`, plus `Accept-Encoding`), so `Cookie` cannot be added from the app without a custom server or framework patch. Both are rejected. UI-L1 evidence: `.local/ui-program/evidence/ui-l1/report.md`. If the Owner's ingress caches at all, it adds `Vary: Cookie` or bypasses cache for page responses there.
    - Shared prerender output is keyed by locale path and never contains user data.
    - The final headers are verified at the ingress before staging is enabled.
 7. **Direction.**
@@ -79,7 +81,7 @@ Prototype probes run for the Advisor (UI-A2), recorded in `.local/ui-program/adv
 
 - The root layout no longer needs the language half of the boot script. The theme half stays. The documented boot-script hash in `docs/ui/workspace.md` changes and must be updated together with any future CSP.
 - The static route count doubles (one prerender per locale). Build time grows by roughly that amount.
-- Every page response becomes `private, no-store`. With no CDN, there is no edge caching to lose. An ingress that ignores `Vary` still cannot mix locales, because nothing is stored.
+- Every page response becomes `private, no-store`. With no CDN, there is no edge caching to lose. An ingress that ignores `Vary` still cannot mix locales, because nothing is stored. Page responses will not carry `Vary: Cookie` from the app (see decision 6).
 - The `[locale]` segment is an internal path. Links, redirects, `next/link` hrefs and `returnTo` targets keep using unprefixed URLs. Tests assert this.
 - The language switch touches the root layout, the preferences store, the auth and public header toggle, and the Settings picker. Nothing in `apps/api` or `packages/*` changes.
 
@@ -98,7 +100,9 @@ UI-QL1 verifies, on the production standalone build:
 - switching with an unsaved editor draft (draft, selection and focus kept);
 - the proxy matcher across document, RSC and prefetch requests;
 - the redirect of direct `/en/…` and `/ar/…` requests;
-- unchanged static or dynamic classification in the build route table.
+- the build route table: today's `○` pages appear as `●` once per locale, `ƒ` pages stay `ƒ`, and nothing moves to `ƒ`;
+- the not-found and error boundaries render `lang`/`dir` for both locales;
+- the prefix redirect does not loop under any standalone `HOSTNAME` bind (`0.0.0.0`, `localhost`, `127.0.0.1`).
 
 ## Alternatives considered
 
