@@ -1,9 +1,9 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import DemoScenarioLayout from "../app/(demo)/demo/workspaces/[scenarioId]/layout";
-import DemoWorkspacePage from "../app/(demo)/demo/workspaces/[scenarioId]/page";
-import DemoProjectPage from "../app/(demo)/demo/workspaces/[scenarioId]/projects/[demoId]/page";
+import DemoScenarioLayout from "../app/[locale]/(demo)/demo/workspaces/[scenarioId]/layout";
+import DemoWorkspacePage from "../app/[locale]/(demo)/demo/workspaces/[scenarioId]/page";
+import DemoProjectPage from "../app/[locale]/(demo)/demo/workspaces/[scenarioId]/projects/[demoId]/page";
 import { DEMO_MODE_ENV, demoEditorEntry, resolveDemoScenario } from "./workspace-mode";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";

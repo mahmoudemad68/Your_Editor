@@ -2,15 +2,15 @@ import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import AuthError from "../app/(auth)/error";
-import DemoError from "../app/(demo)/error";
-import DemoNotFound from "../app/(demo)/not-found";
-import RootNotFound from "../app/not-found";
+import AuthError from "../app/[locale]/(auth)/error";
+import DemoError from "../app/[locale]/(demo)/error";
+import DemoNotFound from "../app/[locale]/(demo)/not-found";
+import RootNotFound from "../app/[locale]/not-found";
 import { RouteError } from "../presentation/global/route-error";
 import { renderToStaticMarkup } from "react-dom/server";
-import PublicError from "../app/(public)/error";
-import WorkspaceError from "../app/(workspace)/error";
-import WorkspaceNotFound from "../app/(workspace)/not-found";
+import PublicError from "../app/[locale]/(public)/error";
+import WorkspaceError from "../app/[locale]/(workspace)/error";
+import WorkspaceNotFound from "../app/[locale]/(workspace)/not-found";
 
 afterEach(cleanup);
 

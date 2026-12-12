@@ -110,8 +110,8 @@ test("direction-dependent styles follow the nearest dir attribute, not :dir() or
     ...readdirSync(path.join(web, "src/presentation/ui")).map(
       (name) => `src/presentation/ui/${name}`,
     ),
-    "src/app/(demo)/demo/design-system/gallery.tsx",
-    "src/app/(demo)/demo/design-system/gallery.module.css",
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "src/app/[locale]/(demo)/demo/design-system/gallery.module.css",
   ].filter((file) => /\.(tsx|css)$/.test(file) && !file.endsWith(".test.tsx"));
   for (const file of files) {
     assert.doesNotMatch(source(file), /(?:^|["'`\s])(?:rtl|ltr):\S|:dir\(/m, file);
@@ -155,5 +155,5 @@ test("the default sans stack reaches Noto Sans Arabic before any local metric fa
     css,
     /--font-sans: var\(--font-ui-sans, var\(--font-inter, Inter\), var\(--font-noto-arabic, "Noto Sans Arabic"\)\), ui-sans-serif, system-ui, sans-serif;/,
   );
-  assert.match(source("src/app/layout.tsx"), /"--font-ui-sans": composeSansStack\(/);
+  assert.match(source("src/app/[locale]/layout.tsx"), /"--font-ui-sans": composeSansStack\(/);
 });

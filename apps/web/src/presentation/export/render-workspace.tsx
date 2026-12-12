@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "../locale-link";
 import { useEffect, useRef, useState } from "react";
 import type { EditorTimeline } from "../../editor-contract";
 import type { ProjectRecord } from "../../project-contract";

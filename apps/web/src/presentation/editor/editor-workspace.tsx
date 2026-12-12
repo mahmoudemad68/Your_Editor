@@ -26,6 +26,8 @@ import type { ExportBlocker } from "../export/export-model";
 import { GlobalControls } from "../global/global-controls";
 import { OfflineBanner } from "../global/offline-banner";
 import { useMessages } from "../i18n";
+import { LanguageToggle } from "../language-switcher";
+import { usePreferenceStore } from "../preferences-provider";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
@@ -537,10 +539,22 @@ export function EditorWorkspace({
   const createReason = guard("create");
   const createReasonId = useId();
   // What the export dialog must refuse in addition to the reasons it derives itself.
+  const unsaved = Boolean(
+    controller.draft || liveCaptions.dirty || controller.saveState === "saving",
+  );
+  const preferences = usePreferenceStore();
+  useEffect(() => {
+    if (!unsaved) return;
+    const confirmDiscard = (event: BeforeUnloadEvent) => {
+      if (!preferences.needsDocumentNavigation()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", confirmDiscard);
+    return () => window.removeEventListener("beforeunload", confirmDiscard);
+  }, [preferences, unsaved]);
   const exportBlockers: ExportBlocker[] = [
-    ...(controller.draft || liveCaptions.dirty || controller.saveState === "saving"
-      ? (["unsaved"] as const)
-      : []),
+    ...(unsaved ? (["unsaved"] as const) : []),
     ...(conflict ? (["conflict"] as const) : []),
   ];
   const home =
@@ -974,7 +988,12 @@ export function EditorWorkspace({
           if (button && !button.disabled) button.click();
           else requestAnimationFrame(() => renderButton.current?.focus());
         }}
-        utilities={workspace ? <GlobalControls home={home} /> : null}
+        utilities={
+          <>
+            {workspace ? <GlobalControls home={home} /> : null}
+            <LanguageToggle unsaved={unsaved} />
+          </>
+        }
       />
       {statusArea}
       <div className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}>

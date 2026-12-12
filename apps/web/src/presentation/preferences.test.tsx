@@ -11,10 +11,10 @@ import {
   applyPreferences,
   directionFor,
   preferenceStore,
-  readPreferences,
   resolveTheme,
   type PreferenceStorage,
 } from "./preferences";
+import { PreferencesProvider } from "./preferences-provider";
 import { SettingsScreen } from "./settings-screens";
 
 function memoryStorage(initial: Record<string, string> = {}): PreferenceStorage & {
@@ -35,6 +35,7 @@ function resetDocument() {
   root.setAttribute("lang", "en");
   root.setAttribute("dir", "ltr");
   window.localStorage.clear();
+  document.cookie = "editagent_locale=; Path=/; Max-Age=0";
 }
 
 afterEach(() => {
@@ -47,24 +48,10 @@ afterEach(() => {
   resetDocument();
 });
 
-test("stored values are validated and fall back to dark English", () => {
-  assert.deepEqual(readPreferences(null), DEFAULT_PREFERENCES);
-  assert.deepEqual(
-    readPreferences(memoryStorage({ [THEME_STORAGE_KEY]: "neon", [LANGUAGE_STORAGE_KEY]: "fr" })),
-    { theme: "dark", language: "en" },
-  );
-  assert.deepEqual(
-    readPreferences(memoryStorage({ [THEME_STORAGE_KEY]: "light", [LANGUAGE_STORAGE_KEY]: "ar" })),
-    { theme: "light", language: "ar" },
-  );
-  const throwing: PreferenceStorage = {
-    getItem: () => {
-      throw new Error("blocked");
-    },
-    setItem: () => undefined,
-    removeItem: () => undefined,
-  };
-  assert.deepEqual(readPreferences(throwing), DEFAULT_PREFERENCES);
+test("the initial server and client snapshots use the validated locale seed", () => {
+  const store = new PreferenceStore("ar");
+  assert.equal(store.getServerSnapshot(), store.getSnapshot());
+  assert.deepEqual(store.getSnapshot(), { theme: "dark", language: "ar" });
 });
 
 test("direction follows the language and system theme resolves from the media query", () => {
@@ -83,6 +70,7 @@ test("direction follows the language and system theme resolves from the media qu
 test("the store persists choices locally and applies them to the document", () => {
   const storage = memoryStorage();
   const store = new PreferenceStore(
+    "en",
     () => storage,
     () => false,
   );
@@ -91,7 +79,7 @@ test("the store persists choices locally and applies them to the document", () =
   store.setTheme("light");
   store.setLanguage("ar");
   assert.equal(storage.values.get(THEME_STORAGE_KEY), "light");
-  assert.equal(storage.values.get(LANGUAGE_STORAGE_KEY), "ar");
+  assert.match(document.cookie, /editagent_locale=ar/);
   assert.deepEqual(store.getSnapshot(), { theme: "light", language: "ar" });
   assert.deepEqual(store.getServerSnapshot(), DEFAULT_PREFERENCES);
   assert.equal(document.documentElement.getAttribute("data-theme"), "light");
@@ -101,14 +89,17 @@ test("the store persists choices locally and applies them to the document", () =
 
   // A fresh store (a new page load) reads the same choices back.
   const reloaded = new PreferenceStore(
+    "ar",
     () => storage,
     () => false,
   );
+  reloaded.initialize();
   assert.deepEqual(reloaded.getSnapshot(), { theme: "light", language: "ar" });
 });
 
 test("blocked storage still applies the choice for this visit", () => {
   const store = new PreferenceStore(
+    "en",
     () => ({
       getItem: () => null,
       setItem: () => {
@@ -123,13 +114,13 @@ test("blocked storage still applies the choice for this visit", () => {
   assert.equal(document.documentElement.getAttribute("data-theme"), "light");
 });
 
-test("the boot script applies stored theme and Arabic direction before hydration", () => {
+test("the boot script applies stored theme without changing the server language before hydration", () => {
   window.localStorage.setItem(THEME_STORAGE_KEY, "light");
   window.localStorage.setItem(LANGUAGE_STORAGE_KEY, "ar");
   new Function(PREFERENCES_BOOT_SCRIPT)();
   assert.equal(document.documentElement.getAttribute("data-theme"), "light");
-  assert.equal(document.documentElement.getAttribute("lang"), "ar");
-  assert.equal(document.documentElement.getAttribute("dir"), "rtl");
+  assert.equal(document.documentElement.getAttribute("lang"), "en");
+  assert.equal(document.documentElement.getAttribute("dir"), "ltr");
 
   resetDocument();
   window.localStorage.setItem(THEME_STORAGE_KEY, "<script>");
@@ -138,8 +129,6 @@ test("the boot script applies stored theme and Arabic direction before hydration
   assert.equal(document.documentElement.getAttribute("dir"), "ltr");
 });
 
-// QA-UIB4R-1 (option c, interim): the round-1 body gate is rolled back. The script sets theme and
-// lang/dir only, from constants, and never hides the page or schedules work.
 test("the boot script is constant-only and never hides the page", () => {
   assert.doesNotMatch(
     PREFERENCES_BOOT_SCRIPT,
@@ -155,8 +144,8 @@ test("the boot script is constant-only and never hides the page", () => {
       .filter((name) => !["lang", "dir", "data-theme", "class", "style"].includes(name)),
     [],
   );
-  assert.equal(root.getAttribute("lang"), "ar");
-  assert.equal(root.getAttribute("dir"), "rtl");
+  assert.equal(root.getAttribute("lang"), "en");
+  assert.equal(root.getAttribute("dir"), "ltr");
 });
 
 test("settings switch theme and language, persist them, and say account sync is unavailable", () => {
@@ -167,9 +156,34 @@ test("settings switch theme and language, persist them, and say account sync is 
   assert.equal(document.documentElement.getAttribute("data-theme"), "light");
 
   fireEvent.click(screen.getByRole("radio", { name: /العربية/ }));
-  assert.equal(window.localStorage.getItem(LANGUAGE_STORAGE_KEY), "ar");
+  assert.match(document.cookie, /editagent_locale=ar/);
   assert.equal(document.documentElement.getAttribute("dir"), "rtl");
   assert.equal(document.documentElement.getAttribute("lang"), "ar");
   // The screen re-renders in Arabic.
   assert.ok(screen.getByRole("heading", { level: 1, name: "الإعدادات" }));
+});
+
+test("legacy storage migrates once and leaves the first render intact", () => {
+  window.localStorage.setItem(LANGUAGE_STORAGE_KEY, "ar");
+  render(
+    <PreferencesProvider language="en">
+      <SettingsScreen />
+    </PreferencesProvider>,
+  );
+  assert.ok(screen.getByRole("heading", { level: 1, name: "Settings" }));
+  assert.equal(document.documentElement.lang, "en");
+  assert.match(document.cookie, /editagent_locale=ar/);
+  assert.equal(window.localStorage.getItem(LANGUAGE_STORAGE_KEY), null);
+});
+
+test("an existing locale cookie takes precedence over legacy storage", () => {
+  document.cookie = "editagent_locale=en; Path=/";
+  window.localStorage.setItem(LANGUAGE_STORAGE_KEY, "ar");
+  render(
+    <PreferencesProvider language="en">
+      <SettingsScreen />
+    </PreferencesProvider>,
+  );
+  assert.match(document.cookie, /editagent_locale=en/);
+  assert.equal(window.localStorage.getItem(LANGUAGE_STORAGE_KEY), null);
 });

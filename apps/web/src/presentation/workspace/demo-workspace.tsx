@@ -11,7 +11,7 @@ import {
   Palette,
   Type,
 } from "lucide-react";
-import Link from "next/link";
+import Link from "../locale-link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import type { RunHistoryEntry } from "../../contracts/history-port";

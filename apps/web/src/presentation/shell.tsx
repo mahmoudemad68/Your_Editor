@@ -19,7 +19,7 @@ import { cn } from "./cn";
 import { GlobalControls } from "./global/global-controls";
 import { OfflineBanner } from "./global/offline-banner";
 import { localizeAuthMessage, useMessages, type Messages } from "./i18n";
-import { preferenceStore } from "./preferences";
+import { LanguageToggle } from "./language-switcher";
 import { productLabel } from "./product-label";
 import { ProtectedSession, useSession } from "./session-view";
 import { sessionClient } from "./session-client";
@@ -85,10 +85,6 @@ export function ShellFrame({
   const mainRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    preferenceStore.apply();
-  }, []);
-
-  useEffect(() => {
     if (!open) {
       if (restoreFocus.current) {
         restoreFocus.current = false;
@@ -143,7 +139,7 @@ export function ShellFrame({
         {...(bannerLandmark ? {} : { role: "region", "aria-label": t.shell.workspaceBar })}
         className={cn(
           sticky && "sticky top-0 z-30",
-          "flex min-h-ui-56 items-center justify-between gap-ui-8 border-b border-border-default bg-surface px-ui-16 py-ui-8",
+          "flex min-h-ui-56 items-center justify-between gap-ui-8 border-b border-border-default bg-surface px-ui-12 py-ui-8 sm:px-ui-16",
         )}
       >
         <a
@@ -180,8 +176,9 @@ export function ShellFrame({
             <span className="max-sm:sr-only">{productLabel()}</span>
           </a>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-ui-4 sm:gap-ui-8">
+        <div className="flex min-w-0 items-center justify-end gap-ui-4 sm:gap-ui-8">
           <GlobalControls home={brandHref} />
+          <LanguageToggle />
           {topActions}
         </div>
       </TopBar>

@@ -1,11 +1,9 @@
 "use client";
 
 import { CircleCheck, Clapperboard, Clock3 } from "lucide-react";
-import { useEffect } from "react";
 import { DEMO_LABEL } from "../contracts/workspace-mode";
-import { LanguageToggle } from "./auth-screen";
+import { LanguageToggle } from "./language-switcher";
 import { useMessages } from "./i18n";
-import { preferenceStore } from "./preferences";
 import { productLabel } from "./product-label";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -16,7 +14,6 @@ import { Button } from "./ui/button";
  */
 export function WelcomeScreen({ demoEnabled }: { demoEnabled: boolean }) {
   const t = useMessages();
-  useEffect(() => preferenceStore.apply(), []);
   return (
     <div className="min-h-screen bg-bg text-text-primary">
       <a

@@ -4,6 +4,7 @@ import { Activity, Bell, CircleHelp, Search } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useMessages } from "../i18n";
+import { usePreferenceStore } from "../preferences-provider";
 import { sessionClient } from "../session-client";
 import { Banner } from "../ui/banner";
 import { Button, IconButton } from "../ui/button";
@@ -59,6 +60,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const copy = globalCopy[language];
   const workspace = useWorkspace();
   const router = useRouter();
+  const preferences = usePreferenceStore();
   const demo = workspace.mode.kind === "demo";
   const sampleProjectId = useContext(DemoGlobalProject);
   const scope = projectScope(pathname, workspace.mode, sampleProjectId);
@@ -179,7 +181,8 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       label,
       run: () => {
         close();
-        router.push(href);
+        if (preferences.needsDocumentNavigation()) window.location.assign(href);
+        else router.push(href);
       },
     });
   }

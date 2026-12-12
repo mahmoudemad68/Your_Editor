@@ -1,14 +1,14 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import DemoLayout from "../app/(demo)/layout";
-import DemoPage from "../app/(demo)/demo/page";
-import DemoEditorPage from "../app/(demo)/demo/projects/[demoId]/editor/page";
-import DemoRendersPage from "../app/(demo)/demo/projects/[demoId]/renders/page";
+import DemoLayout from "../app/[locale]/(demo)/layout";
+import DemoPage from "../app/[locale]/(demo)/demo/page";
+import DemoEditorPage from "../app/[locale]/(demo)/demo/projects/[demoId]/editor/page";
+import DemoRendersPage from "../app/[locale]/(demo)/demo/projects/[demoId]/renders/page";
 import { GET as sampleExport } from "../app/(demo)/demo/projects/[demoId]/renders/sample/[file]/route";
-import DemoProjectLayout from "../app/(demo)/demo/projects/[demoId]/layout";
-import DemoProjectGuardDefault from "../app/(demo)/demo/projects/[demoId]/@guard/default";
-import DemoRendersGuard from "../app/(demo)/demo/projects/[demoId]/@guard/renders/page";
+import DemoProjectLayout from "../app/[locale]/(demo)/demo/projects/[demoId]/layout";
+import DemoProjectGuardDefault from "../app/[locale]/(demo)/demo/projects/[demoId]/@guard/default";
+import DemoRendersGuard from "../app/[locale]/(demo)/demo/projects/[demoId]/@guard/renders/page";
 import { DEMO_MODE_ENV } from "./workspace-mode";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";

@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "../locale-link";
 import { useMessages } from "../i18n";
 import { StatusBadge } from "../ui/badge";
 import { globalCopy } from "./copy";
