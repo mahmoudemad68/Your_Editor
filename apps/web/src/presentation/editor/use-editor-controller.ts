@@ -4,6 +4,7 @@ import type { HistoryPort } from "../../contracts/history-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
+import type { RenderState } from "../export/export-model";
 import { changedClipIds, videoClips } from "./track-model";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
@@ -69,8 +70,12 @@ export function useEditorController({
   const [conflict, setConflict] = useState(false);
   const [review, setReview] = useState<EditorTimeline | null>(null);
   const [loading, setLoading] = useState(Boolean(initialTimelineId));
-  // Reported by the export flow: a queued or rendering export of the saved timeline.
-  const [running, setRunning] = useState(false);
+  const [renderState, setRenderState] = useState<RenderState>("idle");
+  const currentRenderState = useRef(renderState);
+  const onRenderStateChange = useCallback((state: RenderState) => {
+    currentRenderState.current = state;
+    setRenderState(state);
+  }, []);
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
   const [changed, setChanged] = useState<{ ids: Set<string>; source: "ai" | "manual" } | null>(
@@ -90,21 +95,21 @@ export function useEditorController({
    * The single editing guard (edit-guard.ts). Every entry point asks it, and `mutate` and `step`
    * enforce it again, so no path can send an edit the controls would refuse.
    */
-  function blockReason(intent: EditIntent): string | null {
+  function blockReason(intent: EditIntent, state = renderState): string | null {
     const limits = access?.() ?? { readOnly: null, trackLocked: false };
     return editBlockReason(intent, {
       ...limits,
       conflict,
       online,
-      running,
+      running: state === "active",
       captionSaving,
-      busy: busy || mutating.current,
+      busy: busy || mutating.current || state === "admitting",
     });
   }
 
   /** Returns true when `intent` may run; otherwise announces the reason. */
   function allow(intent: EditIntent): boolean {
-    const reason = blockReason(intent);
+    const reason = blockReason(intent, currentRenderState.current);
     if (!reason) return true;
     if (reason === GUARD_REASON.offline) setError(reason);
     else onBlocked?.(reason);
@@ -398,9 +403,8 @@ export function useEditorController({
     busy,
     setBusy,
     pending,
-    running,
-    /** The export flow reports whether its render is queued or rendering. */
-    setRunning,
+    renderState,
+    onRenderStateChange,
     conflict,
     review,
     loading,

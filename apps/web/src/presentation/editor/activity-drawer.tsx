@@ -11,7 +11,7 @@ import type {
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
 import type { ExportLocale } from "../export/export-copy";
 import { ExportFlow } from "../export/export-flow";
-import type { ExportBlocker } from "../export/export-model";
+import type { ExportBlocker, RenderState } from "../export/export-model";
 import { isolateText } from "../text/display-text";
 import { Button } from "../ui/button";
 import type { EditIntent } from "./edit-guard";
@@ -93,7 +93,8 @@ export function ActivityDrawer({
   open,
   onOpenChange,
   guard,
-  onActiveChange,
+  renderState,
+  onRenderStateChange,
   onConflict,
   overlay,
   renderButtonRef,
@@ -113,7 +114,8 @@ export function ActivityDrawer({
   onOpenChange: (open: boolean) => void;
   /** The editor's single editing guard: why an intent cannot run, or null. */
   guard: (intent: EditIntent) => string | null;
-  onActiveChange: (active: boolean) => void;
+  renderState: RenderState;
+  onRenderStateChange: (state: RenderState) => void;
   onConflict: () => void;
   /**
    * Show the open body above the timeline instead of in the column, so a tracked export (the
@@ -122,20 +124,13 @@ export function ActivityDrawer({
   overlay: boolean;
   renderButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
-  const [active, setActive] = useState(false);
+  const active = renderState === "active";
   const [lastJob, setLastJob] = useState<string | null>(null);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const renderReasonId = useId();
   const renderReason = stored ? guard("render") : null;
   // An export that is rendering is not a reason to hide: the job section below shows it.
   const visibleRenderReason = active ? null : renderReason;
-  const changeActive = useCallback(
-    (next: boolean) => {
-      setActive(next);
-      onActiveChange(next);
-    },
-    [onActiveChange],
-  );
   const accepted = useCallback(
     (job: EditorRender) => {
       setLastJob(job.jobId);
@@ -179,7 +174,7 @@ export function ActivityDrawer({
               locale={locale}
               historyHref={`${base}/${encodeURIComponent(projectId)}/renders`}
               onRenderAccepted={accepted}
-              onActiveChange={changeActive}
+              onRenderStateChange={onRenderStateChange}
               onConflict={onConflict}
               trigger={(show) => (
                 <Button

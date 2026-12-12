@@ -18,6 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -195,27 +196,31 @@ function Ruler({
   const count = Number(span / tick) + 1;
   return (
     <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
-      {/* A tick at the very end would put its label past the edge; clip the decorative ticks
-          only, so the scrubber's focus indicator is never cut off. */}
-      <div aria-hidden="true" className="absolute inset-0 overflow-clip">
+      {/* Clip only the decorative layer. The scrubber keeps its own focus indicator. */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 overflow-clip [container-type:inline-size]"
+      >
         {Array.from({ length: count }, (_, index) => {
           const at = BigInt(index) * tick;
-          // QA-UII1-5: a tick on the end of the timeline labels it from the inside, so the end
-          // time stays visible. The ruler is always left to right, so physical sides are right.
-          const end = at > 0n && at >= span;
+          const position = percent(at, span);
           return (
-            <span
-              key={index}
-              className={cn(
-                "timecode absolute top-0 h-full text-[11px] leading-6 text-text-secondary",
-                end
-                  ? "-translate-x-full border-r border-border-strong pe-ui-4"
-                  : "border-l border-border-strong ps-ui-4",
-              )}
-              style={{ left: `${percent(at, span)}%` }}
-            >
-              {clockLabel(at)}
-            </span>
+            <Fragment key={index}>
+              <span
+                className="absolute inset-y-0 w-px bg-border-strong"
+                style={{ left: `min(${position}%, calc(100% - 1px))` }}
+              />
+              <span
+                className="timecode absolute top-0 w-max whitespace-nowrap px-ui-4 text-[11px] leading-6 text-text-secondary"
+                style={{
+                  left: `${position}%`,
+                  // cqw measures the ruler and the percentage measures this label's own width.
+                  transform: `translateX(min(0px, calc(${100 - position}cqw - 100%)))`,
+                }}
+              >
+                {clockLabel(at)}
+              </span>
+            </Fragment>
           );
         })}
       </div>

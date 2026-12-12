@@ -1,7 +1,7 @@
 "use client";
 
 import { Activity, Bell, CircleHelp, Search } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useMessages } from "../i18n";
 import { sessionClient } from "../session-client";
@@ -58,6 +58,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const { language } = useMessages();
   const copy = globalCopy[language];
   const workspace = useWorkspace();
+  const router = useRouter();
   const demo = workspace.mode.kind === "demo";
   const sampleProjectId = useContext(DemoGlobalProject);
   const scope = projectScope(pathname, workspace.mode, sampleProjectId);
@@ -172,16 +173,26 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   }
 
   const routes: Command[] = [];
+  function projectRoute(id: string, label: string, href: string) {
+    routes.push({
+      id,
+      label,
+      run: () => {
+        close();
+        router.push(href);
+      },
+    });
+  }
   function route(id: string, label: string, href: string) {
     routes.push({ id, label, run: () => window.location.assign(href) });
   }
   if (scope && access?.kind === "ready" && !checking) {
-    route("media", copy.media, scope.media);
-    if (scope.editor) route("editor", copy.openEditor, scope.editor);
-    route("runs", copy.runs, scope.runs);
-    route("renders", copy.renders, scope.renders);
+    projectRoute("media", copy.media, scope.media);
+    if (scope.editor) projectRoute("editor", copy.openEditor, scope.editor);
+    projectRoute("runs", copy.runs, scope.runs);
+    projectRoute("renders", copy.renders, scope.renders);
     if (access.role === "owner" || access.role === "editor")
-      route("project-settings", copy.settings, scope.settings);
+      projectRoute("project-settings", copy.settings, scope.settings);
   }
   route("projects", copy.allProjects, home);
   if (demo) route("scenarios", copy.scenarios, "/demo");
@@ -301,7 +312,12 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                 {copy.loading}
               </p>
             ) : (
-              <ActivityPanel items={items} scope={scope} notifications={pane === "notifications"} />
+              <ActivityPanel
+                items={items}
+                scope={scope}
+                notifications={pane === "notifications"}
+                onNavigate={close}
+              />
             ))}
           {pane === "reset" && (
             <>

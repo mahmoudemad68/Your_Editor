@@ -219,6 +219,7 @@ export function Inspector({
   const track = stored.timeline.captionsV1?.find((c) => c.assetId === clip?.sourceId);
   return (
     <div className="grid content-start">
+      <h2 className="sr-only">Inspector</h2>
       <Section title="Project overview">
         <dl className="grid gap-ui-8">
           <PropertyRow label="Frame size">

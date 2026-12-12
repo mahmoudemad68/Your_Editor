@@ -277,6 +277,7 @@ export function ProjectDetails({
   renders,
   settings,
   badge,
+  onTabChange,
 }: {
   project: ProjectRecord;
   initialTab: ProjectTab;
@@ -286,9 +287,15 @@ export function ProjectDetails({
   renders?: ReactNode;
   settings: ReactNode;
   badge?: ReactNode;
+  onTabChange?: (tab: ProjectTab) => void;
 }) {
   const t = useMessages();
   const [visited, setVisited] = useState(() => new Set<string>([initialTab]));
+  useEffect(() => {
+    setVisited((previous) =>
+      previous.has(initialTab) ? previous : new Set([...previous, initialTab]),
+    );
+  }, [initialTab]);
 
   return (
     <>
@@ -319,27 +326,36 @@ export function ProjectDetails({
         className="mt-ui-24"
         label={t.project.tabsLabel}
         defaultValue={initialTab}
-        onValueChange={(value) =>
-          setVisited((previous) => (previous.has(value) ? previous : new Set([...previous, value])))
-        }
+        value={onTabChange ? initialTab : undefined}
+        onValueChange={(value) => {
+          setVisited((previous) =>
+            previous.has(value) ? previous : new Set([...previous, value]),
+          );
+          onTabChange?.(value as ProjectTab);
+        }}
         options={[
           {
             value: "media",
             label: t.project.media,
-            panel: <div className="pt-ui-8">{visited.has("media") ? media : null}</div>,
+            panel: (
+              <div className="pt-ui-8">
+                {visited.has("media") || initialTab === "media" ? media : null}
+              </div>
+            ),
           },
           {
             value: "runs",
             label: t.project.runs,
-            panel: visited.has("runs")
-              ? (runs ?? (
-                  <Unavailable
-                    icon={History}
-                    title={t.project.runsTitle}
-                    body={t.project.runsBody}
-                  />
-                ))
-              : null,
+            panel:
+              visited.has("runs") || initialTab === "runs"
+                ? (runs ?? (
+                    <Unavailable
+                      icon={History}
+                      title={t.project.runsTitle}
+                      body={t.project.runsBody}
+                    />
+                  ))
+                : null,
           },
           {
             value: "renders",

@@ -436,6 +436,7 @@ function LiveShell({ children, currentPath }: { children: ReactNode; currentPath
           </Button>
           <Menu
             label={t.shell.accountMenu}
+            compactOnMobile
             heading={email ? `${t.shell.signedInAs} ${email}` : undefined}
             icon={
               <span className="ui-caption grid size-ui-28 place-items-center rounded-999 bg-status-info-surface font-semibold text-status-info-text">

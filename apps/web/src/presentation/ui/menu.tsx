@@ -89,6 +89,7 @@ export interface MenuProps {
   heading?: string;
   icon?: ReactNode;
   className?: string;
+  compactOnMobile?: boolean;
 }
 
 function MenuPopup({
@@ -97,6 +98,7 @@ function MenuPopup({
   heading,
   icon,
   className,
+  compactOnMobile = false,
   context = false,
 }: MenuProps & { context?: boolean }) {
   const id = useId();
@@ -223,11 +225,15 @@ function MenuPopup({
         id={`${id}-trigger`}
         size="md"
         icon={icon}
+        aria-label={compactOnMobile ? label : undefined}
         aria-haspopup="menu"
         aria-expanded={Boolean(opening)}
         aria-controls={id}
         style={opening?.point ? undefined : anchorStyle}
-        className="aria-expanded:bg-action-neutral-pressed"
+        className={cn(
+          "aria-expanded:bg-action-neutral-pressed",
+          compactOnMobile && "max-sm:px-ui-8",
+        )}
         onClick={() => (opening ? close(true) : setOpening({ edge: "first" }))}
         onContextMenu={
           context
@@ -246,7 +252,7 @@ function MenuPopup({
           }
         }}
       >
-        {label}
+        {compactOnMobile ? <span className="max-sm:hidden">{label}</span> : label}
       </Button>
       {opening?.point && (
         <span
