@@ -167,6 +167,58 @@ test("live supplies only the saved source settings and reports unsupported optio
   assert.equal(view.queryByRole("combobox"), null);
 });
 
+for (const [locale, untitled] of [
+  ["en", "Untitled project"],
+  ["ar", "مشروع بلا اسم"],
+] as const) {
+  for (const [kind, name, expected] of [
+    ["bidi controls", "Reel \u2069\u202eمشروع", "Reel مشروع"],
+    ["invisible-only", "\u200b\u2060", untitled],
+  ] as const) {
+    test(`export dialog and receipt isolate a project name with ${kind} in ${locale}`, async () => {
+      const f = fixture();
+      const completed = snapshot("Completed");
+      f.snapshot(completed);
+      const copy = exportCopy(locale);
+      render(
+        <WorkspaceProvider capabilities={f.capabilities}>
+          <ExportFlow
+            projectId={PROJECT}
+            projectName={name}
+            timeline={timeline()}
+            canRender
+            locale={locale}
+          />
+          <RenderActivity
+            projectId={PROJECT}
+            projectName={name}
+            jobId={JOB}
+            initialJob={completed}
+            timeline={timeline()}
+            locale={locale}
+          />
+        </WorkspaceProvider>,
+      );
+      await screen.findByRole("heading", { name: copy.ready });
+      const receipt = screen.getByRole("region", {
+        name: locale === "en" ? "Export job" : copy.activity,
+      });
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: locale === "en" ? "Render saved timeline" : copy.exportVideo,
+        }),
+      );
+      const dialog = screen.getByRole("dialog", { name: copy.exportVideo });
+      for (const container of [dialog, receipt]) {
+        const title = within(container).getByText(expected);
+        assert.equal(title.tagName, "BDI");
+        assert.equal(title.getAttribute("dir"), "auto");
+        assert.equal(title.textContent, expected);
+      }
+    });
+  }
+}
+
 test("demo settings adjust the simulated summary and submit only the B2 request fields", async () => {
   const f = fixture(demo);
   f.snapshot(snapshot("Queued", "demo_job_1"));

@@ -35,16 +35,23 @@ export function ShortcutHelp({ close, editor }: { close: () => void; editor: boo
 
   return (
     <>
-      <dl className="grid max-h-[min(48dvh,24rem)] gap-ui-8 overflow-y-auto overscroll-contain p-0.5">
-        {shortcuts.map(([key, label]) => (
-          <div key={key} className="flex items-baseline justify-between gap-ui-8">
-            <dt className="ui-label">{label}</dt>
-            <dd className="shrink-0">
-              <Kbd>{key}</Kbd>
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <div
+        role="region"
+        aria-label={copy.shortcuts}
+        tabIndex={0}
+        className="max-h-[min(48dvh,24rem)] overflow-y-auto overscroll-contain p-0.5 outline-offset-[-2px]"
+      >
+        <dl className="grid gap-ui-8">
+          {shortcuts.map(([key, label]) => (
+            <div key={key} className="flex items-baseline justify-between gap-ui-8">
+              <dt className="ui-label">{label}</dt>
+              <dd className="shrink-0">
+                <Kbd>{key}</Kbd>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
       <Button className="mt-ui-16" size="md" onClick={close}>
         {copy.done}
       </Button>

@@ -3,6 +3,7 @@ import { isDemoId, isUuidV7 } from "../../contracts/identifiers";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
 
 export type ExportMode = "live" | "demo";
+export type RenderState = "idle" | "admitting" | "active";
 export type ExportBlocker =
   | "unsaved"
   | "missingTimeline"

@@ -35,17 +35,17 @@ export function projectScope(
     parts[2] === "workspaces" &&
     parts[3] === encodeURIComponent(mode.scenarioId) &&
     parts[4] === "projects";
-  const directEditor = parts[1] === "demo" && parts[2] === "projects";
-  const id = inScenario ? parts[5] : directEditor ? parts[3] : undefined;
+  const legacyProject = parts[1] === "demo" && parts[2] === "projects";
+  const id = inScenario ? parts[5] : legacyProject ? parts[3] : undefined;
   if (id === undefined || !isDemoId(id)) return null;
   const base = `/demo/workspaces/${encodeURIComponent(mode.scenarioId)}/projects/${id}`;
   const sampleBase = id === sampleProjectId ? `/demo/projects/${id}` : null;
   return {
     id,
     editor: sampleBase ? `${sampleBase}/editor` : null,
-    media: sampleBase ? `${sampleBase}/media` : base,
-    renders: `${base}?tab=renders`,
-    runs: sampleBase ? `${sampleBase}/runs` : `${base}?tab=runs`,
+    media: legacyProject && sampleBase ? `${sampleBase}/media` : `${base}?tab=media`,
+    renders: legacyProject && sampleBase ? `${sampleBase}/renders` : `${base}?tab=renders`,
+    runs: legacyProject && sampleBase ? `${sampleBase}/runs` : `${base}?tab=runs`,
     settings: `${base}?tab=settings`,
   };
 }

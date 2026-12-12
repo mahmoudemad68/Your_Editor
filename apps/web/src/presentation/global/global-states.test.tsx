@@ -132,7 +132,14 @@ test("project scope separates demo routes and access comes from a returned proje
   assert.equal(projectScope(`/projects/${project}`, mode, sample), null);
   assert.equal(
     projectScope(`/demo/projects/${sample}/editor`, mode, sample)?.renders,
-    `/demo/workspaces/podcast-en/projects/${sample}?tab=renders`,
+    `/demo/projects/${sample}/renders`,
+  );
+  const scenarioProject = `/demo/workspaces/podcast-en/projects/${sample}`;
+  assert.equal(projectScope(scenarioProject, mode, sample)?.media, `${scenarioProject}?tab=media`);
+  assert.equal(projectScope(scenarioProject, mode, sample)?.runs, `${scenarioProject}?tab=runs`);
+  assert.equal(
+    projectScope(scenarioProject, mode, sample)?.renders,
+    `${scenarioProject}?tab=renders`,
   );
   assert.equal(
     projectScope("/demo/workspaces/podcast-en/projects/demo_project_1", mode, sample)?.editor,

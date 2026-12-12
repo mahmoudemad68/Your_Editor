@@ -6,6 +6,7 @@ import type { EditorTimeline } from "../../editor-contract";
 import { Banner } from "../ui/banner";
 import { Button, IconButton } from "../ui/button";
 import { Select } from "../ui/fields";
+import { ExportProjectName } from "./export-project-name";
 import { exportCopy, type ExportLocale } from "./export-copy";
 import {
   demoResolution,
@@ -89,7 +90,8 @@ export function ExportDialog({
         />
       </div>
       <p id={`${id}-description`} className="ui-body mt-ui-4 text-text-secondary">
-        {demo ? copy.demoDescription : copy.liveDescription} <bdi>{projectName}</bdi>.
+        {demo ? copy.demoDescription : copy.liveDescription}{" "}
+        <ExportProjectName name={projectName} locale={locale} />.
       </p>
       <form
         className="mt-ui-16 grid gap-ui-16"

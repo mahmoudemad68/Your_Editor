@@ -144,6 +144,7 @@ export function DemoProject({
   runId,
   prompts,
   renderJobId,
+  urlTabs = false,
 }: {
   scenario: DemoScenarioSummary;
   projectId: string;
@@ -152,13 +153,17 @@ export function DemoProject({
   runId?: string;
   prompts?: boolean;
   renderJobId?: string;
+  urlTabs?: boolean;
 }) {
   const t = useMessages();
   const workspace = useWorkspace();
   const { state, setState, load } = useProject(workspace.projects, projectId);
   const requestedTab = useSearchParams()?.get("tab");
   const selectedTab =
-    requestedTab === "runs" || requestedTab === "renders" || requestedTab === "settings"
+    requestedTab === "media" ||
+    requestedTab === "runs" ||
+    requestedTab === "renders" ||
+    requestedTab === "settings"
       ? requestedTab
       : initialTab;
   const sampleProject = projectId === scenario.projectId;
@@ -175,6 +180,15 @@ export function DemoProject({
           <ProjectDetails
             project={project}
             initialTab={selectedTab}
+            onTabChange={
+              urlTabs
+                ? (tab) => {
+                    const url = new URL(window.location.href);
+                    url.searchParams.set("tab", tab);
+                    window.history.replaceState(null, "", url);
+                  }
+                : undefined
+            }
             badge={<ScenarioLabel scenario={scenario} />}
             actions={
               sampleProject ? (

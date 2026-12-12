@@ -152,7 +152,7 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
     availability && !availability.available ? availability.reason : "PLANNER_NOT_CONFIGURED";
   return (
     <div className="grid gap-ui-12 p-ui-12">
-      <h3 className="text-sm font-semibold">AI assistant</h3>
+      <h2 className="text-sm font-semibold">AI assistant</h2>
       <Banner
         variant="info"
         title="AI editing is not available here"
@@ -324,7 +324,7 @@ function DemoAssistant({
   return (
     <div className="grid gap-ui-12 p-ui-12">
       <div className="flex items-center gap-ui-8">
-        <h3 className="text-sm font-semibold">AI assistant</h3>
+        <h2 className="text-sm font-semibold">AI assistant</h2>
         <Badge tone="warning">Simulated</Badge>
       </div>
       <p className="ui-caption text-text-secondary">

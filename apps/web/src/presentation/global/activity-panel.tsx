@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMessages } from "../i18n";
 import { StatusBadge } from "../ui/badge";
 import { globalCopy } from "./copy";
@@ -10,10 +11,12 @@ export function ActivityPanel({
   items,
   scope,
   notifications,
+  onNavigate,
 }: {
   items: readonly ActivityItem[];
   scope: ProjectScope | null;
   notifications: boolean;
+  onNavigate: () => void;
 }) {
   const { language } = useMessages();
   const copy = globalCopy[language];
@@ -36,12 +39,14 @@ export function ActivityPanel({
                 className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-8"
               >
                 <div className="flex flex-wrap items-center justify-between gap-ui-4">
-                  <a
+                  <Link
                     href={render ? scope.renders : scope.media}
+                    prefetch={false}
+                    onNavigate={onNavigate}
                     className="ui-label inline-flex min-h-ui-36 items-center rounded-4 underline underline-offset-4"
                   >
                     {title}
-                  </a>
+                  </Link>
                   <StatusBadge status={status} label={copy.status[status]} />
                 </div>
                 {status === "processing" && progress !== undefined && (

@@ -9,6 +9,7 @@ import { Dialog } from "../ui/dialog";
 import { Progress } from "../ui/progress";
 import { StatusBadge } from "../ui/badge";
 import { useWorkspace } from "../workspace/workspace-provider";
+import { ExportProjectName } from "./export-project-name";
 import { exportCopy, type ExportLocale } from "./export-copy";
 import { ExportReceipt } from "./export-receipt";
 import { isTerminalRender, sampleCaptionsFor } from "./export-model";
@@ -167,7 +168,7 @@ function TrackedRenderActivity({
         {title}
       </Heading>
       <p className="ui-body mt-ui-4 text-text-secondary">
-        <bdi>{projectName}</bdi>
+        <ExportProjectName name={projectName} locale={locale} />
         {job && ` · ${demo ? copy.sample : copy.saved}`}
       </p>
       <div className="mt-ui-24 grid min-w-0 gap-ui-16 rounded-12 border border-line bg-surface p-ui-16 sm:p-ui-24">

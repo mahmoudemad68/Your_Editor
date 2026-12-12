@@ -22,7 +22,7 @@ export default async function DemoProjectPage({
   if (!resolved || !isDemoId(demoId)) notFound();
   return (
     <DemoWorkspaceClient mode={resolved.mode}>
-      <DemoProject scenario={resolved.scenario} projectId={demoId} />
+      <DemoProject scenario={resolved.scenario} projectId={demoId} urlTabs />
     </DemoWorkspaceClient>
   );
 }

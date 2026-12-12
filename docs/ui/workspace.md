@@ -46,6 +46,8 @@ The API still authorizes every request. Role-gated controls (rename, delete) rea
 
 The demo routes return 404 unless `EDITAGENT_DEMO_MODE` is exactly `enabled`. They also return 404 for an unknown scenario and for any identifier that is not a `demo_` identity (`composition/workspace-mode.ts`, `resolveDemoScenario`). The B2 entry page `/demo` links to each scenario's workspace.
 
+**Demo route limitation.** An unknown run, media, or render job ID with a valid demo format can receive HTTP 200 as the page begins streaming. IDs created during a demo visit only exist in the client workspace, so the client resolves them after hydration and shows the unavailable state for misses. Malformed IDs receive HTTP 404.
+
 ## Component map
 
 Node IDs link to the UI-04 Figma file.

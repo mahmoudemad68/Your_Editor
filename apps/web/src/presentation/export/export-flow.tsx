@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { Banner } from "../ui/banner";
@@ -14,6 +14,7 @@ import {
   rememberSampleCaptions,
   type DemoExportSettings,
   type ExportBlocker,
+  type RenderState,
 } from "./export-model";
 import { RenderActivity } from "./render-activity";
 
@@ -30,8 +31,8 @@ type ExportFlowProps = {
   onRenderAccepted?: (job: EditorRender) => void;
   /** Notification for an editor whose working copy needs to be reloaded. */
   onConflict?: () => void;
-  /** Whether the tracked render is queued or running, so an editor can hold its edits. */
-  onActiveChange?: (active: boolean) => void;
+  /** Holds editor edits from admission through the queued or running job. */
+  onRenderStateChange?: (state: RenderState) => void;
   trigger?: (open: () => void) => ReactNode;
   /** Optional editor activity drawer slot. Keep its children mounted while tracking. */
   renderActivity?: (activity: ReactNode) => ReactNode;
@@ -49,7 +50,7 @@ export function ExportFlow({
   headingLevel,
   onRenderAccepted,
   onConflict,
-  onActiveChange,
+  onRenderStateChange,
   trigger,
   renderActivity,
 }: ExportFlowProps) {
@@ -61,15 +62,28 @@ export function ExportFlow({
     job: EditorRender;
     timeline: EditorTimeline;
   } | null>(null);
-  const [pending, setPending] = useState(false);
-  const [active, setActive] = useState(false);
+  const [renderState, setRenderState] = useState<RenderState>("idle");
+  const pending = renderState === "admitting";
   const [issue, setIssue] = useState<"conflict" | "unavailable" | "error" | null>(null);
   const [conflictedHash, setConflictedHash] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const idempotency = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => onActiveChange?.(active), [active, onActiveChange]);
+  const changeRenderState = useCallback(
+    (state: RenderState) => {
+      setRenderState(state);
+      onRenderStateChange?.(state);
+    },
+    [onRenderStateChange],
+  );
+  const trackActiveRender = useCallback(
+    (active: boolean) => {
+      // A previous receipt can still update while a new admission is in flight.
+      if (!request.current) changeRenderState(active ? "active" : "idle");
+    },
+    [changeRenderState],
+  );
   const identityValid =
     isExportId(mode.kind, projectId) &&
     isExportId(mode.kind, timeline?.timeline.id) &&
@@ -78,7 +92,7 @@ export function ExportFlow({
     ...blockers,
     ...(!identityValid ? ["missingTimeline" as const] : []),
     ...(!canRender ? ["readOnly" as const] : []),
-    ...(active ? ["renderActive" as const] : []),
+    ...(renderState === "active" ? ["renderActive" as const] : []),
     ...(conflictedHash && conflictedHash === timeline?.stateSha256 ? ["conflict" as const] : []),
   ];
   const reasons = [...new Set(admission)];
@@ -100,7 +114,8 @@ export function ExportFlow({
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
-    setPending(true);
+    changeRenderState("admitting");
+    let settledState: RenderState = "idle";
     setIssue(null);
     try {
       const result = await exports.startRender(
@@ -115,7 +130,7 @@ export function ExportFlow({
       if (signal.aborted) return;
       if (result.kind === "success" && isExportId(mode.kind, result.data.jobId)) {
         idempotency.current = null;
-        setActive(!isTerminalRender(result.data));
+        settledState = isTerminalRender(result.data) ? "idle" : "active";
         if (mode.kind === "demo")
           rememberSampleCaptions(exports, result.data.jobId, settings.captions);
         setSubmission({ job: result.data, timeline });
@@ -141,7 +156,7 @@ export function ExportFlow({
     } finally {
       if (!signal.aborted) {
         request.current = null;
-        setPending(false);
+        changeRenderState(settledState);
       }
     }
   }
@@ -165,7 +180,7 @@ export function ExportFlow({
       timeline={submission.timeline}
       canCancel={canRender}
       focusOnMount
-      onActiveChange={setActive}
+      onActiveChange={trackActiveRender}
       headingLevel={headingLevel}
       {...(!reasons.length && !pending ? { retry: show } : {})}
     />

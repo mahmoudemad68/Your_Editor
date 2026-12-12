@@ -738,6 +738,7 @@ export function EditorWorkspace({
           panel:
             rightTab === kind ? (
               <section aria-label={`${label} panel`} className="p-ui-12">
+                <h2 className="sr-only">{label}</h2>
                 <div ref={setToolBody} />
               </section>
             ) : null,
@@ -941,6 +942,9 @@ export function EditorWorkspace({
         mobile ? "min-h-dvh" : "h-[calc(100dvh-var(--editor-top,0px))] min-h-[40rem]",
       )}
     >
+      <h1 className="sr-only">
+        <bdi dir="auto">{projectName}</bdi>
+      </h1>
       <ProjectBar
         mode={mode}
         projectName={projectName}
@@ -1045,7 +1049,7 @@ export function EditorWorkspace({
         mode={mode}
         available={Boolean(workspace)}
         projectId={projectId}
-        projectName={projectName}
+        projectName={project?.name ?? ""}
         stored={stored}
         canRender={!readOnly}
         blockers={exportBlockers}
@@ -1054,7 +1058,8 @@ export function EditorWorkspace({
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
         guard={guard}
-        onActiveChange={controller.setRunning}
+        renderState={controller.renderState}
+        onRenderStateChange={controller.onRenderStateChange}
         onConflict={controller.markConflict}
         overlay={!mobile}
         renderButtonRef={renderButton}

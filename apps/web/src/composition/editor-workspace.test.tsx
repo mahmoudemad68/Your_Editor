@@ -1,8 +1,8 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { EditorApi, EditorTimeline } from "../editor-contract";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, JobStatusApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
@@ -51,7 +51,11 @@ interface Edit {
 
 /** A live workspace whose editor transport is scripted; nothing reaches a network. */
 function liveWorkspace(
-  options: { edit?: (edit: Edit) => ApiResult<EditorTimeline>; reads?: EditorTimeline[] } = {},
+  options: {
+    edit?: (edit: Edit) => ApiResult<EditorTimeline>;
+    reads?: EditorTimeline[];
+    startRender?: EditorApi["render"];
+  } = {},
 ) {
   const edits: Edit[] = [];
   const reads: string[] = [];
@@ -68,7 +72,8 @@ function liveWorkspace(
       edits.push(edit);
       return options.edit?.(edit) ?? { ok: true, data: fixture("b") };
     },
-    render: ok({ jobId: MEDIA, status: "Queued", attempt: 0, updatedAt: "1" }),
+    render:
+      options.startRender ?? ok({ jobId: MEDIA, status: "Queued", attempt: 0, updatedAt: "1" }),
     job: ok({ jobId: MEDIA, status: "Queued", attempt: 0, updatedAt: "1" }),
     cancel: ok({ jobId: MEDIA, status: "Cancelled", attempt: 0, updatedAt: "1" }),
     download: ok({ previewUrl: "p", downloadUrl: "d", expiresInSeconds: 60 }),
@@ -114,6 +119,9 @@ test("editor layout exposes its landmarks, toolbars, panels and track headers", 
   await timelineRegion();
   const main = screen.getByRole("main", { name: "Video editor" });
   assert.ok(main.hasAttribute("data-editor-root"));
+  const headings = within(main).getAllByRole("heading", { level: 1 });
+  assert.equal(headings.length, 1);
+  assert.equal(headings[0]?.textContent, "Launch interview");
   for (const name of ["Project bar", "Preview", "Timeline", "Activity and exports"])
     assert.ok(screen.getByRole("region", { name }), name);
   for (const name of ["Editing tools", "Playback controls", "Timeline tools"])
@@ -414,6 +422,42 @@ test("unavailable Undo and Redo stay focusable and show their reason in a toolti
   fireEvent.keyDown(undo, { key: "Escape" });
   await waitFor(() => assert.equal(tip.hidden, true));
 });
+
+for (const dismiss of ["Escape", "Close"] as const) {
+  test(`closing export with ${dismiss} keeps timeline edits blocked until admission settles`, async () => {
+    let finish!: (result: ApiResult<EditorRender>) => void;
+    const live = liveWorkspace({
+      startRender: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderLive(live);
+    await timelineRegion();
+    fireEvent.click(screen.getByRole("button", { name: "Render saved timeline" }));
+    const dialog = screen.getByRole("dialog", { name: "Export video" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start render" }));
+    assert.equal(typeof finish, "function");
+    if (dismiss === "Escape") fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    else
+      fireEvent.click(within(dialog.querySelector("form")!).getByRole("button", { name: "Close" }));
+    assert.equal(dialog.hasAttribute("open"), false);
+
+    const apply = screen.getByRole<HTMLButtonElement>("button", { name: "Apply trim" });
+    assert.equal(apply.disabled, true);
+    fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+    fireEvent.click(apply);
+    fireEvent.keyDown(document.body, { key: "s" });
+    assert.equal(live.edits.length, 0);
+
+    await act(async () => finish({ ok: false, status: 500, message: "Render unavailable" }));
+    assert.equal(apply.disabled, false);
+    fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+    fireEvent.click(apply);
+    await waitFor(() => assert.equal(live.edits.length, 1));
+    assert.equal(live.edits[0]?.operation, "trim");
+  });
+}
 
 test("a stale-hash conflict keeps the draft, blocks edits and offers review and reload", async () => {
   const live = liveWorkspace({
