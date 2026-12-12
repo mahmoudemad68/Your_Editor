@@ -143,3 +143,10 @@ test("a returned target is always internal and idempotent", () => {
     assert.equal(safeReturnTo(once), once);
   }
 });
+
+test("internal locale prefixes are excluded from auth return targets", () => {
+  for (const locale of ["en", "ar"]) {
+    assert.equal(safeReturnTo(`/${locale}/projects/${P}/editor?timeline=${T}`), "/");
+    assert.equal(safeReturnTo(`/${locale}/projects/new`), "/");
+  }
+});

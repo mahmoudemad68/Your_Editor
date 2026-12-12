@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import DemoMedia from "../app/(demo)/demo/projects/[demoId]/media/page";
-import DemoMediaDetail from "../app/(demo)/demo/projects/[demoId]/media/[mediaAssetId]/page";
-import DemoRuns from "../app/(demo)/demo/projects/[demoId]/runs/page";
-import DemoRun from "../app/(demo)/demo/projects/[demoId]/runs/[runId]/page";
-import DemoPrompts from "../app/(demo)/demo/projects/[demoId]/runs/prompts/page";
+import DemoMedia from "../app/[locale]/(demo)/demo/projects/[demoId]/media/page";
+import DemoMediaDetail from "../app/[locale]/(demo)/demo/projects/[demoId]/media/[mediaAssetId]/page";
+import DemoRuns from "../app/[locale]/(demo)/demo/projects/[demoId]/runs/page";
+import DemoRun from "../app/[locale]/(demo)/demo/projects/[demoId]/runs/[runId]/page";
+import DemoPrompts from "../app/[locale]/(demo)/demo/projects/[demoId]/runs/prompts/page";
 import { safeReturnTo } from "../presentation/auth-validation";
 
 const demoId = "demo_project_mixed_language";

@@ -8,11 +8,11 @@ const web = path.resolve(__dirname, "../..");
 
 /** UI-B4 workspace, auth and settings sources (QA-UIB4-4). */
 const B4_SOURCES = [
-  "src/app/layout.tsx",
-  "src/app/(auth)/recovery/page.tsx",
-  "src/app/(public)/welcome/page.tsx",
-  "src/app/(workspace)/onboarding/onboarding-route.tsx",
-  "src/app/(workspace)/projects/[projectId]/project-route.tsx",
+  "src/app/[locale]/layout.tsx",
+  "src/app/[locale]/(auth)/recovery/page.tsx",
+  "src/app/[locale]/(public)/welcome/page.tsx",
+  "src/app/[locale]/(workspace)/onboarding/onboarding-route.tsx",
+  "src/app/[locale]/(workspace)/projects/[projectId]/project-route.tsx",
   "src/presentation/auth-screen.tsx",
   "src/presentation/dashboard.tsx",
   "src/presentation/new-project.tsx",

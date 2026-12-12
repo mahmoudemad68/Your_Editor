@@ -1,7 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { directionFor, preferenceStore, type Language, type Preferences } from "./preferences";
+import { directionFor, type Language } from "./preferences";
+import { usePreferences } from "./preferences-provider";
+
+export { usePreferences };
 import { displayTextOr, isolateText } from "./text/display-text";
 
 /**
@@ -689,14 +691,6 @@ const catalogs: Record<Language, Messages> = { en, ar };
 
 export function messagesFor(language: Language): Messages {
   return catalogs[language];
-}
-
-export function usePreferences(): Preferences {
-  return useSyncExternalStore(
-    preferenceStore.subscribe,
-    preferenceStore.getSnapshot,
-    preferenceStore.getServerSnapshot,
-  );
 }
 
 /** Interface copy for the current language plus its direction. */

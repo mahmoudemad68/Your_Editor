@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { credentialErrors, safeReturnTo } from "./auth-validation";
 import { cn } from "./cn";
 import { localizeAuthMessage, useMessages } from "./i18n";
-import { preferenceStore } from "./preferences";
+import { LanguageToggle } from "./language-switcher";
 import { sessionClient, type SessionClient } from "./session-client";
 import { productLabel } from "./product-label";
 import { Button } from "./ui/button";
@@ -13,33 +13,12 @@ import { Button } from "./ui/button";
 const fieldClass =
   "ui-body mt-ui-4 block min-h-ui-44 w-full min-w-0 rounded-6 border border-border-strong bg-surface-sunken px-ui-12 text-start text-text-primary aria-invalid:border-status-danger-text";
 
-/** Compact language switch for public pages; the choice is kept on this device. */
-export function LanguageToggle() {
-  const t = useMessages();
-  const next = t.language === "ar" ? "en" : "ar";
-  return (
-    <Button
-      variant="ghost"
-      size="md"
-      lang={next}
-      dir={next === "ar" ? "rtl" : "ltr"}
-      aria-label={
-        next === "ar" ? "العربية — تغيير لغة الواجهة" : "English — change interface language"
-      }
-      onClick={() => preferenceStore.setLanguage(next)}
-    >
-      {next === "ar" ? "العربية" : "English"}
-    </Button>
-  );
-}
-
 /**
  * Shared public/auth layout (Figma A/02–A/18): brand and language switch, the form column, and
  * an illustrative still beside it on wide screens. The still is decorative CSS, never user media.
  */
 export function AuthLayout({ children }: { children: ReactNode }) {
   const t = useMessages();
-  useEffect(() => preferenceStore.apply(), []);
   return (
     <div className="grid min-h-screen bg-bg text-text-primary lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col">

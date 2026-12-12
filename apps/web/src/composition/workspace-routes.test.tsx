@@ -1,9 +1,9 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import EditorPage from "../app/(workspace)/projects/[projectId]/editor/page";
-import { renderRouteParameters } from "../app/(workspace)/projects/[projectId]/renders/route-parameters";
-import ProjectLayout from "../app/(workspace)/projects/[projectId]/layout";
+import EditorPage from "../app/[locale]/(workspace)/projects/[projectId]/editor/page";
+import { renderRouteParameters } from "../app/[locale]/(workspace)/projects/[projectId]/renders/route-parameters";
+import ProjectLayout from "../app/[locale]/(workspace)/projects/[projectId]/layout";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
 import { ProtectedSession } from "../presentation/session-view";

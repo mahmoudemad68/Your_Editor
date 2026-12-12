@@ -26,6 +26,8 @@ import type { ExportBlocker } from "../export/export-model";
 import { GlobalControls } from "../global/global-controls";
 import { OfflineBanner } from "../global/offline-banner";
 import { useMessages } from "../i18n";
+import { LanguageToggle } from "../language-switcher";
+import { usePreferenceStore } from "../preferences-provider";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
@@ -34,6 +36,7 @@ import { ActivityDrawer } from "./activity-drawer";
 import { AiAssistant } from "./ai-assistant";
 import type { ClipMenuAction } from "./clip-menu";
 import { Inspector } from "./inspector";
+import { PanelDraftContext } from "./panel-draft";
 import { createPreviewClock } from "./preview-clock";
 import { PreviewStage, type PlaybackHandle } from "./preview-stage";
 import { ProjectBar } from "./project-bar";
@@ -537,10 +540,32 @@ export function EditorWorkspace({
   const createReason = guard("create");
   const createReasonId = useId();
   // What the export dialog must refuse in addition to the reasons it derives itself.
+  const unsaved = Boolean(
+    controller.draft || liveCaptions.dirty || controller.saveState === "saving",
+  );
+  const [panelDrafts, setPanelDrafts] = useState<ReadonlySet<string>>(() => new Set());
+  const updatePanelDraft = useCallback((id: string, dirty: boolean) => {
+    setPanelDrafts((previous) => {
+      const next = new Set(previous);
+      if (dirty) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const languageSwitchBlocked = unsaved || panelDrafts.size > 0;
+  const preferences = usePreferenceStore();
+  useEffect(() => {
+    if (!languageSwitchBlocked) return;
+    const confirmDiscard = (event: BeforeUnloadEvent) => {
+      if (!preferences.needsDocumentNavigation()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", confirmDiscard);
+    return () => window.removeEventListener("beforeunload", confirmDiscard);
+  }, [preferences, languageSwitchBlocked]);
   const exportBlockers: ExportBlocker[] = [
-    ...(controller.draft || liveCaptions.dirty || controller.saveState === "saving"
-      ? (["unsaved"] as const)
-      : []),
+    ...(unsaved ? (["unsaved"] as const) : []),
     ...(conflict ? (["conflict"] as const) : []),
   ];
   const home =
@@ -974,7 +999,12 @@ export function EditorWorkspace({
           if (button && !button.disabled) button.click();
           else requestAnimationFrame(() => renderButton.current?.focus());
         }}
-        utilities={workspace ? <GlobalControls home={home} /> : null}
+        utilities={
+          <>
+            {workspace ? <GlobalControls home={home} /> : null}
+            <LanguageToggle unsaved={languageSwitchBlocked} />
+          </>
+        }
       />
       {statusArea}
       <div className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}>
@@ -1038,9 +1068,11 @@ export function EditorWorkspace({
         )}
       </div>
       {activeTool ? (
-        <PanelPortal key={activeTool} target={toolBody}>
-          {renderTool(activeTool)}
-        </PanelPortal>
+        <PanelDraftContext.Provider value={updatePanelDraft}>
+          <PanelPortal key={activeTool} target={toolBody}>
+            {renderTool(activeTool)}
+          </PanelPortal>
+        </PanelDraftContext.Provider>
       ) : null}
       <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
         {timeline}

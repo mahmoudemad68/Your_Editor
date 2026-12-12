@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { localizeAuthMessage, useMessages, usePreferences } from "./i18n";
-import { preferenceStore, type Language, type ThemePreference } from "./preferences";
+import type { Language, ThemePreference } from "./preferences";
+import { usePreferenceStore } from "./preferences-provider";
 import { useSession } from "./session-view";
 import { useSignOut } from "./shell";
 import { Badge } from "./ui/badge";
@@ -144,6 +145,7 @@ export function AccountScreen() {
 export function SettingsScreen() {
   const t = useMessages();
   const preferences = usePreferences();
+  const preferenceStore = usePreferenceStore();
   const themes: { value: ThemePreference; label: string }[] = [
     { value: "dark", label: t.settings.dark },
     { value: "light", label: t.settings.light },

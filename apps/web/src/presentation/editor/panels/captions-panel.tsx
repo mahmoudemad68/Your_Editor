@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { usePanelDraft } from "../panel-draft";
 import type {
   DemoCaptionCorrection,
   DemoPanelEdit,
@@ -43,6 +44,9 @@ function CorrectionForm({
   const [end, setEnd] = useState(() => seconds(block.endUs));
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
+  usePanelDraft(
+    text !== blockText(block) || start !== seconds(block.startUs) || end !== seconds(block.endUs),
+  );
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -131,7 +135,9 @@ function DemoCaptionStyle({
   onChange: (value: CaptionTrack["style"]) => void;
   onSave: SaveDemoEdit;
 }) {
-  const [style, setStyle] = useState(() => track.style ?? initialCaptionStyle(stored));
+  const initial = track.style ?? initialCaptionStyle(stored);
+  const [style, setStyle] = useState(initial);
+  usePanelDraft(JSON.stringify(style) !== JSON.stringify(initial));
   return (
     <div className={panelCard}>
       <CaptionStyleFields
