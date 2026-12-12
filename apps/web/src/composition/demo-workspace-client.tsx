@@ -1,8 +1,8 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import type { DemoWorkspaceMode } from "../contracts/workspace-mode";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { DemoScenarioSummary, DemoWorkspaceMode } from "../contracts/workspace-mode";
 import type { DemoStorage } from "../infrastructure/demo/runtime";
 import { createDemoWorkspace, type DemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoGlobalProject } from "../presentation/global/global-controls";
@@ -20,10 +20,44 @@ function browserDemoStorage(): DemoStorage | null {
 type DemoState =
   { status: "loading" } | { status: "ready"; capabilities: DemoWorkspace } | { status: "failed" };
 
-/**
- * Demo workspace boundary. The bundle is created after mount (browser storage is available) and
- * disposed — timers and subscriptions stopped — when the workspace unmounts.
- */
+const LoadingSampleProject = createContext<string | null>(null);
+
+function DemoWorkspaceLoading() {
+  const pathname = usePathname();
+  const editor = pathname?.endsWith("/editor");
+  return (
+    <RouteLoading kind={editor ? "editor" : pathname?.includes("/projects/") ? "detail" : "list"} />
+  );
+}
+
+/** Scenario and direct routes for the same fixture project share its visit and simulator. */
+export function DemoSampleProjectHost({
+  scenarios,
+  children,
+}: {
+  scenarios: readonly Pick<DemoScenarioSummary, "projectId" | "scenarioId">[];
+  children: ReactNode;
+}) {
+  const pathname = usePathname();
+  const parts = pathname?.split("/");
+  const directProject = parts?.[2] === "projects" ? parts[3] : undefined;
+  const scenarioProject =
+    parts?.[2] === "workspaces" && parts[4] === "projects" ? parts[5] : undefined;
+  const sample = scenarios.find(
+    ({ projectId, scenarioId }) =>
+      projectId === directProject ||
+      (projectId === scenarioProject && encodeURIComponent(scenarioId) === parts?.[3]),
+  );
+  return sample ? (
+    <DemoWorkspaceBoundary key={sample.projectId} scenarioId={sample.scenarioId} shared>
+      {children}
+    </DemoWorkspaceBoundary>
+  ) : (
+    children
+  );
+}
+
+/** Route-level fallback for demo workspaces that do not share a fixture project host. */
 export function DemoWorkspaceClient({
   mode,
   children,
@@ -32,30 +66,31 @@ export function DemoWorkspaceClient({
   children: ReactNode;
 }) {
   const parent = useWorkspaceMode();
+  const loading = useContext(LoadingSampleProject);
   if (parent?.kind === "demo" && parent.scenarioId === mode.scenarioId) return children;
+  if (loading === mode.scenarioId) return <DemoWorkspaceLoading />;
   return (
-    <DemoWorkspaceBoundary key={mode.scenarioId} mode={mode}>
+    <DemoWorkspaceBoundary key={mode.scenarioId} scenarioId={mode.scenarioId}>
       {children}
     </DemoWorkspaceBoundary>
   );
 }
 
 function DemoWorkspaceBoundary({
-  mode,
+  scenarioId,
+  shared = false,
   children,
 }: {
-  mode: DemoWorkspaceMode;
+  scenarioId: string;
+  shared?: boolean;
   children: ReactNode;
 }) {
-  const pathname = usePathname();
-  const editor = pathname?.endsWith("/editor");
-  const loadingKind = editor ? "editor" : pathname?.includes("/projects/") ? "detail" : "list";
   const [state, setState] = useState<DemoState>({ status: "loading" });
   useEffect(() => {
-    const created = createDemoWorkspace(mode.scenarioId, { storage: browserDemoStorage() });
+    const created = createDemoWorkspace(scenarioId, { storage: browserDemoStorage() });
     setState(created ? { status: "ready", capabilities: created } : { status: "failed" });
     return () => created?.dispose();
-  }, [mode.scenarioId]);
+  }, [scenarioId]);
 
   if (state.status === "ready")
     return (
@@ -66,7 +101,14 @@ function DemoWorkspaceBoundary({
         </DemoGlobalProject.Provider>
       </WorkspaceProvider>
     );
-  if (state.status === "loading") return <RouteLoading kind={loadingKind} />;
+  if (state.status === "loading") {
+    // Keep the server route's guard slot mounted while its workspace leaf shows loading.
+    return shared ? (
+      <LoadingSampleProject.Provider value={scenarioId}>{children}</LoadingSampleProject.Provider>
+    ) : (
+      <DemoWorkspaceLoading />
+    );
+  }
   return (
     <main className="min-w-0 px-4 py-10 md:px-8">
       <p role="alert" className="text-danger">

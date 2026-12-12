@@ -40,14 +40,14 @@ Mount the components inside the existing `WorkspaceProvider`. No transport, new 
 - `job-progress.tsx` fans out to media upload, the project screen, and the inspection job tests. It keeps its existing `MediaJobProgress` API and behavior. The export tracker uses the same workspace-provided `ProjectJobEventStream`.
 - `TimelineExports` and its controller own live start/read/cancel/download/validation. The editor proxy owns the same-origin allowlist. The job proxy also serves media subscribers. These server implementations remain in use.
 - `RendersPage` opens B4’s `LiveProjectRoute` on the Renders tab. Both the project overview and the direct route supply the same export panel through `ProjectScreen`. The legacy demo renders route opens B4’s `DemoProject` on the Renders tab, and B4 scenario projects use the same export panel.
-- `ManualEditor` is entered from the editor page and exercised by the workspace route and manual editor tests. Its activity drawer mounts `ExportFlow` (UI-B9b). `ExportFlow` reports `onActiveChange` so the editor's guard refuses edits while a render is queued or running.
+- `ManualEditor` is entered from the editor page and exercised by the workspace route and manual editor tests. Its activity drawer mounts `ExportFlow` (UI-B9b). `ExportFlow` reports admission and job state to the editor's guard. The guard refuses edits while admission is pending and while an accepted job is queued or running.
 
 ## Design differences and gaps
 
 - The dialog uses source values in read-only rows, with a callout for unavailable live options. The demo options are native selects.
 - Activity and history use B4’s project shell and its Media, Runs, Renders and Settings tabs. The editor entry and activity drawer use the same components (see `docs/ui/editor.md`). Live history has no server list. Known jobs can still be tracked and downloaded.
 - Live estimates remain indeterminate and a stage only advances as far as the reported values justify. The live API omits detailed failure reasons and the validation receipt. The UI shows the stream’s safe processing failure when received, or says no detail was available.
-- The sample history is empty before the first render. Demo history and each job’s caption choice last for the project provider’s lifetime. Switching tabs keeps the provider. A full reload or navigation between the scenario page and a legacy demo route creates a fresh sample workspace.
+- The sample history is empty before the first render. Demo history and each job’s caption choice last for the project provider’s lifetime. Switching tabs or using client navigation between a sample project’s scenario page and its direct routes keeps the same provider. A full reload starts a fresh sample workspace.
 - The current sign-in return-target allowlist keeps the live renders pathname and drops the query. An expired session can return to the history page, from which the user can reopen the job link.
 - Standalone activity reached by a job link may lack saved timeline metadata. Its receipt displays saved version and duration only when the current UI submitted that exact snapshot. Retry from an individually opened live job leads back to the editor to choose a saved version.
 - The merged Renders tab follows B4’s language and theme preferences. The editor can explicitly pass its current locale to `ExportFlow`.
