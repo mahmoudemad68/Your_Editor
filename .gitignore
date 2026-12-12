@@ -36,3 +36,6 @@ tools/benchmarks/rendering/.remotion/
 # Playwright artifacts can contain browser state; never commit them.
 **/test-results/
 **/playwright-report/
+
+# graphify knowledge graph (rebuilt locally with `graphify update .`)
+graphify-out/
