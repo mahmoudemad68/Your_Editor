@@ -101,6 +101,19 @@ async function documentLocale(response, locale, status = 200) {
   return body;
 }
 
+async function frameworkFlight(origin, path, locale, kind) {
+  const response = await request(origin, path, `editagent_locale=${locale}`, kind);
+  assert.equal(response.status, 200);
+  pageHeaders(response);
+  assert.match(response.headers.get("content-type"), /text\/x-component/);
+  assert.equal(response.headers.get("location"), null);
+  assert.equal(
+    response.headers.get("x-nextjs-rewritten-path"),
+    `/${locale}${new URL(path, origin).pathname}`,
+  );
+  await response.body?.cancel();
+}
+
 for (const hostname of ["0.0.0.0", "localhost", "127.0.0.1"]) {
   await withStandalone(hostname, async (origin) => {
     for (const prefix of ["ar", "en", "%61r"]) {
@@ -128,14 +141,9 @@ for (const hostname of ["0.0.0.0", "localhost", "127.0.0.1"]) {
         assert.match(body, locale === "ar" ? /تسجيل الدخول/ : /Sign in/);
       });
       for (const kind of ["rsc", "prefetch"]) {
-        await check(`${hostname} ${locale} sign-in ${kind}`, async () => {
-          const response = await request(origin, "/sign-in?keep=1", cookie, kind);
-          assert.equal(response.status, 200);
-          pageHeaders(response);
-          assert.match(response.headers.get("content-type"), /text\/x-component/);
-          assert.equal(response.headers.get("x-nextjs-rewritten-path"), `/${locale}/sign-in`);
-          await response.body?.cancel();
-        });
+        await check(`${hostname} ${locale} sign-in ${kind}`, () =>
+          frameworkFlight(origin, "/sign-in?keep=1", locale, kind),
+        );
       }
     }
     if (hostname !== "0.0.0.0") return;
@@ -169,14 +177,28 @@ for (const hostname of ["0.0.0.0", "localhost", "127.0.0.1"]) {
       await response.body?.cancel();
     });
     for (const locale of ["ar", "en"]) {
-      for (const path of ["/unknown-page", "/projects/bogus", "/demo"]) {
+      const validProject = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
+      for (const path of [
+        "/unknown-page",
+        "/unknown-page.txt",
+        "/projects/bogus",
+        `/projects/${validProject}/media/bogus`,
+        `/projects/${validProject}/renders?job=bogus&timeline=${validProject}`,
+        "/demo",
+      ]) {
         await check(`${locale} ${path} renders a localized HTTP 404`, async () => {
-          await documentLocale(
+          const body = await documentLocale(
             await request(origin, path, `editagent_locale=${locale}`),
             locale,
             404,
           );
+          assert.match(body, locale === "ar" ? /الصفحة غير متاحة/ : /Page unavailable/);
         });
+        for (const kind of ["rsc", "prefetch"]) {
+          await check(`${locale} ${path} ${kind} stays on the framework path`, () =>
+            frameworkFlight(origin, path, locale, kind),
+          );
+        }
       }
     }
   });

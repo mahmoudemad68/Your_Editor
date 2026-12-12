@@ -1,5 +1,7 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import AuthError from "../app/[locale]/(auth)/error";
@@ -11,6 +13,21 @@ import { renderToStaticMarkup } from "react-dom/server";
 import PublicError from "../app/[locale]/(public)/error";
 import WorkspaceError from "../app/[locale]/(workspace)/error";
 import WorkspaceNotFound from "../app/[locale]/(workspace)/not-found";
+
+import { LOCALIZED_NOT_FOUND_PATH, PAGE_ROUTE_PATTERNS } from "./page-routing";
+
+test("the proxy route patterns match every public page in the locale route tree", () => {
+  const root = resolve("src/app/[locale]");
+  const paths = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^page\.[jt]sx?$/.test(entry.name))
+    .map((entry) => relative(root, entry.parentPath).split(sep))
+    .filter((parts) => !parts.some((part) => part.startsWith("@")))
+    .map((parts) => "/" + parts.filter((part) => !part.startsWith("(")).join("/"));
+  assert.deepEqual(
+    paths.sort(),
+    [...PAGE_ROUTE_PATTERNS, "/[...missing]", LOCALIZED_NOT_FOUND_PATH].sort(),
+  );
+});
 
 afterEach(cleanup);
 

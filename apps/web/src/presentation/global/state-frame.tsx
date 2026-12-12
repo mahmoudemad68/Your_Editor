@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Clapperboard, CircleAlert, FolderClosed } from "lucide-react";
+import type { Language } from "../../contracts/locale";
+import { RestoreDocumentLanguage } from "./restore-document-language";
 import { productLabel } from "../product-label";
 import { globalCopy } from "./copy";
 
@@ -65,14 +67,20 @@ export function StateFrame({
   );
 }
 
-export function UnavailablePage({ demo = false }: { demo?: boolean }) {
+export function UnavailablePage({
+  demo = false,
+  language,
+}: {
+  demo?: boolean;
+  language?: Language;
+}) {
+  const stateText = (name: BilingualKey) =>
+    language ? globalCopy[language][name] : <StateText name={name} />;
   return (
-    <StateFrame
-      title={<StateText name="unavailable" />}
-      message={<StateText name="unavailableBody" />}
-    >
+    <StateFrame title={stateText("unavailable")} message={stateText("unavailableBody")}>
+      {language ? null : <RestoreDocumentLanguage />}
       <a className={stateLink} href={demo ? "/demo" : "/"}>
-        <StateText name={demo ? "scenarios" : "projects"} />
+        {stateText(demo ? "scenarios" : "projects")}
       </a>
     </StateFrame>
   );
