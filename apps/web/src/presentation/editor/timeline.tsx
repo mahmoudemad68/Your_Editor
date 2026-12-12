@@ -21,6 +21,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -194,10 +195,37 @@ function Ruler({
   const tick =
     divisions.find((value) => value * 6n >= visible) ?? ((visible / 6n + hour - 1n) / hour) * hour;
   const count = Number(span / tick) + 1;
+
+  const tickLayer = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const layer = tickLayer.current;
+    if (!layer) return;
+    const labels = Array.from(layer.querySelectorAll<HTMLElement>(".timecode"));
+    const update = () => {
+      // Read the boxes after right-edge alignment. Work backwards to keep the final label
+      // when it crowds its neighbour. Hidden text keeps its box so it can reappear on resize.
+      const bounds = labels.map((label) => label.getBoundingClientRect());
+      let nextLeft = Infinity;
+      for (let index = labels.length - 1; index >= 0; index -= 1) {
+        const { left, right } = bounds[index]!;
+        const overlaps = right > nextLeft;
+        labels[index]!.style.visibility = overlaps ? "hidden" : "";
+        if (!overlaps) nextLeft = left;
+      }
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(layer);
+    // Font loading and text scaling can change label widths without resizing the ruler.
+    for (const label of labels) observer.observe(label);
+    return () => observer.disconnect();
+  }, [span, tick]);
   return (
     <div className="relative h-ui-28 border-b border-border-default bg-surface-sunken">
       {/* Clip only the decorative layer. The scrubber keeps its own focus indicator. */}
       <div
+        ref={tickLayer}
         aria-hidden="true"
         className="absolute inset-0 overflow-clip [container-type:inline-size]"
       >
