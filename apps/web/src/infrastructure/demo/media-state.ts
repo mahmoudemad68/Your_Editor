@@ -99,10 +99,11 @@ export function createDemoMediaState(runtime: DemoRuntime, fixture: DemoFixture)
     addSample: (projectId, options) =>
       demoStep(runtime, "media.addSample", options?.signal, () => {
         if (projectId !== fixture.project.id) return notFound();
+        if (find(projectId, id)) return success({ id, status: "already-present" });
         selection.added = true;
         selection.removed = selection.removed.filter((removed) => removed !== id);
         runtime.writeState(STATE, selection);
-        return success({ id });
+        return success({ id, status: "added" });
       }),
     removeSample: (projectId, mediaId, options) =>
       demoStep(runtime, "media.removeSample", options?.signal, () => {

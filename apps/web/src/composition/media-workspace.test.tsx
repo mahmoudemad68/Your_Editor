@@ -25,13 +25,15 @@ const SOURCE = "demo_media_mixed_language_1";
 const demo = (storage?: Storage) =>
   createDemoWorkspace("mixed-language", { stepMs: 0, storage: storage ?? null })!;
 
-for (const { language, empty, browse, add, confirm } of [
+for (const { language, empty, browse, add, confirm, added, alreadyPresent } of [
   {
     language: "en",
     empty: "No sample media in this project.",
     browse: "Browse scenario sample videos",
     add: "Add sample video",
     confirm: "Add sample source",
+    added: "Sample source added.",
+    alreadyPresent: "The sample is already in the library.",
   },
   {
     language: "ar",
@@ -39,6 +41,8 @@ for (const { language, empty, browse, add, confirm } of [
     browse: "تصفّح الفيديوهات النموذجية للسيناريو",
     add: "إضافة فيديو تجريبي",
     confirm: "إضافة المصدر التجريبي",
+    added: "تمت إضافة المصدر التجريبي.",
+    alreadyPresent: "الفيديو التجريبي موجود بالفعل في المكتبة.",
   },
 ] as const) {
   test(`a new demo project's empty media can show and add scenario samples in ${language}`, async () => {
@@ -67,6 +71,11 @@ for (const { language, empty, browse, add, confirm } of [
       fireEvent.click(screen.getByRole("button", { name: add }));
       fireEvent.click(await screen.findByRole("button", { name: confirm }));
       await screen.findByText("sample-close-up.mp4");
+      assert.ok(screen.getByText(added));
+      fireEvent.click(screen.getByRole("button", { name: confirm }));
+      await screen.findByText(alreadyPresent);
+      assert.equal(screen.queryByText(added), null);
+      assert.equal(screen.getAllByText("sample-close-up.mp4").length, 1);
       assert.ok(screen.getByText(empty));
       assert.equal(document.querySelector('input[type="file"]'), null);
     } finally {

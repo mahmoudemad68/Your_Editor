@@ -105,8 +105,16 @@ export function DemoUpload({
       const result = await api.addSample(projectId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "success") {
-        setMessage(arabic ? "تمت إضافة المصدر التجريبي." : "Sample source added.");
-        onAdded();
+        if (result.data.status === "added") {
+          setMessage(arabic ? "تمت إضافة المصدر التجريبي." : "Sample source added.");
+          onAdded();
+        } else {
+          setMessage(
+            arabic
+              ? "الفيديو التجريبي موجود بالفعل في المكتبة."
+              : "The sample is already in the library.",
+          );
+        }
       } else if (result.kind !== "cancelled") setMessage(result.message);
     } catch {
       if (!controller.signal.aborted) {
@@ -122,8 +130,13 @@ export function DemoUpload({
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        if (next) setMessage("");
+        else request.current?.abort();
+        setOpen(next);
+      }}
       variant="default"
+      closeLabel={arabic ? "إغلاق" : "Close"}
       title={title}
       description={
         arabic
@@ -146,7 +159,12 @@ export function DemoUpload({
         <bdi dir="auto">{displayText(message)}</bdi>
       </p>
       <div className="flex flex-wrap gap-ui-8">
-        <Button size="md" variant="primary" loading={busy} onClick={() => void add()}>
+        <Button
+          size="md"
+          variant="primary"
+          aria-disabled={busy || undefined}
+          onClick={() => void add()}
+        >
           {arabic ? "إضافة المصدر التجريبي" : "Add sample source"}
         </Button>
         {busy && (

@@ -27,6 +27,46 @@ function memoryStorage(): DemoStorage & { keys(): string[] } {
   };
 }
 
+test("demo sample addition reports when the sample is present and can restore it after removal", async () => {
+  const storage = memoryStorage();
+  const original = workspace("podcast-en", { storage });
+  const projectId = DEMO_FIXTURES[0]!.project.id;
+  try {
+    const port = original.demoMedia!;
+    const [first, repeat] = await Promise.all([
+      port.addSample(projectId),
+      port.addSample(projectId),
+    ]);
+    assert.ok(first.kind === "success" && first.data.status === "added");
+    const { id } = first.data;
+    assert.deepEqual(repeat, { kind: "success", data: { id, status: "already-present" } });
+
+    const key = storage.keys().find((entry) => entry.endsWith(":media-library"))!;
+    const stored = storage.getItem(key);
+    assert.ok(stored);
+    const resumed = workspace("podcast-en", { storage });
+    try {
+      const resumedPort = resumed.demoMedia!;
+      assert.deepEqual(await resumedPort.addSample(projectId), repeat);
+      assert.equal(storage.getItem(key), stored);
+      const library = await resumed.media.listMedia(projectId);
+      assert.ok(library.ok && library.data.filter((item) => item.id === id).length === 1);
+
+      assert.equal((await resumedPort.removeSample(projectId, id)).kind, "success");
+      const removed = await resumed.media.listMedia(projectId);
+      assert.ok(removed.ok && !removed.data.some((item) => item.id === id));
+      assert.deepEqual(await resumedPort.addSample(projectId), first);
+      assert.equal(storage.getItem(key), stored);
+      const restored = await resumed.media.listMedia(projectId);
+      assert.deepEqual(restored, library);
+    } finally {
+      resumed.dispose();
+    }
+  } finally {
+    original.dispose();
+  }
+});
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function until(check: () => Promise<boolean>, attempts = 200) {
