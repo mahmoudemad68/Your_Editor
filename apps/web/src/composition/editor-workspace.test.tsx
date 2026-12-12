@@ -164,6 +164,52 @@ test("time axis stays left to right inside a right-to-left interface", async () 
   assert.equal(transport.querySelector("span[aria-label]"), null);
 });
 
+for (const { durationUs, frameRate, visibleLabels, tickCount } of [
+  {
+    durationUs: "5400000",
+    frameRate: { numerator: "30", denominator: "1" },
+    visibleLabels: ["00:00", "00:01", "00:02", "00:03", "00:04", "00:06"],
+    tickCount: 7,
+  },
+  {
+    durationUs: "120000000",
+    frameRate: { numerator: "30000", denominator: "1001" },
+    visibleLabels: ["00:00", "00:30", "01:00", "01:30", "02:00"],
+    tickCount: 5,
+  },
+]) {
+  test(`narrow ruler keeps the last label and every tick at ${durationUs} µs`, async (t) => {
+    // Happy DOM has no layout. Model the measured label box (including its padding)
+    // after the current right-edge translation in a 390px viewport with 24px of gutters.
+    const rulerWidth = 366;
+    const labelWidth = 41;
+    const getRect = HTMLElement.prototype.getBoundingClientRect;
+    t.mock.method(HTMLElement.prototype, "getBoundingClientRect", function (this: HTMLElement) {
+      if (
+        !this.classList.contains("timecode") ||
+        !this.parentElement?.classList.contains("overflow-clip")
+      )
+        return getRect.call(this);
+      const position = (Number.parseFloat(this.style.left) / 100) * rulerWidth;
+      return new window.DOMRect(Math.min(position, rulerWidth - labelWidth), 0, labelWidth, 24);
+    });
+
+    renderLive(liveWorkspace({ reads: [fixture("a", { durationUs, frameRate })] }));
+    await timelineRegion();
+    const ruler = screen
+      .getByRole("slider", { name: "Timeline scrubber" })
+      .parentElement!.querySelector(".overflow-clip")!;
+    const labels = [...ruler.querySelectorAll<HTMLElement>(".timecode")];
+    assert.equal(ruler.children.length - labels.length, tickCount);
+    assert.deepEqual(
+      labels
+        .filter((label) => label.style.visibility !== "hidden")
+        .map((label) => label.textContent),
+      visibleLabels,
+    );
+  });
+}
+
 test("keyboard trim and split use frame-snapped integer microseconds", async () => {
   const live = liveWorkspace();
   renderLive(live);
