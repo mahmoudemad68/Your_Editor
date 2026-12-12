@@ -36,6 +36,7 @@ import { ActivityDrawer } from "./activity-drawer";
 import { AiAssistant } from "./ai-assistant";
 import type { ClipMenuAction } from "./clip-menu";
 import { Inspector } from "./inspector";
+import { PanelDraftContext } from "./panel-draft";
 import { createPreviewClock } from "./preview-clock";
 import { PreviewStage, type PlaybackHandle } from "./preview-stage";
 import { ProjectBar } from "./project-bar";
@@ -542,9 +543,19 @@ export function EditorWorkspace({
   const unsaved = Boolean(
     controller.draft || liveCaptions.dirty || controller.saveState === "saving",
   );
+  const [panelDrafts, setPanelDrafts] = useState<ReadonlySet<string>>(() => new Set());
+  const updatePanelDraft = useCallback((id: string, dirty: boolean) => {
+    setPanelDrafts((previous) => {
+      const next = new Set(previous);
+      if (dirty) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const languageSwitchBlocked = unsaved || panelDrafts.size > 0;
   const preferences = usePreferenceStore();
   useEffect(() => {
-    if (!unsaved) return;
+    if (!languageSwitchBlocked) return;
     const confirmDiscard = (event: BeforeUnloadEvent) => {
       if (!preferences.needsDocumentNavigation()) return;
       event.preventDefault();
@@ -552,7 +563,7 @@ export function EditorWorkspace({
     };
     window.addEventListener("beforeunload", confirmDiscard);
     return () => window.removeEventListener("beforeunload", confirmDiscard);
-  }, [preferences, unsaved]);
+  }, [preferences, languageSwitchBlocked]);
   const exportBlockers: ExportBlocker[] = [
     ...(unsaved ? (["unsaved"] as const) : []),
     ...(conflict ? (["conflict"] as const) : []),
@@ -991,7 +1002,7 @@ export function EditorWorkspace({
         utilities={
           <>
             {workspace ? <GlobalControls home={home} /> : null}
-            <LanguageToggle unsaved={unsaved} />
+            <LanguageToggle unsaved={languageSwitchBlocked} />
           </>
         }
       />
@@ -1057,9 +1068,11 @@ export function EditorWorkspace({
         )}
       </div>
       {activeTool ? (
-        <PanelPortal key={activeTool} target={toolBody}>
-          {renderTool(activeTool)}
-        </PanelPortal>
+        <PanelDraftContext.Provider value={updatePanelDraft}>
+          <PanelPortal key={activeTool} target={toolBody}>
+            {renderTool(activeTool)}
+          </PanelPortal>
+        </PanelDraftContext.Provider>
       ) : null}
       <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
         {timeline}

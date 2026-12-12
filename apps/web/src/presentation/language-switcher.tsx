@@ -40,9 +40,9 @@ export function LanguageToggle({ unsaved = false }: { unsaved?: boolean }) {
         dir={directionFor(buttonLanguage)}
         aria-label={warn ? undefined : target.change}
         aria-describedby={warn ? warning : undefined}
-        onMouseDown={(event) => {
+        onPointerDown={(event) => {
           // Clicking a blocked switch must leave focus and selection in the editor.
-          if ((unsaved || warn) && event.button === 0) event.preventDefault();
+          if ((unsaved || warn) && event.isPrimary && event.button === 0) event.preventDefault();
         }}
         onClick={() => {
           if (warn) setWarn(false);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { usePanelDraft } from "../panel-draft";
 import type { DemoEffect, DemoPanelState } from "../../../contracts/demo-panels-port";
 import { Button } from "../../ui/button";
 import { SearchField } from "../../ui/fields";
@@ -50,6 +51,7 @@ function EffectInspector({
   onSave: SaveDemoEdit;
 }) {
   const [effect, setEffect] = useState(initial);
+  usePanelDraft(JSON.stringify(effect) !== JSON.stringify(initial));
   const label = EFFECTS.find((entry) => entry.initial.kind === effect.kind)?.name;
   return (
     <fieldset disabled={disabled} className={panelCard}>

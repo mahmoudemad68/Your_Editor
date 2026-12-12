@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePanelDraft } from "../panel-draft";
 import {
   DEFAULT_DEMO_MIX,
   DEMO_MUSIC,
@@ -54,6 +55,12 @@ function MixControls({
   const [musicGain, setMusicGain] = useState(current.musicGain);
   const [ducking, setDucking] = useState(current.ducking);
   const [noiseReduction, setNoiseReduction] = useState(current.noiseReduction);
+  usePanelDraft(
+    dialogueGain !== current.dialogueGain ||
+      musicGain !== current.musicGain ||
+      ducking !== current.ducking ||
+      noiseReduction !== current.noiseReduction,
+  );
   // The demonstration uses authored sample peaks and a simple peak-sum estimate.
   const musicPeak = current.music ? 10 ** ((-9 + musicGain - (ducking ? 6 : 0)) / 20) : 0;
   const voicePeak = 10 ** ((-2 + dialogueGain - (noiseReduction ? 1 : 0)) / 20);
