@@ -4,6 +4,7 @@
 - **Date:** 2026-12-12
 - **Direction approved by:** Project Owner, 2026-12-11. The approval covers cookie-based EN/AR selection that keeps the user-facing URLs, and is conditional on Technical Advisor consultation and this record.
 - **Amended:** 2026-12-12 after UI-L1 probe evidence (decision 1 route classification; decision 6 `Vary`).
+- **Approved for implementation:** Project Owner, 2026-12-12. Both amendments are approved: `no-store` instead of `Vary: Cookie` from the app, and per-locale SSG (`●`).
 - **Acceptance:** this record is Proposed until the Owner accepts it. The implementation (UI-L1) and its QA (UI-QL1) are the evidence for acceptance.
 
 ## Context
@@ -68,7 +69,16 @@ Prototype probes run for the Advisor (UI-A2), recorded in `.local/ui-program/adv
 6. **Caching.**
    - Every cookie-selected HTML and RSC response, public pages included, carries `Cache-Control: private, no-store`.
    - The isolation control is `no-store`: no shared or browser HTTP cache may store these responses, so none can serve one locale's or one user's response to another request.
-   - `Vary` is defence in depth, not the control. Next.js 16.4.1's App Router page runtime replaces any `Vary` set in `proxy.ts` with its own list (`rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch`, plus `Accept-Encoding`), so `Cookie` cannot be added from the app without a custom server or framework patch. Both are rejected. UI-L1 evidence: `.local/ui-program/evidence/ui-l1/report.md`. If the Owner's ingress caches at all, it adds `Vary: Cookie` or bypasses cache for page responses there.
+   - `Vary` is defence in depth, not the control. Next.js 16.4.1's App Router page runtime replaces any `Vary` set in `proxy.ts` with its own list (`rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch`, plus `Accept-Encoding`), so `Cookie` cannot be added from the app without a custom server or framework patch. Both are rejected. UI-L1 evidence: `.local/ui-program/evidence/ui-l1/report.md`. `Vary: Cookie` alone is never treated as sufficient protection for authenticated or personalized content. Framework-required `Vary` values are preserved. Immutable static assets (`/_next/static/…`) keep their own long-lived caching, independent of page responses.
+   - Ingress cache configuration is a mandatory staging verification item, deferred until staging by Owner decision, 2026-12-12. Before staging:
+     - identify the actual ingress, reverse proxy, CDN and cache layers;
+     - prefer bypassing cache for locale-dependent application pages;
+     - preserve `private, no-store`;
+     - use a locale-aware cache key only if eligible public pages are ever cached;
+     - verify Arabic/English isolation through the deployed ingress.
+
+     No infrastructure or production ingress change is made without separate authorization.
+
    - Shared prerender output is keyed by locale path and never contains user data.
    - The final headers are verified at the ingress before staging is enabled.
 7. **Direction.**
@@ -91,8 +101,9 @@ UI-QL1 verifies, on the production standalone build:
 
 - the initial render in both languages;
 - switching, cookie persistence, refresh and deep links;
-- cross-user and cross-locale cache isolation, including the response headers;
-- an invalid, oversized or duplicated cookie falling back to English;
+- cross-user and cross-locale cache isolation, including the response headers and consecutive Arabic and English requests to the same URL;
+- a missing, malformed, unsupported, oversized or duplicated cookie falling back to English;
+- `/_next/static` assets keeping their immutable caching;
 - authentication and CSRF unchanged;
 - hydration consistency;
 - RTL layouts and mixed-language content;
