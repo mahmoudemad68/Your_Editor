@@ -67,7 +67,8 @@ COPY workers/media-worker/build-ffmpeg.sh /tmp/build-ffmpeg.sh
 RUN chmod 0755 /tmp/build-ffmpeg.sh && /tmp/build-ffmpeg.sh
 
 FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS runtime
-RUN apt-get update \
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && apt-get update \
     && apt-get install -y --no-install-recommends libx264-164 libvpx9 libopus0 \
     && rm -rf /var/lib/apt/lists/* \
     && if dpkg -s libxml2 >/dev/null 2>&1; then echo "libxml2 must not be installed" >&2; exit 1; fi \
