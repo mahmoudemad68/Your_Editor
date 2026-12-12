@@ -11,7 +11,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Progress } from "../ui/progress";
 import { useWorkspace } from "../workspace/workspace-provider";
-import { useArabicMedia } from "./media-language";
+import { demoAddSampleVideoLabel, useArabicMedia } from "./media-language";
 
 export function MediaPanel({
   project,
@@ -88,6 +88,8 @@ function DemoUpload({
   projectId: string;
   onAdded: () => void;
 }) {
+  const arabic = useArabicMedia();
+  const title = demoAddSampleVideoLabel(arabic);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,11 +105,13 @@ function DemoUpload({
       const result = await api.addSample(projectId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "success") {
-        setMessage("Sample source added.");
+        setMessage(arabic ? "تمت إضافة المصدر التجريبي." : "Sample source added.");
         onAdded();
       } else if (result.kind !== "cancelled") setMessage(result.message);
     } catch {
-      if (!controller.signal.aborted) setMessage("The sample could not be added.");
+      if (!controller.signal.aborted) {
+        setMessage(arabic ? "تعذّرت إضافة المصدر التجريبي." : "The sample could not be added.");
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -120,25 +124,34 @@ function DemoUpload({
       open={open}
       onOpenChange={setOpen}
       variant="default"
-      title="Add sample video"
-      description="Add a prepared fixture to this demo project. The demo never reads files from your device."
+      title={title}
+      description={
+        arabic
+          ? "أضف فيديو جاهزًا إلى هذا المشروع التجريبي. لا يقرأ العرض التجريبي ملفات من جهازك."
+          : "Add a prepared fixture to this demo project. The demo never reads files from your device."
+      }
       trigger={
         <Button size="lg" variant="primary">
-          Add sample video
+          {title}
         </Button>
       }
     >
-      {busy && <Progress label="Adding sample video" state="indeterminate" />}
+      {busy && (
+        <Progress
+          label={arabic ? "جارٍ إضافة الفيديو التجريبي" : "Adding sample video"}
+          state="indeterminate"
+        />
+      )}
       <p className="ui-body mb-ui-12 text-text-secondary" role="status">
         <bdi dir="auto">{displayText(message)}</bdi>
       </p>
       <div className="flex flex-wrap gap-ui-8">
         <Button size="md" variant="primary" loading={busy} onClick={() => void add()}>
-          Add sample source
+          {arabic ? "إضافة المصدر التجريبي" : "Add sample source"}
         </Button>
         {busy && (
           <Button size="md" onClick={() => request.current?.abort()}>
-            Cancel
+            {arabic ? "إلغاء" : "Cancel"}
           </Button>
         )}
       </div>
