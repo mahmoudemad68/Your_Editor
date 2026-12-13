@@ -10,9 +10,18 @@ export function localeCookieEntries(header: string): string[] {
   return header.split(";").filter((entry) => entry.split("=", 1)[0]?.trim() === LOCALE_COOKIE);
 }
 
-export function languageFromCookie(header: string): Language {
+export function readLocaleCookie(header: string): Language | undefined {
   // RequestCookies collapses duplicate names and decodes their values. Check the wire value
-  // directly so duplicate, escaped and malformed choices all take the default.
-  const values = localeCookieEntries(header);
-  return values.length === 1 && values[0]?.trimStart() === `${LOCALE_COOKIE}=ar` ? "ar" : "en";
+  // directly so duplicate, escaped and malformed choices are rejected.
+  const entries = localeCookieEntries(header);
+  if (entries.length !== 1) return undefined;
+  const entry = entries[0]?.trimStart();
+  const prefix = `${LOCALE_COOKIE}=`;
+  if (!entry?.startsWith(prefix)) return undefined;
+  const value = entry.slice(prefix.length);
+  return isLanguage(value) ? value : undefined;
+}
+
+export function languageFromCookie(header: string): Language {
+  return readLocaleCookie(header) ?? "en";
 }

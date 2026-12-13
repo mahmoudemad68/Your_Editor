@@ -20,6 +20,7 @@ import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { EditorApi } from "../../editor-contract";
 import type { LibraryItem } from "../../media-library-contract";
+import type { ProjectRecord } from "../../project-contract";
 import { CaptionControlsForm, useCaptionControls } from "../caption-controls";
 import { cn } from "../cn";
 import type { ExportBlocker } from "../export/export-model";
@@ -183,8 +184,18 @@ export function EditorWorkspace({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [flags, setFlags] = useState<Record<string, LaneFlags>>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const [project, setProject] = useState<{ name: string; role: string | null } | null>(null);
+  const [projectLookup, setProjectLookup] = useState<{
+    projects: WorkspaceCapabilities["projects"];
+    projectId: string;
+    project: ProjectRecord | null;
+  } | null>(null);
   const [mediaItems, setMediaItems] = useState<readonly LibraryItem[] | null>(null);
+  const projects = workspace?.projects;
+  const currentProjectLookup =
+    projectLookup?.projects === projects && projectLookup?.projectId === projectId
+      ? projectLookup
+      : null;
+  const project = currentProjectLookup?.project ?? null;
 
   const layout = useEditorLayout((next, previous) => {
     const active = previous === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
@@ -203,18 +214,20 @@ export function EditorWorkspace({
   });
 
   useEffect(() => {
-    const projects = workspace?.projects;
     if (!projects) return;
     let alive = true;
-    void projects.listProjects().then((result) => {
-      if (!alive || !result.ok) return;
-      const found = result.data.find((item) => item.id === projectId);
-      if (found) setProject({ name: found.name, role: found.role });
-    });
+    const settle = (project: ProjectRecord | null) => {
+      if (alive) setProjectLookup({ projects, projectId, project });
+    };
+    void projects.listProjects().then(
+      (result) =>
+        settle(result.ok ? (result.data.find((item) => item.id === projectId) ?? null) : null),
+      () => settle(null),
+    );
     return () => {
       alive = false;
     };
-  }, [workspace, projectId]);
+  }, [projects, projectId]);
 
   useEffect(() => {
     if (!notice) return;
@@ -573,7 +586,13 @@ export function EditorWorkspace({
       ? `/demo/workspaces/${encodeURIComponent(workspace.mode.scenarioId)}`
       : "/";
   const creatingMedia = chosenMedia ?? mediaId;
-  const loadFailed = !stored && !controller.loading && Boolean(error) && Boolean(initialTimelineId);
+  const reloadId = stored?.timeline.id ?? initialTimelineId;
+  const timelineLoading = !stored && (controller.loading || controller.pending === "reload");
+  const loadFailed = !stored && !timelineLoading && Boolean(error) && Boolean(initialTimelineId);
+  const reloadTimeline =
+    reloadId && !controller.loading && !(conflict && stored)
+      ? () => void controller.load(reloadId)
+      : null;
 
   const statusArea = (
     <>
@@ -668,7 +687,7 @@ export function EditorWorkspace({
     />
   ) : (
     <div className="grid gap-ui-8 p-ui-12">
-      {controller.loading ? (
+      {timelineLoading ? (
         <>
           <Skeleton kind="text-block" />
           <Skeleton kind="text-block" />
@@ -810,7 +829,7 @@ export function EditorWorkspace({
       media={workspace?.media ?? null}
       handle={playback}
     />
-  ) : controller.loading ? (
+  ) : timelineLoading ? (
     <div aria-hidden="true" className="grid h-full place-items-center p-ui-16">
       <Skeleton kind="card" className="h-full w-full max-w-md" />
     </div>
@@ -819,17 +838,13 @@ export function EditorWorkspace({
       <ErrorState
         context="media"
         title="The timeline could not be loaded"
-        description={
-          <span role="alert" className="block">
-            {error}
-          </span>
-        }
+        description={<span role="alert">{error}</span>}
         action={
-          initialTimelineId ? (
+          reloadTimeline ? (
             <Button
               variant="secondary"
               disabled={Boolean(guard("reload"))}
-              onClick={() => void controller.load(initialTimelineId)}
+              onClick={reloadTimeline}
             >
               Retry
             </Button>
@@ -925,11 +940,11 @@ export function EditorWorkspace({
   ) : (
     <section
       aria-label="Empty timeline"
-      aria-busy={controller.loading || undefined}
+      aria-busy={timelineLoading || undefined}
       className="grid content-start gap-ui-8 border-t border-border-default bg-bg p-ui-12"
     >
       <h2 className="text-base font-semibold">Timeline</h2>
-      {controller.loading ? (
+      {timelineLoading ? (
         <>
           <Skeleton kind="list-row" />
           <Skeleton kind="list-row" />
@@ -975,8 +990,10 @@ export function EditorWorkspace({
         projectName={projectName}
         backHref={backHref}
         role={project?.role ?? null}
-        saveState={loadFailed ? "unloaded" : saveState}
+        projectPending={Boolean(projects && !currentProjectLookup)}
+        saveState={timelineLoading ? "loading" : loadFailed ? "unloaded" : saveState}
         version={stored ? stored.stateSha256.slice(-8) : null}
+        hasTimeline={Boolean(reloadId)}
         undo={{
           disabled: Boolean(undoReason),
           reason: undoReason,
@@ -987,7 +1004,7 @@ export function EditorWorkspace({
           reason: redoReason,
           run: () => void controller.step("redo"),
         }}
-        onReload={stored && !conflict ? () => void controller.load(stored.timeline.id) : null}
+        onReload={reloadTimeline}
         reloadDisabled={Boolean(guard("reload"))}
         onPreview={() =>
           previewRegion.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus()

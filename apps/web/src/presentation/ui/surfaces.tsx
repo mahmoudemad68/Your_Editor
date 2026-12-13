@@ -2,6 +2,7 @@ import { cva } from "class-variance-authority";
 import { ChevronRight, CircleAlert, Film, FolderOpen, Search, UserRound } from "lucide-react";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import { cn } from "../cn";
+import { Tooltip } from "./tooltip";
 
 export interface AvatarProps {
   name: string;
@@ -54,16 +55,29 @@ export function Kbd({ className, children, ...props }: ComponentPropsWithoutRef<
 
 export interface BreadcrumbProps {
   label: string;
-  items: readonly { label: ReactNode; href?: string }[];
+  items: readonly { label: ReactNode; href?: string; truncate?: boolean }[];
   className?: string;
+  singleLine?: boolean;
 }
 
-export function Breadcrumb({ label, items, className }: BreadcrumbProps) {
+export function Breadcrumb({ label, items, className, singleLine }: BreadcrumbProps) {
   return (
     <nav aria-label={label} className={className}>
-      <ol className="ui-label flex flex-wrap items-center gap-ui-4 text-text-secondary">
+      <ol
+        className={cn(
+          "ui-label flex items-center gap-ui-4 text-text-secondary",
+          !singleLine && "flex-wrap",
+        )}
+      >
         {items.map((item, index) => (
-          <li key={index} className="inline-flex min-w-0 items-center gap-ui-4">
+          <li
+            key={index}
+            className={cn(
+              "inline-flex min-w-0 items-center gap-ui-4",
+              singleLine && !item.truncate && "shrink-0 whitespace-nowrap",
+              item.truncate && "[&>span]:[min-inline-size:0]",
+            )}
+          >
             {index > 0 && (
               <ChevronRight
                 size={14}
@@ -77,12 +91,7 @@ export function Breadcrumb({ label, items, className }: BreadcrumbProps) {
                 {item.label}
               </span>
             ) : item.href ? (
-              <a
-                href={item.href}
-                className="inline-flex min-h-ui-24 min-w-ui-24 items-center rounded-4 px-ui-4 underline underline-offset-2 hover:text-text-primary"
-              >
-                {item.label}
-              </a>
+              <BreadcrumbLink href={item.href} label={item.label} truncate={item.truncate} />
             ) : (
               <span className="px-ui-4">{item.label}</span>
             )}
@@ -90,6 +99,46 @@ export function Breadcrumb({ label, items, className }: BreadcrumbProps) {
         ))}
       </ol>
     </nav>
+  );
+}
+
+function BreadcrumbLink({
+  href,
+  label,
+  truncate,
+}: {
+  href: string;
+  label: ReactNode;
+  truncate?: boolean;
+}) {
+  const link = (
+    <a
+      href={href}
+      className="inline-flex min-h-ui-24 min-w-ui-24 items-center rounded-4 px-ui-4 underline underline-offset-2 hover:text-text-primary"
+    >
+      {truncate ? (
+        <bdi dir="auto" className="truncate">
+          {label}
+        </bdi>
+      ) : (
+        label
+      )}
+    </a>
+  );
+  return truncate ? (
+    <Tooltip
+      placement="below"
+      describesTrigger={false}
+      content={
+        <bdi dir="auto" className="wrap-anywhere">
+          {label}
+        </bdi>
+      }
+    >
+      {link}
+    </Tooltip>
+  ) : (
+    link
   );
 }
 
