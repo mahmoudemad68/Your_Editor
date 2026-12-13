@@ -19,6 +19,8 @@ export function createDemoMediaAdapter(
     produce: () => ApiResult<T>,
   ): Promise<ApiResult<T>> {
     if (!(await runtime.wait(signal))) return cancelledApiResult();
+    await media.ready;
+    if (runtime.disposed || signal?.aborted) return cancelledApiResult();
     return scriptedApiResult<T>(runtime.outcome(operation)) ?? produce();
   }
   return {

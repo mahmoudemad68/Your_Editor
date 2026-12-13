@@ -1,5 +1,5 @@
 import { createSampleRunArchive } from "./run-archive";
-import { createDemoMediaState, type DemoMediaLocks } from "./media-state";
+import { createDemoMediaState } from "./media-state";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import { DEMO_LABEL, type DemoWorkspaceMode } from "../../contracts/workspace-mode";
 import { DemoActivity } from "./activity";
@@ -26,12 +26,13 @@ export interface DemoWorkspaceOptions {
   readonly script?: DemoScript;
   readonly stepMs?: number;
   readonly storage?: DemoStorage | null;
-  readonly mediaLocks?: DemoMediaLocks | null;
+  readonly mediaIndexedDB?: IDBFactory | null;
 }
 
 export interface DemoWorkspace extends WorkspaceCapabilities {
   readonly mode: DemoWorkspaceMode;
   readonly sampleProjectId: string;
+  readonly mediaReady: Promise<void>;
   /** Exposed for tests and diagnostics: zero once disposed. */
   readonly runtime: Pick<DemoRuntime, "pendingTimers" | "disposed">;
 }
@@ -56,7 +57,7 @@ export function createDemoWorkspace(
   });
   const timelines = new DemoTimelineState(fixture);
   const activity = new DemoActivity();
-  const media = createDemoMediaState(runtime, fixture, storage, options.mediaLocks);
+  const media = createDemoMediaState(runtime, fixture, storage, options.mediaIndexedDB);
   const archive = createSampleRunArchive(runtime, fixture);
   const jobEvents = createDemoJobEventStream(runtime);
   const exportsSimulator = new DemoExportSimulator(
@@ -70,6 +71,7 @@ export function createDemoWorkspace(
     mode: { kind: "demo", label: DEMO_LABEL, scenarioId, provenance: fixture.provenance },
     projects: createDemoProjectAdapter(runtime, fixture, media),
     demoMedia: media.port,
+    mediaReady: media.ready,
     media: createDemoMediaAdapter(runtime, fixture, media),
     editor: createDemoEditorAdapter(runtime, fixture, timelines, exportsSimulator),
     jobs: createDemoJobStatusAdapter(runtime),

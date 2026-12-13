@@ -9,3 +9,7 @@ export function useArabicMedia() {
 export function demoAddSampleVideoLabel(arabic: boolean) {
   return arabic ? "إضافة فيديو تجريبي" : "Add sample video";
 }
+
+export function demoRemovedSampleMessage(arabic: boolean) {
+  return arabic ? "تمت إزالة المصدر التجريبي." : "Sample source removed.";
+}

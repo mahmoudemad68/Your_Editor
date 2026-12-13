@@ -284,6 +284,7 @@ function ScenarioMediaList({ projectId }: { projectId: string }) {
   const [result, setResult] = useState<ApiResult<readonly LibraryItem[]> | null>(null);
   const [revision, setRevision] = useState(0);
   const reload = () => setRevision((value) => value + 1);
+  useEffect(() => demoMedia?.subscribe(() => setRevision((value) => value + 1)), [demoMedia]);
   useEffect(() => {
     const controller = new AbortController();
     void media.listMedia(projectId, { signal: controller.signal }).then((next) => {

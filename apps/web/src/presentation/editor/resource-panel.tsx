@@ -11,7 +11,7 @@ import {
   Shapes,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
@@ -20,6 +20,7 @@ import Link from "../locale-link";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { SearchField } from "../ui/fields";
+import { useOptionalWorkspace } from "../workspace/workspace-provider";
 import { timecode, type FrameRate, type TimelineClipData } from "./time";
 
 export type ResourceKind = "media" | "analysis" | "captions" | "effects" | "audio" | "graphics";
@@ -118,28 +119,35 @@ function MediaPanel({
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
-  const requested = useRef(false);
+  const demoMedia = useOptionalWorkspace()?.demoMedia;
+  const needsLoad = Boolean(demoMedia || !items);
 
   useEffect(() => {
-    if (!media || requested.current || items) return;
-    requested.current = true;
-    const controller = new AbortController();
-    setState("loading");
-    void media.listMedia(projectId, { signal: controller.signal }).then((result) => {
-      if (controller.signal.aborted) return;
-      if (result.ok) {
-        setItems(result.data);
-        setState("idle");
-      } else {
-        setState("error");
-        setMessage(result.message);
-      }
-    });
-    return () => {
-      controller.abort();
-      requested.current = false;
+    if (!media || !needsLoad) return;
+    let request: AbortController | undefined;
+    const load = () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      setState("loading");
+      void media.listMedia(projectId, { signal: controller.signal }).then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.ok) {
+          setItems(result.data);
+          setState("idle");
+        } else {
+          setState("error");
+          setMessage(result.message);
+        }
+      });
     };
-  }, [media, projectId, items, setItems]);
+    load();
+    const stop = demoMedia?.subscribe(load);
+    return () => {
+      stop?.();
+      request?.abort();
+    };
+  }, [demoMedia, media, projectId, needsLoad, setItems]);
 
   const filtered = useMemo(
     () =>

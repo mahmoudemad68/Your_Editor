@@ -88,8 +88,14 @@ function DemoWorkspaceBoundary({
   const [state, setState] = useState<DemoState>({ status: "loading" });
   useEffect(() => {
     const created = createDemoWorkspace(scenarioId, { storage: browserDemoStorage() });
-    setState(created ? { status: "ready", capabilities: created } : { status: "failed" });
-    return () => created?.dispose();
+    if (!created) {
+      setState({ status: "failed" });
+      return;
+    }
+    void created.mediaReady.then(() => {
+      if (!created.runtime.disposed) setState({ status: "ready", capabilities: created });
+    });
+    return () => created.dispose();
   }, [scenarioId]);
 
   if (state.status === "ready")

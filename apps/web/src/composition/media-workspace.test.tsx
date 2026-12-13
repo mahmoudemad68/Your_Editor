@@ -1,4 +1,5 @@
 import "../presentation/dom-setup";
+import { IDBFactory } from "fake-indexeddb";
 import type { InspectionJob } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
@@ -25,11 +26,11 @@ afterEach(() => {
 
 const PROJECT = "demo_project_mixed_language";
 const SOURCE = "demo_media_mixed_language_1";
-const demo = (storage = window.localStorage) =>
+const demo = (storage = window.localStorage, mediaIndexedDB = new IDBFactory()) =>
   createDemoWorkspace("mixed-language", {
     stepMs: 0,
     storage,
-    mediaLocks: { request: (_name, _options, callback) => Promise.resolve(callback()) },
+    mediaIndexedDB,
   })!;
 
 for (const { language, empty, browse, add, confirm, added, alreadyPresent } of [
@@ -161,7 +162,8 @@ test("demo run history renders authored items and exposes independent per-change
 
 test("demo media removal is scenario-scoped and removes details and analysis", async () => {
   const storage = window.localStorage;
-  const first = demo(storage);
+  const factory = new IDBFactory();
+  const first = demo(storage, factory);
   try {
     assert.equal(
       (await first.demoMedia!.removeSample("demo_project_podcast_en", SOURCE)).kind,
@@ -170,7 +172,7 @@ test("demo media removal is scenario-scoped and removes details and analysis", a
     assert.equal((await first.demoMedia!.removeSample(PROJECT, SOURCE)).kind, "success");
     assert.equal((await first.projects.getMediaDetails(PROJECT, SOURCE)).ok, false);
     assert.equal((await first.analysis.readOverview(PROJECT, SOURCE)).kind, "not-found");
-    const resumed = demo(storage);
+    const resumed = demo(storage, factory);
     try {
       const library = await resumed.media.listMedia(PROJECT);
       assert.ok(library.ok && !library.data.some((item) => item.id === SOURCE));

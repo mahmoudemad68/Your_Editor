@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { IDBDatabase, IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { test, type TestContext } from "node:test";
 import { DEMO_FIXTURES } from "./fixtures";
 import type { DemoStorage } from "./runtime";
@@ -35,151 +36,265 @@ const sampleId = `${originalId}_sample`;
 const added = { kind: "success", data: { id: sampleId, status: "added" } };
 const alreadyPresent = { kind: "success", data: { id: sampleId, status: "already-present" } };
 
+function openMediaDatabase(factory: IDBFactory, version = 1): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = factory.open("editagent-demo:media-selection", version);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
 function mediaWorkspaces(t: TestContext) {
+  const factory = new IDBFactory();
   const storage = memoryStorage();
-  const read = t.mock.method(storage, "getItem");
-  const write = t.mock.method(storage, "setItem");
-  const pending: string[] = [];
-  const tails = new Map<string, Promise<unknown>>();
-  const locks = {
-    request<T>(name: string, { mode }: LockOptions, callback: () => T): Promise<Awaited<T>> {
-      assert.equal(mode, "exclusive");
-      pending.push(name);
-      const result = (tails.get(name) ?? Promise.resolve()).then(() => {
-        pending.splice(pending.indexOf(name), 1);
-        return callback();
-      });
-      tails.set(
-        name,
-        result.catch(() => undefined),
-      );
-      return Promise.resolve(result);
-    },
-  };
-  const open = (mediaLocks: typeof locks | null = locks) => {
-    const instance = workspace(podcast.scenarioId, { mediaLocks, storage });
+  const open = (mediaIndexedDB: IDBFactory | null | undefined = factory) => {
+    const instance = workspace(podcast.scenarioId, { mediaIndexedDB, storage });
     t.after(() => instance.dispose());
-    return { port: instance.demoMedia!, media: instance.media };
-  };
-  const hold = async () => {
-    let enter!: () => void;
-    let release!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      enter = resolve;
-    });
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const holder = locks.request(mediaKey, { mode: "exclusive" }, () => {
-      enter();
-      return gate;
-    });
-    await entered;
-    t.after(release);
-    return async () => {
-      release();
-      await holder;
-    };
+    return { port: instance.demoMedia!, media: instance.media, ready: instance.mediaReady };
   };
   const list = async ({ media }: ReturnType<typeof open>) => {
     const result = await media.listMedia(projectId);
     assert.ok(result.ok);
     return result.data.map(({ id }) => id);
   };
-  return { open, hold, list, pending, read, storage, write };
+
+  async function hold() {
+    const db = await openMediaDatabase(factory);
+    const transaction = db.transaction("selections", "readwrite");
+    t.after(() => db.close());
+    const store = transaction.objectStore("selections");
+    let held = true;
+    const settled = new Promise<void>((resolve) => {
+      transaction.oncomplete = () => resolve();
+    });
+    function keepAlive() {
+      if (held) store.get(mediaKey).onsuccess = keepAlive;
+    }
+    keepAlive();
+    t.after(() => {
+      held = false;
+    });
+    return async () => {
+      held = false;
+      await settled;
+      db.close();
+    };
+  }
+
+  return { factory, open, list, storage, hold };
 }
 
-test("a previously open demo workspace refreshes an already-present sample without a second write", async (t) => {
-  const { open, list, storage, write } = mediaWorkspaces(t);
-  const first = open();
-  const second = open();
-  assert.deepEqual(await first.port.addSample(projectId), added);
-  const bytes = storage.getItem(mediaKey);
-  assert.ok(bytes);
-  assert.deepEqual(await list(second), [originalId]);
-  assert.deepEqual(await second.port.addSample(projectId), alreadyPresent);
-  assert.equal(storage.getItem(mediaKey), bytes);
-  assert.equal(write.mock.callCount(), 1);
-  assert.deepEqual(await list(second), [originalId, sampleId]);
-});
+for (const firstTab of ["a", "b"] as const) {
+  test(`overlapping additions in order ${firstTab} first commit exactly one write`, async (t) => {
+    const { open, hold, list } = mediaWorkspaces(t);
+    const tabs = { a: open(), b: open() };
+    await Promise.all(Object.values(tabs).map((tab) => tab.ready));
+    const release = await hold();
+    const write = t.mock.method(IDBObjectStore.prototype, "put");
+    const transactions = t.mock.method(IDBDatabase.prototype, "transaction");
+    const a = tabs[firstTab].port.addSample(projectId);
+    await until(async () => transactions.mock.callCount() === 1);
+    const b = tabs[firstTab === "a" ? "b" : "a"].port.addSample(projectId);
+    await until(async () => transactions.mock.callCount() === 2);
+    const connections = transactions.mock.calls.map(({ this: db }) => db);
+    assert.notEqual(connections[0], connections[1]);
+    assert.equal(write.mock.callCount(), 0);
+    await release();
+    assert.deepEqual(await Promise.all([a, b]), [added, alreadyPresent]);
+    assert.equal(write.mock.callCount(), 1);
+    assert.deepEqual(await list(open()), [originalId, sampleId]);
+  });
+}
 
-test("two demo additions queue on the full media key before reading and only one persists", async (t) => {
-  const { open, hold, pending, read, write } = mediaWorkspaces(t);
-  const first = open();
-  const second = open();
-  const release = await hold();
-  const readsBefore = read.mock.callCount();
-  const a = first.port.addSample(projectId);
-  const b = second.port.addSample(projectId);
-  await until(async () => pending.length === 2);
-  assert.deepEqual(pending, [mediaKey, mediaKey]);
-  assert.equal(read.mock.callCount(), readsBefore);
-  assert.equal(write.mock.callCount(), 0);
-  await release();
-  const outcomes = await Promise.all([a, b]);
-  assert.equal(outcomes.filter((result) => result.kind === "success").length, 2);
-  assert.deepEqual(
-    outcomes.flatMap((result) => (result.kind === "success" ? [result.data.status] : [])).sort(),
-    ["added", "already-present"],
-  );
-  assert.equal(write.mock.callCount(), 1);
-});
+for (const removeFirst of [true, false]) {
+  test(`overlapping removal and addition preserve both effects (remove first ${removeFirst})`, async (t) => {
+    const { open, hold, list } = mediaWorkspaces(t);
+    const first = open();
+    const second = open();
+    await Promise.all([first.ready, second.ready]);
+    const release = await hold();
+    const transactions = t.mock.method(IDBDatabase.prototype, "transaction");
+    const remove = () => first.port.removeSample(projectId, originalId);
+    const add = () => second.port.addSample(projectId);
+    const a = removeFirst ? remove() : add();
+    await until(async () => transactions.mock.callCount() === 1);
+    const b = removeFirst ? add() : remove();
+    await until(async () => transactions.mock.callCount() === 2);
+    await release();
+    const removed = { kind: "success", data: undefined };
+    assert.deepEqual(await Promise.all([a, b]), removeFirst ? [removed, added] : [added, removed]);
+    assert.deepEqual(await list(open()), [sampleId]);
+  });
+}
 
-test("a demo workspace that still displays a removed sample restores it exactly once", async (t) => {
-  const { open, list, storage, write } = mediaWorkspaces(t);
+test("adding from a second connection restores a previously removed sample", async (t) => {
+  const { open, list, storage } = mediaWorkspaces(t);
   storage.setItem(mediaKey, '{"added":true,"removed":[]}');
-  const first = open();
-  const stale = open();
-  assert.equal((await first.port.removeSample(projectId, sampleId)).kind, "success");
-  assert.deepEqual(await list(stale), [originalId, sampleId]);
-  assert.deepEqual(await stale.port.addSample(projectId), added);
-  assert.equal(write.mock.callCount(), 3);
+  const a = open();
+  const b = open();
+  assert.deepEqual(await list(b), [originalId, sampleId]);
+  assert.equal((await a.port.removeSample(projectId, sampleId)).kind, "success");
+  assert.deepEqual(await b.port.addSample(projectId), added);
   assert.deepEqual(await list(open()), [originalId, sampleId]);
 });
 
-test("a competing demo removal and addition preserve both edits", async (t) => {
-  const { open, hold, list, pending, storage, write } = mediaWorkspaces(t);
-  const first = open();
-  const second = open();
-  const release = await hold();
-  const remove = first.port.removeSample(projectId, originalId);
-  const add = second.port.addSample(projectId);
-  await until(async () => pending.length === 2);
-  assert.deepEqual(pending, [mediaKey, mediaKey]);
-  assert.equal(write.mock.callCount(), 0);
-  await release();
-  assert.equal((await remove).kind, "success");
-  assert.deepEqual(await add, added);
-  assert.deepEqual(JSON.parse(storage.getItem(mediaKey)!), { added: true, removed: [originalId] });
+for (const resetFirst of [true, false]) {
+  test(`reset and add share the same queue (reset first ${resetFirst})`, async (t) => {
+    const { open, hold, list, storage } = mediaWorkspaces(t);
+    storage.setItem(mediaKey, '{"added":false,"removed":["' + originalId + '"]}');
+    const a = open();
+    const b = open();
+    await Promise.all([a.ready, b.ready]);
+    const release = await hold();
+    const transactions = t.mock.method(IDBDatabase.prototype, "transaction");
+    const reset = () => a.port.resetSelection();
+    const add = () => b.port.addSample(projectId);
+    const first = resetFirst ? reset() : add();
+    await until(async () => transactions.mock.callCount() === 1);
+    const second = resetFirst ? add() : reset();
+    await until(async () => transactions.mock.callCount() === 2);
+    await release();
+    assert.equal((await first).kind, "success");
+    assert.equal((await second).kind, "success");
+    assert.deepEqual(await list(open()), resetFirst ? [originalId, sampleId] : [originalId]);
+  });
+}
+
+for (const { label, legacy, ids } of [
+  {
+    label: "valid",
+    legacy: JSON.stringify({ added: true, removed: [originalId] }),
+    ids: [sampleId],
+  },
+  { label: "invalid shape", legacy: '{"added":true,"removed":[42]}', ids: [originalId] },
+  { label: "malformed JSON", legacy: "{", ids: [originalId] },
+  { label: "absent", legacy: null, ids: [originalId] },
+]) {
+  test(`concurrent first-open retires ${label} legacy media exactly once`, async (t) => {
+    const { open, list, storage } = mediaWorkspaces(t);
+    if (legacy !== null) storage.setItem(mediaKey, legacy);
+    const read = t.mock.method(storage, "getItem");
+    const write = t.mock.method(IDBObjectStore.prototype, "put");
+    assert.deepEqual(await Promise.all([list(open()), list(open())]), [ids, ids]);
+    assert.equal(read.mock.calls.filter(({ arguments: [key] }) => key === mediaKey).length, 1);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(storage.getItem(mediaKey), legacy);
+    storage.setItem(mediaKey, '{"added":true,"removed":[]}');
+    assert.deepEqual(await list(open()), ids);
+    assert.equal(write.mock.callCount(), 1);
+  });
+}
+
+test("an aborted first migration preserves legacy bytes for the next open", async (t) => {
+  const { open, list, storage } = mediaWorkspaces(t);
+  const legacy = JSON.stringify({ added: true, removed: [originalId] });
+  storage.setItem(mediaKey, legacy);
+  const deletePut = t.mock.method(IDBObjectStore.prototype, "put", function (this: IDBObjectStore) {
+    this.transaction.abort();
+    throw new DOMException("Injected abort", "AbortError");
+  });
+  await open().ready;
+  assert.equal(storage.getItem(mediaKey), legacy);
+  deletePut.mock.restore();
   assert.deepEqual(await list(open()), [sampleId]);
 });
 
-test("demo media mutations fail without a lock or a successful write", async (t) => {
-  const { open, list, storage, write } = mediaWorkspaces(t);
-  const noLocks = open(null);
-  assert.equal((await noLocks.port.addSample(projectId)).kind, "error");
-  assert.equal((await noLocks.port.removeSample(projectId, originalId)).kind, "error");
-  assert.equal(write.mock.callCount(), 0);
-
-  write.mock.mockImplementation(() => {
-    throw new DOMException("Storage is full", "QuotaExceededError");
-  });
-  const failed = open();
-  assert.equal((await failed.port.addSample(projectId)).kind, "error");
-  assert.equal((await failed.port.removeSample(projectId, originalId)).kind, "error");
-  assert.equal(storage.getItem(mediaKey), null);
-  assert.deepEqual(await list(failed), [originalId]);
+test("a request success followed by transaction abort fails without exposing an addition", async (t) => {
+  const { open, list } = mediaWorkspaces(t);
+  const a = open();
+  await a.ready;
+  const put = IDBObjectStore.prototype.put;
+  const write = t.mock.method(
+    IDBObjectStore.prototype,
+    "put",
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      const request = put.apply(this, args);
+      request.onsuccess = () => this.transaction.abort();
+      return request;
+    },
+  );
+  assert.equal((await a.port.addSample(projectId)).kind, "error");
+  assert.equal(write.mock.callCount(), 1);
+  write.mock.restore();
+  assert.deepEqual(await list(open()), [originalId]);
 });
 
-test("demo mutations leave an invalid saved selection untouched", async (t) => {
-  const { open, storage, write } = mediaWorkspaces(t);
-  const invalid = '{"added":true,"removed":[42]}';
-  storage.setItem(mediaKey, invalid);
-  const first = open();
-  assert.equal((await first.port.addSample(projectId)).kind, "error");
-  assert.equal((await first.port.removeSample(projectId, originalId)).kind, "error");
-  assert.equal(storage.getItem(mediaKey), invalid);
-  assert.equal(write.mock.callCount(), 1);
+test("quota failures and unavailable IndexedDB return failure for every media write", async (t) => {
+  const { open, list } = mediaWorkspaces(t);
+  const a = open();
+  await a.ready;
+  const write = t.mock.method(IDBObjectStore.prototype, "put", () => {
+    throw new DOMException("Injected quota failure", "QuotaExceededError");
+  });
+  for (const { port } of [a, open(null)]) {
+    assert.equal((await port.addSample(projectId)).kind, "error");
+    assert.equal((await port.removeSample(projectId, originalId)).kind, "error");
+    assert.equal((await port.resetSelection()).kind, "error");
+  }
+  write.mock.restore();
+  assert.deepEqual(await list(open()), [originalId]);
+});
+
+test("an upgraded database invalidates the old connection and a blocked open fails promptly", async (t) => {
+  const { factory, open } = mediaWorkspaces(t);
+  const a = open();
+  await a.ready;
+  const newer = await openMediaDatabase(factory, 2);
+  t.after(() => newer.close());
+  assert.equal((await a.port.addSample(projectId)).kind, "error");
+
+  const blocked = new IDBFactory();
+  const initial = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = blocked.open("editagent-demo:media-selection", 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  t.after(() => initial.close());
+  const facade = { open: (name: string) => blocked.open(name, 2) } as IDBFactory;
+  const waiting = open(facade);
+  await waiting.ready;
+  assert.equal((await waiting.port.addSample(projectId)).kind, "error");
+  assert.equal((await waiting.port.removeSample(projectId, originalId)).kind, "error");
+});
+
+test("a cross-tab signal only refreshes subscribers after reading the committed selection", async (t) => {
+  const { factory, storage, list } = mediaWorkspaces(t);
+  const fakeWindow = Object.assign(new EventTarget(), {
+    BroadcastChannel,
+    document: new EventTarget(),
+  });
+  const windowProperty = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const indexedDBProperty = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWindow });
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: factory });
+  t.after(() => {
+    for (const [key, descriptor] of [
+      ["window", windowProperty],
+      ["indexedDB", indexedDBProperty],
+    ] as const) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+  const a = workspace(podcast.scenarioId, { storage });
+  const b = workspace(podcast.scenarioId, { storage });
+  t.after(() => {
+    a.dispose();
+    b.dispose();
+  });
+  await Promise.all([a.mediaReady, b.mediaReady]);
+  const changes: string[][] = [];
+  b.demoMedia!.subscribe(() => {
+    void list({ port: b.demoMedia!, media: b.media, ready: b.mediaReady }).then((ids) =>
+      changes.push(ids),
+    );
+  });
+  assert.deepEqual(await a.demoMedia!.addSample(projectId), added);
+  await until(async () => changes.length === 1);
+  assert.deepEqual(changes, [[originalId, sampleId]]);
+  assert.equal((await a.demoMedia!.resetSelection()).kind, "success");
+  await until(async () => changes.length === 2);
+  assert.deepEqual(changes[1], [originalId]);
 });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

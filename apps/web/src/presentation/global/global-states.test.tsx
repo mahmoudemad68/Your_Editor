@@ -275,6 +275,7 @@ test("demo reset deletes just the namespaced keys with compaction during deletio
   const values = new Map([
     ["editagent-demo:podcast:v1:draft", "fixture"],
     ["editagent-demo:other:v2:jobs", "jobs"],
+    ["editagent-demo:other:v2:media-library", "legacy media"],
     ["editagent:theme", "light"],
     ["editagent-demo", "unrelated"],
     ["live-draft", "live"],
@@ -291,6 +292,7 @@ test("demo reset deletes just the namespaced keys with compaction during deletio
   assert.deepEqual(
     [...values],
     [
+      ["editagent-demo:other:v2:media-library", "legacy media"],
       ["editagent:theme", "light"],
       ["editagent-demo", "unrelated"],
       ["live-draft", "live"],

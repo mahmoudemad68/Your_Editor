@@ -70,6 +70,8 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const [checking, setChecking] = useState(false);
   const [helpKey, setHelpKey] = useState(true);
   const [resetError, setResetError] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const resetPending = useRef(false);
   const origin = useRef<HTMLElement | null>(null);
   const paletteButton = useRef<HTMLButtonElement>(null);
   const lookup = useRef<AbortController | null>(null);
@@ -156,12 +158,25 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     setResetError(false);
   }
 
-  function reset() {
+  async function reset() {
+    if (!workspace.demoMedia || resetPending.current) return;
+    resetPending.current = true;
+    setResetting(true);
+    setResetError(false);
     try {
-      clearDemoStorage(window.localStorage);
+      const storage = window.localStorage;
+      const result = await workspace.demoMedia.resetSelection();
+      if (result.kind !== "success") {
+        setResetError(true);
+        return;
+      }
+      clearDemoStorage(storage);
       window.location.reload();
     } catch {
       setResetError(true);
+    } finally {
+      resetPending.current = false;
+      setResetting(false);
     }
   }
 
@@ -272,7 +287,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       <Dialog
         open={pane !== null}
         onOpenChange={(open) => {
-          if (!open) close();
+          if (!open && !resetPending.current) close();
         }}
         title={title ?? ""}
         description={description}
@@ -328,10 +343,22 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                 <Banner className="mb-ui-8" variant="error" role="alert" title={copy.resetFailed} />
               )}
               <div className="flex flex-wrap gap-ui-8">
-                <Button size="md" autoFocus onClick={close}>
+                <Button
+                  size="md"
+                  autoFocus
+                  aria-disabled={resetting || undefined}
+                  onClick={() => {
+                    if (!resetPending.current) close();
+                  }}
+                >
                   {copy.continueDemo}
                 </Button>
-                <Button size="md" variant="danger" onClick={reset}>
+                <Button
+                  size="md"
+                  variant="danger"
+                  aria-disabled={resetting || undefined}
+                  onClick={() => void reset()}
+                >
                   {copy.reset}
                 </Button>
               </div>

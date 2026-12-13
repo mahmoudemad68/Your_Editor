@@ -1,5 +1,9 @@
 import { isDemoId, isUuidV7 } from "../../contracts/identifiers";
-import { DEMO_STORAGE_PREFIX, type WorkspaceMode } from "../../contracts/workspace-mode";
+import {
+  DEMO_MEDIA_SELECTION_STATE,
+  DEMO_STORAGE_PREFIX,
+  type WorkspaceMode,
+} from "../../contracts/workspace-mode";
 import type { ProjectRecord } from "../../project-contract";
 
 export interface ProjectScope {
@@ -119,10 +123,11 @@ export async function accessFromResponse(response: Response, projectId: string):
   }
 }
 
-/** Only the demo namespace is reset. Enumerate first because removing shifts Storage indexes. */
+/** Clear non-media demo data. The media transaction retires the legacy media keys. */
 export function clearDemoStorage(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
   const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
   for (const key of keys) {
-    if (key?.startsWith(DEMO_STORAGE_PREFIX)) storage.removeItem(key);
+    if (key?.startsWith(DEMO_STORAGE_PREFIX) && !key.endsWith(`:${DEMO_MEDIA_SELECTION_STATE}`))
+      storage.removeItem(key);
   }
 }

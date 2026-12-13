@@ -18,7 +18,8 @@ import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
-import { useArabicMedia } from "./media-language";
+import { saveMediaRemovalNotice } from "./media-removal-notice";
+import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
 
 type Detail = { details: MediaDetails; library: LibraryItem | undefined };
 
@@ -39,6 +40,8 @@ export function MediaDetail({
   const [refreshing, setRefreshing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
+  const [removed, setRemoved] = useState(false);
+  const dismissRemoval = useRef<HTMLButtonElement>(null);
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -92,7 +95,11 @@ export function MediaDetail({
         if (event.kind === "state" && /^(media\.|analysis\.)/.test(event.jobType)) reconcile();
       },
     });
+    const stopMedia = workspace.demoMedia?.subscribe(() => {
+      if (!mutation.current) reconcile();
+    });
     return () => {
+      stopMedia?.();
       clearTimeout(timer);
       stop();
       active.current?.abort();
@@ -116,6 +123,11 @@ export function MediaDetail({
   useEffect(() => observeWindow(observation), [observeWindow, observation]);
   const job = inspection.jobs[mediaId];
   const canEdit = project.role !== "viewer";
+
+  function setRemovalOpen(open: boolean) {
+    setMessage("");
+    setConfirm(open);
+  }
 
   async function runAction(
     action: (signal: AbortSignal) => Promise<CapabilityOutcome<unknown>>,
@@ -234,7 +246,12 @@ export function MediaDetail({
             )}
         </div>
       </header>
-      {(inspection.error || message) && (
+      {demo && (
+        <p role="status" className={removed ? "ui-body text-text-secondary" : "sr-only"}>
+          {removed ? demoRemovedSampleMessage(arabic) : ""}
+        </p>
+      )}
+      {(inspection.error || (message && !confirm)) && (
         <Banner
           role="alert"
           variant="error"
@@ -349,7 +366,7 @@ export function MediaDetail({
             {demoMedia ? (
               <Dialog
                 open={confirm}
-                onOpenChange={setConfirm}
+                onOpenChange={setRemovalOpen}
                 variant="destructive"
                 title="Remove sample source?"
                 description={
@@ -358,22 +375,42 @@ export function MediaDetail({
                   </>
                 }
                 trigger={
-                  <Button className="w-fit" size="md" variant="danger" loading={mutating}>
+                  <Button className="w-fit" size="md" variant="danger" disabled={removed}>
                     Remove source
                   </Button>
                 }
-                confirm={{
-                  label: "Remove sample source",
-                  onConfirm: () =>
-                    void runAction(
-                      (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),
-                      () => window.location.assign(redirect),
-                      arabic
-                        ? "تعذّرت إزالة المصدر التجريبي."
-                        : "The sample source could not be removed.",
-                    ),
-                }}
-              />
+              >
+                {message && <Banner role="alert" variant="error" title={message} />}
+                <div className="flex flex-wrap gap-ui-8">
+                  <Button ref={dismissRemoval} size="md" onClick={() => setRemovalOpen(false)}>
+                    {mutating ? (arabic ? "إغلاق" : "Close") : arabic ? "إلغاء" : "Cancel"}
+                  </Button>
+                  <Button
+                    size="md"
+                    variant="danger"
+                    aria-disabled={mutating || undefined}
+                    onClick={() => {
+                      if (mutation.current) return;
+                      dismissRemoval.current?.focus();
+                      void runAction(
+                        (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),
+                        () => {
+                          if (saveMediaRemovalNotice(project.id)) window.location.assign(redirect);
+                          else {
+                            setConfirm(false);
+                            setRemoved(true);
+                          }
+                        },
+                        arabic
+                          ? "تعذّرت إزالة المصدر التجريبي."
+                          : "The sample source could not be removed.",
+                      );
+                    }}
+                  >
+                    Remove sample source
+                  </Button>
+                </div>
+              </Dialog>
             ) : (
               <p className="ui-body text-text-secondary">
                 Source removal is unavailable in the live workspace.

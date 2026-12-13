@@ -4,38 +4,30 @@ import {
   success,
   type CapabilityOutcome,
 } from "../../contracts/capability-outcome";
+import { DEMO_MEDIA_SELECTION_STATE, DEMO_STORAGE_PREFIX } from "../../contracts/workspace-mode";
 import type { DemoMediaPort } from "../../contracts/media-workspace-port";
 import type { DemoFixture } from "./fixtures";
+import {
+  createMediaSelectionStore,
+  EMPTY_MEDIA_SELECTION,
+  type MediaSelection,
+} from "./media-selection-store";
 import { demoStep } from "./outcomes";
 import type { DemoRuntime, DemoStorage } from "./runtime";
 
 type Sample = DemoFixture["media"][number];
-const STATE = "media-library";
-
-export interface DemoMediaLocks {
-  request<T>(name: string, options: LockOptions, callback: () => T): Promise<Awaited<T>>;
-}
-
-interface Selection {
-  added: boolean;
-  removed: string[];
-}
-
-function isSelection(value: unknown): value is Selection {
-  if (!value || typeof value !== "object") return false;
-  const record = value as Partial<Selection>;
-  return (
-    typeof record.added === "boolean" &&
-    Array.isArray(record.removed) &&
-    record.removed.every((id: unknown) => typeof id === "string")
-  );
-}
+const CHANNEL = `${DEMO_STORAGE_PREFIX}media-selection`;
+const failure = {
+  kind: "error",
+  message: "The demo media change could not be saved.",
+  retryable: true,
+} as const;
 
 export function createDemoMediaState(
   runtime: DemoRuntime,
   fixture: DemoFixture,
   storage: DemoStorage | null,
-  locks?: DemoMediaLocks | null,
+  indexedDB?: IDBFactory | null,
 ) {
   const original = fixture.media[0]!;
   const id = `${original.library.id}_sample`;
@@ -99,78 +91,130 @@ export function createDemoMediaState(
           rehearsal("transcribing", "sample-market-ambience.webm", "transcribing"),
         ]
       : fixture.media;
-  const key = runtime.storageKey(STATE);
-  let selection = runtime.readState(STATE, isSelection) ?? { added: false, removed: [] };
+  const key = runtime.storageKey(DEMO_MEDIA_SELECTION_STATE);
   const lifetime = new AbortController();
-  runtime.onDispose(() => lifetime.abort());
-  const list = () =>
-    (selection.added ? [...sources, sample] : sources).filter(
-      (entry) => !selection.removed.includes(entry.library.id),
+  const store = createMediaSelectionStore(key, storage, lifetime.signal, indexedDB);
+  const listeners = new Set<() => void>();
+  let selection = EMPTY_MEDIA_SELECTION;
+  let channel: BroadcastChannel | undefined;
+  const list = (current = selection) =>
+    (current.added ? [...sources, sample] : sources).filter(
+      (entry) => !current.removed.includes(entry.library.id),
     );
-  const find = (projectId: string, mediaId: string) =>
+  const find = (projectId: string, mediaId: string, current = selection) =>
     projectId === fixture.project.id
-      ? list().find((entry) => entry.library.id === mediaId)
+      ? list(current).find((entry) => entry.library.id === mediaId)
       : undefined;
+
+  async function refresh() {
+    try {
+      const { selection: latest } = await store.update(lifetime.signal, () => ({
+        value: undefined,
+      }));
+      if (lifetime.signal.aborted) return;
+      const changed =
+        latest.added !== selection.added ||
+        latest.removed.length !== selection.removed.length ||
+        latest.removed.some((id, index) => selection.removed[index] !== id);
+      selection = latest;
+      if (changed) for (const listener of listeners) listener();
+    } catch {
+      // Keep the last committed view (or the fixture). Mutations report their own failures.
+    }
+  }
+
+  const browser = typeof window === "undefined" ? undefined : window;
+  if (browser && indexedDB === undefined) {
+    try {
+      channel = new browser.BroadcastChannel(CHANNEL);
+      channel.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (data === key || data === null) void refresh();
+      };
+    } catch {
+      // Focus and visibility still refresh a tab when the channel is unavailable.
+    }
+    browser.addEventListener("focus", refresh, { signal: lifetime.signal });
+    browser.document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (browser.document.visibilityState === "visible") void refresh();
+      },
+      { signal: lifetime.signal },
+    );
+  }
+  const ready = refresh();
+  runtime.onDispose(() => {
+    lifetime.abort();
+    channel?.close();
+    listeners.clear();
+  });
+
+  function publish(changedKey: string | null) {
+    try {
+      channel?.postMessage(changedKey);
+    } catch {
+      // Notification delivery cannot change the outcome of a committed transaction.
+    }
+  }
 
   async function updateSelection<T>(
     signal: AbortSignal | undefined,
-    update: (save: (next: Selection) => void) => CapabilityOutcome<T>,
+    decide: (latest: MediaSelection) => { value: CapabilityOutcome<T>; next?: MediaSelection },
   ): Promise<CapabilityOutcome<T>> {
-    if (lifetime.signal.aborted || signal?.aborted) return cancelled();
-    const request = new AbortController();
-    const abort = () => request.abort();
-    lifetime.signal.addEventListener("abort", abort, { signal: request.signal });
-    signal?.addEventListener("abort", abort, { signal: request.signal });
-    const failure: CapabilityOutcome<T> = {
-      kind: "error",
-      message: "The demo media change could not be saved.",
-      retryable: true,
-    };
+    const request = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
     try {
-      const manager = locks === undefined ? globalThis.navigator?.locks : locks;
-      if (!storage || !manager?.request) return failure;
-      // Keep the read, decision and write in a single exclusive lock across tabs.
-      return await manager.request(key, { mode: "exclusive", signal: request.signal }, () => {
-        const raw = storage.getItem(key);
-        const latest: unknown = raw === null ? { added: false, removed: [] } : JSON.parse(raw);
-        if (!isSelection(latest)) return failure;
-        selection = latest;
-        return update((next) => {
-          storage.setItem(key, JSON.stringify(next));
-          selection = next;
-        });
-      });
+      const result = await store.update(request, decide);
+      selection = result.selection;
+      if (result.changed) publish(key);
+      return result.value;
     } catch {
-      return request.signal.aborted ? cancelled() : failure;
-    } finally {
-      request.abort();
+      return request.aborted ? cancelled() : failure;
     }
   }
 
   const port: DemoMediaPort = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async resetSelection() {
+      try {
+        await store.reset(lifetime.signal);
+        selection = EMPTY_MEDIA_SELECTION;
+        publish(null);
+        return success(undefined);
+      } catch {
+        return lifetime.signal.aborted ? cancelled() : failure;
+      }
+    },
     addSample: (projectId, options) =>
       demoStep(runtime, "media.addSample", options?.signal, () => {
         if (projectId !== fixture.project.id) return notFound();
         return updateSelection<{ id: string; status: "added" | "already-present" }>(
           options?.signal,
-          (save) => {
-            if (find(projectId, id)) return success({ id, status: "already-present" });
-            save({ added: true, removed: selection.removed.filter((removed) => removed !== id) });
-            return success({ id, status: "added" });
+          (latest) => {
+            if (find(projectId, id, latest))
+              return { value: success({ id, status: "already-present" }) };
+            return {
+              value: success({ id, status: "added" }),
+              next: { added: true, removed: latest.removed.filter((removed) => removed !== id) },
+            };
           },
         );
       }),
     removeSample: (projectId, mediaId, options) =>
       demoStep(runtime, "media.removeSample", options?.signal, () => {
         if (projectId !== fixture.project.id) return notFound();
-        return updateSelection(options?.signal, (save) => {
-          if (!find(projectId, mediaId)) return notFound();
-          save({ ...selection, removed: [...selection.removed, mediaId] });
-          return success(undefined);
+        return updateSelection(options?.signal, (latest) => {
+          if (!find(projectId, mediaId, latest)) return { value: notFound() };
+          return {
+            value: success(undefined),
+            next: { ...latest, removed: [...latest.removed, mediaId] },
+          };
         });
       }),
   };
-  return { list, find, port };
+  return { list, find, ready, port };
 }
 
 export type DemoMediaState = ReturnType<typeof createDemoMediaState>;
