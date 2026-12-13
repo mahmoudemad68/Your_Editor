@@ -149,6 +149,35 @@ export function EditorWorkspace({
   const mode = workspace?.mode.kind ?? "live";
   const history = workspace?.history ?? null;
   const [chosenMedia, setChosenMedia] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const editorBody = useRef<HTMLDivElement>(null);
+  const timelineRegion = useRef<HTMLDivElement>(null);
+  const activityRegion = useRef<HTMLElement>(null);
+  const [reservedLayout, setReservedLayout] = useState<{
+    projectId: string;
+    initialTimelineId: string | undefined;
+    mobile: { body: number; timeline: number } | null;
+    activityHeight: number | undefined;
+  } | null>(null);
+  const reserveClearedLayout = useCallback(() => {
+    const timeline = timelineRegion.current;
+    if (!timeline) return;
+    const body = editorBody.current;
+    // Mobile panels size to their contents. On desktop, the activity footer
+    // shares the viewport height with the preview and timeline.
+    setReservedLayout({
+      projectId,
+      initialTimelineId,
+      mobile: body
+        ? {
+            body: body.getBoundingClientRect().height,
+            timeline: timeline.getBoundingClientRect().height,
+          }
+        : null,
+      activityHeight: activityRegion.current?.getBoundingClientRect().height,
+    });
+    setNotice(null);
+  }, [projectId, initialTimelineId]);
   const controller = useEditorController({
     projectId,
     ...((chosenMedia ?? mediaId) ? { mediaId: (chosenMedia ?? mediaId)! } : {}),
@@ -162,8 +191,15 @@ export function EditorWorkspace({
       audioTrackLocked: audioLocked,
     }),
     onBlocked: (reason) => setNotice(reason),
+    onClearProtected: reserveClearedLayout,
   });
   const { stored, clip, saveState, conflict, review, error } = controller;
+  const clearedLayout =
+    !stored &&
+    reservedLayout?.projectId === projectId &&
+    reservedLayout.initialTimelineId === initialTimelineId
+      ? reservedLayout
+      : null;
   const guard = controller.blockReason;
   const rootRef = useRef<HTMLElement>(null);
   const resourceAside = useRef<HTMLElement>(null);
@@ -183,7 +219,6 @@ export function EditorWorkspace({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [flags, setFlags] = useState<Record<string, LaneFlags>>({});
-  const [notice, setNotice] = useState<string | null>(null);
   const [projectLookup, setProjectLookup] = useState<{
     projects: WorkspaceCapabilities["projects"];
     projectId: string;
@@ -588,7 +623,8 @@ export function EditorWorkspace({
   const creatingMedia = chosenMedia ?? mediaId;
   const reloadId = stored?.timeline.id ?? initialTimelineId;
   const timelineLoading = !stored && (controller.loading || controller.pending === "reload");
-  const loadFailed = !stored && !timelineLoading && Boolean(error) && Boolean(initialTimelineId);
+  const loadFailed =
+    !stored && !timelineLoading && Boolean(error) && Boolean(initialTimelineId || clearedLayout);
   const reloadTimeline =
     reloadId && !controller.loading && !(conflict && stored)
       ? () => void controller.load(reloadId)
@@ -937,6 +973,8 @@ export function EditorWorkspace({
       onShortcuts={() => setShortcutsOpen(true)}
       menuFooter="Edits keep clip placement; ripple is off."
     />
+  ) : clearedLayout ? (
+    <div aria-hidden="true" className="flex-1 border-t border-border-default bg-bg" />
   ) : (
     <section
       aria-label="Empty timeline"
@@ -1024,7 +1062,11 @@ export function EditorWorkspace({
         }
       />
       {statusArea}
-      <div className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}>
+      <div
+        ref={stored && mobile ? editorBody : null}
+        className={cn("relative flex min-h-0 min-w-0 flex-1", mobile && "flex-col")}
+        style={mobile ? { minBlockSize: clearedLayout?.mobile?.body } : undefined}
+      >
         {!mobile ? <ToolRail active={resource} open={leftOpen} onChoose={chooseResource} /> : null}
         {leftOpen && !mobile ? (
           <aside
@@ -1091,7 +1133,11 @@ export function EditorWorkspace({
           </PanelPortal>
         </PanelDraftContext.Provider>
       ) : null}
-      <div className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}>
+      <div
+        ref={stored ? timelineRegion : null}
+        className={cn("flex min-h-0 flex-col", mobile ? "" : "h-[clamp(13rem,34vh,22rem)]")}
+        style={mobile ? { minBlockSize: clearedLayout?.mobile?.timeline } : undefined}
+      >
         {timeline}
       </div>
       <ActivityDrawer
@@ -1111,6 +1157,8 @@ export function EditorWorkspace({
         onRenderStateChange={controller.onRenderStateChange}
         onConflict={controller.markConflict}
         overlay={!mobile}
+        sectionRef={stored && !mobile ? activityRegion : null}
+        minBlockSize={mobile ? undefined : clearedLayout?.activityHeight}
         renderButtonRef={renderButton}
       />
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />

@@ -97,6 +97,8 @@ export function ActivityDrawer({
   onRenderStateChange,
   onConflict,
   overlay,
+  sectionRef,
+  minBlockSize,
   renderButtonRef,
 }: {
   mode: "live" | "demo";
@@ -122,6 +124,8 @@ export function ActivityDrawer({
    * full UI-05 H activity) never squeezes the fixed-height editor. The mobile editor scrolls.
    */
   overlay: boolean;
+  sectionRef?: React.Ref<HTMLElement>;
+  minBlockSize?: number | undefined;
   renderButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
   const active = renderState === "active";
@@ -143,6 +147,8 @@ export function ActivityDrawer({
 
   return (
     <section
+      ref={sectionRef}
+      style={{ minBlockSize }}
       aria-label="Activity and exports"
       className="relative border-t border-border-default bg-surface"
     >

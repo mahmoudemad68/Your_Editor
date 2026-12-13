@@ -47,6 +47,7 @@ export function useEditorController({
   history,
   access,
   onBlocked,
+  onClearProtected,
 }: {
   projectId: string;
   mediaId?: string;
@@ -57,6 +58,8 @@ export function useEditorController({
   access?: () => { readOnly: string | null; trackLocked: boolean; audioTrackLocked?: boolean };
   /** Announces why a requested action did not run. */
   onBlocked?: (reason: string) => void;
+  /** Lets the workspace measure the mounted layout before protected content is removed. */
+  onClearProtected?: () => void;
 }) {
   const [stored, setStored] = useState<EditorTimeline | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -117,13 +120,14 @@ export function useEditorController({
   }
 
   const clearProtected = useCallback(() => {
+    onClearProtected?.();
     setStored(null);
     setReview(null);
     setConflict(false);
     setChanged(null);
     setUndoDepth(0);
     setRedoDepth(0);
-  }, []);
+  }, [onClearProtected]);
 
   const accept = useCallback(
     <T>(result: ApiResult<T>): T | null => {
