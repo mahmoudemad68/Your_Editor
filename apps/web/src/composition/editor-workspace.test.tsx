@@ -126,49 +126,82 @@ const timelineRegion = () => screen.findByRole("region", { name: "Timeline" });
 const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const clipButton = () => document.querySelector<HTMLButtonElement>(`[data-clip-id="${CLIP}"]`)!;
 
-test("project bar removes reserved slots as absent project and timeline requests settle", async () => {
-  let resolveProjects!: (result: Awaited<ReturnType<ProjectApi["listProjects"]>>) => void;
-  const projects = new Promise<Awaited<ReturnType<ProjectApi["listProjects"]>>>((resolve) => {
-    resolveProjects = resolve;
+function deferred<T>() {
+  let resolve!: (result: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
   });
-  let resolveTimeline!: (result: ApiResult<EditorTimeline>) => void;
-  const timeline = new Promise<ApiResult<EditorTimeline>>((resolve) => {
-    resolveTimeline = resolve;
+  return { promise, resolve };
+}
+
+for (const status of [404, 500]) {
+  test(`project bar keeps Reload available after a timeline ${status} and retries the requested ID`, async () => {
+    const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+    const firstRead = deferred<ApiResult<EditorTimeline>>();
+    const retryRead = deferred<ApiResult<EditorTimeline>>();
+    const reads: string[] = [];
+    renderLive(
+      liveWorkspace({
+        listProjects: () => projects.promise,
+        read: (_project, id) => {
+          reads.push(id);
+          return reads.length === 1 ? firstRead.promise : retryRead.promise;
+        },
+      }),
+    );
+    const bar = within(screen.getByRole("region", { name: "Project bar" }));
+    assert.equal(bar.getByRole("status").textContent, "Loading…");
+    assert.equal(bar.queryByRole("button", { name: "Reload saved timeline" }), null);
+    assert.equal(bar.queryByTitle("Saved timeline state"), null);
+
+    await act(() => projects.resolve({ ok: true, data: [] }));
+    assert.equal(bar.queryByText("Owner"), null);
+
+    await act(() => firstRead.resolve({ ok: false, status, message: "Timeline unavailable" }));
+    assert.equal(bar.getByRole("status").textContent, "Not loaded");
+    assert.equal(bar.queryByTitle("Saved timeline state"), null);
+    const reload = bar.getByRole<HTMLButtonElement>("button", { name: "Reload saved timeline" });
+    assert.equal(reload.disabled, false);
+
+    fireEvent.click(reload);
+    assert.equal(bar.getByRole("status").textContent, "Loading…");
+    assert.equal(reload.getAttribute("aria-disabled"), "true");
+    fireEvent.click(reload);
+    assert.deepEqual(reads, [TIMELINE, TIMELINE]);
+    await act(() => retryRead.resolve({ ok: true, data: fixture() }));
+    assert.equal(bar.getByRole("status").textContent, "Saved");
+    assert.equal(bar.getByTitle("Saved timeline state").textContent, "State aaaaaaaa");
+    assert.equal(bar.getByRole("button", { name: "Reload saved timeline" }), reload);
+    assert.equal(reload.getAttribute("aria-disabled"), null);
   });
-  renderLive(liveWorkspace({ listProjects: () => projects, read: () => timeline }));
-  const bar = within(screen.getByRole("region", { name: "Project bar" }));
-  assert.equal(bar.getByRole("status").textContent, "Loading…");
-  assert.equal(bar.getByText("Owner").getAttribute("aria-hidden"), "true");
-  assert.equal(bar.getByText("State 00000000").getAttribute("aria-hidden"), "true");
-  const reload = bar.getByText("Reload").closest("button");
-  assert.ok(reload);
-  assert.equal(reload.getAttribute("aria-hidden"), "true");
-  assert.equal(reload.disabled, true);
+}
 
-  await act(async () => resolveProjects({ ok: true, data: [] }));
-  assert.equal(bar.queryByText("Owner"), null);
-  assert.ok(bar.getByText("State 00000000"));
-  assert.ok(reload.isConnected);
-
-  await act(async () =>
-    resolveTimeline({ ok: false, status: 404, message: "Timeline unavailable" }),
-  );
-  assert.equal(bar.getByRole("status").textContent, "Not loaded");
-  assert.equal(bar.queryByText("State 00000000"), null);
-  assert.equal(bar.queryByText("Reload"), null);
-});
-
-test("project bar shows the Owner role without reserving timeline controls on an empty route", async () => {
-  const live = liveWorkspace();
-  renderLive(live, undefined, null);
-  const bar = within(screen.getByRole("region", { name: "Project bar" }));
-  assert.equal(bar.getByRole("status").textContent, "No timeline yet");
-  assert.equal(bar.queryByText("Reload"), null);
-  assert.equal(bar.queryByText("State 00000000"), null);
-  await bar.findByRole("link", { name: "Launch interview" });
-  assert.ok(bar.getAllByText("Owner").some((badge) => !badge.hasAttribute("aria-hidden")));
-  assert.deepEqual(live.reads, []);
-});
+for (const role of ["owner", null] as const) {
+  test(`project bar keeps an empty route compact when the project role settles to ${role}`, async () => {
+    const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+    const live = liveWorkspace({ listProjects: () => projects.promise });
+    renderLive(live, undefined, null);
+    const bar = within(screen.getByRole("region", { name: "Project bar" }));
+    const verifyEmptyTimeline = () => {
+      assert.equal(bar.getByRole("status").textContent, "No timeline yet");
+      assert.equal(bar.queryByText("Reload"), null);
+      assert.equal(bar.queryByTitle("Saved timeline state"), null);
+      assert.deepEqual(live.reads, []);
+    };
+    verifyEmptyTimeline();
+    assert.equal(bar.queryByText("Owner"), null);
+    await act(() =>
+      projects.resolve({
+        ok: true,
+        data: role
+          ? [{ id: PROJECT, name: "Launch interview", role, createdAt: "0", updatedAt: "0" }]
+          : [],
+      }),
+    );
+    verifyEmptyTimeline();
+    assert.equal(Boolean(bar.queryByText("Owner")), Boolean(role));
+  });
+}
 
 test("editor layout exposes its landmarks, toolbars, panels and track headers", async () => {
   renderLive(liveWorkspace());

@@ -586,7 +586,13 @@ export function EditorWorkspace({
       ? `/demo/workspaces/${encodeURIComponent(workspace.mode.scenarioId)}`
       : "/";
   const creatingMedia = chosenMedia ?? mediaId;
-  const loadFailed = !stored && !controller.loading && Boolean(error) && Boolean(initialTimelineId);
+  const reloadId = stored?.timeline.id ?? initialTimelineId;
+  const timelineLoading = !stored && (controller.loading || controller.pending === "reload");
+  const loadFailed = !stored && !timelineLoading && Boolean(error) && Boolean(initialTimelineId);
+  const reloadTimeline =
+    reloadId && !controller.loading && !(conflict && stored)
+      ? () => void controller.load(reloadId)
+      : null;
 
   const statusArea = (
     <>
@@ -681,7 +687,7 @@ export function EditorWorkspace({
     />
   ) : (
     <div className="grid gap-ui-8 p-ui-12">
-      {controller.loading ? (
+      {timelineLoading ? (
         <>
           <Skeleton kind="text-block" />
           <Skeleton kind="text-block" />
@@ -823,7 +829,7 @@ export function EditorWorkspace({
       media={workspace?.media ?? null}
       handle={playback}
     />
-  ) : controller.loading ? (
+  ) : timelineLoading ? (
     <div aria-hidden="true" className="grid h-full place-items-center p-ui-16">
       <Skeleton kind="card" className="h-full w-full max-w-md" />
     </div>
@@ -832,17 +838,13 @@ export function EditorWorkspace({
       <ErrorState
         context="media"
         title="The timeline could not be loaded"
-        description={
-          <span role="alert" className="block">
-            {error}
-          </span>
-        }
+        description={error}
         action={
-          initialTimelineId ? (
+          reloadTimeline ? (
             <Button
               variant="secondary"
               disabled={Boolean(guard("reload"))}
-              onClick={() => void controller.load(initialTimelineId)}
+              onClick={reloadTimeline}
             >
               Retry
             </Button>
@@ -938,11 +940,11 @@ export function EditorWorkspace({
   ) : (
     <section
       aria-label="Empty timeline"
-      aria-busy={controller.loading || undefined}
+      aria-busy={timelineLoading || undefined}
       className="grid content-start gap-ui-8 border-t border-border-default bg-bg p-ui-12"
     >
       <h2 className="text-base font-semibold">Timeline</h2>
-      {controller.loading ? (
+      {timelineLoading ? (
         <>
           <Skeleton kind="list-row" />
           <Skeleton kind="list-row" />
@@ -989,9 +991,9 @@ export function EditorWorkspace({
         backHref={backHref}
         role={project?.role ?? null}
         projectPending={Boolean(projects && !currentProjectLookup)}
-        saveState={loadFailed ? "unloaded" : saveState}
+        saveState={timelineLoading ? "loading" : loadFailed ? "unloaded" : saveState}
         version={stored ? stored.stateSha256.slice(-8) : null}
-        timelinePending={!stored && (controller.loading || controller.pending === "reload")}
+        hasTimeline={Boolean(reloadId)}
         undo={{
           disabled: Boolean(undoReason),
           reason: undoReason,
@@ -1002,7 +1004,7 @@ export function EditorWorkspace({
           reason: redoReason,
           run: () => void controller.step("redo"),
         }}
-        onReload={stored && !conflict ? () => void controller.load(stored.timeline.id) : null}
+        onReload={reloadTimeline}
         reloadDisabled={Boolean(guard("reload"))}
         onPreview={() =>
           previewRegion.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus()

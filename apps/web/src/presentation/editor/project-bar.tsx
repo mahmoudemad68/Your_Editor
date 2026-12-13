@@ -105,7 +105,7 @@ export function ProjectBar({
   projectPending,
   saveState,
   version,
-  timelinePending,
+  hasTimeline,
   undo,
   redo,
   onReload,
@@ -121,7 +121,7 @@ export function ProjectBar({
   projectPending: boolean;
   saveState: SaveState;
   version: string | null;
-  timelinePending: boolean;
+  hasTimeline: boolean;
   undo: { disabled: boolean; reason: string | null; run: () => void };
   redo: { disabled: boolean; reason: string | null; run: () => void };
   onReload: (() => void) | null;
@@ -132,7 +132,23 @@ export function ProjectBar({
   utilities?: ReactNode;
 }) {
   const save = SAVE[saveState];
-  const hasTimeline = timelinePending || version !== null;
+  const compact = !hasTimeline;
+  const versionLabel = mode === "demo" ? "Sample state" : "State";
+  const roleBadge =
+    role || (mode === "demo" && projectPending) ? (
+      <span className="grid justify-items-start">
+        {role ? (
+          <Badge tone="neutral" className="col-start-1 row-start-1">
+            {role[0]!.toUpperCase() + role.slice(1)}
+          </Badge>
+        ) : null}
+        {mode === "demo" ? (
+          <Badge tone="neutral" aria-hidden="true" className="invisible col-start-1 row-start-1">
+            Owner
+          </Badge>
+        ) : null}
+      </span>
+    ) : null;
   return (
     <section
       aria-label="Project bar"
@@ -141,7 +157,10 @@ export function ProjectBar({
       <Clapperboard size={20} aria-hidden="true" className="shrink-0 text-text-secondary" />
       <Breadcrumb
         label="Breadcrumb"
-        className="xl:flex-1"
+        className={cn(
+          "xl:flex-1",
+          mode === "live" && "max-sm:min-w-0 max-sm:basis-[calc(100%-20px-var(--spacing-ui-12))]",
+        )}
         items={[
           { label: mode === "demo" ? "Demo" : "Projects", href: mode === "demo" ? "/demo" : "/" },
           { label: <bdi dir="auto">{projectName}</bdi>, href: backHref },
@@ -149,14 +168,14 @@ export function ProjectBar({
         ]}
       />
       <div className="flex flex-wrap items-center gap-x-ui-12 gap-y-ui-4">
-        {/* Size this grid for both badges so loading the timeline cannot change flex wrapping. */}
+        {/* Let loading, success and failure share the same space. */}
         <span className="grid justify-items-start">
           <span role="status" className={cn(saveBadge, save.className)}>
             {save.icon ? <span aria-hidden="true">{save.icon}</span> : null}
             {save.label}
           </span>
           {hasTimeline
-            ? [SAVE.loading.label, SAVE.saved.label].map((label) => (
+            ? [SAVE.loading.label, SAVE.saved.label, SAVE.unloaded.label].map((label) => (
                 <span key={label} aria-hidden="true" className={cn(saveBadge, "invisible")}>
                   <span className="size-[14px]" />
                   {label}
@@ -164,65 +183,46 @@ export function ProjectBar({
               ))
             : null}
         </span>
-        {hasTimeline ? (
+        {version ? (
           <span
-            aria-hidden={!version || undefined}
-            className={cn(
-              "ui-caption timecode hidden text-text-muted 2xl:inline",
-              !version && "invisible",
-            )}
-            title={version ? "Saved timeline state" : undefined}
+            className="ui-caption timecode hidden text-text-muted 2xl:inline"
+            title="Saved timeline state"
           >
-            {mode === "demo" ? "Sample state" : "State"} {version ?? "00000000"}
+            {versionLabel} {version}
           </span>
         ) : null}
-        {timelinePending || onReload ? (
+        {onReload || (hasTimeline && saveState === "loading") ? (
           <Button
             variant="ghost"
             size="sm"
             aria-hidden={!onReload || undefined}
-            className={onReload ? undefined : "invisible"}
-            disabled={!onReload || reloadDisabled}
-            onClick={onReload ?? undefined}
+            aria-disabled={Boolean(onReload && !version && reloadDisabled) || undefined}
+            className={cn(!onReload && "invisible", !version && "2xl:relative")}
+            disabled={!onReload || Boolean(version && reloadDisabled)}
+            onClick={onReload && !reloadDisabled ? onReload : undefined}
           >
-            <span>
+            <span className={cn(!version && "2xl:absolute")}>
               Reload<span className="max-xl:sr-only"> saved timeline</span>
             </span>
+            {!version ? (
+              <span aria-hidden="true" className="invisible hidden gap-ui-12 2xl:inline-flex">
+                <span className="ui-caption timecode">{versionLabel} 00000000</span>
+                <span>Reload saved timeline</span>
+              </span>
+            ) : null}
           </Button>
         ) : null}
       </div>
       {/* In an empty editor, let the controls share the save status row on narrow screens. */}
       <div
-        className={cn(
-          "ms-auto flex flex-wrap items-center gap-ui-8",
-          !hasTimeline && "max-sm:contents",
-        )}
+        className={cn("ms-auto flex flex-wrap items-center gap-ui-8", compact && "max-sm:contents")}
       >
         {mode === "demo" ? (
           <Badge tone="warning" title={DEMO_LABEL}>
             Demo · simulated
           </Badge>
         ) : null}
-        {/* Project details load independently; keep the controls in place when the role arrives. */}
-        {role || projectPending ? (
-          <span className="grid justify-items-start">
-            {role ? (
-              <Badge tone="neutral" className="col-start-1 row-start-1">
-                {role[0]!.toUpperCase() + role.slice(1)}
-              </Badge>
-            ) : null}
-            {["Owner", "Editor", "Viewer"].map((label) => (
-              <Badge
-                key={label}
-                tone="neutral"
-                aria-hidden="true"
-                className="invisible col-start-1 row-start-1"
-              >
-                {label}
-              </Badge>
-            ))}
-          </span>
-        ) : null}
+        {compact ? null : roleBadge}
         <HistoryButton
           label="Undo"
           shortcut="Ctrl+Z"
@@ -243,9 +243,19 @@ export function ProjectBar({
         <Button variant="primary" size="sm" icon={<Share size={16} />} onClick={onExport}>
           Export
         </Button>
-        {utilities ? (
-          <div className="flex items-center gap-ui-4 sm:border-s sm:border-border-default sm:ps-ui-8">
-            {utilities}
+        {utilities || (compact && roleBadge) ? (
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-ui-8",
+              mode === "live" && "max-sm:basis-full",
+            )}
+          >
+            {compact ? roleBadge : null}
+            {utilities ? (
+              <div className="flex items-center gap-ui-4 sm:border-s sm:border-border-default sm:ps-ui-8">
+                {utilities}
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
