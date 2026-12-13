@@ -28,7 +28,7 @@ export function MediaPanel({
   const arabic = useArabicMedia();
   const uploaded = () => reload((value) => value + 1);
   const upload = demo ? (
-    demoMedia && <DemoUpload api={demoMedia} projectId={project.id} onAdded={uploaded} />
+    demoMedia && <DemoUpload api={demoMedia} projectId={project.id} onRefresh={uploaded} />
   ) : (
     <MediaWorkspace
       project={project}
@@ -82,11 +82,11 @@ export function MediaPanel({
 export function DemoUpload({
   api,
   projectId,
-  onAdded,
+  onRefresh,
 }: {
   api: DemoMediaPort;
   projectId: string;
-  onAdded: () => void;
+  onRefresh: () => void;
 }) {
   const arabic = useArabicMedia();
   const title = demoAddSampleVideoLabel(arabic);
@@ -101,13 +101,13 @@ export function DemoUpload({
     request.current = controller;
     setBusy(true);
     setMessage("");
+    const failure = arabic ? "تعذّرت إضافة المصدر التجريبي." : "The sample could not be added.";
     try {
       const result = await api.addSample(projectId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "success") {
         if (result.data.status === "added") {
           setMessage(arabic ? "تمت إضافة المصدر التجريبي." : "Sample source added.");
-          onAdded();
         } else {
           setMessage(
             arabic
@@ -115,11 +115,10 @@ export function DemoUpload({
               : "The sample is already in the library.",
           );
         }
-      } else if (result.kind !== "cancelled") setMessage(result.message);
+        onRefresh();
+      } else if (result.kind !== "cancelled") setMessage(failure);
     } catch {
-      if (!controller.signal.aborted) {
-        setMessage(arabic ? "تعذّرت إضافة المصدر التجريبي." : "The sample could not be added.");
-      }
+      if (!controller.signal.aborted) setMessage(failure);
     } finally {
       if (request.current === controller) {
         request.current = null;

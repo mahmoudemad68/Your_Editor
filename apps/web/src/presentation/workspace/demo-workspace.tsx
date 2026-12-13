@@ -295,7 +295,7 @@ function ScenarioMediaList({ projectId }: { projectId: string }) {
     <div className="mt-ui-8 grid gap-ui-12">
       {demoMedia && (
         <div>
-          <DemoUpload api={demoMedia} projectId={projectId} onAdded={reload} />
+          <DemoUpload api={demoMedia} projectId={projectId} onRefresh={reload} />
         </div>
       )}
       {result === null ? (

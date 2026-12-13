@@ -18,12 +18,19 @@ import { ProjectScreen } from "../presentation/project-screen";
 import { browserProjectApi } from "../presentation/browser-project-api";
 import { PreferencesProvider } from "../presentation/preferences-provider";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 const PROJECT = "demo_project_mixed_language";
 const SOURCE = "demo_media_mixed_language_1";
-const demo = (storage?: Storage) =>
-  createDemoWorkspace("mixed-language", { stepMs: 0, storage: storage ?? null })!;
+const demo = (storage = window.localStorage) =>
+  createDemoWorkspace("mixed-language", {
+    stepMs: 0,
+    storage,
+    mediaLocks: { request: (_name, _options, callback) => Promise.resolve(callback()) },
+  })!;
 
 for (const { language, empty, browse, add, confirm, added, alreadyPresent } of [
   {

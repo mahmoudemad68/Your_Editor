@@ -1,5 +1,5 @@
 import { createSampleRunArchive } from "./run-archive";
-import { createDemoMediaState } from "./media-state";
+import { createDemoMediaState, type DemoMediaLocks } from "./media-state";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import { DEMO_LABEL, type DemoWorkspaceMode } from "../../contracts/workspace-mode";
 import { DemoActivity } from "./activity";
@@ -26,6 +26,7 @@ export interface DemoWorkspaceOptions {
   readonly script?: DemoScript;
   readonly stepMs?: number;
   readonly storage?: DemoStorage | null;
+  readonly mediaLocks?: DemoMediaLocks | null;
 }
 
 export interface DemoWorkspace extends WorkspaceCapabilities {
@@ -45,16 +46,17 @@ export function createDemoWorkspace(
 ): DemoWorkspace | null {
   const fixture = demoFixture(scenarioId);
   if (!fixture) return null;
+  const storage = options.storage ?? null;
   const runtime = new DemoRuntime({
     scenarioId,
     fixtureVersion: fixture.provenance.fixtureVersion,
     script: { ...fixture.script, ...options.script },
     ...(options.stepMs === undefined ? {} : { stepMs: options.stepMs }),
-    storage: options.storage ?? null,
+    storage,
   });
   const timelines = new DemoTimelineState(fixture);
   const activity = new DemoActivity();
-  const media = createDemoMediaState(runtime, fixture);
+  const media = createDemoMediaState(runtime, fixture, storage, options.mediaLocks);
   const archive = createSampleRunArchive(runtime, fixture);
   const jobEvents = createDemoJobEventStream(runtime);
   const exportsSimulator = new DemoExportSimulator(

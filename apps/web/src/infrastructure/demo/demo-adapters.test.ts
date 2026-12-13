@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { DEMO_FIXTURES } from "./fixtures";
 import type { DemoStorage } from "./runtime";
 import { createDemoWorkspace, type DemoWorkspace } from "./workspace";
@@ -27,44 +27,159 @@ function memoryStorage(): DemoStorage & { keys(): string[] } {
   };
 }
 
-test("demo sample addition reports when the sample is present and can restore it after removal", async () => {
+const podcast = DEMO_FIXTURES[0]!;
+const projectId = podcast.project.id;
+const mediaKey = `editagent-demo:${podcast.scenarioId}:${podcast.provenance.fixtureVersion}:media-library`;
+const originalId = podcast.media[0]!.library.id;
+const sampleId = `${originalId}_sample`;
+const added = { kind: "success", data: { id: sampleId, status: "added" } };
+const alreadyPresent = { kind: "success", data: { id: sampleId, status: "already-present" } };
+
+function mediaWorkspaces(t: TestContext) {
   const storage = memoryStorage();
-  const original = workspace("podcast-en", { storage });
-  const projectId = DEMO_FIXTURES[0]!.project.id;
-  try {
-    const port = original.demoMedia!;
-    const [first, repeat] = await Promise.all([
-      port.addSample(projectId),
-      port.addSample(projectId),
-    ]);
-    assert.ok(first.kind === "success" && first.data.status === "added");
-    const { id } = first.data;
-    assert.deepEqual(repeat, { kind: "success", data: { id, status: "already-present" } });
+  const read = t.mock.method(storage, "getItem");
+  const write = t.mock.method(storage, "setItem");
+  const pending: string[] = [];
+  const tails = new Map<string, Promise<unknown>>();
+  const locks = {
+    request<T>(name: string, { mode }: LockOptions, callback: () => T): Promise<Awaited<T>> {
+      assert.equal(mode, "exclusive");
+      pending.push(name);
+      const result = (tails.get(name) ?? Promise.resolve()).then(() => {
+        pending.splice(pending.indexOf(name), 1);
+        return callback();
+      });
+      tails.set(
+        name,
+        result.catch(() => undefined),
+      );
+      return Promise.resolve(result);
+    },
+  };
+  const open = (mediaLocks: typeof locks | null = locks) => {
+    const instance = workspace(podcast.scenarioId, { mediaLocks, storage });
+    t.after(() => instance.dispose());
+    return { port: instance.demoMedia!, media: instance.media };
+  };
+  const hold = async () => {
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = locks.request(mediaKey, { mode: "exclusive" }, () => {
+      enter();
+      return gate;
+    });
+    await entered;
+    t.after(release);
+    return async () => {
+      release();
+      await holder;
+    };
+  };
+  const list = async ({ media }: ReturnType<typeof open>) => {
+    const result = await media.listMedia(projectId);
+    assert.ok(result.ok);
+    return result.data.map(({ id }) => id);
+  };
+  return { open, hold, list, pending, read, storage, write };
+}
 
-    const key = storage.keys().find((entry) => entry.endsWith(":media-library"))!;
-    const stored = storage.getItem(key);
-    assert.ok(stored);
-    const resumed = workspace("podcast-en", { storage });
-    try {
-      const resumedPort = resumed.demoMedia!;
-      assert.deepEqual(await resumedPort.addSample(projectId), repeat);
-      assert.equal(storage.getItem(key), stored);
-      const library = await resumed.media.listMedia(projectId);
-      assert.ok(library.ok && library.data.filter((item) => item.id === id).length === 1);
+test("a previously open demo workspace refreshes an already-present sample without a second write", async (t) => {
+  const { open, list, storage, write } = mediaWorkspaces(t);
+  const first = open();
+  const second = open();
+  assert.deepEqual(await first.port.addSample(projectId), added);
+  const bytes = storage.getItem(mediaKey);
+  assert.ok(bytes);
+  assert.deepEqual(await list(second), [originalId]);
+  assert.deepEqual(await second.port.addSample(projectId), alreadyPresent);
+  assert.equal(storage.getItem(mediaKey), bytes);
+  assert.equal(write.mock.callCount(), 1);
+  assert.deepEqual(await list(second), [originalId, sampleId]);
+});
 
-      assert.equal((await resumedPort.removeSample(projectId, id)).kind, "success");
-      const removed = await resumed.media.listMedia(projectId);
-      assert.ok(removed.ok && !removed.data.some((item) => item.id === id));
-      assert.deepEqual(await resumedPort.addSample(projectId), first);
-      assert.equal(storage.getItem(key), stored);
-      const restored = await resumed.media.listMedia(projectId);
-      assert.deepEqual(restored, library);
-    } finally {
-      resumed.dispose();
-    }
-  } finally {
-    original.dispose();
-  }
+test("two demo additions queue on the full media key before reading and only one persists", async (t) => {
+  const { open, hold, pending, read, write } = mediaWorkspaces(t);
+  const first = open();
+  const second = open();
+  const release = await hold();
+  const readsBefore = read.mock.callCount();
+  const a = first.port.addSample(projectId);
+  const b = second.port.addSample(projectId);
+  await until(async () => pending.length === 2);
+  assert.deepEqual(pending, [mediaKey, mediaKey]);
+  assert.equal(read.mock.callCount(), readsBefore);
+  assert.equal(write.mock.callCount(), 0);
+  await release();
+  const outcomes = await Promise.all([a, b]);
+  assert.equal(outcomes.filter((result) => result.kind === "success").length, 2);
+  assert.deepEqual(
+    outcomes.flatMap((result) => (result.kind === "success" ? [result.data.status] : [])).sort(),
+    ["added", "already-present"],
+  );
+  assert.equal(write.mock.callCount(), 1);
+});
+
+test("a demo workspace that still displays a removed sample restores it exactly once", async (t) => {
+  const { open, list, storage, write } = mediaWorkspaces(t);
+  storage.setItem(mediaKey, '{"added":true,"removed":[]}');
+  const first = open();
+  const stale = open();
+  assert.equal((await first.port.removeSample(projectId, sampleId)).kind, "success");
+  assert.deepEqual(await list(stale), [originalId, sampleId]);
+  assert.deepEqual(await stale.port.addSample(projectId), added);
+  assert.equal(write.mock.callCount(), 3);
+  assert.deepEqual(await list(open()), [originalId, sampleId]);
+});
+
+test("a competing demo removal and addition preserve both edits", async (t) => {
+  const { open, hold, list, pending, storage, write } = mediaWorkspaces(t);
+  const first = open();
+  const second = open();
+  const release = await hold();
+  const remove = first.port.removeSample(projectId, originalId);
+  const add = second.port.addSample(projectId);
+  await until(async () => pending.length === 2);
+  assert.deepEqual(pending, [mediaKey, mediaKey]);
+  assert.equal(write.mock.callCount(), 0);
+  await release();
+  assert.equal((await remove).kind, "success");
+  assert.deepEqual(await add, added);
+  assert.deepEqual(JSON.parse(storage.getItem(mediaKey)!), { added: true, removed: [originalId] });
+  assert.deepEqual(await list(open()), [sampleId]);
+});
+
+test("demo media mutations fail without a lock or a successful write", async (t) => {
+  const { open, list, storage, write } = mediaWorkspaces(t);
+  const noLocks = open(null);
+  assert.equal((await noLocks.port.addSample(projectId)).kind, "error");
+  assert.equal((await noLocks.port.removeSample(projectId, originalId)).kind, "error");
+  assert.equal(write.mock.callCount(), 0);
+
+  write.mock.mockImplementation(() => {
+    throw new DOMException("Storage is full", "QuotaExceededError");
+  });
+  const failed = open();
+  assert.equal((await failed.port.addSample(projectId)).kind, "error");
+  assert.equal((await failed.port.removeSample(projectId, originalId)).kind, "error");
+  assert.equal(storage.getItem(mediaKey), null);
+  assert.deepEqual(await list(failed), [originalId]);
+});
+
+test("demo mutations leave an invalid saved selection untouched", async (t) => {
+  const { open, storage, write } = mediaWorkspaces(t);
+  const invalid = '{"added":true,"removed":[42]}';
+  storage.setItem(mediaKey, invalid);
+  const first = open();
+  assert.equal((await first.port.addSample(projectId)).kind, "error");
+  assert.equal((await first.port.removeSample(projectId, originalId)).kind, "error");
+  assert.equal(storage.getItem(mediaKey), invalid);
+  assert.equal(write.mock.callCount(), 1);
 });
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

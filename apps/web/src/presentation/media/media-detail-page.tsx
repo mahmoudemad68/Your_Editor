@@ -120,6 +120,7 @@ export function MediaDetail({
   async function runAction(
     action: (signal: AbortSignal) => Promise<CapabilityOutcome<unknown>>,
     onSuccess: () => void,
+    failureMessage?: string,
   ) {
     if (mutation.current) return;
     const request = new AbortController();
@@ -130,9 +131,10 @@ export function MediaDetail({
       const result = await action(request.signal);
       if (!request.signal.aborted && result.kind === "success") onSuccess();
       else if (!request.signal.aborted && result.kind !== "cancelled" && result.kind !== "success")
-        setMessage(result.message);
+        setMessage(failureMessage ?? result.message);
     } catch {
-      if (!request.signal.aborted) setMessage("The request could not be completed.");
+      if (!request.signal.aborted)
+        setMessage(failureMessage ?? "The request could not be completed.");
     } finally {
       mutation.current = null;
       if (!request.signal.aborted) setMutating(false);
@@ -366,6 +368,9 @@ export function MediaDetail({
                     void runAction(
                       (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),
                       () => window.location.assign(redirect),
+                      arabic
+                        ? "تعذّرت إزالة المصدر التجريبي."
+                        : "The sample source could not be removed.",
                     ),
                 }}
               />
