@@ -464,7 +464,9 @@ test("unmount aborts the timeline read and denied refresh clears previously load
   render(<ManualEditor projectId={PROJECT} initialTimelineId={ID} api={client} />);
   await screen.findByRole("region", { name: "Timeline" });
   fireEvent.click(screen.getByRole("button", { name: "Reload saved timeline" }));
-  await screen.findByText("Access revoked.");
+  const alert = await screen.findByRole("alert");
+  assert.equal(alert.textContent, "Access revoked.");
+  assert.deepEqual(screen.getAllByText("Access revoked."), [alert]);
   const bar = within(screen.getByRole("region", { name: "Project bar" }));
   assert.equal(bar.getByRole("status").textContent, "Not loaded");
   assert.equal(bar.queryByTitle("Saved timeline state"), null);

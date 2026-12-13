@@ -157,13 +157,16 @@ export function ProjectBar({
       <Clapperboard size={20} aria-hidden="true" className="shrink-0 text-text-secondary" />
       <Breadcrumb
         label="Breadcrumb"
+        singleLine
         className={cn(
-          "xl:flex-1",
-          mode === "live" && "max-sm:min-w-0 max-sm:basis-[calc(100%-20px-var(--spacing-ui-12))]",
+          "[min-inline-size:0] xl:flex-1",
+          mode === "live"
+            ? "max-sm:basis-[calc(100%-20px-var(--spacing-ui-12))] sm:max-xl:basis-60"
+            : "max-xl:basis-48",
         )}
         items={[
           { label: mode === "demo" ? "Demo" : "Projects", href: mode === "demo" ? "/demo" : "/" },
-          { label: <bdi dir="auto">{projectName}</bdi>, href: backHref },
+          { label: projectName, href: backHref, truncate: true },
           { label: "Editor" },
         ]}
       />

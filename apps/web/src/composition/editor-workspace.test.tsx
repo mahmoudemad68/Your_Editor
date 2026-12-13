@@ -203,6 +203,36 @@ for (const role of ["owner", null] as const) {
   });
 }
 
+test("project breadcrumb keeps the full late title on the same link and reveals it on focus", async () => {
+  const name =
+    "مشروع مراجعة واجهة تحرير الفيديو الطويل للتأكد من ظهور اسم المشروع كاملًا عند التفاف السطر وإظهار قائمة أدوات التحرير";
+  const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+  renderLive(liveWorkspace({ listProjects: () => projects.promise }), "rtl", null);
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+  const link = breadcrumb.getByRole("link", { name: "Project" });
+  const label = link.querySelector("bdi");
+  assert.equal(label?.getAttribute("dir"), "auto");
+  assert.ok(label?.classList.contains("truncate"));
+  const tooltip = within(link.closest("li")!).getByRole("tooltip", { hidden: true });
+  assert.equal(tooltip.hidden, true);
+  await act(() => link.focus());
+  await act(() =>
+    projects.resolve({
+      ok: true,
+      data: [{ id: PROJECT, name, role: "owner", createdAt: "0", updatedAt: "0" }],
+    }),
+  );
+  assert.equal(breadcrumb.getByRole("link", { name }), link);
+  assert.equal(document.activeElement, link);
+  assert.equal(label.textContent, name);
+  assert.equal(link.getAttribute("href"), `/projects/${PROJECT}`);
+  assert.equal(link.hasAttribute("aria-describedby"), false);
+  assert.equal(tooltip.hidden, false);
+  assert.equal(tooltip.textContent, name);
+  fireEvent.keyDown(link, { key: "Escape" });
+  assert.equal(tooltip.hidden, true);
+});
+
 test("editor layout exposes its landmarks, toolbars, panels and track headers", async () => {
   renderLive(liveWorkspace());
   await timelineRegion();

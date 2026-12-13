@@ -13,10 +13,17 @@ import {
 export interface TooltipProps {
   content: ReactNode;
   placement?: "above" | "below";
+  /** Disable the description when the tooltip repeats the trigger's accessible name. */
+  describesTrigger?: boolean;
   children: ReactElement<{ "aria-describedby"?: string }>;
 }
 
-export function Tooltip({ content, placement = "above", children }: TooltipProps) {
+export function Tooltip({
+  content,
+  placement = "above",
+  describesTrigger = true,
+  children,
+}: TooltipProps) {
   const id = useId();
   const wrapper = useRef<HTMLSpanElement>(null);
   const [hovered, setHovered] = useState(false);
@@ -61,17 +68,20 @@ export function Tooltip({ content, placement = "above", children }: TooltipProps
       }}
       onBlur={() => setFocused(false)}
     >
-      {cloneElement(children, {
-        "aria-describedby": [children.props["aria-describedby"], id].filter(Boolean).join(" "),
-      })}
+      {describesTrigger
+        ? cloneElement(children, {
+            "aria-describedby": [children.props["aria-describedby"], id].filter(Boolean).join(" "),
+          })
+        : children}
       <span
         id={id}
         role="tooltip"
+        aria-hidden={!describesTrigger || undefined}
         hidden={!visible}
         data-placement={placement}
         className="ui-tooltip ui-caption rounded-6 border border-border-strong bg-surface-raised px-ui-12 py-ui-8 text-center text-text-primary shadow-ui-sm"
       >
-        {content}
+        {describesTrigger || visible ? content : null}
       </span>
     </span>
   );

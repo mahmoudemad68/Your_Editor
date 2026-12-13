@@ -838,7 +838,7 @@ export function EditorWorkspace({
       <ErrorState
         context="media"
         title="The timeline could not be loaded"
-        description={error}
+        description={<span role="alert">{error}</span>}
         action={
           reloadTimeline ? (
             <Button
