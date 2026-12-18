@@ -81,7 +81,7 @@ export async function demoStep<T>(
   runtime: DemoRuntime,
   operation: string,
   signal: AbortSignal | undefined,
-  produce: () => CapabilityOutcome<T>,
+  produce: () => CapabilityOutcome<T> | Promise<CapabilityOutcome<T>>,
 ): Promise<CapabilityOutcome<T>> {
   if (!(await runtime.wait(signal))) return { kind: "cancelled" };
   return scriptedOutcome<T>(runtime.outcome(operation)) ?? produce();

@@ -21,8 +21,6 @@ export interface DemoRuntimeOptions {
   readonly script?: DemoScript;
   /** Simulated latency for each step. Defaults to 250 ms. */
   readonly stepMs?: number;
-  /** Browser storage for demo drafts. Omit to keep demo state in memory only. */
-  readonly storage?: DemoStorage | null;
 }
 
 /**
@@ -36,7 +34,6 @@ export class DemoRuntime {
   readonly fixtureVersion: string;
   readonly stepMs: number;
   private readonly script: DemoScript;
-  private readonly storage: DemoStorage | null;
   private readonly timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   private readonly counters = new Map<string, number>();
   private readonly disposers = new Set<() => void>();
@@ -47,7 +44,6 @@ export class DemoRuntime {
     this.fixtureVersion = options.fixtureVersion;
     this.script = options.script ?? {};
     this.stepMs = options.stepMs ?? 250;
-    this.storage = options.storage ?? null;
   }
 
   get disposed(): boolean {
@@ -110,39 +106,6 @@ export class DemoRuntime {
 
   storageKey(name: string): string {
     return `${DEMO_STORAGE_PREFIX}${this.scenarioId}:${this.fixtureVersion}:${name}`;
-  }
-
-  readState<T>(name: string, guard: (value: unknown) => value is T): T | null {
-    if (!this.storage) return null;
-    try {
-      const raw = this.storage.getItem(this.storageKey(name));
-      if (raw === null) return null;
-      const value: unknown = JSON.parse(raw);
-      return guard(value) ? value : null;
-    } catch {
-      return null;
-    }
-  }
-
-  writeState(name: string, value: unknown): void {
-    if (!this.storage || this.disposedFlag) return;
-    try {
-      this.storage.setItem(this.storageKey(name), JSON.stringify(value));
-    } catch {
-      // Storage may be full or blocked; demo state then stays in memory only.
-    }
-  }
-
-  /** Reset restores the sample state only: it removes this scenario's demo keys. */
-  clearState(names: readonly string[]): void {
-    if (!this.storage) return;
-    for (const name of names) {
-      try {
-        this.storage.removeItem(this.storageKey(name));
-      } catch {
-        // Ignore blocked storage.
-      }
-    }
   }
 
   dispose(): void {

@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
+import type { ProjectApi, ProjectRecord } from "../project-contract";
 import { autoDir, formatDate, projectName, isoDate, roleLabel, useMessages } from "./i18n";
 import { MediaWorkspace } from "./media-upload";
 import { MediaLibrary } from "./media-library";
@@ -10,6 +10,7 @@ import type { HashOptions } from "./sha256-file";
 import type { SignedPutRequest, SignedPutResult } from "./signed-upload";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { useFocusRecovery } from "./ui/use-focus-recovery";
 import { Dialog } from "./ui/dialog";
 import { Select } from "./ui/fields";
 import { Breadcrumb, Skeleton } from "./ui/surfaces";
@@ -36,27 +37,45 @@ function isUnavailable(result: { status: number }): boolean {
  * unauthenticated or failed.
  */
 export function useProject(api: ProjectApi, projectId: string) {
+  const t = useMessages();
   const [state, setState] = useState<ScreenState>({ status: "loading" });
-  const load = useCallback(async () => {
-    setState({ status: "loading" });
-    const result = await api.listProjects();
-    if (!result.ok) {
-      setState(
-        result.status === 401
-          ? { status: "unauthorized" }
-          : isUnavailable(result)
-            ? { status: "missing" }
-            : { status: "error", message: result.message },
-      );
-      return;
-    }
-    const project = result.data.find((item) => item.id === projectId);
-    setState(project === undefined ? { status: "missing" } : { status: "ready", project });
-  }, [api, projectId]);
+  const recovery = useRef<HTMLAnchorElement>(null);
+  const rememberFocus = useFocusRecovery(recovery);
+  const latest = useRef(0);
+  const load = useCallback(
+    async (background = false) => {
+      const request = ++latest.current;
+      if (!background) setState({ status: "loading" });
+      const result = await api.listProjects();
+      if (request !== latest.current) return;
+      if (background) rememberFocus();
+      if (!result.ok) {
+        setState(
+          result.status === 401
+            ? { status: "unauthorized" }
+            : isUnavailable(result)
+              ? { status: "missing" }
+              : {
+                  status: "error",
+                  message: api.subscribe ? t.demo.projectLoadFailed : result.message,
+                },
+        );
+        return;
+      }
+      const project = result.data.find((item) => item.id === projectId);
+      setState(project === undefined ? { status: "missing" } : { status: "ready", project });
+    },
+    [api, projectId, rememberFocus, t.demo.projectLoadFailed],
+  );
   useEffect(() => {
     void load();
-  }, [load]);
-  return { state, setState, load };
+    const unsubscribe = api.subscribe?.(() => void load(true));
+    return () => {
+      latest.current += 1;
+      unsubscribe?.();
+    };
+  }, [api, load]);
+  return { state, setState, load, recovery, rememberFocus };
 }
 
 /** Live project page (Figma B/24–B/40). */
@@ -157,12 +176,16 @@ export function ProjectFrame({
   onRetry,
   projectsHref,
   signInHref,
+  recovery,
+  notice,
   children,
 }: {
   state: ScreenState;
   onRetry: () => void;
   projectsHref: string;
   signInHref: string | null;
+  recovery?: React.Ref<HTMLAnchorElement>;
+  notice?: string;
   children: (project: ProjectRecord) => ReactNode;
 }) {
   const t = useMessages();
@@ -180,10 +203,16 @@ export function ProjectFrame({
         <a
           className="ui-label inline-flex min-h-ui-24 items-center gap-ui-4 rounded-4 text-text-secondary underline underline-offset-2"
           href={projectsHref}
+          ref={recovery}
         >
           <ArrowLeft aria-hidden="true" size={14} strokeWidth={1.5} className="ui-mirror-rtl" />
           {t.project.backToProjects}
         </a>
+      )}
+      {notice !== undefined && (
+        <p role="status" className={notice ? "mt-ui-12 text-status-success-text" : "sr-only"}>
+          {notice}
+        </p>
       )}
       {state.status === "loading" ? (
         <div className="mt-ui-24" aria-busy="true">
@@ -420,7 +449,10 @@ export function ProjectSettingsPanel({
   const t = useMessages();
   const canRename = project.role === "owner" || project.role === "editor";
   const canDelete = project.role === "owner";
-  const [name, setName] = useState(project.name);
+  const [{ saved, draft: name }, setName] = useState({
+    saved: project.name,
+    draft: project.name,
+  });
   const [feedback, setFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(
     null,
   );
@@ -428,28 +460,53 @@ export function ProjectSettingsPanel({
   const [confirming, setConfirming] = useState(false);
   const deleteTrigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => setName(project.name), [project.name]);
+  useEffect(() => {
+    setName((current) => ({
+      saved: project.name,
+      draft: api.subscribe && current.draft !== current.saved ? current.draft : project.name,
+    }));
+  }, [api.subscribe, project.name]);
 
   async function rename(): Promise<void> {
+    if (saving) return;
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setFeedback({ tone: "error", text: t.project.renameRequired });
       document.getElementById("project-rename")?.focus();
       return;
     }
-    if (trimmed === project.name) {
+    if (!api.subscribe && trimmed === project.name) {
       setFeedback({ tone: "error", text: t.project.unchanged });
       return;
     }
     setSaving(true);
     setFeedback(null);
-    const result: ApiResult<ProjectRecord> = await api.renameProject(project.id, trimmed);
+    const result = await api.renameProject(project.id, trimmed);
     setSaving(false);
     if (!result.ok) {
-      setFeedback({ tone: "error", text: result.message });
+      setFeedback({
+        tone: "error",
+        text: api.subscribe
+          ? result.status === 404
+            ? t.demo.projectGone
+            : result.status === 400
+              ? t.demo.projectInvalidName
+              : t.demo.projectSaveFailed
+          : result.message,
+      });
       return;
     }
-    setFeedback({ tone: "success", text: t.project.renamed });
+    if (api.subscribe) {
+      setName((current) => {
+        const committed = current.saved === saved ? result.data.name : current.saved;
+        return { saved: committed, draft: current.draft === name ? committed : current.draft };
+      });
+    }
+    setFeedback(
+      "unchanged" in result
+        ? { tone: "error", text: t.project.unchanged }
+        : { tone: "success", text: t.project.renamed },
+    );
     onRenamed(result.data);
   }
 
@@ -478,7 +535,10 @@ export function ProjectSettingsPanel({
             value={name}
             dir={autoDir(name)}
             readOnly={!canRename}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              const draft = event.target.value;
+              setName((current) => ({ ...current, draft }));
+            }}
             autoComplete="off"
             aria-invalid={feedback?.tone === "error"}
             aria-describedby="project-rename-help"
@@ -487,8 +547,20 @@ export function ProjectSettingsPanel({
           <p id="project-rename-help" className="ui-caption mt-ui-4 text-text-secondary">
             {canRename ? t.project.nameHelp : t.project.nameReadOnly}
           </p>
-          <div aria-live="polite">
-            {feedback ? (
+          {api.subscribe && (
+            <p
+              role="status"
+              className={
+                feedback?.tone === "success"
+                  ? "mt-ui-8 text-sm text-status-success-text"
+                  : "sr-only"
+              }
+            >
+              {feedback?.tone === "success" ? feedback.text : ""}
+            </p>
+          )}
+          <div aria-live={api.subscribe ? undefined : "polite"}>
+            {feedback && (!api.subscribe || feedback.tone === "error") ? (
               <p
                 role={feedback.tone === "error" ? "alert" : "status"}
                 className={
@@ -502,7 +574,14 @@ export function ProjectSettingsPanel({
             ) : null}
           </div>
           {canRename ? (
-            <Button type="submit" variant="primary" size="md" className="mt-ui-12" loading={saving}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              className="mt-ui-12"
+              loading={!api.subscribe && saving}
+              aria-disabled={(api.subscribe && saving) || undefined}
+            >
               {saving ? t.common.saving : t.project.rename}
             </Button>
           ) : null}
@@ -588,12 +667,19 @@ export function DeleteNamedProject({
   }, [error]);
 
   async function confirm() {
+    if (pending) return;
     setPending(true);
     setError(null);
     const result = await api.deleteProject(project.id);
     setPending(false);
     if (!result.ok) {
-      setError(result.message);
+      setError(
+        api.subscribe
+          ? result.status === 404
+            ? t.demo.projectGone
+            : t.demo.projectSaveFailed
+          : result.message,
+      );
       return;
     }
     onOpenChange(false);
@@ -624,8 +710,11 @@ export function DeleteNamedProject({
         <Button
           variant="secondary"
           size="md"
-          disabled={pending}
-          onClick={() => onOpenChange(false)}
+          disabled={!api.subscribe && pending}
+          aria-disabled={(api.subscribe && pending) || undefined}
+          onClick={() => {
+            if (!pending) onOpenChange(false);
+          }}
         >
           {t.common.cancel}
         </Button>
@@ -633,7 +722,8 @@ export function DeleteNamedProject({
           ref={confirmRef}
           variant="danger"
           size="md"
-          disabled={pending}
+          disabled={!api.subscribe && pending}
+          aria-disabled={(api.subscribe && pending) || undefined}
           onClick={() => void confirm()}
         >
           {pending ? t.project.deleting : t.project.deleteConfirm}

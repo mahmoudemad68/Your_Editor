@@ -32,6 +32,8 @@ export interface SamplePromptSummary {
  * timeline undo/redo API yet.
  */
 export interface HistoryPort {
+  /** Demo history can invalidate archived run data after a committed change. */
+  subscribeRuns?(listener: () => void): () => void;
   readonly availability: {
     readonly listRuns: CapabilityAvailability;
     readonly listRenders: CapabilityAvailability;

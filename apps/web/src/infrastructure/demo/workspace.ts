@@ -1,3 +1,4 @@
+import { createDemoDatabase } from "./demo-database";
 import { createSampleRunArchive } from "./run-archive";
 import { createDemoMediaState } from "./media-state";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
@@ -26,11 +27,13 @@ export interface DemoWorkspaceOptions {
   readonly script?: DemoScript;
   readonly stepMs?: number;
   readonly storage?: DemoStorage | null;
+  readonly mediaIndexedDB?: IDBFactory | null;
 }
 
 export interface DemoWorkspace extends WorkspaceCapabilities {
   readonly mode: DemoWorkspaceMode;
   readonly sampleProjectId: string;
+  readonly mediaReady: Promise<void>;
   /** Exposed for tests and diagnostics: zero once disposed. */
   readonly runtime: Pick<DemoRuntime, "pendingTimers" | "disposed">;
 }
@@ -45,17 +48,18 @@ export function createDemoWorkspace(
 ): DemoWorkspace | null {
   const fixture = demoFixture(scenarioId);
   if (!fixture) return null;
+  const storage = options.storage ?? null;
   const runtime = new DemoRuntime({
     scenarioId,
     fixtureVersion: fixture.provenance.fixtureVersion,
     script: { ...fixture.script, ...options.script },
     ...(options.stepMs === undefined ? {} : { stepMs: options.stepMs }),
-    storage: options.storage ?? null,
   });
   const timelines = new DemoTimelineState(fixture);
   const activity = new DemoActivity();
-  const media = createDemoMediaState(runtime, fixture);
-  const archive = createSampleRunArchive(runtime, fixture);
+  const database = createDemoDatabase(runtime, storage, options.mediaIndexedDB);
+  const media = createDemoMediaState(runtime, fixture, database);
+  const archive = createSampleRunArchive(database, fixture);
   const jobEvents = createDemoJobEventStream(runtime);
   const exportsSimulator = new DemoExportSimulator(
     runtime,
@@ -66,8 +70,9 @@ export function createDemoWorkspace(
   );
   return {
     mode: { kind: "demo", label: DEMO_LABEL, scenarioId, provenance: fixture.provenance },
-    projects: createDemoProjectAdapter(runtime, fixture, media),
+    projects: createDemoProjectAdapter(runtime, fixture, media, database),
     demoMedia: media.port,
+    mediaReady: media.ready,
     media: createDemoMediaAdapter(runtime, fixture, media),
     editor: createDemoEditorAdapter(runtime, fixture, timelines, exportsSimulator),
     jobs: createDemoJobStatusAdapter(runtime),

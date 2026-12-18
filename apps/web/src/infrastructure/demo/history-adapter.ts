@@ -51,23 +51,30 @@ export function createDemoHistoryAdapter(
       undoTimeline: AVAILABLE,
       redoTimeline: AVAILABLE,
     },
+    subscribeRuns: archive.subscribe,
     listRuns: (projectId, options) =>
-      demoStep(runtime, "history.runs", options?.signal, () =>
-        projectId === fixture.project.id
-          ? success([...activity.runs(), ...archive.list()])
-          : notFound(),
-      ),
+      demoStep(runtime, "history.runs", options?.signal, async () => {
+        if (projectId !== fixture.project.id) return notFound();
+        const outcome = await archive.list(options?.signal);
+        return outcome.kind === "success"
+          ? success([...activity.runs(), ...outcome.data])
+          : outcome;
+      }),
     listPromptSummaries: (projectId, options) =>
       demoStep(runtime, "history.prompts", options?.signal, () =>
         projectId === fixture.project.id ? success(archive.prompts()) : notFound(),
       ),
     undoRunChange: (projectId, runId, changeId, options) =>
       demoStep(runtime, "history.undoChange", options?.signal, () =>
-        projectId === fixture.project.id ? archive.undo(runId, changeId) : notFound(),
+        projectId === fixture.project.id
+          ? archive.undo(runId, changeId, options?.signal)
+          : notFound(),
       ),
     revertRun: (projectId, runId, options) =>
       demoStep(runtime, "history.revert", options?.signal, () =>
-        projectId === fixture.project.id ? archive.undo(runId) : notFound(),
+        projectId === fixture.project.id
+          ? archive.undo(runId, undefined, options?.signal)
+          : notFound(),
       ),
     listRenders: (projectId, options) =>
       demoStep(runtime, "history.renders", options?.signal, () =>
