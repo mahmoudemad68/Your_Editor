@@ -388,6 +388,41 @@ test("the sample removal dialog describes the source using an isolated filename"
   }
 });
 
+for (const focusRemovedControl of [true, false]) {
+  test(`a source removal from outside the detail recovers focus only if needed, removed=${focusRemovedControl}`, async (t) => {
+    const observer = demo();
+    t.after(() => observer.dispose());
+    const projects = await observer.projects.listProjects();
+    assert.ok(projects.ok);
+    render(
+      <WorkspaceProvider capabilities={observer}>
+        <button>Workspace control</button>
+        <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/demo/projects/sample" />
+      </WorkspaceProvider>,
+    );
+    const remove = await screen.findByRole("button", { name: "Remove source" });
+    const stable = screen.getByRole("button", { name: "Workspace control" });
+    const before = focusRemovedControl ? remove : stable;
+    before.focus();
+    assert.ok(document.activeElement === before, "the starting control should have focus");
+
+    await act(async () => {
+      assert.equal((await observer.demoMedia!.removeSample(PROJECT, SOURCE)).kind, "success");
+    });
+    await screen.findByRole("heading", { name: "This source is no longer in the library" });
+    const recovery = screen.getByRole("link", { name: "Back to media library" });
+    assert.ok(
+      document.activeElement === (focusRemovedControl ? recovery : stable),
+      "focus should remain on a usable control",
+    );
+    const notices = screen.getAllByRole("status");
+    assert.deepEqual(
+      notices.map((notice) => notice.textContent),
+      [""],
+    );
+  });
+}
+
 test("a refresh received during removal reconciles the detail and retains the failure until dismissal", async (t) => {
   const factory = new IDBFactory();
   const indexedDB = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");

@@ -1,7 +1,12 @@
 import { isDemoId } from "../../contracts/identifiers";
 import type { DemoDatabase } from "./demo-database";
 import type { DemoMediaState } from "./media-state";
-import type { ApiResult, ProjectApi, ProjectRecord } from "../../project-contract";
+import type {
+  ApiResult,
+  ProjectApi,
+  ProjectRecord,
+  ProjectRenameResult,
+} from "../../project-contract";
 import type { DemoFixture } from "./fixtures";
 import { cancelledApiResult, copy, notFoundApiResult, scriptedApiResult } from "./outcomes";
 import type { DemoRuntime } from "./runtime";
@@ -126,6 +131,15 @@ export function createDemoProjectAdapter(
                 message: "Enter a project name of 1–120 characters.",
               },
             };
+          if (project.name === trimmed) {
+            return {
+              value: {
+                ok: true,
+                data: copy(project),
+                unchanged: true,
+              } satisfies ProjectRenameResult,
+            };
+          }
           const renamed = { ...project, name: trimmed };
           return {
             value: { ok: true, data: copy(renamed) },

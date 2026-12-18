@@ -991,8 +991,42 @@ const undo = (tab: DemoWorkspace, id: string) => tab.history.undoRunChange!(mixe
 const revert = (tab: DemoWorkspace) => tab.history.revertRun!(mixedId, runId);
 
 for (const reversed of [false, true]) {
+  test(`a repeated project rename commits once, reversed=${reversed}`, async (t) => {
+    const { open, overlap } = demoTabs(t);
+    const a = open();
+    const b = open();
+    await Promise.all([savedProjects(a), savedProjects(b), a.mediaReady, b.mediaReady]);
+    const first = reversed ? b : a;
+    const second = reversed ? a : b;
+    const puts = t.mock.method(IDBObjectStore.prototype, "put");
+    const firstChanged = t.mock.fn();
+    const secondChanged = t.mock.fn();
+    first.projects.subscribe!(firstChanged);
+    second.projects.subscribe!(secondChanged);
+
+    const renamed = { ...mixed.project, name: "Same name" };
+    assert.deepEqual(
+      await overlap([
+        () => rename(first, mixedId, renamed.name),
+        () => rename(second, mixedId, `  ${renamed.name}  `),
+      ]),
+      [
+        { ok: true, data: renamed },
+        { ok: true, data: renamed, unchanged: true },
+      ],
+    );
+    assert.deepEqual(
+      puts.mock.calls.map(({ arguments: [, key] }) => key),
+      [projectKey],
+    );
+    assert.equal(firstChanged.mock.callCount(), 1);
+    assert.equal(secondChanged.mock.callCount(), 0);
+    assert.deepEqual(await savedProjects(open()), { [mixedId]: renamed.name });
+  });
+
   for (const scenario of [
     "create/create",
+    "create/create same name",
     "rename/rename distinct",
     "rename/rename same",
     "delete/delete distinct",
@@ -1018,6 +1052,10 @@ for (const reversed of [false, true]) {
       assert.deepEqual(await savedProjects(b), expected);
       const plans = {
         "create/create": [() => create(a, "Created A"), () => create(b, "Created B")],
+        "create/create same name": [
+          () => create(a, "Created project"),
+          () => create(b, "Created project"),
+        ],
         "rename/rename distinct": [
           () => rename(a, aId, "Renamed A"),
           () => rename(b, bId, "Renamed B"),

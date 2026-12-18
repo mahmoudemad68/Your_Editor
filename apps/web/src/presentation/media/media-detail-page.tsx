@@ -67,6 +67,7 @@ export function MediaDetail({
       if (signal.aborted) return;
       if (demo && !source.ok && source.status === 404) {
         // Keep the confirmation mounted until dismissal so its outcome can be read.
+        rememberFocus();
         setMissing(true);
         setAnalysis(undefined);
         return;
@@ -93,7 +94,7 @@ export function MediaDetail({
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
-  }, [demo, workspace, project.id, mediaId]);
+  }, [demo, workspace, project.id, mediaId, rememberFocus]);
 
   useEffect(() => {
     void refresh();

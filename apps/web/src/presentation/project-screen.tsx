@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
+import type { ProjectApi, ProjectRecord } from "../project-contract";
 import { autoDir, formatDate, projectName, isoDate, roleLabel, useMessages } from "./i18n";
 import { MediaWorkspace } from "./media-upload";
 import { MediaLibrary } from "./media-library";
@@ -475,13 +475,13 @@ export function ProjectSettingsPanel({
       document.getElementById("project-rename")?.focus();
       return;
     }
-    if (trimmed === project.name) {
+    if (!api.subscribe && trimmed === project.name) {
       setFeedback({ tone: "error", text: t.project.unchanged });
       return;
     }
     setSaving(true);
     setFeedback(null);
-    const result: ApiResult<ProjectRecord> = await api.renameProject(project.id, trimmed);
+    const result = await api.renameProject(project.id, trimmed);
     setSaving(false);
     if (!result.ok) {
       setFeedback({
@@ -502,7 +502,11 @@ export function ProjectSettingsPanel({
         return { saved: committed, draft: current.draft === name ? committed : current.draft };
       });
     }
-    setFeedback({ tone: "success", text: t.project.renamed });
+    setFeedback(
+      "unchanged" in result
+        ? { tone: "error", text: t.project.unchanged }
+        : { tone: "success", text: t.project.renamed },
+    );
     onRenamed(result.data);
   }
 
