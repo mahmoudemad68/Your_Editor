@@ -1,3 +1,4 @@
+import { createDemoDatabase } from "./demo-database";
 import { createSampleRunArchive } from "./run-archive";
 import { createDemoMediaState } from "./media-state";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
@@ -53,12 +54,12 @@ export function createDemoWorkspace(
     fixtureVersion: fixture.provenance.fixtureVersion,
     script: { ...fixture.script, ...options.script },
     ...(options.stepMs === undefined ? {} : { stepMs: options.stepMs }),
-    storage,
   });
   const timelines = new DemoTimelineState(fixture);
   const activity = new DemoActivity();
-  const media = createDemoMediaState(runtime, fixture, storage, options.mediaIndexedDB);
-  const archive = createSampleRunArchive(runtime, fixture);
+  const database = createDemoDatabase(runtime, storage, options.mediaIndexedDB);
+  const media = createDemoMediaState(runtime, fixture, database);
+  const archive = createSampleRunArchive(database, fixture);
   const jobEvents = createDemoJobEventStream(runtime);
   const exportsSimulator = new DemoExportSimulator(
     runtime,
@@ -69,7 +70,7 @@ export function createDemoWorkspace(
   );
   return {
     mode: { kind: "demo", label: DEMO_LABEL, scenarioId, provenance: fixture.provenance },
-    projects: createDemoProjectAdapter(runtime, fixture, media),
+    projects: createDemoProjectAdapter(runtime, fixture, media, database),
     demoMedia: media.port,
     mediaReady: media.ready,
     media: createDemoMediaAdapter(runtime, fixture, media),

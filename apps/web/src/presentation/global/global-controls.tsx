@@ -31,7 +31,6 @@ type Pane = "palette" | "shortcuts" | "notifications" | "activity" | "reset";
 export const DemoGlobalProject = createContext<string | null>(null);
 
 const HELP_PREFERENCE = "editagent:shortcut-help";
-const RESET_NOTICE = "editagent-demo:workspace-reset-notice";
 const PANEL_LAYOUT = `
 .ui-dialog:has([data-global-pane="palette"]) {
   inline-size: min(41.5rem, calc(100% - 2rem));
@@ -73,8 +72,6 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const [helpKey, setHelpKey] = useState(true);
   const [resetOutcome, setResetOutcome] =
     useState<Awaited<ReturnType<typeof resetDemoWorkspace>>>();
-  const [cleanupRemaining, setCleanupRemaining] = useState(false);
-  const [resetNotice, setResetNotice] = useState(false);
   const [resetting, setResetting] = useState(false);
   const resetPending = useRef(false);
   const resetAttempt = useRef(0);
@@ -124,16 +121,6 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
 
   useEffect(() => () => lookup.current?.abort(), []);
   useEffect(() => {
-    if (!demo) return;
-    try {
-      if (window.sessionStorage.getItem(RESET_NOTICE) !== "complete") return;
-      window.sessionStorage.removeItem(RESET_NOTICE);
-      setResetNotice(true);
-    } catch {
-      // The reset dialog can show the completed outcome when session storage is unavailable.
-    }
-  }, [demo]);
-  useEffect(() => {
     try {
       setHelpKey(window.localStorage.getItem(HELP_PREFERENCE) !== "off");
     } catch {
@@ -171,7 +158,6 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   }, [helpKey, pane, show]);
 
   function close() {
-    if (pane === "reset" && resetOutcome === "complete") window.location.reload();
     setPane(null);
     setResetOutcome(undefined);
   }
@@ -183,24 +169,11 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     setResetting(true);
     setResetOutcome(undefined);
     try {
-      const outcome = await resetDemoWorkspace(
-        workspace.demoMedia,
-        () => clearDemoStorage(window.localStorage),
-        cleanupRemaining,
+      const outcome = await resetDemoWorkspace(workspace.demoMedia, () =>
+        clearDemoStorage(window.localStorage),
       );
-      setCleanupRemaining(outcome === "partial");
-      if (outcome !== "complete") {
-        setResetOutcome(outcome);
-        return;
-      }
-      try {
-        window.sessionStorage.setItem(RESET_NOTICE, "complete");
-      } catch {
-        resetDismiss.current?.focus();
-        setResetOutcome("complete");
-        return;
-      }
-      window.location.reload();
+      if (outcome === "complete") resetDismiss.current?.focus();
+      setResetOutcome(outcome);
     } finally {
       resetPending.current = false;
       setResetting(false);
@@ -253,14 +226,14 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     shortcuts: copy.shortcuts,
     notifications: copy.notifications,
     activity: copy.activity,
-    reset: cleanupRemaining ? copy.retryResetCleanup : copy.resetTitle,
+    reset: copy.resetTitle,
   };
   const descriptions = {
     palette: undefined,
     shortcuts: copy.shortcutsBody,
     notifications: copy.notificationsBody,
     activity: copy.activityBody,
-    reset: cleanupRemaining || resetOutcome === "complete" ? undefined : copy.resetBody,
+    reset: resetOutcome === "complete" ? undefined : copy.resetBody,
   };
   const projectPane = pane === "activity" || pane === "notifications";
   const failure =
@@ -279,22 +252,6 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       <style href="global-controls" precedence="default">
         {PANEL_LAYOUT}
       </style>
-      <span className="sr-only" role="status">
-        {resetNotice ? copy.resetComplete : ""}
-      </span>
-      {resetNotice && (
-        <div className="fixed end-ui-12 bottom-ui-12 z-40 w-[min(338px,calc(100%-1.5rem))]">
-          <Banner
-            variant="success"
-            title={copy.resetComplete}
-            dismissLabel={copy.close}
-            onDismiss={() => {
-              setResetNotice(false);
-              paletteButton.current?.focus();
-            }}
-          />
-        </div>
-      )}
       <IconButton
         ref={paletteButton}
         size="md"
@@ -391,23 +348,11 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                   title={copy.resetFailed}
                 />
               )}
-              {cleanupRemaining && (
-                <Banner
-                  key={resetAttempt.current}
-                  className="mb-ui-8"
-                  variant="warning"
-                  role={resetOutcome === "partial" ? "alert" : undefined}
-                  title={copy.resetPartial}
-                />
-              )}
-              {resetOutcome === "complete" && (
-                <Banner
-                  className="mb-ui-8"
-                  variant="success"
-                  role="status"
-                  title={copy.resetComplete}
-                />
-              )}
+              <div role="status">
+                {resetOutcome === "complete" && (
+                  <Banner className="mb-ui-8" variant="success" title={copy.resetComplete} />
+                )}
+              </div>
               <div className="flex flex-wrap gap-ui-8">
                 <Button
                   ref={resetDismiss}
@@ -415,7 +360,9 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                   autoFocus
                   aria-disabled={resetting || undefined}
                   onClick={() => {
-                    if (!resetPending.current) close();
+                    if (resetPending.current) return;
+                    if (resetOutcome === "complete") window.location.reload();
+                    else close();
                   }}
                 >
                   {copy.continueDemo}
@@ -423,11 +370,11 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                 {resetOutcome !== "complete" && (
                   <Button
                     size="md"
-                    variant={cleanupRemaining ? "primary" : "danger"}
+                    variant="danger"
                     aria-disabled={resetting || undefined}
                     onClick={() => void reset()}
                   >
-                    {cleanupRemaining ? copy.retryResetCleanup : copy.reset}
+                    {copy.reset}
                   </Button>
                 )}
               </div>

@@ -128,27 +128,29 @@ export async function accessFromResponse(response: Response, projectId: string):
 export function clearDemoStorage(storage: Pick<Storage, "length" | "key" | "removeItem">): void {
   const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
   for (const key of keys) {
-    if (key?.startsWith(DEMO_STORAGE_PREFIX) && !key.endsWith(`:${DEMO_MEDIA_SELECTION_STATE}`))
-      storage.removeItem(key);
+    if (key?.startsWith(DEMO_STORAGE_PREFIX) && !key.endsWith(`:${DEMO_MEDIA_SELECTION_STATE}`)) {
+      try {
+        storage.removeItem(key);
+      } catch {
+        // Per-key cleanup is optional once IndexedDB has retired the imports.
+      }
+    }
   }
 }
 
 export async function resetDemoWorkspace(
   media: Pick<DemoMediaPort, "resetSelection">,
   cleanup: () => void,
-  cleanupOnly: boolean,
-): Promise<"failed" | "partial" | "complete"> {
-  if (!cleanupOnly) {
-    try {
-      if ((await media.resetSelection()).kind !== "success") return "failed";
-    } catch {
-      return "failed";
-    }
+): Promise<"failed" | "complete"> {
+  try {
+    if ((await media.resetSelection()).kind !== "success") return "failed";
+  } catch {
+    return "failed";
   }
   try {
     cleanup();
-    return "complete";
   } catch {
-    return "partial";
+    // The committed retirement marker also covers missing or inaccessible localStorage.
   }
+  return "complete";
 }

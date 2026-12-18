@@ -448,54 +448,82 @@ test("a refresh received during removal reconciles the detail and retains the fa
   await waitFor(() => assert.equal(document.activeElement, back));
 });
 
-test("reset preserves both stores on media failure and retries only cleanup after a partial reset", async (t) => {
+test("reset failure preserves saved state and cleanup denial cannot resurrect committed imports", async (t) => {
   const db = new IDBFactory();
+  const projectKey = "editagent-demo:mixed-language:2026-12-10.1:projects";
+  const historyKey = "editagent-demo:mixed-language:2026-12-10.1:run-history";
+  const runId = "demo_run_history_mixed_language_03";
+  const legacyProject = {
+    id: "demo_project_seed",
+    name: "Legacy project",
+    role: "owner",
+    createdAt: "1765324800000",
+    updatedAt: "1765324800000",
+  };
+  const legacy = JSON.stringify([legacyProject]);
+  window.localStorage.setItem(projectKey, legacy);
+  window.localStorage.setItem(historyKey, '["opening"]');
   const a = demo(window.localStorage, db);
   const b = demo(window.localStorage, db);
   t.after(() => {
     a.dispose();
     b.dispose();
   });
-  const other = "editagent-demo:mixed-language:v1:projects";
   const removedFirst = "editagent-demo:mixed-language:v1:draft";
-  const keys = new Map([
-    [removedFirst, "draft"],
-    [other, "sample project"],
-    ["unrelated", "keep"],
-  ]);
-  let denyCleanup = true;
+  window.localStorage.setItem(removedFirst, "draft");
+  window.localStorage.setItem("unrelated", "keep");
   const cleanup = t.mock.fn(() =>
     clearDemoStorage({
       get length() {
-        return keys.size;
+        return window.localStorage.length;
       },
-      key: (index) => [...keys.keys()][index] ?? null,
+      key: (index) => window.localStorage.key(index),
       removeItem(key) {
-        if (denyCleanup && key === other) throw new DOMException("Denied", "SecurityError");
-        keys.delete(key);
+        if (key === projectKey || key === historyKey)
+          throw new DOMException("Denied", "SecurityError");
+        window.localStorage.removeItem(key);
       },
     }),
   );
+
   const firstAdd = await a.demoMedia!.addSample(PROJECT);
   assert.ok(firstAdd.kind === "success");
   await b.mediaReady;
+  const list = async () => {
+    const result = await b.projects.listProjects();
+    assert.ok(result.ok);
+    return result.data.map(({ id }) => id);
+  };
+  const undone = async () => {
+    const result = await b.agent.readRun(PROJECT, runId);
+    assert.equal(result.kind, "success");
+    return result.data.sampleAudit?.changes.filter((change) => change.undone).map(({ id }) => id);
+  };
+  assert.deepEqual(await list(), [legacyProject.id]);
+  assert.deepEqual(await undone(), ["opening"]);
+
   const put = t.mock.method(IDBObjectStore.prototype, "put", () => {
     throw new DOMException("Denied", "QuotaExceededError");
   });
-  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, false), "failed");
+  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup), "failed");
   put.mock.restore();
   assert.equal(cleanup.mock.callCount(), 0);
-  assert.equal(keys.get(removedFirst), "draft");
-  assert.equal(keys.get(other), "sample project");
+  assert.equal(window.localStorage.getItem(removedFirst), "draft");
+  assert.equal(window.localStorage.getItem(projectKey), legacy);
   assert.equal((await a.projects.getMediaDetails(PROJECT, firstAdd.data.id)).ok, true);
-  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, false), "partial");
-  assert.equal(keys.has(removedFirst), false);
-  assert.equal(keys.get(other), "sample project");
+  assert.deepEqual(await list(), [legacyProject.id]);
+  assert.deepEqual(await undone(), ["opening"]);
+
+  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup), "complete");
+  assert.equal(cleanup.mock.callCount(), 1);
+  assert.equal(window.localStorage.getItem(removedFirst), null);
+  assert.equal(window.localStorage.getItem(projectKey), legacy);
+  assert.equal(window.localStorage.getItem(historyKey), '["opening"]');
+  assert.equal(window.localStorage.getItem("unrelated"), "keep");
   assert.equal((await a.projects.getMediaDetails(PROJECT, firstAdd.data.id)).ok, false);
+  assert.deepEqual(await list(), [PROJECT]);
+  assert.deepEqual(await undone(), []);
   assert.deepEqual(await b.demoMedia!.addSample(PROJECT), firstAdd);
-  denyCleanup = false;
-  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, true), "complete");
-  assert.deepEqual([...keys], [["unrelated", "keep"]]);
   assert.deepEqual(await a.demoMedia!.addSample(PROJECT), {
     kind: "success",
     data: { id: firstAdd.data.id, status: "already-present" },

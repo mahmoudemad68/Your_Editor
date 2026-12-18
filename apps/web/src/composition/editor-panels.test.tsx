@@ -1,3 +1,4 @@
+import { IDBFactory } from "fake-indexeddb";
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -31,7 +32,11 @@ const properties = (name: string) => {
 };
 
 async function demo(script?: Record<string, "failure">) {
-  const workspace = createDemoWorkspace(SCENARIO, { stepMs: 10, ...(script ? { script } : {}) });
+  const workspace = createDemoWorkspace(SCENARIO, {
+    stepMs: 10,
+    mediaIndexedDB: new IDBFactory(),
+    ...(script ? { script } : {}),
+  });
   const scenario = demoScenarioSummaries().find((entry) => entry.scenarioId === SCENARIO);
   assert.ok(workspace && scenario);
   render(
@@ -154,7 +159,7 @@ test("live captions display source intervals and bidi text, with exact-hash styl
       ],
     },
   };
-  const workspace = createDemoWorkspace(SCENARIO);
+  const workspace = createDemoWorkspace(SCENARIO, { mediaIndexedDB: new IDBFactory() });
   assert.ok(workspace);
   const api = { ...workspace.editor, read: async () => ({ ok: true as const, data: stored }) };
   const original = globalThis.fetch;

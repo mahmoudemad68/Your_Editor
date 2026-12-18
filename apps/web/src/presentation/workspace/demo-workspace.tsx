@@ -158,7 +158,11 @@ export function DemoProject({
 }) {
   const t = useMessages();
   const workspace = useWorkspace();
-  const { state, setState, load } = useProject(workspace.projects, projectId);
+  const { state, setState, load, recovery, rememberFocus } = useProject(
+    workspace.projects,
+    projectId,
+  );
+  const [notice, setNotice] = useState("");
   const requestedTab = useSearchParams()?.get("tab");
   const selectedTab =
     requestedTab === "media" ||
@@ -176,6 +180,8 @@ export function DemoProject({
         onRetry={() => void load()}
         projectsHref={demoWorkspaceHref(scenario.scenarioId)}
         signInHref={null}
+        recovery={recovery}
+        notice={notice}
       >
         {(project) => (
           <ProjectDetails
@@ -242,8 +248,12 @@ export function DemoProject({
               <ProjectSettingsPanel
                 project={project}
                 api={workspace.projects}
-                onRenamed={(renamed) => setState({ status: "ready", project: renamed })}
-                onDeleted={() => window.location.assign(demoWorkspaceHref(scenario.scenarioId))}
+                onRenamed={() => void load(true)}
+                onDeleted={() => {
+                  rememberFocus();
+                  setNotice(t.demo.projectDeleted);
+                  setState({ status: "missing" });
+                }}
                 defaults={<CreativeDefaults live={false} />}
               />
             }

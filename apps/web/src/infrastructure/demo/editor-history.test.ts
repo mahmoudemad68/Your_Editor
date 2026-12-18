@@ -1,3 +1,4 @@
+import { IDBFactory } from "fake-indexeddb";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoFixture } from "./scenarios";
@@ -8,7 +9,11 @@ const PROJECT = "demo_project_podcast_en";
 const TIMELINE = "demo_timeline_podcast_en";
 
 function setup() {
-  const demo = createDemoWorkspace(SCENARIO, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(SCENARIO, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   const fixture = demoFixture(SCENARIO);
   assert.ok(demo && fixture && fixture.editedTimeline);
   return { demo, fixture, prepared: fixture.editedTimeline };
@@ -186,11 +191,13 @@ test("history.undoChange and history.undo are scripted independently (QA-UII1-6)
   const changeFails = createDemoWorkspace(SCENARIO, {
     stepMs: 1,
     storage: null,
+    mediaIndexedDB: new IDBFactory(),
     script: { "history.undoChange": "failure" },
   });
   const timelineFails = createDemoWorkspace(SCENARIO, {
     stepMs: 1,
     storage: null,
+    mediaIndexedDB: new IDBFactory(),
     script: { "history.undo": "failure" },
   });
   const fixture = demoFixture(SCENARIO);

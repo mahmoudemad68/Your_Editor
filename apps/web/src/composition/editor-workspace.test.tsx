@@ -1,3 +1,4 @@
+import { IDBFactory } from "fake-indexeddb";
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -569,7 +570,11 @@ test("live AI tab is honestly unavailable and has no demo link unless the demo i
 
 test("demo assistant plan waits for approval, applies, highlights and undoes", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(
@@ -629,7 +634,11 @@ test("demo assistant plan waits for approval, applies, highlights and undoes", a
 
 test("demo activity drawer lists the simulated render once it exists", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(
@@ -667,7 +676,11 @@ test("demo activity drawer lists the simulated render once it exists", async () 
 
 test("demo clip actions without a prepared result are disabled with the demo reason", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(

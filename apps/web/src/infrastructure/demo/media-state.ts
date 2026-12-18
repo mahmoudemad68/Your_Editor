@@ -4,19 +4,18 @@ import {
   success,
   type CapabilityOutcome,
 } from "../../contracts/capability-outcome";
-import { DEMO_MEDIA_SELECTION_STATE, DEMO_STORAGE_PREFIX } from "../../contracts/workspace-mode";
 import type { DemoMediaPort } from "../../contracts/media-workspace-port";
+import type { DemoDatabase } from "./demo-database";
 import type { DemoFixture } from "./fixtures";
 import {
-  createMediaSelectionStore,
+  mediaSelectionState,
   EMPTY_MEDIA_SELECTION,
   type MediaSelection,
 } from "./media-selection-store";
 import { demoStep } from "./outcomes";
-import type { DemoRuntime, DemoStorage } from "./runtime";
+import type { DemoRuntime } from "./runtime";
 
 type Sample = DemoFixture["media"][number];
-const CHANNEL = `${DEMO_STORAGE_PREFIX}media-selection`;
 const failure = {
   kind: "error",
   message: "The demo media change could not be saved.",
@@ -26,8 +25,7 @@ const failure = {
 export function createDemoMediaState(
   runtime: DemoRuntime,
   fixture: DemoFixture,
-  storage: DemoStorage | null,
-  indexedDB?: IDBFactory | null,
+  database: DemoDatabase,
 ) {
   const original = fixture.media[0]!;
   const id = `${original.library.id}_sample`;
@@ -91,12 +89,9 @@ export function createDemoMediaState(
           rehearsal("transcribing", "sample-market-ambience.webm", "transcribing"),
         ]
       : fixture.media;
-  const key = runtime.storageKey(DEMO_MEDIA_SELECTION_STATE);
   const lifetime = new AbortController();
-  const store = createMediaSelectionStore(key, storage, lifetime.signal, indexedDB);
   const listeners = new Set<() => void>();
   let selection = EMPTY_MEDIA_SELECTION;
-  let channel: BroadcastChannel | undefined;
   const list = (current = selection) =>
     (current.added ? [...sources, sample] : sources).filter(
       (entry) => !current.removed.includes(entry.library.id),
@@ -118,7 +113,7 @@ export function createDemoMediaState(
 
   async function readSelection() {
     try {
-      const { selection: latest } = await store.update(lifetime.signal, () => ({
+      const { state: latest } = await database.update(mediaSelectionState, () => ({
         value: undefined,
       }));
       if (lifetime.signal.aborted) return false;
@@ -138,39 +133,13 @@ export function createDemoMediaState(
     if (await readSelection()) notify();
   }
 
-  const browser = typeof window === "undefined" ? undefined : window;
-  if (browser && indexedDB === undefined) {
-    try {
-      channel = new browser.BroadcastChannel(CHANNEL);
-      channel.onmessage = ({ data }: MessageEvent<unknown>) => {
-        if (data === key || data === null) void refresh();
-      };
-    } catch {
-      // Focus and visibility still refresh a tab when the channel is unavailable.
-    }
-    browser.addEventListener("focus", refresh, { signal: lifetime.signal });
-    browser.document.addEventListener(
-      "visibilitychange",
-      () => {
-        if (browser.document.visibilityState === "visible") void refresh();
-      },
-      { signal: lifetime.signal },
-    );
-  }
+  const stop = database.subscribe(mediaSelectionState.name, () => void refresh());
   const ready = refresh();
   runtime.onDispose(() => {
     lifetime.abort();
-    channel?.close();
+    stop();
     listeners.clear();
   });
-
-  function publish(changedKey: string | null) {
-    try {
-      channel?.postMessage(changedKey);
-    } catch {
-      // Notification delivery cannot change the outcome of a committed transaction.
-    }
-  }
 
   async function updateSelection<T>(
     signal: AbortSignal | undefined,
@@ -178,9 +147,8 @@ export function createDemoMediaState(
   ): Promise<CapabilityOutcome<T>> {
     const request = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
     try {
-      const result = await store.update(request, decide);
-      selection = result.selection;
-      if (result.changed) publish(key);
+      const result = await database.update(mediaSelectionState, decide, request);
+      selection = result.state;
       return result.value;
     } catch {
       if (!lifetime.signal.aborted) await readSelection();
@@ -197,9 +165,8 @@ export function createDemoMediaState(
     },
     async resetSelection() {
       try {
-        await store.reset(lifetime.signal);
+        await database.reset();
         selection = EMPTY_MEDIA_SELECTION;
-        publish(null);
         return success(undefined);
       } catch {
         if (!lifetime.signal.aborted) await readSelection();

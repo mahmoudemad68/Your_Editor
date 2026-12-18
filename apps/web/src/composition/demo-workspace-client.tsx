@@ -10,11 +10,14 @@ import { RouteLoading } from "../presentation/global/route-loading";
 import { useWorkspaceMode, WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
 function browserDemoStorage(): DemoStorage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
+  if (typeof window === "undefined") return null;
+  // Read the legacy key inside the migration. A denied read aborts the transaction,
+  // leaving the import eligible for a retry if browser storage becomes accessible.
+  return {
+    getItem: (key) => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+    removeItem: (key) => window.localStorage.removeItem(key),
+  };
 }
 
 type DemoState =
