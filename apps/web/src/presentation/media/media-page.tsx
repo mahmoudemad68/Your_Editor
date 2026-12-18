@@ -11,12 +11,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Progress } from "../ui/progress";
 import { useWorkspace } from "../workspace/workspace-provider";
-import { takeMediaRemovalNotice } from "./media-removal-notice";
-import {
-  demoAddSampleVideoLabel,
-  demoRemovedSampleMessage,
-  useArabicMedia,
-} from "./media-language";
+import { demoAddSampleVideoLabel, useArabicMedia } from "./media-language";
 
 export function MediaPanel({
   project,
@@ -30,11 +25,7 @@ export function MediaPanel({
   const { mode, media, jobs, jobEvents, projects, demoMedia } = useWorkspace();
   const demo = mode.kind === "demo";
   const [revision, reload] = useState(0);
-  const [removed, setRemoved] = useState(false);
   useEffect(() => demoMedia?.subscribe(() => reload((value) => value + 1)), [demoMedia]);
-  useEffect(() => {
-    if (demo && takeMediaRemovalNotice(project.id)) setRemoved(true);
-  }, [demo, project.id]);
   const arabic = useArabicMedia();
   const uploaded = () => reload((value) => value + 1);
   const upload = demo ? (
@@ -74,11 +65,6 @@ export function MediaPanel({
         )}
       </header>
       {inlineUpload && upload}
-      {demo && (
-        <p role="status" className={removed ? "ui-body text-text-secondary" : "sr-only"}>
-          {removed ? demoRemovedSampleMessage(arabic) : ""}
-        </p>
-      )}
       <MediaLibrary
         projectId={project.id}
         api={media}
