@@ -106,21 +106,36 @@ export function createDemoMediaState(
       ? list(current).find((entry) => entry.library.id === mediaId)
       : undefined;
 
-  async function refresh() {
+  function notify() {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        // A subscriber cannot change the outcome of a committed transaction.
+      }
+    }
+  }
+
+  async function readSelection() {
     try {
       const { selection: latest } = await store.update(lifetime.signal, () => ({
         value: undefined,
       }));
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted) return false;
       const changed =
         latest.added !== selection.added ||
         latest.removed.length !== selection.removed.length ||
         latest.removed.some((id, index) => selection.removed[index] !== id);
       selection = latest;
-      if (changed) for (const listener of listeners) listener();
+      return changed;
     } catch {
       // Keep the last committed view (or the fixture). Mutations report their own failures.
+      return false;
     }
+  }
+
+  async function refresh() {
+    if (await readSelection()) notify();
   }
 
   const browser = typeof window === "undefined" ? undefined : window;
@@ -168,7 +183,10 @@ export function createDemoMediaState(
       if (result.changed) publish(key);
       return result.value;
     } catch {
+      if (!lifetime.signal.aborted) await readSelection();
       return request.aborted ? cancelled() : failure;
+    } finally {
+      notify();
     }
   }
 
@@ -184,7 +202,10 @@ export function createDemoMediaState(
         publish(null);
         return success(undefined);
       } catch {
+        if (!lifetime.signal.aborted) await readSelection();
         return lifetime.signal.aborted ? cancelled() : failure;
+      } finally {
+        notify();
       }
     },
     addSample: (projectId, options) =>

@@ -1,12 +1,12 @@
 import "../presentation/dom-setup";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import type { InspectionJob } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
 import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { MediaLibrary } from "../presentation/media-library";
 import { validateMediaFile, MAX_MEDIA_BYTES } from "../presentation/upload-policy";
@@ -18,6 +18,7 @@ import { DemoProject } from "../presentation/workspace/demo-workspace";
 import { ProjectScreen } from "../presentation/project-screen";
 import { browserProjectApi } from "../presentation/browser-project-api";
 import { PreferencesProvider } from "../presentation/preferences-provider";
+import { clearDemoStorage, resetDemoWorkspace } from "../presentation/global/workspace-access";
 
 afterEach(() => {
   cleanup();
@@ -385,4 +386,120 @@ test("the sample removal dialog describes the source using an isolated filename"
   } finally {
     sample.dispose();
   }
+});
+
+test("a refresh received during removal reconciles the detail and retains the failure until dismissal", async (t) => {
+  const factory = new IDBFactory();
+  const indexedDB = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: factory });
+  const a = demo(window.localStorage, factory);
+  const b = createDemoWorkspace("mixed-language", { stepMs: 0, storage: window.localStorage })!;
+  t.after(() => {
+    a.dispose();
+    b.dispose();
+    if (indexedDB) Object.defineProperty(globalThis, "indexedDB", indexedDB);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  });
+  const projects = await b.projects.listProjects();
+  assert.ok(projects.ok);
+  let settleRemoval!: () => void;
+  const pending = new Promise<void>((resolve) => (settleRemoval = resolve));
+  const refreshed = new Promise<void>((resolve) => b.demoMedia!.subscribe(resolve));
+  const capabilities = {
+    ...b,
+    demoMedia: {
+      ...b.demoMedia!,
+      async removeSample(...args: Parameters<NonNullable<typeof b.demoMedia>["removeSample"]>) {
+        await pending;
+        return a.demoMedia!.removeSample(...args);
+      },
+    },
+  };
+  render(
+    <WorkspaceProvider capabilities={capabilities}>
+      <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/demo/projects/sample" />
+    </WorkspaceProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Remove source" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove sample source" }));
+  assert.equal(document.activeElement?.textContent, "Close");
+  await act(async () => {
+    assert.equal((await a.demoMedia!.removeSample(PROJECT, SOURCE)).kind, "success");
+    window.dispatchEvent(new Event("focus"));
+    await refreshed;
+    assert.equal(within(dialog).queryByRole("alert"), null);
+    settleRemoval();
+  });
+  const failure = await within(dialog).findByRole("alert");
+  assert.equal(failure.textContent, "The sample source could not be removed.");
+  assert.equal(screen.getAllByRole("alert").length, 1);
+  assert.equal(
+    within(dialog)
+      .getByRole("button", { name: "Remove sample source" })
+      .getAttribute("aria-disabled"),
+    "true",
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await screen.findByText("This source is no longer in the library");
+  assert.equal(screen.queryByRole("alert"), null);
+  assert.equal(screen.queryByRole("button", { name: "Remove source" }), null);
+  const back = screen.getByRole("link", { name: "Back to media library" });
+  await waitFor(() => assert.equal(document.activeElement, back));
+});
+
+test("reset preserves both stores on media failure and retries only cleanup after a partial reset", async (t) => {
+  const db = new IDBFactory();
+  const a = demo(window.localStorage, db);
+  const b = demo(window.localStorage, db);
+  t.after(() => {
+    a.dispose();
+    b.dispose();
+  });
+  const other = "editagent-demo:mixed-language:v1:projects";
+  const removedFirst = "editagent-demo:mixed-language:v1:draft";
+  const keys = new Map([
+    [removedFirst, "draft"],
+    [other, "sample project"],
+    ["unrelated", "keep"],
+  ]);
+  let denyCleanup = true;
+  const cleanup = t.mock.fn(() =>
+    clearDemoStorage({
+      get length() {
+        return keys.size;
+      },
+      key: (index) => [...keys.keys()][index] ?? null,
+      removeItem(key) {
+        if (denyCleanup && key === other) throw new DOMException("Denied", "SecurityError");
+        keys.delete(key);
+      },
+    }),
+  );
+  const firstAdd = await a.demoMedia!.addSample(PROJECT);
+  assert.ok(firstAdd.kind === "success");
+  await b.mediaReady;
+  const put = t.mock.method(IDBObjectStore.prototype, "put", () => {
+    throw new DOMException("Denied", "QuotaExceededError");
+  });
+  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, false), "failed");
+  put.mock.restore();
+  assert.equal(cleanup.mock.callCount(), 0);
+  assert.equal(keys.get(removedFirst), "draft");
+  assert.equal(keys.get(other), "sample project");
+  assert.equal((await a.projects.getMediaDetails(PROJECT, firstAdd.data.id)).ok, true);
+  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, false), "partial");
+  assert.equal(keys.has(removedFirst), false);
+  assert.equal(keys.get(other), "sample project");
+  assert.equal((await a.projects.getMediaDetails(PROJECT, firstAdd.data.id)).ok, false);
+  assert.deepEqual(await b.demoMedia!.addSample(PROJECT), firstAdd);
+  denyCleanup = false;
+  assert.equal(await resetDemoWorkspace(a.demoMedia!, cleanup, true), "complete");
+  assert.deepEqual([...keys], [["unrelated", "keep"]]);
+  assert.deepEqual(await a.demoMedia!.addSample(PROJECT), {
+    kind: "success",
+    data: { id: firstAdd.data.id, status: "already-present" },
+  });
+  const final = await a.projects.getMediaDetails(PROJECT, firstAdd.data.id);
+  assert.equal(final.ok, true);
 });

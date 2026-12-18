@@ -54,6 +54,9 @@ const en = {
   resetBody:
     "Demo projects, captions and simulated jobs return to their initial state on this device.",
   resetFailed: "The sample workspace could not be reset. Try again.",
+  resetPartial: "Sample media was reset. Cleanup of other sample workspace data did not finish.",
+  retryResetCleanup: "Retry remaining cleanup",
+  resetComplete: "The sample workspace was reset.",
   continueDemo: "Continue demo",
   jobs: {
     inspection: "Source inspection",
@@ -123,6 +126,9 @@ const ar: typeof en = {
   resetTitle: "هل تريد إعادة ضبط كل التعديلات التجريبية؟",
   resetBody: "ستعود المشاريع والترجمات والمهام التجريبية إلى حالتها الأولى على هذا الجهاز.",
   resetFailed: "تعذّرت إعادة ضبط مساحة العمل التجريبية. حاول مجددًا.",
+  resetPartial: "تمت إعادة ضبط الوسائط التجريبية. لم يكتمل حذف بقية بيانات مساحة العمل التجريبية.",
+  retryResetCleanup: "إعادة محاولة حذف البيانات المتبقية",
+  resetComplete: "تمت إعادة ضبط مساحة العمل التجريبية.",
   continueDemo: "متابعة التجربة",
   jobs: {
     inspection: "فحص المصدر",

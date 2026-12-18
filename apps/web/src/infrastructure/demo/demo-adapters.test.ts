@@ -89,12 +89,15 @@ for (const firstTab of ["a", "b"] as const) {
     const { open, hold, list } = mediaWorkspaces(t);
     const tabs = { a: open(), b: open() };
     await Promise.all(Object.values(tabs).map((tab) => tab.ready));
+    const loser = tabs[firstTab === "a" ? "b" : "a"];
+    const observed: Promise<string[]>[] = [];
+    loser.port.subscribe(() => observed.push(list(loser)));
     const release = await hold();
     const write = t.mock.method(IDBObjectStore.prototype, "put");
     const transactions = t.mock.method(IDBDatabase.prototype, "transaction");
     const a = tabs[firstTab].port.addSample(projectId);
     await until(async () => transactions.mock.callCount() === 1);
-    const b = tabs[firstTab === "a" ? "b" : "a"].port.addSample(projectId);
+    const b = loser.port.addSample(projectId);
     await until(async () => transactions.mock.callCount() === 2);
     const connections = transactions.mock.calls.map(({ this: db }) => db);
     assert.notEqual(connections[0], connections[1]);
@@ -102,7 +105,39 @@ for (const firstTab of ["a", "b"] as const) {
     await release();
     assert.deepEqual(await Promise.all([a, b]), [added, alreadyPresent]);
     assert.equal(write.mock.callCount(), 1);
+    assert.deepEqual(await Promise.all(observed), [[originalId, sampleId]]);
     assert.deepEqual(await list(open()), [originalId, sampleId]);
+  });
+}
+
+for (const order of ["a first", "b first", "reset first"] as const) {
+  test(`a queued losing removal reconciles subscribers with the committed selection (${order})`, async (t) => {
+    const { open, hold, list } = mediaWorkspaces(t);
+    const resetFirst = order === "reset first";
+    if (resetFirst) assert.deepEqual(await open().port.addSample(projectId), added);
+    const a = open();
+    const b = open();
+    const source = resetFirst ? sampleId : originalId;
+    const [winner, loser] = order === "b first" ? [b, a] : [a, b];
+    await Promise.all([a.ready, b.ready]);
+    if (resetFirst) assert.deepEqual(await list(loser), [originalId, sampleId]);
+    const observed: Promise<string[]>[] = [];
+    loser.port.subscribe(() => observed.push(list(loser)));
+    const release = await hold();
+    const transactions = t.mock.method(IDBDatabase.prototype, "transaction");
+    const first = resetFirst
+      ? winner.port.resetSelection()
+      : winner.port.removeSample(projectId, source);
+    await until(async () => transactions.mock.callCount() === 1);
+    const second = loser.port.removeSample(projectId, source);
+    await until(async () => transactions.mock.callCount() === 2);
+    assert.notEqual(transactions.mock.calls[0]!.this, transactions.mock.calls[1]!.this);
+    await release();
+    assert.equal((await first).kind, "success");
+    assert.equal((await second).kind, "not-found");
+    const expected = resetFirst ? [originalId] : [];
+    assert.deepEqual(await Promise.all(observed), [expected]);
+    assert.deepEqual(await list(open()), expected);
   });
 }
 

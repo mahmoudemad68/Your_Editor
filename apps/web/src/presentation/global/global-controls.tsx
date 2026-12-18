@@ -22,6 +22,7 @@ import {
   clearDemoStorage,
   projectRole,
   projectScope,
+  resetDemoWorkspace,
   accessFromResponse,
   type Access,
 } from "./workspace-access";
@@ -30,6 +31,7 @@ type Pane = "palette" | "shortcuts" | "notifications" | "activity" | "reset";
 export const DemoGlobalProject = createContext<string | null>(null);
 
 const HELP_PREFERENCE = "editagent:shortcut-help";
+const RESET_NOTICE = "editagent-demo:workspace-reset-notice";
 const PANEL_LAYOUT = `
 .ui-dialog:has([data-global-pane="palette"]) {
   inline-size: min(41.5rem, calc(100% - 2rem));
@@ -69,9 +71,14 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const [access, setAccess] = useState<Access | null>(null);
   const [checking, setChecking] = useState(false);
   const [helpKey, setHelpKey] = useState(true);
-  const [resetError, setResetError] = useState(false);
+  const [resetOutcome, setResetOutcome] =
+    useState<Awaited<ReturnType<typeof resetDemoWorkspace>>>();
+  const [cleanupRemaining, setCleanupRemaining] = useState(false);
+  const [resetNotice, setResetNotice] = useState(false);
   const [resetting, setResetting] = useState(false);
   const resetPending = useRef(false);
+  const resetAttempt = useRef(0);
+  const resetDismiss = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const paletteButton = useRef<HTMLButtonElement>(null);
   const lookup = useRef<AbortController | null>(null);
@@ -117,6 +124,16 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
 
   useEffect(() => () => lookup.current?.abort(), []);
   useEffect(() => {
+    if (!demo) return;
+    try {
+      if (window.sessionStorage.getItem(RESET_NOTICE) !== "complete") return;
+      window.sessionStorage.removeItem(RESET_NOTICE);
+      setResetNotice(true);
+    } catch {
+      // The reset dialog can show the completed outcome when session storage is unavailable.
+    }
+  }, [demo]);
+  useEffect(() => {
     try {
       setHelpKey(window.localStorage.getItem(HELP_PREFERENCE) !== "off");
     } catch {
@@ -154,26 +171,36 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   }, [helpKey, pane, show]);
 
   function close() {
+    if (pane === "reset" && resetOutcome === "complete") window.location.reload();
     setPane(null);
-    setResetError(false);
+    setResetOutcome(undefined);
   }
 
   async function reset() {
     if (!workspace.demoMedia || resetPending.current) return;
     resetPending.current = true;
+    resetAttempt.current += 1;
     setResetting(true);
-    setResetError(false);
+    setResetOutcome(undefined);
     try {
-      const storage = window.localStorage;
-      const result = await workspace.demoMedia.resetSelection();
-      if (result.kind !== "success") {
-        setResetError(true);
+      const outcome = await resetDemoWorkspace(
+        workspace.demoMedia,
+        () => clearDemoStorage(window.localStorage),
+        cleanupRemaining,
+      );
+      setCleanupRemaining(outcome === "partial");
+      if (outcome !== "complete") {
+        setResetOutcome(outcome);
         return;
       }
-      clearDemoStorage(storage);
+      try {
+        window.sessionStorage.setItem(RESET_NOTICE, "complete");
+      } catch {
+        resetDismiss.current?.focus();
+        setResetOutcome("complete");
+        return;
+      }
       window.location.reload();
-    } catch {
-      setResetError(true);
     } finally {
       resetPending.current = false;
       setResetting(false);
@@ -226,14 +253,14 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     shortcuts: copy.shortcuts,
     notifications: copy.notifications,
     activity: copy.activity,
-    reset: copy.resetTitle,
+    reset: cleanupRemaining ? copy.retryResetCleanup : copy.resetTitle,
   };
   const descriptions = {
     palette: undefined,
     shortcuts: copy.shortcutsBody,
     notifications: copy.notificationsBody,
     activity: copy.activityBody,
-    reset: copy.resetBody,
+    reset: cleanupRemaining || resetOutcome === "complete" ? undefined : copy.resetBody,
   };
   const projectPane = pane === "activity" || pane === "notifications";
   const failure =
@@ -252,6 +279,22 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       <style href="global-controls" precedence="default">
         {PANEL_LAYOUT}
       </style>
+      <span className="sr-only" role="status">
+        {resetNotice ? copy.resetComplete : ""}
+      </span>
+      {resetNotice && (
+        <div className="fixed end-ui-12 bottom-ui-12 z-40 w-[min(338px,calc(100%-1.5rem))]">
+          <Banner
+            variant="success"
+            title={copy.resetComplete}
+            dismissLabel={copy.close}
+            onDismiss={() => {
+              setResetNotice(false);
+              paletteButton.current?.focus();
+            }}
+          />
+        </div>
+      )}
       <IconButton
         ref={paletteButton}
         size="md"
@@ -339,11 +382,35 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
             ))}
           {pane === "reset" && (
             <>
-              {resetError && (
-                <Banner className="mb-ui-8" variant="error" role="alert" title={copy.resetFailed} />
+              {resetOutcome === "failed" && (
+                <Banner
+                  key={resetAttempt.current}
+                  className="mb-ui-8"
+                  variant="error"
+                  role="alert"
+                  title={copy.resetFailed}
+                />
+              )}
+              {cleanupRemaining && (
+                <Banner
+                  key={resetAttempt.current}
+                  className="mb-ui-8"
+                  variant="warning"
+                  role={resetOutcome === "partial" ? "alert" : undefined}
+                  title={copy.resetPartial}
+                />
+              )}
+              {resetOutcome === "complete" && (
+                <Banner
+                  className="mb-ui-8"
+                  variant="success"
+                  role="status"
+                  title={copy.resetComplete}
+                />
               )}
               <div className="flex flex-wrap gap-ui-8">
                 <Button
+                  ref={resetDismiss}
                   size="md"
                   autoFocus
                   aria-disabled={resetting || undefined}
@@ -353,14 +420,16 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
                 >
                   {copy.continueDemo}
                 </Button>
-                <Button
-                  size="md"
-                  variant="danger"
-                  aria-disabled={resetting || undefined}
-                  onClick={() => void reset()}
-                >
-                  {copy.reset}
-                </Button>
+                {resetOutcome !== "complete" && (
+                  <Button
+                    size="md"
+                    variant={cleanupRemaining ? "primary" : "danger"}
+                    aria-disabled={resetting || undefined}
+                    onClick={() => void reset()}
+                  >
+                    {cleanupRemaining ? copy.retryResetCleanup : copy.reset}
+                  </Button>
+                )}
               </div>
             </>
           )}

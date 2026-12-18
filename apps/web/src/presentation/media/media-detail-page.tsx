@@ -41,11 +41,15 @@ export function MediaDetail({
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
   const [removed, setRemoved] = useState(false);
+  const [missing, setMissing] = useState(false);
   const dismissRemoval = useRef<HTMLButtonElement>(null);
+  const removeTrigger = useRef<HTMLButtonElement>(null);
+  const backToLibrary = useRef<HTMLAnchorElement>(null);
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
+  const pendingMediaRefresh = useRef(false);
   const redirect = `${base}/media`;
   const refresh = useCallback(async () => {
     active.current?.abort();
@@ -59,6 +63,13 @@ export function MediaDetail({
         workspace.media.listMedia(project.id, { signal }),
       ]);
       if (signal.aborted) return;
+      if (demo && !source.ok && source.status === 404) {
+        // Keep the confirmation mounted until dismissal so its outcome can be read.
+        setMissing(true);
+        setAnalysis(undefined);
+        return;
+      }
+      setMissing(false);
       if (!source.ok || source.data.id !== mediaId || source.data.projectId !== project.id) {
         setDetails(
           source.ok ? { ok: false, status: 404, message: "This source is unavailable." } : source,
@@ -80,7 +91,7 @@ export function MediaDetail({
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
-  }, [workspace, project.id, mediaId]);
+  }, [demo, workspace, project.id, mediaId]);
 
   useEffect(() => {
     void refresh();
@@ -96,7 +107,8 @@ export function MediaDetail({
       },
     });
     const stopMedia = workspace.demoMedia?.subscribe(() => {
-      if (!mutation.current) reconcile();
+      if (mutation.current) pendingMediaRefresh.current = true;
+      else reconcile();
     });
     return () => {
       stopMedia?.();
@@ -104,6 +116,7 @@ export function MediaDetail({
       stop();
       active.current?.abort();
       mutation.current?.abort();
+      pendingMediaRefresh.current = false;
     };
   }, [workspace, project.id, refresh]);
 
@@ -114,6 +127,7 @@ export function MediaDetail({
     workspace.jobEvents,
   );
   const observation =
+    !missing &&
     details?.ok &&
     details.data.details.inspectionStatus !== "completed" &&
     details.data.details.validationStatus !== "rejected"
@@ -139,20 +153,48 @@ export function MediaDetail({
     mutation.current = request;
     setMutating(true);
     setMessage("");
+    let error = "";
     try {
       const result = await action(request.signal);
       if (!request.signal.aborted && result.kind === "success") onSuccess();
       else if (!request.signal.aborted && result.kind !== "cancelled" && result.kind !== "success")
-        setMessage(failureMessage ?? result.message);
+        error = failureMessage ?? result.message;
     } catch {
-      if (!request.signal.aborted)
-        setMessage(failureMessage ?? "The request could not be completed.");
+      if (!request.signal.aborted) error = failureMessage ?? "The request could not be completed.";
     } finally {
+      if (!request.signal.aborted && pendingMediaRefresh.current) {
+        pendingMediaRefresh.current = false;
+        await refresh();
+      }
       mutation.current = null;
-      if (!request.signal.aborted) setMutating(false);
+      if (!request.signal.aborted) {
+        if (pendingMediaRefresh.current) {
+          pendingMediaRefresh.current = false;
+          void refresh();
+        }
+        setMessage(error);
+        setMutating(false);
+      }
     }
   }
 
+  if (missing && !confirm)
+    return (
+      <div className="grid gap-ui-8">
+        {removed && <p role="status">{demoRemovedSampleMessage(arabic)}</p>}
+        {message && <Banner role="alert" variant="error" title={message} />}
+        <section className="grid justify-items-center gap-ui-12 rounded-12 border border-border-default bg-surface p-ui-20 text-center">
+          <h2 className="font-semibold">
+            {arabic ? "هذا المصدر لم يعد في المكتبة" : "This source is no longer in the library"}
+          </h2>
+          <Button asChild size="md">
+            <a ref={backToLibrary} href={redirect}>
+              {arabic ? "العودة إلى مكتبة الوسائط" : "Back to media library"}
+            </a>
+          </Button>
+        </section>
+      </div>
+    );
   if (!details)
     return (
       <div role="status">
@@ -369,13 +411,22 @@ export function MediaDetail({
                 onOpenChange={setRemovalOpen}
                 variant="destructive"
                 title="Remove sample source?"
+                restoreFocus={() =>
+                  (removeTrigger.current ?? backToLibrary.current)?.focus({ preventScroll: true })
+                }
                 description={
                   <>
                     Remove <bdi dir="auto">{filename}</bdi> from this demo media library.
                   </>
                 }
                 trigger={
-                  <Button className="w-fit" size="md" variant="danger" disabled={removed}>
+                  <Button
+                    ref={removeTrigger}
+                    className="w-fit"
+                    size="md"
+                    variant="danger"
+                    disabled={removed}
+                  >
                     Remove source
                   </Button>
                 }
@@ -388,9 +439,9 @@ export function MediaDetail({
                   <Button
                     size="md"
                     variant="danger"
-                    aria-disabled={mutating || undefined}
+                    aria-disabled={mutating || missing || undefined}
                     onClick={() => {
-                      if (mutation.current) return;
+                      if (mutation.current || missing) return;
                       dismissRemoval.current?.focus();
                       void runAction(
                         (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),

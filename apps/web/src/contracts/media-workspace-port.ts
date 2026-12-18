@@ -1,7 +1,7 @@
 import type { CallOptions, CapabilityOutcome } from "./capability-outcome";
 
 export interface DemoMediaPort {
-  /** Callers re-read their view when another workspace commits a media selection. */
+  /** Re-read the view after a local mutation settles or a refresh finds a committed change. */
   subscribe(listener: () => void): () => void;
   resetSelection(): Promise<CapabilityOutcome<void>>;
   addSample(

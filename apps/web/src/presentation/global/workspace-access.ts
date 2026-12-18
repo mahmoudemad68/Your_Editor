@@ -1,4 +1,5 @@
 import { isDemoId, isUuidV7 } from "../../contracts/identifiers";
+import type { DemoMediaPort } from "../../contracts/media-workspace-port";
 import {
   DEMO_MEDIA_SELECTION_STATE,
   DEMO_STORAGE_PREFIX,
@@ -129,5 +130,25 @@ export function clearDemoStorage(storage: Pick<Storage, "length" | "key" | "remo
   for (const key of keys) {
     if (key?.startsWith(DEMO_STORAGE_PREFIX) && !key.endsWith(`:${DEMO_MEDIA_SELECTION_STATE}`))
       storage.removeItem(key);
+  }
+}
+
+export async function resetDemoWorkspace(
+  media: Pick<DemoMediaPort, "resetSelection">,
+  cleanup: () => void,
+  cleanupOnly: boolean,
+): Promise<"failed" | "partial" | "complete"> {
+  if (!cleanupOnly) {
+    try {
+      if ((await media.resetSelection()).kind !== "success") return "failed";
+    } catch {
+      return "failed";
+    }
+  }
+  try {
+    cleanup();
+    return "complete";
+  } catch {
+    return "partial";
   }
 }
