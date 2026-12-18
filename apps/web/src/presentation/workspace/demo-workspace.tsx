@@ -163,6 +163,9 @@ export function DemoProject({
     projectId,
   );
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (state.status === "ready") setNotice("");
+  }, [state.status]);
   const requestedTab = useSearchParams()?.get("tab");
   const selectedTab =
     requestedTab === "media" ||

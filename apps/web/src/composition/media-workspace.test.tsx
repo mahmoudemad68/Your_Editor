@@ -531,3 +531,39 @@ test("reset failure preserves saved state and cleanup denial cannot resurrect co
   const final = await a.projects.getMediaDetails(PROJECT, firstAdd.data.id);
   assert.equal(final.ok, true);
 });
+
+test("deleting a restored sample project announces the fresh committed action", async (t) => {
+  const workspace = demo();
+  t.after(() => workspace.dispose());
+  render(
+    <WorkspaceProvider capabilities={workspace}>
+      <DemoProject
+        projectId={PROJECT}
+        scenario={demoScenarioSummaries().find((scenario) => scenario.projectId === PROJECT)!}
+        initialTab="settings"
+      />
+    </WorkspaceProvider>,
+  );
+
+  async function deleteFromSettings() {
+    fireEvent.click(await screen.findByRole("button", { name: "Delete project" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Delete project" }),
+    );
+    await screen.findByRole("heading", { name: "Project is not available" });
+    assert.equal(
+      screen
+        .getAllByRole("status")
+        .filter((status) => status.textContent === "Sample project deleted.").length,
+      1,
+    );
+  }
+
+  await deleteFromSettings();
+  await act(async () => {
+    assert.equal((await workspace.demoMedia!.resetSelection()).kind, "success");
+  });
+  await screen.findByRole("textbox", { name: "Project name" });
+  assert.equal(screen.queryByText("Sample project deleted."), null);
+  await deleteFromSettings();
+});
