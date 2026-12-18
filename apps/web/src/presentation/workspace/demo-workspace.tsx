@@ -246,6 +246,7 @@ export function DemoProject({
             }
             settings={
               <ProjectSettingsPanel
+                key={project.id}
                 project={project}
                 api={workspace.projects}
                 onRenamed={() => void load(true)}

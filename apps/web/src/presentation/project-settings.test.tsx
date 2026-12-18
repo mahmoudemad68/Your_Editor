@@ -60,6 +60,41 @@ for (const role of ["owner", "editor"] as const) {
   });
 }
 
+test("a demo rename reconciles the saved name while preserving a draft", async () => {
+  const calls: string[] = [];
+  const api = fakeApi({
+    subscribe: () => () => {},
+    renameProject: async (_id, name) => {
+      calls.push(name);
+      return { ok: true, data: project("owner", name) };
+    },
+  });
+  const panel = (name: string) => (
+    <ProjectSettingsPanel
+      project={project("owner", name)}
+      api={api}
+      onRenamed={() => {}}
+      onDeleted={() => {}}
+      defaults={null}
+    />
+  );
+  const view = render(panel("Initial"));
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" });
+  view.rerender(panel("Remote name"));
+  assert.equal(field.value, "Remote name");
+
+  fireEvent.change(field, { target: { value: "Local draft" } });
+  view.rerender(panel("Second remote name"));
+  assert.equal(field.value, "Local draft");
+  assert.deepEqual(calls, []);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await screen.findByText("Name saved.");
+  assert.deepEqual(calls, ["Local draft"]);
+  view.rerender(panel("Third remote name"));
+  assert.equal(field.value, "Third remote name");
+});
+
 test("a blank or unchanged name is not sent", () => {
   let calls = 0;
   settings(

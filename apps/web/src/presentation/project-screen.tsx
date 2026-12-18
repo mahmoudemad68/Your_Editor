@@ -449,7 +449,10 @@ export function ProjectSettingsPanel({
   const t = useMessages();
   const canRename = project.role === "owner" || project.role === "editor";
   const canDelete = project.role === "owner";
-  const [name, setName] = useState(project.name);
+  const [{ saved, draft: name }, setName] = useState({
+    saved: project.name,
+    draft: project.name,
+  });
   const [feedback, setFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(
     null,
   );
@@ -457,7 +460,12 @@ export function ProjectSettingsPanel({
   const [confirming, setConfirming] = useState(false);
   const deleteTrigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => setName(project.name), [project.name]);
+  useEffect(() => {
+    setName((current) => ({
+      saved: project.name,
+      draft: api.subscribe && current.draft !== current.saved ? current.draft : project.name,
+    }));
+  }, [api.subscribe, project.name]);
 
   async function rename(): Promise<void> {
     if (saving) return;
@@ -488,6 +496,12 @@ export function ProjectSettingsPanel({
       });
       return;
     }
+    if (api.subscribe) {
+      setName((current) => {
+        const committed = current.saved === saved ? result.data.name : current.saved;
+        return { saved: committed, draft: current.draft === name ? committed : current.draft };
+      });
+    }
     setFeedback({ tone: "success", text: t.project.renamed });
     onRenamed(result.data);
   }
@@ -517,7 +531,10 @@ export function ProjectSettingsPanel({
             value={name}
             dir={autoDir(name)}
             readOnly={!canRename}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              const draft = event.target.value;
+              setName((current) => ({ ...current, draft }));
+            }}
             autoComplete="off"
             aria-invalid={feedback?.tone === "error"}
             aria-describedby="project-rename-help"
