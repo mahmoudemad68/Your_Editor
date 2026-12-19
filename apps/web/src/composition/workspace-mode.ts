@@ -6,19 +6,17 @@ import {
   type DemoWorkspaceMode,
   type LiveWorkspaceMode,
 } from "../contracts/workspace-mode";
+import { DEMO_MODE_ENV, loadDemoModeEnv, type ServerEnv } from "../infrastructure/config";
 import { demoFixtureForProject, demoScenarioSummaries } from "../infrastructure/demo/scenarios";
 
-/** Server-only flag. Demo routes exist only when it is exactly `enabled`. */
-export const DEMO_MODE_ENV = "EDITAGENT_DEMO_MODE";
-
-export type ServerEnv = Readonly<Record<string, string | undefined>>;
+export { DEMO_MODE_ENV, type ServerEnv } from "../infrastructure/config";
 
 /**
  * Trusted server-side decision. Only the process environment is consulted: no request query,
  * header or cookie can enable the demo. Any value other than exactly `enabled` (unset, empty,
  * `true`, `1`, `Enabled`, `enabled ` …) keeps it disabled.
  */
-export function isDemoModeEnabled(env: ServerEnv = process.env): boolean {
+export function isDemoModeEnabled(env: ServerEnv = loadDemoModeEnv()): boolean {
   return env[DEMO_MODE_ENV] === "enabled";
 }
 
@@ -29,7 +27,7 @@ export function liveWorkspaceMode(): LiveWorkspaceMode {
 
 /** Scenario selector entries, or null when the demo is disabled. Serializable data only. */
 export function demoScenarioCatalog(
-  env: ServerEnv = process.env,
+  env: ServerEnv = loadDemoModeEnv(),
 ): readonly DemoScenarioSummary[] | null {
   return isDemoModeEnabled(env) ? demoScenarioSummaries() : null;
 }
@@ -40,7 +38,7 @@ export function demoScenarioCatalog(
  */
 export function resolveDemoWorkspace(
   demoProjectId: string,
-  env: ServerEnv = process.env,
+  env: ServerEnv = loadDemoModeEnv(),
 ): { readonly mode: DemoWorkspaceMode; readonly scenario: DemoScenarioSummary } | null {
   if (!isDemoModeEnabled(env) || !isDemoId(demoProjectId)) return null;
   const fixture = demoFixtureForProject(demoProjectId);
@@ -62,7 +60,7 @@ export function resolveDemoWorkspace(
  * Link to the first sample editor for "Explore editor demo" on live pages, or null when the demo
  * is disabled. It is a plain URL: live pages never load demo adapters.
  */
-export function demoEditorEntry(env: ServerEnv = process.env): string | null {
+export function demoEditorEntry(env: ServerEnv = loadDemoModeEnv()): string | null {
   const first = demoScenarioCatalog(env)?.[0];
   return first ? `/demo/projects/${encodeURIComponent(first.projectId)}/editor` : null;
 }
@@ -73,7 +71,7 @@ export function demoEditorEntry(env: ServerEnv = process.env): string | null {
  */
 export function resolveDemoScenario(
   scenarioId: string,
-  env: ServerEnv = process.env,
+  env: ServerEnv = loadDemoModeEnv(),
 ): { readonly mode: DemoWorkspaceMode; readonly scenario: DemoScenarioSummary } | null {
   if (!isDemoModeEnabled(env)) return null;
   const scenario = demoScenarioSummaries().find((item) => item.scenarioId === scenarioId);

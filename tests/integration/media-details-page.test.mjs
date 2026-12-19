@@ -17,7 +17,7 @@ const apiRequire = createRequire(path.join(root, "apps/api/package.json"));
 const webRequire = createRequire(path.join(root, "apps/web/package.json"));
 webRequire(path.join(root, "apps/web/dist-test/presentation/dom-setup.js"));
 const React = webRequire("react");
-const { cleanup, fireEvent, render, screen } = webRequire("@testing-library/react");
+const { cleanup, fireEvent, render, screen, within } = webRequire("@testing-library/react");
 const domain = apiRequire(path.join(root, "packages/domain/dist/index.js"));
 const { createApiApplication } = apiRequire(
   path.join(root, "apps/api/dist/create-api-application.js"),
@@ -181,14 +181,7 @@ test("the media page shows FFprobe details after a direct upload and a manual in
     assert.equal(typeof mediaAssetId, "string");
     const inspected = await runInspect(mediaAssetId, databaseUrl.toString(), storage);
     assert.equal(inspected.status, 0, inspected.output);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh details" }));
-    await screen.findByText("h264", {}, { timeout: 10000 });
-    assert.ok(screen.getByText("MP4"));
-    assert.ok(screen.getByText("aac"));
-    assert.ok(screen.getAllByText("320×240").length >= 1);
-    assert.ok(screen.getByText("25/1"));
-    assert.ok(screen.getByText("1000000"));
-    assert.ok(screen.getByText("48000"));
+    assertInspectedDetails(await refreshDetails());
     assert.equal(screen.queryByText(/^0$/), null);
   } finally {
     cleanup();
@@ -196,6 +189,33 @@ test("the media page shows FFprobe details after a direct upload and a manual in
     await pool.end();
   }
 });
+
+async function refreshDetails() {
+  const heading = screen.getByRole("heading", { name: "Media details", exact: true });
+  const details = within(heading.closest("section"));
+  fireEvent.click(details.getByRole("button", { name: "Refresh details" }));
+  const videoCodec = details.getByText("Video codec", { selector: "dt" });
+  await within(videoCodec.nextElementSibling).findByText("h264", {}, { timeout: 10000 });
+  return details;
+}
+
+function assertInspectedDetails(details) {
+  const audioCodec = details.getByText("Audio codec", { selector: "dt" });
+  assert.ok(within(audioCodec.nextElementSibling).getByText("aac"));
+  // The per-stream entries intentionally repeat the codecs in the summary.
+  const streamList = details.getByRole("heading", { name: "Streams" }).nextElementSibling;
+  assert.equal(streamList.tagName, "UL");
+  const streams = within(streamList);
+  const video = streams.getByText("h264").closest("li");
+  const audio = streams.getByText("aac").closest("li");
+  assert.match(video?.textContent ?? "", /^video\s+h264\s+320x240$/);
+  assert.match(audio?.textContent ?? "", /^audio\s+aac\s+1 ch\s+48000 Hz$/);
+  assert.ok(details.getByText("MP4"));
+  assert.ok(details.getAllByText("320×240").length >= 1);
+  assert.ok(details.getByText("25/1"));
+  assert.ok(details.getByText("1000000"));
+  assert.ok(details.getByText("48000"));
+}
 
 function runInspect(mediaAssetId, databaseUrl, storage) {
   return new Promise((resolve) => {
