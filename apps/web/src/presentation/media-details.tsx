@@ -1,6 +1,11 @@
 "use client";
 
+import { contentLanguage } from "./text/content-language";
+import { useMediaCopy } from "./media/copy";
+
+import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import type { MediaDetails } from "../project-contract";
+import { formatDuration } from "./media-library";
 import { Button } from "./ui/button";
 
 /** Technical metadata from GET media details. Null fields stay unavailable. */
@@ -9,84 +14,124 @@ export function MediaDetailsPanel({
   refreshing,
   refreshError,
   onRefresh,
+  technical = false,
+  inspectionPending = false,
 }: {
   details: MediaDetails;
   refreshing: boolean;
   refreshError?: string | null;
   onRefresh: () => void;
+  technical?: boolean;
+  inspectionPending?: boolean;
 }) {
-  const pending = details.inspectionStatus === "pending";
-  const failed = details.inspectionStatus === "failed";
+  const copyText = useMediaCopy();
+  const inspectionStatus = inspectionPending ? "pending" : details.inspectionStatus;
   return (
     <section
-      className="mt-6 min-w-0 rounded-lg border border-line bg-panel p-4"
+      className={`${technical ? "" : "mt-6"} min-w-0 rounded-8 border border-border-default bg-surface p-ui-16`}
       aria-live="polite"
       data-media-id={details.id}
     >
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Media details</h2>
+        <h2 className="text-lg font-semibold">
+          {technical ? copyText("Technical metadata") : copyText("Media details")}
+        </h2>
         <Button variant="secondary" onClick={onRefresh} aria-busy={refreshing}>
-          Refresh details
+          {copyText("Refresh details")}
         </Button>
       </div>
       {refreshError ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {refreshError}
+          <bdi dir="auto" lang={contentLanguage(copyText(refreshError))}>
+            {displayText(copyText(refreshError))}
+          </bdi>
         </p>
       ) : null}
       <p className="overflow-anywhere mt-2 text-sm text-muted">
-        {details.displayFilename ?? "Unavailable"}
+        <bdi dir="auto" lang={contentLanguage(details.displayFilename ?? "")}>
+          {displayTextOr(details.displayFilename ?? "", copyText("Unavailable"))}
+        </bdi>
       </p>
       <p className="mt-2 text-sm">
-        Inspection <span className="text-paper">{details.inspectionStatus}</span>
+        {copyText("Inspection") + " "}
+        <span className="text-paper">{copyText(inspectionStatus)}</span>
       </p>
       <p className="mt-2 text-sm">
         {
           {
-            pending: "Awaiting validation",
-            validated: "Validation passed",
-            rejected: "Validation rejected",
+            pending: copyText("Awaiting validation"),
+            validated: copyText("Validation passed"),
+            rejected: copyText("Validation rejected"),
           }[details.validationStatus]
         }
       </p>
-      {pending ? (
+      {inspectionStatus === "pending" ? (
         <p className="mt-2 max-w-xl text-sm text-muted">
-          Inspection is pending. Live job status appears above as processing starts.
+          {copyText("Inspection is pending. Live job status appears above as processing starts.")}
         </p>
       ) : null}
-      {failed ? (
+      {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          {failureText(details.inspectionError)}
+          {details.inspectionError &&
+          details.inspectionError.length <= 80 &&
+          !details.inspectionError.includes("\n") ? (
+            <>
+              {copyText("Inspection failed: ")}
+              <bdi dir="auto" lang={contentLanguage(details.inspectionError)}>
+                {isolateText(details.inspectionError)}
+              </bdi>
+            </>
+          ) : (
+            copyText("Inspection failed.")
+          )}
         </p>
       ) : null}
-      {details.rejectionMessage ? (
+      {!technical && details.rejectionMessage ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {details.rejectionMessage}
+          <bdi dir="auto" lang={contentLanguage(copyText(details.rejectionMessage))}>
+            {displayText(copyText(details.rejectionMessage))}
+          </bdi>
         </p>
       ) : null}
       <dl className="mt-4 grid min-w-0 gap-2 text-sm sm:grid-cols-2">
-        <Detail label="Container" value={details.container} />
-        <Detail label="Video codec" value={details.videoCodec} />
-        <Detail label="Audio codec" value={details.audioCodec} />
-        <Detail label="Stored resolution" value={resolution(details.width, details.height)} />
+        <Detail label={copyText("Container")} value={details.container} />
+        <Detail label={copyText("Video codec")} value={details.videoCodec} />
+        <Detail label={copyText("Audio codec")} value={details.audioCodec} />
         <Detail
-          label="Display resolution"
+          label={copyText("Stored resolution")}
+          value={resolution(details.width, details.height)}
+        />
+        <Detail
+          label={copyText("Display resolution")}
           value={resolution(details.displayWidth, details.displayHeight)}
         />
-        <Detail label="Rotation" value={details.rotation} />
+        <Detail label={copyText("Rotation")} value={details.rotation} />
         <Detail
-          label="Frame rate"
+          label={copyText("Frame rate")}
           value={frameRate(details.frameRateNumerator, details.frameRateDenominator)}
         />
-        <Detail label="Frame-rate mode" value={details.frameRateMode} />
-        <Detail label="Duration (microseconds)" value={details.duration} />
-        <Detail label="Color space" value={details.colorSpace} />
-        <Detail label="Audio channels" value={details.audioChannels} />
-        <Detail label="Sample rate" value={details.sampleRate} />
+        <Detail
+          label={copyText("Frame-rate mode")}
+          value={details.frameRateMode && copyText(details.frameRateMode)}
+        />
+        {technical ? (
+          <>
+            <Detail
+              label={copyText("Duration")}
+              value={details.duration === null ? null : formatDuration(details.duration)}
+            />
+            <Detail label={copyText("File size")} value={null} />
+          </>
+        ) : (
+          <Detail label={copyText("Duration (microseconds)")} value={details.duration} />
+        )}
+        <Detail label={copyText("Color space")} value={details.colorSpace} />
+        <Detail label={copyText("Audio channels")} value={details.audioChannels} />
+        <Detail label={copyText("Sample rate")} value={details.sampleRate} />
       </dl>
-      <h3 className="mt-4 text-sm font-semibold">Streams</h3>
+      <h3 className="mt-4 text-sm font-semibold">{copyText("Streams")}</h3>
       {details.streams === null || details.streams.length === 0 ? (
-        <p className="mt-2 text-sm text-muted">Unavailable</p>
+        <p className="mt-2 text-sm text-muted">{copyText("Unavailable")}</p>
       ) : (
         <ul className="mt-2 min-w-0 space-y-2">
           {details.streams.map((stream, index) => (
@@ -94,7 +139,10 @@ export function MediaDetailsPanel({
               key={`${stream.codecType}-${index}`}
               className="overflow-anywhere text-sm text-muted"
             >
-              {stream.codecType} {shown(stream.codecName)}
+              {copyText(stream.codecType)}{" "}
+              <bdi dir="auto" lang={stream.codecName ? "en" : undefined}>
+                {copyText(shown(stream.codecName))}
+              </bdi>
               {stream.width !== null && stream.height !== null
                 ? ` ${stream.width}x${stream.height}`
                 : ""}
@@ -109,10 +157,16 @@ export function MediaDetailsPanel({
 }
 
 function Detail({ label, value }: { label: string; value: string | number | null }) {
+  const copyText = useMediaCopy();
+  const detail = copyText(shown(value));
   return (
     <div className="min-w-0">
       <dt className="text-muted">{label}</dt>
-      <dd className="overflow-anywhere text-paper">{shown(value)}</dd>
+      <dd className="overflow-anywhere text-paper">
+        <bdi dir="auto" lang={contentLanguage(detail)}>
+          {detail}
+        </bdi>
+      </dd>
     </div>
   );
 }
@@ -136,11 +190,4 @@ function frameRate(numerator: string | null, denominator: string | null): string
     return null;
   }
   return `${numerator}/${denominator}`;
-}
-
-function failureText(error: string | null): string {
-  if (error === null || error.length === 0 || error.length > 80 || error.includes("\n")) {
-    return "Inspection failed.";
-  }
-  return `Inspection failed: ${error}`;
 }

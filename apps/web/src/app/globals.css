@@ -1,27 +1,312 @@
 @import "tailwindcss";
+@import "../presentation/ui/primitives.css";
 
-@theme {
-  --color-ink: #12171e;
-  --color-panel: #1c2430;
-  --color-panel-raised: #243140;
-  --color-line: #334155;
-  --color-paper: #f6f3ec;
-  --color-muted: #b7c0cc;
-  --color-accent: #e0a34a;
-  --color-accent-ink: #2a1c08;
-  --color-danger: #e06a5c;
-  --font-sans: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+/* Figma DS v1.0 semantic names and dark defaults. */
+@theme static {
+  --color-surface: #1c2430;
+  --color-surface-raised: #243140;
+  --color-surface-sunken: #0c1016;
+  --color-surface-overlay: #090e17b8;
+  --color-bg: #12171e;
+  --color-text-primary: #f6f3ec;
+  --color-text-secondary: #b7c0cc;
+  --color-text-muted: #9caabc;
+  --color-text-inverse: #12171e;
+  --color-text-on-accent: #2a1c08;
+  --color-text-on-danger: #250d09;
+  --color-text-disabled: #78889c;
+  --color-border-default: #334155;
+  --color-border-strong: #78889c;
+  --color-border-focus: #ebbb71;
+  --color-action-default: #e0a34a;
+  --color-action-hover: #ebbb71;
+  --color-action-pressed: #cb913c;
+  --color-action-neutral-hover: #2b3747;
+  --color-action-neutral-pressed: #334155;
+  --color-action-disabled: #1c2430;
+  --color-action-danger: #e06a5c;
+  --color-action-danger-hover: #f48a7b;
+  --color-action-danger-pressed: #ce5b4e;
+  --color-action-transparent: #00000000;
+  --color-status-success-text: #83d7ab;
+  --color-status-success-surface: #18382b;
+  --color-status-warning-text: #ebcb70;
+  --color-status-warning-surface: #493a1d;
+  --color-status-danger-text: #f48a7b;
+  --color-status-danger-surface: #432521;
+  --color-status-info-text: #91bfff;
+  --color-status-info-surface: #203650;
+  --color-status-ai-text: #bea6fe;
+  --color-status-ai-surface: #352a51;
+  --color-track-video-text: #91bfff;
+  --color-track-video-surface: #203650;
+  --color-track-audio-text: #7cdccb;
+  --color-track-audio-surface: #193e39;
+  --color-track-text-text: #bea6fe;
+  --color-track-text-surface: #352a51;
+  --color-track-overlay-text: #f0aad5;
+  --color-track-overlay-surface: #432d43;
+  --color-track-caption-text: #ebcb70;
+  --color-track-caption-surface: #493a1d;
+  --color-timeline-playhead: #ebbb71;
+  --color-timeline-selection: #91bfff;
+  --color-timeline-selection-surface: #203650;
+  --color-effect-shadow: #05080ca8;
+  --radius-0: 0px;
+  --radius-2: 2px;
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-999: 999px;
+  --border-1: 1px;
+  --border-2: 2px;
+  --spacing-ui-2: 2px;
+  --spacing-ui-4: 4px;
+  --spacing-ui-8: 8px;
+  --spacing-ui-12: 12px;
+  --spacing-ui-16: 16px;
+  --spacing-ui-20: 20px;
+  --spacing-ui-24: 24px;
+  --spacing-ui-28: 28px;
+  --spacing-ui-32: 32px;
+  --spacing-ui-36: 36px;
+  --spacing-ui-40: 40px;
+  --spacing-ui-44: 44px;
+  --spacing-ui-48: 48px;
+  --spacing-ui-56: 56px;
+  --spacing-ui-64: 64px;
+  --shadow-ui-sm: 0 1px 4px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 32%, transparent);
+  --shadow-ui-md: 0 4px 12px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 36%, transparent);
+  --shadow-ui-lg: 0 8px 24px 0 color-mix(in srgb, var(--ui-effect-shadow-base) 40%, transparent);
+  --shadow-ui-overlay: 0 16px 48px 0
+    color-mix(in srgb, var(--ui-effect-shadow-base) 48%, transparent);
+  --shadow-ui-focus: 0 0 0 2px var(--color-border-focus);
+  --duration-ui-instant: 0ms;
+  --duration-ui-fast: 100ms;
+  --duration-ui-standard: 160ms;
+  --duration-ui-panel: 220ms;
+  --ease-ui-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-ui-enter: cubic-bezier(0, 0, 0.2, 1);
+  --ease-ui-exit: cubic-bezier(0.4, 0, 1, 1);
+  --breakpoint-ui-wide: 90rem;
+  --breakpoint-ui-desktop: 80rem;
+  --breakpoint-ui-compact: 64rem;
+  --breakpoint-ui-tablet: 48rem;
+  --breakpoint-ui-mobile: 24.375rem;
+  --spacing-editor-width: 1440px;
+  --spacing-editor-top-bar: 48px;
+  --spacing-editor-left-panel: 264px;
+  --spacing-editor-preview: 864px;
+  --spacing-editor-inspector: 312px;
+  --spacing-editor-timeline: 272px;
+  --text-latin-display: 48px;
+  --text-latin-display--line-height: 56px;
+  --text-latin-display--font-weight: 700;
+  --text-latin-display--letter-spacing: -1.4px;
+  --text-arabic-display: var(--text-latin-display);
+  --text-arabic-display--line-height: var(--text-latin-display--line-height);
+  --text-arabic-display--font-weight: var(--text-latin-display--font-weight);
+  --text-arabic-display--letter-spacing: 0px;
+  --text-latin-heading-1: 32px;
+  --text-latin-heading-1--line-height: 40px;
+  --text-latin-heading-1--font-weight: 700;
+  --text-latin-heading-1--letter-spacing: -0.8px;
+  --text-arabic-heading-1: var(--text-latin-heading-1);
+  --text-arabic-heading-1--line-height: var(--text-latin-heading-1--line-height);
+  --text-arabic-heading-1--font-weight: var(--text-latin-heading-1--font-weight);
+  --text-arabic-heading-1--letter-spacing: 0px;
+  --text-latin-heading-2: 24px;
+  --text-latin-heading-2--line-height: 32px;
+  --text-latin-heading-2--font-weight: 600;
+  --text-latin-heading-2--letter-spacing: -0.4px;
+  --text-arabic-heading-2: var(--text-latin-heading-2);
+  --text-arabic-heading-2--line-height: var(--text-latin-heading-2--line-height);
+  --text-arabic-heading-2--font-weight: var(--text-latin-heading-2--font-weight);
+  --text-arabic-heading-2--letter-spacing: 0px;
+  --text-latin-heading-3: 20px;
+  --text-latin-heading-3--line-height: 28px;
+  --text-latin-heading-3--font-weight: 600;
+  --text-latin-heading-3--letter-spacing: -0.25px;
+  --text-arabic-heading-3: var(--text-latin-heading-3);
+  --text-arabic-heading-3--line-height: var(--text-latin-heading-3--line-height);
+  --text-arabic-heading-3--font-weight: var(--text-latin-heading-3--font-weight);
+  --text-arabic-heading-3--letter-spacing: 0px;
+  --text-latin-heading-4: 16px;
+  --text-latin-heading-4--line-height: 24px;
+  --text-latin-heading-4--font-weight: 600;
+  --text-latin-heading-4--letter-spacing: 0px;
+  --text-arabic-heading-4: var(--text-latin-heading-4);
+  --text-arabic-heading-4--line-height: var(--text-latin-heading-4--line-height);
+  --text-arabic-heading-4--font-weight: var(--text-latin-heading-4--font-weight);
+  --text-arabic-heading-4--letter-spacing: var(--text-latin-heading-4--letter-spacing);
+  --text-latin-body-l: 16px;
+  --text-latin-body-l--line-height: 24px;
+  --text-latin-body-l--font-weight: 400;
+  --text-latin-body-l--letter-spacing: 0px;
+  --text-arabic-body-l: var(--text-latin-body-l);
+  --text-arabic-body-l--line-height: var(--text-latin-body-l--line-height);
+  --text-arabic-body-l--font-weight: var(--text-latin-body-l--font-weight);
+  --text-arabic-body-l--letter-spacing: var(--text-latin-body-l--letter-spacing);
+  --text-latin-body-m: 14px;
+  --text-latin-body-m--line-height: 20px;
+  --text-latin-body-m--font-weight: 400;
+  --text-latin-body-m--letter-spacing: 0px;
+  --text-arabic-body-m: var(--text-latin-body-m);
+  --text-arabic-body-m--line-height: 24px;
+  --text-arabic-body-m--font-weight: var(--text-latin-body-m--font-weight);
+  --text-arabic-body-m--letter-spacing: var(--text-latin-body-m--letter-spacing);
+  --text-latin-body-s: 12px;
+  --text-latin-body-s--line-height: 16px;
+  --text-latin-body-s--font-weight: 400;
+  --text-latin-body-s--letter-spacing: 0px;
+  --text-arabic-body-s: var(--text-latin-body-s);
+  --text-arabic-body-s--line-height: 20px;
+  --text-arabic-body-s--font-weight: var(--text-latin-body-s--font-weight);
+  --text-arabic-body-s--letter-spacing: var(--text-latin-body-s--letter-spacing);
+  --text-latin-label: 12px;
+  --text-latin-label--line-height: 16px;
+  --text-latin-label--font-weight: 600;
+  --text-latin-label--letter-spacing: 0px;
+  --text-arabic-label: var(--text-latin-label);
+  --text-arabic-label--line-height: 20px;
+  --text-arabic-label--font-weight: var(--text-latin-label--font-weight);
+  --text-arabic-label--letter-spacing: var(--text-latin-label--letter-spacing);
+  --text-latin-caption: 11px;
+  --text-latin-caption--line-height: 16px;
+  --text-latin-caption--font-weight: 400;
+  --text-latin-caption--letter-spacing: 0px;
+  --text-arabic-caption: var(--text-latin-caption);
+  --text-arabic-caption--line-height: 20px;
+  --text-arabic-caption--font-weight: var(--text-latin-caption--font-weight);
+  --text-arabic-caption--letter-spacing: var(--text-latin-caption--letter-spacing);
+  --text-latin-overline: 10px;
+  --text-latin-overline--line-height: 16px;
+  --text-latin-overline--font-weight: 600;
+  --text-latin-overline--letter-spacing: 0.8px;
+  --text-arabic-overline: var(--text-latin-overline);
+  --text-arabic-overline--line-height: 20px;
+  --text-arabic-overline--font-weight: var(--text-latin-overline--font-weight);
+  --text-arabic-overline--letter-spacing: 0px;
+  --text-latin-timecode: 12px;
+  --text-latin-timecode--line-height: 16px;
+  --text-latin-timecode--font-weight: 500;
+  --text-latin-timecode--letter-spacing: 0px;
+  --text-arabic-timecode: var(--text-latin-timecode);
+  --text-arabic-timecode--line-height: 20px;
+  --text-arabic-timecode--font-weight: var(--text-latin-timecode--font-weight);
+  --text-arabic-timecode--letter-spacing: var(--text-latin-timecode--letter-spacing);
+}
+
+@theme static {
+  --color-ink: var(--color-bg);
+  --color-panel: var(--color-surface);
+  --color-panel-raised: var(--color-surface-raised);
+  --color-line: var(--color-border-default);
+  --color-paper: var(--color-text-primary);
+  --color-muted: var(--color-text-secondary);
+  --color-accent: var(--color-action-default);
+  --color-accent-ink: var(--color-text-on-accent);
+  --color-danger: var(--color-action-danger);
+  /* --font-ui-sans (layout.tsx) puts Noto Sans Arabic before Inter's local metric fallback. */
+  --font-sans:
+    var(--font-ui-sans, var(--font-inter, Inter), var(--font-noto-arabic, "Noto Sans Arabic")),
+    ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: var(--font-noto-arabic, "Noto Sans Arabic"), var(--font-inter, Inter), sans-serif;
+  --font-mono: var(--font-jetbrains-mono, "JetBrains Mono"), ui-monospace, monospace;
+}
+
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  /* Opaque base of --color-effect-shadow: the elevation opacities in tokens.json are absolute. */
+  --ui-effect-shadow-base: #05080c;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --color-surface: #ffffff;
+  --color-surface-raised: #faf9f6;
+  --color-surface-sunken: #eceff3;
+  --color-bg: #f6f3ec;
+  --color-text-primary: #12171e;
+  --color-text-secondary: #46566a;
+  --color-text-muted: #556477;
+  --color-text-inverse: #ffffff;
+  --color-text-on-danger: #ffffff;
+  --color-text-disabled: #556477;
+  --color-border-default: #dde3ea;
+  --color-border-strong: #67778a;
+  --color-border-focus: #84500f;
+  --color-action-neutral-hover: #eceff3;
+  --color-action-neutral-pressed: #dde3ea;
+  --color-action-disabled: #eceff3;
+  --color-action-danger: #a02820;
+  --color-action-danger-hover: #82241b;
+  --color-action-danger-pressed: #82241b;
+  --color-status-success-text: #246549;
+  --color-status-success-surface: #ddf4e7;
+  --color-status-warning-text: #725407;
+  --color-status-warning-surface: #fff3cd;
+  --color-status-danger-text: #a02820;
+  --color-status-danger-surface: #fbe7e3;
+  --color-status-info-text: #28578f;
+  --color-status-info-surface: #e4effc;
+  --color-status-ai-text: #624698;
+  --color-status-ai-surface: #eee8ff;
+  --color-track-video-text: #28578f;
+  --color-track-video-surface: #e4effc;
+  --color-track-audio-text: #226459;
+  --color-track-audio-surface: #d8f5ef;
+  --color-track-text-text: #624698;
+  --color-track-text-surface: #eee8ff;
+  --color-track-overlay-text: #833863;
+  --color-track-overlay-surface: #fbe7f3;
+  --color-track-caption-text: #725407;
+  --color-track-caption-surface: #fff3cd;
+  --color-timeline-playhead: #84500f;
+  --color-timeline-selection: #28578f;
+  --color-timeline-selection-surface: #e4effc;
+  --color-effect-shadow: #25344a42;
+  --ui-effect-shadow-base: #25344a;
 }
 
 body {
-  background: var(--color-ink);
-  color: var(--color-paper);
-  font-family: var(--font-sans);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+}
+
+@layer base {
+  /*
+   * Inline direction as an inherited number (1 or -1). Custom properties inherit, so the nearest
+   * dir attribute wins. The build rewrites :dir() into a :lang() list, which follows language
+   * rather than direction, so direction-dependent styles use this variable instead.
+   */
+  :root,
+  [dir="ltr"] {
+    --ui-inline-direction: 1;
+  }
+
+  [dir="rtl"] {
+    --ui-inline-direction: -1;
+  }
+
+  body {
+    @apply font-sans;
+  }
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  outline: var(--border-2) solid var(--color-border-focus);
+  outline-offset: var(--spacing-ui-2);
+}
+
+@utility timecode {
+  @apply font-mono text-latin-timecode;
+  font-variant-numeric: tabular-nums;
+  unicode-bidi: isolate;
+  direction: ltr;
 }
 
 /* Unbroken Unicode names must wrap inside cards, details, and dialogs. */
@@ -29,4 +314,12 @@ body {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-ui-fast: var(--duration-ui-instant);
+    --duration-ui-standard: var(--duration-ui-instant);
+    --duration-ui-panel: var(--duration-ui-instant);
+  }
 }

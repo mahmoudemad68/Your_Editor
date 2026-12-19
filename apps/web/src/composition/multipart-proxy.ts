@@ -1,3 +1,4 @@
+import { proxyError } from "../contracts/proxy-errors";
 import { loadWebConfig } from "../infrastructure/config";
 import { correlationIdFromRequest } from "./project-actions";
 import type { ApiResult } from "../project-contract";
@@ -16,7 +17,7 @@ export async function proxyMultipart(
     (request.method === "POST" &&
       new RegExp(`^${id}/(?:complete|parts/[0-9]+(?:/complete)?)$`).test(tail));
   if (!valid || !new RegExp(`^${id}$`).test(projectId))
-    return { ok: false, status: 400, message: "The upload route is not valid." };
+    return { ok: false, status: 400, message: proxyError.UPLOAD_INVALID_ROUTE };
   const headers = new Headers({ "x-request-id": correlationIdFromRequest(request) });
   for (const name of ["cookie", "x-editagent-csrf"]) {
     const value = request.headers.get(name);
@@ -46,12 +47,12 @@ export async function proxyMultipart(
       }
     }
     if (size > 2048)
-      return { ok: false, status: 400, message: "The upload metadata is too large." };
+      return { ok: false, status: 400, message: proxyError.UPLOAD_METADATA_TOO_LARGE };
     if (text) {
       try {
         body = JSON.stringify(JSON.parse(text));
       } catch {
-        return { ok: false, status: 400, message: "The upload metadata is not valid." };
+        return { ok: false, status: 400, message: proxyError.UPLOAD_INVALID_METADATA };
       }
       headers.set("content-type", "application/json");
     }
@@ -71,20 +72,15 @@ export async function proxyMultipart(
     if (response.status === 204) return { ok: true, data: null };
     const data: unknown = await response.json();
     if (response.ok) return { ok: true, data };
-    const message =
-      typeof data === "object" &&
-      data !== null &&
-      "message" in data &&
-      typeof data.message === "string" &&
-      data.message.length < 200
-        ? data.message
-        : "The upload request was not completed.";
     return {
       ok: false,
       status: response.status,
-      message: response.status >= 500 ? "The upload service is unavailable." : message,
+      message:
+        response.status >= 500
+          ? proxyError.UPLOAD_SERVICE_UNAVAILABLE
+          : proxyError.UPLOAD_REQUEST_FAILED,
     };
   } catch {
-    return { ok: false, status: 502, message: "The upload service is unavailable." };
+    return { ok: false, status: 502, message: proxyError.UPLOAD_SERVICE_UNAVAILABLE };
   }
 }

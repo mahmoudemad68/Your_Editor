@@ -1,28 +1,8 @@
-import type { ApiResult } from "../project-contract";
-import type { EditorDownload, EditorRender, EditorTimeline } from "../editor-contract";
+import type { EditorApi } from "../editor-contract";
 import { request } from "./browser-project-api";
 
-export interface EditorApi {
-  create(project: string, media: string, signal: AbortSignal): Promise<ApiResult<EditorTimeline>>;
-  read(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorTimeline>>;
-  edit(
-    project: string,
-    id: string,
-    operation: "trim" | "split",
-    body: Record<string, string>,
-    signal: AbortSignal,
-  ): Promise<ApiResult<EditorTimeline>>;
-  render(
-    project: string,
-    id: string,
-    hash: string,
-    requestId: string,
-    signal: AbortSignal,
-  ): Promise<ApiResult<EditorRender>>;
-  job(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorRender>>;
-  cancel(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorRender>>;
-  download(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorDownload>>;
-}
+export type { EditorApi };
+
 const root = (project: string) => `/api/projects/${encodeURIComponent(project)}/editor`;
 const post = (body: object, signal: AbortSignal): RequestInit => ({
   method: "POST",

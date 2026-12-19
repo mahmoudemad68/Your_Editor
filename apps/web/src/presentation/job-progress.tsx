@@ -5,8 +5,9 @@ import type { JobEventStream, JobStatusApi } from "../job-contract";
 import { browserJobStatusApi } from "./job-status-api";
 import { projectJobEvents } from "./job-event-stream";
 import { InspectionJobState } from "./inspection-job-state";
+import { useMediaCopy, type MediaCopyKey } from "./media/copy";
 import { Button } from "./ui/button";
-const STAGES: Record<JobProgressStage, string> = {
+const STAGES: Record<JobProgressStage, MediaCopyKey> = {
   staging: "Preparing",
   validating: "Validating",
   probing: "Inspecting media",
@@ -26,7 +27,7 @@ const STATUSES = {
   Completed: "Completed",
   Failed: "Failed",
   Cancelled: "Cancelled",
-};
+} as const satisfies Record<string, MediaCopyKey>;
 export function MediaJobProgress({
   projectId,
   mediaId,
@@ -42,6 +43,7 @@ export function MediaJobProgress({
   api?: JobStatusApi;
   stream?: JobEventStream;
 }) {
+  const copyText = useMediaCopy();
   const terminalRef = useRef(onTerminal);
   terminalRef.current = onTerminal;
   const controller = useMemo(
@@ -64,26 +66,26 @@ export function MediaJobProgress({
   return (
     <section
       className="mt-4 min-w-0 rounded-lg border border-line p-4"
-      aria-label="Inspection job"
+      aria-label={copyText("Inspection job")}
       data-job-id={job?.jobId}
     >
       <p className="text-sm font-semibold" aria-live="polite">
         <span className="inline-block rounded-md border border-line px-2 py-1">
           {job
-            ? STATUSES[job.status]
+            ? copyText(STATUSES[job.status])
             : view.loading
-              ? "Loading job status…"
-              : "Waiting for inspection to be queued"}
+              ? copyText("Loading job status…")
+              : copyText("Waiting for inspection to be queued")}
         </span>
       </p>
       {progress ? (
         <>
           <p className="mt-2 text-sm">
-            {STAGES[progress.stage]} · {Math.round(progress.percentage)}%
+            {copyText(STAGES[progress.stage])} · {Math.round(progress.percentage)}%
           </p>
           <progress
             className="mt-2 w-full"
-            aria-label={STAGES[progress.stage]}
+            aria-label={copyText(STAGES[progress.stage])}
             value={progress.percentage}
             max={100}
           />
@@ -92,19 +94,24 @@ export function MediaJobProgress({
         <>
           <p className="mt-2 text-sm text-muted">
             {job?.status === "Queued"
-              ? "Waiting to start"
+              ? copyText("Waiting to start")
               : job?.status === "Retrying"
-                ? "Retrying…"
+                ? copyText("Retrying…")
                 : job
-                  ? "Processing…"
-                  : "Inspection progress is indeterminate."}
+                  ? copyText("Processing…")
+                  : copyText("Inspection progress is indeterminate.")}
           </p>
-          <progress className="mt-2 w-full" aria-label="Inspection progress is indeterminate" />
+          <progress
+            className="mt-2 w-full"
+            aria-label={copyText("Inspection progress is indeterminate")}
+          />
         </>
       ) : null}
       {eligible ? (
         <p className="mt-2 text-sm text-danger">
-          {job.status === "Failed" ? "Processing failed." : "Processing was cancelled."}
+          {job.status === "Failed"
+            ? copyText("Processing failed.")
+            : copyText("Processing was cancelled.")}
         </p>
       ) : null}
       {eligible && canRetry ? (
@@ -115,17 +122,17 @@ export function MediaJobProgress({
           aria-busy={view.retrying}
           onClick={() => void controller.retry()}
         >
-          {view.retrying ? "Queuing retry…" : "Retry"}
+          {view.retrying ? copyText("Queuing retry…") : copyText("Retry")}
         </Button>
       ) : null}
       {(!job || view.error) && !view.loading ? (
         <Button className="mt-3" variant="secondary" onClick={() => void controller.reconcile()}>
-          Refresh job status
+          {copyText("Refresh job status")}
         </Button>
       ) : null}
       {view.error ? (
         <p className="mt-2 text-sm text-danger" role="alert">
-          {view.error}
+          {copyText(view.error)}
         </p>
       ) : null}
     </section>
