@@ -11,13 +11,16 @@ import {
   Shapes,
   Upload,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
+import { useMessages } from "../i18n";
+import Link from "../locale-link";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { SearchField } from "../ui/fields";
+import { useOptionalWorkspace } from "../workspace/workspace-provider";
 import { timecode, type FrameRate, type TimelineClipData } from "./time";
 
 export type ResourceKind = "media" | "analysis" | "captions" | "effects" | "audio" | "graphics";
@@ -112,31 +115,39 @@ function MediaPanel({
   items: readonly LibraryItem[] | null;
   setItems: (items: readonly LibraryItem[]) => void;
 }) {
+  const t = useMessages();
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
-  const requested = useRef(false);
+  const demoMedia = useOptionalWorkspace()?.demoMedia;
+  const needsLoad = Boolean(demoMedia || !items);
 
   useEffect(() => {
-    if (!media || requested.current || items) return;
-    requested.current = true;
-    const controller = new AbortController();
-    setState("loading");
-    void media.listMedia(projectId, { signal: controller.signal }).then((result) => {
-      if (controller.signal.aborted) return;
-      if (result.ok) {
-        setItems(result.data);
-        setState("idle");
-      } else {
-        setState("error");
-        setMessage(result.message);
-      }
-    });
-    return () => {
-      controller.abort();
-      requested.current = false;
+    if (!media || !needsLoad) return;
+    let request: AbortController | undefined;
+    const load = () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      setState("loading");
+      void media.listMedia(projectId, { signal: controller.signal }).then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.ok) {
+          setItems(result.data);
+          setState("idle");
+        } else {
+          setState("error");
+          setMessage(result.message);
+        }
+      });
     };
-  }, [media, projectId, items, setItems]);
+    load();
+    const stop = demoMedia?.subscribe(load);
+    return () => {
+      stop?.();
+      request?.abort();
+    };
+  }, [demoMedia, media, projectId, needsLoad, setItems]);
 
   const filtered = useMemo(
     () =>
@@ -145,6 +156,7 @@ function MediaPanel({
       ),
     [items, query],
   );
+  const emptyDemo = mode === "demo" && items?.length === 0;
 
   return (
     <div className="grid gap-ui-12">
@@ -162,7 +174,7 @@ function MediaPanel({
               <Upload size={14} aria-hidden="true" /> Upload
             </a>
           </Button>
-        ) : (
+        ) : emptyDemo ? null : (
           <Button
             variant="secondary"
             size="sm"
@@ -182,6 +194,15 @@ function MediaPanel({
         </p>
       ) : state === "error" ? (
         <p className="ui-caption text-status-danger-text">{message}</p>
+      ) : emptyDemo ? (
+        <div className="grid justify-items-start gap-ui-8">
+          <p className="ui-caption text-text-secondary">{t.demo.emptyEditorMedia}</p>
+          <Button asChild variant="secondary" size="sm">
+            <Link href={`/demo/projects/${encodeURIComponent(projectId)}/media`}>
+              {t.demo.openMediaLibrary}
+            </Link>
+          </Button>
+        </div>
       ) : filtered.length === 0 ? (
         <p className="ui-caption text-text-secondary">
           {items?.length ? "No media matches this search." : "No media in this project yet."}

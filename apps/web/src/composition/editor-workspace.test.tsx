@@ -1,3 +1,4 @@
+import { IDBFactory } from "fake-indexeddb";
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -54,6 +55,8 @@ function liveWorkspace(
   options: {
     edit?: (edit: Edit) => ApiResult<EditorTimeline>;
     reads?: EditorTimeline[];
+    read?: EditorApi["read"];
+    listProjects?: ProjectApi["listProjects"];
     startRender?: EditorApi["render"];
   } = {},
 ) {
@@ -63,10 +66,12 @@ function liveWorkspace(
   const queue = [...(options.reads ?? [])];
   const editor: EditorApi = {
     create: ok(fixture()),
-    read: async (_project, id) => {
-      reads.push(id);
-      return { ok: true, data: queue.shift() ?? fixture() };
-    },
+    read:
+      options.read ??
+      (async (_project, id) => {
+        reads.push(id);
+        return { ok: true, data: queue.shift() ?? fixture() };
+      }),
     edit: async (_project, _id, operation, body) => {
       const edit = { operation, body: body as unknown as Record<string, unknown> };
       edits.push(edit);
@@ -79,7 +84,8 @@ function liveWorkspace(
     download: ok({ previewUrl: "p", downloadUrl: "d", expiresInSeconds: 60 }),
   };
   const projects = {
-    listProjects: ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
+    listProjects:
+      options.listProjects ?? ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
   } as unknown as ProjectApi;
   const media: MediaLibraryApi = { listMedia: ok([]), getMediaPreview: ok({}) };
   const jobs: JobStatusApi = {
@@ -100,11 +106,18 @@ function liveWorkspace(
   return { workspace, edits, reads };
 }
 
-function renderLive(live: ReturnType<typeof liveWorkspace>, dir?: "rtl") {
+function renderLive(
+  live: ReturnType<typeof liveWorkspace>,
+  dir?: "rtl",
+  timelineId: string | null = TIMELINE,
+) {
   return render(
     <div dir={dir}>
       <WorkspaceProvider capabilities={live.workspace}>
-        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+        <ManualEditor
+          projectId={PROJECT}
+          {...(timelineId ? { initialTimelineId: timelineId } : {})}
+        />
       </WorkspaceProvider>
     </div>,
   );
@@ -113,6 +126,113 @@ function renderLive(live: ReturnType<typeof liveWorkspace>, dir?: "rtl") {
 const timelineRegion = () => screen.findByRole("region", { name: "Timeline" });
 const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
 const clipButton = () => document.querySelector<HTMLButtonElement>(`[data-clip-id="${CLIP}"]`)!;
+
+function deferred<T>() {
+  let resolve!: (result: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+for (const status of [404, 500]) {
+  test(`project bar keeps Reload available after a timeline ${status} and retries the requested ID`, async () => {
+    const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+    const firstRead = deferred<ApiResult<EditorTimeline>>();
+    const retryRead = deferred<ApiResult<EditorTimeline>>();
+    const reads: string[] = [];
+    renderLive(
+      liveWorkspace({
+        listProjects: () => projects.promise,
+        read: (_project, id) => {
+          reads.push(id);
+          return reads.length === 1 ? firstRead.promise : retryRead.promise;
+        },
+      }),
+    );
+    const bar = within(screen.getByRole("region", { name: "Project bar" }));
+    assert.equal(bar.getByRole("status").textContent, "Loading…");
+    assert.equal(bar.queryByRole("button", { name: "Reload saved timeline" }), null);
+    assert.equal(bar.queryByTitle("Saved timeline state"), null);
+
+    await act(() => projects.resolve({ ok: true, data: [] }));
+    assert.equal(bar.queryByText("Owner"), null);
+
+    await act(() => firstRead.resolve({ ok: false, status, message: "Timeline unavailable" }));
+    assert.equal(bar.getByRole("status").textContent, "Not loaded");
+    assert.equal(bar.queryByTitle("Saved timeline state"), null);
+    const reload = bar.getByRole<HTMLButtonElement>("button", { name: "Reload saved timeline" });
+    assert.equal(reload.disabled, false);
+
+    fireEvent.click(reload);
+    assert.equal(bar.getByRole("status").textContent, "Loading…");
+    assert.equal(reload.getAttribute("aria-disabled"), "true");
+    fireEvent.click(reload);
+    assert.deepEqual(reads, [TIMELINE, TIMELINE]);
+    await act(() => retryRead.resolve({ ok: true, data: fixture() }));
+    assert.equal(bar.getByRole("status").textContent, "Saved");
+    assert.equal(bar.getByTitle("Saved timeline state").textContent, "State aaaaaaaa");
+    assert.equal(bar.getByRole("button", { name: "Reload saved timeline" }), reload);
+    assert.equal(reload.getAttribute("aria-disabled"), null);
+  });
+}
+
+for (const role of ["owner", null] as const) {
+  test(`project bar keeps an empty route compact when the project role settles to ${role}`, async () => {
+    const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+    const live = liveWorkspace({ listProjects: () => projects.promise });
+    renderLive(live, undefined, null);
+    const bar = within(screen.getByRole("region", { name: "Project bar" }));
+    const verifyEmptyTimeline = () => {
+      assert.equal(bar.getByRole("status").textContent, "No timeline yet");
+      assert.equal(bar.queryByText("Reload"), null);
+      assert.equal(bar.queryByTitle("Saved timeline state"), null);
+      assert.deepEqual(live.reads, []);
+    };
+    verifyEmptyTimeline();
+    assert.equal(bar.queryByText("Owner"), null);
+    await act(() =>
+      projects.resolve({
+        ok: true,
+        data: role
+          ? [{ id: PROJECT, name: "Launch interview", role, createdAt: "0", updatedAt: "0" }]
+          : [],
+      }),
+    );
+    verifyEmptyTimeline();
+    assert.equal(Boolean(bar.queryByText("Owner")), Boolean(role));
+  });
+}
+
+test("project breadcrumb keeps the full late title on the same link and reveals it on focus", async () => {
+  const name =
+    "مشروع مراجعة واجهة تحرير الفيديو الطويل للتأكد من ظهور اسم المشروع كاملًا عند التفاف السطر وإظهار قائمة أدوات التحرير";
+  const projects = deferred<Awaited<ReturnType<ProjectApi["listProjects"]>>>();
+  renderLive(liveWorkspace({ listProjects: () => projects.promise }), "rtl", null);
+  const breadcrumb = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
+  const link = breadcrumb.getByRole("link", { name: "Project" });
+  const label = link.querySelector("bdi");
+  assert.equal(label?.getAttribute("dir"), "auto");
+  assert.ok(label?.classList.contains("truncate"));
+  const tooltip = within(link.closest("li")!).getByRole("tooltip", { hidden: true });
+  assert.equal(tooltip.hidden, true);
+  await act(() => link.focus());
+  await act(() =>
+    projects.resolve({
+      ok: true,
+      data: [{ id: PROJECT, name, role: "owner", createdAt: "0", updatedAt: "0" }],
+    }),
+  );
+  assert.equal(breadcrumb.getByRole("link", { name }), link);
+  assert.equal(document.activeElement, link);
+  assert.equal(label.textContent, name);
+  assert.equal(link.getAttribute("href"), `/projects/${PROJECT}`);
+  assert.equal(link.hasAttribute("aria-describedby"), false);
+  assert.equal(tooltip.hidden, false);
+  assert.equal(tooltip.textContent, name);
+  fireEvent.keyDown(link, { key: "Escape" });
+  assert.equal(tooltip.hidden, true);
+});
 
 test("editor layout exposes its landmarks, toolbars, panels and track headers", async () => {
   renderLive(liveWorkspace());
@@ -569,7 +689,11 @@ test("live AI tab is honestly unavailable and has no demo link unless the demo i
 
 test("demo assistant plan waits for approval, applies, highlights and undoes", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(
@@ -629,7 +753,11 @@ test("demo assistant plan waits for approval, applies, highlights and undoes", a
 
 test("demo activity drawer lists the simulated render once it exists", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(
@@ -667,7 +795,11 @@ test("demo activity drawer lists the simulated render once it exists", async () 
 
 test("demo clip actions without a prepared result are disabled with the demo reason", async () => {
   const scenario = demoScenarioSummaries()[0]!;
-  const demo = createDemoWorkspace(scenario.scenarioId, { stepMs: 1, storage: null });
+  const demo = createDemoWorkspace(scenario.scenarioId, {
+    stepMs: 1,
+    storage: null,
+    mediaIndexedDB: new IDBFactory(),
+  });
   assert.ok(demo);
   try {
     render(

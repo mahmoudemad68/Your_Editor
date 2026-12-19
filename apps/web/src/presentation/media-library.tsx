@@ -17,7 +17,7 @@ import { StatusBadge } from "./ui/badge";
 import { SearchField, Select } from "./ui/fields";
 import { SegmentedControl } from "./ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
-import { useArabicMedia } from "./media/media-language";
+import { demoAddSampleVideoLabel, useArabicMedia } from "./media/media-language";
 import { useLibraryInspection } from "./media/inspection";
 import { MediaRequestQueue } from "./media/request-queue";
 import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
@@ -71,6 +71,13 @@ export function MediaLibrary({
 }) {
   const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
   const arabic = useArabicMedia();
+  const emptyDescription = demo
+    ? arabic
+      ? `اختر «${demoAddSampleVideoLabel(arabic)}» للبدء.`
+      : `Choose “${demoAddSampleVideoLabel(arabic)}” to get started.`
+    : arabic
+      ? "ارفع فيديو للبدء."
+      : "No media yet. Upload a video to get started.";
   const [layout, setLayout] = useState("grid");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
@@ -342,9 +349,7 @@ export function MediaLibrary({
               ? arabic
                 ? "غيّر البحث أو الحالة."
                 : "Change the search or status filter."
-              : arabic
-                ? "ارفع فيديو للبدء."
-                : "No media yet. Upload a video to get started."
+              : emptyDescription
           }
         />
       )}

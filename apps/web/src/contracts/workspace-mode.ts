@@ -9,6 +9,7 @@ export const DEMO_LABEL = "Demo data — simulated operations";
 
 /** Namespace for any demo state persisted in browser storage. Live state never uses it. */
 export const DEMO_STORAGE_PREFIX = "editagent-demo:";
+export const DEMO_MEDIA_SELECTION_STATE = "media-library";
 
 /** Where the data on a live surface comes from. */
 export interface LiveProvenance {

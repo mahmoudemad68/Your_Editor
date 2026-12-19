@@ -22,6 +22,7 @@ import {
   clearDemoStorage,
   projectRole,
   projectScope,
+  resetDemoWorkspace,
   accessFromResponse,
   type Access,
 } from "./workspace-access";
@@ -69,7 +70,12 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
   const [access, setAccess] = useState<Access | null>(null);
   const [checking, setChecking] = useState(false);
   const [helpKey, setHelpKey] = useState(true);
-  const [resetError, setResetError] = useState(false);
+  const [resetOutcome, setResetOutcome] =
+    useState<Awaited<ReturnType<typeof resetDemoWorkspace>>>();
+  const [resetting, setResetting] = useState(false);
+  const resetPending = useRef(false);
+  const resetAttempt = useRef(0);
+  const resetDismiss = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   const paletteButton = useRef<HTMLButtonElement>(null);
   const lookup = useRef<AbortController | null>(null);
@@ -153,15 +159,24 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
 
   function close() {
     setPane(null);
-    setResetError(false);
+    setResetOutcome(undefined);
   }
 
-  function reset() {
+  async function reset() {
+    if (!workspace.demoMedia || resetPending.current) return;
+    resetPending.current = true;
+    resetAttempt.current += 1;
+    setResetting(true);
+    setResetOutcome(undefined);
     try {
-      clearDemoStorage(window.localStorage);
-      window.location.reload();
-    } catch {
-      setResetError(true);
+      const outcome = await resetDemoWorkspace(workspace.demoMedia, () =>
+        clearDemoStorage(window.localStorage),
+      );
+      if (outcome === "complete") resetDismiss.current?.focus();
+      setResetOutcome(outcome);
+    } finally {
+      resetPending.current = false;
+      setResetting(false);
     }
   }
 
@@ -218,7 +233,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     shortcuts: copy.shortcutsBody,
     notifications: copy.notificationsBody,
     activity: copy.activityBody,
-    reset: copy.resetBody,
+    reset: resetOutcome === "complete" ? undefined : copy.resetBody,
   };
   const projectPane = pane === "activity" || pane === "notifications";
   const failure =
@@ -272,7 +287,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
       <Dialog
         open={pane !== null}
         onOpenChange={(open) => {
-          if (!open) close();
+          if (!open && !resetPending.current) close();
         }}
         title={title ?? ""}
         description={description}
@@ -324,16 +339,44 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
             ))}
           {pane === "reset" && (
             <>
-              {resetError && (
-                <Banner className="mb-ui-8" variant="error" role="alert" title={copy.resetFailed} />
+              {resetOutcome === "failed" && (
+                <Banner
+                  key={resetAttempt.current}
+                  className="mb-ui-8"
+                  variant="error"
+                  role="alert"
+                  title={copy.resetFailed}
+                />
               )}
+              <div role="status">
+                {resetOutcome === "complete" && (
+                  <Banner className="mb-ui-8" variant="success" title={copy.resetComplete} />
+                )}
+              </div>
               <div className="flex flex-wrap gap-ui-8">
-                <Button size="md" autoFocus onClick={close}>
+                <Button
+                  ref={resetDismiss}
+                  size="md"
+                  autoFocus
+                  aria-disabled={resetting || undefined}
+                  onClick={() => {
+                    if (resetPending.current) return;
+                    if (resetOutcome === "complete") window.location.reload();
+                    else close();
+                  }}
+                >
                   {copy.continueDemo}
                 </Button>
-                <Button size="md" variant="danger" onClick={reset}>
-                  {copy.reset}
-                </Button>
+                {resetOutcome !== "complete" && (
+                  <Button
+                    size="md"
+                    variant="danger"
+                    aria-disabled={resetting || undefined}
+                    onClick={() => void reset()}
+                  >
+                    {copy.reset}
+                  </Button>
+                )}
               </div>
             </>
           )}

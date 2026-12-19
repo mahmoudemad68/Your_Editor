@@ -9,7 +9,7 @@ import {
   LogIn,
   Search,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
 import { cn } from "./cn";
 import {
@@ -25,6 +25,7 @@ import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { SearchField, Select } from "./ui/fields";
 import { Skeleton } from "./ui/surfaces";
+import { useFocusRecovery } from "./ui/use-focus-recovery";
 import { SegmentedControl } from "./ui/tabs";
 
 type LoadState =
@@ -117,10 +118,14 @@ export function Dashboard({
   const deleteFocus = useRef<HTMLElement | null>(null);
   const headerCreateRef = useRef<HTMLButtonElement | null>(null);
   const deleteConfirmed = useRef(false);
+  const refreshSequence = useRef(0);
+  const rememberFocus = useFocusRecovery(headerCreateRef);
+  const [notice, setNotice] = useState("");
 
   useEffect(() => setView(readView()), []);
 
   function beginCreate(trigger: HTMLElement): void {
+    setNotice("");
     createFocus.current = trigger;
     setCreating(true);
   }
@@ -152,15 +157,26 @@ export function Dashboard({
     focusHeaderCreate();
   }
 
-  async function load(): Promise<void> {
-    setState({ status: "loading" });
-    const result = await api.listProjects();
-    setState(fromList(result));
-  }
+  const load = useCallback(
+    async (background = false) => {
+      const sequence = ++refreshSequence.current;
+      if (!background) setState({ status: "loading" });
+      const result = await api.listProjects();
+      if (sequence !== refreshSequence.current) return;
+      if (background) rememberFocus();
+      setState(fromList(result));
+    },
+    [api, rememberFocus],
+  );
 
   useEffect(() => {
     void load();
-  }, [api]);
+    const unsubscribe = api.subscribe?.(() => void load(true));
+    return () => {
+      refreshSequence.current += 1;
+      unsubscribe?.();
+    };
+  }, [api, load]);
 
   const projects = state.status === "ready" ? state.projects : [];
   const arranged = useMemo(
@@ -177,6 +193,7 @@ export function Dashboard({
   );
 
   function requestDelete(project: ProjectRecord, trigger: HTMLElement) {
+    setNotice("");
     deleteConfirmed.current = false;
     deleteFocus.current = trigger;
     setDeleting(project);
@@ -207,6 +224,11 @@ export function Dashboard({
           {t.dashboard.create}
         </Button>
       </header>
+      {api.subscribe && (
+        <p role="status" className={notice ? "mt-ui-12 text-status-success-text" : "sr-only"}>
+          {notice}
+        </p>
+      )}
       <div className="mt-ui-24 min-w-0">
         {state.status === "loading" ? (
           <div aria-busy="true">
@@ -239,7 +261,7 @@ export function Dashboard({
             icon={CircleAlert}
             tone="error"
             title={t.dashboard.errorTitle}
-            body={state.message}
+            body={api.subscribe ? t.demo.projectLoadFailed : state.message}
             actionLabel={t.common.retry}
             onAction={() => void load()}
           />
@@ -385,8 +407,15 @@ export function Dashboard({
         open={creating}
         api={api}
         onOpenChange={setCreating}
-        restoreFocus={() => createFocus.current?.focus()}
+        restoreFocus={() => {
+          if (createFocus.current?.isConnected) createFocus.current.focus();
+          else focusHeaderCreate();
+        }}
         onCreated={(project) => {
+          if (api.subscribe) {
+            setNotice(t.demo.projectCreated);
+            return;
+          }
           setState((current) => {
             if (current.status !== "ready") {
               return { status: "ready", projects: [project] };
@@ -397,6 +426,12 @@ export function Dashboard({
       />
       <DeleteProjectDialog
         project={deleting}
+        stale={Boolean(
+          api.subscribe &&
+          deleting &&
+          state.status === "ready" &&
+          !state.projects.some(({ id }) => id === deleting.id),
+        )}
         api={api}
         onOpenChange={(open) => {
           if (!open) {
@@ -407,6 +442,10 @@ export function Dashboard({
         onDeleted={(projectId) => {
           deleteConfirmed.current = true;
           setDeleting(null);
+          if (api.subscribe) {
+            setNotice(t.demo.projectDeleted);
+            return;
+          }
           setState((current) => {
             if (current.status !== "ready") {
               return current;
@@ -620,6 +659,7 @@ export function CreateProjectDialog({
   const [pending, setPending] = useState(false);
 
   async function submit(): Promise<void> {
+    if (pending) return;
     const trimmed = name.trim();
     if (trimmed.length === 0) {
       setError(t.dashboard.nameRequired);
@@ -631,7 +671,15 @@ export function CreateProjectDialog({
     const result = await api.createProject(trimmed);
     setPending(false);
     if (!result.ok) {
-      setError(result.status === 401 ? t.dashboard.signInRequired : result.message);
+      setError(
+        result.status === 401
+          ? t.dashboard.signInRequired
+          : api.subscribe
+            ? result.status === 400
+              ? t.demo.projectInvalidName
+              : t.demo.projectSaveFailed
+            : result.message,
+      );
       return;
     }
     setName("");
@@ -689,12 +737,21 @@ export function CreateProjectDialog({
             type="button"
             variant="secondary"
             size="md"
-            onClick={() => onOpenChange(false)}
-            disabled={pending}
+            onClick={() => {
+              if (!pending) onOpenChange(false);
+            }}
+            disabled={!api.subscribe && pending}
+            aria-disabled={(api.subscribe && pending) || undefined}
           >
             {t.common.cancel}
           </Button>
-          <Button type="submit" variant="primary" size="md" disabled={pending}>
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            disabled={!api.subscribe && pending}
+            aria-disabled={(api.subscribe && pending) || undefined}
+          >
             {pending ? t.dashboard.creating : t.dashboard.createConfirm}
           </Button>
         </div>
@@ -705,12 +762,14 @@ export function CreateProjectDialog({
 
 function DeleteProjectDialog({
   project,
+  stale,
   api,
   onOpenChange,
   onDeleted,
   restoreFocus,
 }: {
   project: ProjectRecord | null;
+  stale: boolean;
   api: ProjectApi;
   onOpenChange: (open: boolean) => void;
   onDeleted: (projectId: string) => void;
@@ -719,16 +778,19 @@ function DeleteProjectDialog({
   const t = useMessages();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (error !== null) {
+    if (stale && document.activeElement === confirmRef.current && !pending) {
+      cancelRef.current?.focus();
+    } else if (error !== null && !api.subscribe) {
       confirmRef.current?.focus();
     }
-  }, [error]);
+  }, [api, error, pending, stale]);
 
   async function confirm(): Promise<void> {
-    if (project === null) {
+    if (project === null || stale || pending) {
       return;
     }
     setPending(true);
@@ -736,7 +798,13 @@ function DeleteProjectDialog({
     const result = await api.deleteProject(project.id);
     setPending(false);
     if (!result.ok) {
-      setError(result.message);
+      setError(
+        api.subscribe
+          ? result.status === 404
+            ? t.demo.projectGone
+            : t.demo.projectSaveFailed
+          : result.message,
+      );
       return;
     }
     onDeleted(project.id);
@@ -765,18 +833,22 @@ function DeleteProjectDialog({
       }
     >
       <p className="text-sm text-text-secondary">{t.dashboard.deleteConsequence}</p>
-      {error ? (
+      {error || (stale && !pending) ? (
         <p className="overflow-anywhere mt-ui-12 text-sm text-status-danger-text" role="alert">
-          {error}
+          {error ?? t.demo.projectGone}
         </p>
       ) : null}
       <div className="mt-ui-16 flex flex-wrap justify-end gap-ui-8">
         <Button
           type="button"
+          ref={cancelRef}
           variant="secondary"
           size="md"
-          disabled={pending}
-          onClick={() => onOpenChange(false)}
+          disabled={!api.subscribe && pending}
+          aria-disabled={(api.subscribe && pending) || undefined}
+          onClick={() => {
+            if (!pending) onOpenChange(false);
+          }}
         >
           {t.common.cancel}
         </Button>
@@ -785,7 +857,8 @@ function DeleteProjectDialog({
           type="button"
           variant="danger"
           size="md"
-          disabled={pending}
+          disabled={!api.subscribe && pending}
+          aria-disabled={(api.subscribe && (pending || stale)) || undefined}
           onClick={() => void confirm()}
         >
           {pending ? t.dashboard.deleting : t.dashboard.deleteConfirm}

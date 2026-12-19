@@ -32,28 +32,25 @@ export function StateFrame({
   children,
   headingRef,
   danger = false,
-  standalone = true,
+  showHeader = true,
 }: {
   title: ReactNode;
   message: ReactNode;
   children?: ReactNode;
   headingRef?: React.Ref<HTMLHeadingElement>;
   danger?: boolean;
-  standalone?: boolean;
+  showHeader?: boolean;
 }) {
   const Icon = danger ? CircleAlert : FolderClosed;
-  const Container = standalone ? "main" : "div";
   return (
-    <div className={standalone ? "min-h-dvh bg-bg text-text-primary" : undefined}>
-      {standalone && (
+    <div className={showHeader ? "min-h-dvh bg-bg text-text-primary" : "bg-bg text-text-primary"}>
+      {showHeader && (
         <header className="flex min-h-ui-56 items-center gap-ui-8 border-b border-border-default bg-surface px-ui-16">
           <Clapperboard aria-hidden="true" size={22} className="text-status-info-text" />
           <span className="font-semibold">{productLabel()}</span>
         </header>
       )}
-      <Container
-        className={standalone ? "grid min-h-[calc(100dvh-3.5rem)] place-items-center p-ui-16" : ""}
-      >
+      <main className="grid min-h-[calc(100dvh-3.5rem)] place-items-center p-ui-16">
         <section className="grid w-full max-w-[38rem] gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20 sm:p-ui-32">
           <Icon aria-hidden="true" size={28} className="text-text-secondary" />
           <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-semibold">
@@ -62,7 +59,7 @@ export function StateFrame({
           <p className="ui-body text-text-secondary">{message}</p>
           {children && <div className="flex flex-wrap gap-ui-8">{children}</div>}
         </section>
-      </Container>
+      </main>
     </div>
   );
 }
@@ -70,14 +67,20 @@ export function StateFrame({
 export function UnavailablePage({
   demo = false,
   language,
+  showHeader = true,
 }: {
   demo?: boolean;
   language?: Language;
+  showHeader?: boolean;
 }) {
   const stateText = (name: BilingualKey) =>
     language ? globalCopy[language][name] : <StateText name={name} />;
   return (
-    <StateFrame title={stateText("unavailable")} message={stateText("unavailableBody")}>
+    <StateFrame
+      title={stateText("unavailable")}
+      message={stateText("unavailableBody")}
+      showHeader={showHeader}
+    >
       {language ? null : <RestoreDocumentLanguage />}
       <a className={stateLink} href={demo ? "/demo" : "/"}>
         {stateText(demo ? "scenarios" : "projects")}

@@ -47,7 +47,8 @@ RUN pnpm --filter @editagent/agent-worker... build \
     && rm -f /out/node_modules/.pnpm/node_modules/@editagent/agent-worker
 
 FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS runtime
-RUN groupadd --system --gid 10001 editagent \
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && groupadd --system --gid 10001 editagent \
     && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent
 WORKDIR /app
 COPY --from=build --chown=10001:10001 /out/ ./

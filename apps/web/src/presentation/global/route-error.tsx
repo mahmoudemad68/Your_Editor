@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useMessages } from "../i18n";
+import type { Language } from "../../contracts/locale";
+import { usePreferences } from "../preferences-provider";
 import { Button } from "../ui/button";
 import { globalCopy } from "./copy";
 import { StateFrame, stateLink } from "./state-frame";
 
-export function RouteError({ retry, demo = false }: { retry: () => void; demo?: boolean }) {
-  const { language } = useMessages();
-  const copy = globalCopy[language];
+export function RouteError({
+  retry,
+  demo = false,
+  language,
+}: {
+  retry: () => void;
+  demo?: boolean;
+  language?: Language;
+}) {
+  const preferences = usePreferences();
+  const copy = globalCopy[language ?? preferences.language];
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });

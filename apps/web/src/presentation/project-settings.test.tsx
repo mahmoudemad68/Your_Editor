@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ApiResult, ProjectApi, ProjectRecord } from "../project-contract";
+import { PreferencesProvider } from "./preferences-provider";
 import { ProjectScreen, ProjectSettingsPanel } from "./project-screen";
 
 afterEach(cleanup);
@@ -60,6 +61,41 @@ for (const role of ["owner", "editor"] as const) {
   });
 }
 
+test("a demo rename reconciles the saved name while preserving a draft", async () => {
+  const calls: string[] = [];
+  const api = fakeApi({
+    subscribe: () => () => {},
+    renameProject: async (_id, name) => {
+      calls.push(name);
+      return { ok: true, data: project("owner", name) };
+    },
+  });
+  const panel = (name: string) => (
+    <ProjectSettingsPanel
+      project={project("owner", name)}
+      api={api}
+      onRenamed={() => {}}
+      onDeleted={() => {}}
+      defaults={null}
+    />
+  );
+  const view = render(panel("Initial"));
+  const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Project name" });
+  view.rerender(panel("Remote name"));
+  assert.equal(field.value, "Remote name");
+
+  fireEvent.change(field, { target: { value: "Local draft" } });
+  view.rerender(panel("Second remote name"));
+  assert.equal(field.value, "Local draft");
+  assert.deepEqual(calls, []);
+
+  fireEvent.click(screen.getByRole("button", { name: "Save name" }));
+  await screen.findByText("Name saved.");
+  assert.deepEqual(calls, ["Local draft"]);
+  view.rerender(panel("Third remote name"));
+  assert.equal(field.value, "Third remote name");
+});
+
 test("a blank or unchanged name is not sent", () => {
   let calls = 0;
   settings(
@@ -80,6 +116,38 @@ test("a blank or unchanged name is not sent", () => {
   assert.ok(screen.getByText("A Project name is required."));
   assert.equal(calls, 0);
 });
+
+for (const [language, unchanged, success] of [
+  ["en", "Enter a different name to save.", "Name saved."],
+  ["ar", "أدخل اسمًا مختلفًا للحفظ.", "حُفظ الاسم."],
+] as const) {
+  test(`demo rename uses the committed unchanged outcome in ${language}`, async () => {
+    const calls: string[] = [];
+    const api = fakeApi({
+      subscribe: () => () => {},
+      renameProject: async (_id, name) => {
+        calls.push(name);
+        return { ok: true, data: project("owner", name), unchanged: true };
+      },
+    });
+    const view = render(
+      <PreferencesProvider language={language}>
+        <ProjectSettingsPanel
+          project={project("owner")}
+          api={api}
+          onRenamed={() => {}}
+          onDeleted={() => {}}
+          defaults={null}
+        />
+      </PreferencesProvider>,
+    );
+    const form = view.container.querySelector("form")!;
+    fireEvent.submit(form);
+    assert.equal((await within(form).findByRole("alert")).textContent, unchanged);
+    assert.deepEqual(calls, ["Launch"]);
+    assert.equal(within(form).queryByText(success), null);
+  });
+}
 
 test("a refused rename shows the API message and keeps the typed name", async () => {
   settings(

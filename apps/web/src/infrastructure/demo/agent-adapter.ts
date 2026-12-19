@@ -171,9 +171,10 @@ export function createDemoAgentAdapter(
     readRun: (projectId, runId, options) =>
       demoStep(runtime, "agent.read", options?.signal, () => {
         const run = find(projectId, runId);
-        const view =
-          run?.view ?? (projectId === fixture.project.id ? archive.read(runId) : undefined);
-        return view ? success(copy(view)) : notFound("This sample run is not available.");
+        if (run) return success(copy(run.view));
+        return projectId === fixture.project.id
+          ? archive.read(runId, options?.signal)
+          : notFound("This sample run is not available.");
       }),
     cancelRun: (projectId, runId, options) =>
       demoStep(runtime, "agent.cancel", options?.signal, () => {

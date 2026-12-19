@@ -11,23 +11,9 @@ import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { SearchField, Select } from "../ui/fields";
+import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
 import { useWorkspace } from "../workspace/workspace-provider";
-
-const statuses = {
-  queued: "Queued",
-  planning: "Planning",
-  "awaiting-approval": "Awaiting approval",
-  applying: "Applying changes",
-  completed: "Applied",
-  failed: "Failed",
-  cancelled: "Stopped",
-} satisfies Record<AgentRunStatus, string>;
-const decisions = {
-  approved: "Approved",
-  requested: "Approval requested",
-  "not-reached": "Approval not reached",
-} as const;
 
 export function RunPanel({
   projectId,
@@ -62,30 +48,40 @@ export function RunPanel({
   );
 }
 
-function useRunRequest<T>(load: (signal: AbortSignal) => Promise<CapabilityOutcome<T>>) {
+function useRunRequest<T>(
+  load: (signal: AbortSignal) => Promise<CapabilityOutcome<T>>,
+  subscribe?: (listener: () => void) => () => void,
+  beforeRefresh?: () => void,
+) {
   const [outcome, setOutcome] = useState<CapabilityOutcome<T>>();
   const [revision, setRevision] = useState(0);
-  const reload = () => {
-    setOutcome(undefined);
-    setRevision((value) => value + 1);
-  };
+  const reload = () => setRevision((value) => value + 1);
   useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setOutcome(result);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted)
-          setOutcome({
-            kind: "error",
-            message: "The request could not be completed.",
-            retryable: true,
-          });
-      });
-    return () => controller.abort();
-  }, [load, revision]);
-  return { outcome, setOutcome, reload };
+    let request: AbortController | undefined;
+    function refresh() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      void load(controller.signal)
+        .then((result) => {
+          if (controller.signal.aborted) return;
+          beforeRefresh?.();
+          setOutcome(result);
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          beforeRefresh?.();
+          setOutcome({ kind: "error", message: "Could not load sample history.", retryable: true });
+        });
+    }
+    refresh();
+    const unsubscribe = subscribe?.(refresh);
+    return () => {
+      request?.abort();
+      unsubscribe?.();
+    };
+  }, [beforeRefresh, load, revision, subscribe]);
+  return { outcome, reload };
 }
 
 function RequestState({
@@ -95,10 +91,11 @@ function RequestState({
   outcome: CapabilityOutcome<unknown> | undefined;
   reload: () => void;
 }) {
+  const t = useMessages();
   if (!outcome)
     return (
       <div role="status">
-        <span className="sr-only">Loading sample history…</span>
+        <span className="sr-only">{t.sampleRuns.loading}</span>
         <Skeleton kind="list-row" />
       </div>
     );
@@ -107,17 +104,13 @@ function RequestState({
     <div role="alert">
       <ErrorState
         context="projects"
-        title="Sample history unavailable"
+        title={t.sampleRuns.unavailable}
         description={
-          outcome.kind === "cancelled" ? (
-            "The request was cancelled."
-          ) : (
-            <bdi dir="auto">{displayText(outcome.message)}</bdi>
-          )
+          outcome.kind === "cancelled" ? t.sampleRuns.cancelled : t.sampleRuns.loadFailed
         }
         action={
           <Button size="md" onClick={reload}>
-            Retry
+            {t.common.retry}
           </Button>
         }
       />
@@ -126,6 +119,7 @@ function RequestState({
 }
 
 function RunBadge({ status }: { status: AgentRunStatus }) {
+  const { sampleRuns } = useMessages();
   return (
     <StatusBadge
       status={
@@ -137,18 +131,22 @@ function RunBadge({ status }: { status: AgentRunStatus }) {
               ? status
               : "processing"
       }
-      label={statuses[status]}
+      label={sampleRuns.status[status]}
     />
   );
 }
 
 function RunList({ projectId, base }: { projectId: string; base: string }) {
   const { history } = useWorkspace();
+  const { sampleRuns: copy } = useMessages();
   const load = useCallback(
     (signal: AbortSignal) => history.listRuns(projectId, { signal }),
     [history, projectId],
   );
-  const { outcome, reload } = useRunRequest<readonly RunHistoryEntry[]>(load);
+  const { outcome, reload } = useRunRequest<readonly RunHistoryEntry[]>(
+    load,
+    history.subscribeRuns,
+  );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const entries =
@@ -163,30 +161,28 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
     <div className="grid gap-ui-16">
       <header className="flex flex-wrap items-start justify-between gap-ui-12">
         <div>
-          <h2 className="text-3xl font-semibold tracking-tight">AI run history</h2>
-          <p className="ui-body mt-ui-8 text-text-secondary">
-            Review stages, approvals and changes from sample runs.
-          </p>
+          <h2 className="text-3xl font-semibold tracking-tight">{copy.title}</h2>
+          <p className="ui-body mt-ui-8 text-text-secondary">{copy.listIntro}</p>
         </div>
         <Button asChild size="md">
-          <a href={`${base}/prompts`}>Prompt history</a>
+          <a href={`${base}/prompts`}>{copy.prompts}</a>
         </Button>
       </header>
       <div className="flex flex-wrap items-end gap-ui-12">
         <div className="min-w-0 flex-1 basis-48">
           <SearchField
-            label="Search runs"
+            label={copy.search}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
         <Select
-          label="Run status"
+          label={copy.filter}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         >
-          <option value="all">All statuses</option>
-          {Object.entries(statuses).map(([key, label]) => (
+          <option value="all">{copy.all}</option>
+          {Object.entries(copy.status).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
             </option>
@@ -208,14 +204,14 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
                       href={`${base}/${encodeURIComponent(run.runId)}`}
                       className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                     >
-                      <bdi dir="auto">{displayTextOr(run.summary, "Untitled run")}</bdi>
+                      <bdi dir="auto">{displayTextOr(run.summary, copy.untitled)}</bdi>
                     </a>
                   </h2>
                   {(run.approval || run.appliedCount !== undefined) && (
                     <p className="overflow-anywhere ui-caption text-text-secondary">
                       {[
-                        run.approval && decisions[run.approval],
-                        run.appliedCount !== undefined && `${run.appliedCount} applied changes`,
+                        run.approval && copy.decisions[run.approval],
+                        run.appliedCount !== undefined && copy.count(run.appliedCount),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -227,11 +223,7 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
             ))}
           </ul>
         ) : (
-          <EmptyState
-            context="search"
-            title="No matching runs"
-            description="Change the search or status filter."
-          />
+          <EmptyState context="search" title={copy.noMatches} description={copy.filterHint} />
         ))}
     </div>
   );
@@ -239,6 +231,7 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
 
 function PromptHistory({ projectId, base }: { projectId: string; base: string }) {
   const { history } = useWorkspace();
+  const { sampleRuns: copy } = useMessages();
   const load = useCallback(
     (signal: AbortSignal) =>
       history.listPromptSummaries?.(projectId, { signal }) ??
@@ -252,13 +245,11 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
   return (
     <div className="grid gap-ui-16">
       <Button asChild size="sm" className="w-fit" variant="ghost">
-        <a href={base}>Back to run history</a>
+        <a href={base}>{copy.back}</a>
       </Button>
       <header>
-        <h2 className="text-3xl font-semibold tracking-tight">Prompt history</h2>
-        <p className="ui-body mt-ui-8 text-text-secondary">
-          Authored sample intent summaries from this demo scenario.
-        </p>
+        <h2 className="text-3xl font-semibold tracking-tight">{copy.prompts}</h2>
+        <p className="ui-body mt-ui-8 text-text-secondary">{copy.promptsIntro}</p>
       </header>
       <RequestState outcome={outcome} reload={reload} />
       {outcome?.kind === "success" && (
@@ -273,7 +264,7 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
                   className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                   href={`${base}/${encodeURIComponent(prompt.runId)}`}
                 >
-                  <bdi dir="auto">{displayTextOr(prompt.title, "Untitled run")}</bdi>
+                  <bdi dir="auto">{displayTextOr(prompt.title, copy.untitled)}</bdi>
                 </a>
               </h2>
               <p className="ui-body text-text-secondary">
@@ -289,16 +280,24 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
 
 function RunDetail({ projectId, runId, base }: { projectId: string; runId: string; base: string }) {
   const { agent, history } = useWorkspace();
+  const t = useMessages();
+  const copy = t.sampleRuns;
+  const changesHeading = useRef<HTMLHeadingElement>(null);
+  const revertTrigger = useRef<HTMLButtonElement>(null);
+  const rememberFocus = useFocusRecovery(changesHeading);
   const load = useCallback(
     (signal: AbortSignal) => agent.readRun(projectId, runId, { signal }),
     [agent, projectId, runId],
   );
-  const { outcome, setOutcome, reload } = useRunRequest<AgentRunView>(load);
+  const { outcome, reload } = useRunRequest<AgentRunView>(
+    load,
+    history.subscribeRuns,
+    rememberFocus,
+  );
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [notice, setNotice] = useState<{ error: boolean; message: string }>();
   const active = useRef<AbortController | null>(null);
-  const changesHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => () => active.current?.abort(), [projectId, runId]);
 
   async function undo(changeId?: string) {
@@ -313,17 +312,25 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
         : await history.revertRun?.(projectId, runId, { signal: request.signal });
       if (request.signal.aborted) return;
       if (result?.kind === "success") {
-        setOutcome(result);
         setNotice({
           error: false,
-          message: changeId ? "Sample change undone." : "Sample run reverted.",
+          message: changeId ? copy.changeUndone : copy.runReverted,
         });
-        changesHeading.current?.focus();
-      } else if (result && result.kind !== "cancelled")
-        setNotice({ error: true, message: result.message });
+        if (!changeId) setConfirm(false);
+      } else if (result && result.kind !== "cancelled") {
+        setNotice({
+          error: true,
+          message:
+            result.kind === "conflict"
+              ? changeId
+                ? copy.alreadyUndone
+                : copy.alreadyReverted
+              : copy.saveFailed,
+        });
+        reload();
+      }
     } catch {
-      if (!request.signal.aborted)
-        setNotice({ error: true, message: "The sample change could not be undone." });
+      if (!request.signal.aborted) setNotice({ error: true, message: copy.saveFailed });
     } finally {
       active.current = null;
       if (!request.signal.aborted) setBusy(undefined);
@@ -336,7 +343,7 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
   return (
     <div className="grid gap-ui-16">
       <Button size="sm" asChild variant="ghost" className="w-fit">
-        <a href={base}>Back to run history</a>
+        <a href={base}>{copy.back}</a>
       </Button>
       <RequestState outcome={outcome} reload={reload} />
       {run && (
@@ -344,15 +351,29 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
           <header className="flex flex-wrap items-start justify-between gap-ui-12">
             <div>
               <h2 className="text-3xl font-semibold tracking-tight">
-                <bdi dir="auto">{displayTextOr(audit?.title ?? "", "Sample run")}</bdi>
+                <bdi dir="auto">{displayTextOr(audit?.title ?? "", copy.sample)}</bdi>
               </h2>
             </div>
             <RunBadge status={run.status} />
           </header>
-          {run.stopReason && <Banner title={<bdi dir="auto">{displayText(run.stopReason)}</bdi>} />}
+          {run.stopReason && (
+            <Banner
+              title={
+                audit ? (
+                  audit.approval === "requested" ? (
+                    copy.waiting
+                  ) : (
+                    copy.stopped
+                  )
+                ) : (
+                  <bdi dir="auto">{displayText(run.stopReason)}</bdi>
+                )
+              }
+            />
+          )}
           <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-2">
             <section className="grid gap-ui-12 rounded-8 border border-border-default bg-surface p-ui-16">
-              <h2 className="font-semibold">Run stages</h2>
+              <h2 className="font-semibold">{copy.runStages}</h2>
               <ol className="grid gap-ui-8">
                 {run.stages.map((stage, index) => (
                   <li
@@ -360,7 +381,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                     className="flex flex-wrap items-center justify-between gap-ui-8 rounded-6 bg-surface-sunken p-ui-8"
                   >
                     <div>
-                      <p className="ui-label">{stage.name}</p>
+                      <p className="ui-label">
+                        {audit ? (copy.stages[index] ?? stage.name) : stage.name}
+                      </p>
                       {stage.tool && (
                         <code dir="ltr" className="ui-caption text-text-secondary">
                           {stage.tool}
@@ -376,61 +399,69 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                             : "plain"
                       }
                     >
-                      {stage.status[0]?.toUpperCase()}
-                      {stage.status.slice(1).replaceAll("-", " ")}
+                      {copy.stagesStatus[stage.status]}
                     </Badge>
                   </li>
                 ))}
               </ol>
-              <h2 className="font-semibold">Approval</h2>
+              <h2 className="font-semibold">{copy.approval}</h2>
               <p className="ui-body text-text-secondary">
-                {audit ? decisions[audit.approval] : "No approval decision recorded."}
+                {audit ? copy.decisions[audit.approval] : copy.noApproval}
               </p>
             </section>
             <section className="grid gap-ui-12 rounded-8 border border-border-default bg-surface p-ui-16">
               <h2 ref={changesHeading} tabIndex={-1} className="font-semibold">
-                Applied changes
+                {copy.appliedChanges}
               </h2>
-              <p role="status" className="sr-only">
-                {notice && !notice.error ? notice.message : ""}
-              </p>
-              {notice && (
+              <div role="status" className={notice && !notice.error ? undefined : "sr-only"}>
+                {notice && !notice.error && (
+                  <Banner variant="success" title={<bdi dir="auto">{notice.message}</bdi>} />
+                )}
+              </div>
+              {notice?.error && !confirm && (
                 <Banner
-                  role={notice.error ? "alert" : undefined}
-                  variant={notice.error ? "error" : "success"}
+                  role="alert"
+                  variant="error"
                   title={<bdi dir="auto">{notice.message}</bdi>}
                 />
               )}
               {audit?.changes.length ? (
                 <ul className="grid gap-ui-8">
-                  {audit.changes.map((change) => (
-                    <li
-                      key={change.id}
-                      className="flex flex-wrap items-center justify-between gap-ui-8 rounded-6 bg-surface-sunken p-ui-8"
-                    >
-                      <div>
-                        <p className="ui-label">
-                          <bdi dir="auto">{displayText(change.label)}</bdi>
-                        </p>
-                        <p className="ui-caption text-text-secondary">
-                          {change.undone ? change.before : change.after}
-                        </p>
-                      </div>
-                      {change.undone ? (
-                        <Badge tone="plain">Undone</Badge>
-                      ) : (
-                        <Button
-                          size="sm"
-                          disabled={busy !== undefined && busy !== change.id}
-                          loading={busy === change.id}
-                          aria-label={`Undo ${isolateText(change.label)}`}
-                          onClick={() => void undo(change.id)}
-                        >
-                          Undo
-                        </Button>
-                      )}
-                    </li>
-                  ))}
+                  {audit.changes.map((change) => {
+                    const localized =
+                      change.id in copy.change
+                        ? copy.change[change.id as keyof typeof copy.change]
+                        : undefined;
+                    const [label = change.label, before = change.before, after = change.after] =
+                      localized ?? [];
+                    return (
+                      <li
+                        key={change.id}
+                        className="flex flex-wrap items-center justify-between gap-ui-8 rounded-6 bg-surface-sunken p-ui-8"
+                      >
+                        <div>
+                          <p className="ui-label">
+                            <bdi dir="auto">{displayText(label)}</bdi>
+                          </p>
+                          <p className="ui-caption text-text-secondary">
+                            {change.undone ? before : after}
+                          </p>
+                        </div>
+                        {change.undone ? (
+                          <Badge tone="plain">{copy.undone}</Badge>
+                        ) : (
+                          <Button
+                            size="sm"
+                            aria-disabled={busy !== undefined || undefined}
+                            aria-label={copy.undoLabel(isolateText(label))}
+                            onClick={() => void undo(change.id)}
+                          >
+                            {copy.undo}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : run.appliedChanges.length ? (
                 <ul className="list-disc ps-ui-20 ui-body">
@@ -441,27 +472,70 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                   ))}
                 </ul>
               ) : (
-                <p className="ui-body text-text-secondary">No changes applied.</p>
+                <p className="ui-body text-text-secondary">{copy.noChanges}</p>
               )}
-              {canRevert && (
+              {(canRevert || confirm) && (
                 <Dialog
                   open={confirm}
-                  onOpenChange={setConfirm}
+                  onOpenChange={(open) => {
+                    if (active.current) return;
+                    setNotice(undefined);
+                    setConfirm(open);
+                  }}
                   variant="destructive"
-                  title="Revert sample run?"
-                  description="Restore the before values for all remaining changes in this archived sample."
+                  title={copy.revertTitle}
+                  description={copy.revertDescription}
+                  closeLabel={t.common.close}
+                  restoreFocus={() => {
+                    if (document.activeElement === document.body)
+                      (revertTrigger.current ?? changesHeading.current)?.focus();
+                  }}
                   trigger={
+                    canRevert ? (
+                      <Button
+                        ref={revertTrigger}
+                        className="w-fit"
+                        size="md"
+                        variant="danger"
+                        aria-disabled={busy !== undefined || undefined}
+                      >
+                        {copy.revert}
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {(notice?.error || !canRevert) && (
+                    <Banner
+                      role="alert"
+                      variant="error"
+                      title={notice?.message ?? copy.alreadyReverted}
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-ui-8">
                     <Button
-                      className="w-fit"
+                      size="md"
+                      aria-disabled={busy !== undefined || undefined}
+                      onClick={() => {
+                        if (!active.current) {
+                          setNotice(undefined);
+                          setConfirm(false);
+                        }
+                      }}
+                    >
+                      {t.common.cancel}
+                    </Button>
+                    <Button
                       size="md"
                       variant="danger"
-                      disabled={busy !== undefined}
+                      aria-disabled={!canRevert || busy !== undefined || undefined}
+                      onClick={() => {
+                        if (canRevert) void undo();
+                      }}
                     >
-                      Revert run
+                      {copy.revertConfirm}
                     </Button>
-                  }
-                  confirm={{ label: "Revert sample run", onConfirm: () => void undo() }}
-                />
+                  </div>
+                </Dialog>
               )}
             </section>
           </div>

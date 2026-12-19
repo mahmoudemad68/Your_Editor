@@ -1,7 +1,7 @@
 "use client";
 
 import { Film } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AnalysisOverview, TranscriptSegmentView } from "../../contracts/analysis-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { LibraryItem, MediaPreview } from "../../media-library-contract";
@@ -13,12 +13,13 @@ import { Dialog } from "../ui/dialog";
 import { StatusBadge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { ErrorState, Skeleton } from "../ui/surfaces";
+import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
-import { useArabicMedia } from "./media-language";
+import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
 
 type Detail = { details: MediaDetails; library: LibraryItem | undefined };
 
@@ -39,10 +40,18 @@ export function MediaDetail({
   const [refreshing, setRefreshing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState("");
+  const [removed, setRemoved] = useState(false);
+  const [announcedRemoval, setAnnouncedRemoval] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const dismissRemoval = useRef<HTMLButtonElement>(null);
+  const removeTrigger = useRef<HTMLButtonElement>(null);
+  const backToLibrary = useRef<HTMLAnchorElement>(null);
+  const rememberFocus = useFocusRecovery(backToLibrary);
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
+  const pendingMediaRefresh = useRef(false);
   const redirect = `${base}/media`;
   const refresh = useCallback(async () => {
     active.current?.abort();
@@ -56,6 +65,14 @@ export function MediaDetail({
         workspace.media.listMedia(project.id, { signal }),
       ]);
       if (signal.aborted) return;
+      if (demo && !source.ok && source.status === 404) {
+        // Keep the confirmation mounted until dismissal so its outcome can be read.
+        rememberFocus();
+        setMissing(true);
+        setAnalysis(undefined);
+        return;
+      }
+      setMissing(false);
       if (!source.ok || source.data.id !== mediaId || source.data.projectId !== project.id) {
         setDetails(
           source.ok ? { ok: false, status: 404, message: "This source is unavailable." } : source,
@@ -77,7 +94,7 @@ export function MediaDetail({
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
-  }, [workspace, project.id, mediaId]);
+  }, [demo, workspace, project.id, mediaId, rememberFocus]);
 
   useEffect(() => {
     void refresh();
@@ -92,11 +109,17 @@ export function MediaDetail({
         if (event.kind === "state" && /^(media\.|analysis\.)/.test(event.jobType)) reconcile();
       },
     });
+    const stopMedia = workspace.demoMedia?.subscribe(() => {
+      if (mutation.current) pendingMediaRefresh.current = true;
+      else reconcile();
+    });
     return () => {
+      stopMedia?.();
       clearTimeout(timer);
       stop();
       active.current?.abort();
       mutation.current?.abort();
+      pendingMediaRefresh.current = false;
     };
   }, [workspace, project.id, refresh]);
 
@@ -107,6 +130,7 @@ export function MediaDetail({
     workspace.jobEvents,
   );
   const observation =
+    !missing &&
     details?.ok &&
     details.data.details.inspectionStatus !== "completed" &&
     details.data.details.validationStatus !== "rejected"
@@ -117,56 +141,100 @@ export function MediaDetail({
   const job = inspection.jobs[mediaId];
   const canEdit = project.role !== "viewer";
 
+  // React tears down the modal's accessibility isolation before publishing the result.
+  useEffect(() => setAnnouncedRemoval(removed && !confirm), [confirm, removed]);
+
+  function setRemovalOpen(open: boolean) {
+    setMessage("");
+    setConfirm(open);
+  }
+
   async function runAction(
     action: (signal: AbortSignal) => Promise<CapabilityOutcome<unknown>>,
     onSuccess: () => void,
+    failureMessage?: string,
   ) {
     if (mutation.current) return;
     const request = new AbortController();
     mutation.current = request;
     setMutating(true);
     setMessage("");
+    let error = "";
     try {
       const result = await action(request.signal);
       if (!request.signal.aborted && result.kind === "success") onSuccess();
       else if (!request.signal.aborted && result.kind !== "cancelled" && result.kind !== "success")
-        setMessage(result.message);
+        error = failureMessage ?? result.message;
     } catch {
-      if (!request.signal.aborted) setMessage("The request could not be completed.");
+      if (!request.signal.aborted) error = failureMessage ?? "The request could not be completed.";
     } finally {
+      if (!request.signal.aborted && pendingMediaRefresh.current) {
+        pendingMediaRefresh.current = false;
+        await refresh();
+      }
       mutation.current = null;
-      if (!request.signal.aborted) setMutating(false);
+      if (!request.signal.aborted) {
+        if (pendingMediaRefresh.current) {
+          pendingMediaRefresh.current = false;
+          void refresh();
+        }
+        setMessage(error);
+        setMutating(false);
+      }
     }
   }
 
+  const notice = demo ? (announcedRemoval ? demoRemovedSampleMessage(arabic) : "") : undefined;
+  if (missing && !confirm)
+    return (
+      <MediaDetailFeedback notice={notice}>
+        <div className="grid gap-ui-8">
+          {message && <Banner role="alert" variant="error" title={message} />}
+          <section className="grid justify-items-center gap-ui-12 rounded-12 border border-border-default bg-surface p-ui-20 text-center">
+            <h2 className="font-semibold">
+              {arabic ? "هذا المصدر لم يعد في المكتبة" : "This source is no longer in the library"}
+            </h2>
+            <Button asChild size="md">
+              <a ref={backToLibrary} href={redirect}>
+                {arabic ? "العودة إلى مكتبة الوسائط" : "Back to media library"}
+              </a>
+            </Button>
+          </section>
+        </div>
+      </MediaDetailFeedback>
+    );
   if (!details)
     return (
-      <div role="status">
-        <span className="sr-only">Loading source…</span>
-        <Skeleton />
-        <Skeleton kind="text-block" />
-      </div>
+      <MediaDetailFeedback notice={notice}>
+        <div role="status">
+          <span className="sr-only">Loading source…</span>
+          <Skeleton />
+          <Skeleton kind="text-block" />
+        </div>
+      </MediaDetailFeedback>
     );
   if (!details.ok)
     return (
-      <div role="alert">
-        <ErrorState
-          context="media"
-          title="Source unavailable"
-          description={
-            details.status === 403 || details.status === 404 ? (
-              "The source could not be opened."
-            ) : (
-              <bdi dir="auto">{displayText(details.message)}</bdi>
-            )
-          }
-          action={
-            <Button size="md" onClick={() => void refresh()}>
-              Retry
-            </Button>
-          }
-        />
-      </div>
+      <MediaDetailFeedback notice={notice}>
+        <div role="alert">
+          <ErrorState
+            context="media"
+            title="Source unavailable"
+            description={
+              details.status === 403 || details.status === 404 ? (
+                "The source could not be opened."
+              ) : (
+                <bdi dir="auto">{displayText(details.message)}</bdi>
+              )
+            }
+            action={
+              <Button size="md" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            }
+          />
+        </div>
+      </MediaDetailFeedback>
     );
   const source = details.data.details;
   const filename = displayTextOr(
@@ -193,190 +261,245 @@ export function MediaDetail({
   const demoMedia = workspace.demoMedia;
 
   return (
-    <div className="grid min-w-0 gap-ui-16">
-      <header className="flex flex-wrap items-center justify-between gap-ui-12">
-        <div className="min-w-0">
-          <Button size="sm" asChild variant="ghost">
-            <a href={redirect}>Back to media library</a>
-          </Button>
-          <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold">
-            <bdi dir="auto">{filename}</bdi>
-          </h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-ui-8">
-          <p ref={statusRef} tabIndex={-1} role="status">
-            <StatusBadge
-              status={
-                readiness === "queued" || readiness === "failed" || readiness === "ready"
-                  ? readiness
-                  : "processing"
-              }
-              label={readinessLabels[readiness][arabic ? 1 : 0]}
-            />
-          </p>
-          {!demo &&
-            canEdit &&
-            readiness === "failed" &&
-            job?.status === "Failed" &&
-            source.validationStatus !== "rejected" && (
-              <Button
-                size="md"
-                loading={inspection.retrying === mediaId}
-                onClick={() => {
-                  statusRef.current?.focus();
-                  void inspection.retry(mediaId);
-                }}
-              >
-                Retry inspection
-              </Button>
-            )}
-        </div>
-      </header>
-      {(inspection.error || message) && (
-        <Banner
-          role="alert"
-          variant="error"
-          title={<bdi dir="auto">{displayText(inspection.error ?? message)}</bdi>}
-        />
-      )}
-      {readiness === "failed" && (
-        <Banner
-          variant="error"
-          title={rejected ? "Source rejected" : "Inspection failed"}
-          description={
-            <bdi dir="auto">
-              {rejected
-                ? displayTextOr(
-                    source.rejectionMessage ?? "",
-                    "This source did not pass validation.",
-                  )
-                : displayTextOr(
-                    source.inspectionError ?? "",
-                    "This source could not be inspected.",
-                  )}
-            </bdi>
-          }
-        />
-      )}
-      <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <div className="grid min-w-0 gap-ui-16">
-          <SourcePreview
-            projectId={project.id}
-            mediaId={source.id}
-            enabled={Boolean(item?.previews.proxy || item?.previews.poster)}
-            transcript={transcript?.status === "completed" ? transcript : undefined}
-          />
-          <Waveform peaks={overview?.waveformPeaks} duration={source.duration} demo={demo} />
-        </div>
-        <div className="grid min-w-0 gap-ui-16">
-          <MediaDetailsPanel
-            details={source}
-            inspectionPending={inspectionPending}
-            refreshing={refreshing}
-            onRefresh={() => void refresh()}
-            technical
-          />
-          <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-            <h2 className="font-semibold">Analysis summary</h2>
-            <p className="ui-body text-text-secondary" role="status">
-              {transcript?.status === "completed" ? (
-                `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
-              ) : transcript?.status === "failed" ? (
-                <bdi dir="auto">{displayText(transcript.reason)}</bdi>
-              ) : transcript?.status === "pending" || readiness === "transcribing" ? (
-                "Transcript pending."
-              ) : refreshing ? (
-                "Loading analysis…"
-              ) : (
-                "Transcript unavailable."
-              )}
-            </p>
-            {transcript?.status === "completed" && transcript.languageRegions?.length ? (
-              <p className="ui-caption text-text-secondary">
-                Audio language evidence:{" "}
-                {Array.from(
-                  new Set(transcript.languageRegions.map((region) => region.language)),
-                ).join(", ")}
-              </p>
-            ) : null}
-            {transcript?.status === "completed" && transcript.segments.length > 0 && (
-              <details>
-                <summary className="min-h-ui-36 cursor-pointer text-sm">Read transcript</summary>
-                <ol className="max-h-64 space-y-ui-8 overflow-y-auto">
-                  {transcript.segments.map((segment) => (
-                    <li key={segment.id} className="ui-body">
-                      <bdi dir="ltr" className="font-mono text-text-secondary">
-                        {formatDuration(segment.startUs)}
-                      </bdi>{" "}
-                      <bdi>{segment.text}</bdi>
-                    </li>
-                  ))}
-                </ol>
-              </details>
-            )}
-            {source.validationStatus === "validated" && (
-              <div className="flex flex-wrap gap-ui-8">
-                <Button size="md" loading={refreshing} onClick={() => void refresh()}>
-                  Refresh analysis
-                </Button>
-                {canEdit && transcript?.status === "failed" && analysisRetry.available && (
-                  <Button
-                    size="md"
-                    loading={mutating}
-                    onClick={() =>
-                      void runAction(
-                        (signal) =>
-                          workspace.analysis.requestRetry(project.id, mediaId, { signal }),
-                        () => void refresh(),
-                      )
-                    }
-                  >
-                    Retry analysis
-                  </Button>
-                )}
-              </div>
-            )}
-            {transcript?.status === "failed" && !analysisRetry.available && (
-              <p className="ui-caption text-text-secondary">
-                Analyzer retry is unavailable in the live workspace.
-              </p>
-            )}
-          </section>
-          <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-            <h2 className="font-semibold">Source removal</h2>
-            {demoMedia ? (
-              <Dialog
-                open={confirm}
-                onOpenChange={setConfirm}
-                variant="destructive"
-                title="Remove sample source?"
-                description={
-                  <>
-                    Remove <bdi dir="auto">{filename}</bdi> from this demo media library.
-                  </>
+    <MediaDetailFeedback notice={notice}>
+      <div className="grid min-w-0 gap-ui-16">
+        <header className="flex flex-wrap items-center justify-between gap-ui-12">
+          <div className="min-w-0">
+            <Button size="sm" asChild variant="ghost">
+              <a href={redirect}>Back to media library</a>
+            </Button>
+            <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold">
+              <bdi dir="auto">{filename}</bdi>
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-ui-8">
+            <p ref={statusRef} tabIndex={-1} role="status">
+              <StatusBadge
+                status={
+                  readiness === "queued" || readiness === "failed" || readiness === "ready"
+                    ? readiness
+                    : "processing"
                 }
-                trigger={
-                  <Button className="w-fit" size="md" variant="danger" loading={mutating}>
-                    Remove source
-                  </Button>
-                }
-                confirm={{
-                  label: "Remove sample source",
-                  onConfirm: () =>
-                    void runAction(
-                      (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),
-                      () => window.location.assign(redirect),
-                    ),
-                }}
+                label={readinessLabels[readiness][arabic ? 1 : 0]}
               />
-            ) : (
-              <p className="ui-body text-text-secondary">
-                Source removal is unavailable in the live workspace.
+            </p>
+            {!demo &&
+              canEdit &&
+              readiness === "failed" &&
+              job?.status === "Failed" &&
+              source.validationStatus !== "rejected" && (
+                <Button
+                  size="md"
+                  loading={inspection.retrying === mediaId}
+                  onClick={() => {
+                    statusRef.current?.focus();
+                    void inspection.retry(mediaId);
+                  }}
+                >
+                  Retry inspection
+                </Button>
+              )}
+          </div>
+        </header>
+        {(inspection.error || (message && !confirm)) && (
+          <Banner
+            role="alert"
+            variant="error"
+            title={<bdi dir="auto">{displayText(inspection.error ?? message)}</bdi>}
+          />
+        )}
+        {readiness === "failed" && (
+          <Banner
+            variant="error"
+            title={rejected ? "Source rejected" : "Inspection failed"}
+            description={
+              <bdi dir="auto">
+                {rejected
+                  ? displayTextOr(
+                      source.rejectionMessage ?? "",
+                      "This source did not pass validation.",
+                    )
+                  : displayTextOr(
+                      source.inspectionError ?? "",
+                      "This source could not be inspected.",
+                    )}
+              </bdi>
+            }
+          />
+        )}
+        <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <div className="grid min-w-0 gap-ui-16">
+            <SourcePreview
+              projectId={project.id}
+              mediaId={source.id}
+              enabled={Boolean(item?.previews.proxy || item?.previews.poster)}
+              transcript={transcript?.status === "completed" ? transcript : undefined}
+            />
+            <Waveform peaks={overview?.waveformPeaks} duration={source.duration} demo={demo} />
+          </div>
+          <div className="grid min-w-0 gap-ui-16">
+            <MediaDetailsPanel
+              details={source}
+              inspectionPending={inspectionPending}
+              refreshing={refreshing}
+              onRefresh={() => void refresh()}
+              technical
+            />
+            <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
+              <h2 className="font-semibold">Analysis summary</h2>
+              <p className="ui-body text-text-secondary" role="status">
+                {transcript?.status === "completed" ? (
+                  `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
+                ) : transcript?.status === "failed" ? (
+                  <bdi dir="auto">{displayText(transcript.reason)}</bdi>
+                ) : transcript?.status === "pending" || readiness === "transcribing" ? (
+                  "Transcript pending."
+                ) : refreshing ? (
+                  "Loading analysis…"
+                ) : (
+                  "Transcript unavailable."
+                )}
               </p>
-            )}
-          </section>
+              {transcript?.status === "completed" && transcript.languageRegions?.length ? (
+                <p className="ui-caption text-text-secondary">
+                  Audio language evidence:{" "}
+                  {Array.from(
+                    new Set(transcript.languageRegions.map((region) => region.language)),
+                  ).join(", ")}
+                </p>
+              ) : null}
+              {transcript?.status === "completed" && transcript.segments.length > 0 && (
+                <details>
+                  <summary className="min-h-ui-36 cursor-pointer text-sm">Read transcript</summary>
+                  <ol className="max-h-64 space-y-ui-8 overflow-y-auto">
+                    {transcript.segments.map((segment) => (
+                      <li key={segment.id} className="ui-body">
+                        <bdi dir="ltr" className="font-mono text-text-secondary">
+                          {formatDuration(segment.startUs)}
+                        </bdi>{" "}
+                        <bdi>{segment.text}</bdi>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
+              {source.validationStatus === "validated" && (
+                <div className="flex flex-wrap gap-ui-8">
+                  <Button size="md" loading={refreshing} onClick={() => void refresh()}>
+                    Refresh analysis
+                  </Button>
+                  {canEdit && transcript?.status === "failed" && analysisRetry.available && (
+                    <Button
+                      size="md"
+                      loading={mutating}
+                      onClick={() =>
+                        void runAction(
+                          (signal) =>
+                            workspace.analysis.requestRetry(project.id, mediaId, { signal }),
+                          () => void refresh(),
+                        )
+                      }
+                    >
+                      Retry analysis
+                    </Button>
+                  )}
+                </div>
+              )}
+              {transcript?.status === "failed" && !analysisRetry.available && (
+                <p className="ui-caption text-text-secondary">
+                  Analyzer retry is unavailable in the live workspace.
+                </p>
+              )}
+            </section>
+            <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
+              <h2 className="font-semibold">Source removal</h2>
+              {demoMedia ? (
+                <Dialog
+                  open={confirm}
+                  onOpenChange={setRemovalOpen}
+                  variant="destructive"
+                  title={arabic ? "هل تريد إزالة المصدر التجريبي؟" : "Remove sample source?"}
+                  closeLabel={arabic ? "إغلاق" : "Close"}
+                  restoreFocus={() => {
+                    const focused = document.activeElement;
+                    if (focused && focused !== document.body && focused !== removeTrigger.current)
+                      return;
+                    (backToLibrary.current ?? removeTrigger.current)?.focus({
+                      preventScroll: true,
+                    });
+                  }}
+                  description={
+                    <>
+                      {arabic ? "إزالة " : "Remove "}
+                      <bdi dir="auto">{filename}</bdi>
+                      {arabic ? " من مكتبة الوسائط التجريبية." : " from this demo media library."}
+                    </>
+                  }
+                  trigger={
+                    <Button ref={removeTrigger} className="w-fit" size="md" variant="danger">
+                      {arabic ? "إزالة المصدر" : "Remove source"}
+                    </Button>
+                  }
+                >
+                  {message && <Banner role="alert" variant="error" title={message} />}
+                  <div className="flex flex-wrap gap-ui-8">
+                    <Button ref={dismissRemoval} size="md" onClick={() => setRemovalOpen(false)}>
+                      {mutating ? (arabic ? "إغلاق" : "Close") : arabic ? "إلغاء" : "Cancel"}
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="danger"
+                      aria-disabled={mutating || missing || undefined}
+                      onClick={() => {
+                        if (mutation.current || missing) return;
+                        dismissRemoval.current?.focus();
+                        setRemoved(false);
+                        void runAction(
+                          (signal) => demoMedia.removeSample(project.id, mediaId, { signal }),
+                          () => {
+                            rememberFocus();
+                            setMissing(true);
+                            setRemoved(true);
+                            setConfirm(false);
+                          },
+                          arabic
+                            ? "تعذّرت إزالة المصدر التجريبي."
+                            : "The sample source could not be removed.",
+                        );
+                      }}
+                    >
+                      {arabic ? "إزالة المصدر التجريبي" : "Remove sample source"}
+                    </Button>
+                  </div>
+                </Dialog>
+              ) : (
+                <p className="ui-body text-text-secondary">
+                  Source removal is unavailable in the live workspace.
+                </p>
+              )}
+            </section>
+          </div>
         </div>
       </div>
+    </MediaDetailFeedback>
+  );
+}
+
+// Keep the status node mounted while the committed detail changes to its recovery view.
+function MediaDetailFeedback({
+  notice,
+  children,
+}: {
+  notice: string | undefined;
+  children: ReactNode;
+}) {
+  if (notice === undefined) return children;
+  return (
+    <div className="grid gap-ui-8">
+      <p role="status" className={notice ? "ui-body text-text-secondary" : "sr-only"}>
+        {notice}
+      </p>
+      {children}
     </div>
   );
 }

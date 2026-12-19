@@ -12,6 +12,7 @@ import {
   MediaLibrary,
   spriteFrame,
 } from "./media-library";
+import { PreferencesProvider } from "./preferences-provider";
 
 const ITEM: LibraryItem = {
   id: "media",
@@ -65,6 +66,27 @@ test("empty library and accessible refresh action", async () => {
   assert.ok(screen.getByRole("region", { name: "Media Library" }));
   assert.ok(screen.getByRole("button", { name: "Refresh library" }));
   cleanup();
+});
+
+test("empty library points to the mode's available action in English and Arabic", async () => {
+  const cases = [
+    { language: "en", demo: true, copy: "Choose “Add sample video” to get started." },
+    { language: "ar", demo: true, copy: "اختر «إضافة فيديو تجريبي» للبدء." },
+    { language: "en", demo: false, copy: "No media yet. Upload a video to get started." },
+    { language: "ar", demo: false, copy: "ارفع فيديو للبدء." },
+  ] as const;
+  for (const { language, demo, copy } of cases) {
+    const view = render(
+      <PreferencesProvider language={language}>
+        <MediaLibrary projectId="project" api={api([])} stream={stream} dedicated demo={demo} />
+      </PreferencesProvider>,
+    );
+    try {
+      await screen.findByText(copy, { exact: true });
+    } finally {
+      view.unmount();
+    }
+  }
 });
 
 test("processing, validation pending, missing derivatives, and safe failed reasons never request preview objects", async () => {
