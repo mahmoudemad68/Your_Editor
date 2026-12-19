@@ -652,3 +652,45 @@ test("source reasons and server errors are isolated inside an Arabic layout", as
     cleanup();
   }
 });
+
+test("one Arabic media status region announces only changed files by name", async () => {
+  const pending: LibraryItem = {
+    ...ITEM,
+    inspectionStatus: "pending",
+    validationStatus: "pending",
+    previews: { proxy: false, poster: false, sprite: false },
+  };
+  const other = { ...pending, id: "other", displayFilename: "other.mp4" };
+  let items: readonly LibraryItem[] = [pending, other];
+  const media = api(items);
+  media.listMedia = async () => ({ ok: true, data: items });
+  const view = render(
+    <PreferencesProvider language="ar">
+      <MediaLibrary projectId="project" api={media} stream={stream} />
+    </PreferencesProvider>,
+  );
+  try {
+    const card = await screen.findByRole("article", { name: "clip.mp4" });
+    const announcement = screen.getByRole("status", { name: "تحديثات حالة الوسائط" });
+    const cardStatus = card.querySelector('[aria-live="off"]');
+    assert.ok(cardStatus);
+    assert.equal(cardStatus.getAttribute("tabindex"), "-1");
+    assert.equal(card.querySelector('[role="status"]'), null);
+    assert.equal(announcement.textContent, "");
+
+    items = [ITEM, other];
+    const refresh = screen.getByRole("button", { name: "تحديث المكتبة" });
+    fireEvent.click(refresh);
+    await waitFor(() => assert.equal(announcement.textContent, "clip.mp4: جاهز"));
+    assert.equal(announcement.querySelector("bdi")?.getAttribute("lang"), "en");
+    const entry = announcement.firstChild;
+
+    // A fresh response with the same data must leave the announcement node alone.
+    items = items.map((item) => ({ ...item }));
+    await act(async () => fireEvent.click(refresh));
+    assert.equal(announcement.firstChild, entry);
+    assert.equal(announcement.childElementCount, 1);
+  } finally {
+    view.unmount();
+  }
+});

@@ -1,5 +1,8 @@
 "use client";
 
+import { contentLanguage } from "./text/content-language";
+import { useEditorCopy } from "./editor/copy";
+
 import { useEffect, useId, useRef, useState } from "react";
 import { isDemoIdentifier } from "../contracts/workspace-mode";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
@@ -176,6 +179,7 @@ export function CaptionControlsForm({
   controls: LiveCaptionControls;
   reason?: string | null;
 }) {
+  const copyText = useEditorCopy();
   const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
   const invalid = !validCaptionColors(style);
   const reasonId = useId();
@@ -183,12 +187,14 @@ export function CaptionControlsForm({
   const describedBy = reason ? reasonId : undefined;
   return (
     <section
-      aria-label="Word-synchronized captions"
+      aria-label={copyText("Word-synchronized captions")}
       aria-busy={busy || undefined}
       className="grid gap-ui-12"
     >
       <p className={panelNote} dir="auto">
-        Captions follow retained source content and require completed Small speech analysis.
+        {copyText(
+          "Captions follow retained source content and require completed Small speech analysis.",
+        )}
       </p>
       {reason ? (
         <p id={reasonId} className="ui-caption text-status-warning-text">
@@ -202,7 +208,7 @@ export function CaptionControlsForm({
           aria-describedby={describedBy}
           onClick={() => void edit("add")}
         >
-          Add word-synchronized captions
+          {copyText("Add word-synchronized captions")}
         </Button>
         <Button
           size="sm"
@@ -211,7 +217,7 @@ export function CaptionControlsForm({
           aria-describedby={describedBy}
           onClick={() => void edit("style")}
         >
-          Update caption style
+          {copyText("Update caption style")}
         </Button>
         <Button
           size="sm"
@@ -219,16 +225,26 @@ export function CaptionControlsForm({
           aria-describedby={describedBy}
           onClick={() => void edit("undo")}
         >
-          Undo last caption edit
+          {copyText("Undo last caption edit")}
         </Button>
       </div>
       <p role="status" className={panelNote} dir="auto" data-caption-id={existing?.id}>
-        {notice ? `${notice} ` : ""}
-        {existing ? `${existing.blocks.length} saved caption blocks` : ""}
+        {notice ? (
+          <>
+            <bdi dir="auto" lang={contentLanguage(copyText(notice))}>
+              {copyText(notice)}
+            </bdi>{" "}
+          </>
+        ) : null}
+        {existing
+          ? copyText("{count} saved caption blocks", { count: existing.blocks.length })
+          : ""}
       </p>
       {error ? (
         <p role="alert" className="ui-caption text-status-danger-text">
-          {error}
+          <bdi dir="auto" lang={contentLanguage(copyText(error))}>
+            {copyText(error)}
+          </bdi>
         </p>
       ) : null}
       <CaptionStyleFields style={style} onChange={setStyle} disabled={blocked} />

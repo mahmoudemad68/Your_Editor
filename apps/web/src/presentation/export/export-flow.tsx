@@ -178,6 +178,11 @@ export function ExportFlow({
       jobId={submission.job.jobId}
       initialJob={submission.job}
       timeline={submission.timeline}
+      earlierVersion={
+        timeline != null &&
+        (timeline.timeline.id !== submission.timeline.timeline.id ||
+          timeline.stateSha256 !== submission.timeline.stateSha256)
+      }
       canCancel={canRender}
       focusOnMount
       onActiveChange={trackActiveRender}

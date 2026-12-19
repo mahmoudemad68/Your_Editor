@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "./copy";
+
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +14,8 @@ import type { EditorRender, EditorTimeline } from "../../editor-contract";
 import type { ExportLocale } from "../export/export-copy";
 import { ExportFlow } from "../export/export-flow";
 import type { ExportBlocker, RenderState } from "../export/export-model";
-import { isolateText } from "../text/display-text";
+import { displayText } from "../text/display-text";
+import { contentLanguage } from "../text/content-language";
 import { Button } from "../ui/button";
 import type { EditIntent } from "./edit-guard";
 
@@ -28,6 +31,7 @@ function ActivityList({
   /** Changes when a job or the saved state changes, so the list reads the history again. */
   refreshKey: string;
 }) {
+  const copyText = useEditorCopy();
   const [renders, setRenders] = useState<readonly RenderHistoryEntry[] | null>(null);
   const [runs, setRuns] = useState<readonly RunHistoryEntry[] | null>(null);
   const available = Boolean(
@@ -49,22 +53,35 @@ function ActivityList({
   if (!available)
     return (
       <p className="ui-caption text-text-secondary">
-        Project activity history is not available yet. The current export stays listed here.
+        {copyText(
+          "Project activity history is not available yet. The current export stays listed here.",
+        )}
       </p>
     );
   // Demo history only ever holds simulated work; say so on every entry.
-  const kind = (label: string) => (mode === "demo" ? `${label} (simulated)` : label);
+  const kind = (label: string) =>
+    mode === "demo" ? copyText("{kind} (simulated)", { kind: copyText(label) }) : copyText(label);
   const entries = [
     // A run summary is run content: isolate it so it keeps its own direction (QA-UII1-4).
     ...(runs ?? [])
       .filter((run) => !run.archived)
-      .map((run) => `${kind("Plan")} · ${isolateText(run.summary)} · ${run.status}`),
-    ...(renders ?? []).map((render) => `${kind("Render")} · ${render.status}`),
+      .map((run) => (
+        <>
+          {kind("Plan")} ·{" "}
+          <bdi dir="auto" lang={contentLanguage(run.summary)}>
+            {displayText(run.summary)}
+          </bdi>{" "}
+          · {copyText(run.status)}
+        </>
+      )),
+    ...(renders ?? []).map((render) => `${kind("Render")} · ${copyText(render.status)}`),
   ];
   return entries.length === 0 ? (
-    <p className="ui-caption text-text-secondary">No activity in this sample workspace yet.</p>
+    <p className="ui-caption text-text-secondary">
+      {copyText("No activity in this sample workspace yet.")}
+    </p>
   ) : (
-    <ul aria-label="Recent activity" className="grid gap-ui-4 text-sm">
+    <ul aria-label={copyText("Recent activity")} className="grid gap-ui-4 text-sm">
       {entries.map((entry, index) => (
         <li key={index} className="rounded-6 bg-surface-raised px-ui-8 py-ui-4">
           {entry}
@@ -128,6 +145,7 @@ export function ActivityDrawer({
   minBlockSize?: number | undefined;
   renderButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
+  const copyText = useEditorCopy();
   const active = renderState === "active";
   const [lastJob, setLastJob] = useState<string | null>(null);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -149,7 +167,7 @@ export function ActivityDrawer({
     <section
       ref={sectionRef}
       style={{ minBlockSize }}
-      aria-label="Activity and exports"
+      aria-label={copyText("Activity and exports")}
       className="relative border-t border-border-default bg-surface"
     >
       <div className="flex flex-wrap items-center gap-ui-8 px-ui-12 py-ui-4">
@@ -162,12 +180,12 @@ export function ActivityDrawer({
           icon={open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
           onClick={() => onOpenChange(!open)}
         >
-          Activity &amp; exports
+          {copyText("Activity & exports")}
         </Button>
         <span className="ui-caption text-text-secondary">
           {active
-            ? `${mode === "demo" ? "Simulated export" : "Export"} in progress`
-            : "No active jobs"}
+            ? copyText(mode === "demo" ? "Simulated export in progress" : "Export in progress")
+            : copyText("No active jobs")}
         </span>
         {stored && available ? (
           <div className="ms-auto flex flex-wrap items-center gap-ui-8 [&>[role=status]]:basis-full">
@@ -190,7 +208,7 @@ export function ActivityDrawer({
                   aria-haspopup="dialog"
                   onClick={show}
                 >
-                  Render saved timeline
+                  {copyText("Render saved timeline")}
                 </Button>
               )}
               renderActivity={(activity) => (body ? createPortal(activity, body) : null)}
@@ -227,10 +245,12 @@ export function ActivityDrawer({
         {lastJob ? null : (
           <p className="ui-caption text-text-secondary">
             {!available
-              ? "Rendering is available in the project workspace."
+              ? copyText("Rendering is available in the project workspace.")
               : stored
-                ? "Render the saved timeline to create an export. Rendering uses the saved state only."
-                : "Create a timeline to render an export."}
+                ? copyText(
+                    "Render the saved timeline to create an export. Rendering uses the saved state only.",
+                  )
+                : copyText("Create a timeline to render an export.")}
           </p>
         )}
         <ActivityList

@@ -1,5 +1,7 @@
 "use client";
 
+import { useMediaCopy } from "./copy";
+
 import { useEffect, useRef } from "react";
 import type { AudioPeakView } from "../../contracts/analysis-port";
 import { formatDuration } from "../media-library";
@@ -34,6 +36,7 @@ export function Waveform({
   duration: string | null;
   demo: boolean;
 }) {
+  const copyText = useMediaCopy();
   const canvas = useRef<HTMLCanvasElement>(null);
   const columns = peaks ? waveformColumns(peaks, duration) : [];
   const available = columns.length > 0;
@@ -62,7 +65,7 @@ export function Waveform({
   }, [columns]);
   return (
     <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-      <h2 className="font-semibold">Audio waveform</h2>
+      <h2 className="font-semibold">{copyText("Audio waveform")}</h2>
       {available ? (
         <figure dir="ltr">
           <canvas
@@ -81,12 +84,14 @@ export function Waveform({
           </div>
           <figcaption className="ui-caption mt-ui-4 text-text-secondary">
             {demo
-              ? "Illustrative sample waveform."
-              : `Source audio waveform over ${formatDuration(duration)}.`}
+              ? copyText("Illustrative sample waveform.")
+              : copyText("Source audio waveform over {duration}.", {
+                  duration: formatDuration(duration),
+                })}
           </figcaption>
         </figure>
       ) : (
-        <p className="ui-body text-text-secondary">Waveform unavailable.</p>
+        <p className="ui-body text-text-secondary">{copyText("Waveform unavailable.")}</p>
       )}
     </section>
   );

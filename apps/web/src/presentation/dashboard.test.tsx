@@ -275,6 +275,8 @@ test("cancelling create returns focus to the button that opened it", async () =>
   const opener = screen.getAllByRole("button", { name: "Create project" })[0]!;
   opener.focus();
   fireEvent.click(opener);
+  const name = screen.getByRole("textbox", { name: "Project name" });
+  await waitFor(() => assert.equal(document.activeElement, name));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     if (document.activeElement !== opener) {

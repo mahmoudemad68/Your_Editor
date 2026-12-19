@@ -1,4 +1,5 @@
 "use client";
+import { contentLanguage } from "../text/content-language";
 
 import {
   ArrowRight,
@@ -96,7 +97,7 @@ export function DemoShell({
       brandHref={demoWorkspaceHref(scenario.scenarioId)}
       bannerLandmark={false}
       nav={demoNavigation(scenario, onDashboard, t)}
-      topActions={<Badge tone="warning">Demo</Badge>}
+      topActions={<Badge tone="warning">{t.shell.demoChip}</Badge>}
       sidebarFooter={
         <a href="/" className="ui-label rounded-4 py-ui-4 underline underline-offset-2">
           {t.shell.leaveDemo}
@@ -112,7 +113,7 @@ function ScenarioLabel({ scenario }: { scenario: DemoScenarioSummary }) {
   const t = useMessages();
   return (
     <span className="flex flex-wrap items-center gap-ui-8 text-sm">
-      <Badge tone="warning">Demo</Badge>
+      <Badge tone="warning">{t.shell.demoChip}</Badge>
       <span className="text-text-secondary">{t.shell.demoScenario}:</span>
       <span className="overflow-anywhere font-semibold">
         <ScenarioTitle scenario={scenario} />
@@ -278,7 +279,7 @@ function DemoMedia({ sampleProjectId }: { sampleProjectId: string }) {
         className="flex flex-wrap items-center gap-ui-8 text-latin-heading-3 font-semibold"
       >
         {t.demo.mediaTitle}
-        <Badge tone="warning">Demo</Badge>
+        <Badge tone="warning">{t.shell.demoChip}</Badge>
       </h2>
       <p className="text-sm text-text-secondary">{t.demo.mediaBody}</p>
       <p>{t.demo.noMedia}</p>
@@ -346,7 +347,11 @@ function ScenarioMediaList({ projectId }: { projectId: string }) {
                 <Film size={18} strokeWidth={1.5} />
               </span>
               <span className="min-w-0">
-                <bdi dir="auto" className="overflow-anywhere block font-semibold">
+                <bdi
+                  dir="auto"
+                  lang={contentLanguage(displayTextOr(item.displayFilename ?? "", item.id))}
+                  className="overflow-anywhere block font-semibold"
+                >
                   {displayTextOr(item.displayFilename ?? "", item.id)}
                 </bdi>
                 <span className="ui-caption block text-text-secondary">
@@ -383,7 +388,7 @@ function DemoRuns({ projectId }: { projectId: string }) {
       >
         <History aria-hidden="true" size={20} strokeWidth={1.5} />
         {t.project.runsTitle}
-        <Badge tone="warning">Demo</Badge>
+        <Badge tone="warning">{t.shell.demoChip}</Badge>
       </h2>
       {entries === null ? (
         <p role="status">{t.common.loading}</p>
@@ -393,7 +398,16 @@ function DemoRuns({ projectId }: { projectId: string }) {
         <ul className="grid gap-ui-8 text-sm">
           {entries.map((entry) => (
             <li key={entry.runId} className="flex flex-wrap gap-ui-8">
-              <bdi dir="auto" className="overflow-anywhere font-semibold">
+              <bdi
+                dir="auto"
+                lang={contentLanguage(
+                  displayTextOr(
+                    entry.summary,
+                    t.language === "ar" ? "تشغيل بلا عنوان" : "Untitled run",
+                  ),
+                )}
+                className="overflow-anywhere font-semibold"
+              >
                 {displayTextOr(
                   entry.summary,
                   t.language === "ar" ? "تشغيل بلا عنوان" : "Untitled run",

@@ -1,5 +1,7 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
+import { render, within } from "@testing-library/react";
+import { PreferencesProvider } from "../presentation/preferences-provider";
 import { test } from "node:test";
 import DemoLayout from "../app/[locale]/(demo)/layout";
 import DemoPage from "../app/[locale]/(demo)/demo/page";
@@ -102,6 +104,27 @@ test(
       await assertNotFound(() => editor(id));
       await assertNotFound(() => renders(id));
       assert.equal((await sample(id, "srt")).status, 404);
+    }
+  }),
+);
+
+test(
+  "the Arabic demo skip link precedes the disclosure and its exit link",
+  withDemoMode("enabled", async () => {
+    const view = render(
+      <PreferencesProvider language="ar">
+        {DemoLayout({ children: DemoPage() })}
+      </PreferencesProvider>,
+    );
+    try {
+      const skip = view.getByRole("link", { name: "انتقل إلى المحتوى الرئيسي" });
+      const banner = view.getByRole("banner", { name: "الوضع التجريبي" });
+      assert.equal(view.getAllByRole("link")[0], skip);
+      assert.equal(skip.getAttribute("href"), "#main-content");
+      assert.equal(view.getByRole("main").id, "main-content");
+      assert.ok(within(banner).getByText("بيانات تجريبية — عمليات محاكاة"));
+    } finally {
+      view.unmount();
     }
   }),
 );

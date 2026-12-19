@@ -74,6 +74,7 @@ export function Onboarding({ api, demoEnabled }: { api: ProjectApi; demoEnabled:
           label={t.onboarding.title}
           stages={[...steps]}
           currentStage={step}
+          statusLabels={t.common.stepStatus}
         />
         <section
           aria-labelledby="onboarding-step"

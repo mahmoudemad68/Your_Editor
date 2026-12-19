@@ -1,5 +1,8 @@
 "use client";
 
+import { contentLanguage } from "../text/content-language";
+import { useEditorCopy } from "./copy";
+
 import {
   AudioLines,
   Captions,
@@ -44,6 +47,7 @@ export function ToolRail({
   open: boolean;
   onChoose: (kind: ResourceKind) => void;
 }) {
+  const copyText = useEditorCopy();
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
     const index = buttons.indexOf(event.target as HTMLButtonElement);
@@ -59,7 +63,8 @@ export function ToolRail({
   return (
     <div
       role="toolbar"
-      aria-label="Editing tools"
+      data-editor-tools
+      aria-label={copyText("Editing tools")}
       aria-orientation="vertical"
       onKeyDown={onKeyDown}
       className="flex flex-col items-stretch gap-ui-4 border-e border-border-default bg-surface p-ui-4"
@@ -74,7 +79,7 @@ export function ToolRail({
           className="grid min-h-ui-44 w-ui-56 place-items-center gap-0.5 rounded-6 border border-transparent py-ui-4 text-[11px] text-text-secondary hover:bg-action-neutral-hover hover:text-text-primary aria-pressed:border-status-info-text aria-pressed:bg-status-info-surface aria-pressed:text-text-primary"
         >
           <Icon size={18} aria-hidden="true" />
-          {label}
+          {copyText(label)}
         </button>
       ))}
     </div>
@@ -115,6 +120,7 @@ function MediaPanel({
   items: readonly LibraryItem[] | null;
   setItems: (items: readonly LibraryItem[]) => void;
 }) {
+  const copyText = useEditorCopy();
   const t = useMessages();
   const [query, setQuery] = useState("");
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
@@ -161,17 +167,18 @@ function MediaPanel({
   return (
     <div className="grid gap-ui-12">
       <SearchField
-        label="Search media"
-        placeholder="Search names"
+        label={copyText("Search media")}
+        placeholder={copyText("Search names")}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       <div className="flex items-center justify-between gap-ui-8">
-        <p className="ui-label text-text-secondary">All media</p>
+        <p className="ui-label text-text-secondary">{copyText("All media")}</p>
         {mode === "live" ? (
           <Button asChild variant="secondary" size="sm">
             <a href={`/projects/${encodeURIComponent(projectId)}`}>
-              <Upload size={14} aria-hidden="true" /> Upload
+              <Upload size={14} aria-hidden="true" />
+              {" " + copyText("Upload") + " "}
             </a>
           </Button>
         ) : emptyDemo ? null : (
@@ -180,20 +187,29 @@ function MediaPanel({
             size="sm"
             icon={<Upload size={14} />}
             disabled
-            title="Uploads are not part of the demo."
+            title={copyText("Uploads are not part of the demo.")}
           >
-            Upload
+            {copyText("Upload")}
           </Button>
         )}
       </div>
       {!media ? (
-        <Unavailable title="Media list" message="The media list is not available here." />
+        <Unavailable
+          title={copyText("Media list")}
+          message={copyText("The media list is not available here.")}
+        />
       ) : state === "loading" ? (
         <p className="ui-caption text-text-secondary" aria-busy="true">
-          Loading media…
+          {copyText("Loading media…")}
         </p>
       ) : state === "error" ? (
-        <p className="ui-caption text-status-danger-text">{message}</p>
+        <p
+          className="ui-caption text-status-danger-text"
+          dir="auto"
+          lang={contentLanguage(copyText(message ?? ""))}
+        >
+          {message ? copyText(message) : null}
+        </p>
       ) : emptyDemo ? (
         <div className="grid justify-items-start gap-ui-8">
           <p className="ui-caption text-text-secondary">{t.demo.emptyEditorMedia}</p>
@@ -205,7 +221,9 @@ function MediaPanel({
         </div>
       ) : filtered.length === 0 ? (
         <p className="ui-caption text-text-secondary">
-          {items?.length ? "No media matches this search." : "No media in this project yet."}
+          {items?.length
+            ? copyText("No media matches this search.")
+            : copyText("No media in this project yet.")}
         </p>
       ) : (
         <ul className="grid gap-ui-8">
@@ -228,14 +246,20 @@ function MediaPanel({
                   ) : (
                     <Film size={14} aria-hidden="true" />
                   )}
-                  <bdi dir="auto" className="truncate">
-                    {displayTextOr(item.displayFilename ?? "", "Untitled media")}
+                  <bdi
+                    dir="auto"
+                    lang={contentLanguage(item.displayFilename ?? "")}
+                    className="truncate"
+                  >
+                    {displayTextOr(item.displayFilename ?? "", copyText("Untitled media"))}
                   </bdi>
                 </span>
                 <span className="ui-caption timecode text-text-secondary">
                   {durationLabel(item.duration, rate)} ·{" "}
-                  {item.validationStatus === "rejected" ? "Rejected" : item.inspectionStatus}
-                  {current ? " · In timeline" : ""}
+                  {item.validationStatus === "rejected"
+                    ? copyText("Rejected")
+                    : copyText(item.inspectionStatus)}
+                  {current ? ` ${copyText("· In timeline")}` : ""}
                 </span>
                 {onUseForTimeline && usable ? (
                   <Button
@@ -244,7 +268,7 @@ function MediaPanel({
                     disabled={!canCreate}
                     onClick={() => onUseForTimeline(item.id)}
                   >
-                    Use for new timeline
+                    {copyText("Use for new timeline")}
                   </Button>
                 ) : null}
               </li>
@@ -269,6 +293,7 @@ function AnalysisPanel({
   rate: FrameRate;
   onSeekSource: (sourceUs: bigint) => void;
 }) {
+  const copyText = useEditorCopy();
   const [transcript, setTranscript] = useState<TranscriptView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const sourceId = clip?.sourceId ?? null;
@@ -286,26 +311,61 @@ function AnalysisPanel({
       });
     return () => controller.abort();
   }, [analysis, projectId, sourceId]);
-  if (!analysis) return <Unavailable title="Analysis" message="Analysis is not available here." />;
+  if (!analysis)
+    return (
+      <Unavailable
+        title={copyText("Analysis")}
+        message={copyText("Analysis is not available here.")}
+      />
+    );
   if (!sourceId)
-    return <p className="ui-caption text-text-secondary">Select a clip to see its analysis.</p>;
-  if (message) return <p className="ui-caption text-status-danger-text">{message}</p>;
+    return (
+      <p className="ui-caption text-text-secondary">
+        {copyText("Select a clip to see its analysis.")}
+      </p>
+    );
+  if (message)
+    return (
+      <p
+        className="ui-caption text-status-danger-text"
+        dir="auto"
+        lang={contentLanguage(copyText(message ?? ""))}
+      >
+        {message ? copyText(message) : null}
+      </p>
+    );
   if (!transcript)
     return (
       <p className="ui-caption text-text-secondary" aria-busy="true">
-        Loading transcript…
+        {copyText("Loading transcript…")}
       </p>
     );
   if (transcript.status === "pending")
-    return <p className="ui-caption text-text-secondary">Speech analysis is still running.</p>;
+    return (
+      <p className="ui-caption text-text-secondary">
+        {copyText("Speech analysis is still running.")}
+      </p>
+    );
   if (transcript.status === "failed")
-    return <p className="ui-caption text-status-danger-text">{transcript.reason}</p>;
+    return (
+      <p
+        className="ui-caption text-status-danger-text"
+        dir="auto"
+        lang={contentLanguage(copyText(transcript.reason))}
+      >
+        {copyText(transcript.reason)}
+      </p>
+    );
   if (transcript.status === "not_available")
-    return <p className="ui-caption text-text-secondary">No transcript for this source.</p>;
+    return (
+      <p className="ui-caption text-text-secondary">{copyText("No transcript for this source.")}</p>
+    );
   return (
     <div className="grid gap-ui-8">
       <p className="ui-caption text-text-secondary">
-        Transcript ({transcript.language}). Select a line to move the playhead to it.
+        {copyText("Transcript ({language}). Select a line to move the playhead to it.", {
+          language: transcript.language,
+        })}
       </p>
       <ul className="grid gap-ui-4">
         {transcript.segments.map((segment) => (
@@ -318,7 +378,7 @@ function AnalysisPanel({
               <span className="timecode ui-caption text-text-secondary" dir="ltr">
                 {timecode(BigInt(segment.startUs), rate)}
               </span>
-              <span dir="auto" className="text-sm">
+              <span dir="auto" lang={contentLanguage(segment.text)} className="text-sm">
                 {segment.text}
               </span>
             </button>
@@ -360,14 +420,20 @@ export function ResourcePanel({
   onUseForTimeline: ((id: string) => void) | null;
   canCreate: boolean;
 }) {
+  const copyText = useEditorCopy();
   const label = RESOURCES.find((item) => item.kind === kind)?.label ?? "";
-  const title = kind === "media" ? "Project media" : label;
+  const title = kind === "media" ? copyText("Project media") : copyText(label);
   return (
-    <section aria-label={`${label} panel`} className="flex min-h-0 flex-1 flex-col bg-surface">
+    <section
+      aria-label={copyText("{tool} panel", { tool: copyText(label) })}
+      className="flex min-h-0 flex-1 flex-col bg-surface"
+    >
       <div className="flex items-center justify-between gap-ui-8 border-b border-border-default px-ui-12 py-ui-8">
         <h2 className="text-base font-semibold">{title}</h2>
         <IconButton
-          aria-label={`Collapse ${label.toLocaleLowerCase()} panel`}
+          aria-label={copyText("Collapse {tool} panel", {
+            tool: copyText(label).toLocaleLowerCase(),
+          })}
           size="sm"
           directional
           icon={<PanelLeftClose size={16} />}

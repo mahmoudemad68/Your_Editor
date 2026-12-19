@@ -46,6 +46,7 @@ const en = {
     save: "Save",
     saving: "Saving…",
     loading: "Loading…",
+    stepStatus: { complete: "Complete", pending: "Pending", current: "In progress" },
     demoOnly: "Demo only",
     untitledProject: "Untitled project",
     comingLater: "Coming later",
@@ -82,8 +83,13 @@ const en = {
     signedInAs: "Signed in as",
     home: "EditAgent home",
     checkingSession: "Checking your session…",
+    sessionCheckFailed: "Your session could not be checked. Try again.",
     leaveDemo: "Leave demo",
     demoScenario: "Scenario",
+    demoMode: "Demo mode",
+    demoChip: "Demo",
+    demoBannerBody:
+      "Sample projects with simulated results. Nothing here uses your account or your media.",
     allScenarios: "All demo scenarios",
   },
   auth: {
@@ -425,6 +431,23 @@ const en = {
     projectDeleted: "Sample project deleted.",
     projectGone: "This sample project is no longer available.",
     projectLoadFailed: "The sample projects could not be loaded. Try again.",
+    entryTitle: "Explore the EditAgent demo",
+    entryBody:
+      "Choose a sample scenario. Each one opens a workspace filled with authored sample data. Operations are simulated: no media is uploaded, nothing is sent to an AI model and no video is rendered.",
+    scenarios: "Sample scenarios",
+    spokenLanguage: "Spoken language:",
+    spokenEnglish: "English",
+    spokenArabic: "Arabic",
+    spokenConjunction: " and ",
+    open: "Open demo",
+    mediaLibrary: "Media library",
+    runHistory: "AI runs",
+    forScenario: "for",
+    gallery: "Design system reference",
+    galleryTheme: "Theme",
+    galleryDark: "Dark",
+    galleryLight: "Light",
+    galleryDirection: "Direction",
     projectSaveFailed: "The sample project change could not be saved. Try again.",
     projectInvalidName: "Enter a project name of 1–120 characters.",
     workspaceTitle: "Demo projects",
@@ -462,6 +485,7 @@ const ar: Messages = {
     save: "حفظ",
     saving: "جارٍ الحفظ…",
     loading: "جارٍ التحميل…",
+    stepStatus: { complete: "مكتمل", pending: "قيد الانتظار", current: "قيد التنفيذ" },
     demoOnly: "في العرض التجريبي فقط",
     untitledProject: "مشروع بلا اسم",
     comingLater: "لاحقًا",
@@ -498,8 +522,12 @@ const ar: Messages = {
     signedInAs: "مسجّل الدخول باسم",
     home: "الصفحة الرئيسية لـ EditAgent",
     checkingSession: "جارٍ التحقق من جلستك…",
+    sessionCheckFailed: "تعذّر التحقق من جلستك. حاول مرة أخرى.",
     leaveDemo: "مغادرة العرض التجريبي",
-    demoScenario: "السيناريو",
+    demoScenario: "السيناريو التجريبي",
+    demoMode: "الوضع التجريبي",
+    demoChip: "تجريبي",
+    demoBannerBody: "مشاريع تجريبية بنتائج مُحاكاة. لا يستخدم هذا العرض حسابك أو وسائطك.",
     allScenarios: "كل سيناريوهات العرض",
   },
   auth: {
@@ -835,6 +863,23 @@ const ar: Messages = {
     projectDeleted: "تم حذف المشروع التجريبي.",
     projectGone: "هذا المشروع التجريبي لم يعد متاحًا.",
     projectLoadFailed: "تعذّر تحميل المشاريع التجريبية. حاول مجددًا.",
+    entryTitle: "استكشف العرض التجريبي لـ EditAgent",
+    entryBody:
+      "اختر سيناريو تجريبيًا لفتح مساحة عمل ببيانات مُعدّة مسبقًا. تجري جميع العمليات بالمحاكاة دون رفع وسائط أو إرسال طلبات إلى نموذج ذكاء اصطناعي أو تصيير فيديو.",
+    scenarios: "السيناريوهات التجريبية",
+    spokenLanguage: "اللغة المنطوقة:",
+    spokenEnglish: "الإنجليزية",
+    spokenArabic: "العربية",
+    spokenConjunction: " و",
+    open: "فتح العرض التجريبي",
+    mediaLibrary: "مكتبة الوسائط",
+    runHistory: "سجل تشغيل الذكاء الاصطناعي",
+    forScenario: "لسيناريو",
+    gallery: "مرجع نظام التصميم",
+    galleryTheme: "المظهر",
+    galleryDark: "داكن",
+    galleryLight: "فاتح",
+    galleryDirection: "الاتجاه",
     projectSaveFailed: "تعذّر حفظ تغيير المشروع التجريبي. حاول مجددًا.",
     projectInvalidName: "أدخل اسم مشروع يتألّف من حرف واحد إلى 120 حرفًا.",
     workspaceTitle: "المشاريع التجريبية",
@@ -857,6 +902,18 @@ const ar: Messages = {
     signOut: "تعذّر إكمال تسجيل الخروج. حاول مرة أخرى.",
   },
 };
+
+const workspaceFailures = {
+  "The Project service is unavailable.": "خدمة المشاريع غير متاحة.",
+  "The Project service could not be reached.": "تعذّر الاتصال بخدمة المشاريع.",
+  "The project could not be loaded.": "تعذّر تحميل المشروع.",
+} as const;
+
+export function localizeWorkspaceMessage(message: string, language: Language): string {
+  return language === "ar" && Object.hasOwn(workspaceFailures, message)
+    ? workspaceFailures[message as keyof typeof workspaceFailures]
+    : message;
+}
 
 const catalogs: Record<Language, Messages> = { en, ar };
 

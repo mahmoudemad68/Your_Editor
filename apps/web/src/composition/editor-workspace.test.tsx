@@ -12,6 +12,7 @@ import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
+import { PreferencesProvider } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { createLiveWorkspace } from "./live-capabilities";
 
@@ -866,6 +867,48 @@ test("the project bar Export opens the dialog; a completed export opens and down
   fireEvent.click(open);
   const download = await within(job).findByRole("link", { name: "Download MP4" });
   assert.equal(download.getAttribute("href"), "d");
+});
+
+test("a completed export remains downloadable and identifies the earlier saved state after an edit", async () => {
+  const completed = async () => ({
+    ok: true as const,
+    data: { jobId: MEDIA, status: "Completed" as const, attempt: 0, updatedAt: "2" },
+  });
+  const live = liveWorkspace({ startRender: completed });
+  live.workspace.editor.job = completed;
+  renderLive(live);
+  await timelineRegion();
+  await startRender();
+  const job = await screen.findByRole("region", { name: "Export job" });
+  const earlier = "This export was rendered from an earlier saved version of the timeline.";
+  assert.equal(within(job).queryByText(earlier, { selector: "p:not(.sr-only)" }), null);
+  fireEvent.click(within(job).getByRole("button", { name: "Open export" }));
+  const download = await within(job).findByRole("link", { name: "Download MP4" });
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply trim" }));
+  await within(job).findByText(earlier, { selector: "p:not(.sr-only)" });
+  assert.equal(live.edits.length, 1);
+  assert.equal(job.getAttribute("data-export-job-id"), MEDIA);
+  assert.equal(download.getAttribute("href"), "d");
+  assert.equal(within(job).getByRole("link", { name: "Download MP4" }), download);
+});
+
+test("Arabic editor copy reaches the transport, timeline, inspector and source content", async () => {
+  const live = liveWorkspace();
+  render(
+    <PreferencesProvider language="ar">
+      <WorkspaceProvider capabilities={live.workspace}>
+        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+      </WorkspaceProvider>
+    </PreferencesProvider>,
+  );
+  const timeline = await screen.findByRole("region", { name: "الخط الزمني" });
+  assert.equal(timeline.querySelector("[data-time-direction]")?.getAttribute("dir"), "ltr");
+  assert.ok(screen.getByRole("button", { name: "الإطار السابق" }));
+  assert.ok(screen.getByRole("button", { name: "تطبيق القص" }));
+  assert.ok(screen.getByRole("group", { name: "مسار الفيديو" }));
+  const title = await screen.findByRole("heading", { level: 1, name: "Launch interview" });
+  assert.equal(title.querySelector("bdi")?.getAttribute("lang"), "en");
 });
 
 test("inside a workspace the editor leaves ? to the global shortcut and its preference", async () => {

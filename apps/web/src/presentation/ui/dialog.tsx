@@ -2,7 +2,7 @@
 
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useRef, type ReactElement, type ReactNode } from "react";
+import { useRef, type RefObject, type ReactElement, type ReactNode } from "react";
 import { cn } from "../cn";
 import { Button, IconButton } from "./button";
 
@@ -13,6 +13,7 @@ export interface DialogProps {
   description?: ReactNode;
   children?: ReactNode;
   restoreFocus?: () => void;
+  initialFocus?: RefObject<HTMLElement | null>;
   trigger?: ReactElement;
   variant?: "default" | "destructive";
   cancelLabel?: string;
@@ -27,6 +28,7 @@ export function Dialog({
   description,
   children,
   restoreFocus,
+  initialFocus,
   trigger,
   variant,
   cancelLabel = "Cancel",
@@ -67,10 +69,11 @@ export function Dialog({
                 (source.closest("[dir]")?.getAttribute("dir") ?? "ltr");
               content.current.lang = source.closest("[lang]")?.getAttribute("lang") ?? "";
             }
-            const safeTarget = cancel.current ?? close.current;
-            if (variant === "destructive" && safeTarget) {
+            const target =
+              variant === "destructive" ? (cancel.current ?? close.current) : initialFocus?.current;
+            if (target && content.current?.contains(target)) {
               event.preventDefault();
-              safeTarget.focus();
+              target.focus();
             }
           }}
           onEscapeKeyDown={(event) => {

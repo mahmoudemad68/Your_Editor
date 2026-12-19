@@ -1,3 +1,4 @@
+import { useEditorCopy } from "../copy";
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Badge } from "../../ui/badge";
@@ -17,18 +18,24 @@ export function PanelNotice({ children }: { children: ReactNode }) {
 }
 
 export function DemoBadge() {
-  return <Badge tone="info">Demo · simulated</Badge>;
+  const copyText = useEditorCopy();
+  return <Badge tone="info">{copyText("Demo · simulated")}</Badge>;
 }
 
 export function LiveToolUnavailable({ tool, children }: { tool: string; children: ReactNode }) {
+  const copyText = useEditorCopy();
   return (
     <div className={panelCard}>
       <span className="justify-self-start">
-        <Badge tone="neutral">Coming later</Badge>
+        <Badge tone="neutral">{copyText("Coming later")}</Badge>
       </span>
-      <h3 className="ui-label">{tool} unavailable in Live</h3>
+      <h3 className="ui-label">
+        {copyText(tool)}
+        {" " + copyText("unavailable in Live")}
+      </h3>
       <p className={panelNote} dir="auto">
-        {children} Explore this workflow in the separate demo workspace.
+        {children}
+        {" " + copyText("Explore this workflow in the separate demo workspace.") + " "}
       </p>
     </div>
   );

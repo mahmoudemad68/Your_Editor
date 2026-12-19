@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleCheck, Clapperboard, Clock3 } from "lucide-react";
-import { DEMO_LABEL } from "../contracts/workspace-mode";
+import { exportCopy } from "./export/export-copy";
 import { LanguageToggle } from "./language-switcher";
 import { useMessages } from "./i18n";
 import { productLabel } from "./product-label";
@@ -175,6 +175,7 @@ function FeatureList({
 }
 
 function EditorIllustration({ title, note }: { title: string; note: string }) {
+  const t = useMessages();
   const tracks = [
     {
       label: "V1",
@@ -199,9 +200,9 @@ function EditorIllustration({ title, note }: { title: string; note: string }) {
     <figure className="m-0 min-w-0 overflow-hidden rounded-12 border border-border-default bg-surface shadow-ui-lg">
       <div className="flex flex-wrap items-center gap-ui-8 border-b border-border-default bg-status-warning-surface px-ui-12 py-ui-4 text-status-warning-text">
         <span className="ui-caption rounded-4 border border-current px-ui-4 font-semibold uppercase">
-          Demo
+          {t.shell.demoChip}
         </span>
-        <span className="ui-caption font-semibold">{DEMO_LABEL}</span>
+        <span className="ui-caption font-semibold">{exportCopy(t.language).simulated}</span>
       </div>
       <div aria-hidden="true" className="grid gap-ui-12 p-ui-12">
         <div className="relative aspect-video overflow-hidden rounded-8 bg-[linear-gradient(180deg,#f1c27d_0%,#d99a5b_45%,#6b4a36_100%)]">

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "./copy";
+
 import { Dialog } from "../ui/dialog";
 import { Kbd } from "../ui/surfaces";
 
@@ -25,24 +27,28 @@ export function ShortcutsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const copyText = useEditorCopy();
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
       variant="default"
-      title="Keyboard shortcuts"
-      description="Shortcuts work while focus is in the editor and not in a text field."
-      closeLabel="Close shortcuts"
+      title={copyText("Keyboard shortcuts")}
+      description={copyText("Shortcuts work while focus is in the editor and not in a text field.")}
+      closeLabel={copyText("Close shortcuts")}
     >
       <dl className="grid max-h-[60vh] gap-ui-8 overflow-y-auto">
         {SHORTCUTS.map((shortcut) => (
-          <div key={shortcut.action} className="grid grid-cols-[auto_1fr] items-center gap-ui-12">
+          <div
+            key={copyText(shortcut.action)}
+            className="grid grid-cols-[auto_1fr] items-center gap-ui-12"
+          >
             <dt className="flex gap-ui-4">
               {shortcut.keys.map((key) => (
                 <Kbd key={key}>{key}</Kbd>
               ))}
             </dt>
-            <dd className="text-sm">{shortcut.action}</dd>
+            <dd className="text-sm">{copyText(shortcut.action)}</dd>
           </div>
         ))}
       </dl>

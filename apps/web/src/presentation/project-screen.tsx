@@ -1,4 +1,6 @@
 "use client";
+import { localizeWorkspaceMessage } from "./i18n";
+import { contentLanguage } from "./text/content-language";
 
 import { ArrowLeft, ArrowRight, CircleAlert, History, Lock, LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -196,7 +198,13 @@ export function ProjectFrame({
           label={t.project.breadcrumb}
           items={[
             { label: t.shell.projects, href: projectsHref },
-            { label: <bdi dir="auto">{projectName(state.project.name, t)}</bdi> },
+            {
+              label: (
+                <bdi dir="auto" lang={contentLanguage(projectName(state.project.name, t))}>
+                  {projectName(state.project.name, t)}
+                </bdi>
+              ),
+            },
           ]}
         />
       ) : (
@@ -242,7 +250,14 @@ export function ProjectFrame({
           icon={CircleAlert}
           tone="error"
           title={t.project.errorTitle}
-          body={state.message}
+          body={
+            <bdi
+              dir="auto"
+              lang={contentLanguage(localizeWorkspaceMessage(state.message, t.language))}
+            >
+              {localizeWorkspaceMessage(state.message, t.language)}
+            </bdi>
+          }
         >
           <Button size="md" onClick={onRetry}>
             {t.common.retry}
@@ -275,7 +290,7 @@ function StateSection({
   icon: typeof Lock;
   tone?: "neutral" | "error";
   title: string;
-  body: string;
+  body: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -331,7 +346,11 @@ export function ProjectDetails({
       <div className="mt-ui-16 flex min-w-0 flex-wrap items-start justify-between gap-ui-16">
         <div className="min-w-0">
           <h1 className="min-w-0 overflow-anywhere text-latin-heading-1 font-bold tracking-tight">
-            <bdi dir="auto" className="overflow-anywhere">
+            <bdi
+              dir="auto"
+              lang={contentLanguage(projectName(project.name, t))}
+              className="overflow-anywhere"
+            >
               {projectName(project.name, t)}
             </bdi>
           </h1>
@@ -492,7 +511,7 @@ export function ProjectSettingsPanel({
             : result.status === 400
               ? t.demo.projectInvalidName
               : t.demo.projectSaveFailed
-          : result.message,
+          : localizeWorkspaceMessage(result.message, t.language),
       });
       return;
     }
@@ -569,7 +588,9 @@ export function ProjectSettingsPanel({
                     : "mt-ui-8 text-sm text-status-success-text"
                 }
               >
-                {feedback.text}
+                <bdi dir="auto" lang={contentLanguage(feedback.text)}>
+                  {feedback.text}
+                </bdi>
               </p>
             ) : null}
           </div>
@@ -678,7 +699,7 @@ export function DeleteNamedProject({
           ? result.status === 404
             ? t.demo.projectGone
             : t.demo.projectSaveFailed
-          : result.message,
+          : localizeWorkspaceMessage(result.message, t.language),
       );
       return;
     }

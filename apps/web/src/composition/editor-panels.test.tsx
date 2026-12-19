@@ -96,9 +96,17 @@ for (const { language, copy, action } of [
         );
         assert.equal(screen.queryByRole("button", { name: "Upload" }), null);
       } else {
-        assert.ok(screen.getByText("No media in this project yet."));
+        assert.ok(
+          screen.getByText(
+            language === "ar"
+              ? "لا توجد وسائط في هذا المشروع بعد."
+              : "No media in this project yet.",
+          ),
+        );
         assert.equal(
-          screen.getByRole("link", { name: "Upload" }).getAttribute("href"),
+          screen
+            .getByRole("link", { name: language === "ar" ? "رفع" : "Upload" })
+            .getAttribute("href"),
           `/projects/${projectId}`,
         );
         assert.equal(screen.queryByRole("link", { name: action }), null);

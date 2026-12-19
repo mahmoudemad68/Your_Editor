@@ -83,6 +83,7 @@ export function NewProjectWizard({
           label={t.newProject.title}
           stages={titles.map((title) => title ?? "")}
           currentStage={step}
+          statusLabels={t.common.stepStatus}
         />
         <section
           aria-labelledby="wizard-step"

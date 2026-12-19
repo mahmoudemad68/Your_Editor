@@ -4,9 +4,14 @@ import type { DemoEffect, DemoPanelTimeline } from "../../../contracts/demo-pane
 import { clipEnd, clipStart, type TimelineClipData } from "../time";
 import { usePreviewTime, type PreviewClock } from "../preview-clock";
 import type { TrackLane } from "../track-model";
+import { contentLanguage } from "../../text/content-language";
 import { EFFECTS } from "./effects-panel";
 
-export function demoToolLanes(lanes: TrackLane[], stored: DemoPanelTimeline): TrackLane[] {
+export function demoToolLanes(
+  lanes: TrackLane[],
+  stored: DemoPanelTimeline,
+  copyText: (label: string, values?: Record<string, string>) => string,
+): TrackLane[] {
   const { effects, mix } = stored.demoPanels ?? {};
   const duration = BigInt(stored.timeline.composition.durationUs);
   const items = stored.timeline.tracks
@@ -22,7 +27,7 @@ export function demoToolLanes(lanes: TrackLane[], stored: DemoPanelTimeline): Tr
         return [
           {
             id: `${clip.id}:${effect.kind}`,
-            label: `${name} · Demo`,
+            label: copyText("{label} · Demo", { label: copyText(name) }),
             from,
             to: effectEnd < end ? effectEnd : end,
             kind: effect.kind === "title" ? "text" : "overlay",
@@ -41,7 +46,7 @@ export function demoToolLanes(lanes: TrackLane[], stored: DemoPanelTimeline): Tr
           ? [
               {
                 id: "demo_music",
-                label: "Sample music · Demo",
+                label: copyText("Sample music · Demo"),
                 from: 0n,
                 to: duration < 4_000_000n ? duration : 4_000_000n,
               },
@@ -51,7 +56,7 @@ export function demoToolLanes(lanes: TrackLane[], stored: DemoPanelTimeline): Tr
           ? [
               {
                 id: "demo_voiceover",
-                label: "Sample voiceover · Demo",
+                label: copyText("Sample voiceover · Demo"),
                 from: 0n,
                 to: duration < 3_000_000n ? duration : 3_000_000n,
               },
@@ -92,7 +97,9 @@ export function DemoEffectOverlay({
           className="overflow-anywhere absolute start-[8%] bottom-[35%] max-w-[80%] rounded-4 bg-black/80 px-ui-8 py-ui-4 text-sm text-white"
           data-demo-title
         >
-          <bdi dir="auto">{title.text}</bdi>
+          <bdi dir="auto" lang={contentLanguage(title.text)}>
+            {title.text}
+          </bdi>
         </p>
       ) : null}
       {blend > elapsed ? (

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "./copy";
+
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
 import {
   useCallback,
@@ -29,6 +31,7 @@ import { OfflineBanner } from "../global/offline-banner";
 import { useMessages } from "../i18n";
 import { LanguageToggle } from "../language-switcher";
 import { usePreferenceStore } from "../preferences-provider";
+import { contentLanguage } from "../text/content-language";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
@@ -54,6 +57,7 @@ import { DEFAULT_RATE, clampUs, seconds, snapToFrame } from "./time";
 import { Timeline, type ClipHandlers, type LaneFlags } from "./timeline";
 import {
   captionItems,
+  TRACK_NAMES,
   clipLabel,
   lanesFor,
   type TimelineItem,
@@ -145,6 +149,7 @@ export function EditorWorkspace({
   api: EditorApi;
   workspace: WorkspaceCapabilities | null;
 }) {
+  const copyText = useEditorCopy();
   const { language } = useMessages();
   const mode = workspace?.mode.kind ?? "live";
   const history = workspace?.history ?? null;
@@ -200,7 +205,11 @@ export function EditorWorkspace({
     reservedLayout.initialTimelineId === initialTimelineId
       ? reservedLayout
       : null;
-  const guard = controller.blockReason;
+  const guard = (intent: Parameters<typeof controller.blockReason>[0]) => {
+    const reason = controller.blockReason(intent);
+    return reason ? copyText(reason) : null;
+  };
+  const localizedError = error ? copyText(error) : null;
   const rootRef = useRef<HTMLElement>(null);
   const resourceAside = useRef<HTMLElement>(null);
   useViewportOffset(rootRef);
@@ -284,8 +293,8 @@ export function EditorWorkspace({
   );
   const lanes = useMemo(() => {
     const base = lanesFor(captionView);
-    return demoTimeline ? demoToolLanes(base, demoTimeline) : base;
-  }, [captionView, demoTimeline]);
+    return demoTimeline ? demoToolLanes(base, demoTimeline, copyText) : base;
+  }, [captionView, copyText, demoTimeline]);
   const captions = useMemo(() => (captionView ? captionItems(captionView) : []), [captionView]);
   const captionStyles = useMemo(
     () => new Map(captionView?.timeline.captionsV1?.map((track) => [track.id, track.style])),
@@ -297,10 +306,12 @@ export function EditorWorkspace({
   const activeTool = layout === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
   const captionVisible = activeTool === "captions";
   const readOnly = project?.role === "viewer";
-  const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
+  const readOnlyReason = readOnly
+    ? copyText("You have view access only. Editing is disabled.")
+    : null;
   const projectName = displayTextOr(
     project?.name ?? "",
-    mode === "demo" ? "Sample project" : "Project",
+    mode === "demo" ? copyText("Sample project") : copyText("Project"),
   );
   const aiChanged =
     controller.changed?.source === "ai" ? controller.changed.ids : new Set<string>();
@@ -322,7 +333,7 @@ export function EditorWorkspace({
     (resource === "captions" || (demoApi && (resource === "effects" || resource === "audio")));
   const inspectorTarget = showToolInspector ? toolInspector : null;
   const captionBlocked = guard("caption");
-  const noDemoTimeline = !demoTimeline ? "Open a sample timeline to make changes." : null;
+  const noDemoTimeline = !demoTimeline ? copyText("Open a sample timeline to make changes.") : null;
   const panelBlocked = guard("panel") ?? noDemoTimeline;
   const audioBlocked = guard("audio") ?? noDemoTimeline;
   const liveCaptions = useCaptionControls({
@@ -359,17 +370,17 @@ export function EditorWorkspace({
           controller.onDemoPanelSaved(result.data);
           setNotice(
             edit.kind === "caption-style"
-              ? "Sample caption style saved."
+              ? copyText("Sample caption style saved.")
               : edit.kind === "caption-correction"
-                ? "Sample caption correction saved."
+                ? copyText("Sample caption correction saved.")
                 : edit.kind === "mix"
-                  ? "Sample mix saved."
-                  : "Sample effect updated.",
+                  ? copyText("Sample mix saved.")
+                  : copyText("Sample effect updated."),
           );
           return true;
         } catch {
           if (!signal.aborted)
-            controller.setError("The sample timeline edit could not be completed.");
+            controller.setError(copyText("The sample timeline edit could not be completed."));
           return false;
         }
       }),
@@ -402,7 +413,7 @@ export function EditorWorkspace({
     setLeftOpen(false);
     if (layout !== "compact") return;
     rootRef.current
-      ?.querySelector<HTMLButtonElement>('[aria-label="Editing tools"] button[tabindex="0"]')
+      ?.querySelector<HTMLButtonElement>('[data-editor-tools] button[tabindex="0"]')
       ?.focus();
   }
 
@@ -421,7 +432,11 @@ export function EditorWorkspace({
     const sourceIn = BigInt(clip.inPoint),
       sourceOut = BigInt(clip.outPoint);
     if (sourceUs < sourceIn || sourceUs >= sourceOut) {
-      setNotice(`That line is outside the part of the source ${clipLabel(stored, clip.id)} keeps.`);
+      setNotice(
+        copyText("That line is outside the part of the source {clip} keeps.", {
+          clip: clipLabel(stored, clip.id, copyText),
+        }),
+      );
       return;
     }
     seekTimeline(BigInt(clip.timelineStartUs) + sourceUs - sourceIn);
@@ -437,9 +452,9 @@ export function EditorWorkspace({
     const at = snapToFrame(clock.get(), rate);
     const from = BigInt(target.timelineStartUs);
     const to = from + BigInt(target.outPoint) - BigInt(target.inPoint);
-    const label = clipLabel(stored, target.id);
+    const label = clipLabel(stored, target.id, copyText);
     if (at <= from || at >= to) {
-      setNotice(`Move the playhead inside ${label} to split it.`);
+      setNotice(copyText("Move the playhead inside {clip} to split it.", { clip: label }));
       return;
     }
     controller.setSplit(seconds(String(at)));
@@ -457,10 +472,15 @@ export function EditorWorkspace({
     const at = seconds(String(snapToFrame(clock.get(), rate)));
     if (edge === "start") controller.setStart(at);
     else controller.setEnd(at);
-    setNotice(`Trim ${edge} draft set to ${at} s. Apply trim to save it.`);
+    setNotice(
+      copyText("Trim {edge} draft set to {at} s. Apply trim to save it.", {
+        edge: copyText(edge),
+        at,
+      }),
+    );
   }
 
-  const unavailableEdit = mode === "demo" ? DEMO_NO_RESULT : LIVE_NO_COMMAND;
+  const unavailableEdit = copyText(mode === "demo" ? DEMO_NO_RESULT : LIVE_NO_COMMAND);
   const handlers: ClipHandlers = {
     select(item: TimelineItem) {
       if (item.clip) controller.setSelected(item.id);
@@ -471,31 +491,31 @@ export function EditorWorkspace({
       const draftBlocked = guard("draft");
       return [
         {
-          label: "Split at playhead",
+          label: copyText("Split at playhead"),
           shortcut: "S",
           unavailable: guard("split"),
           onSelect: () => splitAtPlayhead(target),
         },
         {
-          label: "Set trim start to playhead",
+          label: copyText("Set trim start to playhead"),
           shortcut: "[",
           unavailable: draftBlocked,
           onSelect: () => trimEdgeToPlayhead("start", target),
         },
         {
-          label: "Set trim end to playhead",
+          label: copyText("Set trim end to playhead"),
           shortcut: "]",
           unavailable: draftBlocked,
           onSelect: () => trimEdgeToPlayhead("end", target),
         },
         {
-          label: "Duplicate clip",
+          label: copyText("Duplicate clip"),
           shortcut: "Ctrl+D",
           unavailable: unavailableEdit,
           onSelect: () => {},
         },
         {
-          label: "Delete clip",
+          label: copyText("Delete clip"),
           shortcut: "Delete",
           tone: "destructive",
           unavailable: unavailableEdit,
@@ -514,7 +534,7 @@ export function EditorWorkspace({
         return true;
       }
       if (event.key === "Delete" || event.key === "Backspace") {
-        setNotice(`Delete is not available: ${unavailableEdit}`);
+        setNotice(copyText("Delete is not available: {reason}", { reason: unavailableEdit }));
         return true;
       }
       return false;
@@ -531,15 +551,17 @@ export function EditorWorkspace({
   const redoAvailability = history?.availability.redoTimeline;
   const historyBlocked = stored ? guard("history") : null;
   const undoReason = !undoAvailability?.available
-    ? (undoAvailability?.message ?? "Undo is not available here.") +
-      (mode === "live" ? " Caption edits have their own undo in Captions or the Inspector." : "")
+    ? copyText(undoAvailability?.message ?? "Undo is not available here.") +
+      (mode === "live"
+        ? ` ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
+        : "")
     : controller.undoDepth === 0
-      ? "Nothing to undo."
+      ? copyText("Nothing to undo.")
       : historyBlocked;
   const redoReason = !redoAvailability?.available
-    ? (redoAvailability?.message ?? "Redo is not available here.")
+    ? copyText(redoAvailability?.message ?? "Redo is not available here.")
     : controller.redoDepth === 0
-      ? "Nothing to redo."
+      ? copyText("Nothing to redo.")
       : historyBlocked;
 
   // Workspace shortcuts. They never fire while typing, or inside a dialog or menu.
@@ -638,10 +660,15 @@ export function EditorWorkspace({
           className="grid gap-ui-8 border-b border-status-danger-text/50 bg-status-danger-surface px-ui-12 py-ui-8 text-status-danger-text"
         >
           <p className="ui-label">
-            The saved timeline changed since you loaded it. Your draft values are kept and nothing
-            was overwritten.
+            {copyText(
+              "The saved timeline changed since you loaded it. Your draft values are kept and nothing was overwritten.",
+            )}
           </p>
-          {error ? <p className="ui-caption">{error}</p> : null}
+          {error ? (
+            <p className="ui-caption" dir="auto" lang={contentLanguage(localizedError ?? "")}>
+              {localizedError}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-ui-8">
             <Button
               variant="secondary"
@@ -649,7 +676,7 @@ export function EditorWorkspace({
               disabled={Boolean(guard("reload"))}
               onClick={() => void controller.load(stored.timeline.id, "review")}
             >
-              Review saved version
+              {copyText("Review saved version")}
             </Button>
             <Button
               variant="primary"
@@ -657,17 +684,17 @@ export function EditorWorkspace({
               disabled={Boolean(guard("reload"))}
               onClick={() => void controller.load(stored.timeline.id)}
             >
-              Reload saved timeline
+              {copyText("Reload saved timeline")}
             </Button>
           </div>
           {review ? (
             <dl className="ui-caption grid grid-cols-[auto_1fr] gap-x-ui-12 gap-y-ui-4 text-text-primary">
-              <dt>Your draft is based on</dt>
+              <dt>{copyText("Your draft is based on")}</dt>
               <dd className="timecode">
                 state {stored.stateSha256.slice(-8)} · {controller.clips.length} clips ·{" "}
                 {seconds(stored.timeline.composition.durationUs)} s
               </dd>
-              <dt>Saved version now</dt>
+              <dt>{copyText("Saved version now")}</dt>
               <dd className="timecode">
                 state {review.stateSha256.slice(-8)} ·{" "}
                 {review.timeline.tracks.flatMap((track) => track.clips).length} clips ·{" "}
@@ -678,23 +705,25 @@ export function EditorWorkspace({
         </div>
       ) : error && !loadFailed && !(stored === null && !controller.loading) ? (
         <p
+          dir="auto"
+          lang={contentLanguage(localizedError ?? "")}
           role="alert"
           className="border-b border-border-default bg-status-danger-surface px-ui-12 py-ui-8 text-status-danger-text"
         >
-          {error}
+          {localizedError}
         </p>
       ) : null}
       {/* The global offline state (UI-05 J/07). Edits stay blocked by the guard while offline. */}
       <OfflineBanner />
       <p role="status" className="sr-only">
-        {notice ?? ""}
+        {notice ? copyText(notice) : ""}
       </p>
       {notice ? (
         <p
           aria-hidden="true"
           className="border-b border-border-default bg-status-info-surface px-ui-12 py-ui-4 text-sm text-status-info-text"
         >
-          {notice}
+          {copyText(notice)}
         </p>
       ) : null}
     </>
@@ -703,7 +732,7 @@ export function EditorWorkspace({
   const inspectorPanel = showToolInspector ? (
     <div
       ref={setToolInspector}
-      aria-label="Tool properties"
+      aria-label={copyText("Tool properties")}
       role="region"
       className="min-w-0 p-ui-8"
     />
@@ -730,14 +759,16 @@ export function EditorWorkspace({
         </>
       ) : (
         <p className="ui-caption text-text-secondary">
-          Select a timeline clip to inspect its properties.
+          {copyText("Select a timeline clip to inspect its properties.")}
         </p>
       )}
     </div>
   );
 
   const targetLabel =
-    clip && stored ? `${clipLabel(stored, clip.id)} and the whole timeline` : "the whole timeline";
+    clip && stored
+      ? copyText("{clip} and the whole timeline", { clip: clipLabel(stored, clip.id, copyText) })
+      : copyText("the whole timeline");
   function renderTool(kind: ResourceKind) {
     switch (kind) {
       case "captions":
@@ -797,10 +828,10 @@ export function EditorWorkspace({
   }
 
   const rightTabs = [
-    { value: "inspector", label: "Inspector", panel: inspectorPanel },
+    { value: "inspector", label: copyText("Inspector"), panel: inspectorPanel },
     {
       value: "ai",
-      label: "AI assistant",
+      label: copyText("AI assistant"),
       panel: (
         <AiAssistant
           mode={mode}
@@ -814,11 +845,14 @@ export function EditorWorkspace({
     ...(layout === "mobile"
       ? PANEL_TOOLS.map(({ kind, label }) => ({
           value: kind,
-          label,
+          label: copyText(label),
           panel:
             rightTab === kind ? (
-              <section aria-label={`${label} panel`} className="p-ui-12">
-                <h2 className="sr-only">{label}</h2>
+              <section
+                aria-label={copyText("{tool} panel", { tool: copyText(label) })}
+                className="p-ui-12"
+              >
+                <h2 className="sr-only">{copyText(label)}</h2>
                 <div ref={setToolBody} />
               </section>
             ) : null,
@@ -873,8 +907,12 @@ export function EditorWorkspace({
     <div className="grid h-full place-items-center p-ui-16">
       <ErrorState
         context="media"
-        title="The timeline could not be loaded"
-        description={<span role="alert">{error}</span>}
+        title={copyText("The timeline could not be loaded")}
+        description={
+          <span role="alert" dir="auto" lang={contentLanguage(localizedError ?? "")}>
+            {localizedError}
+          </span>
+        }
         action={
           reloadTimeline ? (
             <Button
@@ -882,7 +920,7 @@ export function EditorWorkspace({
               disabled={Boolean(guard("reload"))}
               onClick={reloadTimeline}
             >
-              Retry
+              {copyText("Retry")}
             </Button>
           ) : null
         }
@@ -892,17 +930,22 @@ export function EditorWorkspace({
     <div className="grid h-full place-items-center p-ui-16">
       <EmptyState
         context="media"
-        title="No timeline yet"
+        title={copyText("No timeline yet")}
         description={
           <span className="grid gap-ui-8">
             <span>
               {creatingMedia
-                ? "Create a single-video timeline from the selected source."
-                : "Choose a validated video in Media, or upload one first."}
+                ? copyText("Create a single-video timeline from the selected source.")
+                : copyText("Choose a validated video in Media, or upload one first.")}
             </span>
             {error ? (
-              <span role="alert" className="text-status-danger-text">
-                {error}
+              <span
+                role="alert"
+                dir="auto"
+                lang={contentLanguage(localizedError ?? "")}
+                className="text-status-danger-text"
+              >
+                {localizedError}
               </span>
             ) : null}
           </span>
@@ -914,12 +957,13 @@ export function EditorWorkspace({
               aria-describedby={createReason ? createReasonId : undefined}
               onClick={() => void controller.mutate("create")}
             >
-              Create timeline from video
+              {copyText("Create timeline from video")}
             </Button>
             {mode === "live" ? (
               <Button asChild variant="secondary">
                 <a href={`/projects/${encodeURIComponent(projectId)}`}>
-                  <Upload size={16} aria-hidden="true" /> Upload media
+                  <Upload size={16} aria-hidden="true" />
+                  {" " + copyText("Upload media") + " "}
                 </a>
               </Button>
             ) : null}
@@ -956,10 +1000,14 @@ export function EditorWorkspace({
       editable={!guard("draft") && !conflict}
       emptyLaneText={(kind: TrackKind) =>
         kind === "caption"
-          ? "No captions on this timeline"
+          ? copyText("No captions on this timeline")
           : mode === "demo"
-            ? `No ${kind} items in this sample`
-            : `Separate ${kind} tracks are not available yet`
+            ? copyText("No {kind} items in this sample", {
+                kind: language === "ar" ? copyText(TRACK_NAMES[kind]) : kind,
+              })
+            : copyText("Separate {kind} tracks are not available yet", {
+                kind: language === "ar" ? copyText(TRACK_NAMES[kind]) : kind,
+              })
       }
       onTrimSplit={() => {
         setRightOpen(true);
@@ -977,18 +1025,20 @@ export function EditorWorkspace({
     <div aria-hidden="true" className="flex-1 border-t border-border-default bg-bg" />
   ) : (
     <section
-      aria-label="Empty timeline"
+      aria-label={copyText("Empty timeline")}
       aria-busy={timelineLoading || undefined}
       className="grid content-start gap-ui-8 border-t border-border-default bg-bg p-ui-12"
     >
-      <h2 className="text-base font-semibold">Timeline</h2>
+      <h2 className="text-base font-semibold">{copyText("Timeline")}</h2>
       {timelineLoading ? (
         <>
           <Skeleton kind="list-row" />
           <Skeleton kind="list-row" />
         </>
       ) : (
-        <p className="ui-caption text-text-secondary">The timeline appears here once it exists.</p>
+        <p className="ui-caption text-text-secondary">
+          {copyText("The timeline appears here once it exists.")}
+        </p>
       )}
     </section>
   );
@@ -999,7 +1049,9 @@ export function EditorWorkspace({
   return (
     <main
       ref={rootRef}
-      aria-label="Video editor"
+      id="main-content"
+      tabIndex={-1}
+      aria-label={copyText("Video editor")}
       data-editor-root
       data-layout={layout}
       aria-busy={controller.loading || undefined}
@@ -1021,7 +1073,9 @@ export function EditorWorkspace({
       )}
     >
       <h1 className="sr-only">
-        <bdi dir="auto">{projectName}</bdi>
+        <bdi dir="auto" lang={contentLanguage(projectName)}>
+          {projectName}
+        </bdi>
       </h1>
       <ProjectBar
         mode={mode}
@@ -1071,7 +1125,7 @@ export function EditorWorkspace({
         {leftOpen && !mobile ? (
           <aside
             ref={resourceAside}
-            aria-label="Resources"
+            aria-label={copyText("Resources")}
             className={cn(
               "flex min-h-0 w-72 shrink-0 flex-col border-e border-border-default",
               overlayLeft && "absolute inset-y-0 start-ui-64 z-20 shadow-ui-lg",
@@ -1088,7 +1142,7 @@ export function EditorWorkspace({
         </div>
         {rightOpen || mobile ? (
           <aside
-            aria-label="Inspector and assistant"
+            aria-label={copyText("Inspector and assistant")}
             className={cn(
               "flex min-h-0 shrink-0 flex-col overflow-hidden border-s border-border-default bg-surface",
               mobile ? "w-full border-s-0 border-t" : layout === "compact" ? "w-80" : "w-[22rem]",
@@ -1098,7 +1152,7 @@ export function EditorWorkspace({
               <div className="flex min-h-0 min-w-0 flex-1 flex-col self-stretch">
                 <Tabs
                   className="flex min-h-0 flex-1 flex-col [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:overflow-y-auto"
-                  label="Inspector and assistant"
+                  label={copyText("Inspector and assistant")}
                   value={rightTab}
                   onValueChange={setRightTab}
                   options={rightTabs}
@@ -1106,7 +1160,7 @@ export function EditorWorkspace({
               </div>
               {!mobile ? (
                 <IconButton
-                  aria-label="Collapse inspector panel"
+                  aria-label={copyText("Collapse inspector panel")}
                   size="sm"
                   directional
                   icon={<PanelRightClose size={16} />}
@@ -1117,7 +1171,7 @@ export function EditorWorkspace({
           </aside>
         ) : (
           <IconButton
-            aria-label="Open inspector panel"
+            aria-label={copyText("Open inspector panel")}
             className="absolute end-ui-8 top-ui-8 z-10"
             size="sm"
             directional

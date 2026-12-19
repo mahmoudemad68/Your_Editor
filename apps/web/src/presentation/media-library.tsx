@@ -1,4 +1,7 @@
 "use client";
+
+import { contentLanguage } from "./text/content-language";
+import { useMediaCopy } from "./media/copy";
 import { Film, LayoutGrid, List } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
@@ -69,6 +72,7 @@ export function MediaLibrary({
   jobApi?: JobStatusApi;
   canRetry?: boolean;
 }) {
+  const copyText = useMediaCopy();
   const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
   const arabic = useArabicMedia();
   const emptyDescription = demo
@@ -146,6 +150,35 @@ export function MediaLibrary({
     retrying,
     error: inspectionError,
   } = useLibraryInspection(projectId, jobApi, stream);
+  const lastStatuses = useRef<{ projectId: string; statuses: Map<string, string> } | null>(null);
+  const [changes, setChanges] = useState<{
+    projectId: string;
+    entries: { id: string; name: string | null; label: string }[];
+  } | null>(null);
+  useEffect(() => {
+    if (!items) {
+      lastStatuses.current = null;
+      setChanges(null);
+      return;
+    }
+    const previous = lastStatuses.current;
+    const statuses = new Map<string, string>();
+    const entries = [];
+    for (const item of items) {
+      const readiness = dedicated ? mediaReadiness(item, jobs[item.id], demo) : undefined;
+      const label = readiness ? readinessLabels[readiness][0] : libraryStatus(item);
+      statuses.set(item.id, label);
+      const old = previous?.projectId === projectId ? previous.statuses.get(item.id) : undefined;
+      if (old && old !== label)
+        entries.push({
+          id: item.id,
+          name: item.displayFilename,
+          label: readiness ? readinessLabels[readiness][arabic ? 1 : 0] : copyText(label),
+        });
+    }
+    lastStatuses.current = { projectId, statuses };
+    if (entries.length) setChanges({ projectId, entries });
+  }, [arabic, copyText, dedicated, demo, items, jobs, projectId]);
   const base = `${demo ? "/demo" : ""}/projects/${encodeURIComponent(projectId)}`;
   const visible = items?.filter((item) => {
     const matches = (item.displayFilename ?? "")
@@ -183,6 +216,22 @@ export function MediaLibrary({
       className={dedicated ? "min-w-0" : "mt-8 min-w-0"}
       aria-label={arabic ? "مكتبة الوسائط" : "Media Library"}
     >
+      <div
+        role="status"
+        aria-atomic="true"
+        aria-label={copyText("Media status updates")}
+        className="sr-only"
+      >
+        {changes?.projectId === projectId &&
+          changes.entries.map(({ id, name, label }) => (
+            <div key={id}>
+              <bdi dir="auto" lang={contentLanguage(name ?? "")}>
+                {displayTextOr(name ?? "", copyText("Untitled media"))}
+              </bdi>
+              : {label}
+            </div>
+          ))}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-ui-8">
         {dedicated ? (
           <p role="status" className="ui-label text-text-secondary">
@@ -310,10 +359,14 @@ export function MediaLibrary({
           <ErrorState
             context="media"
             title={arabic ? "تعذّر تحميل الوسائط" : "Media could not be loaded"}
-            description={<bdi dir="auto">{displayText(error)}</bdi>}
+            description={
+              <bdi dir="auto" lang={contentLanguage(copyText(error))}>
+                {displayText(copyText(error))}
+              </bdi>
+            }
             action={
               <Button size="md" onClick={() => void load()}>
-                {arabic ? "إعادة المحاولة" : "Retry"}
+                {arabic ? "إعادة المحاولة" : copyText("Retry")}
               </Button>
             }
           />
@@ -321,7 +374,9 @@ export function MediaLibrary({
       )}
       {inspectionError && (
         <p role="alert" className="mt-ui-12 text-status-danger-text">
-          {inspectionError}
+          <bdi dir="auto" lang={contentLanguage(copyText(inspectionError))}>
+            {copyText(inspectionError)}
+          </bdi>
         </p>
       )}
       {items === null && !error && (
@@ -450,12 +505,13 @@ export function MediaCard({
   retryFocus?: React.RefObject<HTMLElement | null> | undefined;
   onRetry?: (() => void) | undefined;
 }) {
+  const copyText = useMediaCopy();
   const arabic = useArabicMedia();
   const status = libraryStatus(item);
   const filenameId = useId();
   const filename = displayTextOr(
     item.displayFilename ?? "",
-    arabic ? "وسائط بلا عنوان" : "Untitled media",
+    arabic ? "وسائط بلا عنوان" : copyText("Untitled media"),
   );
   const previewTarget = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -536,7 +592,7 @@ export function MediaCard({
   }
   async function retryPlayer() {
     if (playerRetry.current) {
-      setError("Playback could not load. Refresh previews to try again.");
+      setError(copyText("Playback could not load. Refresh previews to try again."));
       return;
     }
     playerRetry.current = true;
@@ -556,12 +612,16 @@ export function MediaCard({
   }
   const layout = preview?.sprite.layout;
   const frame = layout && hover !== null ? spriteFrame(hover, layout) : null;
+  const inspectionFailed =
+    item.inspectionStatus === "failed" && (readiness === undefined || readiness === "failed");
   const reason =
     item.validationStatus === "rejected"
-      ? (item.rejectionMessage ?? "Media was rejected.")
-      : item.inspectionStatus === "failed" && (readiness === undefined || readiness === "failed")
-        ? `Inspection failed${item.inspectionError ? `: ${item.inspectionError}` : "."}`
+      ? copyText(item.rejectionMessage ?? "Media was rejected.")
+      : inspectionFailed
+        ? copyText(item.inspectionError ? "Inspection failed" : "Inspection failed.")
         : null;
+  const inspectionDetail =
+    inspectionFailed && item.validationStatus !== "rejected" ? item.inspectionError : null;
   return (
     <article
       className={`min-w-0 overflow-hidden rounded-8 border border-border-default bg-surface ${list ? "grid grid-cols-[minmax(0,5rem)_1fr] items-start sm:grid-cols-[minmax(0,8rem)_1fr]" : ""}`}
@@ -573,7 +633,8 @@ export function MediaCard({
         ref={previewTarget}
         disabled={status !== "Ready"}
         aria-busy={loading || undefined}
-        aria-label={`Play proxy for ${isolateText(filename)}`}
+        aria-label={arabic ? undefined : `Play proxy for ${isolateText(filename)}`}
+        aria-labelledby={arabic ? `${filenameId}-play ${filenameId}` : undefined}
         className={`relative block w-full overflow-hidden bg-surface-sunken text-text-secondary focus-visible:outline-offset-[-3px] disabled:cursor-default ${compact && !list ? "aspect-[2.9]" : "aspect-video"}`}
         onClick={() => void openPlayer()}
         onPointerEnter={(event) => {
@@ -596,7 +657,7 @@ export function MediaCard({
           <img
             className={`absolute inset-0 h-full w-full ${compact && !list ? "object-cover" : "object-contain"}`}
             src={preview.poster.url}
-            alt={`Thumbnail for ${isolateText(filename)}`}
+            alt={`${copyText("Thumbnail for")} ${isolateText(filename)}`}
             loading="lazy"
             decoding="async"
             onError={() => imageError("poster")}
@@ -606,10 +667,10 @@ export function MediaCard({
         ) : (
           <span className="text-sm text-muted">
             {status === "Processing"
-              ? "Preparing preview…"
+              ? copyText("Preparing preview…")
               : status === "Failed"
-                ? "Preview unavailable"
-                : "Thumbnail unavailable"}
+                ? copyText("Preview unavailable")
+                : copyText("Thumbnail unavailable")}
           </span>
         )}
         {spriteRequested && preview?.sprite.url && layout && !spriteFailed ? (
@@ -640,18 +701,23 @@ export function MediaCard({
         )}
       </button>
       <div className="min-w-0 p-ui-12">
+        {arabic && (
+          <span id={`${filenameId}-play`} className="sr-only">
+            {copyText("Play proxy for")}
+          </span>
+        )}
         <h3 className="overflow-anywhere text-sm font-medium">
           {detailsHref ? (
             <a
               href={detailsHref}
               className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
             >
-              <bdi id={filenameId} dir="auto">
+              <bdi id={filenameId} dir="auto" lang={contentLanguage(filename)}>
                 {filename}
               </bdi>
             </a>
           ) : (
-            <bdi id={filenameId} dir="auto">
+            <bdi id={filenameId} dir="auto" lang={contentLanguage(filename)}>
               {filename}
             </bdi>
           )}
@@ -664,10 +730,10 @@ export function MediaCard({
               `/projects/${encodeURIComponent(projectId)}/editor?media=${encodeURIComponent(item.id)}`
             }
           >
-            Edit video
+            {copyText("Edit video")}
           </a>
         ) : null}
-        <p ref={statusRef} tabIndex={-1} className="mt-ui-4" role="status">
+        <p ref={statusRef} tabIndex={-1} className="mt-ui-4" aria-live="off">
           <StatusBadge
             status={
               readiness === "queued"
@@ -678,7 +744,7 @@ export function MediaCard({
                     ? "ready"
                     : "processing"
             }
-            label={readiness ? readinessLabels[readiness][arabic ? 1 : 0] : status}
+            label={readiness ? readinessLabels[readiness][arabic ? 1 : 0] : copyText(status)}
           />
         </p>
         {compact &&
@@ -700,15 +766,26 @@ export function MediaCard({
         {status === "Processing" && !compact ? (
           <p className="mt-3 text-xs text-muted">
             {item.inspectionStatus === "pending"
-              ? "Awaiting inspection and validation."
+              ? copyText("Awaiting inspection and validation.")
               : item.validationStatus === "pending"
-                ? "Awaiting validation."
-                : "Awaiting preview derivatives."}
+                ? copyText("Awaiting validation.")
+                : copyText("Awaiting preview derivatives.")}
           </p>
         ) : null}
         {reason ? (
           <p className="overflow-anywhere mt-3 text-sm text-danger">
-            <bdi dir="auto">{displayText(reason)}</bdi>
+            {arabic && inspectionDetail ? (
+              <>
+                {reason}:{" "}
+                <bdi dir="auto" lang={contentLanguage(inspectionDetail)}>
+                  {displayText(inspectionDetail)}
+                </bdi>
+              </>
+            ) : (
+              <bdi dir="auto" lang={contentLanguage(reason)}>
+                {displayText(inspectionDetail ? `${reason}: ${inspectionDetail}` : reason)}
+              </bdi>
+            )}
           </p>
         ) : null}
         {onRetry && (
@@ -721,12 +798,14 @@ export function MediaCard({
               onRetry();
             }}
           >
-            {arabic ? "إعادة الفحص" : "Retry inspection"}
+            {arabic ? "إعادة الفحص" : copyText("Retry inspection")}
           </Button>
         )}
         {error ? (
           <p role="alert" className="mt-3 text-sm text-danger">
-            <bdi dir="auto">{displayText(error)}</bdi>
+            <bdi dir="auto" lang={contentLanguage(copyText(error))}>
+              {displayText(copyText(error))}
+            </bdi>
           </p>
         ) : null}
         {status === "Ready" && legacyActions ? (
@@ -740,7 +819,7 @@ export function MediaCard({
               void refresh().then(() => setPlayerVersion((n) => n + 1));
             }}
           >
-            Refresh previews
+            {copyText("Refresh previews")}
           </Button>
         ) : null}
         {playerOpen && preview?.proxy.url ? (
@@ -751,7 +830,7 @@ export function MediaCard({
               controls
               preload="metadata"
               playsInline
-              aria-label={`Proxy player for ${isolateText(filename)}`}
+              aria-label={`${copyText("Proxy player for")} ${isolateText(filename)}`}
               className="aspect-video w-full bg-black"
               src={preview.proxy.url}
               onError={() => void retryPlayer()}
@@ -763,7 +842,7 @@ export function MediaCard({
               }}
             />
             <Button className="mt-2" variant="secondary" onClick={() => setPlayerOpen(false)}>
-              Close player
+              {copyText("Close player")}
             </Button>
           </div>
         ) : null}
@@ -774,7 +853,7 @@ export function MediaCard({
             onClick={() => setAnalysisOpen((open) => !open)}
             aria-expanded={analysisOpen}
           >
-            {analysisOpen ? "Close analysis" : "View analysis"}
+            {analysisOpen ? copyText("Close analysis") : copyText("View analysis")}
           </Button>
         ) : null}
         {analysisOpen ? <MediaAnalysisPanel projectId={projectId} mediaId={item.id} /> : null}

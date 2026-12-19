@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "./copy";
+
 import {
   AudioLines,
   Captions,
@@ -22,6 +24,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -30,6 +33,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { contentLanguage } from "../text/content-language";
 import { cn } from "../cn";
 import { Button } from "../ui/button";
 import { ClipMenu, type ClipMenuAction, type ClipMenuOpening } from "./clip-menu";
@@ -87,36 +91,39 @@ function TrackHeader({
   flags: LaneFlags;
   onToggle: (key: keyof LaneFlags) => void;
 }) {
+  const copyText = useEditorCopy();
   const Icon = icons[lane.kind];
+  const track = lane.name.replace(/^Video(?= \d+$)/, copyText("Video"));
+  const name = copyText(track);
   const audible = lane.kind === "video" || lane.kind === "audio";
   const toggles: { key: keyof LaneFlags; label: string; icon: ReactNode; disabled?: boolean }[] = [
     {
       key: "locked",
-      label: "Lock",
+      label: copyText("Lock"),
       icon: flags.locked ? <Lock size={15} /> : <LockOpen size={15} />,
     },
     {
       key: "muted",
-      label: "Mute",
+      label: copyText("Mute"),
       icon: flags.muted ? <VolumeX size={15} /> : <Volume2 size={15} />,
       disabled: !audible,
     },
     {
       key: "solo",
-      label: "Solo",
+      label: copyText("Solo"),
       icon: <span className="timecode text-[11px] font-semibold">S</span>,
       disabled: !audible,
     },
     {
       key: "hidden",
-      label: "Hide",
+      label: copyText("Hide"),
       icon: flags.hidden ? <EyeOff size={15} /> : <Eye size={15} />,
     },
   ];
   return (
     <div
       role="group"
-      aria-label={`${lane.name} track`}
+      aria-label={copyText("{track} track", { track: name })}
       data-kind={lane.kind}
       className={cn(
         LANE_HEIGHT,
@@ -125,17 +132,20 @@ function TrackHeader({
     >
       <span className="ui-label flex min-w-0 items-center gap-ui-4 truncate">
         <Icon size={16} aria-hidden="true" className={tone[lane.kind].split(" ")[1]} />
-        {lane.name}
+        {name}
       </span>
       <span className="flex shrink-0 items-center">
         {toggles.map((toggle) => (
           <button
             key={toggle.key}
             type="button"
-            aria-label={`${toggle.label} ${lane.name} track`}
+            aria-label={copyText("{action} {track} track", { action: toggle.label, track: name })}
             aria-pressed={Boolean(flags[toggle.key])}
             disabled={toggle.disabled}
-            title={`${toggle.label} ${lane.name} track (view setting, not saved)`}
+            title={copyText("{action} {track} track (view setting, not saved)", {
+              action: toggle.label,
+              track: name,
+            })}
             onClick={() => onToggle(toggle.key)}
             className="grid size-ui-24 place-items-center rounded-4 text-text-secondary hover:bg-action-neutral-hover hover:text-text-primary disabled:opacity-40 aria-pressed:bg-action-neutral-pressed aria-pressed:text-text-primary"
           >
@@ -184,6 +194,7 @@ function Ruler({
   rate: FrameRate;
   zoom: number;
 }) {
+  const copyText = useEditorCopy();
   const current = usePreviewTime(clock);
   const visible = span / BigInt(Math.max(1, zoom));
   const divisions = [1n, 2n, 5n, 10n, 15n, 30n, 60n, 120n, 300n, 600n, 1800n, 3600n].map(
@@ -259,8 +270,11 @@ function Ruler({
       */}
       <input
         type="range"
-        aria-label="Timeline scrubber"
-        aria-valuetext={`${timecode(current, rate)} of ${timecode(duration, rate)}`}
+        aria-label={copyText("Timeline scrubber")}
+        aria-valuetext={copyText("{current} of {duration}", {
+          current: timecode(current, rate),
+          duration: timecode(duration, rate),
+        })}
         min="0"
         max={String(frameAt(span, rate))}
         step="1"
@@ -316,6 +330,10 @@ export interface ClipHandlers {
   dragTrim?(item: TimelineItem, edge: "start" | "end", atUs: bigint): void;
 }
 
+function localizedClipLabel(label: string, translate: (value: string) => string) {
+  return label.replace(/^Clip(?= \d+$)/, translate("Clip"));
+}
+
 function Clip({
   item,
   kind,
@@ -339,6 +357,7 @@ function Clip({
   handlers: ClipHandlers;
   onMenu: (item: TimelineItem, opening: ClipMenuOpening) => void;
 }) {
+  const copyText = useEditorCopy();
   const Icon = icons[kind];
   const button = useRef<HTMLButtonElement>(null);
   const frame = useRef<HTMLDivElement>(null);
@@ -357,9 +376,19 @@ function Clip({
     return () => observer.disconnect();
   }, [wantsHandles]);
   const width = percent(item.to - item.from, span);
+  const labelId = useId();
+  const captionPrefixId = useId();
+  const label = item.clip ? localizedClipLabel(item.label, copyText) : item.label;
   const description = item.clip
-    ? `${item.label}, source ${seconds(item.clip.inPoint)} to ${seconds(item.clip.outPoint)} seconds, at ${seconds(item.clip.timelineStartUs)} seconds${aiChanged ? ", changed by the assistant" : ""}${locked ? ", track locked" : ""}`
-    : `Caption: ${item.label}`;
+    ? copyText("{clip}, source {from} to {to} seconds, at {start} seconds", {
+        clip: label,
+        from: seconds(item.clip.inPoint),
+        to: seconds(item.clip.outPoint),
+        start: seconds(item.clip.timelineStartUs),
+      }) +
+      (aiChanged ? copyText(", changed by the assistant") : "") +
+      (locked ? copyText(", track locked") : "")
+    : undefined;
 
   function drag(edge: "start" | "end", event: PointerEvent<HTMLSpanElement>) {
     // Only the primary button drags; a right click must reach the clip's context menu.
@@ -406,6 +435,7 @@ function Clip({
         data-clip-id={video ? item.id : undefined}
         aria-pressed={kind === "video" ? selected : undefined}
         aria-label={description}
+        aria-labelledby={!item.clip ? `${captionPrefixId} ${labelId}` : undefined}
         aria-keyshortcuts={video ? "S Shift+F10 [ ]" : undefined}
         className="flex min-w-0 flex-1 flex-col items-start justify-center gap-0.5 px-ui-8 text-start outline-offset-[-2px]"
         onClick={() => handlers.select(item)}
@@ -430,13 +460,18 @@ function Clip({
       >
         <span className="ui-label flex w-full min-w-0 items-center gap-ui-4">
           <Icon size={14} aria-hidden="true" className="shrink-0" />
-          <bdi className="truncate" dir="auto">
-            {item.label}
+          {!item.clip && (
+            <span id={captionPrefixId} className="sr-only">
+              {copyText("Caption:")}
+            </span>
+          )}
+          <bdi id={labelId} className="truncate" dir="auto" lang={contentLanguage(label)}>
+            {label}
           </bdi>
           {aiChanged ? (
             <span className="ms-auto inline-flex items-center gap-0.5 rounded-4 bg-status-ai-text px-1 text-[10px] font-semibold text-text-inverse">
               <Sparkles size={10} aria-hidden="true" />
-              AI
+              {copyText("AI")}
             </span>
           ) : null}
         </span>
@@ -450,14 +485,14 @@ function Clip({
         <>
           <span
             aria-hidden="true"
-            title="Drag to set the trim start draft"
+            title={copyText("Drag to set the trim start draft")}
             className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-timeline-selection"
             data-trim-handle="start"
             onPointerDown={(event) => drag("start", event)}
           />
           <span
             aria-hidden="true"
-            title="Drag to set the trim end draft"
+            title={copyText("Drag to set the trim end draft")}
             className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-timeline-selection"
             data-trim-handle="end"
             onPointerDown={(event) => drag("end", event)}
@@ -467,7 +502,7 @@ function Clip({
       {video && width > 3 ? (
         <button
           type="button"
-          aria-label={`Actions for ${item.label}`}
+          aria-label={copyText("Actions for {item}", { item: label })}
           aria-haspopup="menu"
           className="m-ui-4 grid size-ui-24 shrink-0 place-items-center self-start rounded-4 hover:bg-action-neutral-hover"
           onClick={(event) => {
@@ -527,6 +562,7 @@ export function Timeline({
   onShortcuts: () => void;
   menuFooter?: ReactNode;
 }) {
+  const copyText = useEditorCopy();
   const [zoom, setZoom] = useState(1);
   const [view, setView] = useState({ x: 0, width: 0 });
   const [menu, setMenu] = useState<{ item: TimelineItem; opening: ClipMenuOpening } | null>(null);
@@ -579,21 +615,21 @@ export function Timeline({
 
   return (
     <section
-      aria-label="Timeline"
+      aria-label={copyText("Timeline")}
       data-timeline-id={timelineId}
       data-timeline-sha256={stateSha256}
       className="flex min-h-0 min-w-0 flex-col border-t border-border-default bg-bg"
     >
       <div className="flex flex-wrap items-center gap-x-ui-12 gap-y-ui-4 border-b border-border-default px-ui-12 py-ui-4">
-        <h2 className="text-base font-semibold">Timeline</h2>
+        <h2 className="text-base font-semibold">{copyText("Timeline")}</h2>
         <CurrentTime clock={clock} rate={rate} />
         <div
           role="toolbar"
-          aria-label="Timeline tools"
+          aria-label={copyText("Timeline tools")}
           className="ms-auto flex flex-wrap items-center gap-ui-8"
         >
           <Button variant="ghost" size="sm" icon={<Scissors size={16} />} onClick={onTrimSplit}>
-            Trim / split
+            {copyText("Trim / split")}
           </Button>
           <Button
             variant="ghost"
@@ -606,18 +642,18 @@ export function Timeline({
                 setMenu({ item: selectedItem, opening: { anchor: event.currentTarget } });
             }}
           >
-            Clip actions
+            {copyText("Clip actions")}
           </Button>
           <Button variant="ghost" size="sm" icon={<Command size={16} />} onClick={onShortcuts}>
-            Shortcuts
+            {copyText("Shortcuts")}
           </Button>
           {variant === "scrubber" ? null : (
             <>
               <label className="ui-label flex items-center gap-ui-8">
-                Zoom
+                {copyText("Zoom") + " "}
                 <input
                   type="range"
-                  aria-label="Timeline zoom"
+                  aria-label={copyText("Timeline zoom")}
                   aria-valuetext={`${zoom}×`}
                   min={1}
                   max={16}
@@ -635,7 +671,7 @@ export function Timeline({
                   if (viewport.current) viewport.current.scrollLeft = 0;
                 }}
               >
-                Fit
+                {copyText("Fit")}
               </Button>
             </>
           )}
@@ -645,15 +681,16 @@ export function Timeline({
         <div className="grid gap-ui-8 p-ui-12" dir="ltr" data-time-direction="ltr">
           <Ruler clock={clock} span={span} duration={duration} rate={rate} zoom={1} />
           <p className="ui-caption text-text-secondary" dir="auto">
-            Multi-track editing needs a larger screen. Use the exact trim and split fields here, or
-            open this project on a desktop for the full timeline.
+            {copyText(
+              "Multi-track editing needs a larger screen. Use the exact trim and split fields here, or open this project on a desktop for the full timeline.",
+            )}
           </p>
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(9rem,13rem)_1fr] overflow-y-auto">
           <div className="border-e border-border-default bg-surface">
             <div className="ui-caption flex h-ui-28 items-center border-b border-border-default px-ui-8 text-text-secondary">
-              Tracks
+              {copyText("Tracks")}
             </div>
             {lanes.map((lane) => (
               <TrackHeader
@@ -732,7 +769,13 @@ export function Timeline({
         </div>
       )}
       <ClipMenu
-        label={menu ? `Actions for ${menu.item.label}` : "Clip actions"}
+        label={
+          menu
+            ? copyText("Actions for {item}", {
+                item: localizedClipLabel(menu.item.label, copyText),
+              })
+            : copyText("Clip actions")
+        }
         heading={menu?.item.label ?? ""}
         opening={menu?.opening ?? null}
         actions={menu ? handlers.actions(menu.item) : []}

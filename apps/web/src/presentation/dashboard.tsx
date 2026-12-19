@@ -1,4 +1,6 @@
 "use client";
+import { localizeWorkspaceMessage } from "./i18n";
+import { contentLanguage } from "./text/content-language";
 
 import {
   AudioLines,
@@ -261,7 +263,18 @@ export function Dashboard({
             icon={CircleAlert}
             tone="error"
             title={t.dashboard.errorTitle}
-            body={api.subscribe ? t.demo.projectLoadFailed : state.message}
+            body={
+              api.subscribe ? (
+                t.demo.projectLoadFailed
+              ) : (
+                <bdi
+                  dir="auto"
+                  lang={contentLanguage(localizeWorkspaceMessage(state.message, t.language))}
+                >
+                  {localizeWorkspaceMessage(state.message, t.language)}
+                </bdi>
+              )
+            }
             actionLabel={t.common.retry}
             onAction={() => void load()}
           />
@@ -301,7 +314,11 @@ export function Dashboard({
                       >
                         <ProjectCover project={project} compact />
                         <span className="min-w-0">
-                          <bdi dir="auto" className="overflow-anywhere block font-semibold">
+                          <bdi
+                            dir="auto"
+                            lang={contentLanguage(projectName(project.name, t))}
+                            className="overflow-anywhere block font-semibold"
+                          >
                             {projectName(project.name, t)}
                           </bdi>
                           <span className="ui-caption block text-text-secondary">
@@ -522,7 +539,11 @@ function ProjectCard({
       <ProjectCover project={project} />
       <div className="min-w-0">
         <h3 className="min-w-0 overflow-anywhere text-latin-heading-4 font-semibold">
-          <bdi dir="auto" className="overflow-anywhere">
+          <bdi
+            dir="auto"
+            lang={contentLanguage(projectName(project.name, t))}
+            className="overflow-anywhere"
+          >
             {projectName(project.name, t)}
           </bdi>
         </h3>
@@ -600,7 +621,11 @@ function ProjectTable({
                   href={href(project)}
                   className="overflow-anywhere inline-flex min-h-ui-24 items-center rounded-4 underline-offset-4 hover:underline"
                 >
-                  <bdi dir="auto" className="overflow-anywhere">
+                  <bdi
+                    dir="auto"
+                    lang={contentLanguage(projectName(project.name, t))}
+                    className="overflow-anywhere"
+                  >
                     {projectName(project.name, t)}
                   </bdi>
                 </a>
@@ -654,6 +679,7 @@ export function CreateProjectDialog({
   restoreFocus?: () => void;
 }) {
   const t = useMessages();
+  const nameField = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -678,7 +704,7 @@ export function CreateProjectDialog({
             ? result.status === 400
               ? t.demo.projectInvalidName
               : t.demo.projectSaveFailed
-            : result.message,
+            : localizeWorkspaceMessage(result.message, t.language),
       );
       return;
     }
@@ -698,6 +724,7 @@ export function CreateProjectDialog({
           onOpenChange(next);
         }
       }}
+      initialFocus={nameField}
       title={t.dashboard.createTitle}
       description={t.dashboard.createDescription}
       restoreFocus={restoreFocus}
@@ -713,6 +740,7 @@ export function CreateProjectDialog({
           {t.dashboard.nameLabel}
         </label>
         <input
+          ref={nameField}
           id="project-name"
           className={inputClass}
           value={name}
@@ -729,7 +757,9 @@ export function CreateProjectDialog({
             className="overflow-anywhere ui-caption mt-ui-4 text-status-danger-text"
             role="alert"
           >
-            {error}
+            <bdi dir="auto" lang={contentLanguage(error)}>
+              {error}
+            </bdi>
           </p>
         ) : null}
         <div className="mt-ui-16 flex flex-wrap justify-end gap-ui-8">
@@ -803,7 +833,7 @@ function DeleteProjectDialog({
           ? result.status === 404
             ? t.demo.projectGone
             : t.demo.projectSaveFailed
-          : result.message,
+          : localizeWorkspaceMessage(result.message, t.language),
       );
       return;
     }
@@ -881,7 +911,7 @@ export function StatusPanel({
   icon: typeof FolderOpen;
   tone?: "neutral" | "error";
   title: string;
-  body: string;
+  body: ReactNode;
   actionLabel: string;
   onAction: (trigger: HTMLElement) => void;
   extra?: ReactNode;

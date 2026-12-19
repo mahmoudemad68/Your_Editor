@@ -26,6 +26,7 @@ const en = {
   srtOnly: "SRT sidecar only",
   vttOnly: "VTT sidecar only",
   saved: "Saved timeline",
+  earlierVersion: "This export was rendered from an earlier saved version of the timeline.",
   liveOptions:
     "Live uses source settings. Alternate presets, quality controls, and caption sidecars are unavailable.",
   sample: "Sample export",
@@ -157,6 +158,7 @@ const ar: Record<keyof typeof en, string> = {
   srtOnly: "ملف SRT منفصل فقط",
   vttOnly: "ملف VTT منفصل فقط",
   saved: "الخط الزمني المحفوظ",
+  earlierVersion: "صُيّر هذا التصدير من نسخة سابقة محفوظة من الخط الزمني.",
   liveOptions:
     "يستخدم التصيير الفعلي إعدادات المصدر. الإعدادات المسبقة البديلة وتغيير الجودة وملفات الترجمة المنفصلة غير متاحة.",
   sample: "تصدير عيّنة",
