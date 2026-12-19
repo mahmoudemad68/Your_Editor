@@ -1,10 +1,16 @@
 # Backend dependencies for live UI
 
-This list describes gaps in the product snapshot at `1179975`. The current UI program has no backend changes. “Backend story” describes proposed follow-up scope. References to missing endpoint shapes describe the contract needed and do not imply that a route has been registered.
+This list describes gaps in the product snapshot at `cb3888c`. “Backend story” describes proposed follow-up scope. References to missing endpoint shapes describe the contract needed and do not imply that a route has been registered.
 
-The live bundle returns typed unavailable outcomes for unsupported operations. In particular, `NO_WEB_ROUTE` means the operation is unwired at the web boundary, `NO_BACKEND_API` means the port has no suitable live API, and `PLANNER_NOT_CONFIGURED` means prompt-driven editing is disabled. The demo bundle is selected by route and server flag. Its outcomes cannot stand in for live responses. See `apps/web/src/composition/live-capabilities.ts:173`, `apps/web/src/composition/live-capabilities.ts:304` and the [capability architecture](../architecture.md).
+The live bundle returns typed unavailable outcomes for unsupported operations. In particular, `NO_WEB_ROUTE` means the operation is unwired at the web boundary, `NO_BACKEND_API` means the port has no suitable live API, and `PLANNER_NOT_CONFIGURED` means prompt-driven editing is disabled. The demo bundle is selected by route and server flag. The live bundle uses authorized API responses and typed unavailability. Production never fabricates success. See `apps/web/src/composition/live-capabilities.ts:173`, `apps/web/src/composition/live-capabilities.ts:304` and the [capability architecture](../architecture.md).
 
 Bare demo adapter filenames below are relative to `apps/web/src/infrastructure/demo/`. A dash indicates that the interface has no simulated equivalent for the capability.
+
+## Demo-only browser storage
+
+The demo workspace opens IndexedDB on its own origin to persist selected or removed media, sample projects and archived-run flags. Writes decide against the latest saved value in a read/write transaction and publish updates after commit. Live routes use the live capability bundle and never open this demo database. Their separate upload-resume store belongs to authorized uploads. `apps/web/src/composition/demo-workspace-client.tsx:82`, `apps/web/src/composition/live-capabilities.ts:304`, `apps/web/src/infrastructure/demo/demo-database.ts:225`, UI-QBL1b live isolation and UI-QBL1c regression results.
+
+Confirmed reset clears media selections, projects and archived-run flags across scenarios in that origin in one transaction. It stores legacy import retirement markers and retains the project ID sequence. Failed transactions roll back together. After commit, cleanup of legacy demo keys is best effort. Locale, appearance preferences and live records are outside the reset. Active simulated timelines and render jobs are visit state. `apps/web/src/infrastructure/demo/demo-database.ts:292`, `apps/web/src/infrastructure/demo/workspace.ts:56`, `apps/web/src/presentation/global/workspace-access.ts:128`, UI-QBL1b reset dispositions and UI-QBL1c late-abort control.
 
 ## Existing API surfaces that need web integration
 
