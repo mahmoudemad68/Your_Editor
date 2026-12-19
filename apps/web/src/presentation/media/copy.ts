@@ -2,7 +2,108 @@
 
 import { usePreferences } from "../i18n";
 
-const ar: Readonly<Record<string, string>> = {
+export const mediaArabicCopy = {
+  unknown: "غير معروف",
+  Retry: "إعادة المحاولة",
+  "Inspection could not be retried.": "تعذّرت إعادة محاولة الفحص.",
+  "Job status could not be refreshed. Reconnecting will reconcile it.":
+    "تعذّر تحديث حالة المهمة. ستُحدّث عند إعادة الاتصال.",
+  "Hashing failed.": "تعذّر حساب بصمة الملف.",
+
+  "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes.":
+    "MP4 أو MOV أو MKV أو WebM. حتى 4 غيبيبايت و30 دقيقة.",
+  "Retrying inspection…": "جارٍ إعادة محاولة الفحص…",
+
+  "Add sample video": "إضافة فيديو تجريبي",
+  "Sample source removed.": "تمت إزالة المصدر التجريبي.",
+  "Choose “{action}” to get started.": "اختر «{action}» للبدء.",
+  "{visible} of {total} files": "{visible} من {total} ملفات",
+  "Play proxy for {filename}": "تشغيل نسخة المعاينة لملف {filename}",
+  "{visible} files": "الملفات: {visible}",
+  "Page {page} of {pages}": "صفحة {page} من {pages}",
+  "Inspection job": "مهمة الفحص",
+  Preparing: "جارٍ الإعداد",
+  Validating: "جارٍ التحقّق",
+  "Inspecting media": "جارٍ فحص الوسائط",
+  "Checking media": "جارٍ التحقّق من الوسائط",
+  "Creating proxy": "جارٍ إنشاء نسخة المعاينة",
+  "Preparing speech audio": "جارٍ إعداد صوت الكلام",
+  "Preparing audio": "جارٍ إعداد الصوت",
+  "Creating thumbnail": "جارٍ إنشاء الصورة المصغّرة",
+  "Creating preview frames": "جارٍ إنشاء إطارات المعاينة",
+  "Saving derivatives": "جارٍ حفظ ملفات المعاينة",
+  Finalizing: "جارٍ الإنهاء",
+  Retrying: "جارٍ إعادة المحاولة",
+  Completed: "مكتمل",
+  Cancelled: "أُلغي",
+  "Loading job status…": "جارٍ تحميل حالة المهمة…",
+  "Waiting for inspection to be queued": "بانتظار إدراج الفحص في قائمة الانتظار",
+  "Waiting to start": "بانتظار البدء",
+  "Retrying…": "جارٍ إعادة المحاولة…",
+  "Processing…": "جارٍ المعالجة…",
+  "Inspection progress is indeterminate.": "يتعذّر تحديد تقدّم الفحص.",
+  "Inspection progress is indeterminate": "يتعذّر تحديد تقدّم الفحص",
+  "Processing failed.": "تعذّرت المعالجة.",
+  "Processing was cancelled.": "أُلغيت المعالجة.",
+  "Queuing retry…": "جارٍ إدراج إعادة المحاولة…",
+  "Refresh job status": "تحديث حالة المهمة",
+  "Retry could not be queued. Please try again.": "تعذّر إدراج إعادة المحاولة. حاول مجددًا.",
+  "{language} (model score {score})": "{language} (درجة النموذج {score})",
+  "Reselect the same video to verify its SHA-256 and upload only missing parts.":
+    "أعد اختيار الفيديو نفسه للتحقّق من بصمة SHA-256 ورفع الأجزاء الناقصة فقط.",
+
+  "No media yet. Upload a video to get started.": "ارفع فيديو للبدء.",
+  "Media Library": "مكتبة الوسائط",
+  "Open media library": "فتح المكتبة",
+  "AI runs": "سجل التشغيل",
+  "Refresh library": "تحديث المكتبة",
+  "Search media": "البحث في الوسائط",
+  "Find a video": "ابحث عن فيديو",
+  Status: "الحالة",
+  "All statuses": "كل الحالات",
+  Type: "النوع",
+  "All types": "كل الأنواع",
+  Video: "فيديو",
+  Audio: "صوت",
+  Image: "صورة",
+  Sort: "الترتيب",
+  "Newest first": "الأحدث أولًا",
+  Filename: "اسم الملف",
+  "Media layout": "طريقة العرض",
+  Grid: "شبكة",
+  List: "قائمة",
+  "Live inspection statuses reflect pages you’ve opened. Choose All statuses to browse the remaining files.":
+    "تعتمد حالات الفحص المباشرة على الملفات التي فُتحت صفحاتها. اعرض كل الحالات لتصفّح بقية الملفات.",
+  "Media could not be loaded": "تعذّر تحميل الوسائط",
+  "Loading media…": "جارٍ تحميل الوسائط",
+  "No matching media": "لا توجد نتائج",
+  "No source videos": "لا توجد وسائط",
+  "Change the search or status filter.": "غيّر البحث أو الحالة.",
+  "Source files": "ملفات المشروع",
+  "Media pages": "صفحات الوسائط",
+  Previous: "السابق",
+  Next: "التالي",
+  "Waiting for inspection": "بانتظار الفحص",
+  "Probing video streams": "جارٍ فحص مسارات الفيديو",
+  "Transcribing speech": "جارٍ تفريغ الكلام",
+  "Preparing preview": "جارٍ إعداد المعاينة",
+  "This source is no longer in the library": "هذا المصدر لم يعد في المكتبة",
+  "Remove sample source?": "هل تريد إزالة المصدر التجريبي؟",
+  Close: "إغلاق",
+  "Remove ": "إزالة ",
+  " from this demo media library.": " من مكتبة الوسائط التجريبية.",
+  "Remove source": "إزالة المصدر",
+  "The sample source could not be removed.": "تعذّرت إزالة المصدر التجريبي.",
+  "Remove sample source": "إزالة المصدر التجريبي",
+  "Media library": "مكتبة الوسائط",
+  "Browse source videos and track their readiness.": "تصفّح فيديوهات المشروع وتابع جاهزيتها.",
+  "The sample could not be added.": "تعذّرت إضافة المصدر التجريبي.",
+  "Sample source added.": "تمت إضافة المصدر التجريبي.",
+  "The sample is already in the library.": "الفيديو التجريبي موجود بالفعل في المكتبة.",
+  "Add a prepared video to this scenario’s sample media library. The demo never reads files from your device.":
+    "أضف فيديو جاهزًا إلى مكتبة الوسائط النموذجية في هذا السيناريو. لا يقرأ العرض التجريبي ملفات من جهازك.",
+  "Adding sample video": "جارٍ إضافة الفيديو التجريبي",
+  "Add sample source": "إضافة المصدر التجريبي",
   "The media library could not be reached.": "تعذّر الاتصال بمكتبة الوسائط.",
   "The preview could not be loaded.": "تعذّر تحميل المعاينة.",
   "Playback could not load. Refresh previews to try again.":
@@ -128,7 +229,6 @@ const ar: Readonly<Record<string, string>> = {
   "Loading source…": "جارٍ تحميل المصدر…",
   "Source unavailable": "المصدر غير متاح",
   "The source could not be opened.": "تعذّر فتح المصدر.",
-  Retry: "إعادة المحاولة",
   "Back to media library": "العودة إلى مكتبة الوسائط",
   "Source rejected": "رُفض المصدر",
   "This source did not pass validation.": "لم يجتز هذا المصدر التحقّق.",
@@ -161,7 +261,6 @@ const ar: Readonly<Record<string, string>> = {
   "The file is not recognized media.": "الملف ليس بتنسيق وسائط معروف.",
   "The upload service is unavailable.": "خدمة الرفع غير متاحة.",
   "The inspection service is unavailable.": "خدمة الفحص غير متاحة.",
-  "The media service is unavailable.": "خدمة الوسائط غير متاحة.",
   "The media inspection could not be retried.": "تعذّرت إعادة فحص الوسائط.",
   "Media status updates": "تحديثات حالة الوسائط",
   "Play proxy for": "تشغيل نسخة المعاينة لملف",
@@ -176,6 +275,7 @@ const ar: Readonly<Record<string, string>> = {
   Waiting: "قيد الانتظار",
 };
 
+export type MediaCopyKey = keyof typeof mediaArabicCopy;
 type Values = Record<string, string | number>;
 
 function formatCopy(template: string, values?: Values) {
@@ -185,9 +285,16 @@ function formatCopy(template: string, values?: Values) {
 }
 
 function arabicCopy(text: string, values?: Values) {
-  return formatCopy(Object.hasOwn(ar, text) ? ar[text]! : text, values);
+  return formatCopy(
+    Object.hasOwn(mediaArabicCopy, text) ? mediaArabicCopy[text as MediaCopyKey] : text,
+    values,
+  );
+}
+
+export function mediaCopyFor(language: "en" | "ar") {
+  return language === "ar" ? arabicCopy : formatCopy;
 }
 
 export function useMediaCopy() {
-  return usePreferences().language === "ar" ? arabicCopy : formatCopy;
+  return mediaCopyFor(usePreferences().language);
 }

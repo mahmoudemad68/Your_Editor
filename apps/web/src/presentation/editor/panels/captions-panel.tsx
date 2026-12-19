@@ -12,7 +12,6 @@ import type {
 } from "../../../contracts/demo-panels-port";
 import type { CaptionTrack } from "../../../editor-contract";
 import { CaptionControlsForm, type LiveCaptionControls } from "../../caption-controls";
-import { useMessages } from "../../i18n";
 import { Button } from "../../ui/button";
 import { seconds, secondsToUs, timecode, type FrameRate } from "../time";
 import { blockText, CAPTION_GUIDES, type CaptionPlatform } from "./caption-model";
@@ -203,7 +202,6 @@ export function CaptionsPanel({
   inspectorTarget: HTMLElement | null;
 }) {
   const copyText = useEditorCopy();
-  const { language } = useMessages();
   const [selection, setSelection] = useState<{ page: number; index: number }>({
     page: 0,
     index: 0,
@@ -218,19 +216,15 @@ export function CaptionsPanel({
   const lastPage = Math.max(0, Math.ceil(blocks.length / PAGE_SIZE) - 1);
   const page = Math.min(selection.page, lastPage);
   const selected = blocks[selection.index];
-  const selectedText = selected
-    ? blockText(selected)
-    : language === "ar"
-      ? "معاينة الترجمة"
-      : copyText("Caption sample");
+  const selectedText = selected ? blockText(selected) : copyText("Caption sample");
   const style = isDemo
     ? ((draft && draft.from === track?.style ? draft.style : track?.style) ??
       initialCaptionStyle(stored))
     : live.style;
-  const heading = language === "ar" ? "مقاطع الترجمة" : copyText("Caption segments");
+  const heading = copyText("Caption segments");
   return (
     <section
-      aria-label={language === "ar" ? "مسار الترجمة" : copyText("Caption track")}
+      aria-label={copyText("Caption track")}
       className="grid min-w-0 content-start gap-ui-12"
     >
       <div className="grid gap-ui-8">
@@ -245,11 +239,7 @@ export function CaptionsPanel({
             ? copyText(
                 "Demo correction edits the sample captions. The source transcript stays intact.",
               )
-            : language === "ar"
-              ? "النص والتوقيت للقراءة فقط. التصحيح متاح في الوضع التجريبي."
-              : copyText(
-                  "Source wording and timing are read-only. Correction is available in demo.",
-                )}
+            : copyText("Source wording and timing are read-only. Correction is available in demo.")}
         </PanelNotice>
       </div>
       {blocks.length > 0 ? (

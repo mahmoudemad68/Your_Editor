@@ -30,7 +30,6 @@ import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { Upload } from "lucide-react";
-import { useArabicMedia } from "./media/media-language";
 import { formatBytes, validateMediaFile } from "./upload-policy";
 
 const durableUploads = new IndexedUploadState();
@@ -76,7 +75,6 @@ export function MediaWorkspace({
     () => (jobStream ?? projectJobEvents).subscribe(project.id, { event() {}, reconcile() {} }),
     [project.id, jobStream],
   );
-  const arabic = useArabicMedia();
   const errorId = useId();
   const [open, setOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -515,7 +513,10 @@ export function MediaWorkspace({
             <bdi dir="auto" lang={contentLanguage(savedUpload.filename)}>
               {displayTextOr(savedUpload.filename, copyText("Untitled media"))}
             </bdi>
-            . Reselect the same video to verify its SHA-256 and upload only missing parts.
+            {". "}
+            {copyText(
+              "Reselect the same video to verify its SHA-256 and upload only missing parts.",
+            )}
           </p>
           {!busyRef.current && selectedFile.current ? (
             <Button
@@ -610,21 +611,13 @@ export function MediaWorkspace({
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={arabic ? "رفع فيديو" : copyText("Upload video")}
-        description={
-          arabic ? "أضف فيديو مصدر إلى هذا المشروع." : copyText("Add source video to this project.")
-        }
+        title={copyText("Upload video")}
+        description={copyText("Add source video to this project.")}
         variant="default"
-        closeLabel={arabic ? "إغلاق" : copyText("Close upload")}
+        closeLabel={copyText("Close upload")}
         trigger={
           <Button size="lg" variant="primary" icon={<Upload size={16} aria-hidden="true" />}>
-            {savedUpload
-              ? arabic
-                ? "استئناف الرفع"
-                : copyText("Resume transfer")
-              : arabic
-                ? "رفع فيديو"
-                : copyText("Upload video")}
+            {savedUpload ? copyText("Resume transfer") : copyText("Upload video")}
           </Button>
         }
       >
@@ -685,7 +678,6 @@ function UploadDropZone({
   const copyText = useMediaCopy();
   const generatedId = useId();
   const inputId = legacyId ? "media-file" : generatedId;
-  const arabic = useArabicMedia();
   return (
     <div
       className={`min-w-0 rounded-8 border border-dashed bg-surface p-ui-16 text-center ${dragOver ? "border-border-focus" : "border-border-strong"}`}
@@ -693,19 +685,15 @@ function UploadDropZone({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <p className="text-sm font-medium">
-        {arabic ? "أسقط فيديو هنا" : copyText("Drop a video here")}
-      </p>
+      <p className="text-sm font-medium">{copyText("Drop a video here")}</p>
       <p id={`${inputId}-help`} className="mt-ui-4 ui-caption text-text-secondary">
-        {arabic
-          ? "MP4 أو MOV أو MKV أو WebM. حتى 4 غيبيبايت و30 دقيقة."
-          : "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes."}
+        {copyText("MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes.")}
       </p>
       <label
         className="ui-label mt-ui-12 inline-flex min-h-ui-36 cursor-pointer items-center rounded-6 border border-border-strong bg-surface-raised px-ui-12 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-border-focus has-[:disabled]:cursor-not-allowed"
         htmlFor={inputId}
       >
-        {arabic ? "اختر فيديو" : copyText("Choose a video")}
+        {copyText("Choose a video")}
         <input
           id={inputId}
           aria-invalid={invalid || undefined}

@@ -197,11 +197,7 @@ export function ExportFlow({
         trigger(show)
       ) : (
         <Button size="md" variant="primary" onClick={show}>
-          {mode.kind === "demo"
-            ? copy.exportVideo
-            : locale === "ar"
-              ? copy.exportVideo
-              : "Render saved timeline"}
+          {mode.kind === "demo" ? copy.exportVideo : copy.renderSaved}
         </Button>
       )}
       <ExportDialog

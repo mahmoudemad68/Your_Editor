@@ -383,9 +383,7 @@ export function PreviewStage({
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
-          <bdi dir="ltr" lang="en">
-            {safeZoneLabel(captionPlatform)}
-          </bdi>
+          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText)}</bdi>
         </p>
       ) : null}
       {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}

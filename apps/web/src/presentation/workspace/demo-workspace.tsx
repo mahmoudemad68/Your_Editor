@@ -400,20 +400,12 @@ function DemoRuns({ projectId }: { projectId: string }) {
             <li key={entry.runId} className="flex flex-wrap gap-ui-8">
               <bdi
                 dir="auto"
-                lang={contentLanguage(
-                  displayTextOr(
-                    entry.summary,
-                    t.language === "ar" ? "تشغيل بلا عنوان" : "Untitled run",
-                  ),
-                )}
+                lang={contentLanguage(displayTextOr(entry.summary, t.sampleRuns.untitled))}
                 className="overflow-anywhere font-semibold"
               >
-                {displayTextOr(
-                  entry.summary,
-                  t.language === "ar" ? "تشغيل بلا عنوان" : "Untitled run",
-                )}
+                {displayTextOr(entry.summary, t.sampleRuns.untitled)}
               </bdi>
-              <span className="text-text-secondary">{entry.status}</span>
+              <span className="text-text-secondary">{t.sampleRuns.status[entry.status]}</span>
             </li>
           ))}
         </ul>

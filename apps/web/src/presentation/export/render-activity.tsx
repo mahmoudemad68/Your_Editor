@@ -150,13 +150,9 @@ function TrackedRenderActivity({
       : copy.failureUnknown;
 
   return (
-    <section
-      aria-label={locale === "en" ? "Export job" : copy.activity}
-      data-export-job-id={job?.jobId}
-      className="min-w-0"
-    >
+    <section aria-label={copy.jobLabel} data-export-job-id={job?.jobId} className="min-w-0">
       <p role="status" aria-atomic="true" className="sr-only">
-        {finished && locale === "en" ? "Completed" : title}
+        {finished && locale === "en" ? copy.completed : title}
         {announcedProgress && ` · ${announcedProgress}`}
         {finished && earlierVersion && ` · ${copy.earlierVersion}`}
       </p>
@@ -171,8 +167,9 @@ function TrackedRenderActivity({
         {title}
       </Heading>
       <p className="ui-body mt-ui-4 text-text-secondary">
-        <ExportProjectName name={projectName} locale={locale} />
-        {job && ` · ${demo ? copy.sample : copy.saved}`}
+        <ExportProjectName name={projectName} locale={locale} demo={demo} />
+        {job &&
+          ` · ${finished && earlierVersion ? copy.earlierSaved : demo ? copy.sample : copy.saved}`}
       </p>
       {finished && earlierVersion && (
         <p className="ui-body mt-ui-4 text-text-secondary">{copy.earlierVersion}</p>

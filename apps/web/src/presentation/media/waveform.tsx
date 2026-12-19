@@ -80,13 +80,13 @@ export function Waveform({
             className="flex justify-between font-mono text-xs text-text-secondary"
           >
             <span>0:00</span>
-            <span>{formatDuration(duration)}</span>
+            <span>{copyText(formatDuration(duration))}</span>
           </div>
           <figcaption className="ui-caption mt-ui-4 text-text-secondary">
             {demo
               ? copyText("Illustrative sample waveform.")
               : copyText("Source audio waveform over {duration}.", {
-                  duration: formatDuration(duration),
+                  duration: copyText(formatDuration(duration)),
                 })}
           </figcaption>
         </figure>

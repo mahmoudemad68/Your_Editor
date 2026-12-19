@@ -99,24 +99,24 @@ function TrackHeader({
   const toggles: { key: keyof LaneFlags; label: string; icon: ReactNode; disabled?: boolean }[] = [
     {
       key: "locked",
-      label: copyText("Lock"),
+      label: copyText("Lock {track} track", { track: name }),
       icon: flags.locked ? <Lock size={15} /> : <LockOpen size={15} />,
     },
     {
       key: "muted",
-      label: copyText("Mute"),
+      label: copyText("Mute {track} track", { track: name }),
       icon: flags.muted ? <VolumeX size={15} /> : <Volume2 size={15} />,
       disabled: !audible,
     },
     {
       key: "solo",
-      label: copyText("Solo"),
+      label: copyText("Solo {track} track", { track: name }),
       icon: <span className="timecode text-[11px] font-semibold">S</span>,
       disabled: !audible,
     },
     {
       key: "hidden",
-      label: copyText("Hide"),
+      label: copyText("Hide {track} track", { track: name }),
       icon: flags.hidden ? <EyeOff size={15} /> : <Eye size={15} />,
     },
   ];
@@ -139,13 +139,10 @@ function TrackHeader({
           <button
             key={toggle.key}
             type="button"
-            aria-label={copyText("{action} {track} track", { action: toggle.label, track: name })}
+            aria-label={toggle.label}
             aria-pressed={Boolean(flags[toggle.key])}
             disabled={toggle.disabled}
-            title={copyText("{action} {track} track (view setting, not saved)", {
-              action: toggle.label,
-              track: name,
-            })}
+            title={copyText("{label} (view setting, not saved)", { label: toggle.label })}
             onClick={() => onToggle(toggle.key)}
             className="grid size-ui-24 place-items-center rounded-4 text-text-secondary hover:bg-action-neutral-hover hover:text-text-primary disabled:opacity-40 aria-pressed:bg-action-neutral-pressed aria-pressed:text-text-primary"
           >
@@ -776,7 +773,7 @@ export function Timeline({
               })
             : copyText("Clip actions")
         }
-        heading={menu?.item.label ?? ""}
+        heading={menu ? localizedClipLabel(menu.item.label, copyText) : ""}
         opening={menu?.opening ?? null}
         actions={menu ? handlers.actions(menu.item) : []}
         onClose={closeMenu}

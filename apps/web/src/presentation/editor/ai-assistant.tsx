@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreferences } from "../i18n";
+import { localizeCapabilityMessage } from "./capability-copy";
 import { contentLanguage } from "../text/content-language";
 import { useEditorCopy } from "./copy";
 
@@ -150,11 +152,12 @@ function statusMessage(run: AgentRunView | null, applied: boolean): string {
 
 function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const demoHref = useDemoLink();
   const availability = agent?.availability.startFromPrompt;
   const message =
     availability && !availability.available
-      ? availability.message
+      ? localizeCapabilityMessage(availability.message, language, copyText(availability.message))
       : copyText("AI planning is not configured for this workspace.");
   const reason =
     availability && !availability.available ? availability.reason : "PLANNER_NOT_CONFIGURED";
@@ -164,11 +167,7 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
       <Banner
         variant="info"
         title={copyText("AI editing is not available here")}
-        description={
-          <span lang={contentLanguage(copyText(message))} dir="auto">
-            {copyText(message)}
-          </span>
-        }
+        description={message}
         data-reason={reason}
       />
       <p className="ui-caption text-text-secondary">

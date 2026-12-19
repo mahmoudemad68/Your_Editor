@@ -91,7 +91,7 @@ export function ExportDialog({
       </div>
       <p id={`${id}-description`} className="ui-body mt-ui-4 text-text-secondary">
         {demo ? copy.demoDescription : copy.liveDescription}{" "}
-        <ExportProjectName name={projectName} locale={locale} />.
+        <ExportProjectName name={projectName} locale={locale} demo={demo} />.
       </p>
       <form
         className="mt-ui-16 grid gap-ui-16"

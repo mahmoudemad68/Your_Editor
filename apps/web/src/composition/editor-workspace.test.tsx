@@ -905,10 +905,15 @@ test("Arabic editor copy reaches the transport, timeline, inspector and source c
   const timeline = await screen.findByRole("region", { name: "الخط الزمني" });
   assert.equal(timeline.querySelector("[data-time-direction]")?.getAttribute("dir"), "ltr");
   assert.ok(screen.getByRole("button", { name: "الإطار السابق" }));
-  assert.ok(screen.getByRole("button", { name: "تطبيق القص" }));
+  assert.ok(screen.getByRole("button", { name: "تطبيق القصّ" }));
   assert.ok(screen.getByRole("group", { name: "مسار الفيديو" }));
   const title = await screen.findByRole("heading", { level: 1, name: "Launch interview" });
   assert.equal(title.querySelector("bdi")?.getAttribute("lang"), "en");
+  fireEvent.click(within(timeline).getByRole("button", { name: "إجراءات المقطع" }));
+  const menu = await screen.findByRole("menu", { name: "إجراءات مقطع 1" });
+  assert.ok(within(menu).getByText("مقطع 1", { selector: "[aria-hidden=true]" }));
+  assert.ok(screen.getByText("يبقى المقطع في موضعه بعد التعديل، ولا تتحرك المقاطع التالية."));
+  assert.ok(within(menu).getAllByRole("menuitem").length > 0);
 });
 
 test("inside a workspace the editor leaves ? to the global shortcut and its preference", async () => {

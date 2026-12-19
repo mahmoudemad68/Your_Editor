@@ -72,7 +72,7 @@ function useRunRequest<T>(
         .catch(() => {
           if (controller.signal.aborted) return;
           beforeRefresh?.();
-          setOutcome({ kind: "error", message: "Could not load sample history.", retryable: true });
+          setOutcome({ kind: "error", message: "", retryable: true });
         });
     }
     refresh();
@@ -243,7 +243,7 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
       history.listPromptSummaries?.(projectId, { signal }) ??
       Promise.resolve({
         kind: "not-found" as const,
-        message: "No sample prompt summaries are available.",
+        message: "",
       }),
     [history, projectId],
   );

@@ -132,7 +132,7 @@ function MixControls({
         <p className={panelNote} dir="auto">
           {copyText("Simulated sample peak") + " "}
           <bdi dir="ltr">{value}</bdi>
-          {peak > -1.5 ? " · Above guidance" : ""}
+          {peak > -1.5 ? ` · ${copyText("Above guidance")}` : ""}
         </p>
       </div>
       <Button
@@ -187,7 +187,7 @@ export function AudioPanel({
               </p>
               <p className={panelNote} dir="auto">
                 <bdi lang="en" dir="auto">
-                  {SAMPLE_MUSIC[id].description}
+                  {copyText(SAMPLE_MUSIC[id].description)}
                 </bdi>
                 {" " + copyText("· 4-second demo excerpt") + " "}
               </p>
@@ -239,7 +239,7 @@ export function AudioPanel({
               </audio>
               <p className={panelNote} dir="auto">
                 <bdi lang="en" dir="ltr">
-                  Transcript: “This is a sample voiceover.”
+                  {copyText("Transcript:")} <bdi lang="en">“This is a sample voiceover.”</bdi>
                 </bdi>
               </p>
               <Button

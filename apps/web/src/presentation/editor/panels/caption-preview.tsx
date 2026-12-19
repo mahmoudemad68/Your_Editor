@@ -126,12 +126,10 @@ export function CaptionGuide({
         <SampleText style={style} text={text} active={highlight ? 0 : -1} compact />
       </div>
       <figcaption className={panelNote} dir="auto">
-        <bdi dir="ltr" lang="en">
-          {safeZoneLabel(platform)}
-        </bdi>
+        <bdi dir="auto">{safeZoneLabel(platform, copyText)}</bdi>
         <span className="block">
           {demo ? copyText("Illustrative demo style sample") : copyText("Caption style sample")}
-          {highlight ? " · Simulated word highlight" : ""}
+          {highlight ? ` · ${copyText("Simulated word highlight")}` : ""}
         </span>
       </figcaption>
     </figure>

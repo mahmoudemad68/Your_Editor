@@ -2,8 +2,24 @@
 
 import { usePreferences } from "../i18n";
 
-const ar: Readonly<Record<string, string>> = {
-  Captions: "التعليقات النصية",
+export const editorArabicCopy = {
+  "Source-bound captions saved.": "حُفظت الترجمة المتزامنة مع المصدر.",
+  "Caption style saved.": "حُفظ نمط الترجمة.",
+  "Caption edit undone.": "أُلغي تعديل الترجمة.",
+  "The caption edit could not be completed.": "تعذّر إكمال تعديل الترجمة.",
+  "Above guidance": "أعلى من المستوى الموصى به",
+  Ambient: "موسيقى هادئة",
+  "Light percussion": "إيقاع خفيف",
+  Instrumental: "موسيقى بلا غناء",
+  Landscape: "أفقي",
+  "Landscape 16:9": "أفقي 16:9",
+
+  "Simulated word highlight": "إبراز الكلمات بالمحاكاة",
+  "Transcript:": "التفريغ:",
+
+  "{platform} safe-zone guide · L {left}% · R {right}% · T {top}% · B {bottom}%":
+    "دليل المنطقة الآمنة لـ {platform} · اليسار {left}% · اليمين {right}% · الأعلى {top}% · الأسفل {bottom}%",
+  Captions: "الترجمة",
   Effects: "المؤثرات",
   Audio: "الصوت",
   Assets: "الأصول",
@@ -16,8 +32,8 @@ const ar: Readonly<Record<string, string>> = {
   "Sample project": "مشروع تجريبي",
   Project: "المشروع",
   "Open a sample timeline to make changes.": "افتح خطًا زمنيًا تجريبيًا لإجراء التغييرات.",
-  "Sample caption style saved.": "حُفظ نمط التعليقات النصية التجريبي.",
-  "Sample caption correction saved.": "حُفظ تصحيح التعليقات النصية التجريبية.",
+  "Sample caption style saved.": "حُفظ نمط الترجمة التجريبي.",
+  "Sample caption correction saved.": "حُفظ تصحيح الترجمة التجريبية.",
   "Sample mix saved.": "حُفظ مزيج الصوت التجريبي.",
   "Sample effect updated.": "حُدّث المؤثر التجريبي.",
   "The sample timeline edit could not be completed.": "تعذّر تعديل الخط الزمني التجريبي.",
@@ -28,7 +44,7 @@ const ar: Readonly<Record<string, string>> = {
   "Delete clip": "حذف المقطع",
   "Undo is not available here.": "التراجع غير متاح هنا.",
   "Caption edits have their own undo in Captions or the Inspector.":
-    "يمكنك التراجع عن تعديلات التعليقات النصية من لوحة التعليقات النصية أو الخصائص.",
+    "يمكنك التراجع عن تعديلات الترجمة من لوحة الترجمة أو الخصائص.",
   "Nothing to undo.": "لا توجد تغييرات للتراجع عنها.",
   "Redo is not available here.": "الإعادة غير متاحة هنا.",
   "Nothing to redo.": "لا توجد تغييرات لإعادتها.",
@@ -52,7 +68,7 @@ const ar: Readonly<Record<string, string>> = {
     "اختر فيديو اجتاز التحقق من لوحة الوسائط، أو ارفع فيديو أولًا.",
   "Create timeline from video": "إنشاء خط زمني من الفيديو",
   "Upload media": "رفع الوسائط",
-  "No captions on this timeline": "لا توجد تعليقات نصية في هذا الخط الزمني",
+  "No captions on this timeline": "لا توجد ترجمة في هذا الخط الزمني",
   "Edits keep clip placement; ripple is off.":
     "يبقى المقطع في موضعه بعد التعديل، ولا تتحرك المقاطع التالية.",
   "Empty timeline": "خط زمني فارغ",
@@ -115,8 +131,8 @@ const ar: Readonly<Record<string, string>> = {
   Source: "المصدر",
   "Live preview plays the source. Render the saved timeline to see the edited result.":
     "تشغّل المعاينة الفيديو الأصلي. صيّر الخط الزمني المحفوظ لترى نتيجة التعديلات.",
-  "Guide: on": "الدليل: مفعّل",
-  "Guide: off": "الدليل: متوقّف",
+  "Guide: on": "دليل المنطقة الآمنة: مفعّل",
+  "Guide: off": "دليل المنطقة الآمنة: متوقّف",
   "Source preview": "معاينة المصدر",
   "The preview link expired or failed. Load it again.":
     "انتهت صلاحية رابط المعاينة أو تعذّر فتحه. أعد تحميل المعاينة.",
@@ -127,7 +143,7 @@ const ar: Readonly<Record<string, string>> = {
     "لا تتوفّر معاينة قابلة للتشغيل لهذا المصدر بعد.",
   "Load source preview": "تحميل معاينة المصدر",
   "Source preview is not available here.": "معاينة المصدر غير متاحة هنا.",
-  Guide: "الدليل",
+  Guide: "دليل المنطقة الآمنة",
   "Illustrative — not a render": "معاينة توضيحية غير مصيّرة",
   "Playback controls": "عناصر التحكم في التشغيل",
   "Previous frame": "الإطار السابق",
@@ -145,20 +161,20 @@ const ar: Readonly<Record<string, string>> = {
     "يحافظ القص على موضع المقطع ومدة التركيب. تظهر الفترات الفارغة باللون الأسود عند التصيير. أدخل الوقت بالثواني على الخط الزمني حتى ست منازل عشرية (بدقة الميكروثانية).",
   "Trim start (timeline seconds)": "بداية القص (بالثواني على الخط الزمني)",
   "Trim end (timeline seconds)": "نهاية القص (بالثواني على الخط الزمني)",
-  "Apply trim": "تطبيق القص",
+  "Apply trim": "تطبيق القصّ",
   "Split at (timeline seconds)": "التقسيم عند (بالثواني على الخط الزمني)",
   "Split clip": "تقسيم المقطع",
   "set trim start or end to the playhead ·": "يضبط بداية القص أو نهايته عند مؤشر التشغيل ·",
   "split at the playhead ·": "يقسّم عند مؤشر التشغيل ·",
   "applies the field": "يطبّق القيمة",
-  Evidence: "الدليل",
+  Evidence: "مصدر التوقيت",
   "Authored sample timing": "توقيت تجريبي مُعدّ مسبقًا",
   Blocks: "الكتل",
   Direction: "الاتجاه",
   "Safe zone": "المنطقة الآمنة",
-  "This sample clip has no captions.": "لا توجد تعليقات نصية لهذا المقطع التجريبي.",
+  "This sample clip has no captions.": "لا توجد ترجمة لهذا المقطع التجريبي.",
   "Caption timing is source evidence and stays read-only.":
-    "يُستمدّ توقيت التعليقات النصية من المصدر وهو للقراءة فقط.",
+    "يُستمدّ توقيت الترجمة من المصدر وهو للقراءة فقط.",
   Planned: "مخطّط له",
   "A correction workflow is shown in the demo only.": "تتوفر خطوات التصحيح في العرض التجريبي فقط.",
   "Project overview": "نظرة عامة على المشروع",
@@ -174,7 +190,7 @@ const ar: Readonly<Record<string, string>> = {
   Speed: "السرعة",
   "Not available: speed changes need a new-media API (planned).":
     "تغيير السرعة غير متاح بعد ويتطلّب دعم إنشاء وسائط جديدة.",
-  "1× (unavailable)": "١× (غير متاح)",
+  "1× (unavailable)": "1× (غير متاح)",
   Lock: "قفل",
   Solo: "تشغيل منفرد",
   Hide: "إخفاء",
@@ -273,7 +289,7 @@ const ar: Readonly<Record<string, string>> = {
   "An export is rendering. Wait for it to finish, or cancel it, before editing.":
     "جارٍ تصيير تصدير. انتظر حتى يكتمل أو ألغِه قبل التحرير.",
   "A caption change is being saved. Wait for it to finish.":
-    "جارٍ حفظ تغيير في التعليقات النصية. انتظر حتى يكتمل الحفظ.",
+    "جارٍ حفظ تغيير في الترجمة. انتظر حتى يكتمل الحفظ.",
   "Wait for the current operation to finish.": "انتظر حتى تكتمل العملية الحالية.",
   "{tool} panel": "لوحة {tool}",
   "Collapse {tool} panel": "طيّ لوحة {tool}",
@@ -289,16 +305,18 @@ const ar: Readonly<Record<string, string>> = {
   "No {kind} items in this sample": "لا توجد عناصر من نوع «{kind}» في هذه العيّنة",
   "Separate {kind} tracks are not available yet": "المسارات المنفصلة من نوع «{kind}» غير متاحة بعد",
   "{track} track": "مسار {track}",
-  "{action} {track} track": "{action} لمسار {track}",
-  "{action} {track} track (view setting, not saved)":
-    "{action} لمسار {track} (إعداد عرض غير محفوظ)",
+  "Lock {track} track": "قفل مسار {track}",
+  "Mute {track} track": "كتم صوت مسار {track}",
+  "Solo {track} track": "تشغيل مسار {track} منفردًا",
+  "Hide {track} track": "إخفاء مسار {track}",
+  "{label} (view setting, not saved)": "{label} (إعداد عرض غير محفوظ)",
   "{current} of {duration}": "{current} من {duration}",
   "{clip}, source {from} to {to} seconds, at {start} seconds":
     "{clip}، من الثانية {from} إلى الثانية {to} في المصدر، عند الثانية {start} على الخط الزمني",
   ", changed by the assistant": "، عدّله المساعد",
   ", track locked": "، المسار مقفل",
   "Actions for {item}": "إجراءات {item}",
-  "Caption:": "تعليق نصي:",
+  "Caption:": "الترجمة:",
   AI: "ذكاء اصطناعي",
   "{count} seconds": "{count} ثانية",
   "state {hash} · {count} clips · {duration} s": "الحالة {hash} · المقاطع: {count} · {duration} ث",
@@ -326,7 +344,7 @@ const ar: Readonly<Record<string, string>> = {
   "AI planning is not configured in this workspace.":
     "التخطيط بالذكاء الاصطناعي غير مُعدّ في مساحة العمل هذه.",
   "The live editor never shows simulated plans. Manual trim, split, captions and rendering keep working.":
-    "لا يعرض المحرر الفعلي خططًا محاكاة. يظل القص والتقسيم والتعليقات النصية والتصيير متاحًا.",
+    "لا يعرض المحرر الفعلي خططًا محاكاة. يظل القص والتقسيم والترجمة والتصيير متاحًا.",
   Amber: "كهرماني",
   "Accent and keyword": "التمييز والكلمات المفتاحية",
   Ink: "حبري",
@@ -346,7 +364,7 @@ const ar: Readonly<Record<string, string>> = {
   "Sample brand kit": "حزمة هوية بصرية تجريبية",
   Fonts: "الخطوط",
   "Latin display and interface": "للعناوين اللاتينية وواجهة الاستخدام",
-  "Arabic display and captions": "للعناوين العربية والتعليقات النصية",
+  "Arabic display and captions": "للعناوين العربية والترجمة",
   "Custom font uploads and project font roles are planned.":
     "رفع خطوط مخصّصة وتعيين أدوارها في المشروع قيد التخطيط.",
   Logos: "الشعارات",
@@ -386,26 +404,26 @@ const ar: Readonly<Record<string, string>> = {
   "Finish demo recording": "إنهاء التسجيل التجريبي",
   "Cancel recording": "إلغاء التسجيل",
   "Start demo recording": "بدء التسجيل التجريبي",
-  "Illustrative demo style sample": "عيّنة توضيحية لنمط التعليقات",
-  "Caption style sample": "عيّنة من نمط التعليقات النصية",
+  "Illustrative demo style sample": "عيّنة توضيحية لنمط الترجمة",
+  "Caption style sample": "عيّنة من نمط الترجمة",
   "· Simulated word highlight": "· محاكاة تمييز الكلمات",
   "The sample could not be prepared.": "تعذّر إعداد العيّنة.",
-  "Demo caption file": "ملف تعليقات نصية تجريبي",
-  "Caption sidecar · Demo": "ملف تعليقات نصية مرفق · تجريبي",
+  "Demo caption file": "ملف ترجمة تجريبي",
+  "Caption sidecar · Demo": "ملف ترجمة مرفق · تجريبي",
   "Export retained captions from the current sample timeline.":
-    "صدّر التعليقات النصية المتبقية من الخط الزمني التجريبي الحالي.",
-  "Caption file format": "صيغة ملف التعليقات النصية",
-  "Retry demo caption file": "إعادة محاولة إعداد ملف التعليقات النصية التجريبي",
-  "Prepare demo caption file": "إعداد ملف تعليقات نصية تجريبي",
-  "Preparing sample caption file…": "جارٍ إعداد ملف التعليقات النصية التجريبي…",
-  "Sample caption file ready.": "ملف التعليقات النصية التجريبي جاهز.",
-  "No sample captions to export.": "لا توجد تعليقات نصية تجريبية لتصديرها.",
+    "صدّر الترجمة المتبقية من الخط الزمني التجريبي الحالي.",
+  "Caption file format": "صيغة ملف الترجمة",
+  "Retry demo caption file": "إعادة محاولة إعداد ملف الترجمة التجريبي",
+  "Prepare demo caption file": "إعداد ملف ترجمة تجريبي",
+  "Preparing sample caption file…": "جارٍ إعداد ملف الترجمة التجريبي…",
+  "Sample caption file ready.": "ملف الترجمة التجريبي جاهز.",
+  "No sample captions to export.": "لا توجد ترجمة تجريبية لتصديرها.",
   "Download demo": "تنزيل العيّنة",
   "Enter a hex colour like #ffffff.": "أدخل لونًا بالنظام السداسي العشري، مثل ‎#ffffff‎.",
   Readable: "واضح للقراءة",
   "Word highlight": "تمييز الكلمات",
   "Quiet title": "عنوان هادئ",
-  "Caption style": "نمط التعليقات النصية",
+  "Caption style": "نمط الترجمة",
   "Style preset": "إعداد نمط مسبق",
   "Choose a preset": "اختر إعدادًا مسبقًا",
   Font: "الخط",
@@ -416,45 +434,45 @@ const ar: Readonly<Record<string, string>> = {
   "Background hex value": "قيمة لون الخلفية بالنظام السداسي العشري",
   "Highlight hex value": "قيمة لون التمييز بالنظام السداسي العشري",
   "Render safe zone": "المنطقة الآمنة للتصيير",
-  "Caption safe zone": "المنطقة الآمنة للتعليقات النصية",
+  "Caption safe zone": "المنطقة الآمنة للترجمة",
   "9:16 Reel / Short / TikTok": "عمودي 9:16 لفيديو قصير",
   "Bottom-center inset": "وسط الجزء السفلي مع هامش",
-  "Caption direction": "اتجاه التعليقات النصية",
+  "Caption direction": "اتجاه الترجمة",
   "Automatic Bidi": "اتجاه تلقائي",
   "Right to left": "من اليمين إلى اليسار",
   "Left to right": "من اليسار إلى اليمين",
   "Enter an end time after the start time.": "أدخل وقت انتهاء بعد وقت البداية.",
-  "Enter replacement caption text.": "أدخل النص البديل للتعليق.",
-  "Check the sample caption timing.": "تحقّق من توقيت التعليق النصي التجريبي.",
-  "Demo caption correction": "تصحيح التعليقات النصية التجريبية",
-  "Correct sample caption · Demo": "تصحيح تعليق نصي · تجريبي",
+  "Enter replacement caption text.": "أدخل النص البديل للترجمة.",
+  "Check the sample caption timing.": "تحقّق من توقيت الترجمة التجريبية.",
+  "Demo caption correction": "تصحيح الترجمة التجريبية",
+  "Correct sample caption · Demo": "تصحيح ترجمة · تجريبي",
   "Edits apply to the sample caption layer. Source evidence stays intact.":
-    "تُطبّق التعديلات على طبقة التعليقات النصية التجريبية ويبقى المصدر دون تغيير.",
-  "Sample caption text": "نص التعليق التجريبي",
+    "تُطبّق التعديلات على طبقة الترجمة التجريبية ويبقى المصدر دون تغيير.",
+  "Sample caption text": "نص الترجمة التجريبية",
   "Start (source seconds)": "البداية (بالثواني في المصدر)",
   "End (source seconds)": "النهاية (بالثواني في المصدر)",
   "Save demo correction": "حفظ التصحيح التجريبي",
-  "Save demo caption style": "حفظ نمط التعليقات النصية التجريبي",
-  "Caption sample": "عيّنة من التعليقات النصية",
-  "Caption segments": "مقاطع التعليقات النصية",
-  "Caption track": "مسار التعليقات النصية",
+  "Save demo caption style": "حفظ نمط الترجمة التجريبي",
+  "Caption sample": "عيّنة من الترجمة",
+  "Caption segments": "مقاطع الترجمة",
+  "Caption track": "مسار الترجمة",
   "Demo correction edits the sample captions. The source transcript stays intact.":
-    "يعدّل التصحيح التجريبي التعليقات النصية التجريبية ويبقى تفريغ المصدر دون تغيير.",
+    "يعدّل التصحيح التجريبي الترجمة التجريبية ويبقى تفريغ المصدر دون تغيير.",
   "Source wording and timing are read-only. Correction is available in demo.":
     "نص المصدر وتوقيته للقراءة فقط. التصحيح متاح في العرض التجريبي.",
-  "Caption cues": "إشارات التعليقات النصية",
+  "Caption cues": "إشارات الترجمة",
   "Previous cues": "الإشارات السابقة",
   "Next cues": "الإشارات التالية",
-  "No captions for the selected source.": "لا توجد تعليقات نصية للمصدر المحدّد.",
-  "Open a timeline to view its captions.": "افتح خطًا زمنيًا لعرض تعليقاته النصية.",
+  "No captions for the selected source.": "لا توجد ترجمة للمصدر المحدّد.",
+  "Open a timeline to view its captions.": "افتح خطًا زمنيًا لعرض ترجمته.",
   "Close demo correction": "إغلاق التصحيح التجريبي",
   "Correct selected cue · Demo": "تصحيح الإشارة المحدّدة · تجريبي",
-  "Caption style guide": "دليل نمط التعليقات النصية",
+  "Caption style guide": "دليل نمط الترجمة",
   "Platform guide": "دليل المنصّة",
   "Word-highlight preview · Demo": "معاينة تمييز الكلمات · تجريبي",
-  "Caption export": "تصدير التعليقات النصية",
+  "Caption export": "تصدير الترجمة",
   "Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT sidecars are available in demo.":
-    "يمكن دمج التعليقات النصية المحفوظة والمرتبطة بالمصدر في فيديو MP4 عند التصيير. تتوفر ملفات SRT وWebVTT المرفقة في العرض التجريبي.",
+    "يمكن دمج الترجمة المحفوظة والمرتبطة بالمصدر في فيديو MP4 عند التصيير. تتوفر ملفات SRT وWebVTT المرفقة في العرض التجريبي.",
   "Cross dissolve": "تلاشٍ متداخل",
   "Transition · blend at a sample edit point": "انتقال · مزج عند نقطة تحرير تجريبية",
   "Warm grade": "تدرّج لوني دافئ",
@@ -486,15 +504,15 @@ const ar: Readonly<Record<string, string>> = {
   "unavailable in Live": "غير متاح في المحرر الفعلي",
   "Explore this workflow in the separate demo workspace.":
     "استكشف هذه الميزة في مساحة العمل التجريبية.",
-  "Word-synchronized captions": "تعليقات نصية متزامنة مع الكلمات",
+  "Word-synchronized captions": "ترجمة متزامنة مع الكلمات",
   "Captions follow retained source content and require completed Small speech analysis.":
-    "تتبع التعليقات النصية الجزء المحتفَظ به من المصدر وتتطلّب اكتمال تحليل الكلام بنموذج Small.",
-  "Add word-synchronized captions": "إضافة تعليقات نصية متزامنة مع الكلمات",
-  "Update caption style": "تحديث نمط التعليقات النصية",
-  "Undo last caption edit": "التراجع عن آخر تعديل للتعليقات النصية",
-  "Caption text color": "لون نص التعليقات",
-  "Caption background color": "لون خلفية التعليقات",
-  "Caption highlight color": "لون تمييز التعليقات",
+    "تتبع الترجمة الجزء المحتفَظ به من المصدر وتتطلّب اكتمال تحليل الكلام بنموذج Small.",
+  "Add word-synchronized captions": "إضافة ترجمة متزامنة مع الكلمات",
+  "Update caption style": "تحديث نمط الترجمة",
+  "Undo last caption edit": "التراجع عن آخر تعديل للترجمة",
+  "Caption text color": "لون نص الترجمة",
+  "Caption background color": "لون خلفية الترجمة",
+  "Caption highlight color": "لون تمييز الترجمة",
   "The demo has no prepared result for this edit, so it was not applied.":
     "لا توجد نتيجة مُعدّة مسبقًا لهذا التعديل، لذلك لم يُطبّق.",
   "The demo has no prepared result for this action.":
@@ -503,7 +521,7 @@ const ar: Readonly<Record<string, string>> = {
   "The edit could not be completed.": "تعذّر إكمال التعديل.",
   "Timeline not found": "الخط الزمني غير موجود",
   "The timeline changed.": "تغيّر الخط الزمني.",
-  "{count} saved caption blocks": "عدد كتل التعليقات النصية المحفوظة: {count}",
+  "{count} saved caption blocks": "عدد كتل الترجمة المحفوظة: {count}",
   auto: "تلقائي",
   rtl: "من اليمين إلى اليسار",
   ltr: "من اليسار إلى اليمين",
@@ -512,7 +530,9 @@ const ar: Readonly<Record<string, string>> = {
   landscape: "أفقي",
 };
 
+export type EditorCopyKey = keyof typeof editorArabicCopy;
 type Values = Record<string, string | number>;
+const secondsPlural = new Intl.PluralRules("ar");
 
 function formatCopy(template: string, values?: Values) {
   return values
@@ -521,7 +541,13 @@ function formatCopy(template: string, values?: Values) {
 }
 
 function arabicCopy(text: string, values?: Values) {
-  return formatCopy(Object.hasOwn(ar, text) ? ar[text]! : text, values);
+  if (text === "{count} seconds" && secondsPlural.select(Number(values?.count)) === "few") {
+    return formatCopy("{count} ثوانٍ", values);
+  }
+  return formatCopy(
+    Object.hasOwn(editorArabicCopy, text) ? editorArabicCopy[text as EditorCopyKey] : text,
+    values,
+  );
 }
 
 export function useEditorCopy() {

@@ -782,7 +782,7 @@ export function CreativeDefaults({ live, sample }: { live: boolean; sample?: Cre
         <Select label={t.project.preset} defaultValue={values.preset}>
           <option value="reels">Reels 9:16</option>
           <option value="shorts">Shorts 9:16</option>
-          <option value="landscape">Landscape 16:9</option>
+          <option value="landscape">{t.boundary.landscapeAspect}</option>
         </Select>
         <Select label={t.project.duration} defaultValue={values.duration}>
           {[30, 45, 60].map((seconds) => (

@@ -6,6 +6,7 @@ import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import type { RenderState } from "../export/export-model";
 import { changedClipIds, videoClips } from "./track-model";
+import { useEditorCopy } from "./copy";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
@@ -61,6 +62,7 @@ export function useEditorController({
   /** Lets the workspace measure the mounted layout before protected content is removed. */
   onClearProtected?: () => void;
 }) {
+  const copyText = useEditorCopy();
   const [stored, setStored] = useState<EditorTimeline | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [start, setStart] = useState("0"),
@@ -241,7 +243,9 @@ export function useEditorController({
       }
     } catch (error) {
       if (!controller.signal.aborted)
-        setError(error instanceof Error ? error.message : "The edit could not be completed.");
+        setError(
+          error instanceof Error ? error.message : copyText("The edit could not be completed."),
+        );
     } finally {
       mutating.current = false;
       if (!controller.signal.aborted) {

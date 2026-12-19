@@ -177,10 +177,13 @@ export function MediaAnalysisPanel({
                       <li key={`${region.startUs}-${region.endUs}`}>
                         {seconds(region.startUs)}–{seconds(region.endUs)}s:{" "}
                         {region.status === "dominant"
-                          ? `${region.language} (model score ${region.confidence.toFixed(2)})`
+                          ? copyText("{language} (model score {score})", {
+                              language: region.language,
+                              score: region.confidence.toFixed(2),
+                            })
                           : region.status === "mixed"
                             ? copyText("mixed / uncertain")
-                            : "unknown"}
+                            : copyText("unknown")}
                         {` — ${region.model.name}`}
                       </li>
                     ))}

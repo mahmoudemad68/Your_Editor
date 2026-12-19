@@ -2,11 +2,13 @@
 
 import { useId, useState } from "react";
 import { useMessages } from "./i18n";
-import { directionFor } from "./preferences";
+import { directionFor, type Language } from "./preferences";
 import { usePreferenceStore } from "./preferences-provider";
 import { Button } from "./ui/button";
 
-const switchCopy = {
+type SwitchCopy = { label: string; change: string; unsaved: string; keepEditing: string };
+
+export const switchCopy = {
   en: {
     label: "English",
     change: "English — change interface language",
@@ -19,7 +21,7 @@ const switchCopy = {
     unsaved: "احفظ تعديلاتك قبل تغيير اللغة.",
     keepEditing: "متابعة التحرير",
   },
-};
+} satisfies Record<Language, SwitchCopy>;
 
 export function LanguageToggle({ unsaved = false }: { unsaved?: boolean }) {
   const { language } = useMessages();

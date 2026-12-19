@@ -50,6 +50,7 @@ export function useCaptionControls({
   api = request,
 }: CaptionControlOptions) {
   const existing = stored?.timeline.captionsV1?.find((track) => track.assetId === assetId);
+  const copyText = useEditorCopy();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -133,15 +134,17 @@ export function useCaptionControls({
         onSaved(saved);
         setNotice(
           operation === "undo"
-            ? "Caption edit undone."
+            ? copyText("Caption edit undone.")
             : operation === "style"
-              ? "Caption style saved."
-              : "Source-bound captions saved.",
+              ? copyText("Caption style saved.")
+              : copyText("Source-bound captions saved."),
         );
       } catch (failure) {
         if (!signal.aborted)
           setError(
-            failure instanceof Error ? failure.message : "The caption edit could not be completed.",
+            failure instanceof Error
+              ? failure.message
+              : copyText("The caption edit could not be completed."),
           );
       } finally {
         setBusy(false);

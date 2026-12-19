@@ -208,12 +208,10 @@ export function MediaDetail({
             />
           )}
           <section className="grid justify-items-center gap-ui-12 rounded-12 border border-border-default bg-surface p-ui-20 text-center">
-            <h2 className="font-semibold">
-              {arabic ? "هذا المصدر لم يعد في المكتبة" : "This source is no longer in the library"}
-            </h2>
+            <h2 className="font-semibold">{copyText("This source is no longer in the library")}</h2>
             <Button asChild size="md">
               <a ref={backToLibrary} href={redirect}>
-                {arabic ? "العودة إلى مكتبة الوسائط" : copyText("Back to media library")}
+                {copyText("Back to media library")}
               </a>
             </Button>
           </section>
@@ -256,10 +254,7 @@ export function MediaDetail({
       </MediaDetailFeedback>
     );
   const source = details.data.details;
-  const filename = displayTextOr(
-    source.displayFilename ?? "",
-    arabic ? "وسائط بلا عنوان" : copyText("Untitled media"),
-  );
+  const filename = displayTextOr(source.displayFilename ?? "", copyText("Untitled media"));
   const readiness = mediaReadiness(
     {
       ...source,
@@ -404,7 +399,7 @@ export function MediaDetail({
                     {transcript.segments.map((segment) => (
                       <li key={segment.id} className="ui-body">
                         <bdi dir="ltr" className="font-mono text-text-secondary">
-                          {formatDuration(segment.startUs)}
+                          {copyText(formatDuration(segment.startUs))}
                         </bdi>{" "}
                         <bdi dir="auto" lang={contentLanguage(segment.text)}>
                           {segment.text}
@@ -449,8 +444,8 @@ export function MediaDetail({
                   open={confirm}
                   onOpenChange={setRemovalOpen}
                   variant="destructive"
-                  title={arabic ? "هل تريد إزالة المصدر التجريبي؟" : "Remove sample source?"}
-                  closeLabel={arabic ? "إغلاق" : "Close"}
+                  title={copyText("Remove sample source?")}
+                  closeLabel={copyText("Close")}
                   restoreFocus={() => {
                     const focused = document.activeElement;
                     if (focused && focused !== document.body && focused !== removeTrigger.current)
@@ -461,16 +456,16 @@ export function MediaDetail({
                   }}
                   description={
                     <>
-                      {arabic ? "إزالة " : "Remove "}
+                      {copyText("Remove ")}
                       <bdi dir="auto" lang={contentLanguage(filename)}>
                         {filename}
                       </bdi>
-                      {arabic ? " من مكتبة الوسائط التجريبية." : " from this demo media library."}
+                      {copyText(" from this demo media library.")}
                     </>
                   }
                   trigger={
                     <Button ref={removeTrigger} className="w-fit" size="md" variant="danger">
-                      {arabic ? "إزالة المصدر" : "Remove source"}
+                      {copyText("Remove source")}
                     </Button>
                   }
                 >
@@ -487,13 +482,7 @@ export function MediaDetail({
                   )}
                   <div className="flex flex-wrap gap-ui-8">
                     <Button ref={dismissRemoval} size="md" onClick={() => setRemovalOpen(false)}>
-                      {mutating
-                        ? arabic
-                          ? "إغلاق"
-                          : "Close"
-                        : arabic
-                          ? "إلغاء"
-                          : copyText("Cancel")}
+                      {mutating ? copyText("Close") : copyText("Cancel")}
                     </Button>
                     <Button
                       size="md"
@@ -511,13 +500,11 @@ export function MediaDetail({
                             setRemoved(true);
                             setConfirm(false);
                           },
-                          arabic
-                            ? "تعذّرت إزالة المصدر التجريبي."
-                            : "The sample source could not be removed.",
+                          copyText("The sample source could not be removed."),
                         );
                       }}
                     >
-                      {arabic ? "إزالة المصدر التجريبي" : "Remove sample source"}
+                      {copyText("Remove sample source")}
                     </Button>
                   </div>
                 </Dialog>

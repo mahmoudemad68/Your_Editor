@@ -1,6 +1,7 @@
 "use client";
 
 import { contentLanguage } from "./text/content-language";
+import { localizeWorkspaceMessage, usePreferences } from "./i18n";
 import { useMediaCopy } from "./media/copy";
 import { Film, LayoutGrid, List } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -20,7 +21,7 @@ import { StatusBadge } from "./ui/badge";
 import { SearchField, Select } from "./ui/fields";
 import { SegmentedControl } from "./ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
-import { demoAddSampleVideoLabel, useArabicMedia } from "./media/media-language";
+import { demoAddSampleVideoLabel } from "./media/media-language";
 import { useLibraryInspection } from "./media/inspection";
 import { MediaRequestQueue } from "./media/request-queue";
 import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
@@ -51,17 +52,7 @@ export function spriteFrame(normalizedX: number, layout: SpriteLayout) {
 }
 
 /** Durable snapshot on mount/upload/reconnect/Job state changes. One shared Project SSE. */
-export function MediaLibrary({
-  projectId,
-  refreshToken = 0,
-  api = browserMediaLibraryApi,
-  stream = projectJobEvents,
-  dedicated = false,
-  legacyActions = !dedicated,
-  demo = false,
-  jobApi,
-  canRetry = false,
-}: {
+type MediaLibraryProps = {
   projectId: string;
   refreshToken?: number;
   api?: MediaLibraryApi;
@@ -71,17 +62,31 @@ export function MediaLibrary({
   demo?: boolean;
   jobApi?: JobStatusApi;
   canRetry?: boolean;
-}) {
+};
+
+export function MediaLibrary(props: MediaLibraryProps) {
+  const scope = JSON.stringify([props.projectId, props.dedicated ?? false, props.demo ?? false]);
+  return <ProjectMediaLibrary key={scope} {...props} />;
+}
+
+function ProjectMediaLibrary({
+  projectId,
+  refreshToken = 0,
+  api = browserMediaLibraryApi,
+  stream = projectJobEvents,
+  dedicated = false,
+  legacyActions = !dedicated,
+  demo = false,
+  jobApi,
+  canRetry = false,
+}: MediaLibraryProps) {
   const copyText = useMediaCopy();
   const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
-  const arabic = useArabicMedia();
+  const { language } = usePreferences();
+  const arabic = language === "ar";
   const emptyDescription = demo
-    ? arabic
-      ? `اختر «${demoAddSampleVideoLabel(arabic)}» للبدء.`
-      : `Choose “${demoAddSampleVideoLabel(arabic)}” to get started.`
-    : arabic
-      ? "ارفع فيديو للبدء."
-      : "No media yet. Upload a video to get started.";
+    ? copyText("Choose “{action}” to get started.", { action: demoAddSampleVideoLabel(arabic) })
+    : copyText("No media yet. Upload a video to get started.");
   const [layout, setLayout] = useState("grid");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
@@ -106,12 +111,12 @@ export function MediaLibrary({
         setError(null);
       } else {
         if ([401, 403, 404].includes(result.status)) setItems(null);
-        setError(result.message);
+        setError(localizeWorkspaceMessage(result.message, language));
       }
     } catch {
-      if (!request.signal.aborted) setError("The media library could not be reached.");
+      if (!request.signal.aborted) setError(copyText("The media library could not be reached."));
     }
-  }, [api, projectId]);
+  }, [api, projectId, language, copyText]);
   useEffect(() => {
     setItems(null);
     void load();
@@ -144,41 +149,51 @@ export function MediaLibrary({
   }, [stream, projectId, load]);
   const {
     jobs,
+    sampledIds,
     observeWindow,
     refreshWindow,
     retry,
     retrying,
     error: inspectionError,
   } = useLibraryInspection(projectId, jobApi, stream);
-  const lastStatuses = useRef<{ projectId: string; statuses: Map<string, string> } | null>(null);
-  const [changes, setChanges] = useState<{
-    projectId: string;
-    entries: { id: string; name: string | null; label: string }[];
-  } | null>(null);
+  const lastStatuses = useRef(new Map<string, { label: string; sampled: boolean }>());
+  const pendingChanges = useRef(
+    new Map<string, { id: string; name: string | null; label: string }>(),
+  );
+  const announcementTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [changes, setChanges] = useState<
+    readonly { id: string; name: string | null; label: string }[]
+  >([]);
+  useEffect(() => () => clearTimeout(announcementTimer.current), []);
   useEffect(() => {
-    if (!items) {
-      lastStatuses.current = null;
-      setChanges(null);
-      return;
-    }
+    if (!items) return;
     const previous = lastStatuses.current;
-    const statuses = new Map<string, string>();
-    const entries = [];
+    const statuses = new Map<string, { label: string; sampled: boolean }>();
+    let changed = false;
     for (const item of items) {
       const readiness = dedicated ? mediaReadiness(item, jobs[item.id], demo) : undefined;
-      const label = readiness ? readinessLabels[readiness][0] : libraryStatus(item);
-      statuses.set(item.id, label);
-      const old = previous?.projectId === projectId ? previous.statuses.get(item.id) : undefined;
-      if (old && old !== label)
-        entries.push({
-          id: item.id,
-          name: item.displayFilename,
-          label: readiness ? readinessLabels[readiness][arabic ? 1 : 0] : copyText(label),
-        });
+      const label = readiness ?? libraryStatus(item);
+      const sampled = Boolean(readiness && sampledIds.has(item.id));
+      const old = previous.get(item.id);
+      statuses.set(item.id, { label, sampled });
+      // The durable row can precede its first job response, including after paging or filtering.
+      if (!old || old.label === label || (!old.sampled && sampled)) continue;
+      changed = true;
+      pendingChanges.current.set(item.id, {
+        id: item.id,
+        name: item.displayFilename,
+        label: readiness ? readinessLabels[readiness][arabic ? 1 : 0] : copyText(label),
+      });
     }
-    lastStatuses.current = { projectId, statuses };
-    if (entries.length) setChanges({ projectId, entries });
-  }, [arabic, copyText, dedicated, demo, items, jobs, projectId]);
+    lastStatuses.current = statuses;
+    if (changed && announcementTimer.current === undefined) {
+      announcementTimer.current = setTimeout(() => {
+        announcementTimer.current = undefined;
+        setChanges([...pendingChanges.current.values()]);
+        pendingChanges.current.clear();
+      }, 100);
+    }
+  }, [arabic, copyText, dedicated, demo, items, jobs, sampledIds]);
   const base = `${demo ? "/demo" : ""}/projects/${encodeURIComponent(projectId)}`;
   const visible = items?.filter((item) => {
     const matches = (item.displayFilename ?? "")
@@ -214,7 +229,7 @@ export function MediaLibrary({
   return (
     <section
       className={dedicated ? "min-w-0" : "mt-8 min-w-0"}
-      aria-label={arabic ? "مكتبة الوسائط" : "Media Library"}
+      aria-label={copyText("Media Library")}
     >
       <div
         role="status"
@@ -222,35 +237,38 @@ export function MediaLibrary({
         aria-label={copyText("Media status updates")}
         className="sr-only"
       >
-        {changes?.projectId === projectId &&
-          changes.entries.map(({ id, name, label }) => (
-            <div key={id}>
-              <bdi dir="auto" lang={contentLanguage(name ?? "")}>
-                {displayTextOr(name ?? "", copyText("Untitled media"))}
-              </bdi>
-              : {label}
-            </div>
-          ))}
+        {changes.map(({ id, name, label }) => (
+          <div key={id}>
+            <bdi dir="auto" lang={contentLanguage(name ?? "")}>
+              {displayTextOr(name ?? "", copyText("Untitled media"))}
+            </bdi>
+            : {label}
+          </div>
+        ))}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-ui-8">
         {dedicated ? (
-          <p role="status" className="ui-label text-text-secondary">
+          <p className="ui-label text-text-secondary">
             {items &&
+              visible &&
               (arabic
-                ? `الملفات: ${visible?.length.toLocaleString("ar")}`
-                : `${visible?.length} of ${items.length} files`)}
+                ? copyText("{visible} files", { visible: visible.length.toLocaleString("ar") })
+                : copyText("{visible} of {total} files", {
+                    visible: visible.length,
+                    total: items.length,
+                  }))}
           </p>
         ) : (
-          <h2 className="text-lg font-semibold">{arabic ? "مكتبة الوسائط" : "Media Library"}</h2>
+          <h2 className="text-lg font-semibold">{copyText("Media Library")}</h2>
         )}
         <div className="flex flex-wrap gap-ui-8">
           {!dedicated && (
             <>
               <Button size="md" asChild>
-                <a href={`${base}/media`}>{arabic ? "فتح المكتبة" : "Open media library"}</a>
+                <a href={`${base}/media`}>{copyText("Open media library")}</a>
               </Button>
               <Button size="md" asChild>
-                <a href={`${base}/runs`}>{arabic ? "سجل التشغيل" : "AI runs"}</a>
+                <a href={`${base}/runs`}>{copyText("AI runs")}</a>
               </Button>
             </>
           )}
@@ -262,7 +280,7 @@ export function MediaLibrary({
               refreshWindow();
             }}
           >
-            {arabic ? "تحديث المكتبة" : "Refresh library"}
+            {copyText("Refresh library")}
           </Button>
         </div>
       </div>
@@ -270,8 +288,8 @@ export function MediaLibrary({
         <div className="mt-ui-12 flex flex-wrap items-end gap-ui-12">
           <div className="min-w-0 flex-1 basis-48">
             <SearchField
-              label={arabic ? "البحث في الوسائط" : "Search media"}
-              placeholder={arabic ? "ابحث عن فيديو" : "Find a video"}
+              label={copyText("Search media")}
+              placeholder={copyText("Find a video")}
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -280,7 +298,7 @@ export function MediaLibrary({
             />
           </div>
           <Select
-            label={arabic ? "الحالة" : "Status"}
+            label={copyText("Status")}
             ref={statusFilterRef}
             aria-describedby={demo ? undefined : statusCoverageId}
             value={filter}
@@ -289,7 +307,7 @@ export function MediaLibrary({
               setPage(0);
             }}
           >
-            <option value="all">{arabic ? "كل الحالات" : "All statuses"}</option>
+            <option value="all">{copyText("All statuses")}</option>
             {Object.entries(readinessLabels).map(([value, labels]) => (
               <option key={value} value={value}>
                 {labels[arabic ? 1 : 0]}
@@ -297,31 +315,31 @@ export function MediaLibrary({
             ))}
           </Select>
           <Select
-            label={arabic ? "النوع" : "Type"}
+            label={copyText("Type")}
             value={kind}
             onChange={(event) => {
               setKind(event.target.value);
               setPage(0);
             }}
           >
-            <option value="all">{arabic ? "كل الأنواع" : "All types"}</option>
-            <option value="video">{arabic ? "فيديو" : "Video"}</option>
-            <option value="audio">{arabic ? "صوت" : "Audio"}</option>
-            <option value="image">{arabic ? "صورة" : "Image"}</option>
+            <option value="all">{copyText("All types")}</option>
+            <option value="video">{copyText("Video")}</option>
+            <option value="audio">{copyText("Audio")}</option>
+            <option value="image">{copyText("Image")}</option>
           </Select>
           <Select
-            label={arabic ? "الترتيب" : "Sort"}
+            label={copyText("Sort")}
             value={sort}
             onChange={(event) => {
               setSort(event.target.value);
               setPage(0);
             }}
           >
-            <option value="newest">{arabic ? "الأحدث أولًا" : "Newest first"}</option>
-            <option value="name">{arabic ? "اسم الملف" : "Filename"}</option>
+            <option value="newest">{copyText("Newest first")}</option>
+            <option value="name">{copyText("Filename")}</option>
           </Select>
           <SegmentedControl
-            label={arabic ? "طريقة العرض" : "Media layout"}
+            label={copyText("Media layout")}
             value={layout}
             onValueChange={setLayout}
             options={[
@@ -330,7 +348,7 @@ export function MediaLibrary({
                 label: (
                   <span className="flex items-center gap-ui-4">
                     <LayoutGrid size={16} aria-hidden="true" />
-                    {arabic ? "شبكة" : "Grid"}
+                    {copyText("Grid")}
                   </span>
                 ),
               },
@@ -339,7 +357,7 @@ export function MediaLibrary({
                 label: (
                   <span className="flex items-center gap-ui-4">
                     <List size={16} aria-hidden="true" />
-                    {arabic ? "قائمة" : "List"}
+                    {copyText("List")}
                   </span>
                 ),
               },
@@ -347,9 +365,9 @@ export function MediaLibrary({
           />
           {!demo && (
             <p id={statusCoverageId} className="ui-caption basis-full text-text-secondary">
-              {arabic
-                ? "تعتمد حالات الفحص المباشرة على الملفات التي فُتحت صفحاتها. اعرض كل الحالات لتصفّح بقية الملفات."
-                : "Live inspection statuses reflect pages you’ve opened. Choose All statuses to browse the remaining files."}
+              {copyText(
+                "Live inspection statuses reflect pages you’ve opened. Choose All statuses to browse the remaining files.",
+              )}
             </p>
           )}
         </div>
@@ -358,15 +376,15 @@ export function MediaLibrary({
         <div className="mt-ui-16" role="alert">
           <ErrorState
             context="media"
-            title={arabic ? "تعذّر تحميل الوسائط" : "Media could not be loaded"}
+            title={copyText("Media could not be loaded")}
             description={
-              <bdi dir="auto" lang={contentLanguage(copyText(error))}>
-                {displayText(copyText(error))}
+              <bdi dir="auto" lang={language}>
+                {error}
               </bdi>
             }
             action={
               <Button size="md" onClick={() => void load()}>
-                {arabic ? "إعادة المحاولة" : copyText("Retry")}
+                {copyText("Retry")}
               </Button>
             }
           />
@@ -381,7 +399,7 @@ export function MediaLibrary({
       )}
       {items === null && !error && (
         <div className="mt-ui-16 grid gap-ui-12 sm:grid-cols-2" role="status">
-          <span className="sr-only">{arabic ? "جارٍ تحميل الوسائط" : "Loading media…"}</span>
+          <span className="sr-only">{copyText("Loading media…")}</span>
           <Skeleton />
           <Skeleton />
         </div>
@@ -390,21 +408,9 @@ export function MediaLibrary({
         <EmptyState
           className="mt-ui-16"
           context={items?.length ? "search" : "media"}
-          title={
-            items?.length
-              ? arabic
-                ? "لا توجد نتائج"
-                : "No matching media"
-              : arabic
-                ? "لا توجد وسائط"
-                : "No source videos"
-          }
+          title={items?.length ? copyText("No matching media") : copyText("No source videos")}
           description={
-            items?.length
-              ? arabic
-                ? "غيّر البحث أو الحالة."
-                : "Change the search or status filter."
-              : emptyDescription
+            items?.length ? copyText("Change the search or status filter.") : emptyDescription
           }
         />
       )}
@@ -412,7 +418,7 @@ export function MediaLibrary({
         <ul
           ref={resultsRef}
           tabIndex={-1}
-          aria-label={arabic ? "ملفات المشروع" : "Source files"}
+          aria-label={copyText("Source files")}
           className={
             layout === "list"
               ? "mt-ui-16 grid min-w-0 gap-ui-8"
@@ -454,21 +460,21 @@ export function MediaLibrary({
       )}
       {pages > 1 && (
         <nav
-          aria-label={arabic ? "صفحات الوسائط" : "Media pages"}
+          aria-label={copyText("Media pages")}
           className="mt-ui-16 flex flex-wrap items-center gap-ui-12"
         >
           <Button size="md" disabled={pageIndex === 0} onClick={() => changePage(pageIndex - 1)}>
-            {arabic ? "السابق" : "Previous"}
+            {copyText("Previous")}
           </Button>
           <p role="status" className="ui-label text-text-secondary">
-            {arabic ? `صفحة ${pageIndex + 1} من ${pages}` : `Page ${pageIndex + 1} of ${pages}`}
+            {copyText("Page {page} of {pages}", { page: pageIndex + 1, pages })}
           </p>
           <Button
             size="md"
             disabled={pageIndex === pages - 1}
             onClick={() => changePage(pageIndex + 1)}
           >
-            {arabic ? "التالي" : "Next"}
+            {copyText("Next")}
           </Button>
         </nav>
       )}
@@ -506,13 +512,11 @@ export function MediaCard({
   onRetry?: (() => void) | undefined;
 }) {
   const copyText = useMediaCopy();
-  const arabic = useArabicMedia();
+  const { language } = usePreferences();
+  const arabic = language === "ar";
   const status = libraryStatus(item);
   const filenameId = useId();
-  const filename = displayTextOr(
-    item.displayFilename ?? "",
-    arabic ? "وسائط بلا عنوان" : copyText("Untitled media"),
-  );
+  const filename = displayTextOr(item.displayFilename ?? "", copyText("Untitled media"));
   const previewTarget = useRef<HTMLButtonElement>(null);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [preview, setPreview] = useState<MediaPreview | null>(null);
@@ -543,7 +547,13 @@ export function MediaCard({
     if (!mounted.current || signal.aborted) return false;
     setLoading(false);
     if (!result?.ok) {
-      setError(result?.message ?? "The preview could not be loaded.");
+      setError(
+        localizeWorkspaceMessage(
+          result?.message ?? "",
+          language,
+          copyText("The preview could not be loaded."),
+        ),
+      );
       return false;
     }
     setPreview(result.data);
@@ -552,7 +562,7 @@ export function MediaCard({
     setSpriteFailed(false);
     setError(null);
     return result.data.proxy.available;
-  }, [api, projectId, item.id, previewQueue]);
+  }, [api, projectId, item.id, previewQueue, language, copyText]);
   useEffect(() => {
     mounted.current = true;
     let observer: IntersectionObserver | undefined;
@@ -633,7 +643,11 @@ export function MediaCard({
         ref={previewTarget}
         disabled={status !== "Ready"}
         aria-busy={loading || undefined}
-        aria-label={arabic ? undefined : `Play proxy for ${isolateText(filename)}`}
+        aria-label={
+          arabic
+            ? undefined
+            : copyText("Play proxy for {filename}", { filename: isolateText(filename) })
+        }
         aria-labelledby={arabic ? `${filenameId}-play ${filenameId}` : undefined}
         className={`relative block w-full overflow-hidden bg-surface-sunken text-text-secondary focus-visible:outline-offset-[-3px] disabled:cursor-default ${compact && !list ? "aspect-[2.9]" : "aspect-video"}`}
         onClick={() => void openPlayer()}
@@ -696,7 +710,7 @@ export function MediaCard({
             dir="ltr"
             className="absolute end-2 bottom-2 rounded-4 bg-surface-sunken px-ui-4 py-0.5 font-mono text-xs text-text-primary"
           >
-            {formatDuration(item.duration)}
+            {copyText(formatDuration(item.duration))}
           </bdi>
         )}
       </button>
@@ -753,10 +767,10 @@ export function MediaCard({
             <p className="ui-caption mt-ui-4 text-text-secondary">
               {
                 {
-                  queued: arabic ? "بانتظار الفحص" : "Waiting for inspection",
-                  probing: arabic ? "جارٍ فحص مسارات الفيديو" : "Probing video streams",
-                  transcribing: arabic ? "جارٍ تفريغ الكلام" : "Transcribing speech",
-                  processing: arabic ? "جارٍ إعداد المعاينة" : "Preparing preview",
+                  queued: copyText("Waiting for inspection"),
+                  probing: copyText("Probing video streams"),
+                  transcribing: copyText("Transcribing speech"),
+                  processing: copyText("Preparing preview"),
                   ready: "",
                   failed: "",
                 }[readiness]
@@ -798,7 +812,7 @@ export function MediaCard({
               onRetry();
             }}
           >
-            {arabic ? "إعادة الفحص" : copyText("Retry inspection")}
+            {copyText("Retry inspection")}
           </Button>
         )}
         {error ? (

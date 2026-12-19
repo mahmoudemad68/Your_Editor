@@ -1,5 +1,6 @@
 "use client";
 
+import { localizeCapabilityMessage } from "./capability-copy";
 import { useEditorCopy } from "./copy";
 
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
@@ -551,7 +552,11 @@ export function EditorWorkspace({
   const redoAvailability = history?.availability.redoTimeline;
   const historyBlocked = stored ? guard("history") : null;
   const undoReason = !undoAvailability?.available
-    ? copyText(undoAvailability?.message ?? "Undo is not available here.") +
+    ? localizeCapabilityMessage(
+        undoAvailability?.message ?? "",
+        language,
+        copyText(undoAvailability?.message ?? "Undo is not available here."),
+      ) +
       (mode === "live"
         ? ` ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
         : "")
@@ -559,7 +564,11 @@ export function EditorWorkspace({
       ? copyText("Nothing to undo.")
       : historyBlocked;
   const redoReason = !redoAvailability?.available
-    ? copyText(redoAvailability?.message ?? "Redo is not available here.")
+    ? localizeCapabilityMessage(
+        redoAvailability?.message ?? "",
+        language,
+        copyText(redoAvailability?.message ?? "Redo is not available here."),
+      )
     : controller.redoDepth === 0
       ? copyText("Nothing to redo.")
       : historyBlocked;
@@ -691,14 +700,19 @@ export function EditorWorkspace({
             <dl className="ui-caption grid grid-cols-[auto_1fr] gap-x-ui-12 gap-y-ui-4 text-text-primary">
               <dt>{copyText("Your draft is based on")}</dt>
               <dd className="timecode">
-                state {stored.stateSha256.slice(-8)} · {controller.clips.length} clips ·{" "}
-                {seconds(stored.timeline.composition.durationUs)} s
+                {copyText("state {hash} · {count} clips · {duration} s", {
+                  hash: stored.stateSha256.slice(-8),
+                  count: controller.clips.length,
+                  duration: seconds(stored.timeline.composition.durationUs),
+                })}
               </dd>
               <dt>{copyText("Saved version now")}</dt>
               <dd className="timecode">
-                state {review.stateSha256.slice(-8)} ·{" "}
-                {review.timeline.tracks.flatMap((track) => track.clips).length} clips ·{" "}
-                {seconds(review.timeline.composition.durationUs)} s
+                {copyText("state {hash} · {count} clips · {duration} s", {
+                  hash: review.stateSha256.slice(-8),
+                  count: review.timeline.tracks.flatMap((track) => track.clips).length,
+                  duration: seconds(review.timeline.composition.durationUs),
+                })}
               </dd>
             </dl>
           ) : null}
@@ -1019,7 +1033,7 @@ export function EditorWorkspace({
         );
       }}
       onShortcuts={() => setShortcutsOpen(true)}
-      menuFooter="Edits keep clip placement; ripple is off."
+      menuFooter={copyText("Edits keep clip placement; ripple is off.")}
     />
   ) : clearedLayout ? (
     <div aria-hidden="true" className="flex-1 border-t border-border-default bg-bg" />

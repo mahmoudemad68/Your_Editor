@@ -1,6 +1,8 @@
 "use client";
 
 import { contentLanguage } from "../text/content-language";
+import { useMediaCopy } from "../media/copy";
+import { localizeCapabilityMessage } from "./capability-copy";
 import { useEditorCopy } from "./copy";
 
 import {
@@ -18,7 +20,7 @@ import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from
 import type { AnalysisPort, TranscriptView } from "../../contracts/analysis-port";
 import type { LibraryItem, MediaLibraryApi } from "../../media-library-contract";
 import { cn } from "../cn";
-import { useMessages } from "../i18n";
+import { localizeWorkspaceMessage, useMessages } from "../i18n";
 import Link from "../locale-link";
 import { displayTextOr } from "../text/display-text";
 import { Button, IconButton } from "../ui/button";
@@ -143,7 +145,7 @@ function MediaPanel({
           setState("idle");
         } else {
           setState("error");
-          setMessage(result.message);
+          setMessage(localizeWorkspaceMessage(result.message, t.language));
         }
       });
     };
@@ -153,7 +155,7 @@ function MediaPanel({
       stop?.();
       request?.abort();
     };
-  }, [demoMedia, media, projectId, needsLoad, setItems]);
+  }, [demoMedia, media, projectId, needsLoad, setItems, t.language]);
 
   const filtered = useMemo(
     () =>
@@ -294,6 +296,8 @@ function AnalysisPanel({
   onSeekSource: (sourceUs: bigint) => void;
 }) {
   const copyText = useEditorCopy();
+  const mediaCopy = useMediaCopy();
+  const { language } = useMessages();
   const [transcript, setTranscript] = useState<TranscriptView | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const sourceId = clip?.sourceId ?? null;
@@ -307,10 +311,17 @@ function AnalysisPanel({
       .then((outcome) => {
         if (controller.signal.aborted || outcome.kind === "cancelled") return;
         if (outcome.kind === "success") setTranscript(outcome.data.transcript);
-        else setMessage(outcome.message);
+        else
+          setMessage(
+            localizeCapabilityMessage(
+              outcome.message,
+              language,
+              mediaCopy("Analysis is not available."),
+            ),
+          );
       });
     return () => controller.abort();
-  }, [analysis, projectId, sourceId]);
+  }, [analysis, projectId, sourceId, language, mediaCopy]);
   if (!analysis)
     return (
       <Unavailable

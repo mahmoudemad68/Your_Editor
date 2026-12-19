@@ -35,6 +35,27 @@ export function autoDir(value: string): "auto" | undefined {
  * and Arabic. Product data (project names, emails, server messages) is never translated.
  */
 const en = {
+  ui: {
+    queued: "Queued",
+    processing: "Processing",
+    ready: "Ready",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    demo: "Demo",
+    working: "Working…",
+    complete: "Complete",
+    pending: "Pending",
+    current: "In progress",
+  },
+  boundary: {
+    landscapeAspect: "Landscape 16:9",
+    loadTitle: "This page could not be shown",
+    loadBody:
+      "Something went wrong while loading it. Try again, or go back and continue from there.",
+    notFoundTitle: "Page not found",
+    notFoundBody: "This page does not exist, or you do not have access to it.",
+    loadingLabel: "Loading page",
+  },
   locale: "en-US",
   common: {
     cancel: "Cancel",
@@ -474,6 +495,26 @@ const en = {
 export type Messages = typeof en;
 
 const ar: Messages = {
+  ui: {
+    queued: "في قائمة الانتظار",
+    processing: "جارٍ المعالجة",
+    ready: "جاهز",
+    failed: "فشل",
+    cancelled: "أُلغي",
+    demo: "تجريبي",
+    working: "جارٍ العمل…",
+    complete: "مكتمل",
+    pending: "قيد الانتظار",
+    current: "قيد التنفيذ",
+  },
+  boundary: {
+    landscapeAspect: "أفقي 16:9",
+    loadTitle: "تعذّر عرض هذه الصفحة",
+    loadBody: "حدث خطأ أثناء تحميل الصفحة. حاول مجددًا أو ارجع وتابع من هناك.",
+    notFoundTitle: "الصفحة غير موجودة",
+    notFoundBody: "هذه الصفحة غير موجودة أو ليس لديك إذن بالوصول إليها.",
+    loadingLabel: "جارٍ تحميل الصفحة",
+  },
   locale: "ar",
   common: {
     cancel: "إلغاء",
@@ -843,11 +884,7 @@ const ar: Messages = {
     change: {
       opening: ["المقطع الافتتاحي", "يتضمّن التوقف في البداية", "تم اقتطاع التوقف في البداية"],
       length: ["مدة الخط الزمني", "المدة الكاملة للعينة", "مقطع مدته ٤٥ ثانية"],
-      captions: [
-        "مسار الترجمة النصية",
-        "لا يوجد مسار ترجمة نصية",
-        "أُضيفت ترجمة نصية متزامنة مع المصدر",
-      ],
+      captions: ["مسار الترجمة", "لا يوجد مسار للترجمة", "أُضيفت ترجمة متزامنة مع المصدر"],
     },
     stages: [
       "قراءة أدلة المصدر",
@@ -903,16 +940,36 @@ const ar: Messages = {
   },
 };
 
-const workspaceFailures = {
+export const workspaceFailures = {
   "The Project service is unavailable.": "خدمة المشاريع غير متاحة.",
   "The Project service could not be reached.": "تعذّر الاتصال بخدمة المشاريع.",
   "The project could not be loaded.": "تعذّر تحميل المشروع.",
+  "The request was not completed.": "لم يكتمل الطلب.",
+  "Object storage is unavailable.": "خدمة تخزين الملفات غير متاحة.",
+  "The media service is unavailable.": "خدمة الوسائط غير متاحة.",
+  "You cannot rename this.": "لا يمكنك إعادة تسمية هذا المشروع.",
+  "Busy.": "الخدمة مشغولة. حاول مجددًا.",
+
+  "Sign in is required.": "يجب تسجيل الدخول.",
+  "The Project changed since it was loaded.": "تغيّر المشروع منذ تحميله.",
+  "Only an Owner can delete a Project.": "يمكن للمالك وحده حذف المشروع.",
 } as const;
 
-export function localizeWorkspaceMessage(message: string, language: Language): string {
-  return language === "ar" && Object.hasOwn(workspaceFailures, message)
-    ? workspaceFailures[message as keyof typeof workspaceFailures]
-    : message;
+const refusedItem = {
+  en: "This item is not available.",
+  ar: "هذا العنصر غير متاح.",
+} satisfies Record<Language, string>;
+
+export function localizeWorkspaceMessage(
+  message: string,
+  language: Language,
+  fallback = language === "ar"
+    ? workspaceFailures["The request was not completed."]
+    : "The request was not completed.",
+): string {
+  if (message === "DEMO_ID_REFUSAL") return refusedItem[language];
+  if (!Object.hasOwn(workspaceFailures, message)) return fallback;
+  return language === "ar" ? workspaceFailures[message as keyof typeof workspaceFailures] : message;
 }
 
 const catalogs: Record<Language, Messages> = { en, ar };
