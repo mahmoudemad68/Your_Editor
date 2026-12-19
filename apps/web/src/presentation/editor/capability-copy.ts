@@ -1,6 +1,10 @@
-import type { UnavailableReason } from "../../contracts/capability-outcome";
+import type {
+  CapabilityMessageParameters,
+  UnavailableReason,
+} from "../../contracts/capability-outcome";
 import { localizeWorkspaceMessage } from "../i18n";
 import type { Language } from "../preferences";
+import { formatCopy } from "./copy";
 
 export const capabilityEnglish = {
   PLANNER_NOT_CONFIGURED:
@@ -24,8 +28,11 @@ export function localizeCapabilityMessage(
   message: string,
   language: Language,
   fallback?: string,
+  parameters?: CapabilityMessageParameters,
 ): string {
   const copy = language === "ar" ? capabilityArabic : capabilityEnglish;
-  if (Object.hasOwn(copy, message)) return copy[message as UnavailableReason];
-  return localizeWorkspaceMessage(message, language, fallback);
+  const template = Object.hasOwn(copy, message)
+    ? copy[message as UnavailableReason]
+    : localizeWorkspaceMessage(message, language, fallback);
+  return formatCopy(template, parameters);
 }

@@ -40,12 +40,14 @@ export interface LiveTransports {
   ) => Promise<ApiResult<unknown>>;
 }
 
+const noMessageParameters = Object.freeze({});
+
 const off = (reason: UnavailableReason): CapabilityAvailability =>
-  unavailableCapability(reason, reason);
+  unavailableCapability(reason, reason, noMessageParameters);
 
 /** Live result for a capability with no backend. */
 function live<T>(reason: UnavailableReason): Promise<CapabilityOutcome<T>> {
-  return Promise.resolve(unavailable<T>(reason, reason));
+  return Promise.resolve(unavailable<T>(reason, reason, noMessageParameters));
 }
 
 const DEMO_ID_REFUSAL = "DEMO_ID_REFUSAL";

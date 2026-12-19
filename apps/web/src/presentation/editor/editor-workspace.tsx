@@ -556,6 +556,7 @@ export function EditorWorkspace({
         undoAvailability?.message ?? "",
         language,
         copyText(undoAvailability?.message ?? "Undo is not available here."),
+        undoAvailability?.parameters,
       ) +
       (mode === "live"
         ? ` ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
@@ -568,6 +569,7 @@ export function EditorWorkspace({
         redoAvailability?.message ?? "",
         language,
         copyText(redoAvailability?.message ?? "Redo is not available here."),
+        redoAvailability?.parameters,
       )
     : controller.redoDepth === 0
       ? copyText("Nothing to redo.")

@@ -534,7 +534,7 @@ export type EditorCopyKey = keyof typeof editorArabicCopy;
 type Values = Record<string, string | number>;
 const secondsPlural = new Intl.PluralRules("ar");
 
-function formatCopy(template: string, values?: Values) {
+export function formatCopy(template: string, values?: Readonly<Values>) {
   return values
     ? template.replace(/\{(\w+)\}/g, (match, key: string) => String(values[key] ?? match))
     : template;

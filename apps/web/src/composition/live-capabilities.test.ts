@@ -107,9 +107,13 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     available: false,
     reason: "PLANNER_NOT_CONFIGURED",
     message: (start as { message: string }).message,
+    parameters: {},
   });
 
-  const expectations: [Promise<{ kind: string; reason?: string; message?: string }>, string][] = [
+  const expectations: [
+    Promise<{ kind: string; reason?: string; message?: string; parameters?: unknown }>,
+    string,
+  ][] = [
     [live.agent.readRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
     [live.agent.cancelRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
     [live.history.listRuns(PROJECT), "NO_BACKEND_API"],
@@ -142,6 +146,7 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     assert.equal(outcome.kind, "unavailable");
     assert.equal(outcome.reason, reason);
     assert.equal(outcome.message, reason);
+    assert.deepEqual(outcome.parameters, {});
     assert.equal(fixtureText.includes(JSON.stringify(outcome)), false);
   }
   assert.deepEqual(calls, [], "unavailable capabilities make no request");

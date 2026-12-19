@@ -33,6 +33,14 @@ export type UnavailableReason =
   /** The demo has no prepared result for this combination; it will not invent one. */
   | "NO_PREPARED_RESULT";
 
+export type CapabilityMessageParameters = Readonly<Record<string, string | number>>;
+
+type CapabilityMessage = {
+  /** Stable copy key for live availability, or the existing safe message for other adapters. */
+  readonly message: string;
+  readonly parameters?: CapabilityMessageParameters;
+};
+
 export interface CallOptions {
   /** Aborting resolves the call with `cancelled`. It does not roll back accepted work. */
   readonly signal?: AbortSignal;
@@ -44,7 +52,7 @@ export interface CallOptions {
  */
 export type CapabilityOutcome<T> =
   | { readonly kind: "success"; readonly data: T }
-  | { readonly kind: "unavailable"; readonly reason: UnavailableReason; readonly message: string }
+  | ({ readonly kind: "unavailable"; readonly reason: UnavailableReason } & CapabilityMessage)
   | { readonly kind: "conflict"; readonly message: string }
   /** No valid session (HTTP 401). Presentation starts re-authentication, not a permission notice. */
   | { readonly kind: "unauthenticated"; readonly message: string }
@@ -66,7 +74,7 @@ export type CapabilityOutcome<T> =
 
 export type CapabilityAvailability =
   | { readonly available: true }
-  | { readonly available: false; readonly reason: UnavailableReason; readonly message: string };
+  | ({ readonly available: false; readonly reason: UnavailableReason } & CapabilityMessage);
 
 export const success = <T>(data: T): CapabilityOutcome<T> => ({ kind: "success", data });
 
@@ -75,10 +83,12 @@ export const cancelled = <T>(): CapabilityOutcome<T> => ({ kind: "cancelled" });
 export const unavailable = <T>(
   reason: UnavailableReason,
   message: string,
+  parameters?: CapabilityMessageParameters,
 ): CapabilityOutcome<T> => ({
   kind: "unavailable",
   reason,
   message,
+  ...(parameters ? { parameters } : {}),
 });
 
 export const notFound = <T>(message = "This item is not available."): CapabilityOutcome<T> => ({
@@ -90,8 +100,9 @@ export const notFound = <T>(message = "This item is not available."): Capability
 export function unavailableCapability(
   reason: UnavailableReason,
   message: string,
+  parameters?: CapabilityMessageParameters,
 ): CapabilityAvailability {
-  return { available: false, reason, message };
+  return { available: false, reason, message, ...(parameters ? { parameters } : {}) };
 }
 
 export const AVAILABLE: CapabilityAvailability = Object.freeze({ available: true });

@@ -317,6 +317,7 @@ function AnalysisPanel({
               outcome.message,
               language,
               mediaCopy("Analysis is not available."),
+              outcome.kind === "unavailable" ? outcome.parameters : undefined,
             ),
           );
       });

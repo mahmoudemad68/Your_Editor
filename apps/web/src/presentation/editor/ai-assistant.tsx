@@ -157,7 +157,12 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
   const availability = agent?.availability.startFromPrompt;
   const message =
     availability && !availability.available
-      ? localizeCapabilityMessage(availability.message, language, copyText(availability.message))
+      ? localizeCapabilityMessage(
+          availability.message,
+          language,
+          copyText(availability.message),
+          availability.parameters,
+        )
       : copyText("AI planning is not configured for this workspace.");
   const reason =
     availability && !availability.available ? availability.reason : "PLANNER_NOT_CONFIGURED";

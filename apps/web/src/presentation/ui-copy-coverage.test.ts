@@ -3,6 +3,7 @@ import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
+import { unavailableCapability } from "../contracts/capability-outcome";
 import { localizeWorkspaceMessage, messagesFor, workspaceFailures } from "./i18n";
 import { editorArabicCopy } from "./editor/copy";
 import {
@@ -80,6 +81,12 @@ const exceptionGroups: readonly (readonly [
   texts: readonly string[],
   reason: string,
 ])[] = [
+  [
+    "src/presentation/ui-copy-coverage.test.ts",
+    "unavailableCapability",
+    ["PARAMETER_FIXTURE"],
+    "Synthetic key for the capability formatter test",
+  ],
   [
     "src/presentation/auth-screen.test.tsx",
     "message",
@@ -902,4 +909,18 @@ test("capability keys resolve in both locales, including the demo identifier ref
   }
   assert.equal(localizeCapabilityMessage("DEMO_ID_REFUSAL", "en"), "This item is not available.");
   assert.equal(localizeCapabilityMessage("DEMO_ID_REFUSAL", "ar"), "هذا العنصر غير متاح.");
+});
+
+test("capability message parameters reach the localized formatter", () => {
+  const availability = unavailableCapability("NO_WEB_ROUTE", "PARAMETER_FIXTURE", { count: 3 });
+  assert.equal(availability.available, false);
+  if (availability.available) return;
+  assert.equal(
+    localizeCapabilityMessage(availability.message, "en", "{count} steps", availability.parameters),
+    "3 steps",
+  );
+  assert.equal(
+    localizeCapabilityMessage(availability.message, "ar", "{count} خطوات", availability.parameters),
+    "3 خطوات",
+  );
 });
