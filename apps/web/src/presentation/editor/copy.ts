@@ -520,6 +520,9 @@ export const editorArabicCopy = {
   "The demo has no prepared result for this action.":
     "لا توجد نتيجة مُعدّة مسبقًا لهذا الإجراء في العرض التجريبي.",
   "The editing request could not be completed. Try again.": "تعذّر إكمال طلب التحرير. حاول مجددًا.",
+  "Enter non-negative seconds with at most six decimal places.":
+    "أدخل عدد ثوانٍ غير سالب، بست منازل عشرية على الأكثر.",
+  "No caption command is available to undo.": "لا يوجد إجراء ترجمة يمكن التراجع عنه.",
   "The edit could not be completed.": "تعذّر إكمال التعديل.",
   "Access revoked.": "أُلغيت صلاحية الوصول.",
   "Timeline not found": "الخط الزمني غير موجود",

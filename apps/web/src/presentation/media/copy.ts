@@ -261,6 +261,12 @@ export const mediaArabicCopy = {
   Ready: "جاهز",
   Processing: "قيد المعالجة",
   "The file is not recognized media.": "الملف ليس بتنسيق وسائط معروف.",
+  "The saved upload does not match this file.": "عملية الرفع المحفوظة لا تطابق هذا الملف.",
+  "The part URL expired.": "انتهت صلاحية رابط رفع الجزء.",
+  "The part transfer was interrupted or rejected.": "انقطع نقل الجزء أو رُفض.",
+  "The stored part was not verified.": "تعذّر التحقق من الجزء المخزّن.",
+  "The upload connection was interrupted. Resume when online.":
+    "انقطع الاتصال أثناء الرفع. استأنف الرفع عند الاتصال بالإنترنت.",
   "The upload service is unavailable.": "خدمة الرفع غير متاحة.",
   "The inspection service is unavailable.": "خدمة الفحص غير متاحة.",
   "The media inspection could not be retried.": "تعذّرت إعادة فحص الوسائط.",
