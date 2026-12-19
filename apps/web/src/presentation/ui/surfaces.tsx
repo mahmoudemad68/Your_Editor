@@ -1,3 +1,4 @@
+import { contentLanguage } from "../text/content-language";
 import { cva } from "class-variance-authority";
 import { ChevronRight, CircleAlert, Film, FolderOpen, Search, UserRound } from "lucide-react";
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
@@ -117,7 +118,11 @@ function BreadcrumbLink({
       className="inline-flex min-h-ui-24 min-w-ui-24 items-center rounded-4 px-ui-4 underline underline-offset-2 hover:text-text-primary"
     >
       {truncate ? (
-        <bdi dir="auto" className="truncate">
+        <bdi
+          dir="auto"
+          lang={typeof label === "string" ? contentLanguage(label) : undefined}
+          className="truncate"
+        >
           {label}
         </bdi>
       ) : (
@@ -130,7 +135,11 @@ function BreadcrumbLink({
       placement="below"
       describesTrigger={false}
       content={
-        <bdi dir="auto" className="wrap-anywhere">
+        <bdi
+          dir="auto"
+          lang={typeof label === "string" ? contentLanguage(label) : undefined}
+          className="wrap-anywhere"
+        >
           {label}
         </bdi>
       }

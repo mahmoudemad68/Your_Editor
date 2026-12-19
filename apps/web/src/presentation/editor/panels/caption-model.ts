@@ -1,3 +1,4 @@
+import type { EditorCopy } from "../copy";
 import type { DemoPanelTimeline } from "../../../contracts/demo-panels-port";
 import type { CaptionTrack, EditorTimeline } from "../../../editor-contract";
 import { captionItems, type TimelineItem } from "../track-model";
@@ -9,9 +10,15 @@ export const CAPTION_GUIDES = {
 } as const;
 export type CaptionPlatform = keyof typeof CAPTION_GUIDES;
 
-export function safeZoneLabel(platform: CaptionPlatform) {
+export function safeZoneLabel(platform: CaptionPlatform, copyText: EditorCopy) {
   const { left, right, top, bottom } = CAPTION_GUIDES[platform];
-  return `${platform} safe-zone guide · L ${left}% · R ${right}% · T ${top}% · B ${bottom}%`;
+  return copyText("{platform} safe-zone guide · L {left}% · R {right}% · T {top}% · B {bottom}%", {
+    platform,
+    left,
+    right,
+    top,
+    bottom,
+  });
 }
 
 export const captionLanguage = (text: string) => (/\p{Script=Arabic}/u.test(text) ? "ar" : "en");

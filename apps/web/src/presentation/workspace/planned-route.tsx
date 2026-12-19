@@ -13,50 +13,25 @@ export type PlannedSection = "assets" | "fonts" | "components" | "brandKits";
  * navigation item, and shows no sample or invented data.
  */
 export function PlannedRoute({
-  title,
-  description,
   currentPath,
   backHref,
-  backLabel,
   section,
 }: {
-  title: string;
-  description: string;
   currentPath: string;
   backHref: string;
-  backLabel: string;
-  /** Navigation areas get localized copy. */
-  section?: PlannedSection;
+  section: PlannedSection;
 }) {
   return (
     <AppShell currentPath={currentPath}>
-      <PlannedContent
-        title={title}
-        description={description}
-        backHref={backHref}
-        backLabel={backLabel}
-        {...(section ? { section } : {})}
-      />
+      <PlannedContent backHref={backHref} section={section} />
     </AppShell>
   );
 }
 
-function PlannedContent({
-  title,
-  description,
-  backHref,
-  backLabel,
-  section,
-}: {
-  title: string;
-  description: string;
-  backHref: string;
-  backLabel: string;
-  section?: PlannedSection;
-}) {
+function PlannedContent({ backHref, section }: { backHref: string; section: PlannedSection }) {
   const t = useMessages();
-  const heading = section ? t.shell[section] : title;
-  const body = section ? t.planned[section] : description;
+  const heading = t.shell[section];
+  const body = t.planned[section];
   return (
     <main className="min-w-0 px-ui-16 py-ui-24 md:px-ui-32">
       <h1 className="overflow-anywhere flex flex-wrap items-center gap-ui-8 text-latin-heading-1 font-bold tracking-tight">
@@ -73,7 +48,7 @@ function PlannedContent({
       </p>
       <p className="mt-ui-24">
         <a href={backHref} className="font-medium text-text-primary underline underline-offset-4">
-          {section ? t.planned.back : backLabel}
+          {t.planned.back}
         </a>
       </p>
     </main>

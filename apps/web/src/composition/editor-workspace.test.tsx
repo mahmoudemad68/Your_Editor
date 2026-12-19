@@ -2,7 +2,16 @@ import { IDBFactory } from "fake-indexeddb";
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, JobStatusApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
@@ -12,7 +21,12 @@ import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
+import { useEditorController } from "../presentation/editor/use-editor-controller";
+import { PreferencesProvider, usePreferenceStore } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { proxyError } from "../contracts/proxy-errors";
+import { capabilityArabic, capabilityEnglish } from "../presentation/editor/capability-copy";
+import { proxyEditor } from "./editor-proxy";
 import { createLiveWorkspace } from "./live-capabilities";
 
 afterEach(cleanup);
@@ -133,6 +147,56 @@ function deferred<T>() {
     resolve = settle;
   });
   return { promise, resolve };
+}
+
+for (const intent of ["panel", "audio"] as const) {
+  test(`switching editor language keeps the timeline and in-flight ${intent} save`, async () => {
+    const live = liveWorkspace();
+    const save = deferred<string>();
+    const { result, unmount } = renderHook(
+      () => ({
+        preferences: usePreferenceStore(),
+        controller: useEditorController({
+          api: live.workspace.editor,
+          history: null,
+          projectId: PROJECT,
+          initialTimelineId: TIMELINE,
+        }),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <PreferencesProvider language="en">{children}</PreferencesProvider>
+        ),
+      },
+    );
+    try {
+      await waitFor(() => assert.equal(result.current.controller.saveState, "saved"));
+      const stored = result.current.controller.stored;
+      assert.deepEqual(live.reads, [TIMELINE]);
+      let signal: AbortSignal | undefined;
+      let pending: Promise<string | null> | undefined;
+      act(() => {
+        pending = result.current.controller.runPanelAction(intent, (active) => {
+          signal = active;
+          return save.promise;
+        });
+      });
+      assert.ok(signal);
+      assert.equal(result.current.controller.busy, true);
+      act(() => result.current.preferences.setLanguage("ar"));
+      assert.deepEqual(live.reads, [TIMELINE]);
+      assert.equal(signal.aborted, false);
+      assert.equal(result.current.controller.stored, stored);
+      await act(async () => {
+        save.resolve("saved");
+        assert.equal(await pending, "saved");
+      });
+      assert.equal(result.current.controller.busy, false);
+    } finally {
+      act(() => result.current.preferences.setLanguage("en"));
+      unmount();
+    }
+  });
 }
 
 for (const status of [404, 500]) {
@@ -868,6 +932,53 @@ test("the project bar Export opens the dialog; a completed export opens and down
   assert.equal(download.getAttribute("href"), "d");
 });
 
+test("a completed export remains downloadable and identifies the earlier saved state after an edit", async () => {
+  const completed = async () => ({
+    ok: true as const,
+    data: { jobId: MEDIA, status: "Completed" as const, attempt: 0, updatedAt: "2" },
+  });
+  const live = liveWorkspace({ startRender: completed });
+  live.workspace.editor.job = completed;
+  renderLive(live);
+  await timelineRegion();
+  await startRender();
+  const job = await screen.findByRole("region", { name: "Export job" });
+  const earlier = "This export was rendered from an earlier saved version of the timeline.";
+  assert.equal(within(job).queryByText(earlier, { selector: "p:not(.sr-only)" }), null);
+  fireEvent.click(within(job).getByRole("button", { name: "Open export" }));
+  const download = await within(job).findByRole("link", { name: "Download MP4" });
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply trim" }));
+  await within(job).findByText(earlier, { selector: "p:not(.sr-only)" });
+  assert.equal(live.edits.length, 1);
+  assert.equal(job.getAttribute("data-export-job-id"), MEDIA);
+  assert.equal(download.getAttribute("href"), "d");
+  assert.equal(within(job).getByRole("link", { name: "Download MP4" }), download);
+});
+
+test("Arabic editor copy reaches the transport, timeline, inspector and source content", async () => {
+  const live = liveWorkspace();
+  render(
+    <PreferencesProvider language="ar">
+      <WorkspaceProvider capabilities={live.workspace}>
+        <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+      </WorkspaceProvider>
+    </PreferencesProvider>,
+  );
+  const timeline = await screen.findByRole("region", { name: "الخط الزمني" });
+  assert.equal(timeline.querySelector("[data-time-direction]")?.getAttribute("dir"), "ltr");
+  assert.ok(screen.getByRole("button", { name: "الإطار السابق" }));
+  assert.ok(screen.getByRole("button", { name: "تطبيق القصّ" }));
+  assert.ok(screen.getByRole("group", { name: "مسار الفيديو" }));
+  const title = await screen.findByRole("heading", { level: 1, name: "Launch interview" });
+  assert.equal(title.querySelector("bdi")?.getAttribute("lang"), "en");
+  fireEvent.click(within(timeline).getByRole("button", { name: "إجراءات المقطع" }));
+  const menu = await screen.findByRole("menu", { name: "إجراءات مقطع 1" });
+  assert.ok(within(menu).getByText("مقطع 1", { selector: "[aria-hidden=true]" }));
+  assert.ok(screen.getByText("يبقى المقطع في موضعه بعد التعديل، ولا تتحرك المقاطع التالية."));
+  assert.ok(within(menu).getAllByRole("menuitem").length > 0);
+});
+
 test("inside a workspace the editor leaves ? to the global shortcut and its preference", async () => {
   const live = liveWorkspace();
   renderLive(live);
@@ -932,3 +1043,162 @@ test("a project name with bidi controls is displayed cleaned and isolated", asyn
   assert.equal(crumb.tagName, "BDI");
   assert.equal(crumb.getAttribute("dir"), "auto");
 });
+
+for (const language of ["en", "ar"] as const) {
+  test(`timeline load renders every capability reason and the demo ID refusal in ${language}`, async () => {
+    const copy = language === "en" ? capabilityEnglish : capabilityArabic;
+    for (const [reason, expected] of Object.entries(copy)) {
+      const live = liveWorkspace({
+        read: async () => ({ ok: false, status: 501, message: reason }),
+      });
+      render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={live.workspace}>
+            <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      const alert = await screen.findByRole("alert");
+      await within(alert).findByText(expected);
+      assert.ok(!alert.textContent?.includes(reason), alert.textContent ?? "Empty alert");
+      cleanup();
+    }
+    const live = liveWorkspace({
+      read: async () => {
+        throw new Error("Refused demo IDs must never reach the transport");
+      },
+    });
+    render(
+      <PreferencesProvider language={language}>
+        <WorkspaceProvider capabilities={live.workspace}>
+          <ManualEditor projectId={PROJECT} initialTimelineId="demo_timeline_x" />
+        </WorkspaceProvider>
+      </PreferencesProvider>,
+    );
+    await screen.findByText(
+      language === "en" ? "This item is not available." : "هذا العنصر غير متاح.",
+    );
+    assert.doesNotMatch(screen.getByRole("alert").textContent ?? "", /DEMO_ID_REFUSAL/);
+    assert.deepEqual(live.reads, []);
+  });
+
+  test(`editor proxy responses and unknown codes use safe catalogue copy in ${language}`, async () => {
+    const generic = [
+      "The editing request could not be completed. Try again.",
+      "تعذّر إكمال طلب التحرير. حاول مجددًا.",
+    ] as const;
+    const expected = [
+      [
+        400,
+        proxyError.EDITOR_INVALID_EDIT,
+        "The edit is outside the selected clip or has invalid parameters.",
+        "يقع التعديل خارج المقطع المحدد أو يتضمن قيمًا غير صالحة.",
+      ],
+      [
+        401,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        403,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        404,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        409,
+        proxyError.EDITOR_CONFLICT,
+        "The timeline changed or this operation is not available. Reload the timeline.",
+        "تغيّر الخط الزمني أو أن هذا الإجراء غير متاح. أعد تحميل الخط الزمني.",
+      ],
+      [500, proxyError.EDITOR_REQUEST_FAILED, ...generic],
+      [
+        503,
+        proxyError.EDITOR_RENDER_UNAVAILABLE,
+        "Rendering is not configured or a required service is unavailable.",
+        "لم تُضبط خدمة التصيير أو أن إحدى الخدمات المطلوبة غير متاحة.",
+      ],
+      [418, proxyError.EDITOR_REQUEST_FAILED, ...generic],
+    ] as const;
+    const previous = process.env.API_BASE_URL;
+    process.env.API_BASE_URL = "http://api.test";
+    try {
+      const request = () => new Request("http://web.test", { method: "GET" });
+      const failures: { body: ApiResult<EditorTimeline>; text: string }[] = await Promise.all(
+        expected.map(async ([status, code, en, ar]) => {
+          const response = await proxyEditor(request(), PROJECT, [TIMELINE], async () =>
+            Response.json({ message: "Private upstream sentence" }, { status }),
+          );
+          assert.equal(response.status, status);
+          const body = (await response.json()) as ApiResult<EditorTimeline>;
+          assert.deepEqual(body, { ok: false, status, message: code });
+          return { body, text: language === "en" ? en : ar };
+        }),
+      );
+      const localFailures = [
+        [
+          await proxyEditor(request(), "bad-identity", [TIMELINE]),
+          400,
+          proxyError.EDITOR_INVALID_PROJECT,
+          "Invalid project identity.",
+          "معرّف المشروع غير صالح.",
+        ],
+        [
+          await proxyEditor(request(), PROJECT, ["unsupported"]),
+          400,
+          proxyError.EDITOR_INVALID_OPERATION,
+          "Invalid editing operation.",
+          "عملية التحرير غير صالحة.",
+        ],
+        [
+          await proxyEditor(new Request("http://web.test", { method: "POST" }), PROJECT, [
+            TIMELINE,
+            "trim",
+          ]),
+          415,
+          proxyError.EDITOR_EXPECTS_JSON,
+          "Send JSON editing parameters.",
+          "أرسل معلمات التحرير بتنسيق JSON.",
+        ],
+      ] as const;
+      for (const [response, status, code, en, ar] of localFailures) {
+        assert.equal(response.status, status);
+        const body = (await response.json()) as ApiResult<EditorTimeline>;
+        assert.deepEqual(body, { ok: false, status, message: code });
+        failures.push({ body, text: language === "en" ? en : ar });
+      }
+      failures.push({
+        body: { ok: false, status: 418, message: "FUTURE_PROXY_CODE" },
+        text: generic[language === "en" ? 0 : 1],
+      });
+      failures.push({
+        body: { ok: false, status: 500, message: "Private upstream sentence" },
+        text: generic[language === "en" ? 0 : 1],
+      });
+      for (const { body, text } of failures) {
+        const live = liveWorkspace({ read: async () => body });
+        render(
+          <PreferencesProvider language={language}>
+            <WorkspaceProvider capabilities={live.workspace}>
+              <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+            </WorkspaceProvider>
+          </PreferencesProvider>,
+        );
+        const alert = await screen.findByRole("alert");
+        await within(alert).findByText(text);
+        if (!body.ok) assert.ok(!alert.textContent?.includes(body.message));
+        cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env.API_BASE_URL;
+      else process.env.API_BASE_URL = previous;
+    }
+  });
+}

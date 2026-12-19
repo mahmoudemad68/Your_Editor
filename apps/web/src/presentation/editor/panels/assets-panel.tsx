@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "../copy";
+
 import { useEffect, useState } from "react";
 import type { AssetsPort, AssetSummary } from "../../../contracts/assets-port";
 import { displayText } from "../../text/display-text";
@@ -14,6 +16,7 @@ const BRAND = [
 ];
 
 function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsPort | null }) {
+  const copyText = useEditorCopy();
   const [outcome, setOutcome] = useState<{
     items: readonly AssetSummary[];
     error: string | null;
@@ -38,11 +41,12 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
   return (
     <div className="grid gap-ui-8">
       <PanelNotice>
-        Licensing, upload, quarantine approval and generated components are planned.
+        {copyText("Licensing, upload, quarantine approval and generated components are planned.") +
+          " "}
       </PanelNotice>
       {assets?.availability.list.available && !outcome ? (
         <p role="status" className={panelNote} dir="auto">
-          Loading sample asset review…
+          {copyText("Loading sample asset review…")}
         </p>
       ) : null}
       {outcome?.error ? (
@@ -59,10 +63,10 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
               </bdi>
               <Badge tone={item.eligibility === "approved" ? "success" : "warning"}>
                 {item.eligibility === "approved"
-                  ? "Sample approved"
+                  ? copyText("Sample approved")
                   : item.eligibility === "rejected"
-                    ? "Sample rejected"
-                    : "Sample pending review"}
+                    ? copyText("Sample rejected")
+                    : copyText("Sample pending review")}
               </Badge>
               <p className={panelNote} dir="auto">
                 <bdi dir="auto">{displayText(item.licence)}</bdi>
@@ -84,77 +88,84 @@ export function AssetsPanel({
   assets: AssetsPort | null;
   projectId: string;
 }) {
+  const copyText = useEditorCopy();
   if (!demo)
     return (
       <LiveToolUnavailable tool="Assets and brand kits">
-        Project fonts, logos, colours, asset approval and uploads are planned.
+        {copyText("Project fonts, logos, colours, asset approval and uploads are planned.") + " "}
       </LiveToolUnavailable>
     );
   return (
     <div className="grid min-w-0 content-start gap-ui-12">
       <DemoBadge />
       <p className={panelNote} dir="auto">
-        Cairo at First Light sample brand kit
+        {copyText("Cairo at First Light sample brand kit")}
       </p>
       <Tabs
-        label="Sample brand kit"
+        label={copyText("Sample brand kit")}
         options={[
           {
             value: "fonts",
-            label: "Fonts",
+            label: copyText("Fonts"),
             panel: (
               <div className="grid gap-ui-8">
                 <div className={panelCard}>
-                  <p className="ui-label">Inter</p>
+                  <p className="ui-label" lang="en" dir="ltr">
+                    Inter
+                  </p>
                   <p lang="en" dir="ltr" className="font-sans">
                     Cairo at First Light
                   </p>
                   <p className={panelNote} dir="auto">
-                    Latin display and interface
+                    {copyText("Latin display and interface")}
                   </p>
                 </div>
                 <div className={panelCard}>
-                  <p className="ui-label">Noto Sans Arabic</p>
+                  <p className="ui-label" lang="en" dir="ltr">
+                    Noto Sans Arabic
+                  </p>
                   <p lang="ar" dir="rtl">
                     القاهرة عند الفجر
                   </p>
                   <p className={panelNote} dir="auto">
-                    Arabic display and captions
+                    {copyText("Arabic display and captions")}
                   </p>
                 </div>
                 <p className={panelNote} dir="auto">
-                  Custom font uploads and project font roles are planned.
+                  {copyText("Custom font uploads and project font roles are planned.")}
                 </p>
               </div>
             ),
           },
           {
             value: "logos",
-            label: "Logos",
+            label: copyText("Logos"),
             panel: (
               <div className="grid gap-ui-8">
-                {["Primary mark", "Reverse mark"].map((name, index) => (
+                {[copyText("Primary mark"), copyText("Reverse mark")].map((name, index) => (
                   <div key={name} className={panelCard}>
-                    <p className="ui-label">{name}</p>
+                    <p className="ui-label">{copyText(name)}</p>
                     <p
                       className={`rounded-6 p-ui-8 text-center font-semibold ${index === 0 ? "bg-[#15171c] text-[#fff8ed]" : "bg-[#fff8ed] text-[#15171c]"}`}
+                      lang="en"
+                      dir="auto"
                     >
                       Cairo at First Light
                     </p>
                     <p className={panelNote} dir="auto">
-                      Sample wordmark · project use
+                      {copyText("Sample wordmark · project use")}
                     </p>
                   </div>
                 ))}
                 <p className={panelNote} dir="auto">
-                  Logo upload and management are planned.
+                  {copyText("Logo upload and management are planned.")}
                 </p>
               </div>
             ),
           },
           {
             value: "colours",
-            label: "Colours",
+            label: copyText("Colours"),
             panel: (
               <div className="grid gap-ui-8">
                 {BRAND.map(({ name, value, role }) => (
@@ -165,25 +176,25 @@ export function AssetsPanel({
                       style={{ backgroundColor: value }}
                     />
                     <p className="ui-label">
-                      {name}{" "}
+                      {copyText(name)}{" "}
                       <bdi dir="ltr" className="timecode">
                         {value}
                       </bdi>
                     </p>
                     <p className={panelNote} dir="auto">
-                      {role}
+                      {copyText(role)}
                     </p>
                   </div>
                 ))}
                 <p className={panelNote} dir="auto">
-                  Editing and applying project palettes is planned.
+                  {copyText("Editing and applying project palettes is planned.")}
                 </p>
               </div>
             ),
           },
           {
             value: "review",
-            label: "Review",
+            label: copyText("Review"),
             panel: <AssetReview assets={assets} projectId={projectId} />,
           },
         ]}

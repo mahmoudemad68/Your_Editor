@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "../copy";
+
 import { useId, type ReactNode } from "react";
 import type { CaptionStyle, EditorTimeline } from "../../../editor-contract";
 import { panelField, panelNote } from "./panel-ui";
@@ -37,22 +39,25 @@ function ColorField({
   value: string;
   onChange: (value: string) => void;
 }) {
+  const copyText = useEditorCopy();
   const help = useId();
+  const nameLabel = copyText(name);
+  const hexName = copyText(hexLabel);
   const invalid = !isHexColor(value);
   return (
     <div className="grid gap-ui-4">
-      <span className="ui-label">{name}</span>
+      <span className="ui-label">{nameLabel}</span>
       <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-ui-8">
         <input
           type="color"
-          aria-label={name}
+          aria-label={nameLabel}
           value={invalid ? "#000000" : value}
           onChange={(event) => onChange(event.target.value)}
           className="h-ui-36 w-ui-44 rounded-6 border border-border-strong bg-surface-sunken p-ui-4"
         />
         <input
           type="text"
-          aria-label={hexLabel}
+          aria-label={hexName}
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? help : undefined}
           autoComplete="off"
@@ -66,7 +71,7 @@ function ColorField({
       </div>
       {invalid ? (
         <p id={help} role="alert" className="ui-caption text-status-danger-text">
-          Enter a hex colour like #ffffff.
+          {copyText("Enter a hex colour like #ffffff.")}
         </p>
       ) : null}
     </div>
@@ -108,6 +113,7 @@ export function CaptionStyleFields({
   disabled: boolean;
   children?: ReactNode;
 }) {
+  const copyText = useEditorCopy();
   const update = (patch: Partial<CaptionStyle>) => onChange({ ...style, ...patch });
   const selected =
     Object.entries(PRESETS).find(
@@ -120,9 +126,9 @@ export function CaptionStyleFields({
     )?.[0] ?? "";
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-ui-12">
-      <legend className="mb-ui-8 text-sm font-semibold">Caption style</legend>
+      <legend className="mb-ui-8 text-sm font-semibold">{copyText("Caption style")}</legend>
       <label className="ui-label grid gap-ui-4">
-        Style preset
+        {copyText("Style preset") + " "}
         <select
           className={panelField}
           value={selected}
@@ -133,30 +139,30 @@ export function CaptionStyleFields({
             update({ color: "#ffffff", background, highlight, outlinePx, marginPermille });
           }}
         >
-          <option value="">Choose a preset</option>
+          <option value="">{copyText("Choose a preset")}</option>
           {Object.entries(PRESETS).map(([value, { label }]) => (
             <option key={value} value={value}>
-              {label}
+              {copyText(label)}
             </option>
           ))}
         </select>
       </label>
       <label className="ui-label grid gap-ui-4">
-        Font
+        {copyText("Font") + " "}
         <select
           aria-describedby="caption-font-note"
           className={panelField}
           value={style.font}
           onChange={() => update({ font: "DejaVu Sans" })}
         >
-          <option>DejaVu Sans</option>
+          <option lang="en">DejaVu Sans</option>
         </select>
         <span id="caption-font-note" className={panelNote} dir="auto">
-          Supported render font. Arabic shaping uses the workspace font in the guide.
+          {copyText("Supported render font. Arabic shaping uses the workspace font in the guide.")}
         </span>
       </label>
       <StyleRange
-        label="Font size"
+        label={copyText("Font size")}
         unit="px"
         value={style.fontSize}
         min={8}
@@ -182,20 +188,20 @@ export function CaptionStyleFields({
         onChange={(highlight) => update({ highlight })}
       />
       <label className="ui-label grid gap-ui-4">
-        Render safe zone
+        {copyText("Render safe zone") + " "}
         <select
-          aria-label="Caption safe zone"
+          aria-label={copyText("Caption safe zone")}
           value={style.preset}
           className={panelField}
           onChange={(event) => update({ preset: event.target.value as CaptionStyle["preset"] })}
         >
-          <option value="vertical">9:16 Reel / Short / TikTok</option>
+          <option value="vertical">{copyText("9:16 Reel / Short / TikTok")}</option>
           <option value="square">1:1</option>
           <option value="landscape">16:9</option>
         </select>
       </label>
       <StyleRange
-        label="Bottom-center inset"
+        label={copyText("Bottom-center inset")}
         unit="‰"
         value={style.marginPermille}
         min={0}
@@ -203,18 +209,18 @@ export function CaptionStyleFields({
         onChange={(marginPermille) => update({ marginPermille })}
       />
       <label className="ui-label grid gap-ui-4">
-        Direction
+        {copyText("Direction") + " "}
         <select
-          aria-label="Caption direction"
+          aria-label={copyText("Caption direction")}
           value={style.direction}
           className={panelField}
           onChange={(event) =>
             update({ direction: event.target.value as CaptionStyle["direction"] })
           }
         >
-          <option value="auto">Automatic Bidi</option>
-          <option value="rtl">Right to left</option>
-          <option value="ltr">Left to right</option>
+          <option value="auto">{copyText("Automatic Bidi")}</option>
+          <option value="rtl">{copyText("Right to left")}</option>
+          <option value="ltr">{copyText("Left to right")}</option>
         </select>
       </label>
       {children}

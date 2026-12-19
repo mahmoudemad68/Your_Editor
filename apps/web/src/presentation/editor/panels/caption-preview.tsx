@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "../copy";
+
 import type { CaptionStyle } from "../../../editor-contract";
 import { cn } from "../../cn";
 import { usePreviewTime, type PreviewClock } from "../preview-clock";
@@ -116,6 +118,7 @@ export function CaptionGuide({
   highlight: boolean;
   demo: boolean;
 }) {
+  const copyText = useEditorCopy();
   return (
     <figure className="grid gap-ui-8">
       <div className="relative isolate overflow-hidden rounded-6 bg-[#29252a] [container-type:inline-size] aspect-[16/9]">
@@ -123,12 +126,10 @@ export function CaptionGuide({
         <SampleText style={style} text={text} active={highlight ? 0 : -1} compact />
       </div>
       <figcaption className={panelNote} dir="auto">
-        <bdi dir="ltr" lang="en">
-          {safeZoneLabel(platform)}
-        </bdi>
+        <bdi dir="auto">{safeZoneLabel(platform, copyText)}</bdi>
         <span className="block">
-          {demo ? "Illustrative demo style sample" : "Caption style sample"}
-          {highlight ? " · Simulated word highlight" : ""}
+          {demo ? copyText("Illustrative demo style sample") : copyText("Caption style sample")}
+          {highlight ? ` · ${copyText("Simulated word highlight")}` : ""}
         </span>
       </figcaption>
     </figure>

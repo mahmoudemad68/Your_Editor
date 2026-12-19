@@ -108,9 +108,13 @@ export function lanesFor(snapshot: EditorTimeline | null): TrackLane[] {
 }
 
 /** "Clip N" by position in timeline order, matching the existing editor's labels. */
-export function clipLabel(snapshot: EditorTimeline | null, clipId: string): string {
+export function clipLabel(
+  snapshot: EditorTimeline | null,
+  clipId: string,
+  translate: (label: string) => string = (label) => label,
+): string {
   const index = videoClips(snapshot).findIndex((clip) => clip.id === clipId);
-  return `Clip ${index + 1}`;
+  return `${translate("Clip")} ${index + 1}`;
 }
 
 /** Clip ids whose saved placement or source range differs between two snapshots. */

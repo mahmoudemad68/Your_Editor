@@ -40,24 +40,18 @@ export interface LiveTransports {
   ) => Promise<ApiResult<unknown>>;
 }
 
-const MESSAGES = {
-  PLANNER_NOT_CONFIGURED:
-    "AI editing from a prompt is not available yet. The planner is not configured for this workspace.",
-  NO_WEB_ROUTE: "This action is not available in the web app yet.",
-  NO_BACKEND_API: "This feature is not available yet.",
-  DEMO_ONLY: "This feature is planned. It is shown only in the demo workspace.",
-  NO_PREPARED_RESULT: "This action is not available.",
-} satisfies Record<UnavailableReason, string>;
+const noMessageParameters = Object.freeze({});
 
 const off = (reason: UnavailableReason): CapabilityAvailability =>
-  unavailableCapability(reason, MESSAGES[reason]);
+  unavailableCapability(reason, reason, noMessageParameters);
 
-/** Live result for a capability with no backend: always typed `unavailable`, never fixture data. */
+/** Live result for a capability with no backend. */
 function live<T>(reason: UnavailableReason): Promise<CapabilityOutcome<T>> {
-  return Promise.resolve(unavailable<T>(reason, MESSAGES[reason]));
+  return Promise.resolve(unavailable<T>(reason, reason, noMessageParameters));
 }
 
-const DEMO_ID_REFUSAL = "This item is not available.";
+const DEMO_ID_REFUSAL = "DEMO_ID_REFUSAL";
+const ANALYSIS_NOT_AVAILABLE = "ANALYSIS_NOT_AVAILABLE";
 
 const ID_KEY = /^(?:id|[a-zA-Z]+Id)$/;
 
@@ -182,7 +176,7 @@ function liveAnalysis(transports: LiveTransports): AnalysisPort {
         const { parseMediaAnalysis } = await import("@editagent/schemas");
         const document = parseMediaAnalysis(outcome.data);
         if (document.mediaAssetId !== mediaAssetId)
-          return { kind: "error", message: "Analysis is not available.", retryable: true };
+          return { kind: "error", message: ANALYSIS_NOT_AVAILABLE, retryable: true };
         return success({
           mediaAssetId: document.mediaAssetId,
           sourceSha256: document.source.sha256,
@@ -194,7 +188,7 @@ function liveAnalysis(transports: LiveTransports): AnalysisPort {
           provenance: LIVE_WORKSPACE_MODE.provenance,
         });
       } catch {
-        return { kind: "error", message: "Analysis is not available.", retryable: true };
+        return { kind: "error", message: ANALYSIS_NOT_AVAILABLE, retryable: true };
       }
     },
     requestRetry: () => live("NO_WEB_ROUTE"),

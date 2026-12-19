@@ -11,6 +11,7 @@ import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Progress } from "../ui/progress";
 import { useWorkspace } from "../workspace/workspace-provider";
+import { useMediaCopy } from "./copy";
 import { demoAddSampleVideoLabel, useArabicMedia } from "./media-language";
 
 export function MediaPanel({
@@ -26,7 +27,7 @@ export function MediaPanel({
   const demo = mode.kind === "demo";
   const [revision, reload] = useState(0);
   useEffect(() => demoMedia?.subscribe(() => reload((value) => value + 1)), [demoMedia]);
-  const arabic = useArabicMedia();
+  const copyText = useMediaCopy();
   const uploaded = () => reload((value) => value + 1);
   const upload = demo ? (
     demoMedia && <DemoUpload api={demoMedia} projectId={project.id} onRefresh={uploaded} />
@@ -46,18 +47,16 @@ export function MediaPanel({
       <header className="flex flex-wrap items-start justify-between gap-ui-12">
         <div>
           <h2 className="text-latin-heading-2 font-semibold tracking-tight">
-            {arabic ? "مكتبة الوسائط" : "Media library"}
+            {copyText("Media library")}
           </h2>
           <p className="ui-body mt-ui-8 text-text-secondary">
-            {arabic
-              ? "تصفّح فيديوهات المشروع وتابع جاهزيتها."
-              : "Browse source videos and track their readiness."}
+            {copyText("Browse source videos and track their readiness.")}
           </p>
         </div>
         {inlineUpload ? (
           <Button size="md" asChild>
             <a href={`/projects/${encodeURIComponent(project.id)}/media`}>
-              {arabic ? "فتح مكتبة الوسائط" : "Open media library"}
+              {copyText("Open media library")}
             </a>
           </Button>
         ) : (
@@ -89,8 +88,8 @@ export function DemoUpload({
   projectId: string;
   onRefresh: () => void;
 }) {
-  const arabic = useArabicMedia();
-  const title = demoAddSampleVideoLabel(arabic);
+  const copyText = useMediaCopy();
+  const title = demoAddSampleVideoLabel(useArabicMedia());
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -102,19 +101,15 @@ export function DemoUpload({
     request.current = controller;
     setBusy(true);
     setMessage("");
-    const failure = arabic ? "تعذّرت إضافة المصدر التجريبي." : "The sample could not be added.";
+    const failure = copyText("The sample could not be added.");
     try {
       const result = await api.addSample(projectId, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (result.kind === "success") {
         if (result.data.status === "added") {
-          setMessage(arabic ? "تمت إضافة المصدر التجريبي." : "Sample source added.");
+          setMessage(copyText("Sample source added."));
         } else {
-          setMessage(
-            arabic
-              ? "الفيديو التجريبي موجود بالفعل في المكتبة."
-              : "The sample is already in the library.",
-          );
+          setMessage(copyText("The sample is already in the library."));
         }
         onRefresh();
       } else if (result.kind !== "cancelled") setMessage(failure);
@@ -136,25 +131,18 @@ export function DemoUpload({
         setOpen(next);
       }}
       variant="default"
-      closeLabel={arabic ? "إغلاق" : "Close"}
+      closeLabel={copyText("Close")}
       title={title}
-      description={
-        arabic
-          ? "أضف فيديو جاهزًا إلى مكتبة الوسائط النموذجية في هذا السيناريو. لا يقرأ العرض التجريبي ملفات من جهازك."
-          : "Add a prepared video to this scenario’s sample media library. The demo never reads files from your device."
-      }
+      description={copyText(
+        "Add a prepared video to this scenario’s sample media library. The demo never reads files from your device.",
+      )}
       trigger={
         <Button size="lg" variant="primary">
           {title}
         </Button>
       }
     >
-      {busy && (
-        <Progress
-          label={arabic ? "جارٍ إضافة الفيديو التجريبي" : "Adding sample video"}
-          state="indeterminate"
-        />
-      )}
+      {busy && <Progress label={copyText("Adding sample video")} state="indeterminate" />}
       <p className="ui-body mb-ui-12 text-text-secondary" role="status">
         <bdi dir="auto">{displayText(message)}</bdi>
       </p>
@@ -165,11 +153,11 @@ export function DemoUpload({
           aria-disabled={busy || undefined}
           onClick={() => void add()}
         >
-          {arabic ? "إضافة المصدر التجريبي" : "Add sample source"}
+          {copyText("Add sample source")}
         </Button>
         {busy && (
           <Button size="md" onClick={() => request.current?.abort()}>
-            {arabic ? "إلغاء" : "Cancel"}
+            {copyText("Cancel")}
           </Button>
         )}
       </div>

@@ -37,7 +37,17 @@ export function ProtectedSession({ children }: { children: ReactNode }) {
     >
       {session.status === "error" ? (
         <>
-          <p role="alert">{session.message}</p>
+          <p
+            role="alert"
+            lang={
+              session.message === "Your session could not be checked. Try again." ? undefined : "en"
+            }
+            dir="auto"
+          >
+            {session.message === "Your session could not be checked. Try again."
+              ? t.shell.sessionCheckFailed
+              : session.message}
+          </p>
           <Button onClick={() => void sessionClient.bootstrap()}>{t.common.retry}</Button>
         </>
       ) : (

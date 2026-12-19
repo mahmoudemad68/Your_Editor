@@ -22,6 +22,7 @@ interface RenderActivityProps {
   locale?: ExportLocale;
   initialJob?: EditorRender;
   timeline?: EditorTimeline;
+  earlierVersion?: boolean;
   canCancel?: boolean;
   retry?: () => void;
   historyHref?: string;
@@ -60,6 +61,7 @@ function TrackedRenderActivity({
   locale = "en",
   initialJob,
   timeline,
+  earlierVersion = false,
   canCancel = false,
   retry,
   historyHref,
@@ -148,14 +150,11 @@ function TrackedRenderActivity({
       : copy.failureUnknown;
 
   return (
-    <section
-      aria-label={locale === "en" ? "Export job" : copy.activity}
-      data-export-job-id={job?.jobId}
-      className="min-w-0"
-    >
+    <section aria-label={copy.jobLabel} data-export-job-id={job?.jobId} className="min-w-0">
       <p role="status" aria-atomic="true" className="sr-only">
-        {finished && locale === "en" ? "Completed" : title}
+        {finished && locale === "en" ? copy.completed : title}
         {announcedProgress && ` · ${announcedProgress}`}
+        {finished && earlierVersion && ` · ${copy.earlierVersion}`}
       </p>
       <p className="ui-caption font-semibold tracking-wide text-text-secondary uppercase">
         {copy.activity}
@@ -168,9 +167,13 @@ function TrackedRenderActivity({
         {title}
       </Heading>
       <p className="ui-body mt-ui-4 text-text-secondary">
-        <ExportProjectName name={projectName} locale={locale} />
-        {job && ` · ${demo ? copy.sample : copy.saved}`}
+        <ExportProjectName name={projectName} locale={locale} demo={demo} />
+        {job &&
+          ` · ${finished && earlierVersion ? copy.earlierSaved : demo ? copy.sample : copy.saved}`}
       </p>
+      {finished && earlierVersion && (
+        <p className="ui-body mt-ui-4 text-text-secondary">{copy.earlierVersion}</p>
+      )}
       <div className="mt-ui-24 grid min-w-0 gap-ui-16 rounded-12 border border-line bg-surface p-ui-16 sm:p-ui-24">
         {status && (
           <div className="flex flex-wrap items-center justify-between gap-ui-8">

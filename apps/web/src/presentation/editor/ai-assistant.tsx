@@ -1,5 +1,10 @@
 "use client";
 
+import { usePreferences } from "../i18n";
+import { localizeCapabilityMessage, localizeEditorError } from "./capability-copy";
+import { contentLanguage } from "../text/content-language";
+import { useEditorCopy } from "./copy";
+
 import {
   CircleAlert,
   CircleCheck,
@@ -49,6 +54,7 @@ const STAGE: Record<AgentStageStatus, { label: string; icon: ReactNode; classNam
 
 /** Figma "AI Message". */
 export function AiMessage({ from, children }: { from: "user" | "assistant"; children: ReactNode }) {
+  const copyText = useEditorCopy();
   return (
     <li
       className={cn(
@@ -69,7 +75,7 @@ export function AiMessage({ from, children }: { from: "user" | "assistant"; chil
         ) : (
           <Sparkles size={14} aria-hidden="true" />
         )}
-        {from === "user" ? "You" : "Editing assistant (simulated)"}
+        {from === "user" ? copyText("You") : copyText("Editing assistant (simulated)")}
       </p>
       <div className="text-sm wrap-anywhere">{children}</div>
     </li>
@@ -86,6 +92,7 @@ export function AiPlanStep({
   tool: string | null;
   status: AgentStageStatus;
 }) {
+  const copyText = useEditorCopy();
   const stage = STAGE[status];
   return (
     <li
@@ -99,15 +106,17 @@ export function AiPlanStep({
         {stage.icon}
       </span>
       <span className="grid min-w-0">
-        <bdi dir="auto" className="ui-label">
+        <bdi dir="auto" lang={contentLanguage(name)} className="ui-label">
           {displayText(name)}
         </bdi>
         <span className={cn("ui-caption", stage.className)}>
-          {stage.label}
+          {copyText(stage.label)}
           {tool ? (
             <span className="text-text-muted">
               {" · "}
-              <bdi dir="auto">{displayText(tool)}</bdi>
+              <bdi dir="auto" lang={contentLanguage(tool)}>
+                {displayText(tool)}
+              </bdi>
             </span>
           ) : null}
         </span>
@@ -142,26 +151,39 @@ function statusMessage(run: AgentRunView | null, applied: boolean): string {
 }
 
 function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
+  const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const demoHref = useDemoLink();
   const availability = agent?.availability.startFromPrompt;
   const message =
     availability && !availability.available
-      ? availability.message
-      : "AI planning is not configured for this workspace.";
+      ? localizeCapabilityMessage(
+          availability.message,
+          language,
+          undefined,
+          availability.parameters,
+        )
+      : copyText("AI planning is not configured for this workspace.");
   const reason =
     availability && !availability.available ? availability.reason : "PLANNER_NOT_CONFIGURED";
   return (
     <div className="grid gap-ui-12 p-ui-12">
-      <h2 className="text-sm font-semibold">AI assistant</h2>
+      <h2 className="text-sm font-semibold">{copyText("AI assistant")}</h2>
       <Banner
         variant="info"
-        title="AI editing is not available here"
+        title={copyText("AI editing is not available here")}
         description={message}
         data-reason={reason}
       />
       <p className="ui-caption text-text-secondary">
-        Reason code <code className="timecode">{reason}</code>. The live editor never shows
-        simulated plans. Manual trim, split, captions and rendering keep working.
+        {copyText("Reason code") + " "}
+        <code className="timecode" lang="en" dir="ltr">
+          {reason}
+        </code>
+        .{" "}
+        {copyText(
+          "The live editor never shows simulated plans. Manual trim, split, captions and rendering keep working.",
+        )}
       </p>
       {demoHref ? (
         <p>
@@ -169,7 +191,7 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
             href={demoHref}
             className="ui-label inline-flex min-h-ui-28 items-center underline underline-offset-4"
           >
-            Explore AI editing in the demo workspace
+            {copyText("Explore AI editing in the demo workspace")}
           </a>
         </p>
       ) : null}
@@ -218,6 +240,8 @@ function DemoAssistant({
   controller: EditorController;
   targetLabel: string;
 }) {
+  const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [prompt, setPrompt] = useState("Make a 45-second Reel");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [run, setRun] = useState<AgentRunView | null>(null);
@@ -243,13 +267,20 @@ function DemoAssistant({
       const outcome = await agent.readRun(projectId, runId, { signal: abort.signal });
       if (abort.signal.aborted) return;
       if (outcome.kind === "success") setRun(outcome.data);
-      else if (outcome.kind !== "cancelled") setError(outcome.message);
+      else if (outcome.kind !== "cancelled")
+        setError(
+          localizeEditorError(
+            outcome.message,
+            language,
+            outcome.kind === "unavailable" ? outcome.parameters : undefined,
+          ),
+        );
     }, 200);
     return () => {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [agent, projectId, runId, runStatus, run]);
+  }, [agent, projectId, runId, runStatus, run, language]);
 
   // A completed run changed the saved sample timeline: read it back instead of assuming.
   useEffect(() => {
@@ -285,7 +316,14 @@ function DemoAssistant({
     if (outcome.kind === "success") {
       setRun(outcome.data);
       setRevising(false);
-    } else if (outcome.kind !== "cancelled") setError(outcome.message);
+    } else if (outcome.kind !== "cancelled")
+      setError(
+        localizeEditorError(
+          outcome.message,
+          language,
+          outcome.kind === "unavailable" ? outcome.parameters : undefined,
+        ),
+      );
   }
 
   async function approve() {
@@ -295,7 +333,14 @@ function DemoAssistant({
     const outcome = await agent.approveRun(projectId, run.runId);
     setWorking(false);
     if (outcome.kind === "success") setRun(outcome.data);
-    else if (outcome.kind !== "cancelled") setError(outcome.message);
+    else if (outcome.kind !== "cancelled")
+      setError(
+        localizeEditorError(
+          outcome.message,
+          language,
+          outcome.kind === "unavailable" ? outcome.parameters : undefined,
+        ),
+      );
   }
 
   async function revise() {
@@ -324,19 +369,23 @@ function DemoAssistant({
   return (
     <div className="grid gap-ui-12 p-ui-12">
       <div className="flex items-center gap-ui-8">
-        <h2 className="text-sm font-semibold">AI assistant</h2>
-        <Badge tone="warning">Simulated</Badge>
+        <h2 className="text-sm font-semibold">{copyText("AI assistant")}</h2>
+        <Badge tone="warning">{copyText("Simulated")}</Badge>
       </div>
       <p className="ui-caption text-text-secondary">
-        Scripted demo plans. Summaries are authored; no model runs and no prompt is stored. Target:{" "}
+        {copyText(
+          "Scripted demo plans. Summaries are authored; no model runs and no prompt is stored. Target:",
+        )}{" "}
         <strong>{targetLabel}</strong>.
       </p>
-      <ol aria-label="Conversation" className="grid gap-ui-8">
+      <ol aria-label={copyText("Conversation")} className="grid gap-ui-8">
         {turns.map((turn, index) => (
           <li key={turn.id} className="contents">
             <ol className="grid gap-ui-8">
               <AiMessage from="user">
-                <bdi dir="auto">{displayText(turn.prompt)}</bdi>
+                <bdi dir="auto" lang={contentLanguage(turn.prompt)}>
+                  {displayText(turn.prompt)}
+                </bdi>
               </AiMessage>
               {index === turns.length - 1 && run ? (
                 <AiMessage from="assistant">
@@ -344,7 +393,9 @@ function DemoAssistant({
                     {/* Plan lines are run content: isolate each one (QA-UII1-4). */}
                     {run.planSummary.map((line) => (
                       <li key={line}>
-                        <bdi dir="auto">{displayText(line)}</bdi>
+                        <bdi dir="auto" lang={contentLanguage(line)}>
+                          {displayText(line)}
+                        </bdi>
                       </li>
                     ))}
                   </ul>
@@ -355,18 +406,20 @@ function DemoAssistant({
         ))}
       </ol>
       {run ? (
-        <section aria-label="Plan" className="grid gap-ui-8">
+        <section aria-label={copyText("Plan")} className="grid gap-ui-8">
           <ol className="grid gap-ui-8">
             {run.stages.map((stage) => (
               <AiPlanStep key={stage.name} {...stage} />
             ))}
           </ol>
           <p role="status" className="ui-caption text-text-secondary">
-            {statusMessage(run, applied)}
+            <bdi dir="auto" lang={contentLanguage(copyText(statusMessage(run, applied)))}>
+              {copyText(statusMessage(run, applied))}
+            </bdi>
           </p>
           {approveReason ? (
             <p id={approveReasonId} className="ui-caption text-status-warning-text">
-              {approveReason}
+              {copyText(approveReason)}
             </p>
           ) : null}
           {waiting ? (
@@ -379,7 +432,7 @@ function DemoAssistant({
                 aria-describedby={approveReason ? approveReasonId : undefined}
                 onClick={() => void approve()}
               >
-                Approve plan
+                {copyText("Approve plan")}
               </Button>
               <Button
                 variant="secondary"
@@ -387,22 +440,26 @@ function DemoAssistant({
                 disabled={working}
                 onClick={() => void revise()}
               >
-                Revise
+                {copyText("Revise")}
               </Button>
             </div>
           ) : null}
           {run.status === "completed" && applied ? (
             <div className="grid gap-ui-8 rounded-8 border border-status-ai-text/50 bg-status-ai-surface p-ui-8">
-              <p className="ui-label text-status-ai-text">Applied changes (simulated)</p>
+              <p className="ui-label text-status-ai-text">
+                {copyText("Applied changes (simulated)")}
+              </p>
               <ul className="list-disc ps-ui-16 text-sm">
                 {run.appliedChanges.map((line) => (
                   <li key={line}>
-                    <bdi dir="auto">{displayText(line)}</bdi>
+                    <bdi dir="auto" lang={contentLanguage(line)}>
+                      {displayText(line)}
+                    </bdi>
                   </li>
                 ))}
               </ul>
               <p className="ui-caption text-text-secondary">
-                Changed clips are marked “AI” on the timeline.
+                {copyText("Changed clips are marked “AI” on the timeline.")}
               </p>
               <Button
                 variant="secondary"
@@ -410,20 +467,22 @@ function DemoAssistant({
                 disabled={Boolean(controller.blockReason("history")) || controller.undoDepth === 0}
                 onClick={() => void undo()}
               >
-                Undo AI changes
+                {copyText("Undo AI changes")}
               </Button>
             </div>
           ) : null}
           {undone ? (
             <p className="ui-caption text-text-secondary">
-              AI changes undone. The sample timeline is back to its saved original.
+              {copyText("AI changes undone. The sample timeline is back to its saved original.")}
             </p>
           ) : null}
         </section>
       ) : null}
       {error ? (
         <p role="alert" className="ui-caption text-status-danger-text">
-          {error}
+          <bdi dir="auto" lang={contentLanguage(error)}>
+            {error}
+          </bdi>
         </p>
       ) : null}
       {composerVisible ? (
@@ -436,9 +495,11 @@ function DemoAssistant({
           }}
         >
           <Textarea
-            label={revising ? "Revision" : "Instruction"}
+            label={revising ? copyText("Revision") : copyText("Instruction")}
             rows={3}
             value={prompt}
+            lang={contentLanguage(prompt)}
+            dir="auto"
             maxLength={2000}
             onChange={(event) => setPrompt(event.target.value)}
           />
@@ -449,13 +510,14 @@ function DemoAssistant({
             loading={working}
             disabled={!stored || controller.conflict || prompt.trim().length === 0}
           >
-            {revising ? "Send revision" : "Plan edit"}
+            {revising ? copyText("Send revision") : copyText("Plan edit")}
           </Button>
         </form>
       ) : null}
       {!run ? (
         <p className="ui-caption flex items-center gap-ui-4 text-text-muted">
-          <CircleDashed size={14} aria-hidden="true" /> Nothing changes until you approve a plan.
+          <CircleDashed size={14} aria-hidden="true" />
+          {" " + copyText("Nothing changes until you approve a plan.") + " "}
         </p>
       ) : null}
     </div>

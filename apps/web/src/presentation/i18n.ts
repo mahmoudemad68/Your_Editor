@@ -35,6 +35,27 @@ export function autoDir(value: string): "auto" | undefined {
  * and Arabic. Product data (project names, emails, server messages) is never translated.
  */
 const en = {
+  ui: {
+    queued: "Queued",
+    processing: "Processing",
+    ready: "Ready",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    demo: "Demo",
+    working: "Working…",
+    complete: "Complete",
+    pending: "Pending",
+    current: "In progress",
+  },
+  boundary: {
+    landscapeAspect: "Landscape 16:9",
+    loadTitle: "This page could not be shown",
+    loadBody:
+      "Something went wrong while loading it. Try again, or go back and continue from there.",
+    notFoundTitle: "Page not found",
+    notFoundBody: "This page does not exist, or you do not have access to it.",
+    loadingLabel: "Loading page",
+  },
   locale: "en-US",
   common: {
     cancel: "Cancel",
@@ -46,6 +67,7 @@ const en = {
     save: "Save",
     saving: "Saving…",
     loading: "Loading…",
+    stepStatus: { complete: "Complete", pending: "Pending", current: "In progress" },
     demoOnly: "Demo only",
     untitledProject: "Untitled project",
     comingLater: "Coming later",
@@ -82,8 +104,13 @@ const en = {
     signedInAs: "Signed in as",
     home: "EditAgent home",
     checkingSession: "Checking your session…",
+    sessionCheckFailed: "Your session could not be checked. Try again.",
     leaveDemo: "Leave demo",
     demoScenario: "Scenario",
+    demoMode: "Demo mode",
+    demoChip: "Demo",
+    demoBannerBody:
+      "Sample projects with simulated results. Nothing here uses your account or your media.",
     allScenarios: "All demo scenarios",
   },
   auth: {
@@ -424,7 +451,25 @@ const en = {
     projectCreated: "Sample project created.",
     projectDeleted: "Sample project deleted.",
     projectGone: "This sample project is no longer available.",
+    workspaceLoadFailed: "The sample workspace could not be loaded.",
     projectLoadFailed: "The sample projects could not be loaded. Try again.",
+    entryTitle: "Explore the EditAgent demo",
+    entryBody:
+      "Choose a sample scenario. Each one opens a workspace filled with authored sample data. Operations are simulated: no media is uploaded, nothing is sent to an AI model and no video is rendered.",
+    scenarios: "Sample scenarios",
+    spokenLanguage: "Spoken language:",
+    spokenEnglish: "English",
+    spokenArabic: "Arabic",
+    spokenConjunction: " and ",
+    open: "Open demo",
+    mediaLibrary: "Media library",
+    runHistory: "AI runs",
+    forScenario: "for",
+    gallery: "Design system reference",
+    galleryTheme: "Theme",
+    galleryDark: "Dark",
+    galleryLight: "Light",
+    galleryDirection: "Direction",
     projectSaveFailed: "The sample project change could not be saved. Try again.",
     projectInvalidName: "Enter a project name of 1–120 characters.",
     workspaceTitle: "Demo projects",
@@ -451,6 +496,26 @@ const en = {
 export type Messages = typeof en;
 
 const ar: Messages = {
+  ui: {
+    queued: "في قائمة الانتظار",
+    processing: "جارٍ المعالجة",
+    ready: "جاهز",
+    failed: "فشل",
+    cancelled: "أُلغي",
+    demo: "تجريبي",
+    working: "جارٍ العمل…",
+    complete: "مكتمل",
+    pending: "قيد الانتظار",
+    current: "قيد التنفيذ",
+  },
+  boundary: {
+    landscapeAspect: "أفقي 16:9",
+    loadTitle: "تعذّر عرض هذه الصفحة",
+    loadBody: "حدث خطأ أثناء تحميل الصفحة. حاول مجددًا أو ارجع وتابع من هناك.",
+    notFoundTitle: "الصفحة غير موجودة",
+    notFoundBody: "هذه الصفحة غير موجودة أو ليس لديك إذن بالوصول إليها.",
+    loadingLabel: "جارٍ تحميل الصفحة",
+  },
   locale: "ar",
   common: {
     cancel: "إلغاء",
@@ -462,6 +527,7 @@ const ar: Messages = {
     save: "حفظ",
     saving: "جارٍ الحفظ…",
     loading: "جارٍ التحميل…",
+    stepStatus: { complete: "مكتمل", pending: "قيد الانتظار", current: "قيد التنفيذ" },
     demoOnly: "في العرض التجريبي فقط",
     untitledProject: "مشروع بلا اسم",
     comingLater: "لاحقًا",
@@ -498,8 +564,12 @@ const ar: Messages = {
     signedInAs: "مسجّل الدخول باسم",
     home: "الصفحة الرئيسية لـ EditAgent",
     checkingSession: "جارٍ التحقق من جلستك…",
+    sessionCheckFailed: "تعذّر التحقق من جلستك. حاول مرة أخرى.",
     leaveDemo: "مغادرة العرض التجريبي",
-    demoScenario: "السيناريو",
+    demoScenario: "السيناريو التجريبي",
+    demoMode: "الوضع التجريبي",
+    demoChip: "تجريبي",
+    demoBannerBody: "مشاريع تجريبية بنتائج مُحاكاة. لا يستخدم هذا العرض حسابك أو وسائطك.",
     allScenarios: "كل سيناريوهات العرض",
   },
   auth: {
@@ -815,11 +885,7 @@ const ar: Messages = {
     change: {
       opening: ["المقطع الافتتاحي", "يتضمّن التوقف في البداية", "تم اقتطاع التوقف في البداية"],
       length: ["مدة الخط الزمني", "المدة الكاملة للعينة", "مقطع مدته ٤٥ ثانية"],
-      captions: [
-        "مسار الترجمة النصية",
-        "لا يوجد مسار ترجمة نصية",
-        "أُضيفت ترجمة نصية متزامنة مع المصدر",
-      ],
+      captions: ["مسار الترجمة", "لا يوجد مسار للترجمة", "أُضيفت ترجمة متزامنة مع المصدر"],
     },
     stages: [
       "قراءة أدلة المصدر",
@@ -834,7 +900,25 @@ const ar: Messages = {
     projectCreated: "تم إنشاء المشروع التجريبي.",
     projectDeleted: "تم حذف المشروع التجريبي.",
     projectGone: "هذا المشروع التجريبي لم يعد متاحًا.",
+    workspaceLoadFailed: "تعذّر تحميل مساحة العمل التجريبية.",
     projectLoadFailed: "تعذّر تحميل المشاريع التجريبية. حاول مجددًا.",
+    entryTitle: "استكشف العرض التجريبي لـ EditAgent",
+    entryBody:
+      "اختر سيناريو تجريبيًا لفتح مساحة عمل ببيانات مُعدّة مسبقًا. تجري جميع العمليات بالمحاكاة دون رفع وسائط أو إرسال طلبات إلى نموذج ذكاء اصطناعي أو تصيير فيديو.",
+    scenarios: "السيناريوهات التجريبية",
+    spokenLanguage: "اللغة المنطوقة:",
+    spokenEnglish: "الإنجليزية",
+    spokenArabic: "العربية",
+    spokenConjunction: " و",
+    open: "فتح العرض التجريبي",
+    mediaLibrary: "مكتبة الوسائط",
+    runHistory: "سجل تشغيل الذكاء الاصطناعي",
+    forScenario: "لسيناريو",
+    gallery: "مرجع نظام التصميم",
+    galleryTheme: "المظهر",
+    galleryDark: "داكن",
+    galleryLight: "فاتح",
+    galleryDirection: "الاتجاه",
     projectSaveFailed: "تعذّر حفظ تغيير المشروع التجريبي. حاول مجددًا.",
     projectInvalidName: "أدخل اسم مشروع يتألّف من حرف واحد إلى 120 حرفًا.",
     workspaceTitle: "المشاريع التجريبية",
@@ -857,6 +941,39 @@ const ar: Messages = {
     signOut: "تعذّر إكمال تسجيل الخروج. حاول مرة أخرى.",
   },
 };
+
+export const workspaceFailures = {
+  "The Project service is unavailable.": "خدمة المشاريع غير متاحة.",
+  "The Project service could not be reached.": "تعذّر الاتصال بخدمة المشاريع.",
+  "The project could not be loaded.": "تعذّر تحميل المشروع.",
+  "The request was not completed.": "لم يكتمل الطلب.",
+  "Object storage is unavailable.": "خدمة تخزين الملفات غير متاحة.",
+  "The media service is unavailable.": "خدمة الوسائط غير متاحة.",
+  "You cannot rename this.": "لا يمكنك إعادة تسمية هذا المشروع.",
+  "Busy.": "الخدمة مشغولة. حاول مجددًا.",
+
+  "Sign in is required.": "يجب تسجيل الدخول.",
+  "The Project changed since it was loaded.": "تغيّر المشروع منذ تحميله.",
+  "Only an Owner can delete a Project.": "يمكن للمالك وحده حذف المشروع.",
+} as const;
+
+const refusedItem = {
+  en: "This item is not available.",
+  ar: "هذا العنصر غير متاح.",
+} satisfies Record<Language, string>;
+
+export function localizeWorkspaceMessage(
+  message: string,
+  language: Language,
+  fallback = language === "ar"
+    ? workspaceFailures["The request was not completed."]
+    : "The request was not completed.",
+): string {
+  if (message === "DEMO_ID_REFUSAL" || message === "The project was not found.")
+    return refusedItem[language];
+  if (!Object.hasOwn(workspaceFailures, message)) return fallback;
+  return language === "ar" ? workspaceFailures[message as keyof typeof workspaceFailures] : message;
+}
 
 const catalogs: Record<Language, Messages> = { en, ar };
 

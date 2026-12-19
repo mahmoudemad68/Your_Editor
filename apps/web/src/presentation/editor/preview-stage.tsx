@@ -1,5 +1,9 @@
 "use client";
 
+import { localizeWorkspaceMessage, usePreferences } from "../i18n";
+import { contentLanguage } from "../text/content-language";
+import { useEditorCopy } from "./copy";
+
 import {
   Clapperboard,
   Film,
@@ -46,15 +50,16 @@ function TransportTime({
   duration: bigint;
   rate: FrameRate;
 }) {
+  const copyText = useEditorCopy();
   const now = usePreviewTime(clock);
   return (
     // Visually hidden words name each value; aria-label on a plain span is not reliably read.
     // No live region: the time changes every frame while playing.
     <span className="timecode px-ui-8 text-sm" dir="ltr">
-      <span className="sr-only">Current time </span>
+      <span className="sr-only">{copyText("Current time")} </span>
       <span data-current-time>{timecode(now, rate)}</span>
       <span aria-hidden="true"> / </span>
-      <span className="sr-only">, duration </span>
+      <span className="sr-only">{copyText(", duration")} </span>
       <span data-duration>{timecode(duration, rate)}</span>
     </span>
   );
@@ -97,6 +102,7 @@ export function PreviewStage({
   media: MediaLibraryApi | null;
   handle?: Ref<PlaybackHandle>;
 }) {
+  const copyText = useEditorCopy();
   const [view, setView] = useState<PreviewView>(mode === "demo" ? "composition" : "source");
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
@@ -107,6 +113,7 @@ export function PreviewStage({
   const [sourceState, setSourceState] = useState<"idle" | "loading" | "unavailable" | "error">(
     "idle",
   );
+  const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
@@ -207,7 +214,7 @@ export function PreviewStage({
     const result = await media.getMediaPreview(projectId, clip.sourceId);
     if (!result.ok) {
       setSourceState("error");
-      setSourceMessage(result.message);
+      setSourceMessage(localizeWorkspaceMessage(result.message, language));
       return;
     }
     if (!result.data.proxy.available || !result.data.proxy.url) {
@@ -227,12 +234,12 @@ export function PreviewStage({
 
   return (
     <section
-      aria-label="Preview"
+      aria-label={copyText("Preview")}
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-sunken"
     >
       <div className="flex flex-wrap items-center gap-ui-8 border-b border-border-default px-ui-12 py-ui-4">
         <SegmentedControl
-          label="Preview source"
+          label={copyText("Preview source")}
           value={view}
           onValueChange={(value) => {
             setPlaying(false);
@@ -241,15 +248,20 @@ export function PreviewStage({
           options={[
             {
               value: "composition",
-              label: mode === "demo" ? "Composition preview (illustrative)" : "Composition preview",
+              label:
+                mode === "demo"
+                  ? copyText("Composition preview (illustrative)")
+                  : copyText("Composition preview"),
               disabled: mode === "live",
             },
-            { value: "source", label: "Source" },
+            { value: "source", label: copyText("Source") },
           ]}
         />
         {mode === "live" ? (
           <span className="ui-caption text-text-secondary">
-            Live preview plays the source. Render the saved timeline to see the edited result.
+            {copyText(
+              "Live preview plays the source. Render the saved timeline to see the edited result.",
+            )}
           </span>
         ) : null}
         <span className="ui-caption ms-auto text-text-secondary" dir="ltr">
@@ -261,7 +273,7 @@ export function PreviewStage({
           aria-pressed={guide}
           onClick={() => setGuide((value) => !value)}
         >
-          {guide ? "Guide: on" : "Guide: off"}
+          {guide ? copyText("Guide: on") : copyText("Guide: off")}
         </Button>
       </div>
       <div className="relative grid min-h-0 flex-1 place-items-center overflow-hidden p-ui-12">
@@ -272,7 +284,7 @@ export function PreviewStage({
           {usingVideo && source ? (
             <video
               ref={video}
-              aria-label="Source preview"
+              aria-label={copyText("Source preview")}
               className="h-full w-full object-contain"
               src={source.url}
               preload="metadata"
@@ -287,7 +299,7 @@ export function PreviewStage({
                 setSource(null);
                 setPlaying(false);
                 setSourceState("error");
-                setSourceMessage("The preview link expired or failed. Load it again.");
+                setSourceMessage(copyText("The preview link expired or failed. Load it again."));
               }}
             />
           ) : illustrative ? (
@@ -306,15 +318,21 @@ export function PreviewStage({
               <div className="grid justify-items-center gap-ui-8">
                 <Film aria-hidden="true" size={28} />
                 {mode === "demo" ? (
-                  <p>The demo ships no source media. This is a sample placeholder.</p>
+                  <p>{copyText("The demo ships no source media. This is a sample placeholder.")}</p>
                 ) : !clip ? (
-                  <p>Select a clip to preview its source.</p>
+                  <p>{copyText("Select a clip to preview its source.")}</p>
                 ) : sourceState === "unavailable" ? (
-                  <p>No playable preview is available for this source yet.</p>
+                  <p>{copyText("No playable preview is available for this source yet.")}</p>
                 ) : (
                   <>
                     {sourceState === "error" && sourceMessage ? (
-                      <p className="text-status-danger-text">{sourceMessage}</p>
+                      <p
+                        className="text-status-danger-text"
+                        lang={contentLanguage(sourceMessage)}
+                        dir="auto"
+                      >
+                        {sourceMessage}
+                      </p>
                     ) : null}
                     <Button
                       variant="secondary"
@@ -323,9 +341,9 @@ export function PreviewStage({
                       disabled={!media}
                       onClick={() => void loadSource()}
                     >
-                      Load source preview
+                      {copyText("Load source preview")}
                     </Button>
-                    {!media ? <p>Source preview is not available here.</p> : null}
+                    {!media ? <p>{copyText("Source preview is not available here.")}</p> : null}
                   </>
                 )}
               </div>
@@ -351,7 +369,7 @@ export function PreviewStage({
               className="pointer-events-none absolute inset-x-[6%] top-[8%] bottom-[18%] rounded-4 border border-dashed border-white/70"
             >
               <span className="absolute end-ui-4 top-ui-4 rounded-4 bg-black/60 px-ui-4 text-[10px] text-white/90">
-                Guide
+                {copyText("Guide")}
               </span>
             </div>
           ) : null}
@@ -361,65 +379,63 @@ export function PreviewStage({
             dir="auto"
             className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-var(--spacing-ui-16))] rounded-4 bg-black/70 px-ui-4 text-[11px] leading-tight text-balance break-words text-white"
           >
-            {illustrative ? "Illustrative — not a render" : "Source"}
+            {illustrative ? copyText("Illustrative — not a render") : copyText("Source")}
           </span>
         </div>
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
-          <bdi dir="ltr" lang="en">
-            {safeZoneLabel(captionPlatform)}
-          </bdi>
+          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText)}</bdi>
         </p>
       ) : null}
       {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}
       <div
         role="toolbar"
-        aria-label="Playback controls"
+        aria-label={copyText("Playback controls")}
         dir="ltr"
         data-time-direction="ltr"
         className="mx-auto mb-ui-8 flex flex-wrap items-center justify-center gap-ui-4 rounded-8 border border-border-default bg-surface px-ui-8 py-ui-4"
       >
         <IconButton
-          aria-label="Previous frame"
+          aria-label={copyText("Previous frame")}
           aria-keyshortcuts=","
           icon={<SkipBack size={16} />}
           disabled={duration === 0n}
           onClick={() => stepFrames(-1)}
         />
         <IconButton
-          aria-label={playing ? "Pause" : "Play"}
+          aria-label={playing ? copyText("Pause") : copyText("Play")}
           aria-keyshortcuts="Space"
           icon={playing ? <Pause size={16} /> : <Play size={16} />}
           disabled={!canPlay}
-          title={canPlay ? undefined : "Load the source preview to play it."}
+          title={canPlay ? undefined : copyText("Load the source preview to play it.")}
           onClick={toggle}
         />
         <IconButton
-          aria-label="Next frame"
+          aria-label={copyText("Next frame")}
           aria-keyshortcuts="."
           icon={<SkipForward size={16} />}
           disabled={duration === 0n}
           onClick={() => stepFrames(1)}
         />
         <IconButton
-          aria-label="Loop"
+          aria-label={copyText("Loop")}
           aria-pressed={loop}
           icon={<Repeat size={16} />}
           onClick={() => setLoop((value) => !value)}
         />
         <TransportTime clock={clock} duration={duration} rate={rate} />
         <IconButton
-          aria-label={muted ? "Unmute" : "Mute"}
+          aria-label={muted ? copyText("Unmute") : copyText("Mute")}
           aria-pressed={muted}
           icon={muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
           disabled={!usingVideo}
-          title={usingVideo ? undefined : "No audio in this preview."}
+          title={usingVideo ? undefined : copyText("No audio in this preview.")}
           onClick={() => setMuted((value) => !value)}
         />
         <input
           type="range"
-          aria-label="Volume"
+          aria-label={copyText("Volume")}
           min={0}
           max={100}
           value={volume}

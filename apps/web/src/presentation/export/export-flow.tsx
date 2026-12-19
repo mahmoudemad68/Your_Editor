@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
+import { proxyError } from "../../contracts/proxy-errors";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -143,8 +144,7 @@ export function ExportFlow({
         onConflict?.();
       } else if (
         result.kind === "unavailable" ||
-        (result.kind === "error" &&
-          result.message === "Rendering is not configured or a required service is unavailable.")
+        (result.kind === "error" && result.message === proxyError.EDITOR_RENDER_UNAVAILABLE)
       ) {
         setIssue("unavailable");
       } else {
@@ -178,6 +178,11 @@ export function ExportFlow({
       jobId={submission.job.jobId}
       initialJob={submission.job}
       timeline={submission.timeline}
+      earlierVersion={
+        timeline != null &&
+        (timeline.timeline.id !== submission.timeline.timeline.id ||
+          timeline.stateSha256 !== submission.timeline.stateSha256)
+      }
       canCancel={canRender}
       focusOnMount
       onActiveChange={trackActiveRender}
@@ -192,11 +197,7 @@ export function ExportFlow({
         trigger(show)
       ) : (
         <Button size="md" variant="primary" onClick={show}>
-          {mode.kind === "demo"
-            ? copy.exportVideo
-            : locale === "ar"
-              ? copy.exportVideo
-              : "Render saved timeline"}
+          {mode.kind === "demo" ? copy.exportVideo : copy.renderSaved}
         </Button>
       )}
       <ExportDialog

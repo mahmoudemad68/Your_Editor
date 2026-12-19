@@ -21,6 +21,7 @@ import { OfflineBanner } from "./global/offline-banner";
 import { localizeAuthMessage, useMessages, type Messages } from "./i18n";
 import { LanguageToggle } from "./language-switcher";
 import { productLabel } from "./product-label";
+import { SkipLink } from "./ui/skip-link";
 import { ProtectedSession, useSession } from "./session-view";
 import { sessionClient } from "./session-client";
 import { Badge } from "./ui/badge";
@@ -142,12 +143,7 @@ export function ShellFrame({
           "flex min-h-ui-56 items-center justify-between gap-ui-8 border-b border-border-default bg-surface px-ui-12 py-ui-8 sm:px-ui-16",
         )}
       >
-        <a
-          href="#main-content"
-          className="sr-only z-[60] rounded-6 bg-surface-raised px-ui-12 py-ui-8 text-text-primary shadow-ui-md focus:not-sr-only focus:fixed focus:start-ui-8 focus:top-ui-8"
-        >
-          {t.shell.skip}
-        </a>
+        {bannerLandmark && <SkipLink />}
         <div className="flex min-w-0 items-center gap-ui-8">
           <Button
             ref={toggle}

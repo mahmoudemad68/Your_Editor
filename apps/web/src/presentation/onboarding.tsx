@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ProjectApi, ProjectRecord } from "../project-contract";
-import { autoDir, projectName, useMessages } from "./i18n";
+import { autoDir, localizeWorkspaceMessage, projectName, useMessages } from "./i18n";
 import { Button } from "./ui/button";
 import { Progress } from "./ui/progress";
 
@@ -42,7 +42,11 @@ export function Onboarding({ api, demoEnabled }: { api: ProjectApi; demoEnabled:
     const result = await api.createProject(name.trim());
     setPending(false);
     if (!result.ok) {
-      setError(result.status === 401 ? t.dashboard.signInRequired : result.message);
+      setError(
+        result.status === 401
+          ? t.dashboard.signInRequired
+          : localizeWorkspaceMessage(result.message, t.language),
+      );
       return;
     }
     setCreated(result.data);
@@ -74,6 +78,7 @@ export function Onboarding({ api, demoEnabled }: { api: ProjectApi; demoEnabled:
           label={t.onboarding.title}
           stages={[...steps]}
           currentStage={step}
+          statusLabels={t.common.stepStatus}
         />
         <section
           aria-labelledby="onboarding-step"

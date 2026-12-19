@@ -1,11 +1,17 @@
 "use client";
+import { usePreferences } from "../preferences-provider";
+import { localizeEditorError } from "./capability-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HistoryPort } from "../../contracts/history-port";
-import type { CapabilityOutcome } from "../../contracts/capability-outcome";
+import type {
+  CapabilityMessageParameters,
+  CapabilityOutcome,
+} from "../../contracts/capability-outcome";
 import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import type { RenderState } from "../export/export-model";
 import { changedClipIds, videoClips } from "./track-model";
+import { useEditorCopy } from "./copy";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
@@ -61,13 +67,17 @@ export function useEditorController({
   /** Lets the workspace measure the mounted layout before protected content is removed. */
   onClearProtected?: () => void;
 }) {
+  const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [stored, setStored] = useState<EditorTimeline | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [start, setStart] = useState("0"),
     [end, setEnd] = useState("0"),
     [split, setSplit] = useState("0");
-  const [error, setError] = useState<string | null>(null),
-    [busy, setBusy] = useState(false);
+  const [issue, setError] = useState<
+    string | { message: string; parameters?: CapabilityMessageParameters } | null
+  >(null);
+  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | null>(null);
   const [captionSaving, setCaptionSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -114,7 +124,7 @@ export function useEditorController({
   function allow(intent: EditIntent): boolean {
     const reason = blockReason(intent, currentRenderState.current);
     if (!reason) return true;
-    if (reason === GUARD_REASON.offline) setError(reason);
+    if (reason === GUARD_REASON.offline) setError(copyText(reason));
     else onBlocked?.(reason);
     return false;
   }
@@ -132,7 +142,7 @@ export function useEditorController({
   const accept = useCallback(
     <T>(result: ApiResult<T>): T | null => {
       if (result.ok) return result.data;
-      setError(result.message);
+      setError({ message: result.message });
       if (result.status === 409 || result.status === 412) setConflict(true);
       if ([401, 403, 404].includes(result.status)) clearProtected();
       return null;
@@ -241,7 +251,12 @@ export function useEditorController({
       }
     } catch (error) {
       if (!controller.signal.aborted)
-        setError(error instanceof Error ? error.message : "The edit could not be completed.");
+        setError(
+          localizeEditorError(
+            error instanceof Error ? error.message : "The edit could not be completed.",
+            language,
+          ),
+        );
     } finally {
       mutating.current = false;
       if (!controller.signal.aborted) {
@@ -261,16 +276,21 @@ export function useEditorController({
         return null;
       case "conflict":
         setConflict(true);
-        setError(outcome.message);
+        setError({ message: outcome.message });
         return null;
       case "unauthenticated":
       case "forbidden":
       case "not-found":
-        setError(outcome.message);
+        setError({ message: outcome.message });
         clearProtected();
         return null;
       default:
-        setError(outcome.message);
+        setError({
+          message: outcome.message,
+          ...(outcome.kind === "unavailable" && outcome.parameters
+            ? { parameters: outcome.parameters }
+            : {}),
+        });
         return null;
     }
   }
@@ -402,7 +422,10 @@ export function useEditorController({
     setEnd,
     split,
     setSplit,
-    error,
+    error:
+      issue && typeof issue === "object"
+        ? localizeEditorError(issue.message, language, issue.parameters)
+        : issue,
     setError,
     busy,
     setBusy,

@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "../copy";
+
 import { useState } from "react";
 import { usePanelDraft } from "../panel-draft";
 import type { DemoEffect, DemoPanelState } from "../../../contracts/demo-panels-port";
@@ -50,20 +52,21 @@ function EffectInspector({
   disabled: boolean;
   onSave: SaveDemoEdit;
 }) {
+  const copyText = useEditorCopy();
   const [effect, setEffect] = useState(initial);
   usePanelDraft(JSON.stringify(effect) !== JSON.stringify(initial));
   const label = EFFECTS.find((entry) => entry.initial.kind === effect.kind)?.name;
   return (
     <fieldset disabled={disabled} className={panelCard}>
-      <legend className="px-ui-4 text-sm font-semibold">Effect inspector</legend>
+      <legend className="px-ui-4 text-sm font-semibold">{copyText("Effect inspector")}</legend>
       <p className="ui-label">
-        {label}
-        {saved ? " · Applied in demo" : ""}
+        {label && copyText(label)}
+        {saved ? ` ${copyText("· Applied in demo")}` : ""}
       </p>
       {effect.kind === "dissolve" ? (
         <>
           <StyleRange
-            label="Transition duration"
+            label={copyText("Transition duration")}
             unit="ms"
             min={100}
             max={2000}
@@ -72,12 +75,12 @@ function EffectInspector({
             onChange={(durationMs) => setEffect({ ...effect, durationMs })}
           />
           <p className={panelNote} dir="auto">
-            The illustrative transition fades in at the selected clip’s leading edge.
+            {copyText("The illustrative transition fades in at the selected clip’s leading edge.")}
           </p>
         </>
       ) : effect.kind === "warm" ? (
         <StyleRange
-          label="Filter intensity"
+          label={copyText("Filter intensity")}
           unit="%"
           min={0}
           max={100}
@@ -86,7 +89,7 @@ function EffectInspector({
         />
       ) : (
         <label className="ui-label grid gap-ui-4">
-          Lower-third text
+          {copyText("Lower-third text") + " "}
           <input
             dir="auto"
             className={panelField}
@@ -102,7 +105,7 @@ function EffectInspector({
         disabled={effect.kind === "title" && !effect.text.trim()}
         onClick={() => void onSave({ kind: "effect", clipId: clip.id, effect })}
       >
-        {saved ? "Update demo effect" : "Apply demo effect"}
+        {saved ? copyText("Update demo effect") : copyText("Apply demo effect")}
       </Button>
       {saved ? (
         <Button
@@ -115,7 +118,7 @@ function EffectInspector({
             })
           }
         >
-          Remove demo effect
+          {copyText("Remove demo effect")}
         </Button>
       ) : null}
     </fieldset>
@@ -137,34 +140,37 @@ export function EffectsPanel({
   onSave: SaveDemoEdit;
   inspectorTarget: HTMLElement | null;
 }) {
+  const copyText = useEditorCopy();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Kind>("dissolve");
   if (!demo)
     return (
       <LiveToolUnavailable tool="Effects">
-        Transitions, filters and text graphics have no live editing API.
+        {copyText("Transitions, filters and text graphics have no live editing API.") + " "}
       </LiveToolUnavailable>
     );
   const applied = clip ? effects?.[clip.id] : undefined;
   const current = EFFECTS.find(({ initial }) => initial.kind === selected) ?? EFFECTS[0];
   const saved = applied?.[selected];
   const list = EFFECTS.filter(({ name, description }) =>
-    `${name} ${description}`.toLowerCase().includes(query.trim().toLowerCase()),
+    `${name} ${description} ${copyText(name)} ${copyText(description)}`
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
   );
   return (
     <div className="grid min-w-0 content-start gap-ui-12">
       <DemoBadge />
       <p className={panelNote} dir="auto">
-        Browse transitions, filters and graphics for the sample timeline.
+        {copyText("Browse transitions, filters and graphics for the sample timeline.")}
       </p>
       <SearchField
-        label="Search effects"
-        placeholder="Search effects"
+        label={copyText("Search effects")}
+        placeholder={copyText("Search effects")}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
       {list.length ? (
-        <ul aria-label="Sample effects" className="grid gap-ui-8">
+        <ul aria-label={copyText("Sample effects")} className="grid gap-ui-8">
           {list.map(({ initial, name, description }) => (
             <li key={initial.kind}>
               <button
@@ -173,12 +179,14 @@ export function EffectsPanel({
                 onClick={() => setSelected(initial.kind)}
                 className="grid min-h-ui-44 w-full gap-ui-4 rounded-8 border border-border-strong bg-surface-raised p-ui-8 text-start hover:bg-action-neutral-hover aria-pressed:border-status-info-text aria-pressed:bg-status-info-surface"
               >
-                <span className="ui-label">{name}</span>
+                <span className="ui-label">{copyText(name)}</span>
                 <span className={panelNote} dir="auto">
-                  {description}
+                  {copyText(description)}
                 </span>
                 {applied?.[initial.kind] ? (
-                  <span className="ui-caption text-text-primary">Applied in demo</span>
+                  <span className="ui-caption text-text-primary">
+                    {copyText("Applied in demo")}
+                  </span>
                 ) : null}
               </button>
             </li>
@@ -186,7 +194,7 @@ export function EffectsPanel({
         </ul>
       ) : (
         <p role="status" className={panelNote} dir="auto">
-          No sample effects match this search.
+          {copyText("No sample effects match this search.")}
         </p>
       )}
       <PanelInspector target={inspectorTarget}>
@@ -202,11 +210,11 @@ export function EffectsPanel({
           />
         ) : (
           <p className={panelNote} dir="auto">
-            Select a sample clip to apply an effect.
+            {copyText("Select a sample clip to apply an effect.")}
           </p>
         )}
         <p className={panelNote} dir="auto">
-          Use the editor’s Undo and Redo to review changes to the sample timeline.
+          {copyText("Use the editor’s Undo and Redo to review changes to the sample timeline.")}
         </p>
       </PanelInspector>
     </div>

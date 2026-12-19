@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
+import { useMediaCopy } from "./copy";
 import { MediaRequestQueue } from "./request-queue";
 
 const UNMATCHED_EVENT_DELAY_MS = 500;
@@ -26,7 +27,9 @@ export function useLibraryInspection(
   api: JobStatusApi | undefined,
   stream: JobEventStream,
 ) {
+  const copyText = useMediaCopy();
   const [jobs, setJobs] = useState<Readonly<Record<string, InspectionJob>>>({});
+  const [sampledIds, setSampledIds] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [queue] = useState(() => new MediaRequestQueue(4));
@@ -67,6 +70,7 @@ export function useLibraryInspection(
               current.backoff.delete(entry);
               record(id, job);
             }
+            setSampledIds((previous) => (previous.has(id) ? previous : new Set([...previous, id])));
           })
           .catch(() => {
             // Durable source state remains available if an inspection read fails.
@@ -118,6 +122,7 @@ export function useLibraryInspection(
     sourceByJob.current.clear();
     setJobs(known.current);
     sampled.current.clear();
+    setSampledIds(new Set());
     setRetrying(null);
     setError(null);
     if (!api) return;
@@ -194,15 +199,15 @@ export function useLibraryInspection(
         record(id, job);
         return true;
       } catch {
-        if (!request.signal.aborted) setError("Inspection could not be retried.");
+        if (!request.signal.aborted) setError(copyText("Inspection could not be retried."));
         return false;
       } finally {
         action.current = null;
         if (!request.signal.aborted) setRetrying(null);
       }
     },
-    [api, projectId, record],
+    [api, projectId, record, copyText],
   );
   const refreshWindow = useCallback(() => readWindow("all"), [readWindow]);
-  return { jobs, retry, retrying, error, observeWindow, refreshWindow };
+  return { jobs, sampledIds, retry, retrying, error, observeWindow, refreshWindow };
 }

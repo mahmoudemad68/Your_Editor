@@ -1,6 +1,7 @@
 import type { Language } from "../preferences";
 
 const en = {
+  globalShortcut: "Enable the global ? shortcut",
   unavailable: "Page unavailable",
   unavailableBody: "Check the address or return to your projects.",
   projects: "Go to projects",
@@ -72,6 +73,7 @@ const en = {
 };
 
 const ar: typeof en = {
+  globalShortcut: "تفعيل مفتاح ؟ العام",
   unavailable: "الصفحة غير متاحة",
   unavailableBody: "تحقّق من العنوان أو عُد إلى مشاريعك.",
   projects: "العودة إلى المشاريع",

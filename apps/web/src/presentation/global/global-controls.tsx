@@ -245,7 +245,7 @@ function WorkspaceControls({ pathname, home }: { pathname: string; home: string 
     : pane
       ? [titles[pane], descriptions[pane]]
       : ["", undefined];
-  const shortcutSwitch = language === "ar" ? "تفعيل مفتاح ؟ العام" : "Enable the global ? shortcut";
+  const shortcutSwitch = globalCopy[language].globalShortcut;
 
   return (
     <>

@@ -6,6 +6,7 @@ import type { DemoScenarioSummary, DemoWorkspaceMode } from "../contracts/worksp
 import type { DemoStorage } from "../infrastructure/demo/runtime";
 import { createDemoWorkspace, type DemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoGlobalProject } from "../presentation/global/global-controls";
+import { useMessages } from "../presentation/i18n";
 import { RouteLoading } from "../presentation/global/route-loading";
 import { useWorkspaceMode, WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 
@@ -88,6 +89,7 @@ function DemoWorkspaceBoundary({
   shared?: boolean;
   children: ReactNode;
 }) {
+  const t = useMessages();
   const [state, setState] = useState<DemoState>({ status: "loading" });
   useEffect(() => {
     const created = createDemoWorkspace(scenarioId, { storage: browserDemoStorage() });
@@ -121,7 +123,7 @@ function DemoWorkspaceBoundary({
   return (
     <main className="min-w-0 px-4 py-10 md:px-8">
       <p role="alert" className="text-danger">
-        The sample workspace could not be loaded.
+        {t.demo.workspaceLoadFailed}
       </p>
     </main>
   );

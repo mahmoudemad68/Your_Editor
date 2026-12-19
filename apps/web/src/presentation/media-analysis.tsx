@@ -1,5 +1,10 @@
 "use client";
 
+import { usePreferences } from "./preferences-provider";
+import { localizeAnalysisError } from "./proxy-error-copy";
+import { contentLanguage } from "./text/content-language";
+import { useMediaCopy } from "./media/copy";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   failureDetail,
@@ -46,6 +51,8 @@ export function MediaAnalysisPanel({
   load?: Loader;
   loadFailures?: FailureLoader;
 }) {
+  const copyText = useMediaCopy();
+  const { language } = usePreferences();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -69,7 +76,7 @@ export function MediaAnalysisPanel({
           const detail = await detailsLoader(projectId, mediaId, controller.signal);
           if (controller.signal.aborted) return;
           if (!detail.ok && [401, 403, 404].includes(detail.status)) {
-            setError("Analysis is not available.");
+            setError(copyText("Analysis is not available."));
             return;
           }
           if (detail.ok) {
@@ -78,18 +85,19 @@ export function MediaAnalysisPanel({
               validated.mediaAssetId !== mediaId ||
               validated.sourceSha256 !== result.data.source.sha256
             )
-              throw new Error("Stale analysis details");
+              throw new Error(copyText("Stale analysis details"));
             setFailures(validated);
           }
         }
         setAnalysis(result.data);
-      } else setError(result.message);
+      } else setError(localizeAnalysisError(result.message, language));
     } catch {
-      if (!controller.signal.aborted) setError("Analysis could not be loaded. Try again.");
+      if (!controller.signal.aborted)
+        setError(copyText("Analysis could not be loaded. Try again."));
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [load, loadFailures, projectId, mediaId]);
+  }, [load, loadFailures, projectId, mediaId, language, copyText]);
   useEffect(() => {
     void refresh();
     return () => active.current?.abort();
@@ -103,36 +111,38 @@ export function MediaAnalysisPanel({
     return detail ? failureDetail(detail.category).message : displayText(fallback);
   };
   return (
-    <section aria-label="Media analysis" className="mt-4 border-t border-line pt-3">
-      <h4 className="text-sm font-semibold">Analysis</h4>
+    <section aria-label={copyText("Media analysis")} className="mt-4 border-t border-line pt-3">
+      <h4 className="text-sm font-semibold">{copyText("Analysis")}</h4>
       <Button
         variant="secondary"
         className="mt-2"
         disabled={loading}
         onClick={() => void refresh()}
       >
-        Refresh analysis
+        {copyText("Refresh analysis")}
       </Button>
       {loading ? (
         <p aria-busy="true" className="mt-2 text-sm text-muted">
-          Loading analysis…
+          {copyText("Loading analysis…")}
         </p>
       ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger">
-          <bdi dir="auto">{displayText(error)}</bdi>
+          <bdi dir="auto" lang={contentLanguage(error)}>
+            {displayText(error)}
+          </bdi>
         </p>
       ) : null}
       {analysis ? (
         <>
           <dl className="mt-3 text-sm">
             <div>
-              <dt className="inline">Transcript: </dt>
-              <dd className="inline">{transcript?.status}</dd>
+              <dt className="inline">{copyText("Transcript:") + " "}</dt>
+              <dd className="inline">{transcript && copyText(transcript.status)}</dd>
             </div>
             <div>
-              <dt className="inline">Audio: </dt>
-              <dd className="inline">{analysis.sections.audio.status}</dd>
+              <dt className="inline">{copyText("Audio:") + " "}</dt>
+              <dd className="inline">{copyText(analysis.sections.audio.status)}</dd>
             </div>
           </dl>
           {transcript?.status === "failed" ? (
@@ -148,24 +158,35 @@ export function MediaAnalysisPanel({
             </p>
           ) : null}
           {transcript?.status === "completed" ? (
-            <div className="mt-3 max-h-80 overflow-y-auto" aria-label="Transcript" dir="auto">
-              <p className="mb-2 text-xs text-muted">Language: {transcript.data.language}</p>
+            <div
+              className="mt-3 max-h-80 overflow-y-auto"
+              aria-label={copyText("Transcript")}
+              dir="auto"
+            >
+              <p className="mb-2 text-xs text-muted">
+                {copyText("Language:") + " "}
+                {transcript.data.language}
+              </p>
               {"languageSegments" in transcript.data && transcript.data.languageSegments ? (
                 <details className="mb-2 text-xs text-muted">
-                  <summary>Local language evidence</summary>
+                  <summary>{copyText("Local language evidence")}</summary>
                   <p>
-                    Audio context observations; these do not label individual words. Mixed includes
-                    conflicting evidence.
+                    {copyText(
+                      "Audio context observations; these do not label individual words. Mixed includes conflicting evidence.",
+                    )}
                   </p>
                   <ul>
                     {transcript.data.languageSegments.map((region) => (
                       <li key={`${region.startUs}-${region.endUs}`}>
                         {seconds(region.startUs)}–{seconds(region.endUs)}s:{" "}
                         {region.status === "dominant"
-                          ? `${region.language} (model score ${region.confidence.toFixed(2)})`
+                          ? copyText("{language} (model score {score})", {
+                              language: region.language,
+                              score: region.confidence.toFixed(2),
+                            })
                           : region.status === "mixed"
-                            ? "mixed / uncertain"
-                            : "unknown"}
+                            ? copyText("mixed / uncertain")
+                            : copyText("unknown")}
                         {` — ${region.model.name}`}
                       </li>
                     ))}
@@ -173,7 +194,7 @@ export function MediaAnalysisPanel({
                 </details>
               ) : null}
               {transcript.data.segments.length === 0 ? (
-                <p>No speech was detected.</p>
+                <p>{copyText("No speech was detected.")}</p>
               ) : (
                 transcript.data.segments.map((segment) => (
                   <p key={segment.id} className="mb-2 text-sm" dir="auto">
@@ -183,7 +204,9 @@ export function MediaAnalysisPanel({
               )}
             </div>
           ) : transcript?.status === "not_available" ? (
-            <p className="mt-2 text-sm text-muted">Transcript is not available yet.</p>
+            <p className="mt-2 text-sm text-muted">
+              {copyText("Transcript is not available yet.")}
+            </p>
           ) : null}
         </>
       ) : null}

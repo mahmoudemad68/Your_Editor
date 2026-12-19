@@ -33,10 +33,13 @@ export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & M
           params: { path: { projectId } },
           signal: options?.signal,
         });
-        if (result.response.ok && result.data !== undefined)
+        if (result.response.ok && Array.isArray(result.data?.media))
           return { ok: true, data: result.data.media };
         return failureResult(result.response, result.error);
-      } catch {
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          return { ok: false, status: 0, message: "The request was not completed." };
+        }
         return unreachable();
       }
     },

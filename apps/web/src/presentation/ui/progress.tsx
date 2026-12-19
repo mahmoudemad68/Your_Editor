@@ -1,4 +1,7 @@
+"use client";
+
 import { Circle, CircleCheck, LoaderCircle } from "lucide-react";
+import { useMessages } from "../i18n";
 import { cn } from "../cn";
 
 interface ProgressBase {
@@ -23,14 +26,13 @@ export type ProgressProps = ProgressBase &
       }
   );
 
-const defaults = { complete: "Complete", pending: "Pending", current: "In progress" };
-
 export function Progress(props: ProgressProps) {
+  const { ui } = useMessages();
   const { label, state, className } = props;
   const frame = "ui-label min-w-0 rounded-8 bg-surface p-ui-12";
 
   if (props.kind === "stepper") {
-    const labels = props.statusLabels ?? defaults;
+    const labels = props.statusLabels ?? ui;
     return (
       <ol aria-label={label} className={cn(frame, "grid gap-ui-4", className)}>
         {props.stages.map((stage, index) => {
@@ -79,7 +81,7 @@ export function Progress(props: ProgressProps) {
         : Math.min(100, Math.max(0, props.value));
   const text =
     amount === undefined
-      ? (props.workingLabel ?? "Working…")
+      ? (props.workingLabel ?? ui.working)
       : (props.formatValue?.(amount) ?? `${amount}%`);
   const finished = amount === 100;
 

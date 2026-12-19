@@ -1,5 +1,7 @@
 "use client";
 
+import { useMessages } from "../../../../../presentation/i18n";
+
 import { ArrowRight, ChevronDown, Film, Layers, Play, Scissors, Trash2, Type } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Badge, StatusBadge, type Status } from "../../../../../presentation/ui/badge";
@@ -759,6 +761,7 @@ function DirectionExamples({ rtl, hidden }: { rtl: boolean; hidden: boolean }) {
 }
 
 export function DesignSystemGallery() {
+  const t = useMessages();
   const [theme, setTheme] = useState("dark");
   const [direction, setDirection] = useState("ltr");
   useEffect(() => {
@@ -773,28 +776,43 @@ export function DesignSystemGallery() {
 
   return (
     <main
-      id="gallery-top"
+      id="main-content"
+      tabIndex={-1}
       className="mx-auto grid max-w-[90rem] gap-ui-24 px-ui-12 py-ui-24 sm:px-ui-24 sm:py-ui-32"
     >
-      <header className="grid gap-ui-12 border-b border-border-default pb-ui-20">
-        <h1 className="text-latin-heading-1">Design system reference</h1>
+      <header id="gallery-top" className="grid gap-ui-12 border-b border-border-default pb-ui-20">
+        <h1 className="text-latin-heading-1">{t.demo.gallery}</h1>
         <div className="flex flex-wrap items-center gap-x-ui-16 gap-y-ui-8">
           <SegmentedControl
-            label="Theme"
+            label={t.demo.galleryTheme}
             value={theme}
             onValueChange={setTheme}
             options={[
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
+              { value: "dark", label: t.demo.galleryDark },
+              { value: "light", label: t.demo.galleryLight },
             ]}
           />
           <SegmentedControl
-            label="Direction"
+            label={t.demo.galleryDirection}
             value={direction}
             onValueChange={setDirection}
             options={[
-              { value: "ltr", label: "English · LTR" },
-              { value: "rtl", label: "العربية · RTL" },
+              {
+                value: "ltr",
+                label: (
+                  <bdi lang="en" dir="ltr">
+                    English · LTR
+                  </bdi>
+                ),
+              },
+              {
+                value: "rtl",
+                label: (
+                  <bdi lang="ar" dir="rtl">
+                    العربية · RTL
+                  </bdi>
+                ),
+              },
             ]}
           />
         </div>

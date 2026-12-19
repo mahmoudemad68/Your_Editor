@@ -1,15 +1,16 @@
 "use client";
 
 import { usePreferences } from "../i18n";
+import { mediaCopyFor } from "./copy";
 
 export function useArabicMedia() {
   return usePreferences().language === "ar";
 }
 
 export function demoAddSampleVideoLabel(arabic: boolean) {
-  return arabic ? "إضافة فيديو تجريبي" : "Add sample video";
+  return mediaCopyFor(arabic ? "ar" : "en")("Add sample video");
 }
 
 export function demoRemovedSampleMessage(arabic: boolean) {
-  return arabic ? "تمت إزالة المصدر التجريبي." : "Sample source removed.";
+  return mediaCopyFor(arabic ? "ar" : "en")("Sample source removed.");
 }

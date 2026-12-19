@@ -1,3 +1,4 @@
+import { metadataCopyFor } from "../../presentation/route-metadata-copy";
 import { Inter, JetBrains_Mono, Noto_Sans_Arabic } from "next/font/google";
 import { notFound } from "next/navigation";
 import type { CSSProperties, ReactNode } from "react";
@@ -21,10 +22,13 @@ const mono = JetBrains_Mono({
   preload: false,
 });
 
-export const metadata = {
-  title: "EditAgent",
-  description: "Project dashboard for EditAgent",
-};
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  return {
+    title: "EditAgent",
+    description: metadataCopyFor(locale).description,
+  };
+}
 
 export function generateStaticParams() {
   return LANGUAGES.map((locale) => ({ locale }));

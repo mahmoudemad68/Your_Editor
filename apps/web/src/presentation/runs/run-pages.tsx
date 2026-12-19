@@ -1,4 +1,5 @@
 "use client";
+import { contentLanguage } from "../text/content-language";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRunStatus, AgentRunView } from "../../contracts/agent-port";
@@ -71,7 +72,7 @@ function useRunRequest<T>(
         .catch(() => {
           if (controller.signal.aborted) return;
           beforeRefresh?.();
-          setOutcome({ kind: "error", message: "Could not load sample history.", retryable: true });
+          setOutcome({ kind: "error", message: "", retryable: true });
         });
     }
     refresh();
@@ -204,7 +205,12 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
                       href={`${base}/${encodeURIComponent(run.runId)}`}
                       className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                     >
-                      <bdi dir="auto">{displayTextOr(run.summary, copy.untitled)}</bdi>
+                      <bdi
+                        dir="auto"
+                        lang={contentLanguage(displayTextOr(run.summary, copy.untitled))}
+                      >
+                        {displayTextOr(run.summary, copy.untitled)}
+                      </bdi>
                     </a>
                   </h2>
                   {(run.approval || run.appliedCount !== undefined) && (
@@ -237,7 +243,7 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
       history.listPromptSummaries?.(projectId, { signal }) ??
       Promise.resolve({
         kind: "not-found" as const,
-        message: "No sample prompt summaries are available.",
+        message: "",
       }),
     [history, projectId],
   );
@@ -264,11 +270,18 @@ function PromptHistory({ projectId, base }: { projectId: string; base: string })
                   className="inline-flex min-h-ui-28 items-center underline-offset-4 hover:underline"
                   href={`${base}/${encodeURIComponent(prompt.runId)}`}
                 >
-                  <bdi dir="auto">{displayTextOr(prompt.title, copy.untitled)}</bdi>
+                  <bdi
+                    dir="auto"
+                    lang={contentLanguage(displayTextOr(prompt.title, copy.untitled))}
+                  >
+                    {displayTextOr(prompt.title, copy.untitled)}
+                  </bdi>
                 </a>
               </h2>
               <p className="ui-body text-text-secondary">
-                <bdi dir="auto">{prompt.intent}</bdi>
+                <bdi dir="auto" lang={contentLanguage(prompt.intent)}>
+                  {prompt.intent}
+                </bdi>
               </p>
             </li>
           ))}
@@ -351,7 +364,12 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
           <header className="flex flex-wrap items-start justify-between gap-ui-12">
             <div>
               <h2 className="text-3xl font-semibold tracking-tight">
-                <bdi dir="auto">{displayTextOr(audit?.title ?? "", copy.sample)}</bdi>
+                <bdi
+                  dir="auto"
+                  lang={contentLanguage(displayTextOr(audit?.title ?? "", copy.sample))}
+                >
+                  {displayTextOr(audit?.title ?? "", copy.sample)}
+                </bdi>
               </h2>
             </div>
             <RunBadge status={run.status} />
@@ -366,7 +384,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                     copy.stopped
                   )
                 ) : (
-                  <bdi dir="auto">{displayText(run.stopReason)}</bdi>
+                  <bdi dir="auto" lang={contentLanguage(displayText(run.stopReason))}>
+                    {displayText(run.stopReason)}
+                  </bdi>
                 )
               }
             />
@@ -415,14 +435,25 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
               </h2>
               <div role="status" className={notice && !notice.error ? undefined : "sr-only"}>
                 {notice && !notice.error && (
-                  <Banner variant="success" title={<bdi dir="auto">{notice.message}</bdi>} />
+                  <Banner
+                    variant="success"
+                    title={
+                      <bdi dir="auto" lang={contentLanguage(notice.message)}>
+                        {notice.message}
+                      </bdi>
+                    }
+                  />
                 )}
               </div>
               {notice?.error && !confirm && (
                 <Banner
                   role="alert"
                   variant="error"
-                  title={<bdi dir="auto">{notice.message}</bdi>}
+                  title={
+                    <bdi dir="auto" lang={contentLanguage(notice.message)}>
+                      {notice.message}
+                    </bdi>
+                  }
                 />
               )}
               {audit?.changes.length ? (
@@ -441,7 +472,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                       >
                         <div>
                           <p className="ui-label">
-                            <bdi dir="auto">{displayText(label)}</bdi>
+                            <bdi dir="auto" lang={contentLanguage(displayText(label))}>
+                              {displayText(label)}
+                            </bdi>
                           </p>
                           <p className="ui-caption text-text-secondary">
                             {change.undone ? before : after}
@@ -467,7 +500,9 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                 <ul className="list-disc ps-ui-20 ui-body">
                   {run.appliedChanges.map((change, index) => (
                     <li key={index}>
-                      <bdi dir="auto">{displayText(change)}</bdi>
+                      <bdi dir="auto" lang={contentLanguage(displayText(change))}>
+                        {displayText(change)}
+                      </bdi>
                     </li>
                   ))}
                 </ul>

@@ -1,3 +1,4 @@
+import { localizeWorkspaceMessage } from "../presentation/i18n";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EditorApi } from "../editor-contract";
@@ -106,9 +107,13 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     available: false,
     reason: "PLANNER_NOT_CONFIGURED",
     message: (start as { message: string }).message,
+    parameters: {},
   });
 
-  const expectations: [Promise<{ kind: string; reason?: string }>, string][] = [
+  const expectations: [
+    Promise<{ kind: string; reason?: string; message?: string; parameters?: unknown }>,
+    string,
+  ][] = [
     [live.agent.readRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
     [live.agent.cancelRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
     [live.history.listRuns(PROJECT), "NO_BACKEND_API"],
@@ -140,6 +145,8 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     const outcome = await pending;
     assert.equal(outcome.kind, "unavailable");
     assert.equal(outcome.reason, reason);
+    assert.equal(outcome.message, reason);
+    assert.deepEqual(outcome.parameters, {});
     assert.equal(fixtureText.includes(JSON.stringify(outcome)), false);
   }
   assert.deepEqual(calls, [], "unavailable capabilities make no request");
@@ -188,7 +195,8 @@ test("demo identifiers are refused by every live port without a request", async 
   const live = createLiveWorkspace(transports);
   const demoProject = "demo_project_podcast_en";
   const demoTimeline = "demo_timeline_podcast_en";
-  const refused = { ok: false, status: 404, message: "This item is not available." };
+  const refused = { ok: false, status: 404, message: "DEMO_ID_REFUSAL" };
+  assert.equal(localizeWorkspaceMessage(refused.message, "en"), "This item is not available.");
 
   assert.deepEqual(await live.projects.renameProject(demoProject, "x"), refused);
   assert.deepEqual(await live.projects.deleteProject(demoProject), refused);
@@ -270,7 +278,7 @@ test("live analysis validates the real document and maps it without float second
   });
   assert.deepEqual(await invalid.analysis.readOverview(ANALYSIS_PROJECT, ANALYSIS_MEDIA), {
     kind: "error",
-    message: "Analysis is not available.",
+    message: "ANALYSIS_NOT_AVAILABLE",
     retryable: true,
   });
 });

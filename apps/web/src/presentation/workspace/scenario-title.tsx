@@ -1,3 +1,6 @@
+"use client";
+
+import { usePreferences } from "../i18n";
 import type { DemoScenarioSummary } from "../../contracts/workspace-mode";
 
 /**
@@ -11,14 +14,28 @@ export function ScenarioTitle({
 }: {
   scenario: Pick<DemoScenarioSummary, "title" | "nativeTitle">;
 }) {
+  const { language } = usePreferences();
   const native = scenario.nativeTitle;
-  if (!native) return <>{scenario.title}</>;
+  if (!native)
+    return language === "ar" ? (
+      <bdi lang="en" dir="auto">
+        {scenario.title}
+      </bdi>
+    ) : (
+      <>{scenario.title}</>
+    );
   return (
     <>
       <bdi lang={native.lang} dir={native.dir}>
         {native.text}
       </bdi>{" "}
-      ({scenario.title})
+      {language === "ar" ? (
+        <bdi lang="en" dir="auto">
+          ({scenario.title})
+        </bdi>
+      ) : (
+        <>({scenario.title})</>
+      )}
     </>
   );
 }

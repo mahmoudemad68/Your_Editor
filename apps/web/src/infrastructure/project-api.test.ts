@@ -114,3 +114,21 @@ test("rename uses the generated patch operation", async () => {
   assert.equal(method, "PATCH");
   assert.match(body, /"name":"Cut"/);
 });
+
+test("a 200 media listing needs an array, including when the body cannot be parsed", async () => {
+  for (const response of [
+    Response.json({ ok: true }),
+    Response.json({ media: null }),
+    Response.json({ media: "not a list" }),
+    Response.json(null),
+    new Response("not JSON"),
+  ]) {
+    const api = createHttpProjectApi({
+      baseUrl: "http://api.test",
+      fetchImpl: async () => response,
+    });
+    const result = await api.listMedia("project");
+    assert.equal(result.ok, false);
+    if (!result.ok) assert.equal(result.message, "The request was not completed.");
+  }
+});

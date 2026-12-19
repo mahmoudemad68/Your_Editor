@@ -652,3 +652,128 @@ test("source reasons and server errors are isolated inside an Arabic layout", as
     cleanup();
   }
 });
+
+test("one Arabic media status region announces only changed files by name", async () => {
+  const pending: LibraryItem = {
+    ...ITEM,
+    inspectionStatus: "pending",
+    validationStatus: "pending",
+    previews: { proxy: false, poster: false, sprite: false },
+  };
+  const other = { ...pending, id: "other", displayFilename: "other.mp4" };
+  let items: readonly LibraryItem[] = [pending, other];
+  const media = api(items);
+  media.listMedia = async () => ({ ok: true, data: items });
+  const view = render(
+    <PreferencesProvider language="ar">
+      <MediaLibrary projectId="project" api={media} stream={stream} />
+    </PreferencesProvider>,
+  );
+  try {
+    const card = await screen.findByRole("article", { name: "clip.mp4" });
+    const announcement = screen.getByRole("status", { name: "تحديثات حالة الوسائط" });
+    const cardStatus = card.querySelector('[aria-live="off"]');
+    assert.ok(cardStatus);
+    assert.equal(cardStatus.getAttribute("tabindex"), "-1");
+    assert.equal(card.querySelector('[role="status"]'), null);
+    assert.equal(announcement.textContent, "");
+
+    items = [ITEM, other];
+    const refresh = screen.getByRole("button", { name: "تحديث المكتبة" });
+    fireEvent.click(refresh);
+    await waitFor(() => assert.equal(announcement.textContent, "clip.mp4: جاهز"));
+    assert.equal(announcement.querySelector("bdi")?.getAttribute("lang"), "en");
+    const entry = announcement.firstChild;
+
+    // A fresh response with the same data must leave the announcement node alone.
+    items = items.map((item) => ({ ...item }));
+    await act(async () => fireEvent.click(refresh));
+    assert.equal(announcement.firstChild, entry);
+    assert.equal(announcement.childElementCount, 1);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("a late inspection baseline is silent and batches two real inspection updates", async () => {
+  const items = ["one", "two"].map((id) => ({
+    ...ITEM,
+    id,
+    displayFilename: `${id}.mp4`,
+    inspectionStatus: "pending" as const,
+    validationStatus: "pending" as const,
+    previews: { proxy: false, poster: false, sprite: false },
+  }));
+  const snapshots = new Map<string, (job: InspectionJob) => void>();
+  let notify: ((event: JobEvent) => void) | undefined;
+  const job = (id: string): InspectionJob => ({
+    jobId: `job-${id}`,
+    jobType: "media.inspect",
+    status: "Running",
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  });
+  const jobs: JobStatusApi = {
+    snapshot: (_project, id) => new Promise((resolve) => snapshots.set(id, resolve)),
+    retry: async (_project, id) => job(id),
+  };
+  const events: JobEventStream = {
+    subscribe(_project, handlers) {
+      notify = handlers.event;
+      return () => {};
+    },
+  };
+  const myApi = api(items);
+  const view = render(
+    <PreferencesProvider language="ar">
+      <MediaLibrary projectId="first" api={myApi} stream={events} jobApi={jobs} dedicated />
+    </PreferencesProvider>,
+  );
+  try {
+    const region = screen.getByRole("status", { name: "تحديثات حالة الوسائط" });
+    await screen.findByRole("article", { name: "one.mp4" });
+    assert.equal(region.textContent, "");
+    await waitFor(() => assert.equal(snapshots.size, 2));
+    await act(async () => {
+      for (const [id, resolve] of snapshots) resolve(job(id));
+    });
+    await waitFor(() =>
+      assert.equal(
+        screen
+          .getAllByRole("article")
+          .filter((card) => within(card).queryByText("جارٍ الفحص", { exact: true })).length,
+        2,
+      ),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 125)));
+    assert.equal(region.textContent, "");
+
+    await act(async () => {
+      for (const { id } of items) {
+        notify!({
+          kind: "state",
+          projectId: "first",
+          jobId: `job-${id}`,
+          jobType: "media.inspect",
+          schemaVersion: 1,
+          eventId: `job-${id}:2`,
+          sequence: 2,
+          attempt: 1,
+          occurredAt: "2026-12-11T00:00:00Z",
+          status: "Failed",
+        });
+      }
+    });
+    await waitFor(() =>
+      assert.deepEqual(
+        Array.from(region.children, (entry) => entry.textContent),
+        ["one.mp4: تعذّرت المعالجة", "two.mp4: تعذّرت المعالجة"],
+      ),
+    );
+  } finally {
+    view.unmount();
+  }
+});

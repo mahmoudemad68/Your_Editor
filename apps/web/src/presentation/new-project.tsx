@@ -3,7 +3,7 @@
 import { CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectApi } from "../project-contract";
-import { autoDir, useMessages } from "./i18n";
+import { autoDir, localizeWorkspaceMessage, useMessages } from "./i18n";
 import { displayText } from "./text/display-text";
 import { CreativeDefaults } from "./project-screen";
 import { Badge } from "./ui/badge";
@@ -63,7 +63,11 @@ export function NewProjectWizard({
     const result = await api.createProject(name.trim());
     setPending(false);
     if (!result.ok) {
-      setCreateError(result.status === 401 ? t.dashboard.signInRequired : result.message);
+      setCreateError(
+        result.status === 401
+          ? t.dashboard.signInRequired
+          : localizeWorkspaceMessage(result.message, t.language),
+      );
       return;
     }
     navigate(projectHref(result.data.id));
@@ -83,6 +87,7 @@ export function NewProjectWizard({
           label={t.newProject.title}
           stages={titles.map((title) => title ?? "")}
           currentStage={step}
+          statusLabels={t.common.stepStatus}
         />
         <section
           aria-labelledby="wizard-step"

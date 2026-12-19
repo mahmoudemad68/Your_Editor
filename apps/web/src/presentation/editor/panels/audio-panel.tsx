@@ -1,5 +1,7 @@
 "use client";
 
+import { useEditorCopy } from "../copy";
+
 import { useEffect, useState } from "react";
 import { usePanelDraft } from "../panel-draft";
 import {
@@ -23,6 +25,7 @@ import { SAMPLE_MUSIC, sampleMusicUrl } from "./sample-music";
 import { SAMPLE_VOICE_URL } from "./sample-voice";
 
 function SamplePlayer({ music }: { music: DemoMusic }) {
+  const copyText = useEditorCopy();
   const [sample, setSample] = useState<string | null>(null);
   useEffect(() => {
     const url = sampleMusicUrl(music);
@@ -31,13 +34,16 @@ function SamplePlayer({ music }: { music: DemoMusic }) {
   }, [music]);
   return sample ? (
     <audio
-      aria-label={`Preview ${SAMPLE_MUSIC[music].name}`}
+      aria-label={`${copyText("Preview")} ${SAMPLE_MUSIC[music].name}`}
       className="w-full"
       src={sample}
       controls
       preload="metadata"
     >
-      Prepared sample music: {SAMPLE_MUSIC[music].name}.
+      {copyText("Prepared sample music:") + " "}
+      <bdi lang="en" dir="auto">
+        {SAMPLE_MUSIC[music].name}.
+      </bdi>
     </audio>
   ) : null;
 }
@@ -51,6 +57,7 @@ function MixControls({
   disabled: boolean;
   onSave: SaveDemoEdit;
 }) {
+  const copyText = useEditorCopy();
   const [dialogueGain, setDialogueGain] = useState(current.dialogueGain);
   const [musicGain, setMusicGain] = useState(current.musicGain);
   const [ducking, setDucking] = useState(current.ducking);
@@ -68,9 +75,9 @@ function MixControls({
   const value = `${peak.toFixed(1)} dBTP`;
   return (
     <fieldset disabled={disabled} className={panelCard}>
-      <legend className="px-ui-4 text-sm font-semibold">Mix controls</legend>
+      <legend className="px-ui-4 text-sm font-semibold">{copyText("Mix controls")}</legend>
       <StyleRange
-        label="Dialogue gain"
+        label={copyText("Dialogue gain")}
         unit="dB"
         min={-24}
         max={6}
@@ -78,7 +85,7 @@ function MixControls({
         onChange={setDialogueGain}
       />
       <StyleRange
-        label="Music gain"
+        label={copyText("Music gain")}
         unit="dB"
         min={-48}
         max={0}
@@ -92,7 +99,7 @@ function MixControls({
           checked={ducking}
           onChange={(event) => setDucking(event.target.checked)}
         />{" "}
-        Duck music under dialogue
+        {copyText("Duck music under dialogue") + " "}
       </label>
       <label className="ui-label flex min-h-ui-28 items-center gap-ui-8">
         <input
@@ -101,16 +108,17 @@ function MixControls({
           checked={noiseReduction}
           onChange={(event) => setNoiseReduction(event.target.checked)}
         />{" "}
-        Noise reduction
+        {copyText("Noise reduction") + " "}
       </label>
       <div className="grid gap-ui-4">
         <p className={panelNote} dir="auto">
-          True-peak guidance <bdi dir="ltr">≤ −1.5 dBTP</bdi>
+          {copyText("True-peak guidance") + " "}
+          <bdi dir="ltr">≤ −1.5 dBTP</bdi>
         </p>
         <meter
           dir="ltr"
           className="h-ui-16 w-full"
-          aria-label="Simulated sample peak"
+          aria-label={copyText("Simulated sample peak")}
           aria-valuetext={value}
           min={-60}
           max={12}
@@ -122,8 +130,9 @@ function MixControls({
           {value}
         </meter>
         <p className={panelNote} dir="auto">
-          Simulated sample peak <bdi dir="ltr">{value}</bdi>
-          {peak > -1.5 ? " · Above guidance" : ""}
+          {copyText("Simulated sample peak") + " "}
+          <bdi dir="ltr">{value}</bdi>
+          {peak > -1.5 ? ` · ${copyText("Above guidance")}` : ""}
         </p>
       </div>
       <Button
@@ -133,7 +142,7 @@ function MixControls({
           void onSave({ kind: "mix", values: { dialogueGain, musicGain, noiseReduction, ducking } })
         }
       >
-        Save demo mix
+        {copyText("Save demo mix")}
       </Button>
     </fieldset>
   );
@@ -152,12 +161,13 @@ export function AudioPanel({
   onSave: SaveDemoEdit;
   inspectorTarget: HTMLElement | null;
 }) {
+  const copyText = useEditorCopy();
   const [preview, setPreview] = useState<DemoMusic | null>(null);
   const [recording, setRecording] = useState(false);
   if (!demo)
     return (
       <LiveToolUnavailable tool="Audio">
-        Music, voiceover and advanced mix controls have no live editing API.
+        {copyText("Music, voiceover and advanced mix controls have no live editing API.") + " "}
       </LiveToolUnavailable>
     );
   const disabled = Boolean(blocked);
@@ -165,14 +175,21 @@ export function AudioPanel({
     <div className="grid min-w-0 content-start gap-ui-12">
       <DemoBadge />
       {blocked ? <p className="ui-caption text-status-warning-text">{blocked}</p> : null}
-      <section aria-label="Music library" className="grid gap-ui-8">
-        <h3 className="text-sm font-semibold">Music library</h3>
+      <section aria-label={copyText("Music library")} className="grid gap-ui-8">
+        <h3 className="text-sm font-semibold">{copyText("Music library")}</h3>
         <ul className="grid gap-ui-8">
           {DEMO_MUSIC.map((id) => (
             <li key={id} className={panelCard}>
-              <p className="ui-label">{SAMPLE_MUSIC[id].name}</p>
+              <p className="ui-label">
+                <bdi lang="en" dir="auto">
+                  {SAMPLE_MUSIC[id].name}
+                </bdi>
+              </p>
               <p className={panelNote} dir="auto">
-                {SAMPLE_MUSIC[id].description} · 4-second demo excerpt
+                <bdi lang="en" dir="auto">
+                  {copyText(SAMPLE_MUSIC[id].description)}
+                </bdi>
+                {" " + copyText("· 4-second demo excerpt") + " "}
               </p>
               <div className="flex flex-wrap gap-ui-8">
                 <Button
@@ -180,7 +197,7 @@ export function AudioPanel({
                   aria-expanded={preview === id}
                   onClick={() => setPreview((current) => (current === id ? null : id))}
                 >
-                  {preview === id ? "Close preview" : "Preview sample"}
+                  {preview === id ? copyText("Close preview") : copyText("Preview sample")}
                 </Button>
                 <Button
                   size="sm"
@@ -189,7 +206,9 @@ export function AudioPanel({
                     void onSave({ kind: "mix", values: { music: mix.music === id ? null : id } })
                   }
                 >
-                  {mix.music === id ? "Remove sample music" : "Add sample music"}
+                  {mix.music === id
+                    ? copyText("Remove sample music")
+                    : copyText("Add sample music")}
                 </Button>
               </div>
               {preview === id ? <SamplePlayer music={id} /> : null}
@@ -199,37 +218,42 @@ export function AudioPanel({
       </section>
       <PanelInspector target={inspectorTarget}>
         <MixControls key={JSON.stringify(mix)} current={mix} disabled={disabled} onSave={onSave} />
-        <section aria-label="Demo voiceover" className={panelCard}>
-          <h3 className="text-sm font-semibold">Voiceover</h3>
+        <section aria-label={copyText("Demo voiceover")} className={panelCard}>
+          <h3 className="text-sm font-semibold">{copyText("Voiceover")}</h3>
           <PanelNotice>
-            Demo recording uses prepared audio. Microphone access is never requested.
+            {copyText("Demo recording uses prepared audio. Microphone access is never requested.") +
+              " "}
           </PanelNotice>
           {mix.voiceover ? (
             <>
               <audio
                 className="w-full"
-                aria-label="Prepared demo voiceover"
+                aria-label={copyText("Prepared demo voiceover")}
                 controls
                 src={SAMPLE_VOICE_URL}
                 preload="metadata"
               >
-                This is a sample voiceover.
+                <span lang="en" dir="ltr">
+                  This is a sample voiceover.
+                </span>
               </audio>
               <p className={panelNote} dir="auto">
-                Transcript: “This is a sample voiceover.”
+                <bdi lang="en" dir="ltr">
+                  {copyText("Transcript:")} <bdi lang="en">“This is a sample voiceover.”</bdi>
+                </bdi>
               </p>
               <Button
                 size="sm"
                 disabled={disabled}
                 onClick={() => void onSave({ kind: "mix", values: { voiceover: false } })}
               >
-                Remove demo voiceover
+                {copyText("Remove demo voiceover")}
               </Button>
             </>
           ) : (
             <>
               <p role="status" className={panelNote} dir="auto">
-                {recording ? "Simulated recording in progress." : ""}
+                {recording ? copyText("Simulated recording in progress.") : ""}
               </p>
               {recording ? (
                 <div className="flex flex-wrap gap-ui-8">
@@ -242,15 +266,15 @@ export function AudioPanel({
                         setRecording(false);
                     }}
                   >
-                    Finish demo recording
+                    {copyText("Finish demo recording")}
                   </Button>
                   <Button size="sm" onClick={() => setRecording(false)}>
-                    Cancel recording
+                    {copyText("Cancel recording")}
                   </Button>
                 </div>
               ) : (
                 <Button size="sm" disabled={disabled} onClick={() => setRecording(true)}>
-                  Start demo recording
+                  {copyText("Start demo recording")}
                 </Button>
               )}
             </>

@@ -1,5 +1,11 @@
 "use client";
 
+import { localizeMediaError } from "./proxy-error-copy";
+import { usePreferences } from "./preferences-provider";
+import { localizeWorkspaceMessage } from "./i18n";
+import { contentLanguage } from "./text/content-language";
+import { useMediaCopy } from "./media/copy";
+
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import type {
   MediaDetails,
@@ -27,7 +33,6 @@ import { displayText, displayTextOr, isolateText } from "./text/display-text";
 import { Button } from "./ui/button";
 import { Dialog } from "./ui/dialog";
 import { Upload } from "lucide-react";
-import { useArabicMedia } from "./media/media-language";
 import { formatBytes, validateMediaFile } from "./upload-policy";
 
 const durableUploads = new IndexedUploadState();
@@ -67,12 +72,13 @@ export function MediaWorkspace({
   multipartApi?: MultipartApi;
   uploadState?: UploadStateStore;
 }) {
+  const copyText = useMediaCopy();
+  const { language } = usePreferences();
   // Hold one project connection across visible media/card identity changes.
   useEffect(
     () => (jobStream ?? projectJobEvents).subscribe(project.id, { event() {}, reconcile() {} }),
     [project.id, jobStream],
   );
-  const arabic = useArabicMedia();
   const errorId = useId();
   const [open, setOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -216,7 +222,7 @@ export function MediaWorkspace({
     }
     setRefreshing(false);
     if (!result.ok || result.data.id !== mediaAssetId) {
-      setRefreshError("Details could not be refreshed.");
+      setRefreshError(copyText("Details could not be refreshed."));
       return;
     }
     setPhase((current) => {
@@ -311,7 +317,14 @@ export function MediaWorkspace({
         return;
       }
       if (!started.ok) {
-        applyPhase(generation, { status: "error", message: started.message });
+        applyPhase(generation, {
+          status: "error",
+          message: localizeWorkspaceMessage(
+            started.message,
+            language,
+            localizeMediaError(started.message, language, copyText("The upload failed.")),
+          ),
+        });
         return;
       }
       applyPhase(generation, {
@@ -363,12 +376,22 @@ export function MediaWorkspace({
                 ...current,
                 transfer: { ...current.transfer, stage: "paused", speed: 0, eta: null },
               }
-            : { status: "error", message: error.message },
+            : {
+                status: "error",
+                message: localizeMediaError(
+                  error.message,
+                  language,
+                  copyText("The upload failed."),
+                ),
+              },
         );
       } else
         applyPhase(generation, {
           status: "error",
-          message: error instanceof Error ? error.message : "The upload failed.",
+          message:
+            error instanceof Error
+              ? localizeMediaError(error.message, language, copyText("The upload failed."))
+              : copyText("The upload failed."),
         });
     } finally {
       release(generation);
@@ -391,8 +414,12 @@ export function MediaWorkspace({
         status: "error",
         message:
           completed.status === 409
-            ? completed.message
-            : "The existing object was not verified. Nothing was overwritten.",
+            ? localizeWorkspaceMessage(
+                completed.message,
+                language,
+                localizeMediaError(completed.message, language, copyText("The upload failed.")),
+              )
+            : copyText("The existing object was not verified. Nothing was overwritten."),
       });
       return;
     }
@@ -411,7 +438,14 @@ export function MediaWorkspace({
       return;
     }
     if (!completed.ok) {
-      applyPhase(generation, { status: "error", message: completed.message });
+      applyPhase(generation, {
+        status: "error",
+        message: localizeWorkspaceMessage(
+          completed.message,
+          language,
+          localizeMediaError(completed.message, language, copyText("The upload failed.")),
+        ),
+      });
       return;
     }
     await loadDetails(completed.data.id, name, generation, signal);
@@ -431,7 +465,14 @@ export function MediaWorkspace({
     }
     setRefreshing(false);
     if (!details.ok) {
-      applyPhase(generation, { status: "error", message: details.message });
+      applyPhase(generation, {
+        status: "error",
+        message: localizeWorkspaceMessage(
+          details.message,
+          language,
+          localizeMediaError(details.message, language, copyText("The upload failed.")),
+        ),
+      });
       return;
     }
     if (details.data.id !== mediaAssetId) {
@@ -466,7 +507,14 @@ export function MediaWorkspace({
     } catch (error) {
       applyPhase(generation, {
         status: "error",
-        message: error instanceof Error ? error.message : "The upload could not be discarded.",
+        message:
+          error instanceof Error
+            ? localizeMediaError(
+                error.message,
+                language,
+                copyText("The upload could not be discarded."),
+              )
+            : copyText("The upload could not be discarded."),
       });
     } finally {
       release(generation);
@@ -506,20 +554,26 @@ export function MediaWorkspace({
       {savedUpload ? (
         <div className="mb-4 rounded-lg border border-line p-4" aria-live="polite">
           <p className="text-sm">
-            Resume <bdi dir="auto">{displayTextOr(savedUpload.filename, "Untitled media")}</bdi>.
-            Reselect the same video to verify its SHA-256 and upload only missing parts.
+            {copyText("Resume") + " "}
+            <bdi dir="auto" lang={contentLanguage(savedUpload.filename)}>
+              {displayTextOr(savedUpload.filename, copyText("Untitled media"))}
+            </bdi>
+            {". "}
+            {copyText(
+              "Reselect the same video to verify its SHA-256 and upload only missing parts.",
+            )}
           </p>
           {!busyRef.current && selectedFile.current ? (
             <Button
               variant="secondary"
               onClick={() => void acceptFile(selectedFile.current ?? undefined)}
             >
-              Resume upload
+              {copyText("Resume upload")}
             </Button>
           ) : null}
           {!busyRef.current ? (
             <Button variant="secondary" onClick={() => setConfirmDiscard(true)}>
-              Discard resumable upload
+              {copyText("Discard resumable upload")}
             </Button>
           ) : null}
         </div>
@@ -546,7 +600,9 @@ export function MediaWorkspace({
         />
       ) : (
         <p className="text-sm text-muted">
-          Only an Owner or Editor can upload media. You can preview footage in the Media Library.
+          {copyText(
+            "Only an Owner or Editor can upload media. You can preview footage in the Media Library.",
+          )}
         </p>
       )}
       <UploadStatus
@@ -581,10 +637,10 @@ export function MediaWorkspace({
     <Dialog
       open={confirmDiscard}
       onOpenChange={setConfirmDiscard}
-      title="Discard resumable upload?"
-      description="Verified parts from this transfer will be discarded."
+      title={copyText("Discard resumable upload?")}
+      description={copyText("Verified parts from this transfer will be discarded.")}
       variant="destructive"
-      confirm={{ label: "Discard upload", onConfirm: () => void discard() }}
+      confirm={{ label: copyText("Discard upload"), onConfirm: () => void discard() }}
     />
   );
   if (!dialog || !canUpload)
@@ -600,21 +656,13 @@ export function MediaWorkspace({
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={arabic ? "رفع فيديو" : "Upload video"}
-        description={
-          arabic ? "أضف فيديو مصدر إلى هذا المشروع." : "Add source video to this project."
-        }
+        title={copyText("Upload video")}
+        description={copyText("Add source video to this project.")}
         variant="default"
-        closeLabel={arabic ? "إغلاق" : "Close upload"}
+        closeLabel={copyText("Close upload")}
         trigger={
           <Button size="lg" variant="primary" icon={<Upload size={16} aria-hidden="true" />}>
-            {savedUpload
-              ? arabic
-                ? "استئناف الرفع"
-                : "Resume transfer"
-              : arabic
-                ? "رفع فيديو"
-                : "Upload video"}
+            {savedUpload ? copyText("Resume transfer") : copyText("Upload video")}
           </Button>
         }
       >
@@ -624,7 +672,7 @@ export function MediaWorkspace({
             <a
               href={`/projects/${encodeURIComponent(project.id)}/media/${encodeURIComponent(phase.details.id)}`}
             >
-              View media details
+              {copyText("View media details")}
             </a>
           </Button>
         )}
@@ -632,7 +680,7 @@ export function MediaWorkspace({
       </Dialog>
       {!open && (
         <div role="status" className="ui-caption mt-ui-4 text-text-secondary">
-          {statusText(phase)}
+          {copyText(statusText(phase))}
         </div>
       )}
     </>
@@ -672,9 +720,9 @@ function UploadDropZone({
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   onFile: (file: File | undefined) => void;
 }) {
+  const copyText = useMediaCopy();
   const generatedId = useId();
   const inputId = legacyId ? "media-file" : generatedId;
-  const arabic = useArabicMedia();
   return (
     <div
       className={`min-w-0 rounded-8 border border-dashed bg-surface p-ui-16 text-center ${dragOver ? "border-border-focus" : "border-border-strong"}`}
@@ -682,17 +730,15 @@ function UploadDropZone({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <p className="text-sm font-medium">{arabic ? "أسقط فيديو هنا" : "Drop a video here"}</p>
+      <p className="text-sm font-medium">{copyText("Drop a video here")}</p>
       <p id={`${inputId}-help`} className="mt-ui-4 ui-caption text-text-secondary">
-        {arabic
-          ? "MP4 أو MOV أو MKV أو WebM. حتى 4 غيبيبايت و30 دقيقة."
-          : "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes."}
+        {copyText("MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes.")}
       </p>
       <label
         className="ui-label mt-ui-12 inline-flex min-h-ui-36 cursor-pointer items-center rounded-6 border border-border-strong bg-surface-raised px-ui-12 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-border-focus has-[:disabled]:cursor-not-allowed"
         htmlFor={inputId}
       >
-        {arabic ? "اختر فيديو" : "Choose a video"}
+        {copyText("Choose a video")}
         <input
           id={inputId}
           aria-invalid={invalid || undefined}
@@ -725,6 +771,7 @@ function UploadStatus({
   onCancel: () => void;
   onReset: () => void;
 }) {
+  const copyText = useMediaCopy();
   const progress = progressOf(phase);
   const percent = progress ? Math.floor((progress.loaded / progress.total) * 100) : null;
   const milestone = percent === null ? null : Math.floor(percent / 10) * 10;
@@ -732,21 +779,25 @@ function UploadStatus({
     <div className="min-w-0">
       <p className="sr-only" role="status" aria-atomic="true">
         {milestone !== null
-          ? `${phase.status === "hashing" ? "File check" : "Transfer"}: ${milestone}%`
+          ? `${phase.status === "hashing" ? copyText("File check") : copyText("Transfer")}: ${milestone}%`
           : ""}
       </p>
       <p
         role="status"
         className={phase.status === "idle" ? "sr-only" : "mt-ui-12 ui-body text-text-secondary"}
       >
-        {statusText(phase)}
+        {copyText(statusText(phase))}
       </p>
       {phase.status !== "idle" && (
         <div className="mt-ui-12 rounded-8 border border-border-default bg-surface p-ui-12">
           {"name" in phase ? (
             <p className="overflow-anywhere text-sm">
-              <bdi dir="auto" className="overflow-anywhere">
-                {displayTextOr(phase.name ?? "", "Untitled media")}
+              <bdi
+                dir="auto"
+                lang={contentLanguage(phase.name ?? "")}
+                className="overflow-anywhere"
+              >
+                {displayTextOr(phase.name ?? "", copyText("Untitled media"))}
               </bdi>{" "}
               {"size" in phase ? <bdi dir="ltr">{formatBytes(phase.size)}</bdi> : ""}
             </p>
@@ -754,7 +805,7 @@ function UploadStatus({
           {progress !== null ? (
             <div className="mt-ui-8">
               <progress
-                aria-label={`${phase.status === "hashing" ? "Checking" : "Uploading"} ${"name" in phase ? isolateText(displayTextOr(phase.name ?? "", "Untitled media")) : "video"}`}
+                aria-label={`${phase.status === "hashing" ? copyText("Checking") : copyText("Uploading")} ${"name" in phase ? isolateText(displayTextOr(phase.name ?? "", copyText("Untitled media"))) : copyText("video")}`}
                 className="ui-progress"
                 value={progress.loaded}
                 max={progress.total}
@@ -769,8 +820,8 @@ function UploadStatus({
               {phase.transfer.percent.toFixed(1)}% · {formatBytes(phase.transfer.loaded)} /{" "}
               {formatBytes(phase.transfer.total)} · {formatBytes(phase.transfer.speed)}/s ·{" "}
               {phase.transfer.eta === null
-                ? "Remaining time unavailable"
-                : `${Math.ceil(phase.transfer.eta)}s remaining`}
+                ? copyText("Remaining time unavailable")
+                : copyText("{seconds}s remaining", { seconds: Math.ceil(phase.transfer.eta) })}
             </p>
           ) : null}
           {phase.status === "hashing" ||
@@ -780,22 +831,24 @@ function UploadStatus({
             busy &&
             ["resuming", "uploading", "paused"].includes(phase.transfer.stage)) ? (
             <Button className="mt-3" variant="secondary" onClick={onCancel}>
-              {phase.status === "resumable" ? "Pause upload" : "Cancel"}
+              {phase.status === "resumable" ? copyText("Pause upload") : copyText("Cancel")}
             </Button>
           ) : null}
           {phase.status === "error" ? (
             <p id={errorId} className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-              <bdi dir="auto">{displayText(phase.message)}</bdi>
+              <bdi dir="auto" lang={contentLanguage(copyText(phase.message))}>
+                {displayText(copyText(phase.message))}
+              </bdi>
             </p>
           ) : null}
           {phase.status === "error" || phase.status === "cancelled" ? (
             <Button className="mt-3" variant="secondary" onClick={onReset}>
-              Choose another file
+              {copyText("Choose another file")}
             </Button>
           ) : null}
           {phase.status === "uploaded" ? (
             <p className="mt-2 text-sm text-paper">
-              Upload complete. The video was not sent through the application server.
+              {copyText("Upload complete. The video was not sent through the application server.")}
             </p>
           ) : null}
         </div>

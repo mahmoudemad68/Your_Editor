@@ -1,5 +1,8 @@
 "use client";
 
+import { contentLanguage } from "../text/content-language";
+import { useEditorCopy } from "./copy";
+
 import type { CaptionTrack } from "../../editor-contract";
 import { cn } from "../cn";
 import { displayTextOr } from "../text/display-text";
@@ -77,6 +80,7 @@ function TrimSplit({
   guard: (intent: EditIntent) => string | null;
   onSplitAtPlayhead: () => void;
 }) {
+  const copyText = useEditorCopy();
   const { start, end, split, setStart, setEnd, setSplit, mutate } = controller;
   const reasonId = useId();
   const draftReason = guard("draft");
@@ -86,10 +90,11 @@ function TrimSplit({
   const reason = applyReason ?? draftReason;
   const describedBy = reason ? reasonId : undefined;
   return (
-    <Section title="Exact trim and split" id="editor-trim-split">
+    <Section title={copyText("Exact trim and split")} id="editor-trim-split">
       <p className="ui-caption text-text-secondary">
-        Trim preserves clip placement and composition duration. Empty ranges render as black. Times
-        are timeline seconds with up to six decimals (exact microseconds).
+        {copyText(
+          "Trim preserves clip placement and composition duration. Empty ranges render as black. Times are timeline seconds with up to six decimals (exact microseconds).",
+        )}
       </p>
       {/* Visible reason for the disabled controls below; they reference it as their description. */}
       {reason ? (
@@ -99,7 +104,7 @@ function TrimSplit({
       ) : null}
       <div className="grid grid-cols-2 gap-ui-8">
         <label className="ui-label">
-          Trim start (timeline seconds)
+          {copyText("Trim start (timeline seconds)") + " "}
           <input
             className={fieldClass}
             inputMode="decimal"
@@ -113,7 +118,7 @@ function TrimSplit({
           />
         </label>
         <label className="ui-label">
-          Trim end (timeline seconds)
+          {copyText("Trim end (timeline seconds)") + " "}
           <input
             className={fieldClass}
             inputMode="decimal"
@@ -132,10 +137,10 @@ function TrimSplit({
         aria-describedby={describedBy}
         onClick={() => void mutate("trim")}
       >
-        Apply trim
+        {copyText("Apply trim")}
       </Button>
       <label className="ui-label">
-        Split at (timeline seconds)
+        {copyText("Split at (timeline seconds)") + " "}
         <input
           className={fieldClass}
           inputMode="decimal"
@@ -153,7 +158,7 @@ function TrimSplit({
           aria-describedby={describedBy}
           onClick={() => void mutate("split")}
         >
-          Split clip
+          {copyText("Split clip")}
         </Button>
         <Button
           variant="secondary"
@@ -161,35 +166,45 @@ function TrimSplit({
           aria-describedby={describedBy}
           onClick={onSplitAtPlayhead}
         >
-          Split at playhead
+          {copyText("Split at playhead")}
         </Button>
       </div>
       <p className="ui-caption flex flex-wrap items-center gap-ui-4 text-text-muted">
-        <Kbd>[</Kbd> <Kbd>]</Kbd> set trim start or end to the playhead · <Kbd>S</Kbd> split at the
-        playhead · <Kbd>Enter</Kbd> applies the field
+        <Kbd>[</Kbd> <Kbd>]</Kbd>
+        {" " + copyText("set trim start or end to the playhead ·") + " "}
+        <Kbd>S</Kbd>
+        {" " + copyText("split at the playhead ·") + " "}
+        <Kbd>Enter</Kbd>
+        {" " + copyText("applies the field") + " "}
       </p>
     </Section>
   );
 }
 
 function DemoCaptionInspector({ track }: { track: CaptionTrack | undefined }) {
+  const copyText = useEditorCopy();
   return (
-    <Section title="Captions">
+    <Section title={copyText("Captions")}>
       {track ? (
         <dl className="grid gap-ui-8">
-          <PropertyRow label="Evidence">
-            {track.evidence.kind === "human-timed" ? "Authored sample timing" : "Analysis"}
+          <PropertyRow label={copyText("Evidence")}>
+            {track.evidence.kind === "human-timed"
+              ? copyText("Authored sample timing")
+              : copyText("Analysis")}
           </PropertyRow>
-          <PropertyRow label="Blocks">{track.blocks.length}</PropertyRow>
-          <PropertyRow label="Direction">{track.style.direction}</PropertyRow>
-          <PropertyRow label="Safe zone">{track.style.preset}</PropertyRow>
+          <PropertyRow label={copyText("Blocks")}>{track.blocks.length}</PropertyRow>
+          <PropertyRow label={copyText("Direction")}>{copyText(track.style.direction)}</PropertyRow>
+          <PropertyRow label={copyText("Safe zone")}>{copyText(track.style.preset)}</PropertyRow>
         </dl>
       ) : (
-        <p className="ui-caption text-text-secondary">This sample clip has no captions.</p>
+        <p className="ui-caption text-text-secondary">
+          {copyText("This sample clip has no captions.")}
+        </p>
       )}
       <p className="ui-caption text-text-secondary">
-        Caption timing is source evidence and stays read-only. <Badge tone="info">Planned</Badge> A
-        correction workflow is shown in the demo only.
+        {copyText("Caption timing is source evidence and stays read-only.") + " "}
+        <Badge tone="info">{copyText("Planned")}</Badge>
+        {" " + copyText("A correction workflow is shown in the demo only.") + " "}
       </p>
     </Section>
   );
@@ -213,31 +228,39 @@ export function Inspector({
   sourceName: (id: string | null) => string | null;
   onSplitAtPlayhead: () => void;
 }) {
+  const copyText = useEditorCopy();
   const { stored, clip, clips, setSelected } = controller;
   if (!stored) return null;
   const composition = stored.timeline.composition;
   const track = stored.timeline.captionsV1?.find((c) => c.assetId === clip?.sourceId);
   return (
     <div className="grid content-start">
-      <h2 className="sr-only">Inspector</h2>
-      <Section title="Project overview">
+      <h2 className="sr-only">{copyText("Inspector")}</h2>
+      <Section title={copyText("Project overview")}>
         <dl className="grid gap-ui-8">
-          <PropertyRow label="Frame size">
+          <PropertyRow label={copyText("Frame size")}>
             {composition.width} × {composition.height}
           </PropertyRow>
-          <PropertyRow label="Frame rate">
+          <PropertyRow label={copyText("Frame rate")}>
             {composition.frameRate.numerator}/{composition.frameRate.denominator} fps
           </PropertyRow>
-          <PropertyRow label="Duration" hint={`${seconds(composition.durationUs)} seconds`}>
+          <PropertyRow
+            label={copyText("Duration")}
+            hint={copyText("{count} seconds", { count: seconds(composition.durationUs) })}
+          >
             {timecode(BigInt(composition.durationUs), rate)}
           </PropertyRow>
         </dl>
       </Section>
       {clip ? (
         <>
-          <Section title={`Selected clip · ${clipLabel(stored, clip.id)}`}>
+          <Section
+            title={copyText("Selected clip · {clip}", {
+              clip: clipLabel(stored, clip.id, copyText),
+            })}
+          >
             <label className="ui-label">
-              Selected clip
+              {copyText("Selected clip") + " "}
               <select
                 className={fieldClass}
                 value={clip.id}
@@ -245,30 +268,35 @@ export function Inspector({
               >
                 {clips.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {clipLabel(stored, item.id)} · {seconds(item.timelineStartUs)} s
+                    {clipLabel(stored, item.id, copyText)} ·{" "}
+                    {copyText("{count} s", { count: seconds(item.timelineStartUs) })}
                   </option>
                 ))}
               </select>
             </label>
             <dl className="grid gap-ui-8">
-              <PropertyRow label="Source">
-                <bdi dir="auto">
-                  {displayTextOr(sourceName(clip.sourceId) ?? "", "Saved source")}
+              <PropertyRow label={copyText("Source")}>
+                <bdi dir="auto" lang={contentLanguage(sourceName(clip.sourceId) ?? "")}>
+                  {displayTextOr(sourceName(clip.sourceId) ?? "", copyText("Saved source"))}
                 </bdi>
               </PropertyRow>
-              <PropertyRow label="Source in">{timecode(BigInt(clip.inPoint), rate)}</PropertyRow>
-              <PropertyRow label="Source out">{timecode(BigInt(clip.outPoint), rate)}</PropertyRow>
-              <PropertyRow label="Timeline start">
+              <PropertyRow label={copyText("Source in")}>
+                {timecode(BigInt(clip.inPoint), rate)}
+              </PropertyRow>
+              <PropertyRow label={copyText("Source out")}>
+                {timecode(BigInt(clip.outPoint), rate)}
+              </PropertyRow>
+              <PropertyRow label={copyText("Timeline start")}>
                 {timecode(BigInt(clip.timelineStartUs), rate)}
               </PropertyRow>
-              <PropertyRow label="Clip length">
+              <PropertyRow label={copyText("Clip length")}>
                 {timecode(BigInt(clip.outPoint) - BigInt(clip.inPoint), rate)}
               </PropertyRow>
               <PropertyRow
-                label="Speed"
-                hint="Not available: speed changes need a new-media API (planned)."
+                label={copyText("Speed")}
+                hint={copyText("Not available: speed changes need a new-media API (planned).")}
               >
-                <span className="text-text-disabled">1× (unavailable)</span>
+                <span className="text-text-disabled">{copyText("1× (unavailable)")}</span>
               </PropertyRow>
             </dl>
           </Section>

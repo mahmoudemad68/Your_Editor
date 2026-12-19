@@ -1,5 +1,9 @@
 "use client";
 
+import { usePreferences } from "../../preferences-provider";
+import { localizeEditorError } from "../capability-copy";
+import { useEditorCopy } from "../copy";
+
 import { useId, useState, type FormEvent } from "react";
 import { usePanelDraft } from "../panel-draft";
 import type {
@@ -10,7 +14,6 @@ import type {
 } from "../../../contracts/demo-panels-port";
 import type { CaptionTrack } from "../../../editor-contract";
 import { CaptionControlsForm, type LiveCaptionControls } from "../../caption-controls";
-import { useMessages } from "../../i18n";
 import { Button } from "../../ui/button";
 import { seconds, secondsToUs, timecode, type FrameRate } from "../time";
 import { blockText, CAPTION_GUIDES, type CaptionPlatform } from "./caption-model";
@@ -39,6 +42,8 @@ function CorrectionForm({
   onSave: (value: DemoCaptionCorrection) => Promise<boolean>;
   disabled: boolean;
 }) {
+  const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [text, setText] = useState(() => blockText(block));
   const [start, setStart] = useState(() => seconds(block.startUs));
   const [end, setEnd] = useState(() => seconds(block.endUs));
@@ -60,19 +65,26 @@ function CorrectionForm({
       if (!text.trim()) throw new Error("Enter replacement caption text.");
       void onSave({ text: text.trim(), startUs, endUs });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Check the sample caption timing.");
+      setError(
+        localizeEditorError(
+          failure instanceof Error ? failure.message : "Check the sample caption timing.",
+          language,
+          undefined,
+          copyText("Check the sample caption timing."),
+        ),
+      );
     }
   }
 
   return (
-    <form className={panelCard} onSubmit={submit} aria-label="Demo caption correction">
-      <h3 className="ui-label">Correct sample caption · Demo</h3>
+    <form className={panelCard} onSubmit={submit} aria-label={copyText("Demo caption correction")}>
+      <h3 className="ui-label">{copyText("Correct sample caption · Demo")}</h3>
       <p className={panelNote} dir="auto">
-        Edits apply to the sample caption layer. Source evidence stays intact.
+        {copyText("Edits apply to the sample caption layer. Source evidence stays intact.")}
       </p>
       <fieldset disabled={disabled} className="grid min-w-0 gap-ui-8">
         <label className="ui-label grid gap-ui-4">
-          Sample caption text
+          {copyText("Sample caption text") + " "}
           <textarea
             dir="auto"
             rows={3}
@@ -85,7 +97,7 @@ function CorrectionForm({
         </label>
         <div className="grid grid-cols-2 gap-ui-8">
           <label className="ui-label grid gap-ui-4">
-            Start (source seconds)
+            {copyText("Start (source seconds)") + " "}
             <input
               dir="ltr"
               className={`${panelField} timecode`}
@@ -97,7 +109,7 @@ function CorrectionForm({
             />
           </label>
           <label className="ui-label grid gap-ui-4">
-            End (source seconds)
+            {copyText("End (source seconds)") + " "}
             <input
               dir="ltr"
               className={`${panelField} timecode`}
@@ -115,7 +127,7 @@ function CorrectionForm({
           </p>
         ) : null}
         <Button variant="primary" size="sm" type="submit">
-          Save demo correction
+          {copyText("Save demo correction")}
         </Button>
       </fieldset>
     </form>
@@ -135,6 +147,7 @@ function DemoCaptionStyle({
   onChange: (value: CaptionTrack["style"]) => void;
   onSave: SaveDemoEdit;
 }) {
+  const copyText = useEditorCopy();
   const initial = track.style ?? initialCaptionStyle(stored);
   const [style, setStyle] = useState(initial);
   usePanelDraft(JSON.stringify(style) !== JSON.stringify(initial));
@@ -154,7 +167,7 @@ function DemoCaptionStyle({
           disabled={!validCaptionColors(style)}
           onClick={() => void onSave({ kind: "caption-style", trackId: track.id, style })}
         >
-          Save demo caption style
+          {copyText("Save demo caption style")}
         </Button>
       </CaptionStyleFields>
     </div>
@@ -196,7 +209,7 @@ export function CaptionsPanel({
   captionsAvailable: boolean;
   inspectorTarget: HTMLElement | null;
 }) {
-  const { language } = useMessages();
+  const copyText = useEditorCopy();
   const [selection, setSelection] = useState<{ page: number; index: number }>({
     page: 0,
     index: 0,
@@ -211,19 +224,15 @@ export function CaptionsPanel({
   const lastPage = Math.max(0, Math.ceil(blocks.length / PAGE_SIZE) - 1);
   const page = Math.min(selection.page, lastPage);
   const selected = blocks[selection.index];
-  const selectedText = selected
-    ? blockText(selected)
-    : language === "ar"
-      ? "معاينة الترجمة"
-      : "Caption sample";
+  const selectedText = selected ? blockText(selected) : copyText("Caption sample");
   const style = isDemo
     ? ((draft && draft.from === track?.style ? draft.style : track?.style) ??
       initialCaptionStyle(stored))
     : live.style;
-  const heading = language === "ar" ? "مقاطع الترجمة" : "Caption segments";
+  const heading = copyText("Caption segments");
   return (
     <section
-      aria-label={language === "ar" ? "مسار الترجمة" : "Caption track"}
+      aria-label={copyText("Caption track")}
       className="grid min-w-0 content-start gap-ui-12"
     >
       <div className="grid gap-ui-8">
@@ -235,15 +244,15 @@ export function CaptionsPanel({
         <h3 className="text-sm font-semibold">{heading}</h3>
         <PanelNotice>
           {isDemo
-            ? "Demo correction edits the sample captions. The source transcript stays intact."
-            : language === "ar"
-              ? "النص والتوقيت للقراءة فقط. التصحيح متاح في الوضع التجريبي."
-              : "Source wording and timing are read-only. Correction is available in demo."}
+            ? copyText(
+                "Demo correction edits the sample captions. The source transcript stays intact.",
+              )
+            : copyText("Source wording and timing are read-only. Correction is available in demo.")}
         </PanelNotice>
       </div>
       {blocks.length > 0 ? (
         <>
-          <ul aria-label="Caption cues" className="grid gap-ui-4">
+          <ul aria-label={copyText("Caption cues")} className="grid gap-ui-4">
             {blocks.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((block, offset) => {
               const index = page * PAGE_SIZE + offset;
               return (
@@ -275,7 +284,7 @@ export function CaptionsPanel({
                 disabled={page === 0}
                 onClick={() => setSelection({ page: page - 1, index: (page - 1) * PAGE_SIZE })}
               >
-                Previous cues
+                {copyText("Previous cues")}
               </Button>
               <p role="status" className={panelNote} dir="auto">
                 {page + 1} / {lastPage + 1}
@@ -285,7 +294,7 @@ export function CaptionsPanel({
                 disabled={page === lastPage}
                 onClick={() => setSelection({ page: page + 1, index: (page + 1) * PAGE_SIZE })}
               >
-                Next cues
+                {copyText("Next cues")}
               </Button>
             </div>
           ) : null}
@@ -293,8 +302,8 @@ export function CaptionsPanel({
       ) : (
         <p className={panelNote} dir="auto">
           {stored
-            ? "No captions for the selected source."
-            : "Open a timeline to view its captions."}
+            ? copyText("No captions for the selected source.")
+            : copyText("Open a timeline to view its captions.")}
         </p>
       )}
       {isDemo && blocked ? <p className="ui-caption text-status-warning-text">{blocked}</p> : null}
@@ -306,7 +315,9 @@ export function CaptionsPanel({
             disabled={Boolean(blocked)}
             onClick={() => setCorrecting((value) => !value)}
           >
-            {correcting ? "Close demo correction" : "Correct selected cue · Demo"}
+            {correcting
+              ? copyText("Close demo correction")
+              : copyText("Correct selected cue · Demo")}
           </Button>
           {correcting ? (
             <CorrectionForm
@@ -327,16 +338,18 @@ export function CaptionsPanel({
       ) : null}
       <PanelInspector target={inspectorTarget}>
         <div className={panelCard}>
-          <h3 className="ui-label">Caption style guide</h3>
+          <h3 className="ui-label">{copyText("Caption style guide")}</h3>
           <label className="ui-label grid gap-ui-4">
-            Platform guide
+            {copyText("Platform guide") + " "}
             <select
               className={panelField}
               value={platform}
               onChange={(event) => setPlatform(event.target.value as CaptionPlatform)}
             >
               {Object.keys(CAPTION_GUIDES).map((name) => (
-                <option key={name}>{name}</option>
+                <option key={name} lang="en">
+                  {name}
+                </option>
               ))}
             </select>
           </label>
@@ -349,7 +362,7 @@ export function CaptionsPanel({
           />
           {isDemo ? (
             <Button size="sm" aria-pressed={highlight} onClick={() => setHighlight(!highlight)}>
-              Word-highlight preview · Demo
+              {copyText("Word-highlight preview · Demo")}
             </Button>
           ) : null}
         </div>
@@ -383,10 +396,11 @@ export function CaptionsPanel({
               </div>
             ) : null}
             <div className={panelCard}>
-              <h3 className="ui-label">Caption export</h3>
+              <h3 className="ui-label">{copyText("Caption export")}</h3>
               <p className={panelNote} dir="auto">
-                Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT
-                sidecars are available in demo.
+                {copyText(
+                  "Saved source-bound captions can be burned into an MP4 render. SRT and WebVTT sidecars are available in demo.",
+                )}
               </p>
             </div>
           </>

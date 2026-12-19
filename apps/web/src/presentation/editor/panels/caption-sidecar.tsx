@@ -1,5 +1,9 @@
 "use client";
 
+import { usePreferences } from "../../preferences-provider";
+import { localizeEditorError } from "../capability-copy";
+import { useEditorCopy } from "../copy";
+
 import { useEffect, useRef, useState } from "react";
 import type { ApiResult } from "../../../project-contract";
 import type { DemoPanelTimeline } from "../../../contracts/demo-panels-port";
@@ -20,6 +24,8 @@ export function CaptionSidecar({
   ready: boolean;
   prepare: (signal: AbortSignal) => Promise<ApiResult<DemoPanelTimeline>>;
 }) {
+  const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [format, setFormat] = useState<SidecarFormat>("srt");
   const [state, setState] = useState<State>({ kind: "idle" });
   const request = useRef<AbortController | null>(null);
@@ -39,7 +45,10 @@ export function CaptionSidecar({
       if (!controller.signal.aborted)
         setState({
           kind: "error",
-          message: failure instanceof Error ? failure.message : "The sample could not be prepared.",
+          message: localizeEditorError(
+            failure instanceof Error ? failure.message : "The sample could not be prepared.",
+            language,
+          ),
         });
     } finally {
       request.current = null;
@@ -47,13 +56,13 @@ export function CaptionSidecar({
   }
 
   return (
-    <section aria-label="Demo caption file" className={panelCard}>
-      <h3 className="ui-label">Caption sidecar · Demo</h3>
+    <section aria-label={copyText("Demo caption file")} className={panelCard}>
+      <h3 className="ui-label">{copyText("Caption sidecar · Demo")}</h3>
       <p className={panelNote} dir="auto">
-        Export retained captions from the current sample timeline.
+        {copyText("Export retained captions from the current sample timeline.")}
       </p>
       <label className="ui-label grid gap-ui-4">
-        Caption file format
+        {copyText("Caption file format") + " "}
         <select
           disabled={state.kind === "pending"}
           value={format}
@@ -68,15 +77,17 @@ export function CaptionSidecar({
         </select>
       </label>
       <Button size="sm" disabled={!ready || state.kind === "pending"} onClick={() => void start()}>
-        {state.kind === "error" ? "Retry demo caption file" : "Prepare demo caption file"}
+        {state.kind === "error"
+          ? copyText("Retry demo caption file")
+          : copyText("Prepare demo caption file")}
       </Button>
       <p role="status" className={panelNote} dir="auto">
         {state.kind === "pending"
-          ? "Preparing sample caption file…"
+          ? copyText("Preparing sample caption file…")
           : state.kind === "ready"
-            ? "Sample caption file ready."
+            ? copyText("Sample caption file ready.")
             : !ready
-              ? "No sample captions to export."
+              ? copyText("No sample captions to export.")
               : ""}
       </p>
       {state.kind === "error" ? (
@@ -90,7 +101,8 @@ export function CaptionSidecar({
             href={`data:${state.format === "vtt" ? "text/vtt" : "application/x-subrip"};charset=utf-8,${encodeURIComponent(state.content)}`}
             download={`demo-captions.${state.format}`}
           >
-            Download demo {state.format === "srt" ? "SRT" : "WebVTT"}
+            {copyText("Download demo") + " "}
+            {state.format === "srt" ? "SRT" : "WebVTT"}
           </a>
         </Button>
       ) : null}

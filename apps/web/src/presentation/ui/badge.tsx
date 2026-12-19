@@ -1,6 +1,9 @@
+"use client";
+
 import { cva } from "class-variance-authority";
 import { CircleAlert, CircleCheck, Clock, Info, LoaderCircle, X } from "lucide-react";
 import type { ComponentPropsWithoutRef } from "react";
+import { useMessages } from "../i18n";
 import { cn } from "../cn";
 
 export type BadgeTone = "neutral" | "plain" | "info" | "success" | "error" | "warning";
@@ -29,13 +32,13 @@ export function Badge({ tone = "neutral", className, ...props }: BadgeProps) {
 }
 
 const statuses = {
-  queued: { label: "Queued", tone: "plain", Icon: Clock },
-  processing: { label: "Processing", tone: "info", Icon: LoaderCircle },
-  ready: { label: "Ready", tone: "success", Icon: CircleCheck },
-  failed: { label: "Failed", tone: "error", Icon: CircleAlert },
-  cancelled: { label: "Cancelled", tone: "plain", Icon: X },
-  demo: { label: "Demo", tone: "warning", Icon: Info },
-} satisfies Record<string, { label: string; tone: BadgeTone; Icon: typeof Info }>;
+  queued: { tone: "plain", Icon: Clock },
+  processing: { tone: "info", Icon: LoaderCircle },
+  ready: { tone: "success", Icon: CircleCheck },
+  failed: { tone: "error", Icon: CircleAlert },
+  cancelled: { tone: "plain", Icon: X },
+  demo: { tone: "warning", Icon: Info },
+} satisfies Record<string, { tone: BadgeTone; Icon: typeof Info }>;
 
 export type Status = keyof typeof statuses;
 
@@ -45,7 +48,8 @@ export type StatusBadgeProps = Omit<BadgeProps, "tone" | "children"> & {
 };
 
 export function StatusBadge({ status, label, ...props }: StatusBadgeProps) {
-  const { Icon, tone, label: defaultLabel } = statuses[status];
+  const { Icon, tone } = statuses[status];
+  const defaultLabel = useMessages().ui[status];
   return (
     <Badge {...props} tone={tone}>
       <Icon size={20} strokeWidth={1.5} aria-hidden="true" className="shrink-0" />

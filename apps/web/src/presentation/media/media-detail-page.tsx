@@ -1,5 +1,11 @@
 "use client";
 
+import { localizeCapabilityMessage } from "../editor/capability-copy";
+import { localizeWorkspaceMessage, usePreferences } from "../i18n";
+import { localizeMediaError } from "../proxy-error-copy";
+import { contentLanguage } from "../text/content-language";
+import { useMediaCopy } from "./copy";
+
 import { Film } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AnalysisOverview, TranscriptSegmentView } from "../../contracts/analysis-port";
@@ -32,8 +38,10 @@ export function MediaDetail({
   mediaId: string;
   base: string;
 }) {
+  const copyText = useMediaCopy();
   const workspace = useWorkspace();
   const arabic = useArabicMedia();
+  const { language } = usePreferences();
   const demo = workspace.mode.kind === "demo";
   const [details, setDetails] = useState<ApiResult<Detail>>();
   const [analysis, setAnalysis] = useState<CapabilityOutcome<AnalysisOverview>>();
@@ -75,7 +83,20 @@ export function MediaDetail({
       setMissing(false);
       if (!source.ok || source.data.id !== mediaId || source.data.projectId !== project.id) {
         setDetails(
-          source.ok ? { ok: false, status: 404, message: "This source is unavailable." } : source,
+          source.ok
+            ? { ok: false, status: 404, message: copyText("This source is unavailable.") }
+            : {
+                ...source,
+                message: localizeWorkspaceMessage(
+                  source.message,
+                  language,
+                  localizeMediaError(
+                    source.message,
+                    language,
+                    copyText("Try loading this source again."),
+                  ),
+                ),
+              },
         );
         setAnalysis(undefined);
         return;
@@ -90,11 +111,11 @@ export function MediaDetail({
       if (!signal.aborted) setAnalysis(overview);
     } catch {
       if (!signal.aborted)
-        setDetails({ ok: false, status: 0, message: "Try loading this source again." });
+        setDetails({ ok: false, status: 0, message: copyText("Try loading this source again.") });
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
-  }, [demo, workspace, project.id, mediaId, rememberFocus]);
+  }, [demo, workspace, project.id, mediaId, rememberFocus, language, copyText]);
 
   useEffect(() => {
     void refresh();
@@ -164,9 +185,17 @@ export function MediaDetail({
       const result = await action(request.signal);
       if (!request.signal.aborted && result.kind === "success") onSuccess();
       else if (!request.signal.aborted && result.kind !== "cancelled" && result.kind !== "success")
-        error = failureMessage ?? result.message;
+        error =
+          failureMessage ??
+          localizeCapabilityMessage(
+            result.message,
+            language,
+            copyText("The request could not be completed."),
+            result.kind === "unavailable" ? result.parameters : undefined,
+          );
     } catch {
-      if (!request.signal.aborted) error = failureMessage ?? "The request could not be completed.";
+      if (!request.signal.aborted)
+        error = failureMessage ?? copyText("The request could not be completed.");
     } finally {
       if (!request.signal.aborted && pendingMediaRefresh.current) {
         pendingMediaRefresh.current = false;
@@ -189,14 +218,22 @@ export function MediaDetail({
     return (
       <MediaDetailFeedback notice={notice}>
         <div className="grid gap-ui-8">
-          {message && <Banner role="alert" variant="error" title={message} />}
+          {message && (
+            <Banner
+              role="alert"
+              variant="error"
+              title={
+                <bdi dir="auto" lang={contentLanguage(copyText(message))}>
+                  {copyText(message)}
+                </bdi>
+              }
+            />
+          )}
           <section className="grid justify-items-center gap-ui-12 rounded-12 border border-border-default bg-surface p-ui-20 text-center">
-            <h2 className="font-semibold">
-              {arabic ? "هذا المصدر لم يعد في المكتبة" : "This source is no longer in the library"}
-            </h2>
+            <h2 className="font-semibold">{copyText("This source is no longer in the library")}</h2>
             <Button asChild size="md">
               <a ref={backToLibrary} href={redirect}>
-                {arabic ? "العودة إلى مكتبة الوسائط" : "Back to media library"}
+                {copyText("Back to media library")}
               </a>
             </Button>
           </section>
@@ -207,7 +244,7 @@ export function MediaDetail({
     return (
       <MediaDetailFeedback notice={notice}>
         <div role="status">
-          <span className="sr-only">Loading source…</span>
+          <span className="sr-only">{copyText("Loading source…")}</span>
           <Skeleton />
           <Skeleton kind="text-block" />
         </div>
@@ -219,17 +256,19 @@ export function MediaDetail({
         <div role="alert">
           <ErrorState
             context="media"
-            title="Source unavailable"
+            title={copyText("Source unavailable")}
             description={
               details.status === 403 || details.status === 404 ? (
-                "The source could not be opened."
+                copyText("The source could not be opened.")
               ) : (
-                <bdi dir="auto">{displayText(details.message)}</bdi>
+                <bdi dir="auto" lang={contentLanguage(copyText(details.message))}>
+                  {displayText(copyText(details.message))}
+                </bdi>
               )
             }
             action={
               <Button size="md" onClick={() => void refresh()}>
-                Retry
+                {copyText("Retry")}
               </Button>
             }
           />
@@ -237,10 +276,7 @@ export function MediaDetail({
       </MediaDetailFeedback>
     );
   const source = details.data.details;
-  const filename = displayTextOr(
-    source.displayFilename ?? "",
-    arabic ? "وسائط بلا عنوان" : "Untitled media",
-  );
+  const filename = displayTextOr(source.displayFilename ?? "", copyText("Untitled media"));
   const readiness = mediaReadiness(
     {
       ...source,
@@ -251,6 +287,11 @@ export function MediaDetail({
     demo,
   );
   const rejected = source.validationStatus === "rejected";
+  const inspectionReason = copyText(
+    rejected
+      ? displayTextOr(source.rejectionMessage ?? "", "This source did not pass validation.")
+      : displayTextOr(source.inspectionError ?? "", "This source could not be inspected."),
+  );
   const inspectionPending =
     readiness === "queued" ||
     readiness === "probing" ||
@@ -266,10 +307,12 @@ export function MediaDetail({
         <header className="flex flex-wrap items-center justify-between gap-ui-12">
           <div className="min-w-0">
             <Button size="sm" asChild variant="ghost">
-              <a href={redirect}>Back to media library</a>
+              <a href={redirect}>{copyText("Back to media library")}</a>
             </Button>
             <h2 className="overflow-anywhere mt-ui-8 text-3xl font-semibold">
-              <bdi dir="auto">{filename}</bdi>
+              <bdi dir="auto" lang={contentLanguage(filename)}>
+                {filename}
+              </bdi>
             </h2>
           </div>
           <div className="flex flex-wrap items-center gap-ui-8">
@@ -296,7 +339,7 @@ export function MediaDetail({
                     void inspection.retry(mediaId);
                   }}
                 >
-                  Retry inspection
+                  {copyText("Retry inspection")}
                 </Button>
               )}
           </div>
@@ -305,24 +348,20 @@ export function MediaDetail({
           <Banner
             role="alert"
             variant="error"
-            title={<bdi dir="auto">{displayText(inspection.error ?? message)}</bdi>}
+            title={
+              <bdi dir="auto" lang={contentLanguage(copyText(inspection.error ?? message))}>
+                {displayText(copyText(inspection.error ?? message))}
+              </bdi>
+            }
           />
         )}
         {readiness === "failed" && (
           <Banner
             variant="error"
-            title={rejected ? "Source rejected" : "Inspection failed"}
+            title={rejected ? copyText("Source rejected") : copyText("Inspection failed")}
             description={
-              <bdi dir="auto">
-                {rejected
-                  ? displayTextOr(
-                      source.rejectionMessage ?? "",
-                      "This source did not pass validation.",
-                    )
-                  : displayTextOr(
-                      source.inspectionError ?? "",
-                      "This source could not be inspected.",
-                    )}
+              <bdi dir="auto" lang={contentLanguage(inspectionReason)}>
+                {inspectionReason}
               </bdi>
             }
           />
@@ -346,23 +385,28 @@ export function MediaDetail({
               technical
             />
             <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-              <h2 className="font-semibold">Analysis summary</h2>
+              <h2 className="font-semibold">{copyText("Analysis summary")}</h2>
               <p className="ui-body text-text-secondary" role="status">
                 {transcript?.status === "completed" ? (
-                  `Language: ${transcript.language}. ${transcript.segments.length} source-aligned cues.`
+                  copyText("Language: {language}. {count} source-aligned cues.", {
+                    language: transcript.language,
+                    count: transcript.segments.length,
+                  })
                 ) : transcript?.status === "failed" ? (
-                  <bdi dir="auto">{displayText(transcript.reason)}</bdi>
+                  <bdi dir="auto" lang={contentLanguage(copyText(transcript.reason))}>
+                    {displayText(copyText(transcript.reason))}
+                  </bdi>
                 ) : transcript?.status === "pending" || readiness === "transcribing" ? (
-                  "Transcript pending."
+                  copyText("Transcript pending.")
                 ) : refreshing ? (
-                  "Loading analysis…"
+                  copyText("Loading analysis…")
                 ) : (
-                  "Transcript unavailable."
+                  copyText("Transcript unavailable.")
                 )}
               </p>
               {transcript?.status === "completed" && transcript.languageRegions?.length ? (
                 <p className="ui-caption text-text-secondary">
-                  Audio language evidence:{" "}
+                  {copyText("Audio language evidence:")}{" "}
                   {Array.from(
                     new Set(transcript.languageRegions.map((region) => region.language)),
                   ).join(", ")}
@@ -370,14 +414,18 @@ export function MediaDetail({
               ) : null}
               {transcript?.status === "completed" && transcript.segments.length > 0 && (
                 <details>
-                  <summary className="min-h-ui-36 cursor-pointer text-sm">Read transcript</summary>
+                  <summary className="min-h-ui-36 cursor-pointer text-sm">
+                    {copyText("Read transcript")}
+                  </summary>
                   <ol className="max-h-64 space-y-ui-8 overflow-y-auto">
                     {transcript.segments.map((segment) => (
                       <li key={segment.id} className="ui-body">
                         <bdi dir="ltr" className="font-mono text-text-secondary">
-                          {formatDuration(segment.startUs)}
+                          {copyText(formatDuration(segment.startUs))}
                         </bdi>{" "}
-                        <bdi>{segment.text}</bdi>
+                        <bdi dir="auto" lang={contentLanguage(segment.text)}>
+                          {segment.text}
+                        </bdi>
                       </li>
                     ))}
                   </ol>
@@ -386,7 +434,7 @@ export function MediaDetail({
               {source.validationStatus === "validated" && (
                 <div className="flex flex-wrap gap-ui-8">
                   <Button size="md" loading={refreshing} onClick={() => void refresh()}>
-                    Refresh analysis
+                    {copyText("Refresh analysis")}
                   </Button>
                   {canEdit && transcript?.status === "failed" && analysisRetry.available && (
                     <Button
@@ -400,26 +448,26 @@ export function MediaDetail({
                         )
                       }
                     >
-                      Retry analysis
+                      {copyText("Retry analysis")}
                     </Button>
                   )}
                 </div>
               )}
               {transcript?.status === "failed" && !analysisRetry.available && (
                 <p className="ui-caption text-text-secondary">
-                  Analyzer retry is unavailable in the live workspace.
+                  {copyText("Analyzer retry is unavailable in the live workspace.")}
                 </p>
               )}
             </section>
             <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-              <h2 className="font-semibold">Source removal</h2>
+              <h2 className="font-semibold">{copyText("Source removal")}</h2>
               {demoMedia ? (
                 <Dialog
                   open={confirm}
                   onOpenChange={setRemovalOpen}
                   variant="destructive"
-                  title={arabic ? "هل تريد إزالة المصدر التجريبي؟" : "Remove sample source?"}
-                  closeLabel={arabic ? "إغلاق" : "Close"}
+                  title={copyText("Remove sample source?")}
+                  closeLabel={copyText("Close")}
                   restoreFocus={() => {
                     const focused = document.activeElement;
                     if (focused && focused !== document.body && focused !== removeTrigger.current)
@@ -430,21 +478,33 @@ export function MediaDetail({
                   }}
                   description={
                     <>
-                      {arabic ? "إزالة " : "Remove "}
-                      <bdi dir="auto">{filename}</bdi>
-                      {arabic ? " من مكتبة الوسائط التجريبية." : " from this demo media library."}
+                      {copyText("Remove ")}
+                      <bdi dir="auto" lang={contentLanguage(filename)}>
+                        {filename}
+                      </bdi>
+                      {copyText(" from this demo media library.")}
                     </>
                   }
                   trigger={
                     <Button ref={removeTrigger} className="w-fit" size="md" variant="danger">
-                      {arabic ? "إزالة المصدر" : "Remove source"}
+                      {copyText("Remove source")}
                     </Button>
                   }
                 >
-                  {message && <Banner role="alert" variant="error" title={message} />}
+                  {message && (
+                    <Banner
+                      role="alert"
+                      variant="error"
+                      title={
+                        <bdi dir="auto" lang={contentLanguage(copyText(message))}>
+                          {copyText(message)}
+                        </bdi>
+                      }
+                    />
+                  )}
                   <div className="flex flex-wrap gap-ui-8">
                     <Button ref={dismissRemoval} size="md" onClick={() => setRemovalOpen(false)}>
-                      {mutating ? (arabic ? "إغلاق" : "Close") : arabic ? "إلغاء" : "Cancel"}
+                      {mutating ? copyText("Close") : copyText("Cancel")}
                     </Button>
                     <Button
                       size="md"
@@ -462,19 +522,17 @@ export function MediaDetail({
                             setRemoved(true);
                             setConfirm(false);
                           },
-                          arabic
-                            ? "تعذّرت إزالة المصدر التجريبي."
-                            : "The sample source could not be removed.",
+                          copyText("The sample source could not be removed."),
                         );
                       }}
                     >
-                      {arabic ? "إزالة المصدر التجريبي" : "Remove sample source"}
+                      {copyText("Remove sample source")}
                     </Button>
                   </div>
                 </Dialog>
               ) : (
                 <p className="ui-body text-text-secondary">
-                  Source removal is unavailable in the live workspace.
+                  {copyText("Source removal is unavailable in the live workspace.")}
                 </p>
               )}
             </section>
@@ -527,6 +585,7 @@ function SourcePreview({
   transcript:
     { readonly language: string; readonly segments: readonly TranscriptSegmentView[] } | undefined;
 }) {
+  const copyText = useMediaCopy();
   const { media } = useWorkspace();
   const [preview, setPreview] = useState<MediaPreview>();
   const [broken, setBroken] = useState(false);
@@ -578,12 +637,12 @@ function SourcePreview({
   const poster = preview?.poster.url;
   return (
     <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-      <h2 className="font-semibold">Source video</h2>
+      <h2 className="font-semibold">{copyText("Source video")}</h2>
       {enabled && !broken && (video || poster) ? (
         video ? (
           <video
             key={revision}
-            aria-label="Source video preview"
+            aria-label={copyText("Source video preview")}
             className="aspect-video w-full rounded-6 bg-surface-sunken"
             preload="metadata"
             playsInline
@@ -595,7 +654,7 @@ function SourcePreview({
             {captions && (
               <track
                 kind="captions"
-                label="Source captions"
+                label={copyText("Source captions")}
                 srcLang={transcript?.language}
                 src={captions}
               />
@@ -605,7 +664,7 @@ function SourcePreview({
           // The poster URL is private and must go directly to object storage.
           <img
             className="aspect-video w-full rounded-6 bg-surface-sunken object-contain"
-            alt="Source thumbnail"
+            alt={copyText("Source thumbnail")}
             src={poster!}
             onError={() => setBroken(true)}
           />
@@ -614,7 +673,9 @@ function SourcePreview({
         <div className="grid aspect-video place-content-center justify-items-center gap-ui-8 rounded-6 bg-surface-sunken p-ui-12 text-center text-text-secondary">
           <Film aria-hidden="true" />
           <p role="status" className="ui-body">
-            {loading ? "Loading source preview…" : "Source preview unavailable."}
+            {loading
+              ? copyText("Loading source preview…")
+              : copyText("Source preview unavailable.")}
           </p>
         </div>
       )}
@@ -625,7 +686,7 @@ function SourcePreview({
           loading={loading}
           onClick={() => refresh((value) => value + 1)}
         >
-          Refresh source preview
+          {copyText("Refresh source preview")}
         </Button>
       )}
     </section>
