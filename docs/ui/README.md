@@ -12,6 +12,7 @@ This folder records the product UI program for `apps/web`: a complete product UI
 | [editor.md](editor.md)               | Editor workspace: component map to Figma, live and demo capabilities, keyboard shortcuts, known gaps.                        |
 | [workspace.md](workspace.md)         | UI-B4 shell, public/auth, workspace/project and settings screens: Figma component map, live vs demo matrix, known gaps.      |
 | [global-states.md](global-states.md) | UI-B9a system states, workspace commands, notifications, activity and demo reset.                                            |
+| [delivery/](delivery/README.md)      | Academic delivery matrix, Figma-to-code traceability, backend dependencies and presentation guide.                           |
 
 `decisions.md` and `discovery.md` are copies of the orchestrator's program records. They were normalized with Prettier (table padding and whitespace only) so the repository's `prettier --check` gate passes; the wording is unchanged.
 
