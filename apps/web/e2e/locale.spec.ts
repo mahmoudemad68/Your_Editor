@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { editorArabicCopy, type EditorCopyKey } from "../src/presentation/editor/copy";
 
 const demoOrigin = process.env.EDITAGENT_LOCALE_DEMO_URL ?? "http://127.0.0.1:3034";
 const sample = "/demo/projects/demo_project_mixed_language";
@@ -14,7 +15,7 @@ for (const width of [1440, 390]) {
     await setLocale(page, "ar");
     await page.goto(demoOrigin + editor);
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-    const ruler = page.getByRole("slider", { name: "Timeline scrubber" });
+    const ruler = page.getByRole("slider", { name: editorArabicCopy["Timeline scrubber"] });
     await expect(ruler).toBeEnabled();
     await expect(ruler).toHaveCSS("direction", "ltr");
 
@@ -44,9 +45,15 @@ for (const width of [1440, 390]) {
     await ruler.click({ position: { x: box.width * 0.6, y: box.height / 2 } });
     expect(await frame()).toBeGreaterThan(left);
 
-    const previous = (await page.getByRole("button", { name: "Previous frame" }).boundingBox())!;
-    const play = (await page.getByRole("button", { name: "Play", exact: true }).boundingBox())!;
-    const next = (await page.getByRole("button", { name: "Next frame" }).boundingBox())!;
+    const previous = (await page
+      .getByRole("button", { name: editorArabicCopy["Previous frame"] })
+      .boundingBox())!;
+    const play = (await page
+      .getByRole("button", { name: editorArabicCopy["Play"], exact: true })
+      .boundingBox())!;
+    const next = (await page
+      .getByRole("button", { name: editorArabicCopy["Next frame"] })
+      .boundingBox())!;
     expect(previous.x).toBeLessThan(play.x);
     expect(play.x).toBeLessThan(next.x);
   });
@@ -56,15 +63,16 @@ for (const width of [1440, 390]) {
       page,
     }) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      const name = (key: EditorCopyKey) => (locale === "ar" ? editorArabicCopy[key] : key);
       await setLocale(page, locale);
       await page.goto(demoOrigin + editor);
-      await expect(page.getByRole("slider", { name: "Timeline scrubber" })).toBeEnabled();
+      await expect(page.getByRole("slider", { name: name("Timeline scrubber") })).toBeEnabled();
       await page
-        .getByRole(width === 390 ? "tab" : "button", { name: "Captions", exact: true })
+        .getByRole(width === 390 ? "tab" : "button", { name: name("Captions"), exact: true })
         .first()
         .click();
-      await page.getByRole("button", { name: "Correct selected cue · Demo" }).click();
-      const draft = page.getByRole("textbox", { name: "Sample caption text" });
+      await page.getByRole("button", { name: name("Correct selected cue · Demo") }).click();
+      const draft = page.getByRole("textbox", { name: name("Sample caption text") });
       await draft.fill("Draft العربية with selection");
       await draft.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(6, 13));
       const toggle = page.getByRole("button", {
