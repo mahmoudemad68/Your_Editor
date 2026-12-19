@@ -776,6 +776,30 @@ const exceptionGroups: readonly (readonly [
     ["درس قصير"],
     "Authored title in a test fixture",
   ],
+  [
+    "src/presentation/ui/banner.tsx",
+    "aria-label",
+    ["Dismiss notification"],
+    "Default for standalone use. The production gallery supplies a localized dismissal label.",
+  ],
+  [
+    "src/presentation/ui/toast.tsx",
+    "aria-label",
+    ["Notifications"],
+    "Default for standalone use. The production gallery supplies a localized region label.",
+  ],
+  [
+    "src/presentation/ui/dialog.tsx",
+    "JSX child",
+    ["Cancel"],
+    "Existing shared dialog fallback, pending localization outside the editor error scope.",
+  ],
+  [
+    "src/presentation/ui/dialog.tsx",
+    "aria-label",
+    ["Close"],
+    "Existing shared dialog fallback, pending localization outside the editor error scope.",
+  ],
 ];
 const exceptions: readonly Exception[] = exceptionGroups.flatMap(([file, context, texts, reason]) =>
   texts.map((text) => ({ file, context, text, reason })),
@@ -825,32 +849,42 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
   const findings = new Map<string, Finding>();
   const scope = new Set(files.map((file) => path.resolve(file)));
   const packageRoot = process.cwd();
-  // A setter is a text sink only when its paired state is traced to a text sink.
+  const symbols = new Map<ts.Node, ts.Symbol | undefined>();
+
+  function symbolOf(node: ts.Node): ts.Symbol | undefined {
+    if (!symbols.has(node)) {
+      const symbol = checker.getSymbolAtLocation(node);
+      symbols.set(
+        node,
+        symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol,
+      );
+    }
+    return symbols.get(node);
+  }
+
+  function stateHook(binding: ts.BindingElement, index: number) {
+    if (!ts.isArrayBindingPattern(binding.parent) || binding.parent.elements[index] !== binding)
+      return;
+    const variable = binding.parent.parent;
+    if (!ts.isVariableDeclaration(variable) || !variable.initializer) return;
+    const call = variable.initializer;
+    if (!ts.isCallExpression(call)) return;
+    const hook = nameOf(call.expression);
+    return hook === "useState" || hook === "useReducer" ? { call, hook } : undefined;
+  }
+
+  // A setter or dispatch is a text sink only when its paired state reaches a text sink.
   const updates = new Map<ts.Symbol, ts.Expression[]>();
   for (const file of files) {
     const source = program.getSourceFile(file)!;
     function collect(node: ts.Node) {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments[0]) {
-        const symbol = checker.getSymbolAtLocation(node.expression);
+        const symbol = symbolOf(node.expression);
         const binding = symbol?.valueDeclaration;
-        if (
-          symbol &&
-          binding &&
-          ts.isBindingElement(binding) &&
-          ts.isArrayBindingPattern(binding.parent) &&
-          binding.parent.elements[1] === binding
-        ) {
-          const declaration = binding.parent.parent;
-          if (
-            ts.isVariableDeclaration(declaration) &&
-            declaration.initializer &&
-            ts.isCallExpression(declaration.initializer) &&
-            nameOf(declaration.initializer.expression) === "useState"
-          ) {
-            const values = updates.get(symbol) ?? [];
-            values.push(node.arguments[0]);
-            updates.set(symbol, values);
-          }
+        if (symbol && binding && ts.isBindingElement(binding) && stateHook(binding, 1)) {
+          const values = updates.get(symbol) ?? [];
+          values.push(node.arguments[0]);
+          updates.set(symbol, values);
         }
       }
       ts.forEachChild(node, collect);
@@ -906,6 +940,95 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
     });
   }
 
+  // Resolve aliases once per callee, before tracing its signature or its first argument.
+  const copyTargets = new Map<ts.Expression, string | undefined>();
+  function copyTarget(callee: ts.Expression): string | undefined {
+    if (copyTargets.has(callee)) return copyTargets.get(callee);
+    copyTargets.set(callee, undefined);
+    const target = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    const name = nameOf(target);
+    const symbol = symbolOf(target);
+    const declaration = symbol?.valueDeclaration;
+    const initializer =
+      declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+    const hook =
+      initializer && ts.isCallExpression(initializer) ? nameOf(initializer.expression) : undefined;
+    const owner =
+      declaration && ts.isBindingElement(declaration) ? declaration.parent.parent : undefined;
+    const propertyName =
+      declaration && ts.isBindingElement(declaration)
+        ? nameOf(declaration.propertyName ?? declaration.name)
+        : undefined;
+    const member =
+      owner && ts.isParameter(owner) && propertyName
+        ? checker.getTypeAtLocation(owner).getProperty(propertyName)
+        : undefined;
+    const typedDeclaration = declaration ?? symbol?.declarations?.find(ts.isPropertySignature);
+    const type =
+      typedDeclaration &&
+      (ts.isParameter(typedDeclaration) || ts.isPropertySignature(typedDeclaration))
+        ? typedDeclaration.type?.getText()
+        : member?.declarations?.find(ts.isPropertySignature)?.type?.getText();
+    const invoked = ts.isCallExpression(callee) ? nameOf(callee.expression) : undefined;
+    let kind: string | undefined;
+    if (
+      hook === "useEditorCopy" ||
+      hook === "editorCopyFor" ||
+      invoked === "editorCopyFor" ||
+      type === "EditorCopy" ||
+      type === "ReturnType<typeof useEditorCopy>" ||
+      type === 'ReturnType<typeof import("../copy").useEditorCopy>' ||
+      (name === "copyText" &&
+        declaration &&
+        ts.isParameter(declaration) &&
+        declaration.type &&
+        ts.isFunctionTypeNode(declaration.type))
+    ) {
+      kind = missingEditor;
+    } else if (
+      hook === "useMediaCopy" ||
+      hook === "mediaCopyFor" ||
+      invoked === "mediaCopyFor" ||
+      type === "MediaCopy" ||
+      type === "ReturnType<typeof useMediaCopy>"
+    ) {
+      kind = missingMedia;
+    } else if (
+      initializer &&
+      (ts.isIdentifier(initializer) || ts.isPropertyAccessExpression(initializer))
+    ) {
+      kind = copyTarget(initializer);
+    }
+    const originalName = symbol?.getName() ?? name;
+    if (!kind && originalName === "formatCopy") kind = "formatCopy";
+    if (!kind && originalName && copyCalls.has(originalName)) kind = "localized";
+    copyTargets.set(callee, kind);
+    return kind;
+  }
+
+  const caughtValues = new Map<ts.Expression, boolean>();
+  function isCaughtValue(node: ts.Expression): boolean {
+    if (caughtValues.has(node)) return caughtValues.get(node)!;
+    caughtValues.set(node, false);
+    let caught = false;
+    if (ts.isIdentifier(node)) {
+      const declaration = symbolOf(node)?.valueDeclaration;
+      if (declaration && ts.isVariableDeclaration(declaration)) {
+        caught =
+          ts.isCatchClause(declaration.parent) ||
+          (declaration.initializer !== undefined && isCaughtValue(declaration.initializer));
+      }
+    } else if (
+      ts.isParenthesizedExpression(node) ||
+      ts.isAsExpression(node) ||
+      ts.isNonNullExpression(node)
+    ) {
+      caught = isCaughtValue(node.expression);
+    }
+    caughtValues.set(node, caught);
+    return caught;
+  }
+
   const traces = new Map<string, Set<ts.Node>>();
 
   function trace(node: ts.Node | undefined, context: string, field?: string): void {
@@ -933,7 +1056,8 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
       ts.isParenthesizedExpression(node) ||
       ts.isAsExpression(node) ||
       ts.isSatisfiesExpression(node) ||
-      ts.isNonNullExpression(node)
+      ts.isNonNullExpression(node) ||
+      ts.isSpreadElement(node)
     ) {
       follow(node.expression);
     } else if (ts.isConditionalExpression(node)) {
@@ -968,7 +1092,17 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
     } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const expression = node.expression;
       const name = nameOf(ts.isPropertyAccessExpression(expression) ? expression.name : expression);
-      if (name && copyCalls.has(name)) return;
+      const localized = copyTarget(expression);
+      if (localized === "formatCopy") {
+        follow(node.arguments?.[0]);
+        return;
+      }
+      if (localized) return;
+      if (ts.isPropertyAccessExpression(expression) && name === "join") {
+        follow(expression.expression);
+        follow(node.arguments?.[0]);
+        return;
+      }
       if (
         name &&
         ["displayText", "displayTextOr", "isolateText", "String", "Error"].includes(name)
@@ -995,12 +1129,16 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
         : ts.isElementAccessExpression(node)
           ? node.argumentExpression
           : node;
-      let symbol = checker.getSymbolAtLocation(target);
-      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-      if (ts.isPropertyAccessExpression(node)) {
-        const object = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
-        if (object && (ts.isParameter(object) || ts.isBindingElement(object)))
-          follow(node.expression, node.name.text);
+      const symbol = symbolOf(target);
+      if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const property = nameOf(target);
+        if (property === "message" && isCaughtValue(node.expression)) {
+          candidate(node, node.getText(), "unlocalized caught error message");
+          return;
+        }
+        const object = symbolOf(node.expression)?.valueDeclaration;
+        if (property && object && (ts.isParameter(object) || ts.isBindingElement(object)))
+          follow(node.expression, property);
       }
       for (const declaration of symbol?.declarations ?? []) {
         if (ts.isParameter(declaration)) {
@@ -1017,31 +1155,37 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
             follow(call.expression.expression);
           }
         }
-        if (
-          ts.isBindingElement(declaration) &&
-          ts.isArrayBindingPattern(declaration.parent) &&
-          declaration.parent.elements[0] === declaration
-        ) {
-          const variable = declaration.parent.parent;
-          if (
-            ts.isVariableDeclaration(variable) &&
-            variable.initializer &&
-            ts.isCallExpression(variable.initializer) &&
-            nameOf(variable.initializer.expression) === "useState"
-          ) {
-            follow(variable.initializer.arguments[0]);
-            const setter = declaration.parent.elements[1];
+        if (ts.isBindingElement(declaration)) {
+          const state = stateHook(declaration, 0);
+          if (state && ts.isArrayBindingPattern(declaration.parent)) {
+            const { call, hook } = state;
+            const update = declaration.parent.elements[1];
             const symbol =
-              setter && ts.isBindingElement(setter)
-                ? checker.getSymbolAtLocation(setter.name)
-                : undefined;
+              update && ts.isBindingElement(update) ? symbolOf(update.name) : undefined;
+            if (hook === "useReducer") {
+              follow(call.arguments[1]);
+              follow(call.arguments[0]);
+              follow(call.arguments[2]);
+            } else {
+              follow(call.arguments[0]);
+            }
             if (symbol) updates.get(symbol)?.forEach((value) => follow(value));
+          }
+          if (
+            ts.isObjectBindingPattern(declaration.parent) &&
+            ts.isVariableDeclaration(declaration.parent.parent) &&
+            nameOf(declaration.propertyName ?? declaration.name) === "message" &&
+            declaration.parent.parent.initializer &&
+            isCaughtValue(declaration.parent.parent.initializer)
+          ) {
+            candidate(declaration, declaration.getText(), "unlocalized caught error message");
           }
         }
         if (
           ts.isVariableDeclaration(declaration) ||
           ts.isPropertyAssignment(declaration) ||
-          ts.isParameter(declaration)
+          ts.isParameter(declaration) ||
+          ts.isBindingElement(declaration)
         )
           follow(declaration.initializer);
         if (ts.isShorthandPropertyAssignment(declaration)) {
@@ -1098,53 +1242,9 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
           ? node.expression.name
           : node.expression;
         const name = nameOf(callee);
-        const symbol = checker.getSymbolAtLocation(callee);
-        const declaration = symbol?.valueDeclaration;
-        const initializer =
-          declaration && ts.isVariableDeclaration(declaration)
-            ? declaration.initializer
-            : undefined;
-        const hook =
-          initializer && ts.isCallExpression(initializer)
-            ? nameOf(initializer.expression)
-            : undefined;
-        const type =
-          declaration && (ts.isParameter(declaration) || ts.isPropertySignature(declaration))
-            ? declaration.type?.getText()
-            : undefined;
-        const owner =
-          declaration && ts.isBindingElement(declaration) ? declaration.parent.parent : undefined;
-        const propertyName =
-          declaration && ts.isBindingElement(declaration)
-            ? nameOf(declaration.propertyName ?? declaration.name)
-            : undefined;
-        const member =
-          owner && ts.isParameter(owner) && propertyName
-            ? checker.getTypeAtLocation(owner).getProperty(propertyName)
-            : undefined;
-        const memberType = member?.declarations?.find(ts.isPropertySignature)?.type?.getText();
-        const copyType = type ?? memberType;
-        if (
-          hook === "useEditorCopy" ||
-          hook === "editorCopyFor" ||
-          copyType === "EditorCopy" ||
-          copyType === "ReturnType<typeof useEditorCopy>" ||
-          copyType === 'ReturnType<typeof import("../copy").useEditorCopy>' ||
-          (name === "copyText" &&
-            declaration &&
-            ts.isParameter(declaration) &&
-            declaration.type &&
-            ts.isFunctionTypeNode(declaration.type))
-        ) {
-          trace(node.arguments[0], missingEditor);
-        } else if (
-          hook === "useMediaCopy" ||
-          hook === "mediaCopyFor" ||
-          copyType === "MediaCopy" ||
-          copyType === "ReturnType<typeof useMediaCopy>"
-        ) {
-          trace(node.arguments[0], missingMedia);
-        }
+        const localized = copyTarget(node.expression);
+        if (localized === missingEditor || localized === missingMedia)
+          trace(node.arguments[0], localized);
         if (
           ts.isPropertyAccessExpression(node.expression) &&
           nameOf(node.expression.expression) === "toast"
@@ -1261,6 +1361,66 @@ test("copy guard traces typed callbacks, component props, map items and rendered
   );
 });
 
+test("UI copy guard rejects raw caught messages, defaults, formatting, reducer state and joined strings", () => {
+  for (const [source, expected, context] of [
+    [
+      `const [hint, setHint] = useState("");
+      try { throw new Error("Check gain"); } catch (failure) { setHint(failure.message); }
+      <p>{hint}</p>`,
+      "failure.message",
+      "unlocalized caught error message",
+    ],
+    [
+      'function Badge({ caption = "Unity gain" }) { return <small>{caption}</small>; } <Badge />',
+      "Unity gain",
+      "JSX child",
+    ],
+    [
+      '<span>{formatCopy("{count} tracks muted", { count: 2 })}</span>',
+      "{count} tracks muted",
+      "JSX child",
+    ],
+    [
+      'const [note, dispatch] = useReducer((_, next) => next, ""); dispatch("Mix saved locally"); <p>{note}</p>',
+      "Mix saved locally",
+      "JSX child",
+    ],
+    ['<span>{["Music", "level"].join(" ")}</span>', "Music", "JSX child"],
+  ] as const) {
+    assert.ok(
+      fixture(source).some((finding) => finding.text === expected && finding.context === context),
+      expected,
+    );
+  }
+  assert.deepEqual(
+    fixture(`const [hint, setHint] = useState("");
+      try { throw new Error("Check gain"); } catch (failure) { setHint(localizeEditorError(failure.message, language)); }
+      <p>{hint}</p>`),
+    [],
+  );
+});
+
+test("an aliased area copy helper reports only the missing key at its use", () => {
+  const findings = fixture(`function useEditorCopy() { return () => "ثانيتان"; }
+    const copyText = useEditorCopy();
+    const t = copyText;
+    <p>{t("Reset all mix levels")}</p>`);
+  assert.deepEqual(
+    findings.map(({ line, context, text }) => [line, context, text]),
+    [[4, "missing catalogue key", "Reset all mix levels"]],
+  );
+});
+
+test("Arabic catalogue values reject untranslated Latin runs and repeated English labels", () => {
+  assert.deepEqual(parity("Mix controls", "إعدادات مزج الصوت Reset all levels"), [
+    'copy: untranslated Latin words in "إعدادات مزج الصوت Reset all levels"',
+  ]);
+  assert.deepEqual(parity("Mix controls", "إعدادات مزج الصوت Mix controls"), [
+    'copy: untranslated Latin words in "إعدادات مزج الصوت Mix controls"',
+  ]);
+  assert.deepEqual(parity("Open {one} {two} {three}", "افتح {one} {two} {three}"), []);
+});
+
 test("Arabic catalogue values need Arabic letters even when keys and parameters match", () => {
   assert.deepEqual(parity({ title: "Mix controls" }, { title: "Mix controls" }), [
     'copy.title: expected Arabic letters in "Mix controls"',
@@ -1353,12 +1513,18 @@ function parity(en: unknown, ar: unknown, key = "copy"): string[] {
         .join(",");
     const findings: string[] = [];
     if (placeholders(en) !== placeholders(ar)) findings.push(`${key}: mismatched placeholders`);
-    const hasArabicLetter = /(?=\p{Script=Arabic})\p{L}/u.test(ar);
-    if (
-      !hasArabicLetter &&
-      !arabicExceptions.some((entry) => entry.key === key && entry.value === ar)
-    )
+    if (arabicExceptions.some((entry) => entry.key === key && entry.value === ar)) return findings;
+    if (!/(?=\p{Script=Arabic})\p{L}/u.test(ar))
       findings.push(`${key}: expected Arabic letters in ${JSON.stringify(ar)}`);
+    const outsidePlaceholders = ar.replace(/\{\w+\}/gu, " ");
+    const latinRun =
+      /\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*(?:\s+\p{Script=Latin}+(?:['’-]\p{Script=Latin}+)*){2}/gu;
+    // A complete English label appended verbatim is also a leak, even if it has two words.
+    const repeatedLabel =
+      /^\p{Script=Latin}+(?:\s+\p{Script=Latin}+)+$/u.test(en) &&
+      outsidePlaceholders.trimEnd().endsWith(` ${en}`);
+    if (latinRun.test(outsidePlaceholders) || repeatedLabel)
+      findings.push(`${key}: untranslated Latin words in ${JSON.stringify(ar)}`);
     return findings;
   }
   if (en && ar && typeof en === "object" && typeof ar === "object") {
@@ -1404,6 +1570,7 @@ test("editor durations use English singular and Arabic dual and few forms", () =
   assert.equal(ar("{count} seconds", { count: "3" }), "3 ثوانٍ");
   assert.equal(ar("{count} seconds", { count: "10" }), "10 ثوانٍ");
   assert.equal(ar("{count} seconds", { count: "11" }), "11 ثانية");
+  assert.equal(ar("{count} seconds", { count: "100" }), "100 ثانية");
 });
 
 test("catalogue parity detects a missing Arabic key and a mismatched placeholder", () => {

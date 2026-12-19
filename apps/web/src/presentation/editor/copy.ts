@@ -408,7 +408,10 @@ export const editorArabicCopy = {
   "Illustrative demo style sample": "عيّنة توضيحية لنمط الترجمة",
   "Caption style sample": "عيّنة من نمط الترجمة",
   "· Simulated word highlight": "· محاكاة تمييز الكلمات",
-  "Simulated failure in the demo workspace.": "إخفاق محاكى في مساحة العمل التجريبية.",
+  "Simulated failure in the demo workspace.": "تعذّر الإعداد في هذا العرض التجريبي (محاكاة).",
+  "Simulated conflict: the sample timeline changed. Reload to review it.":
+    "تعارض محاكى: تغيّر الخط الزمني التجريبي. أعد تحميله لمراجعته.",
+  "There are no retained sample captions to export.": "لا توجد ترجمات متبقية في العيّنة لتصديرها.",
   "The sample could not be prepared.": "تعذّر إعداد العيّنة.",
   "Demo caption file": "ملف ترجمة تجريبي",
   "Caption sidecar · Demo": "ملف ترجمة مرفق · تجريبي",

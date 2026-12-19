@@ -5,11 +5,12 @@ import { afterEach, test } from "node:test";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DemoPanelEditorApi } from "../contracts/demo-panels-port";
 import type { EditorTimeline } from "../editor-contract";
-import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
+import { demoFixture, demoScenarioSummaries } from "../infrastructure/demo/scenarios";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { EditorWorkspace } from "../presentation/editor/editor-workspace";
 import { CAPTION_GUIDES, serializeSidecar } from "../presentation/editor/panels/caption-model";
+import { CaptionSidecar } from "../presentation/editor/panels/caption-sidecar";
 import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
 import { ResourcePanel } from "../presentation/editor/resource-panel";
 import { DEFAULT_RATE } from "../presentation/editor/time";
@@ -31,23 +32,114 @@ const properties = (name: string) => {
   return region ? within(region) : panel(name);
 };
 
-async function demo(script?: Record<string, "failure">) {
-  const workspace = createDemoWorkspace(SCENARIO, {
+async function demo(
+  script?: Record<string, "failure">,
+  language: "en" | "ar" = "en",
+  scenarioId = SCENARIO,
+) {
+  const workspace = createDemoWorkspace(scenarioId, {
     stepMs: 10,
     mediaIndexedDB: new IDBFactory(),
     ...(script ? { script } : {}),
   });
-  const scenario = demoScenarioSummaries().find((entry) => entry.scenarioId === SCENARIO);
+  const scenario = demoScenarioSummaries().find((entry) => entry.scenarioId === scenarioId);
   assert.ok(workspace && scenario);
   render(
-    <div dir="rtl">
-      <WorkspaceProvider capabilities={workspace}>
-        <DemoEditor scenario={scenario} />
-      </WorkspaceProvider>
-    </div>,
+    <PreferencesProvider language={language}>
+      <div dir="rtl">
+        <WorkspaceProvider capabilities={workspace}>
+          <DemoEditor scenario={scenario} />
+        </WorkspaceProvider>
+      </div>
+    </PreferencesProvider>,
   );
-  await timeline();
+  await screen.findByRole("region", { name: language === "ar" ? "الخط الزمني" : "Timeline" });
   return { workspace, scenario };
+}
+
+for (const language of ["en", "ar"] as const) {
+  const arabic = language === "ar";
+  test(`demo caption validation shows the seconds error in ${language}`, async () => {
+    const { workspace } = await demo(undefined, language);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: arabic ? "الترجمة" : "Captions" }));
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: arabic ? "تصحيح الإشارة المحدّدة · تجريبي" : "Correct selected cue · Demo",
+        }),
+      );
+      const form = within(
+        screen.getByRole("form", {
+          name: arabic ? "تصحيح الترجمة التجريبية" : "Demo caption correction",
+        }),
+      );
+      const english = "Enter non-negative seconds with at most six decimal places.";
+      for (const value of ["abc", "1.1234567"]) {
+        fireEvent.change(
+          form.getByLabelText(arabic ? "البداية (بالثواني في المصدر)" : "Start (source seconds)"),
+          { target: { value } },
+        );
+        fireEvent.click(
+          form.getByRole("button", {
+            name: arabic ? "حفظ التصحيح التجريبي" : "Save demo correction",
+          }),
+        );
+        assert.equal(
+          form.getByRole("alert").textContent,
+          arabic ? "أدخل عدد ثوانٍ غير سالب، بست منازل عشرية على الأكثر." : english,
+        );
+        if (arabic) assert.equal(form.queryByText(english), null);
+      }
+    } finally {
+      workspace.dispose();
+    }
+  });
+
+  test(`demo timeline conflict gives precise recovery guidance in ${language}`, async () => {
+    const { workspace } = await demo(undefined, language, "failures");
+    try {
+      fireEvent.change(
+        screen.getByLabelText(
+          arabic ? "نهاية القص (بالثواني على الخط الزمني)" : "Trim end (timeline seconds)",
+        ),
+        { target: { value: "9" } },
+      );
+      fireEvent.click(screen.getByRole("button", { name: arabic ? "تطبيق القصّ" : "Apply trim" }));
+      const detail = arabic
+        ? "تعارض محاكى: تغيّر الخط الزمني التجريبي. أعد تحميله لمراجعته."
+        : "Simulated conflict: the sample timeline changed. Reload to review it.";
+      const alert = (await screen.findByText(detail)).closest('[role="alert"]');
+      assert.ok(alert);
+      assert.doesNotMatch(alert.textContent ?? "", /try again|حاول مجددًا/iu);
+    } finally {
+      workspace.dispose();
+    }
+  });
+
+  test(`demo sidecar without retained captions shows the precise error in ${language}`, async () => {
+    const sample = demoFixture(SCENARIO);
+    assert.ok(sample);
+    const timeline = {
+      ...sample.timeline,
+      timeline: { ...sample.timeline.timeline, captionsV1: [] },
+    };
+    render(
+      <PreferencesProvider language={language}>
+        <CaptionSidecar ready prepare={async () => ({ ok: true, data: timeline })} />
+      </PreferencesProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: arabic ? "إعداد ملف ترجمة تجريبي" : "Prepare demo caption file",
+      }),
+    );
+    assert.equal(
+      (await screen.findByRole("alert")).textContent,
+      arabic
+        ? "لا توجد ترجمات متبقية في العيّنة لتصديرها."
+        : "There are no retained sample captions to export.",
+    );
+  });
 }
 
 for (const { language, copy, action } of [

@@ -1,11 +1,13 @@
 import "./dom-setup";
+import { IDBDatabase, IDBFactory } from "fake-indexeddb";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { MediaDetails, MultipartApi, ProjectApi, ProjectRecord } from "../project-contract";
 import { MediaDetailsPanel } from "./media-details";
 import { MediaWorkspace } from "./media-upload";
-import type { SavedUpload, UploadStateStore } from "./upload-state";
+import { IndexedUploadState, type SavedUpload, type UploadStateStore } from "./upload-state";
+import { PreferencesProvider } from "./preferences-provider";
 import { MAX_MEDIA_BYTES } from "./upload-policy";
 
 const PROJECT = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f";
@@ -1054,6 +1056,88 @@ function savedTransfer(onDiscard: () => void = () => {}, filename = "مقابل�
     abort: async () => onDiscard(),
   };
   return { record, uploadState, multipartApi };
+}
+
+for (const language of ["en", "ar"] as const) {
+  for (const [scenario, en, ar] of [
+    [
+      "mismatch",
+      "This file does not match the saved upload. Reselect the same file or discard that upload.",
+      "لا يطابق هذا الملف عملية الرفع المحفوظة. أعد اختيار الملف نفسه أو ألغِ عملية الرفع.",
+    ],
+    [
+      "open",
+      "Resumable upload metadata could not be opened.",
+      "تعذّر فتح بيانات الرفع القابل للاستئناف.",
+    ],
+    [
+      "save",
+      "Resumable upload metadata could not be saved.",
+      "تعذّر حفظ بيانات الرفع القابل للاستئناف.",
+    ],
+  ] as const) {
+    test(`resumable upload ${scenario} gives the precise error in ${language}`, async (context) => {
+      const { record, uploadState, multipartApi } = savedTransfer(() => {}, "original.mp4");
+      const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+      const factory = new IDBFactory();
+      Object.defineProperty(globalThis, "indexedDB", { value: factory, configurable: true });
+      try {
+        if (scenario === "open") {
+          // The uploader opens version 1. An existing higher version rejects that request.
+          await new Promise<void>((resolve, reject) => {
+            const request = factory.open("editagent-upload-state", 2);
+            request.onsuccess = () => {
+              request.result.close();
+              resolve();
+            };
+            request.onerror = () => reject(request.error);
+          });
+        }
+        if (scenario === "save") {
+          const original = IDBDatabase.prototype.transaction;
+          context.mock.method(
+            IDBDatabase.prototype,
+            "transaction",
+            function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+              const transaction = original.apply(this, args);
+              if (transaction.mode === "readwrite") queueMicrotask(() => transaction.abort());
+              return transaction;
+            },
+          );
+        }
+        render(
+          <PreferencesProvider language={language}>
+            <MediaWorkspace
+              project={project("owner")}
+              api={workspaceApi({})}
+              uploadState={scenario === "mismatch" ? uploadState : new IndexedUploadState()}
+              multipartApi={{
+                ...multipartApi,
+                start: (id, _declaration, signal) => multipartApi.state(id, MEDIA, signal),
+              }}
+              hashFile={async () => record.sha256}
+            />
+          </PreferencesProvider>,
+        );
+        const file = video(
+          scenario === "mismatch" ? "different.mp4" : record.filename,
+          record.mimeType,
+          new Uint8Array(record.byteSize),
+        );
+        fireEvent.change(
+          screen.getByLabelText(language === "ar" ? "اختر فيديو" : "Choose a video"),
+          {
+            target: { files: [file] },
+          },
+        );
+        assert.equal((await screen.findByRole("alert")).textContent, language === "ar" ? ar : en);
+      } finally {
+        cleanup();
+        if (previous) Object.defineProperty(globalThis, "indexedDB", previous);
+        else Reflect.deleteProperty(globalThis, "indexedDB");
+      }
+    });
+  }
 }
 
 test("the recovery instruction isolates the filename from its surrounding text", async () => {

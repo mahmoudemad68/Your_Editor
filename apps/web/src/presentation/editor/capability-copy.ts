@@ -47,10 +47,13 @@ export function localizeEditorError(
   message: string,
   language: Language,
   parameters?: CapabilityMessageParameters,
+  unknownMessage = editorCopyFor(language)(
+    "The editing request could not be completed. Try again.",
+  ),
 ): string {
   const copy = editorCopyFor(language);
   const fallback = Object.hasOwn(editorArabicCopy, message)
     ? copy(message as EditorCopyKey, parameters)
-    : copy("The editing request could not be completed. Try again.");
+    : unknownMessage;
   return localizeCapabilityMessage(message, language, fallback, parameters);
 }

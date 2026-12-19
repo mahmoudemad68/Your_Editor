@@ -3,7 +3,10 @@ import { usePreferences } from "../preferences-provider";
 import { localizeEditorError } from "./capability-copy";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HistoryPort } from "../../contracts/history-port";
-import type { CapabilityOutcome } from "../../contracts/capability-outcome";
+import type {
+  CapabilityMessageParameters,
+  CapabilityOutcome,
+} from "../../contracts/capability-outcome";
 import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import type { RenderState } from "../export/export-model";
@@ -71,8 +74,10 @@ export function useEditorController({
   const [start, setStart] = useState("0"),
     [end, setEnd] = useState("0"),
     [split, setSplit] = useState("0");
-  const [error, setError] = useState<string | null>(null),
-    [busy, setBusy] = useState(false);
+  const [issue, setError] = useState<
+    string | { message: string; parameters?: CapabilityMessageParameters } | null
+  >(null);
+  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | null>(null);
   const [captionSaving, setCaptionSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -137,12 +142,12 @@ export function useEditorController({
   const accept = useCallback(
     <T>(result: ApiResult<T>): T | null => {
       if (result.ok) return result.data;
-      setError(localizeEditorError(result.message, language));
+      setError({ message: result.message });
       if (result.status === 409 || result.status === 412) setConflict(true);
       if ([401, 403, 404].includes(result.status)) clearProtected();
       return null;
     },
-    [clearProtected, language],
+    [clearProtected],
   );
 
   const load = useCallback(
@@ -271,22 +276,21 @@ export function useEditorController({
         return null;
       case "conflict":
         setConflict(true);
-        setError(localizeEditorError(outcome.message, language));
+        setError({ message: outcome.message });
         return null;
       case "unauthenticated":
       case "forbidden":
       case "not-found":
-        setError(localizeEditorError(outcome.message, language));
+        setError({ message: outcome.message });
         clearProtected();
         return null;
       default:
-        setError(
-          localizeEditorError(
-            outcome.message,
-            language,
-            outcome.kind === "unavailable" ? outcome.parameters : undefined,
-          ),
-        );
+        setError({
+          message: outcome.message,
+          ...(outcome.kind === "unavailable" && outcome.parameters
+            ? { parameters: outcome.parameters }
+            : {}),
+        });
         return null;
     }
   }
@@ -418,7 +422,10 @@ export function useEditorController({
     setEnd,
     split,
     setSplit,
-    error,
+    error:
+      issue && typeof issue === "object"
+        ? localizeEditorError(issue.message, language, issue.parameters)
+        : issue,
     setError,
     busy,
     setBusy,

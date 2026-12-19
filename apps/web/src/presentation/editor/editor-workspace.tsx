@@ -1,6 +1,6 @@
 "use client";
 
-import { localizeCapabilityMessage, localizeEditorError } from "./capability-copy";
+import { localizeCapabilityMessage } from "./capability-copy";
 import { useEditorCopy } from "./copy";
 
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
@@ -363,7 +363,7 @@ export function EditorWorkspace({
           if (signal.aborted) return false;
           if (!result.ok) {
             controller.onCaptionFailure(result.status);
-            controller.setError(localizeEditorError(result.message, language));
+            controller.setError({ message: result.message });
             return false;
           }
           controller.setError(null);
@@ -674,7 +674,7 @@ export function EditorWorkspace({
               "The saved timeline changed since you loaded it. Your draft values are kept and nothing was overwritten.",
             )}
           </p>
-          {error && language === "en" ? (
+          {error && error !== copyText("The editing request could not be completed. Try again.") ? (
             <p className="ui-caption" dir="auto" lang={contentLanguage(error)}>
               {error}
             </p>

@@ -2,7 +2,16 @@ import { IDBFactory } from "fake-indexeddb";
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, JobStatusApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
@@ -12,7 +21,8 @@ import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
-import { PreferencesProvider } from "../presentation/preferences-provider";
+import { useEditorController } from "../presentation/editor/use-editor-controller";
+import { PreferencesProvider, usePreferenceStore } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { proxyError } from "../contracts/proxy-errors";
 import { capabilityArabic, capabilityEnglish } from "../presentation/editor/capability-copy";
@@ -137,6 +147,56 @@ function deferred<T>() {
     resolve = settle;
   });
   return { promise, resolve };
+}
+
+for (const intent of ["panel", "audio"] as const) {
+  test(`switching editor language keeps the timeline and in-flight ${intent} save`, async () => {
+    const live = liveWorkspace();
+    const save = deferred<string>();
+    const { result, unmount } = renderHook(
+      () => ({
+        preferences: usePreferenceStore(),
+        controller: useEditorController({
+          api: live.workspace.editor,
+          history: null,
+          projectId: PROJECT,
+          initialTimelineId: TIMELINE,
+        }),
+      }),
+      {
+        wrapper: ({ children }) => (
+          <PreferencesProvider language="en">{children}</PreferencesProvider>
+        ),
+      },
+    );
+    try {
+      await waitFor(() => assert.equal(result.current.controller.saveState, "saved"));
+      const stored = result.current.controller.stored;
+      assert.deepEqual(live.reads, [TIMELINE]);
+      let signal: AbortSignal | undefined;
+      let pending: Promise<string | null> | undefined;
+      act(() => {
+        pending = result.current.controller.runPanelAction(intent, (active) => {
+          signal = active;
+          return save.promise;
+        });
+      });
+      assert.ok(signal);
+      assert.equal(result.current.controller.busy, true);
+      act(() => result.current.preferences.setLanguage("ar"));
+      assert.deepEqual(live.reads, [TIMELINE]);
+      assert.equal(signal.aborted, false);
+      assert.equal(result.current.controller.stored, stored);
+      await act(async () => {
+        save.resolve("saved");
+        assert.equal(await pending, "saved");
+      });
+      assert.equal(result.current.controller.busy, false);
+    } finally {
+      act(() => result.current.preferences.setLanguage("en"));
+      unmount();
+    }
+  });
 }
 
 for (const status of [404, 500]) {

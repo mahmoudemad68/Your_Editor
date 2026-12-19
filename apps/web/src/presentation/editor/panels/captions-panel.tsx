@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreferences } from "../../preferences-provider";
+import { localizeEditorError } from "../capability-copy";
 import { useEditorCopy } from "../copy";
 
 import { useId, useState, type FormEvent } from "react";
@@ -41,6 +43,7 @@ function CorrectionForm({
   disabled: boolean;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [text, setText] = useState(() => blockText(block));
   const [start, setStart] = useState(() => seconds(block.startUs));
   const [end, setEnd] = useState(() => seconds(block.endUs));
@@ -58,12 +61,17 @@ function CorrectionForm({
       const startUs = secondsToUs(start.trim());
       const endUs = secondsToUs(end.trim());
       if (BigInt(startUs) >= BigInt(endUs))
-        throw new Error(copyText("Enter an end time after the start time."));
-      if (!text.trim()) throw new Error(copyText("Enter replacement caption text."));
+        throw new Error("Enter an end time after the start time.");
+      if (!text.trim()) throw new Error("Enter replacement caption text.");
       void onSave({ text: text.trim(), startUs, endUs });
     } catch (failure) {
       setError(
-        failure instanceof Error ? failure.message : copyText("Check the sample caption timing."),
+        localizeEditorError(
+          failure instanceof Error ? failure.message : "Check the sample caption timing.",
+          language,
+          undefined,
+          copyText("Check the sample caption timing."),
+        ),
       );
     }
   }

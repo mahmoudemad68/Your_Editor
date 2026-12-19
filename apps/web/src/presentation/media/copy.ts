@@ -10,6 +10,10 @@ export const mediaArabicCopy = {
     "تعذّر تحديث حالة المهمة. ستُحدّث عند إعادة الاتصال.",
   "The uploaded object does not match the declared upload.": "الملف المرفوع لا يطابق بيانات الرفع.",
   "Hashing failed.": "تعذّر حساب بصمة الملف.",
+  "This file does not match the saved upload. Reselect the same file or discard that upload.":
+    "لا يطابق هذا الملف عملية الرفع المحفوظة. أعد اختيار الملف نفسه أو ألغِ عملية الرفع.",
+  "Resumable upload metadata could not be opened.": "تعذّر فتح بيانات الرفع القابل للاستئناف.",
+  "Resumable upload metadata could not be saved.": "تعذّر حفظ بيانات الرفع القابل للاستئناف.",
 
   "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes.":
     "MP4 أو MOV أو MKV أو WebM. حتى 4 غيبيبايت و30 دقيقة.",
