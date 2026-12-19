@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreferences } from "../../preferences-provider";
+import { localizeEditorError } from "../capability-copy";
 import { useEditorCopy } from "../copy";
 
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +25,7 @@ export function CaptionSidecar({
   prepare: (signal: AbortSignal) => Promise<ApiResult<DemoPanelTimeline>>;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [format, setFormat] = useState<SidecarFormat>("srt");
   const [state, setState] = useState<State>({ kind: "idle" });
   const request = useRef<AbortController | null>(null);
@@ -42,10 +45,10 @@ export function CaptionSidecar({
       if (!controller.signal.aborted)
         setState({
           kind: "error",
-          message:
-            failure instanceof Error
-              ? failure.message
-              : copyText("The sample could not be prepared."),
+          message: localizeEditorError(
+            failure instanceof Error ? failure.message : "The sample could not be prepared.",
+            language,
+          ),
         });
     } finally {
       request.current = null;

@@ -319,6 +319,7 @@ export const editorArabicCopy = {
   "Caption:": "الترجمة:",
   AI: "ذكاء اصطناعي",
   "{count} seconds": "{count} ثانية",
+  "{count} s": "{count} ث",
   "state {hash} · {count} clips · {duration} s": "الحالة {hash} · المقاطع: {count} · {duration} ث",
   "Selected clip · {clip}": "المقطع المحدّد · {clip}",
   "Transcript ({language}). Select a line to move the playhead to it.":
@@ -407,6 +408,7 @@ export const editorArabicCopy = {
   "Illustrative demo style sample": "عيّنة توضيحية لنمط الترجمة",
   "Caption style sample": "عيّنة من نمط الترجمة",
   "· Simulated word highlight": "· محاكاة تمييز الكلمات",
+  "Simulated failure in the demo workspace.": "إخفاق محاكى في مساحة العمل التجريبية.",
   "The sample could not be prepared.": "تعذّر إعداد العيّنة.",
   "Demo caption file": "ملف ترجمة تجريبي",
   "Caption sidecar · Demo": "ملف ترجمة مرفق · تجريبي",
@@ -519,6 +521,7 @@ export const editorArabicCopy = {
     "لا توجد نتيجة مُعدّة مسبقًا لهذا الإجراء في العرض التجريبي.",
   "The editing request could not be completed. Try again.": "تعذّر إكمال طلب التحرير. حاول مجددًا.",
   "The edit could not be completed.": "تعذّر إكمال التعديل.",
+  "Access revoked.": "أُلغيت صلاحية الوصول.",
   "Timeline not found": "الخط الزمني غير موجود",
   "The timeline changed.": "تغيّر الخط الزمني.",
   "{count} saved caption blocks": "عدد كتل الترجمة المحفوظة: {count}",
@@ -541,8 +544,10 @@ export function formatCopy(template: string, values?: Readonly<Values>) {
 }
 
 function arabicCopy(text: string, values?: Values) {
-  if (text === "{count} seconds" && secondsPlural.select(Number(values?.count)) === "few") {
-    return formatCopy("{count} ثوانٍ", values);
+  if (text === "{count} seconds") {
+    const category = secondsPlural.select(Number(values?.count));
+    if (category === "two") return "ثانيتان";
+    if (category === "few") return formatCopy("{count} ثوانٍ", values);
   }
   return formatCopy(
     Object.hasOwn(editorArabicCopy, text) ? editorArabicCopy[text as EditorCopyKey] : text,
@@ -550,6 +555,18 @@ function arabicCopy(text: string, values?: Values) {
   );
 }
 
+function englishCopy(text: string, values?: Values) {
+  const template =
+    text === "{count} seconds" && Number(values?.count) === 1 ? "{count} second" : text;
+  return formatCopy(template, values);
+}
+
+export function editorCopyFor(language: "en" | "ar") {
+  return language === "ar" ? arabicCopy : englishCopy;
+}
+
+export type EditorCopy = ReturnType<typeof editorCopyFor>;
+
 export function useEditorCopy() {
-  return usePreferences().language === "ar" ? arabicCopy : formatCopy;
+  return editorCopyFor(usePreferences().language);
 }

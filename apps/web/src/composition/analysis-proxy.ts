@@ -1,3 +1,4 @@
+import { proxyError } from "../contracts/proxy-errors";
 import { parseMediaAnalysis, parseAnalysisFailureDetails } from "@editagent/schemas";
 import { loadWebConfig } from "../infrastructure/config";
 import { correlationIdFromRequest } from "./project-actions";
@@ -15,7 +16,8 @@ export async function proxyMediaAnalysis(
 ): Promise<Response> {
   const failure = (status: number, message: string) =>
     Response.json({ ok: false, status, message }, { status, headers });
-  if (!UUID.test(project) || !UUID.test(media)) return failure(400, "Invalid media identity.");
+  if (!UUID.test(project) || !UUID.test(media))
+    return failure(400, proxyError.ANALYSIS_INVALID_MEDIA);
   try {
     const forwarded = new Headers({ "x-request-id": correlationIdFromRequest(request) });
     const cookie = request.headers.get("cookie");
@@ -33,19 +35,18 @@ export async function proxyMediaAnalysis(
       await response.body?.cancel();
       const message =
         response.status === 404
-          ? "Analysis is not available yet. Refresh after processing finishes."
+          ? proxyError.ANALYSIS_NOT_READY
           : response.status === 401 || response.status === 403
-            ? "You do not have access to this analysis."
-            : "Analysis could not be loaded. Try again.";
+            ? proxyError.ANALYSIS_ACCESS
+            : proxyError.ANALYSIS_REQUEST_FAILED;
       return failure(response.status, message);
     }
     const analysis = failures
       ? parseAnalysisFailureDetails(await response.json())
       : parseMediaAnalysis(await response.json());
-    if (analysis.mediaAssetId !== media)
-      return failure(502, "Analysis response could not be verified.");
+    if (analysis.mediaAssetId !== media) return failure(502, proxyError.ANALYSIS_UNVERIFIED);
     return Response.json({ ok: true, data: analysis }, { headers });
   } catch {
-    return failure(502, "Analysis could not be loaded. Try again.");
+    return failure(502, proxyError.ANALYSIS_REQUEST_FAILED);
   }
 }

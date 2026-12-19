@@ -1,5 +1,8 @@
 "use client";
 
+import { localizeMediaError } from "./proxy-error-copy";
+import { usePreferences } from "./preferences-provider";
+import { localizeWorkspaceMessage } from "./i18n";
 import { contentLanguage } from "./text/content-language";
 import { useMediaCopy } from "./media/copy";
 
@@ -70,6 +73,7 @@ export function MediaWorkspace({
   uploadState?: UploadStateStore;
 }) {
   const copyText = useMediaCopy();
+  const { language } = usePreferences();
   // Hold one project connection across visible media/card identity changes.
   useEffect(
     () => (jobStream ?? projectJobEvents).subscribe(project.id, { event() {}, reconcile() {} }),
@@ -313,7 +317,14 @@ export function MediaWorkspace({
         return;
       }
       if (!started.ok) {
-        applyPhase(generation, { status: "error", message: started.message });
+        applyPhase(generation, {
+          status: "error",
+          message: localizeWorkspaceMessage(
+            started.message,
+            language,
+            localizeMediaError(started.message, language, copyText("The upload failed.")),
+          ),
+        });
         return;
       }
       applyPhase(generation, {
@@ -365,12 +376,22 @@ export function MediaWorkspace({
                 ...current,
                 transfer: { ...current.transfer, stage: "paused", speed: 0, eta: null },
               }
-            : { status: "error", message: error.message },
+            : {
+                status: "error",
+                message: localizeMediaError(
+                  error.message,
+                  language,
+                  copyText("The upload failed."),
+                ),
+              },
         );
       } else
         applyPhase(generation, {
           status: "error",
-          message: error instanceof Error ? error.message : copyText("The upload failed."),
+          message:
+            error instanceof Error
+              ? localizeMediaError(error.message, language, copyText("The upload failed."))
+              : copyText("The upload failed."),
         });
     } finally {
       release(generation);
@@ -393,7 +414,11 @@ export function MediaWorkspace({
         status: "error",
         message:
           completed.status === 409
-            ? completed.message
+            ? localizeWorkspaceMessage(
+                completed.message,
+                language,
+                localizeMediaError(completed.message, language, copyText("The upload failed.")),
+              )
             : copyText("The existing object was not verified. Nothing was overwritten."),
       });
       return;
@@ -413,7 +438,14 @@ export function MediaWorkspace({
       return;
     }
     if (!completed.ok) {
-      applyPhase(generation, { status: "error", message: completed.message });
+      applyPhase(generation, {
+        status: "error",
+        message: localizeWorkspaceMessage(
+          completed.message,
+          language,
+          localizeMediaError(completed.message, language, copyText("The upload failed.")),
+        ),
+      });
       return;
     }
     await loadDetails(completed.data.id, name, generation, signal);
@@ -433,7 +465,14 @@ export function MediaWorkspace({
     }
     setRefreshing(false);
     if (!details.ok) {
-      applyPhase(generation, { status: "error", message: details.message });
+      applyPhase(generation, {
+        status: "error",
+        message: localizeWorkspaceMessage(
+          details.message,
+          language,
+          localizeMediaError(details.message, language, copyText("The upload failed.")),
+        ),
+      });
       return;
     }
     if (details.data.id !== mediaAssetId) {
@@ -469,7 +508,13 @@ export function MediaWorkspace({
       applyPhase(generation, {
         status: "error",
         message:
-          error instanceof Error ? error.message : copyText("The upload could not be discarded."),
+          error instanceof Error
+            ? localizeMediaError(
+                error.message,
+                language,
+                copyText("The upload could not be discarded."),
+              )
+            : copyText("The upload could not be discarded."),
       });
     } finally {
       release(generation);

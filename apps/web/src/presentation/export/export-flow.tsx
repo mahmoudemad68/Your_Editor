@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorRender, EditorTimeline } from "../../editor-contract";
+import { proxyError } from "../../contracts/proxy-errors";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -143,8 +144,7 @@ export function ExportFlow({
         onConflict?.();
       } else if (
         result.kind === "unavailable" ||
-        (result.kind === "error" &&
-          result.message === "Rendering is not configured or a required service is unavailable.")
+        (result.kind === "error" && result.message === proxyError.EDITOR_RENDER_UNAVAILABLE)
       ) {
         setIssue("unavailable");
       } else {

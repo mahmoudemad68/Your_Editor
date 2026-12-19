@@ -451,6 +451,7 @@ const en = {
     projectCreated: "Sample project created.",
     projectDeleted: "Sample project deleted.",
     projectGone: "This sample project is no longer available.",
+    workspaceLoadFailed: "The sample workspace could not be loaded.",
     projectLoadFailed: "The sample projects could not be loaded. Try again.",
     entryTitle: "Explore the EditAgent demo",
     entryBody:
@@ -899,6 +900,7 @@ const ar: Messages = {
     projectCreated: "تم إنشاء المشروع التجريبي.",
     projectDeleted: "تم حذف المشروع التجريبي.",
     projectGone: "هذا المشروع التجريبي لم يعد متاحًا.",
+    workspaceLoadFailed: "تعذّر تحميل مساحة العمل التجريبية.",
     projectLoadFailed: "تعذّر تحميل المشاريع التجريبية. حاول مجددًا.",
     entryTitle: "استكشف العرض التجريبي لـ EditAgent",
     entryBody:
@@ -967,7 +969,8 @@ export function localizeWorkspaceMessage(
     ? workspaceFailures["The request was not completed."]
     : "The request was not completed.",
 ): string {
-  if (message === "DEMO_ID_REFUSAL") return refusedItem[language];
+  if (message === "DEMO_ID_REFUSAL" || message === "The project was not found.")
+    return refusedItem[language];
   if (!Object.hasOwn(workspaceFailures, message)) return fallback;
   return language === "ar" ? workspaceFailures[message as keyof typeof workspaceFailures] : message;
 }

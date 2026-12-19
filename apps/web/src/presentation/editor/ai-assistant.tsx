@@ -1,7 +1,7 @@
 "use client";
 
 import { usePreferences } from "../i18n";
-import { localizeCapabilityMessage } from "./capability-copy";
+import { localizeCapabilityMessage, localizeEditorError } from "./capability-copy";
 import { contentLanguage } from "../text/content-language";
 import { useEditorCopy } from "./copy";
 
@@ -160,7 +160,7 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
       ? localizeCapabilityMessage(
           availability.message,
           language,
-          copyText(availability.message),
+          undefined,
           availability.parameters,
         )
       : copyText("AI planning is not configured for this workspace.");
@@ -241,6 +241,7 @@ function DemoAssistant({
   targetLabel: string;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [prompt, setPrompt] = useState("Make a 45-second Reel");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [run, setRun] = useState<AgentRunView | null>(null);
@@ -266,13 +267,20 @@ function DemoAssistant({
       const outcome = await agent.readRun(projectId, runId, { signal: abort.signal });
       if (abort.signal.aborted) return;
       if (outcome.kind === "success") setRun(outcome.data);
-      else if (outcome.kind !== "cancelled") setError(outcome.message);
+      else if (outcome.kind !== "cancelled")
+        setError(
+          localizeEditorError(
+            outcome.message,
+            language,
+            outcome.kind === "unavailable" ? outcome.parameters : undefined,
+          ),
+        );
     }, 200);
     return () => {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [agent, projectId, runId, runStatus, run]);
+  }, [agent, projectId, runId, runStatus, run, language]);
 
   // A completed run changed the saved sample timeline: read it back instead of assuming.
   useEffect(() => {
@@ -308,7 +316,14 @@ function DemoAssistant({
     if (outcome.kind === "success") {
       setRun(outcome.data);
       setRevising(false);
-    } else if (outcome.kind !== "cancelled") setError(outcome.message);
+    } else if (outcome.kind !== "cancelled")
+      setError(
+        localizeEditorError(
+          outcome.message,
+          language,
+          outcome.kind === "unavailable" ? outcome.parameters : undefined,
+        ),
+      );
   }
 
   async function approve() {
@@ -318,7 +333,14 @@ function DemoAssistant({
     const outcome = await agent.approveRun(projectId, run.runId);
     setWorking(false);
     if (outcome.kind === "success") setRun(outcome.data);
-    else if (outcome.kind !== "cancelled") setError(outcome.message);
+    else if (outcome.kind !== "cancelled")
+      setError(
+        localizeEditorError(
+          outcome.message,
+          language,
+          outcome.kind === "unavailable" ? outcome.parameters : undefined,
+        ),
+      );
   }
 
   async function revise() {
@@ -458,8 +480,8 @@ function DemoAssistant({
       ) : null}
       {error ? (
         <p role="alert" className="ui-caption text-status-danger-text">
-          <bdi dir="auto" lang={contentLanguage(copyText(error))}>
-            {copyText(error)}
+          <bdi dir="auto" lang={contentLanguage(error)}>
+            {error}
           </bdi>
         </p>
       ) : null}

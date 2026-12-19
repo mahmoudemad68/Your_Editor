@@ -72,9 +72,18 @@ export function MediaDetailsPanel({
       ) : null}
       {!technical && inspectionStatus === "failed" ? (
         <p className="overflow-anywhere mt-2 text-sm text-danger" role="alert">
-          <bdi dir="auto" lang={contentLanguage(copyText(failureText(details.inspectionError)))}>
-            {copyText(failureText(details.inspectionError))}
-          </bdi>
+          {details.inspectionError &&
+          details.inspectionError.length <= 80 &&
+          !details.inspectionError.includes("\n") ? (
+            <>
+              {copyText("Inspection failed: ")}
+              <bdi dir="auto" lang={contentLanguage(details.inspectionError)}>
+                {isolateText(details.inspectionError)}
+              </bdi>
+            </>
+          ) : (
+            copyText("Inspection failed.")
+          )}
         </p>
       ) : null}
       {!technical && details.rejectionMessage ? (
@@ -181,11 +190,4 @@ function frameRate(numerator: string | null, denominator: string | null): string
     return null;
   }
   return `${numerator}/${denominator}`;
-}
-
-function failureText(error: string | null): string {
-  if (error === null || error.length === 0 || error.length > 80 || error.includes("\n")) {
-    return "Inspection failed.";
-  }
-  return `Inspection failed: ${isolateText(error)}`;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { localizeCapabilityMessage } from "./capability-copy";
+import { localizeCapabilityMessage, localizeEditorError } from "./capability-copy";
 import { useEditorCopy } from "./copy";
 
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
@@ -210,7 +210,6 @@ export function EditorWorkspace({
     const reason = controller.blockReason(intent);
     return reason ? copyText(reason) : null;
   };
-  const localizedError = error ? copyText(error) : null;
   const rootRef = useRef<HTMLElement>(null);
   const resourceAside = useRef<HTMLElement>(null);
   useViewportOffset(rootRef);
@@ -364,7 +363,7 @@ export function EditorWorkspace({
           if (signal.aborted) return false;
           if (!result.ok) {
             controller.onCaptionFailure(result.status);
-            controller.setError(result.message);
+            controller.setError(localizeEditorError(result.message, language));
             return false;
           }
           controller.setError(null);
@@ -555,7 +554,7 @@ export function EditorWorkspace({
     ? localizeCapabilityMessage(
         undoAvailability?.message ?? "",
         language,
-        copyText(undoAvailability?.message ?? "Undo is not available here."),
+        copyText("Undo is not available here."),
         undoAvailability?.parameters,
       ) +
       (mode === "live"
@@ -568,7 +567,7 @@ export function EditorWorkspace({
     ? localizeCapabilityMessage(
         redoAvailability?.message ?? "",
         language,
-        copyText(redoAvailability?.message ?? "Redo is not available here."),
+        copyText("Redo is not available here."),
         redoAvailability?.parameters,
       )
     : controller.redoDepth === 0
@@ -675,9 +674,9 @@ export function EditorWorkspace({
               "The saved timeline changed since you loaded it. Your draft values are kept and nothing was overwritten.",
             )}
           </p>
-          {error ? (
-            <p className="ui-caption" dir="auto" lang={contentLanguage(localizedError ?? "")}>
-              {localizedError}
+          {error && language === "en" ? (
+            <p className="ui-caption" dir="auto" lang={contentLanguage(error)}>
+              {error}
             </p>
           ) : null}
           <div className="flex flex-wrap gap-ui-8">
@@ -722,11 +721,11 @@ export function EditorWorkspace({
       ) : error && !loadFailed && !(stored === null && !controller.loading) ? (
         <p
           dir="auto"
-          lang={contentLanguage(localizedError ?? "")}
+          lang={contentLanguage(error ?? "")}
           role="alert"
           className="border-b border-border-default bg-status-danger-surface px-ui-12 py-ui-8 text-status-danger-text"
         >
-          {localizedError}
+          {error}
         </p>
       ) : null}
       {/* The global offline state (UI-05 J/07). Edits stay blocked by the guard while offline. */}
@@ -925,8 +924,8 @@ export function EditorWorkspace({
         context="media"
         title={copyText("The timeline could not be loaded")}
         description={
-          <span role="alert" dir="auto" lang={contentLanguage(localizedError ?? "")}>
-            {localizedError}
+          <span role="alert" dir="auto" lang={contentLanguage(error ?? "")}>
+            {error}
           </span>
         }
         action={
@@ -958,10 +957,10 @@ export function EditorWorkspace({
               <span
                 role="alert"
                 dir="auto"
-                lang={contentLanguage(localizedError ?? "")}
+                lang={contentLanguage(error ?? "")}
                 className="text-status-danger-text"
               >
-                {localizedError}
+                {error}
               </span>
             ) : null}
           </span>

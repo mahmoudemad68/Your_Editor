@@ -1,3 +1,4 @@
+import { routeMetadataCopy } from "./route-metadata-copy";
 import assert from "node:assert/strict";
 import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import { unavailableCapability } from "../contracts/capability-outcome";
 import { localizeWorkspaceMessage, messagesFor, workspaceFailures } from "./i18n";
-import { editorArabicCopy } from "./editor/copy";
+import { editorArabicCopy, editorCopyFor } from "./editor/copy";
 import {
   capabilityArabic,
   capabilityEnglish,
@@ -16,6 +17,8 @@ import { exportCopy } from "./export/export-copy";
 import { globalCopy } from "./global/copy";
 import { switchCopy } from "./language-switcher";
 import { readinessLabels } from "./media/readiness";
+import { proxyError } from "../contracts/proxy-errors";
+import { localizeProxyError, proxyErrorCopy } from "./proxy-error-copy";
 
 const textFields = new Set([
   "aria-label",
@@ -42,6 +45,8 @@ const textFields = new Set([
   "actionLabel",
   "srLabel",
   "announcement",
+  "content",
+  "text",
 ]);
 const messageCalls = new Map([
   ["alert", 0],
@@ -65,6 +70,10 @@ const copyCalls = new Set([
   "localizeCapabilityMessage",
   "localizeEditorCopy",
   "localizeMediaCopy",
+  "localizeEditorError",
+  "localizeMediaError",
+  "localizeAnalysisError",
+  "localizeProxyError",
 ]);
 
 function sources(directory: string): string[] {
@@ -309,7 +318,7 @@ const exceptionGroups: readonly (readonly [
   [
     "src/presentation/editor/inspector.tsx",
     "JSX text",
-    ["Enter", "S", "fps", "s"],
+    ["Enter", "S", "fps"],
     "Physical keyboard names and technical media units",
   ],
   [
@@ -427,12 +436,6 @@ const exceptionGroups: readonly (readonly [
     "Transport result retained for callers; session chrome uses the workspace session catalogue",
   ],
   [
-    "src/presentation/sha256.worker.ts",
-    "message",
-    ["Hashing failed."],
-    "Worker diagnostic consumed as a media copy key",
-  ],
-  [
     "src/presentation/media-upload.tsx",
     "message",
     [
@@ -451,6 +454,328 @@ const exceptionGroups: readonly (readonly [
     ],
     "Inline dialog layout stylesheet",
   ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "label",
+    [
+      "Actions",
+      "Archived",
+      "Audio source",
+      "Caption language",
+      "City walk",
+      "Clip actions",
+      "Clip context menu",
+      "Default",
+      "Delete project",
+      "Destructive",
+      "Disabled",
+      "Edit",
+      "Editing brief",
+      "Editing library",
+      "Editor breadcrumb",
+      "Error",
+      "Export video",
+      "First",
+      "Focus",
+      "Hover",
+      "Icon only",
+      "Include captions",
+      "Library content",
+      "Loading",
+      "Media",
+      "Notifications",
+      "Original audio",
+      "Position",
+      "Pressed",
+      "Processing",
+      "Project breadcrumb",
+      "Project name",
+      "Projects",
+      "Replacement audio",
+      "Search media",
+      "Second",
+      "Show grid",
+      "Show guides",
+      "Show {} again",
+      "Upload stages",
+      "Uploading file",
+      "Volume",
+      "With destructive action",
+      "above",
+      "active",
+      "below",
+      "cancelled",
+      "card",
+      "complete",
+      "demo",
+      "error",
+      "failed",
+      "indeterminate",
+      "info",
+      "list-row",
+      "media",
+      "processing",
+      "projects",
+      "queued",
+      "ready",
+      "search",
+      "success",
+      "text-block",
+      "warning",
+      "إجراءات المقطع",
+      "إظهار الأدلة",
+      "إظهار الشبكة",
+      "ابحث في الوسائط",
+      "اسم المشروع",
+      "الإشعارات",
+      "الصوت",
+      "الصوت الأصلي",
+      "المشاريع",
+      "المعالجة",
+      "الموضع",
+      "الوسائط",
+      "تجريبي",
+      "تحرير",
+      "تصدير الفيديو",
+      "تضمين الترجمة",
+      "تعليمات التحرير",
+      "جاهز",
+      "جولة في المدينة",
+      "حذف المشروع",
+      "رفع الملف",
+      "صوت بديل",
+      "عرض «{}» مجددًا",
+      "فشل",
+      "في الانتظار",
+      "قائمة السياق",
+      "قيد المعالجة",
+      "لغة الترجمة",
+      "محتوى المكتبة",
+      "مراحل الرفع",
+      "مسار التنقل في المحرّر",
+      "مسار التنقل في المشروع",
+      "مصدر الصوت",
+      "مكتبة التحرير",
+      "ملغى",
+    ],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "title",
+    [
+      "Avatar / Kbd",
+      "Badge / StatusBadge",
+      "Banner",
+      "Breadcrumb",
+      "Button / {}",
+      "Card",
+      "Checkbox / Radio / Switch",
+      "City walk",
+      "Delete project",
+      "Demo data — simulated operations",
+      "EmptyState / ErrorState",
+      "Export video",
+      "IconButton",
+      "Menu / ContextMenu",
+      "MenuItem",
+      "Progress",
+      "Skeleton",
+      "Slider",
+      "Tabs / SegmentedControl",
+      "TextField / Textarea / Select / SearchField",
+      "Toast",
+      "Tooltip / Dialog",
+      "danger",
+      "ghost",
+      "icon",
+      "primary",
+      "secondary",
+      "بيانات تجريبية — عمليات محاكاة",
+      "تصدير الفيديو",
+      "جولة في المدينة",
+      "حذف المشروع",
+    ],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "aria-label",
+    ["Split", "danger", "ghost", "icon", "primary", "secondary", "تقسيم"],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "JSX child",
+    [
+      "3 clips",
+      "Choose a language",
+      "Delete clip",
+      "Delete project",
+      "Duplicate clip",
+      "English · Left to right",
+      "Export video",
+      "Project",
+      "Rename clip",
+      "Show toast — {}",
+      "Try again",
+      "danger",
+      "ghost",
+      "icon",
+      "primary",
+      "secondary",
+      "إعادة تسمية المقطع",
+      "اختر لغة",
+      "العربية · من اليمين إلى اليسار",
+      "تصدير الفيديو",
+      "تكرار المقطع",
+      "حاول مجددًا",
+      "حذف المشروع",
+      "حذف المقطع",
+      "عرض الإشعار — {}",
+      "مشروع",
+      "٣ مقاطع",
+    ],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "JSX text",
+    ["Ctrl+D", "English", "English · LTR", "Esc", "العربية", "العربية · RTL"],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "placeholder",
+    ["Search names or types", "البحث بالاسم أو النوع"],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "description",
+    [
+      "Changes apply only to this demo workspace.",
+      "Review the settings before starting your export.",
+      "This permanently removes the project and its timeline.",
+      "Try again to reload this view.",
+      "تطبق التغييرات على مساحة العمل التجريبية وحدها.",
+      "حاول إعادة تحميل هذه الصفحة.",
+      "راجع الإعدادات قبل التصدير.",
+      "سيُحذف المشروع ومخططه الزمني نهائيًا.",
+    ],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "heading",
+    ["Clip actions", "إجراءات المقطع"],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  [
+    "src/app/[locale]/(demo)/demo/design-system/gallery.tsx",
+    "content",
+    ["Split at playhead", "قسّم عند رأس التشغيل"],
+    "Design-system reference specimens shown in dedicated EN and AR panels, including component names and states",
+  ],
+  ["src/app/[locale]/layout.tsx", "title", ["EditAgent"], "Product brand"],
+  [
+    "src/composition/auth-proxy.ts",
+    "message",
+    [
+      "This authentication request was refused.",
+      "The authentication service could not be reached.",
+    ],
+    "HTTP diagnostics. SessionClient selects catalogue copy from response status and ignores the body",
+  ],
+  [
+    "src/composition/job-proxy.ts",
+    "message",
+    [
+      "Identifiers must be UUIDv7.",
+      "The inspection request was not completed.",
+      "The inspection service is unavailable.",
+    ],
+    "HTTP diagnostics. The browser inspection client uses status and does not read the error body",
+  ],
+  [
+    "src/composition/project-actions.ts",
+    "message",
+    ["The project was not found."],
+    "Fixed identity refusal handled by localizeWorkspaceMessage",
+  ],
+  [
+    "src/presentation/media-library-api.ts",
+    "message",
+    ["The request was not completed."],
+    "Transport failure handled by localizeWorkspaceMessage",
+  ],
+  ["src/presentation/editor/panels/caption-model.ts", "content", ["WEBVTT"], "Caption file header"],
+  [
+    "src/presentation/editor/panels/effects-panel.tsx",
+    "text",
+    ["Cairo at First Light"],
+    "Authored sample title",
+  ],
+  [
+    "src/presentation/editor/shortcuts.tsx",
+    "JSX child",
+    ["Space", "Home", "End", "S", "Shift+F10", "Ctrl+Z", "Ctrl+Shift+Z", "Esc"],
+    "Physical shortcuts displayed on keycaps",
+  ],
+  [
+    "src/presentation/editor/timeline.tsx",
+    "text",
+    ["bg-track-text-surface text-track-text-text border-track-text-text/40"],
+    "CSS classes for text tracks",
+  ],
+  [
+    "src/presentation/export/export-dialog.tsx",
+    "JSX child",
+    ["missingTimeline"],
+    "Typed export blocker lookup key",
+  ],
+  [
+    "src/presentation/manual-editor.test.tsx",
+    "text",
+    ["Hello"],
+    "Authored caption in a test fixture",
+  ],
+  [
+    "src/presentation/media/readiness.ts",
+    "missing catalogue key",
+    ["queued", "probing", "processing", "ready"],
+    "Internal readiness states with copy in readinessLabels or media catalogue",
+  ],
+  [
+    "src/presentation/ui-copy-coverage.test.ts",
+    "title",
+    ["Mix controls"],
+    "Synthetic catalogue fixture",
+  ],
+  [
+    "src/presentation/ui-copy-coverage.test.ts",
+    "text",
+    ["MP4"],
+    "Synthetic scoped-exception fixture",
+  ],
+  [
+    "src/presentation/ui/overlays.test.tsx",
+    "content",
+    ["Split at playhead"],
+    "Tooltip test fixture",
+  ],
+  [
+    "src/presentation/welcome.tsx",
+    "JSX child",
+    ["A1", "CC", "V1"],
+    "Track identifiers in sample editor illustration",
+  ],
+  [
+    "src/presentation/workspace/scenario-title.test.tsx",
+    "text",
+    ["درس قصير"],
+    "Authored title in a test fixture",
+  ],
 ];
 const exceptions: readonly Exception[] = exceptionGroups.flatMap(([file, context, texts, reason]) =>
   texts.map((text) => ({ file, context, text, reason })),
@@ -461,6 +786,8 @@ const catalogueDefinitions = {
   "src/presentation/editor/copy.ts": ["editorArabicCopy"],
   "src/presentation/editor/capability-copy.ts": ["capabilityEnglish", "capabilityArabic"],
   "src/presentation/media/copy.ts": ["mediaArabicCopy"],
+  "src/presentation/proxy-error-copy.ts": ["proxyErrorCopy"],
+  "src/presentation/route-metadata-copy.ts": ["en", "ar"],
   "src/presentation/media/readiness.ts": ["readinessLabels"],
   "src/presentation/export/export-copy.ts": ["en", "ar"],
   "src/presentation/global/copy.ts": ["en", "ar"],
@@ -498,10 +825,55 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
   const findings = new Map<string, Finding>();
   const scope = new Set(files.map((file) => path.resolve(file)));
   const packageRoot = process.cwd();
+  // A setter is a text sink only when its paired state is traced to a text sink.
+  const updates = new Map<ts.Symbol, ts.Expression[]>();
+  for (const file of files) {
+    const source = program.getSourceFile(file)!;
+    function collect(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments[0]) {
+        const symbol = checker.getSymbolAtLocation(node.expression);
+        const binding = symbol?.valueDeclaration;
+        if (
+          symbol &&
+          binding &&
+          ts.isBindingElement(binding) &&
+          ts.isArrayBindingPattern(binding.parent) &&
+          binding.parent.elements[1] === binding
+        ) {
+          const declaration = binding.parent.parent;
+          if (
+            ts.isVariableDeclaration(declaration) &&
+            declaration.initializer &&
+            ts.isCallExpression(declaration.initializer) &&
+            nameOf(declaration.initializer.expression) === "useState"
+          ) {
+            const values = updates.get(symbol) ?? [];
+            values.push(node.arguments[0]);
+            updates.set(symbol, values);
+          }
+        }
+      }
+      ts.forEachChild(node, collect);
+    }
+    collect(source);
+  }
+  const missingEditor = "missing editor catalogue key";
+  const missingMedia = "missing media catalogue key";
   function candidate(node: ts.Node, value: string, context: string) {
     const text = value.replace(/\s+/gu, " ").trim();
     // Blank values, numbers, punctuation and interpolation-only values carry no words.
     if (!/\p{L}/u.test(text.replace(/\{\}/g, ""))) return;
+    if (
+      context === "message" &&
+      path.relative(packageRoot, node.getSourceFile().fileName) ===
+        "src/presentation/sha256.worker.ts"
+    )
+      context = missingMedia;
+    if (context === missingEditor || context === missingMedia) {
+      if (Object.hasOwn(context === missingEditor ? editorArabicCopy : mediaArabicCopy, value))
+        return;
+      context = "missing catalogue key";
+    }
     const source = node.getSourceFile();
     const file = path.relative(packageRoot, path.resolve(source.fileName));
     for (let parent: ts.Node | undefined = node; parent; parent = parent.parent) {
@@ -534,12 +906,21 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
     });
   }
 
-  function trace(node: ts.Node | undefined, context: string, seen = new Set<ts.Node>()): void {
-    if (!node || seen.has(node) || !scope.has(path.resolve(node.getSourceFile().fileName))) return;
+  const traces = new Map<string, Set<ts.Node>>();
+
+  function trace(node: ts.Node | undefined, context: string, field?: string): void {
+    if (!node || !scope.has(path.resolve(node.getSourceFile().fileName))) return;
+    // The result depends on the sink and field. Reuse completed visits across all sinks
+    // of the same kind, and mark a node before following a potentially cyclic value flow.
+    const key = JSON.stringify([context, field]);
+    let seen = traces.get(key);
+    if (!seen) traces.set(key, (seen = new Set()));
+    if (seen.has(node)) return;
     seen.add(node);
-    const follow = (child: ts.Node | undefined) => trace(child, context, seen);
+    const follow = (child: ts.Node | undefined, property = field) =>
+      trace(child, context, property);
     if (ts.isJsxText(node) || ts.isStringLiteralLike(node)) {
-      candidate(node, node.text, context);
+      if (field === undefined) candidate(node, node.text, context);
     } else if (ts.isTemplateExpression(node)) {
       candidate(
         node,
@@ -570,7 +951,20 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
         follow(node.right);
       }
     } else if (ts.isArrayLiteralExpression(node)) {
-      node.elements.forEach(follow);
+      node.elements.forEach((element) => follow(element));
+    } else if (ts.isObjectLiteralExpression(node) && field) {
+      for (const property of node.properties) {
+        if (ts.isPropertyAssignment(property) && nameOf(property.name) === field)
+          trace(property.initializer, context);
+      }
+    } else if (ts.isArrowFunction(node)) {
+      follow(node.body);
+    } else if (ts.isBlock(node)) {
+      function returns(child: ts.Node) {
+        if (ts.isReturnStatement(child)) follow(child.expression);
+        else if (!ts.isFunctionLike(child)) ts.forEachChild(child, returns);
+      }
+      ts.forEachChild(node, returns);
     } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const expression = node.expression;
       const name = nameOf(ts.isPropertyAccessExpression(expression) ? expression.name : expression);
@@ -579,7 +973,7 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
         name &&
         ["displayText", "displayTextOr", "isolateText", "String", "Error"].includes(name)
       ) {
-        node.arguments?.forEach(follow);
+        node.arguments?.forEach((argument) => follow(argument));
         return;
       }
       const declaration = checker.getResolvedSignature(node)?.declaration;
@@ -589,15 +983,7 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
         declaration.body &&
         scope.has(path.resolve(declaration.getSourceFile().fileName))
       ) {
-        const body = declaration.body as ts.ConciseBody;
-        if (!ts.isBlock(body)) follow(body);
-        else {
-          function returns(child: ts.Node) {
-            if (ts.isReturnStatement(child)) follow(child.expression);
-            else if (!ts.isFunctionLike(child)) ts.forEachChild(child, returns);
-          }
-          ts.forEachChild(body, returns);
-        }
+        follow(declaration.body as ts.ConciseBody);
       }
     } else if (
       ts.isIdentifier(node) ||
@@ -611,7 +997,47 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
           : node;
       let symbol = checker.getSymbolAtLocation(target);
       if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      if (ts.isPropertyAccessExpression(node)) {
+        const object = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+        if (object && (ts.isParameter(object) || ts.isBindingElement(object)))
+          follow(node.expression, node.name.text);
+      }
       for (const declaration of symbol?.declarations ?? []) {
+        if (ts.isParameter(declaration)) {
+          const callback = declaration.parent;
+          const call = callback.parent;
+          if (
+            ts.isArrowFunction(callback) &&
+            callback.parameters[0] === declaration &&
+            ts.isCallExpression(call) &&
+            call.arguments[0] === callback &&
+            ts.isPropertyAccessExpression(call.expression) &&
+            call.expression.name.text === "map"
+          ) {
+            follow(call.expression.expression);
+          }
+        }
+        if (
+          ts.isBindingElement(declaration) &&
+          ts.isArrayBindingPattern(declaration.parent) &&
+          declaration.parent.elements[0] === declaration
+        ) {
+          const variable = declaration.parent.parent;
+          if (
+            ts.isVariableDeclaration(variable) &&
+            variable.initializer &&
+            ts.isCallExpression(variable.initializer) &&
+            nameOf(variable.initializer.expression) === "useState"
+          ) {
+            follow(variable.initializer.arguments[0]);
+            const setter = declaration.parent.elements[1];
+            const symbol =
+              setter && ts.isBindingElement(setter)
+                ? checker.getSymbolAtLocation(setter.name)
+                : undefined;
+            if (symbol) updates.get(symbol)?.forEach((value) => follow(value));
+          }
+        }
         if (
           ts.isVariableDeclaration(declaration) ||
           ts.isPropertyAssignment(declaration) ||
@@ -672,31 +1098,52 @@ function inspect(program: ts.Program, files: string[]): Finding[] {
           ? node.expression.name
           : node.expression;
         const name = nameOf(callee);
-        if (ts.isIdentifier(callee)) {
-          const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
-          if (
+        const symbol = checker.getSymbolAtLocation(callee);
+        const declaration = symbol?.valueDeclaration;
+        const initializer =
+          declaration && ts.isVariableDeclaration(declaration)
+            ? declaration.initializer
+            : undefined;
+        const hook =
+          initializer && ts.isCallExpression(initializer)
+            ? nameOf(initializer.expression)
+            : undefined;
+        const type =
+          declaration && (ts.isParameter(declaration) || ts.isPropertySignature(declaration))
+            ? declaration.type?.getText()
+            : undefined;
+        const owner =
+          declaration && ts.isBindingElement(declaration) ? declaration.parent.parent : undefined;
+        const propertyName =
+          declaration && ts.isBindingElement(declaration)
+            ? nameOf(declaration.propertyName ?? declaration.name)
+            : undefined;
+        const member =
+          owner && ts.isParameter(owner) && propertyName
+            ? checker.getTypeAtLocation(owner).getProperty(propertyName)
+            : undefined;
+        const memberType = member?.declarations?.find(ts.isPropertySignature)?.type?.getText();
+        const copyType = type ?? memberType;
+        if (
+          hook === "useEditorCopy" ||
+          hook === "editorCopyFor" ||
+          copyType === "EditorCopy" ||
+          copyType === "ReturnType<typeof useEditorCopy>" ||
+          copyType === 'ReturnType<typeof import("../copy").useEditorCopy>' ||
+          (name === "copyText" &&
             declaration &&
-            ts.isVariableDeclaration(declaration) &&
-            declaration.initializer &&
-            ts.isCallExpression(declaration.initializer)
-          ) {
-            const hook = nameOf(declaration.initializer.expression);
-            const catalogue =
-              hook === "useEditorCopy"
-                ? editorArabicCopy
-                : hook === "useMediaCopy"
-                  ? mediaArabicCopy
-                  : null;
-            const key = node.arguments[0];
-            if (
-              catalogue &&
-              key &&
-              ts.isStringLiteralLike(key) &&
-              !Object.hasOwn(catalogue, key.text)
-            ) {
-              candidate(key, key.text, "missing catalogue key");
-            }
-          }
+            ts.isParameter(declaration) &&
+            declaration.type &&
+            ts.isFunctionTypeNode(declaration.type))
+        ) {
+          trace(node.arguments[0], missingEditor);
+        } else if (
+          hook === "useMediaCopy" ||
+          hook === "mediaCopyFor" ||
+          copyType === "MediaCopy" ||
+          copyType === "ReturnType<typeof useMediaCopy>"
+        ) {
+          trace(node.arguments[0], missingMedia);
         }
         if (
           ts.isPropertyAccessExpression(node.expression) &&
@@ -723,8 +1170,8 @@ function violations(findings: Finding[], allowlist: readonly Exception[]) {
   );
 }
 
-function fixture(source: string): Finding[] {
-  const file = path.resolve("fixture.tsx");
+function fixture(source: string, filename = "fixture.tsx"): Finding[] {
+  const file = path.resolve(filename);
   const options = { noLib: true, noResolve: true, jsx: ts.JsxEmit.Preserve };
   const host = ts.createCompilerHost(options);
   host.getSourceFile = () => ts.createSourceFile(file, source, ts.ScriptTarget.ESNext, true);
@@ -766,6 +1213,60 @@ test("an untranslated key passed to an area copy helper still fails", () => {
   );
 });
 
+test("copy guard traces typed callbacks, component props, map items and rendered state", () => {
+  const examples = [
+    [
+      "E5c",
+      'function label(copyText: (key: string) => string) { return copyText("Unlisted guide"); }',
+      "Unlisted guide",
+    ],
+    [
+      "E5d",
+      'function Hint({ copy }: { copy: ReturnType<typeof useEditorCopy> }) { return <p>{copy("Removed guide")}</p>; }',
+      "Removed guide",
+    ],
+    [
+      "E5e",
+      'const copy = useMediaCopy(); function Widget() { const [message] = useState("Removed hash failure"); return <p>{copy(message)}</p>; }',
+      "Removed hash failure",
+    ],
+    ["E6", 'const data = ["Voice over"]; <>{data.map((item) => <p>{item}</p>)}</>', "Voice over"],
+    ["E7 initial", 'const [hint] = useState("Adjust levels"); <p>{hint}</p>', "Adjust levels"],
+    [
+      "E7 update",
+      'const [hint, setHint] = useState(""); setHint("Levels look good"); <p>{hint}</p>',
+      "Levels look good",
+    ],
+    ["E8", '<Tooltip content="Reset levels"><span /></Tooltip>', "Reset levels"],
+    [
+      "E9",
+      'const levels = [{ id: "a", name: "Loud speech" }]; <>{levels.map((level) => <span key={level.id}>{level.name}</span>)}</>',
+      "Loud speech",
+    ],
+    ["E11", '<Hint text="Check levels" />', "Check levels"],
+    ["E13", 'export const metadata = { title: "New page" };', "New page"],
+  ] as const;
+  for (const [id, source, expected] of examples) {
+    const file = id === "E13" ? "src/app/fixture.tsx" : "fixture.tsx";
+    assert.ok(
+      fixture(source, file).some(({ text }) => text === expected),
+      id,
+    );
+  }
+  assert.ok(
+    fixture(
+      'const failure = { message: "Unmapped proxy error" };',
+      "src/composition/fixture-proxy.ts",
+    ).some(({ text }) => text === "Unmapped proxy error"),
+  );
+});
+
+test("Arabic catalogue values need Arabic letters even when keys and parameters match", () => {
+  assert.deepEqual(parity({ title: "Mix controls" }, { title: "Mix controls" }), [
+    'copy.title: expected Arabic letters in "Mix controls"',
+  ]);
+});
+
 test("a content exception only permits the specified file, text and use", () => {
   const findings = fixture('<><code>MP4</code><button aria-label="MP4" /><code>Other</code></>');
   const allowed = {
@@ -782,9 +1283,11 @@ test("a content exception only permits the specified file, text and use", () => 
 });
 
 test("production UI copy goes through catalogues or scoped content exceptions", () => {
-  const files = [...sources("src/presentation"), "src/composition/live-capabilities.ts"].map(
-    (file) => path.resolve(file),
-  );
+  const files = [
+    ...sources("src/presentation"),
+    ...sources("src/app"),
+    ...sources("src/composition").filter((file) => !/\.test\.tsx?$/.test(file)),
+  ].map((file) => path.resolve(file));
   const program = ts.createProgram(files, {
     jsx: ts.JsxEmit.Preserve,
     target: ts.ScriptTarget.ESNext,
@@ -808,6 +1311,21 @@ test("production UI copy goes through catalogues or scoped content exceptions", 
   );
 });
 
+// Exact catalogue path and value, with a reason for preserving non-Arabic text.
+const arabicExceptions: readonly { key: string; value: string; reason: string }[] = [
+  { key: "workspace.locale", value: "ar", reason: "BCP 47 language identifier" },
+  {
+    key: "workspace.settings.english",
+    value: "English — left to right",
+    reason: "English autonym with direction, for locating the English setting",
+  },
+  { key: "export.codec", value: "MP4 · H.264", reason: "Container and video codec names" },
+  {
+    key: "export.sampleCodec",
+    value: "MP4 · H.264 / AAC",
+    reason: "Container, video and audio codec names",
+  },
+];
 function parity(en: unknown, ar: unknown, key = "copy"): string[] {
   if (typeof en === "function" && typeof ar === "function") {
     if (key === "workspace.sampleRuns.count") {
@@ -833,7 +1351,15 @@ function parity(en: unknown, ar: unknown, key = "copy"): string[] {
         .map((match) => match[1])
         .sort()
         .join(",");
-    return placeholders(en) === placeholders(ar) ? [] : [`${key}: mismatched placeholders`];
+    const findings: string[] = [];
+    if (placeholders(en) !== placeholders(ar)) findings.push(`${key}: mismatched placeholders`);
+    const hasArabicLetter = /(?=\p{Script=Arabic})\p{L}/u.test(ar);
+    if (
+      !hasArabicLetter &&
+      !arabicExceptions.some((entry) => entry.key === key && entry.value === ar)
+    )
+      findings.push(`${key}: expected Arabic letters in ${JSON.stringify(ar)}`);
+    return findings;
   }
   if (en && ar && typeof en === "object" && typeof ar === "object") {
     const left = en as Record<string, unknown>;
@@ -854,6 +1380,7 @@ function englishKeys(copy: Record<string, string>) {
 test("Arabic and English catalogues have matching keys, nonempty values and parameters", () => {
   const reports = [
     parity(messagesFor("en"), messagesFor("ar"), "workspace"),
+    parity(routeMetadataCopy.en, routeMetadataCopy.ar, "route metadata"),
     parity(globalCopy.en, globalCopy.ar, "global"),
     parity(switchCopy.en, switchCopy.ar, "language switch"),
     parity(exportCopy("en"), exportCopy("ar"), "export"),
@@ -861,9 +1388,22 @@ test("Arabic and English catalogues have matching keys, nonempty values and para
     parity(englishKeys(editorArabicCopy), editorArabicCopy, "editor"),
     parity(englishKeys(mediaArabicCopy), mediaArabicCopy, "media"),
     parity(englishKeys(workspaceFailures), workspaceFailures, "project API"),
+    ...Object.entries(proxyErrorCopy).map(([key, [en, ar]]) => parity(en, ar, `proxy.${key}`)),
     ...Object.entries(readinessLabels).map(([key, [en, ar]]) => parity(en, ar, `readiness.${key}`)),
   ].flat();
   assert.deepEqual(reports, []);
+});
+
+test("editor durations use English singular and Arabic dual and few forms", () => {
+  const en = editorCopyFor("en");
+  const ar = editorCopyFor("ar");
+  assert.equal(en("{count} seconds", { count: "1" }), "1 second");
+  assert.equal(en("{count} seconds", { count: "2" }), "2 seconds");
+  assert.equal(ar("{count} seconds", { count: "1" }), "1 ثانية");
+  assert.equal(ar("{count} seconds", { count: "2" }), "ثانيتان");
+  assert.equal(ar("{count} seconds", { count: "3" }), "3 ثوانٍ");
+  assert.equal(ar("{count} seconds", { count: "10" }), "10 ثوانٍ");
+  assert.equal(ar("{count} seconds", { count: "11" }), "11 ثانية");
 });
 
 test("catalogue parity detects a missing Arabic key and a mismatched placeholder", () => {
@@ -923,4 +1463,18 @@ test("capability message parameters reach the localized formatter", () => {
     localizeCapabilityMessage(availability.message, "ar", "{count} خطوات", availability.parameters),
     "3 خطوات",
   );
+});
+
+test("every mapped BFF code resolves in both languages and unknown text uses the consumer fallback", () => {
+  assert.deepEqual(Object.keys(proxyErrorCopy).sort(), Object.values(proxyError).sort());
+  for (const [code, [en, ar]] of Object.entries(proxyErrorCopy)) {
+    assert.equal(localizeProxyError(code, "en"), en);
+    assert.equal(localizeProxyError(code, "ar"), ar);
+    assert.notEqual(en, code);
+    assert.match(ar, /(?=\p{Script=Arabic})\p{L}/u);
+  }
+  for (const language of ["en", "ar"] as const) {
+    assert.equal(localizeProxyError("FUTURE_PROXY_CODE", language), undefined);
+    assert.equal(localizeProxyError("Private upstream sentence", language), undefined);
+  }
 });

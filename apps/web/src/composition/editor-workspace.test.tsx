@@ -14,6 +14,9 @@ import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
 import { PreferencesProvider } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { proxyError } from "../contracts/proxy-errors";
+import { capabilityArabic, capabilityEnglish } from "../presentation/editor/capability-copy";
+import { proxyEditor } from "./editor-proxy";
 import { createLiveWorkspace } from "./live-capabilities";
 
 afterEach(cleanup);
@@ -980,3 +983,162 @@ test("a project name with bidi controls is displayed cleaned and isolated", asyn
   assert.equal(crumb.tagName, "BDI");
   assert.equal(crumb.getAttribute("dir"), "auto");
 });
+
+for (const language of ["en", "ar"] as const) {
+  test(`timeline load renders every capability reason and the demo ID refusal in ${language}`, async () => {
+    const copy = language === "en" ? capabilityEnglish : capabilityArabic;
+    for (const [reason, expected] of Object.entries(copy)) {
+      const live = liveWorkspace({
+        read: async () => ({ ok: false, status: 501, message: reason }),
+      });
+      render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={live.workspace}>
+            <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      const alert = await screen.findByRole("alert");
+      await within(alert).findByText(expected);
+      assert.ok(!alert.textContent?.includes(reason), alert.textContent ?? "Empty alert");
+      cleanup();
+    }
+    const live = liveWorkspace({
+      read: async () => {
+        throw new Error("Refused demo IDs must never reach the transport");
+      },
+    });
+    render(
+      <PreferencesProvider language={language}>
+        <WorkspaceProvider capabilities={live.workspace}>
+          <ManualEditor projectId={PROJECT} initialTimelineId="demo_timeline_x" />
+        </WorkspaceProvider>
+      </PreferencesProvider>,
+    );
+    await screen.findByText(
+      language === "en" ? "This item is not available." : "هذا العنصر غير متاح.",
+    );
+    assert.doesNotMatch(screen.getByRole("alert").textContent ?? "", /DEMO_ID_REFUSAL/);
+    assert.deepEqual(live.reads, []);
+  });
+
+  test(`editor proxy responses and unknown codes use safe catalogue copy in ${language}`, async () => {
+    const generic = [
+      "The editing request could not be completed. Try again.",
+      "تعذّر إكمال طلب التحرير. حاول مجددًا.",
+    ] as const;
+    const expected = [
+      [
+        400,
+        proxyError.EDITOR_INVALID_EDIT,
+        "The edit is outside the selected clip or has invalid parameters.",
+        "يقع التعديل خارج المقطع المحدد أو يتضمن قيمًا غير صالحة.",
+      ],
+      [
+        401,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        403,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        404,
+        proxyError.EDITOR_ACCESS,
+        "This project or export is not available to you.",
+        "هذا المشروع أو التصدير غير متاح لك.",
+      ],
+      [
+        409,
+        proxyError.EDITOR_CONFLICT,
+        "The timeline changed or this operation is not available. Reload the timeline.",
+        "تغيّر الخط الزمني أو أن هذا الإجراء غير متاح. أعد تحميل الخط الزمني.",
+      ],
+      [500, proxyError.EDITOR_REQUEST_FAILED, ...generic],
+      [
+        503,
+        proxyError.EDITOR_RENDER_UNAVAILABLE,
+        "Rendering is not configured or a required service is unavailable.",
+        "لم تُضبط خدمة التصيير أو أن إحدى الخدمات المطلوبة غير متاحة.",
+      ],
+      [418, proxyError.EDITOR_REQUEST_FAILED, ...generic],
+    ] as const;
+    const previous = process.env.API_BASE_URL;
+    process.env.API_BASE_URL = "http://api.test";
+    try {
+      const request = () => new Request("http://web.test", { method: "GET" });
+      const failures: { body: ApiResult<EditorTimeline>; text: string }[] = await Promise.all(
+        expected.map(async ([status, code, en, ar]) => {
+          const response = await proxyEditor(request(), PROJECT, [TIMELINE], async () =>
+            Response.json({ message: "Private upstream sentence" }, { status }),
+          );
+          assert.equal(response.status, status);
+          const body = (await response.json()) as ApiResult<EditorTimeline>;
+          assert.deepEqual(body, { ok: false, status, message: code });
+          return { body, text: language === "en" ? en : ar };
+        }),
+      );
+      const localFailures = [
+        [
+          await proxyEditor(request(), "bad-identity", [TIMELINE]),
+          400,
+          proxyError.EDITOR_INVALID_PROJECT,
+          "Invalid project identity.",
+          "معرّف المشروع غير صالح.",
+        ],
+        [
+          await proxyEditor(request(), PROJECT, ["unsupported"]),
+          400,
+          proxyError.EDITOR_INVALID_OPERATION,
+          "Invalid editing operation.",
+          "عملية التحرير غير صالحة.",
+        ],
+        [
+          await proxyEditor(new Request("http://web.test", { method: "POST" }), PROJECT, [
+            TIMELINE,
+            "trim",
+          ]),
+          415,
+          proxyError.EDITOR_EXPECTS_JSON,
+          "Send JSON editing parameters.",
+          "أرسل معلمات التحرير بتنسيق JSON.",
+        ],
+      ] as const;
+      for (const [response, status, code, en, ar] of localFailures) {
+        assert.equal(response.status, status);
+        const body = (await response.json()) as ApiResult<EditorTimeline>;
+        assert.deepEqual(body, { ok: false, status, message: code });
+        failures.push({ body, text: language === "en" ? en : ar });
+      }
+      failures.push({
+        body: { ok: false, status: 418, message: "FUTURE_PROXY_CODE" },
+        text: generic[language === "en" ? 0 : 1],
+      });
+      failures.push({
+        body: { ok: false, status: 500, message: "Private upstream sentence" },
+        text: generic[language === "en" ? 0 : 1],
+      });
+      for (const { body, text } of failures) {
+        const live = liveWorkspace({ read: async () => body });
+        render(
+          <PreferencesProvider language={language}>
+            <WorkspaceProvider capabilities={live.workspace}>
+              <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+            </WorkspaceProvider>
+          </PreferencesProvider>,
+        );
+        const alert = await screen.findByRole("alert");
+        await within(alert).findByText(text);
+        if (!body.ok) assert.ok(!alert.textContent?.includes(body.message));
+        cleanup();
+      }
+    } finally {
+      if (previous === undefined) delete process.env.API_BASE_URL;
+      else process.env.API_BASE_URL = previous;
+    }
+  });
+}

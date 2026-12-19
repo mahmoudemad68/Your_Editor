@@ -3,8 +3,10 @@ import type {
   UnavailableReason,
 } from "../../contracts/capability-outcome";
 import { localizeWorkspaceMessage } from "../i18n";
+import { localizeProxyError } from "../proxy-error-copy";
+import { mediaCopyFor } from "../media/copy";
 import type { Language } from "../preferences";
-import { formatCopy } from "./copy";
+import { editorArabicCopy, editorCopyFor, formatCopy, type EditorCopyKey } from "./copy";
 
 export const capabilityEnglish = {
   PLANNER_NOT_CONFIGURED:
@@ -33,6 +35,22 @@ export function localizeCapabilityMessage(
   const copy = language === "ar" ? capabilityArabic : capabilityEnglish;
   const template = Object.hasOwn(copy, message)
     ? copy[message as UnavailableReason]
-    : localizeWorkspaceMessage(message, language, fallback);
+    : message === "ANALYSIS_NOT_AVAILABLE"
+      ? mediaCopyFor(language)("Analysis is not available.")
+      : (localizeProxyError(message, language) ??
+        localizeWorkspaceMessage(message, language, fallback));
   return formatCopy(template, parameters);
+}
+
+/** Resolve a port result or a checked editor message before it reaches an alert. */
+export function localizeEditorError(
+  message: string,
+  language: Language,
+  parameters?: CapabilityMessageParameters,
+): string {
+  const copy = editorCopyFor(language);
+  const fallback = Object.hasOwn(editorArabicCopy, message)
+    ? copy(message as EditorCopyKey, parameters)
+    : copy("The editing request could not be completed. Try again.");
+  return localizeCapabilityMessage(message, language, fallback, parameters);
 }

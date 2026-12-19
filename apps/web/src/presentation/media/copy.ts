@@ -8,6 +8,7 @@ export const mediaArabicCopy = {
   "Inspection could not be retried.": "تعذّرت إعادة محاولة الفحص.",
   "Job status could not be refreshed. Reconnecting will reconcile it.":
     "تعذّر تحديث حالة المهمة. ستُحدّث عند إعادة الاتصال.",
+  "The uploaded object does not match the declared upload.": "الملف المرفوع لا يطابق بيانات الرفع.",
   "Hashing failed.": "تعذّر حساب بصمة الملف.",
 
   "MP4, MOV, MKV, or WebM. Up to 4 GiB and 30 minutes.":
@@ -132,6 +133,7 @@ export const mediaArabicCopy = {
   "Inspection is pending. Live job status appears above as processing starts.":
     "الفحص قيد الانتظار. تظهر حالة المهمة أعلاه عند بدء المعالجة.",
   "Inspection failed": "فشل الفحص",
+  "Inspection failed: ": "فشل الفحص: ",
   "Inspection failed.": "فشل الفحص.",
   Container: "الحاوية",
   "Video codec": "برنامج ترميز الفيديو",

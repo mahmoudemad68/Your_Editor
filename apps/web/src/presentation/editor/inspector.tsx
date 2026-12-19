@@ -268,7 +268,8 @@ export function Inspector({
               >
                 {clips.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {clipLabel(stored, item.id, copyText)} · {seconds(item.timelineStartUs)} s
+                    {clipLabel(stored, item.id, copyText)} ·{" "}
+                    {copyText("{count} s", { count: seconds(item.timelineStartUs) })}
                   </option>
                 ))}
               </select>

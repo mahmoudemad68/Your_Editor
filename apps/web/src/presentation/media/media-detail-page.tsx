@@ -1,5 +1,8 @@
 "use client";
 
+import { localizeCapabilityMessage } from "../editor/capability-copy";
+import { localizeWorkspaceMessage, usePreferences } from "../i18n";
+import { localizeMediaError } from "../proxy-error-copy";
 import { contentLanguage } from "../text/content-language";
 import { useMediaCopy } from "./copy";
 
@@ -38,6 +41,7 @@ export function MediaDetail({
   const copyText = useMediaCopy();
   const workspace = useWorkspace();
   const arabic = useArabicMedia();
+  const { language } = usePreferences();
   const demo = workspace.mode.kind === "demo";
   const [details, setDetails] = useState<ApiResult<Detail>>();
   const [analysis, setAnalysis] = useState<CapabilityOutcome<AnalysisOverview>>();
@@ -81,7 +85,18 @@ export function MediaDetail({
         setDetails(
           source.ok
             ? { ok: false, status: 404, message: copyText("This source is unavailable.") }
-            : source,
+            : {
+                ...source,
+                message: localizeWorkspaceMessage(
+                  source.message,
+                  language,
+                  localizeMediaError(
+                    source.message,
+                    language,
+                    copyText("Try loading this source again."),
+                  ),
+                ),
+              },
         );
         setAnalysis(undefined);
         return;
@@ -100,7 +115,7 @@ export function MediaDetail({
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
-  }, [demo, workspace, project.id, mediaId, rememberFocus]);
+  }, [demo, workspace, project.id, mediaId, rememberFocus, language, copyText]);
 
   useEffect(() => {
     void refresh();
@@ -170,7 +185,14 @@ export function MediaDetail({
       const result = await action(request.signal);
       if (!request.signal.aborted && result.kind === "success") onSuccess();
       else if (!request.signal.aborted && result.kind !== "cancelled" && result.kind !== "success")
-        error = failureMessage ?? result.message;
+        error =
+          failureMessage ??
+          localizeCapabilityMessage(
+            result.message,
+            language,
+            copyText("The request could not be completed."),
+            result.kind === "unavailable" ? result.parameters : undefined,
+          );
     } catch {
       if (!request.signal.aborted)
         error = failureMessage ?? copyText("The request could not be completed.");

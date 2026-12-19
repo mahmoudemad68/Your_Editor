@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreferences } from "./preferences-provider";
+import { localizeEditorError } from "./editor/capability-copy";
 import { contentLanguage } from "./text/content-language";
 import { useEditorCopy } from "./editor/copy";
 
@@ -51,6 +53,7 @@ export function useCaptionControls({
 }: CaptionControlOptions) {
   const existing = stored?.timeline.captionsV1?.find((track) => track.assetId === assetId);
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -142,9 +145,12 @@ export function useCaptionControls({
       } catch (failure) {
         if (!signal.aborted)
           setError(
-            failure instanceof Error
-              ? failure.message
-              : copyText("The caption edit could not be completed."),
+            localizeEditorError(
+              failure instanceof Error
+                ? failure.message
+                : "The caption edit could not be completed.",
+              language,
+            ),
           );
       } finally {
         setBusy(false);
@@ -245,8 +251,8 @@ export function CaptionControlsForm({
       </p>
       {error ? (
         <p role="alert" className="ui-caption text-status-danger-text">
-          <bdi dir="auto" lang={contentLanguage(copyText(error))}>
-            {copyText(error)}
+          <bdi dir="auto" lang={contentLanguage(error)}>
+            {error}
           </bdi>
         </p>
       ) : null}

@@ -89,7 +89,7 @@ test("editor, analysis, job and multipart proxies reject demo identifiers before
     assert.deepEqual(await proxyMultipart(get, demo, [LIVE]), {
       ok: false,
       status: 400,
-      message: "The upload route is not valid.",
+      message: "UPLOAD_INVALID_ROUTE",
     });
   }
   assert.deepEqual(requested, []);

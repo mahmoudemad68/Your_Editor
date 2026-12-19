@@ -1,5 +1,7 @@
 "use client";
 
+import { usePreferences } from "./preferences-provider";
+import { localizeAnalysisError } from "./proxy-error-copy";
 import { contentLanguage } from "./text/content-language";
 import { useMediaCopy } from "./media/copy";
 
@@ -50,6 +52,7 @@ export function MediaAnalysisPanel({
   loadFailures?: FailureLoader;
 }) {
   const copyText = useMediaCopy();
+  const { language } = usePreferences();
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -87,14 +90,14 @@ export function MediaAnalysisPanel({
           }
         }
         setAnalysis(result.data);
-      } else setError(result.message);
+      } else setError(localizeAnalysisError(result.message, language));
     } catch {
       if (!controller.signal.aborted)
         setError(copyText("Analysis could not be loaded. Try again."));
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [load, loadFailures, projectId, mediaId]);
+  }, [load, loadFailures, projectId, mediaId, language, copyText]);
   useEffect(() => {
     void refresh();
     return () => active.current?.abort();
@@ -125,8 +128,8 @@ export function MediaAnalysisPanel({
       ) : null}
       {error ? (
         <p role="alert" className="mt-2 text-sm text-danger">
-          <bdi dir="auto" lang={contentLanguage(copyText(error))}>
-            {displayText(copyText(error))}
+          <bdi dir="auto" lang={contentLanguage(error)}>
+            {displayText(error)}
           </bdi>
         </p>
       ) : null}

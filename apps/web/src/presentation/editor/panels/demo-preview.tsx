@@ -10,7 +10,7 @@ import { EFFECTS } from "./effects-panel";
 export function demoToolLanes(
   lanes: TrackLane[],
   stored: DemoPanelTimeline,
-  copyText: (label: string, values?: Record<string, string>) => string,
+  copyText: ReturnType<typeof import("../copy").useEditorCopy>,
 ): TrackLane[] {
   const { effects, mix } = stored.demoPanels ?? {};
   const duration = BigInt(stored.timeline.composition.durationUs);

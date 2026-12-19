@@ -1,5 +1,6 @@
 "use client";
 
+import { localizeWorkspaceMessage, usePreferences } from "../i18n";
 import { contentLanguage } from "../text/content-language";
 import { useEditorCopy } from "./copy";
 
@@ -112,6 +113,7 @@ export function PreviewStage({
   const [sourceState, setSourceState] = useState<"idle" | "loading" | "unavailable" | "error">(
     "idle",
   );
+  const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
@@ -212,7 +214,7 @@ export function PreviewStage({
     const result = await media.getMediaPreview(projectId, clip.sourceId);
     if (!result.ok) {
       setSourceState("error");
-      setSourceMessage(result.message);
+      setSourceMessage(localizeWorkspaceMessage(result.message, language));
       return;
     }
     if (!result.data.proxy.available || !result.data.proxy.url) {
@@ -326,10 +328,10 @@ export function PreviewStage({
                     {sourceState === "error" && sourceMessage ? (
                       <p
                         className="text-status-danger-text"
-                        lang={contentLanguage(copyText(sourceMessage))}
+                        lang={contentLanguage(sourceMessage)}
                         dir="auto"
                       >
-                        {copyText(sourceMessage)}
+                        {sourceMessage}
                       </p>
                     ) : null}
                     <Button
