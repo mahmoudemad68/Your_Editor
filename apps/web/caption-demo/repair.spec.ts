@@ -200,6 +200,11 @@ test("QA93-F1 real Small captions, rapid edits, restart, boundary cuts and expor
     });
     phase = "real-remotion-render";
     await page.getByRole("button", { name: "Render saved timeline", exact: true }).click();
+    // UI-B9b: the editor opens the export dialog; confirm the saved-timeline render.
+    await page
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Start render", exact: true })
+      .click();
     const job = page.getByRole("region", { name: "Export job" });
     await expect(job.getByRole("status")).toHaveText("Completed", { timeout: 180000 });
     const jobId = await job.getAttribute("data-export-job-id");
@@ -274,6 +279,11 @@ test("QA93-F1 real Small captions, rapid edits, restart, boundary cuts and expor
     await page.reload();
     await expect(timeline).toHaveAttribute("data-timeline-sha256", boundarySaved.stateSha256);
     await page.getByRole("button", { name: "Render saved timeline", exact: true }).click();
+    // UI-B9b: the editor opens the export dialog; confirm the saved-timeline render.
+    await page
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Start render", exact: true })
+      .click();
     await expect(job.getByRole("status")).toHaveText("Completed", { timeout: 180000 });
     await page.getByRole("button", { name: "Open export", exact: true }).click();
     await expect(video).toBeVisible();

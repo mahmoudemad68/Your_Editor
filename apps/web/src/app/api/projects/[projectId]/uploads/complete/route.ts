@@ -1,3 +1,4 @@
+import { proxyError } from "../../../../../../contracts/proxy-errors";
 import { completeUpload } from "../../../../../../composition/project-actions";
 import { projectApiResponse } from "../../../../../../composition/project-response";
 import { readUploadDeclaration } from "../../../../../../composition/upload-declaration";
@@ -11,7 +12,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     return projectApiResponse({
       ok: false,
       status: 400,
-      message: "The upload declaration is not valid.",
+      message: proxyError.UPLOAD_INVALID_DECLARATION,
     });
   }
   return projectApiResponse(await completeUpload(projectId, declaration, request));

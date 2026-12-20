@@ -1,10 +1,13 @@
 import "./dom-setup";
+import { IDBDatabase, IDBFactory } from "fake-indexeddb";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { MediaDetails, ProjectApi, ProjectRecord } from "../project-contract";
+import type { MediaDetails, MultipartApi, ProjectApi, ProjectRecord } from "../project-contract";
 import { MediaDetailsPanel } from "./media-details";
 import { MediaWorkspace } from "./media-upload";
+import { IndexedUploadState, type SavedUpload, type UploadStateStore } from "./upload-state";
+import { PreferencesProvider } from "./preferences-provider";
 import { MAX_MEDIA_BYTES } from "./upload-policy";
 
 const PROJECT = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f";
@@ -1013,6 +1016,221 @@ test("late begin, complete, and details results do not update an unmounted page"
     );
   } finally {
     console.error = original;
+    cleanup();
+  }
+});
+
+function savedTransfer(onDiscard: () => void = () => {}, filename = "مقابلة (2)!.mp4") {
+  const record: SavedUpload = {
+    projectId: PROJECT,
+    scope: `anonymous:${PROJECT}`,
+    uploadSessionId: MEDIA,
+    filename,
+    byteSize: 20 * 1024 * 1024,
+    mimeType: "video/mp4",
+    sha256: "ab".repeat(32),
+    partSize: 8 * 1024 * 1024,
+    updatedAt: 1,
+    lastModified: 1,
+  };
+  const uploadState: UploadStateStore = {
+    get: async () => record,
+    save: async () => {},
+    remove: async () => {},
+  };
+  const unused = async () => {
+    throw new Error("Unexpected upload operation.");
+  };
+  const multipartApi: MultipartApi = {
+    start: unused,
+    state: async () => ({
+      ...record,
+      expiresAt: "123",
+      status: "active",
+      mediaAssetId: null,
+      parts: [],
+    }),
+    sign: unused,
+    record: unused,
+    complete: unused,
+    abort: async () => onDiscard(),
+  };
+  return { record, uploadState, multipartApi };
+}
+
+for (const language of ["en", "ar"] as const) {
+  for (const [scenario, en, ar] of [
+    [
+      "mismatch",
+      "This file does not match the saved upload. Reselect the same file or discard that upload.",
+      "لا يطابق هذا الملف عملية الرفع المحفوظة. أعد اختيار الملف نفسه أو ألغِ عملية الرفع.",
+    ],
+    [
+      "open",
+      "Resumable upload metadata could not be opened.",
+      "تعذّر فتح بيانات الرفع القابل للاستئناف.",
+    ],
+    [
+      "save",
+      "Resumable upload metadata could not be saved.",
+      "تعذّر حفظ بيانات الرفع القابل للاستئناف.",
+    ],
+  ] as const) {
+    test(`resumable upload ${scenario} gives the precise error in ${language}`, async (context) => {
+      const { record, uploadState, multipartApi } = savedTransfer(() => {}, "original.mp4");
+      const previous = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+      const factory = new IDBFactory();
+      Object.defineProperty(globalThis, "indexedDB", { value: factory, configurable: true });
+      try {
+        if (scenario === "open") {
+          // The uploader opens version 1. An existing higher version rejects that request.
+          await new Promise<void>((resolve, reject) => {
+            const request = factory.open("editagent-upload-state", 2);
+            request.onsuccess = () => {
+              request.result.close();
+              resolve();
+            };
+            request.onerror = () => reject(request.error);
+          });
+        }
+        if (scenario === "save") {
+          const original = IDBDatabase.prototype.transaction;
+          context.mock.method(
+            IDBDatabase.prototype,
+            "transaction",
+            function (this: IDBDatabase, ...args: Parameters<IDBDatabase["transaction"]>) {
+              const transaction = original.apply(this, args);
+              if (transaction.mode === "readwrite") queueMicrotask(() => transaction.abort());
+              return transaction;
+            },
+          );
+        }
+        render(
+          <PreferencesProvider language={language}>
+            <MediaWorkspace
+              project={project("owner")}
+              api={workspaceApi({})}
+              uploadState={scenario === "mismatch" ? uploadState : new IndexedUploadState()}
+              multipartApi={{
+                ...multipartApi,
+                start: (id, _declaration, signal) => multipartApi.state(id, MEDIA, signal),
+              }}
+              hashFile={async () => record.sha256}
+            />
+          </PreferencesProvider>,
+        );
+        const file = video(
+          scenario === "mismatch" ? "different.mp4" : record.filename,
+          record.mimeType,
+          new Uint8Array(record.byteSize),
+        );
+        fireEvent.change(
+          screen.getByLabelText(language === "ar" ? "اختر فيديو" : "Choose a video"),
+          {
+            target: { files: [file] },
+          },
+        );
+        assert.equal((await screen.findByRole("alert")).textContent, language === "ar" ? ar : en);
+      } finally {
+        cleanup();
+        if (previous) Object.defineProperty(globalThis, "indexedDB", previous);
+        else Reflect.deleteProperty(globalThis, "indexedDB");
+      }
+    });
+  }
+}
+
+test("the recovery instruction isolates the filename from its surrounding text", async () => {
+  const { record, uploadState, multipartApi } = savedTransfer();
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const instruction = await screen.findByText(/Reselect the same video/);
+    assert.equal(instruction.querySelector("bdi")?.textContent, record.filename);
+    assert.match(instruction.textContent ?? "", /^Resume .+\. Reselect the same video/);
+  } finally {
+    cleanup();
+  }
+});
+
+// A name that closes the <bdi> isolate early (U+2069) and then overrides (U+202E) (QA-UIB5-2/11).
+const SPOOF = "clip\u2069\u202Egnp.exe";
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+
+test("recovery copy and the details filename cannot be bidi-spoofed", async () => {
+  const { uploadState, multipartApi } = savedTransfer(() => {}, SPOOF);
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const instruction = await screen.findByText(/Reselect the same video/);
+    assert.equal(instruction.querySelector("bdi")?.textContent, "clipgnp.exe");
+    assert.doesNotMatch(instruction.textContent ?? "", BIDI);
+  } finally {
+    cleanup();
+  }
+  for (const [name, shown] of [
+    [SPOOF, "clipgnp.exe"],
+    ["\u202E\u2069", "Unavailable"],
+  ] as const) {
+    render(
+      <MediaDetailsPanel
+        refreshing={false}
+        onRefresh={() => undefined}
+        details={details("pending", { displayFilename: name })}
+      />,
+    );
+    try {
+      const filename = document.querySelector("p.overflow-anywhere > bdi");
+      assert.equal(filename?.textContent, shown);
+      assert.equal(filename?.getAttribute("dir"), "auto");
+    } finally {
+      cleanup();
+    }
+  }
+});
+
+test("the inline uploader confirms discard and keeps the saved transfer on Cancel", async () => {
+  let discarded = 0;
+  const { uploadState, multipartApi } = savedTransfer(() => {
+    discarded += 1;
+  });
+  render(
+    <MediaWorkspace
+      project={project("owner")}
+      api={workspaceApi({})}
+      uploadState={uploadState}
+      multipartApi={multipartApi}
+    />,
+  );
+  try {
+    const trigger = await screen.findByRole("button", { name: "Discard resumable upload" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Discard resumable upload?" });
+    assert.ok(dialog);
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    assert.ok(document.activeElement === cancel, "The safe Cancel action has focus");
+    fireEvent.click(cancel);
+    assert.equal(discarded, 0);
+    assert.ok(!screen.queryByRole("dialog"));
+    assert.ok(screen.getByText("Paused / interrupted. Completed parts are saved."));
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "Discard upload" }));
+    await screen.findByText("The upload was cancelled.");
+    assert.equal(discarded, 1);
+    assert.ok(!screen.queryByRole("button", { name: "Discard resumable upload" }));
+  } finally {
     cleanup();
   }
 });

@@ -10,6 +10,8 @@
   "include": [
     "src/presentation/**/*.ts",
     "src/presentation/**/*.tsx",
+    "src/presentation/ui/primitives.test.tsx",
+    "src/presentation/ui/overlays.test.tsx",
     "src/infrastructure/**/*.ts",
     "src/generated/**/*.ts",
     "src/project-contract.ts",
@@ -23,7 +25,20 @@
     "src/composition/job-proxy.test.ts",
     "src/composition/analysis-proxy.test.ts",
     "src/job-contract.ts",
-    "src/composition/editor-proxy.test.ts"
+    "src/composition/editor-proxy.test.ts",
+    "src/contracts/**/*.ts",
+    "src/composition/workspace-mode.test.ts",
+    "src/composition/demo-routes.test.tsx",
+    "src/composition/live-capabilities.test.ts",
+    "src/composition/demo-id-isolation.test.ts",
+    "src/composition/demo-mode-deployment.test.ts",
+    "src/composition/workspace-routes.test.tsx",
+    "src/composition/route-boundaries.test.tsx",
+    "src/composition/media-routes.test.tsx",
+    "src/composition/media-workspace.test.tsx",
+    "src/composition/editor-workspace.test.tsx",
+    "src/composition/demo-workspace-routes.test.tsx",
+    "src/composition/editor-panels.test.tsx"
   ],
   "exclude": [
     "node_modules",

@@ -1,3 +1,4 @@
+import { proxyError } from "../contracts/proxy-errors";
 import { loadWebConfig } from "../infrastructure/config";
 import { correlationIdFromRequest } from "./project-actions";
 
@@ -41,7 +42,7 @@ export async function proxyEditor(
 ): Promise<Response> {
   const fail = (status: number, message: string) =>
     Response.json({ ok: false, status, message }, { status, headers });
-  if (!uuid(project)) return fail(400, "Invalid project identity.");
+  if (!uuid(project)) return fail(400, proxyError.EDITOR_INVALID_PROJECT);
   let path: string | undefined;
   if (parts.length === 0 && request.method === "POST") path = "timelines";
   else if (parts.length === 1 && uuid(parts[0]!) && request.method === "GET")
@@ -73,7 +74,7 @@ export async function proxyEditor(
     )
       path = `timelines/${parts[0]}/captions/${parts[2]}/${parts[3]}`;
   }
-  if (!path) return fail(400, "Invalid editing operation.");
+  if (!path) return fail(400, proxyError.EDITOR_INVALID_OPERATION);
   try {
     const forwarded = new Headers({ "x-request-id": correlationIdFromRequest(request) });
     for (const name of ["cookie", "x-editagent-csrf"]) {
@@ -83,7 +84,7 @@ export async function proxyEditor(
     let body: string | undefined;
     if (request.method === "POST") {
       if (!request.headers.get("content-type")?.startsWith("application/json"))
-        return fail(415, "Send JSON editing parameters.");
+        return fail(415, proxyError.EDITOR_EXPECTS_JSON);
       body = JSON.stringify(await json(request.body, 8192));
       forwarded.set("content-type", "application/json");
     }
@@ -99,14 +100,14 @@ export async function proxyEditor(
       await response.body?.cancel();
       const message =
         response.status === 409
-          ? "The timeline changed or this operation is not available. Reload the timeline."
+          ? proxyError.EDITOR_CONFLICT
           : response.status === 401 || response.status === 403 || response.status === 404
-            ? "This project or export is not available to you."
+            ? proxyError.EDITOR_ACCESS
             : response.status === 400
-              ? "The edit is outside the selected clip or has invalid parameters."
+              ? proxyError.EDITOR_INVALID_EDIT
               : response.status === 503
-                ? "Rendering is not configured or a required service is unavailable."
-                : "The editing request could not be completed. Try again.";
+                ? proxyError.EDITOR_RENDER_UNAVAILABLE
+                : proxyError.EDITOR_REQUEST_FAILED;
       return fail(response.status, message);
     }
     const data = await json(response.body, 524288);
@@ -169,6 +170,6 @@ export async function proxyEditor(
     }
     return Response.json({ ok: true, data }, { headers });
   } catch {
-    return fail(502, "The editing request could not be completed. Try again.");
+    return fail(502, proxyError.EDITOR_REQUEST_FAILED);
   }
 }
