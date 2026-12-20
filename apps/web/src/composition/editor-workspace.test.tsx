@@ -1013,6 +1013,38 @@ test("caption commands name their disabled reason as visible text and descriptio
   }
 });
 
+test("the Timeline landmark appears only after timeline creation is saved", async () => {
+  const live = liveWorkspace();
+  const creation = deferred<ApiResult<EditorTimeline>>();
+  let creating = false;
+  live.workspace.editor.create = (projectId, mediaId) => {
+    assert.equal(projectId, PROJECT);
+    assert.equal(mediaId, MEDIA);
+    creating = true;
+    return creation.promise;
+  };
+  render(
+    <WorkspaceProvider capabilities={live.workspace}>
+      <ManualEditor projectId={PROJECT} mediaId={MEDIA} />
+    </WorkspaceProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Create timeline from video" }));
+  assert.equal(creating, true);
+  assert.ok(screen.getByRole("heading", { name: "Timeline" }));
+  const region = { name: /Timeline/i };
+  // A partial role-name match is also used by the browser caption proof.
+  assert.deepEqual(
+    screen.queryAllByRole("region", region).map((node) => node.getAttribute("aria-label")),
+    [],
+  );
+
+  const stored = fixture();
+  await act(async () => creation.resolve({ ok: true, data: stored }));
+  const timeline = await screen.findByRole("region", region);
+  assert.equal(timeline.getAttribute("data-timeline-id"), TIMELINE);
+  assert.equal(timeline.getAttribute("data-timeline-sha256"), stored.stateSha256);
+});
+
 test("a viewer sees why Create timeline from video is disabled", async () => {
   const live = liveWorkspace();
   live.workspace.projects.listProjects = (async () => ({

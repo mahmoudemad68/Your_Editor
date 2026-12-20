@@ -71,7 +71,6 @@ export const editorArabicCopy = {
   "No captions on this timeline": "لا توجد ترجمة في هذا الخط الزمني",
   "Edits keep clip placement; ripple is off.":
     "يبقى المقطع في موضعه بعد التعديل، ولا تتحرك المقاطع التالية.",
-  "Empty timeline": "خط زمني فارغ",
   Timeline: "الخط الزمني",
   "The timeline appears here once it exists.": "سيظهر الخط الزمني هنا بعد إنشائه.",
   "Video editor": "محرر الفيديو",

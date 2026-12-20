@@ -1040,7 +1040,6 @@ export function EditorWorkspace({
     <div aria-hidden="true" className="flex-1 border-t border-border-default bg-bg" />
   ) : (
     <section
-      aria-label={copyText("Empty timeline")}
       aria-busy={timelineLoading || undefined}
       className="grid content-start gap-ui-8 border-t border-border-default bg-bg p-ui-12"
     >
