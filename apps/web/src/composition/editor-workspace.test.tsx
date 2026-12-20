@@ -719,7 +719,9 @@ test("caption Undo uses the caller's eligible command, never the newest shared h
     assert.deepEqual(writes, [
       { path: `${timelinePath}/captions/${OWN}/undo`, body: { stateSha256: saved.stateSha256 } },
     ]);
-    await captions.findByText("Caption edit undone.", { exact: false });
+    // The visible notice is the lasting copy; the status announcer speaks it once with the count.
+    await captions.findByText("Caption edit undone.", { selector: "bdi" });
+    assert.match(captions.getByRole("status").textContent ?? "", /^Caption edit undone\. /);
     // Eligibility is re-read for the new revision: nothing of the caller's is left to undo.
     const reason = await captions.findByText(
       "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",

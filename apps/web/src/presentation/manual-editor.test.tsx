@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { ManualEditor, secondsToUs } from "./manual-editor";
 import type { EditorApi } from "./editor-api";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
+import type { ApiResult } from "../project-contract";
+import { proxyError } from "../contracts/proxy-errors";
 import { CaptionControls } from "./caption-controls";
 import { LanguageToggle } from "./language-switcher";
 import { PreferencesProvider } from "./preferences-provider";
@@ -116,13 +118,51 @@ const restoreEnglish = () => {
   if (englishSwitch) fireEvent.click(englishSwitch);
 };
 
+/** The caller's own caption command, offered by the undo-target check (QA-UIQCI3-2). */
+const UNDO_COMMAND = "018f6b6e-7c3a-7000-8000-000000000004";
+const undoButton = () =>
+  screen.getByRole("button", { name: "Undo last caption edit" }) as HTMLButtonElement;
+/** Undo is enabled only once the undo-target check has answered for the revision on screen. */
+const untilUndoReady = () => waitFor(() => assert.equal(undoButton().disabled, false));
+
+/**
+ * A caption API in which the caller always holds an eligible undo target for the revision on
+ * screen, but every undo loses a race (409) while the timeline stays at that revision. The
+ * editor then reports "This caption edit can no longer be undone." each time, so the same
+ * error can be produced on demand. Every request is logged.
+ */
+function staleUndoApi(stored: EditorTimeline, log: { method: string; url: string }[] = []) {
+  return async <T,>(url: string, options?: RequestInit): Promise<ApiResult<T>> => {
+    log.push({ method: options?.method ?? "GET", url });
+    if (url.endsWith("/captions/undo-target"))
+      return {
+        ok: true,
+        data: { stateSha256: stored.stateSha256, commandId: UNDO_COMMAND } as T,
+      };
+    if (url.endsWith(`/captions/${UNDO_COMMAND}/undo`))
+      return { ok: false, status: 409, message: proxyError.EDITOR_CONFLICT };
+    if (url.includes("/sources/"))
+      return {
+        ok: true,
+        data: { assetId: ID, sourceSha256: "b".repeat(64), analysisSha256: "c".repeat(64) } as T,
+      };
+    return { ok: true, data: stored as T };
+  };
+}
+
 test("caption feedback follows the interface language and clears on the next command", async () => {
   const stored = fixture();
-  const englishError = "No caption command is available to undo.";
-  const arabicError = "لا يوجد إجراء ترجمة يمكن التراجع عنه.";
+  const englishError = "This caption edit can no longer be undone.";
+  const arabicError = "لم يعد من الممكن التراجع عن تعديل الترجمة هذا.";
   const englishNotice = "Source-bound captions saved.";
   const arabicNotice = "حُفظت الترجمة المتزامنة مع المصدر.";
-  let requests = 0;
+  const log: { method: string; url: string }[] = [];
+  // Commands and reads the user caused, apart from the background undo-target check.
+  const requests = () =>
+    log
+      .filter((call) => !call.url.endsWith("/captions/undo-target"))
+      .map((call) => `${call.method} ${call.url.slice(call.url.indexOf("/editor/"))}`);
+  const checks = () => log.filter((call) => call.url.endsWith("/captions/undo-target")).length;
   const visibleMessage = (text: string) => screen.queryByText(text, { selector: "bdi" });
   render(
     <PreferencesProvider language="en">
@@ -133,27 +173,28 @@ test("caption feedback follows the interface language and clears on the next com
         assetId={ID}
         disabled={false}
         onSaved={() => {}}
-        api={async <T,>(url: string) => {
-          requests += 1;
-          const data = url.endsWith("/history")
-            ? []
-            : url.includes("/sources/")
-              ? { assetId: ID, sourceSha256: "b".repeat(64), analysisSha256: "c".repeat(64) }
-              : stored;
-          return { ok: true, data: data as T };
-        }}
+        api={staleUndoApi(stored, log)}
       />
     </PreferencesProvider>,
   );
   try {
-    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    await untilUndoReady();
+    fireEvent.click(undoButton());
     assert.equal((await screen.findByRole("alert")).textContent, englishError);
+    // The race re-checks eligibility; let that settle so the switches below are measured alone.
+    await untilUndoReady();
+    const settledChecks = checks();
     switchToArabic();
     assert.equal(visibleMessage(arabicError)?.getAttribute("lang"), "ar");
     switchToEnglish();
     assert.equal(visibleMessage(englishError)?.getAttribute("lang"), "en");
     assert.ok(!visibleMessage(arabicError));
-    assert.equal(requests, 1);
+    // A language switch sends nothing: only the undo and its timeline re-read were requested.
+    assert.deepEqual(requests(), [
+      `POST /editor/${ID}/captions/${UNDO_COMMAND}/undo`,
+      `GET /editor/${ID}`,
+    ]);
+    assert.equal(checks(), settledChecks);
 
     fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
     await waitFor(() =>
@@ -161,12 +202,15 @@ test("caption feedback follows the interface language and clears on the next com
     );
     assert.ok(!screen.queryByRole("alert"), "a successful command left the alert");
     assert.ok(!visibleMessage(englishError));
+    await untilUndoReady();
+    const checksAfterAdd = checks();
     switchToArabic();
     assert.equal(visibleMessage(arabicNotice)?.getAttribute("lang"), "ar");
     switchToEnglish();
     assert.equal(visibleMessage(englishNotice)?.getAttribute("lang"), "en");
     assert.ok(!visibleMessage(arabicNotice));
-    assert.equal(requests, 3);
+    assert.equal(requests().length, 4);
+    assert.equal(checks(), checksAfterAdd);
   } finally {
     restoreEnglish();
     cleanup();
@@ -204,12 +248,12 @@ test("caption count and messages stay readable in the interface language and are
   ];
   const english = {
     count: "3 saved caption blocks",
-    error: "No caption command is available to undo.",
+    error: "This caption edit can no longer be undone.",
     notice: "Caption style saved.",
   };
   const arabic = {
     count: "عدد كتل الترجمة المحفوظة: 3",
-    error: "لا يوجد إجراء ترجمة يمكن التراجع عنه.",
+    error: "لم يعد من الممكن التراجع عن تعديل الترجمة هذا.",
     notice: "حُفظ نمط الترجمة.",
   };
   const readable = (
@@ -232,9 +276,7 @@ test("caption count and messages stay readable in the interface language and are
         assetId={ID}
         disabled={false}
         onSaved={() => {}}
-        api={async <T,>(url: string) =>
-          ({ ok: true, data: (url.endsWith("/history") ? [] : stored) as T }) as const
-        }
+        api={staleUndoApi(stored)}
       />
     </PreferencesProvider>,
   );
@@ -249,8 +291,12 @@ test("caption count and messages stay readable in the interface language and are
     assert.equal(screen.getByRole("status").textContent, "");
     assert.deepEqual(announcements.said, []);
 
-    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    await untilUndoReady();
+    fireEvent.click(undoButton());
     assert.equal((await screen.findByRole("alert")).textContent, english.error);
+    assert.deepEqual(announcements.said, [english.error]);
+    // The race re-checks eligibility; that re-check must not repeat the alert.
+    await untilUndoReady();
     assert.deepEqual(announcements.said, [english.error]);
     switchToArabic();
     // The switch empties the announcer silently; the visible error is the Arabic copy.
@@ -273,7 +319,8 @@ test("caption count and messages stay readable in the interface language and are
     assert.equal(screen.getByRole("status").textContent, "");
     readable(english, arabic, ["count", "notice"]);
     // The same error again is a new message, so it is announced again.
-    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    await untilUndoReady();
+    fireEvent.click(undoButton());
     assert.equal((await screen.findByRole("alert")).textContent, english.error);
     assert.deepEqual(announcements.said, [
       english.error,
@@ -297,22 +344,27 @@ test("caption announcements leave their live region after a pause", async (t) =>
         assetId={ID}
         disabled={false}
         onSaved={() => {}}
-        api={async <T,>() => ({ ok: true, data: [] as T }) as const}
+        api={staleUndoApi(stored)}
       />
     </PreferencesProvider>,
   );
   try {
+    // Undo needs the undo-target answer first; waitFor runs before setTimeout is mocked.
+    await untilUndoReady();
     // Mock only setTimeout, before the alert schedules its pause; async test helpers are avoided.
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    fireEvent.click(undoButton());
     for (let turn = 0; turn < 50 && !screen.queryByRole("alert"); turn += 1)
       await act(async () => {});
-    assert.equal(screen.getByRole("alert").textContent, "No caption command is available to undo.");
+    assert.equal(
+      screen.getByRole("alert").textContent,
+      "This caption edit can no longer be undone.",
+    );
     act(() => t.mock.timers.tick(6_999));
     assert.ok(screen.queryByRole("alert"));
     act(() => t.mock.timers.tick(1));
     assert.ok(!screen.queryByRole("alert"), "the announcer still holds the alert");
-    assert.ok(screen.getByText("No caption command is available to undo."));
+    assert.ok(screen.getByText("This caption edit can no longer be undone."));
   } finally {
     t.mock.timers.reset();
     cleanup();
