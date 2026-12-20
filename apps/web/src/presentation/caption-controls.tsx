@@ -199,6 +199,8 @@ export function useCaptionControls({
           if (!current.ok && [401, 403, 404].includes(current.status)) take(current);
         }
         onSaved(take(result));
+        // A write can leave the hash unchanged (the same style again); re-check anyway.
+        setUndoRefresh((n) => n + 1);
         setNotice({ key: captionNoticeKeys[operation] });
       } catch (failure) {
         if (!signal.aborted)

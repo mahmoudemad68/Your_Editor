@@ -594,3 +594,60 @@ test("unmount aborts the timeline read and denied refresh clears previously load
   assert.equal(screen.queryByRole("region", { name: "Timeline" }), null);
   cleanup();
 });
+test("a caption write that keeps the same revision still re-checks the caller's undo target", async () => {
+  const stored = fixture();
+  stored.timeline.captionsV1 = [
+    {
+      id: CLIP,
+      assetId: ID,
+      sourceSha256: "b".repeat(64),
+      style: {
+        color: "#eeeeee",
+        background: "#111111",
+        highlight: "#00ff00",
+        outline: "#222222",
+        outlinePx: 1,
+        shadowPx: 2,
+        font: "DejaVu Sans",
+        fontSize: 20,
+        direction: "ltr",
+        preset: "landscape",
+        marginPermille: 10,
+      },
+      evidence: { kind: "media-analysis", documentSha256: "c".repeat(64), version: "1.1.0" },
+      blocks: [],
+    },
+  ];
+  const OWN = "018f6b6e-7c3a-7000-8000-00000000000b";
+  let checks = 0;
+  render(
+    <CaptionControls
+      projectId={PROJECT}
+      stored={stored}
+      assetId={ID}
+      disabled={false}
+      onSaved={() => {}}
+      api={async <T,>(url: string) => {
+        if (url.endsWith("/captions/undo-target")) {
+          checks += 1;
+          // Re-saving the same style is a new, newer command at the same hash.
+          return {
+            ok: true as const,
+            data: { stateSha256: stored.stateSha256, commandId: checks === 1 ? null : OWN } as T,
+          };
+        }
+        return { ok: true as const, data: stored as T };
+      }}
+    />,
+  );
+  try {
+    const undo = screen.getByRole<HTMLButtonElement>("button", { name: "Undo last caption edit" });
+    await waitFor(() => assert.equal(checks, 1));
+    assert.equal(undo.disabled, true);
+    fireEvent.click(screen.getByRole("button", { name: "Update caption style" }));
+    await waitFor(() => assert.equal(checks, 2));
+    await waitFor(() => assert.equal(undo.disabled, false));
+  } finally {
+    cleanup();
+  }
+});
