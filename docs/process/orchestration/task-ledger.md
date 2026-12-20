@@ -1579,7 +1579,7 @@ Actions:
   - `cloudflared` 2026.12.2 installed to `~/.local/bin`. The official GitHub release asset's sha256 `758796d8…51c2` was verified.
   - `tunnel.sh`: `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:4310`, no account and no config file.
   - PIDs are in `.local/ui-program/preview/logs/{server,tunnel}.pid`. T3's own cloudflared (PID 1525) is untouched.
-  - Public URL: https://casey-foto-liability-registered.trycloudflare.com. Verified: `/`, `/demo` and the workspace return 200; the Arabic cookie renders `lang="ar" dir="rtl"`; `cache-control: private, no-store`.
+  - Public URL: an ephemeral trycloudflare.com address (not recorded; the tunnel was closed on the Owner's instruction). Verified: `/`, `/demo` and the workspace return 200; the Arabic cookie renders `lang="ar" dir="rtl"`; `cache-control: private, no-store`.
   - Limits: anyone with the link has access; the URL changes on restart or reboot; testing-only, with no uptime guarantee. Live pages show service unavailable.
   - Refreshed only after a verified integration merge.
 - **UI-07a (codex / gpt-6.2-sol / high): `BLOCKED_FIGMA_MCP_RATE_LIMIT`.**
@@ -2277,3 +2277,11 @@ Local gates did not catch these. The architecture and integration tests live in 
   - `AGENTS.md` is unchanged. `CLAUDE.md` is not part of #111 and stays untracked.
   - Landing #111 also closes QA-UIQM1-1 (the `graphify-out/` lint noise).
   - Merging #111 remains the Owner's action.
+
+### 2026-12-20 — UI-QR1 PASS_WITH_FINDINGS on the #111 records refresh (8513c43)
+
+- **Checks:** scope, Gitleaks (both ways), Prettier on the changed `.md` files, commitlint, agent identity, and GitHub facts for #112/#113/#114: all clean. Report `.local/ui-program/qa/ui-qr1/report.md`.
+- **QA-UIQR1-1 (Low):** the ledger recorded the ephemeral trycloudflare preview URL. Fixed: the URL was replaced with a description; the tunnel is closed.
+- **QA-UIQR1-2 (Low):** the ledger quotes the Figma file URL. No change: the Owner chose to KEEP Figma links (2026-12-17 entry), and the same links are already public on `main` via `docs/ui`.
+- **QA-UIQR1-3 (Info):** absolute `/home/azureuser/...` paths. Accepted: `azureuser` is the default Azure VM user name, and the paths identify worktrees, not a person.
+- **QA-UIQR1-4 (Info):** `README.md` is in the diff. It is part of #111's original scope.
