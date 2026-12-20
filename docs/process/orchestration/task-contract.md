@@ -8,7 +8,7 @@ Every delegated task uses the contract below. Fill in every field; write `none` 
 Task: <ID> — <title>
 Role: Technical Advisor | Implementation Engineer | Independent QA and Security Auditor
 Provider / model / effort: <providerInstanceId> / <model id> / high
-Repository: ~/projects/yourEditor (github.com/mahmoudemad68/Your_Editor)
+Repository: /home/azureuser/projects/yourEditor (github.com/mahmoudemad68/Your_Editor)
 Branch or worktree: <branch name, or isolation: worktree>
 Base commit: <full SHA>
 
