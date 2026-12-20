@@ -1108,7 +1108,7 @@ test("the Timeline landmark appears only after timeline creation is saved", asyn
   assert.equal(creating, true);
   assert.ok(screen.getByRole("heading", { name: "Timeline" }));
   const region = { name: /Timeline/i };
-  // A partial role-name match is also used by the browser caption proof.
+  // Check that the placeholder exposes no timeline-named landmark.
   assert.deepEqual(
     screen.queryAllByRole("region", region).map((node) => node.getAttribute("aria-label")),
     [],
@@ -1116,7 +1116,7 @@ test("the Timeline landmark appears only after timeline creation is saved", asyn
 
   const stored = fixture();
   await act(async () => creation.resolve({ ok: true, data: stored }));
-  const timeline = await screen.findByRole("region", region);
+  const timeline = await screen.findByRole("region", { name: "Timeline" });
   assert.equal(timeline.getAttribute("data-timeline-id"), TIMELINE);
   assert.equal(timeline.getAttribute("data-timeline-sha256"), stored.stateSha256);
 });

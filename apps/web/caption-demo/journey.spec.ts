@@ -72,7 +72,7 @@ test("bilingual upload → real analysis → caption tools → undo/edit/reload 
     phase = "caption-tool-persistence";
     await link.click();
     await page.getByRole("button", { name: "Create timeline from video", exact: true }).click();
-    const timeline = page.getByRole("region", { name: "Timeline" });
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
     await expect(timeline).toBeVisible();
     const timelineId = (await timeline.getAttribute("data-timeline-id"))!;
     const original = await timeline.getAttribute("data-timeline-sha256");
