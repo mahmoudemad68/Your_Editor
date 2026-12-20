@@ -1,10 +1,10 @@
 "use client";
 
 import type { Language } from "../contracts/locale";
-import { usePreferences, usePreferenceStore } from "./preferences-provider";
+import { usePreferences } from "./preferences-provider";
 import { localizeEditorError } from "./editor/capability-copy";
 import { contentLanguage } from "./text/content-language";
-import { editorCopyFor, useEditorCopy, type EditorCopyKey } from "./editor/copy";
+import { useEditorCopy, type EditorCopyKey } from "./editor/copy";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { isDemoIdentifier } from "../contracts/workspace-mode";
@@ -32,6 +32,8 @@ const captionNoticeKeys = {
   undo: "Caption edit undone.",
 } as const satisfies Record<Operation, EditorCopyKey>;
 type CaptionNoticeKey = (typeof captionNoticeKeys)[Operation];
+/** How long a new message stays in its announcer region. The visible text is the lasting copy. */
+const ANNOUNCEMENT_MS = 7_000;
 
 interface CaptionControlOptions {
   projectId: string;
@@ -60,12 +62,10 @@ export function useCaptionControls({
   api = request,
 }: CaptionControlOptions) {
   const existing = stored?.timeline.captionsV1?.find((track) => track.assetId === assetId);
-  const preferences = usePreferenceStore();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ code: string; announcedIn: Language } | null>(null);
-  const [notice, setNotice] = useState<{ key: CaptionNoticeKey; announcedIn: Language } | null>(
-    null,
-  );
+  // Each message is a new object, so a repeated message is still a new announcement.
+  const [error, setError] = useState<{ code: string } | null>(null);
+  const [notice, setNotice] = useState<{ key: CaptionNoticeKey } | null>(null);
   const savedStyle = { ...initialCaptionStyle(stored), ...existing?.style };
   const styleKey = JSON.stringify([
     projectId,
@@ -147,19 +147,13 @@ export function useCaptionControls({
           const current = await api<EditorTimeline>(timelinePath, { signal });
           if (signal.aborted) return;
           if (current.ok && current.data.stateSha256 === stored.stateSha256) {
-            setError({
-              code: "This caption edit can no longer be undone.",
-              announcedIn: preferences.getSnapshot().language,
-            });
+            setError({ code: "This caption edit can no longer be undone." });
             return;
           }
           if (!current.ok && [401, 403, 404].includes(current.status)) take(current);
         }
         onSaved(take(result));
-        setNotice({
-          key: captionNoticeKeys[operation],
-          announcedIn: preferences.getSnapshot().language,
-        });
+        setNotice({ key: captionNoticeKeys[operation] });
       } catch (failure) {
         if (!signal.aborted)
           setError({
@@ -167,7 +161,6 @@ export function useCaptionControls({
               failure instanceof Error
                 ? failure.message
                 : "The caption edit could not be completed.",
-            announcedIn: preferences.getSnapshot().language,
           });
       } finally {
         setBusy(false);
@@ -198,6 +191,33 @@ export function useCaptionControls({
 
 export type LiveCaptionControls = ReturnType<typeof useCaptionControls>;
 
+/**
+ * Text for a short-lived announcer region (QA-FUQF12-1). A new `event` announces `text` once.
+ * A language switch or `ANNOUNCEMENT_MS` empties the region, and assistive technology does not
+ * announce a removal, so a switch never repeats a message. The visible text stays accessible.
+ */
+function useAnnouncement(event: object | null, text: string | null, language: Language) {
+  const [announcement, setAnnouncement] = useState({
+    event,
+    language,
+    text: null as string | null,
+  });
+  if (announcement.event !== event || announcement.language !== language)
+    setAnnouncement({ event, language, text: announcement.event !== event ? text : null });
+  useEffect(() => {
+    if (!announcement.text) return;
+    const timer = setTimeout(
+      () =>
+        setAnnouncement((current) =>
+          current === announcement ? { ...current, text: null } : current,
+        ),
+      ANNOUNCEMENT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [announcement]);
+  return announcement.text;
+}
+
 export function CaptionControlsForm({
   controls,
   reason,
@@ -209,10 +229,15 @@ export function CaptionControlsForm({
   const { language } = usePreferences();
   const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
   const count = existing?.blocks.length;
-  const [announcedCount, setAnnouncedCount] = useState({ count, language });
-  if (announcedCount.count !== count) setAnnouncedCount({ count, language });
+  const countText = count === undefined ? "" : copyText("{count} saved caption blocks", { count });
   const noticeText = notice ? copyText(notice.key) : null;
   const errorText = error ? localizeEditorError(error.code, language) : null;
+  const status = useAnnouncement(
+    notice,
+    noticeText && `${noticeText} ${countText}`.trim(),
+    language,
+  );
+  const alert = useAnnouncement(error, errorText, language);
   const invalid = !validCaptionColors(style);
   const reasonId = useId();
   // QA-UIB3R-1: every disabled command names its reason, visibly and as its description.
@@ -260,21 +285,16 @@ export function CaptionControlsForm({
           {copyText("Undo last caption edit")}
         </Button>
       </div>
-      {/* Keep live-region text stable while the visible feedback follows the interface language. */}
-      <p role="status" className="sr-only" dir="auto">
-        {notice ? (
-          <bdi lang={notice.announcedIn}>{editorCopyFor(notice.announcedIn)(notice.key)}</bdi>
-        ) : null}
-        {notice && count !== undefined ? " " : null}
-        {announcedCount.count !== undefined ? (
-          <bdi lang={announcedCount.language}>
-            {editorCopyFor(announcedCount.language)("{count} saved caption blocks", {
-              count: announcedCount.count,
-            })}
-          </bdi>
-        ) : null}
+      {/* Announcers: the status region stays mounted; an inserted alert is announced on insertion. */}
+      <p role="status" className="sr-only" dir="auto" lang={language}>
+        {status ?? ""}
       </p>
-      <p aria-hidden="true" className={panelNote} dir="auto" data-caption-id={existing?.id}>
+      {alert ? (
+        <p role="alert" className="sr-only" dir="auto" lang={language}>
+          {alert}
+        </p>
+      ) : null}
+      <p className={panelNote} dir="auto" data-caption-id={existing?.id}>
         {noticeText ? (
           <>
             <bdi dir="auto" lang={contentLanguage(noticeText)}>
@@ -282,15 +302,10 @@ export function CaptionControlsForm({
             </bdi>{" "}
           </>
         ) : null}
-        {count === undefined ? "" : copyText("{count} saved caption blocks", { count })}
+        {countText}
       </p>
-      {error ? (
-        <p role="alert" className="sr-only" dir="auto" lang={error.announcedIn}>
-          {localizeEditorError(error.code, error.announcedIn)}
-        </p>
-      ) : null}
       {errorText ? (
-        <p aria-hidden="true" className="ui-caption text-status-danger-text">
+        <p className="ui-caption text-status-danger-text">
           <bdi dir="auto" lang={contentLanguage(errorText)}>
             {errorText}
           </bdi>
