@@ -2282,6 +2282,24 @@ Local gates did not catch these. The architecture and integration tests live in 
 
 - **Checks:** scope, Gitleaks (both ways), Prettier on the changed `.md` files, commitlint, agent identity, and GitHub facts for #112/#113/#114: all clean. Report `.local/ui-program/qa/ui-qr1/report.md`.
 - **QA-UIQR1-1 (Low):** the ledger recorded the ephemeral trycloudflare preview URL. Fixed: the URL was replaced with a description; the tunnel is closed.
-- **QA-UIQR1-2 (Low):** the ledger quotes the Figma file URL. No change: the Owner chose to KEEP Figma links (2026-12-17 entry), and the same links are already public on `main` via `docs/ui`.
+- **QA-UIQR1-2 (Low):** the ledger quotes the Figma file URL. No change. The "2026-12-12: Owner answers" entry records KEEP from the Owner's plain "yes" to "keep the Figma links, or remove them?", with the Owner invited to correct it before the UI push; no correction came, and #114 was later merged (GitHub `merged_by`: `Molomo9`; the Owner reported "Merged" in the orchestrator session). The same links are already public on `main` via `docs/ui`.
 - **QA-UIQR1-3 (Info):** absolute `/home/azureuser/...` paths. Accepted: `azureuser` is the default Azure VM user name, and the paths identify worktrees, not a person.
 - **QA-UIQR1-4 (Info):** `README.md` is in the diff. It is part of #111's original scope.
+
+### 2026-12-20 — #111 pushed (b631d0a); UI-QR1b dispatched
+
+- **Push:** `docs/agent-orchestration` f832a64 → **b631d0a** (no force). It contains 210600b (merge of `main`), 8513c43 (records refresh) and b631d0a (tunnel-URL redaction). Gitleaks on `origin/main..HEAD`: 0.
+- **Orchestrator miss:** the redaction was made as a new commit instead of amending the unpublished 8513c43 before the push, so the closed tunnel's address remains in 8513c43 on the PR branch. A history rewrite would need a force push, which is not authorized. Disclosed to the Owner.
+- **UI-QR1b dispatched:** claudeAgent / `claude-opus-5-5` / `effort: low` (echoed back), in a fresh session. Reason for low effort: a one-line redaction re-check. Report: `.local/ui-program/qa/ui-qr1b/report.md`.
+- **Hosted CI on b631d0a:** check scheduled.
+
+### 2026-12-20 — UI-QR1b PASS_WITH_FINDINGS on b631d0a
+
+- **Checks:** scope, Prettier, commitlint and Gitleaks: clean. The closed tunnel's hostname does not resolve, so the URL left in 8513c43 leads nowhere. Report `.local/ui-program/qa/ui-qr1b/report.md`.
+- **QA-UIQR1B-1 (Low):** the QA-UIQR1-2 disposition cited the wrong entry and overstated the decision. Fixed: it now cites "2026-12-12: Owner answers" and says how KEEP was recorded.
+- **QA-UIQR1B-2 (Info):** the bare word "trycloudflare" remains. No change needed.
+
+### 2026-12-20 — UI-QR1c PASS_WITH_FINDINGS on f33f234
+
+- **Checks:** scope, Prettier, commitlint and Gitleaks: clean. QA-UIQR1B-1 is resolved. Report `.local/ui-program/qa/ui-qr1c/report.md`.
+- **QA-UIQR1C-1 (Low):** "the Owner later merged #114" overstated what GitHub shows. Fixed in the amended, still unpublished commit with QA's recommended wording: "#114 was later merged", plus the observed `merged_by` (`Molomo9`, confirmed with the GitHub API at 15:17 UTC) and the Owner's in-session report.
