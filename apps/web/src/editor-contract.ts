@@ -1,3 +1,5 @@
+import type { ApiResult } from "./project-contract";
+
 export interface EditorTimeline {
   timeline: {
     captionsV1?: CaptionTrack[];
@@ -57,4 +59,27 @@ export interface EditorDownload {
   previewUrl: string;
   downloadUrl: string;
   expiresInSeconds: number;
+}
+
+/** Port for the saved-timeline editor and its exports. Browser transport: presentation/editor-api. */
+export interface EditorApi {
+  create(project: string, media: string, signal: AbortSignal): Promise<ApiResult<EditorTimeline>>;
+  read(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorTimeline>>;
+  edit(
+    project: string,
+    id: string,
+    operation: "trim" | "split",
+    body: Record<string, string>,
+    signal: AbortSignal,
+  ): Promise<ApiResult<EditorTimeline>>;
+  render(
+    project: string,
+    id: string,
+    hash: string,
+    requestId: string,
+    signal: AbortSignal,
+  ): Promise<ApiResult<EditorRender>>;
+  job(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorRender>>;
+  cancel(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorRender>>;
+  download(project: string, id: string, signal: AbortSignal): Promise<ApiResult<EditorDownload>>;
 }

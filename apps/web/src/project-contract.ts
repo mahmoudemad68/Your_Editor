@@ -8,6 +8,8 @@ export type MediaAssetRecord = components["schemas"]["MediaAssetResponseDto"];
 export type MediaDetails = components["schemas"]["MediaDetailsResponseDto"];
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
+export type ProjectRenameResult =
+  ApiResult<ProjectRecord> | { ok: true; data: ProjectRecord; unchanged: true };
 
 /** Optional client cancellation. Aborting does not roll back a request the API already accepted. */
 export interface RequestOptions {
@@ -19,9 +21,11 @@ export interface RequestOptions {
  * Production wiring does not attach a user id. US-118 will authenticate the transport.
  */
 export interface ProjectApi {
+  /** Demo persistence may invalidate the list after a committed change in another tab. */
+  subscribe?(listener: () => void): () => void;
   listProjects(): Promise<ApiResult<readonly ProjectRecord[]>>;
   createProject(name: string): Promise<ApiResult<ProjectRecord>>;
-  renameProject(projectId: string, name: string): Promise<ApiResult<ProjectRecord>>;
+  renameProject(projectId: string, name: string): Promise<ProjectRenameResult>;
   deleteProject(projectId: string): Promise<ApiResult<void>>;
   beginUpload(
     projectId: string,

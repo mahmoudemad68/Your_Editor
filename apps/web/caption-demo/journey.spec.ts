@@ -138,6 +138,11 @@ test("bilingual upload → real analysis → caption tools → undo/edit/reload 
     });
     phase = "real-remotion-render";
     await page.getByRole("button", { name: "Render saved timeline", exact: true }).click();
+    // UI-B9b: the editor opens the export dialog; confirm the saved-timeline render.
+    await page
+      .getByRole("dialog", { name: "Export video" })
+      .getByRole("button", { name: "Start render", exact: true })
+      .click();
     const job = page.getByRole("region", { name: "Export job" });
     await expect(job.getByRole("status")).toHaveText("Completed", { timeout: 180000 });
     const jobId = await job.getAttribute("data-export-job-id");

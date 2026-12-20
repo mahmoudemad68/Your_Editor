@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@editagent/shared"],
   output: "standalone",
+  skipProxyUrlNormalize: true,
   outputFileTracingRoot: path.join(process.cwd(), "../.."),
 };
 

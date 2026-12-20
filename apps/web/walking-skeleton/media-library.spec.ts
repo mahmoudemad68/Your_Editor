@@ -119,7 +119,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
     );
     await page.getByLabel("Choose a video").setInputFiles(fixture);
     const card = library.getByRole("article", { name: "library-motion.mp4" });
-    await expect(card.getByText("Processing", { exact: true })).toBeVisible();
+    await expect(card.getByText("Queued", { exact: true })).toBeVisible();
     media = (await card.getAttribute("data-library-media-id"))!;
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("library-processing.png") });
@@ -127,7 +127,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
     await expect(
       library
         .getByRole("article", { name: "library-motion.mp4" })
-        .getByText("Processing", { exact: true }),
+        .getByText("Queued", { exact: true }),
     ).toBeVisible();
   } finally {
     if (workerStopped)
@@ -149,12 +149,13 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
   await expect
     .poll(() => automaticDerivation(project, media), { timeout: 30_000 })
     .toEqual(["Completed"]);
-  const poster = card.getByAltText("Thumbnail for library-motion.mp4");
+  const poster = card.getByAltText("Thumbnail for \u2068library-motion.mp4\u2069");
   await expect
     .poll(() => poster.evaluate((node) => (node as HTMLImageElement).naturalWidth))
     .toBe(320);
   await page.screenshot({ path: testInfo.outputPath("library-ready.png") });
-  const scrub = card.getByRole("button", { name: "Play proxy for library-motion.mp4" });
+  const scrub = card.getByRole("button", { name: "Play proxy for \u2068library-motion.mp4\u2069" });
+  await scrub.scrollIntoViewIfNeeded();
   const box = (await scrub.boundingBox())!;
   const frames: number[] = [];
   const frameHashes: string[] = [];
@@ -179,7 +180,7 @@ test("US-125 real processing → derivatives → sprite/proxy playback → rejec
   await page.mouse.move(0, 0);
   await scrub.focus();
   await page.keyboard.press("Enter");
-  const player = card.getByLabel("Proxy player for library-motion.mp4");
+  const player = card.getByLabel("Proxy player for \u2068library-motion.mp4\u2069");
   await expect
     .poll(() => player.evaluate((node) => (node as HTMLVideoElement).readyState))
     .toBeGreaterThanOrEqual(1);

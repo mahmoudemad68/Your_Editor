@@ -32,5 +32,13 @@ export default defineConfig({
       env: { API_BASE_URL: "http://127.0.0.1:3031" },
       reuseExistingServer: false,
     },
+    {
+      // A second `next start` with the demo flag on, for real HTTP statuses of demo routes.
+      cwd: path.resolve(__dirname, ".."),
+      command: "pnpm start --hostname 127.0.0.1 --port 3034",
+      url: "http://127.0.0.1:3034/health",
+      env: { API_BASE_URL: "http://127.0.0.1:3031", EDITAGENT_DEMO_MODE: "enabled" },
+      reuseExistingServer: false,
+    },
   ],
 });

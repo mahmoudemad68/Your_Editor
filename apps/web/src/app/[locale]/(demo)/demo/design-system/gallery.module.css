@@ -1,0 +1,53 @@
+/* Reference-only samples leave the real hover, active and focus selectors enabled. */
+.examples {
+  :global([data-gallery-state="Focus"]):is(button, input, select, textarea),
+  :global([data-gallery-state="Focus"]) :global(.ui-choice),
+  :global([data-gallery-state="Focus"]) :global([aria-selected="true"]),
+  :global([data-gallery-state="Focus"]) :global([aria-checked="true"]),
+  :global([data-gallery-state="Focus"][data-gallery-card]) a {
+    outline: var(--border-2) solid var(--color-border-focus);
+    outline-offset: var(--spacing-ui-2);
+  }
+
+  :global([data-gallery-state="Hover"][data-gallery-variant="primary"]) {
+    background: var(--color-action-hover);
+  }
+
+  :global([data-gallery-state="Pressed"][data-gallery-variant="primary"]) {
+    background: var(--color-action-pressed);
+  }
+
+  :global([data-gallery-state="Hover"][data-gallery-variant="danger"]) {
+    background: var(--color-action-danger-hover);
+  }
+
+  :global([data-gallery-state="Pressed"][data-gallery-variant="danger"]) {
+    background: var(--color-action-danger-pressed);
+  }
+
+  :global([data-gallery-state="Hover"]):is(
+    :global([data-gallery-variant="secondary"]),
+    :global([data-gallery-variant="ghost"]),
+    :global([data-gallery-variant="icon"]),
+    :global([role="menuitem"])
+  ) {
+    background: var(--color-action-neutral-hover);
+  }
+
+  :global([data-gallery-state="Pressed"]):is(
+    :global([data-gallery-variant="secondary"]),
+    :global([data-gallery-variant="ghost"]),
+    :global([data-gallery-variant="icon"])
+  ) {
+    background: var(--color-action-neutral-pressed);
+  }
+
+  :global([data-gallery-state="Hover"][data-gallery-card]) article {
+    border-color: var(--color-border-strong);
+    background: var(--color-surface-raised);
+  }
+
+  :global([data-gallery-state="Focus"][data-gallery-card]) article {
+    border-color: var(--color-border-focus);
+  }
+}

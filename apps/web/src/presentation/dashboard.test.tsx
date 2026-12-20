@@ -40,9 +40,15 @@ test("the dashboard shows a loading state and then real project fields", async (
   pending.resolve({ ok: true, data: [OWNER_PROJECT, EDITOR_PROJECT, VIEWER_PROJECT] });
   await screen.findByRole("heading", { name: "Launch" });
   await screen.findByRole("heading", { name: "Assembly" });
-  assert.equal(screen.getByText("Owner").textContent, "Owner");
-  assert.equal(screen.getByText("Editor").textContent, "Editor");
-  assert.equal(screen.getByText("Viewer").textContent, "Viewer");
+  // The role filter also lists the role names, so each role is checked inside its card.
+  const card = (name: string) => {
+    const article = screen.getByRole("heading", { name }).closest("article");
+    if (!(article instanceof HTMLElement)) throw new Error(`card ${name} is missing`);
+    return article;
+  };
+  assert.equal(within(card("Launch")).getByText("Owner").textContent, "Owner");
+  assert.equal(within(card("Assembly")).getByText("Editor").textContent, "Editor");
+  assert.equal(within(card("Review")).getByText("Viewer").textContent, "Viewer");
   assert.equal(
     screen.getAllByRole("link", { name: "Open project" })[0]?.getAttribute("href"),
     `/projects/${OWNER_PROJECT.id}`,
@@ -140,9 +146,11 @@ test("delete asks for confirmation and can be cancelled", async () => {
   render(<Dashboard api={api} />);
   await screen.findByRole("heading", { name: "Launch" });
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  // The confirmation names the project, like the project page's (QA-UIB4-5, Figma B/39).
+  assert.ok(screen.getByRole("dialog", { name: deleteTitle("Launch") }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
-    assert.equal(screen.queryByRole("heading", { name: "Delete project" }), null),
+    assert.ok(screen.queryByRole("heading", { name: deleteTitle("Launch") }) === null),
   );
   assert.ok(screen.getByRole("heading", { name: "Launch" }));
   assert.equal(deletes, 0);
@@ -182,7 +190,8 @@ test("a refused delete stays on the dashboard and shows the API message", async 
   fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
   await screen.findByRole("alert");
   assert.equal(screen.getByRole("alert").textContent, "Only an Owner can delete a Project.");
-  assert.ok(screen.getByRole("heading", { name: "Launch" }));
+  // The open modal dialog hides the page from assistive technology; the card is still rendered.
+  assert.ok(screen.getByRole("heading", { name: "Launch", hidden: true }));
   cleanup();
 });
 
@@ -266,6 +275,8 @@ test("cancelling create returns focus to the button that opened it", async () =>
   const opener = screen.getAllByRole("button", { name: "Create project" })[0]!;
   opener.focus();
   fireEvent.click(opener);
+  const name = screen.getByRole("textbox", { name: "Project name" });
+  await waitFor(() => assert.equal(document.activeElement, name));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
     if (document.activeElement !== opener) {
@@ -298,6 +309,11 @@ function assertUsableFocus(element: HTMLElement): void {
   assert.notEqual(element.getAttribute("aria-hidden"), "true");
 }
 
+/** The dashboard delete dialog title, with the project name bidi-isolated (FSI … PDI). */
+function deleteTitle(name: string): string {
+  return `Delete “\u2068${name}\u2069”?`;
+}
+
 async function openDelete(name: string): Promise<HTMLElement> {
   const heading = await screen.findByRole("heading", { name });
   const card = heading.closest("article");
@@ -307,7 +323,7 @@ async function openDelete(name: string): Promise<HTMLElement> {
   const opener = within(card).getByRole("button", { name: "Delete" });
   opener.focus();
   fireEvent.click(opener);
-  await screen.findByRole("heading", { name: "Delete project" });
+  await screen.findByRole("heading", { name: deleteTitle(name) });
   return opener;
 }
 
@@ -324,7 +340,7 @@ test("escape returns focus to the original delete button", async () => {
   const opener = await openDelete("Launch");
   fireEvent.keyDown(document, { key: "Escape", code: "Escape" });
   await waitFor(() => assertUsableFocus(opener));
-  assert.equal(screen.queryByRole("heading", { name: "Delete project" }), null);
+  assert.ok(screen.queryByRole("heading", { name: deleteTitle("Launch") }) === null);
   cleanup();
 });
 
@@ -403,7 +419,8 @@ test("a refused delete keeps the dialog, the card, and focus", async () => {
     fireEvent.click(confirm);
     await screen.findByRole("alert");
     assert.equal(screen.getByRole("alert").textContent, message);
-    assert.ok(screen.getByRole("heading", { name: "Launch" }));
+    // Still rendered behind the modal dialog, which hides it from assistive technology.
+    assert.ok(screen.getByRole("heading", { name: "Launch", hidden: true }));
     await waitFor(() => assertUsableFocus(screen.getByRole("button", { name: "Delete project" })));
     const dialog = screen.getByRole("dialog");
     if (

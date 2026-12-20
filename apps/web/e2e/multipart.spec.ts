@@ -224,6 +224,10 @@ test("US-123 small PUT regression; multipart explicit CSRF/forged session reject
   release();
   await expect(page.getByRole("button", { name: "Discard resumable upload" })).toBeVisible();
   await page.getByRole("button", { name: "Discard resumable upload" }).click();
+  await page
+    .getByRole("dialog", { name: "Discard resumable upload?" })
+    .getByRole("button", { name: "Discard upload", exact: true })
+    .click();
   await expect(page.getByText(/The upload was cancelled/)).toBeVisible();
   const data = await (await request.get("http://127.0.0.1:3032/uploads")).json();
   expect(data.uploads[0].status).toBe("aborted");

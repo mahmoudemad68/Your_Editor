@@ -1,9 +1,10 @@
 import "./dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../media-library-contract";
-import type { JobEventStream } from "../job-contract";
+import type { JobEvent } from "@editagent/schemas";
+import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
 import {
   formatDuration,
   libraryStatus,
@@ -11,6 +12,7 @@ import {
   MediaLibrary,
   spriteFrame,
 } from "./media-library";
+import { PreferencesProvider } from "./preferences-provider";
 
 const ITEM: LibraryItem = {
   id: "media",
@@ -66,6 +68,27 @@ test("empty library and accessible refresh action", async () => {
   cleanup();
 });
 
+test("empty library points to the mode's available action in English and Arabic", async () => {
+  const cases = [
+    { language: "en", demo: true, copy: "Choose “Add sample video” to get started." },
+    { language: "ar", demo: true, copy: "اختر «إضافة فيديو تجريبي» للبدء." },
+    { language: "en", demo: false, copy: "No media yet. Upload a video to get started." },
+    { language: "ar", demo: false, copy: "ارفع فيديو للبدء." },
+  ] as const;
+  for (const { language, demo, copy } of cases) {
+    const view = render(
+      <PreferencesProvider language={language}>
+        <MediaLibrary projectId="project" api={api([])} stream={stream} dedicated demo={demo} />
+      </PreferencesProvider>,
+    );
+    try {
+      await screen.findByText(copy, { exact: true });
+    } finally {
+      view.unmount();
+    }
+  }
+});
+
 test("processing, validation pending, missing derivatives, and safe failed reasons never request preview objects", async () => {
   cleanup();
   let calls = 0;
@@ -87,8 +110,11 @@ test("processing, validation pending, missing derivatives, and safe failed reaso
   ]) {
     render(<MediaCard projectId="project" item={item} api={service} />);
     assert.equal(
-      (screen.getByRole("button", { name: "Play proxy for clip.mp4" }) as HTMLButtonElement)
-        .disabled,
+      (
+        screen.getByRole("button", {
+          name: "Play proxy for \u2068clip.mp4\u2069",
+        }) as HTMLButtonElement
+      ).disabled,
       true,
     );
     assert.ok(screen.getByText(libraryStatus(item), { exact: true }));
@@ -104,10 +130,10 @@ test("processing, validation pending, missing derivatives, and safe failed reaso
 test("ready thumbnail, duration, touch fallback, and first/middle/last hover cells", async () => {
   cleanup();
   render(<MediaCard projectId="project" item={ITEM} api={api()} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
   assert.ok(screen.getByText("1:05"));
   assert.ok(screen.getByText("Ready"));
-  const button = screen.getByRole("button", { name: "Play proxy for clip.mp4" });
+  const button = screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" });
   button.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
   fireEvent.pointerMove(button, { pointerType: "touch", clientX: 50 });
   assert.equal(document.querySelector("[data-sprite-sample]"), null);
@@ -153,28 +179,28 @@ test("player opens on keyboard button activation with fresh signed proxy and ret
     };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
   assert.equal(document.querySelector("video"), null);
-  const button = screen.getByRole("button", { name: "Play proxy for clip.mp4" });
+  const button = screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" });
   button.focus();
   fireEvent.click(button);
   await waitFor(() =>
     assert.equal(
-      (screen.getByLabelText("Proxy player for clip.mp4") as HTMLVideoElement).src,
+      (screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069") as HTMLVideoElement).src,
       "https://private.test/proxy.mp4?generation=2",
     ),
   );
-  let player = screen.getByLabelText("Proxy player for clip.mp4");
+  let player = screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069");
   assert.equal(player.getAttribute("preload"), "metadata");
   assert.ok(player.hasAttribute("controls"));
   fireEvent.error(player);
   await waitFor(() =>
     assert.equal(
-      (screen.getByLabelText("Proxy player for clip.mp4") as HTMLVideoElement).src,
+      (screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069") as HTMLVideoElement).src,
       "https://private.test/proxy.mp4?generation=3",
     ),
   );
-  player = screen.getByLabelText("Proxy player for clip.mp4");
+  player = screen.getByLabelText("Proxy player for \u2068clip.mp4\u2069");
   fireEvent.error(player);
   await screen.findByRole("alert");
   assert.equal(calls, 3);
@@ -194,9 +220,9 @@ test("missing poster fallback retries once, then explicit recovery remains possi
     return { ok: true, data: PREVIEW };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  fireEvent.error(await screen.findByAltText("Thumbnail for clip.mp4"));
+  fireEvent.error(await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069"));
   await waitFor(() => assert.equal(calls, 2));
-  fireEvent.error(await screen.findByAltText("Thumbnail for clip.mp4"));
+  fireEvent.error(await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069"));
   await screen.findByText("Thumbnail unavailable");
   assert.equal(calls, 2);
   cleanup();
@@ -211,10 +237,13 @@ test("idle pointer interaction refreshes expired preview URLs", async () => {
     return { ok: true, data: { ...PREVIEW, expiresInSeconds: 1 } };
   };
   render(<MediaCard projectId="project" item={ITEM} api={service} />);
-  await screen.findByAltText("Thumbnail for clip.mp4");
-  fireEvent.pointerEnter(screen.getByRole("button", { name: "Play proxy for clip.mp4" }), {
-    pointerType: "mouse",
-  });
+  await screen.findByAltText("Thumbnail for \u2068clip.mp4\u2069");
+  fireEvent.pointerEnter(
+    screen.getByRole("button", { name: "Play proxy for \u2068clip.mp4\u2069" }),
+    {
+      pointerType: "mouse",
+    },
+  );
   await waitFor(() => assert.equal(calls, 2));
   cleanup();
 });
@@ -243,4 +272,508 @@ test("upload and one Project stream reconcile persisted library states without p
   listener!.reconcile();
   await waitFor(() => assert.equal(reads, 3));
   cleanup();
+});
+
+test("500 ready sources mount a bounded window and only sign visible previews, four at a time", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
+  const callbacks = new Map<Element, () => void>();
+  Object.defineProperty(globalThis, "IntersectionObserver", {
+    configurable: true,
+    value: class {
+      private target: Element | undefined;
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        this.target = element;
+        callbacks.set(element, () =>
+          this.callback(
+            [{ isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.target) callbacks.delete(this.target);
+      }
+    },
+  });
+  const items = Array.from({ length: 500 }, (_, index) => ({
+    ...ITEM,
+    id: `m-${index}`,
+    displayFilename: `clip-${index}.mp4`,
+  }));
+  const service = api(items);
+  const reads: string[] = [];
+  const finish: (() => void)[] = [];
+  service.getMediaPreview = async (_project, id) => {
+    reads.push(id);
+    await new Promise<void>((resolve) => finish.push(resolve));
+    return { ok: true, data: PREVIEW };
+  };
+  try {
+    render(<MediaLibrary projectId="project" api={service} stream={stream} dedicated />);
+    await screen.findByText("Page 1 of 21");
+    assert.equal(screen.getAllByRole("article").length, 24);
+    assert.deepEqual(reads, []);
+    const visible = [...callbacks.values()].slice(0, 6);
+    await act(async () => visible.forEach((show) => show()));
+    assert.deepEqual(
+      reads,
+      items.slice(0, 4).map((item) => item.id),
+    );
+    await act(async () => finish.splice(0).forEach((settle) => settle()));
+    assert.deepEqual(
+      reads,
+      items.slice(0, 6).map((item) => item.id),
+    );
+    await act(async () => finish.splice(0).forEach((settle) => settle()));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("Page 2 of 21");
+    assert.ok(screen.getByRole("article", { name: "clip-24.mp4" }));
+    assert.equal(reads.length, 6);
+    fireEvent.change(screen.getByLabelText("Search media"), { target: { value: "clip-499.mp4" } });
+    assert.ok(screen.getByRole("article", { name: "clip-499.mp4" }));
+    assert.equal(screen.getAllByRole("article").length, 1);
+  } finally {
+    cleanup();
+    if (original) Object.defineProperty(globalThis, "IntersectionObserver", original);
+    else Reflect.deleteProperty(globalThis, "IntersectionObserver");
+  }
+});
+
+test("500 pending sources only read the current inspection window and apply mapped stream events", async () => {
+  const items = Array.from({ length: 500 }, (_, index) => ({
+    ...ITEM,
+    id: `m-${index}`,
+    displayFilename: `clip-${index}.mp4`,
+    inspectionStatus: "pending" as const,
+  }));
+  const reads: string[] = [];
+  let inFlight = 0;
+  let peak = 0;
+  let notify: ((event: JobEvent) => void) | undefined;
+  const inspectionJob = (id: string): InspectionJob => ({
+    jobId: `job-${id}`,
+    jobType: "media.inspect",
+    status: "Queued",
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  });
+  const service: JobStatusApi = {
+    async snapshot(_project, id) {
+      reads.push(id);
+      peak = Math.max(peak, ++inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return inspectionJob(id);
+    },
+    async retry(_project, id) {
+      return inspectionJob(id);
+    },
+  };
+  const events: JobEventStream = {
+    subscribe(_project, listener) {
+      notify = listener.event;
+      return () => {};
+    },
+  };
+  render(
+    <MediaLibrary
+      projectId="project"
+      api={api(items)}
+      jobApi={service}
+      stream={events}
+      dedicated
+    />,
+  );
+  try {
+    await waitFor(() => assert.equal(reads.length, 24));
+    assert.equal(peak, 4);
+    const event = {
+      kind: "state",
+      projectId: "project",
+      jobId: "job-m-0",
+      jobType: "media.inspect",
+      schemaVersion: 1,
+      eventId: "job-m-0:2",
+      sequence: 2,
+      attempt: 1,
+      occurredAt: "2026-12-11T00:00:00Z",
+      status: "Running",
+    } as const;
+    await act(async () => {
+      notify!(event);
+      for (let index = 0; index < 50; index++)
+        notify!({ ...event, jobId: `unknown-${index}`, eventId: `unknown-${index}:2` });
+    });
+    assert.ok(screen.getByText("Probing video streams"));
+    assert.equal(reads.length, 24);
+  } finally {
+    cleanup();
+  }
+});
+
+test("an unmatched burst discovers only current-page sources without a job", async () => {
+  const items = Array.from({ length: 30 }, (_, index) => ({
+    ...ITEM,
+    id: `m-${index}`,
+    displayFilename: `clip-${index}.mp4`,
+    inspectionStatus: "pending" as const,
+  }));
+  const reads: string[] = [];
+  let publish: ((event: JobEvent) => void) | undefined;
+  let resolveInitial: (() => void) | undefined;
+  const makeJob = (id: string, status: InspectionJob["status"]): InspectionJob => ({
+    jobId: `job-${id}`,
+    jobType: "media.inspect",
+    status,
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: status === "Running" ? 2 : 1,
+  });
+  const inspection: JobStatusApi = {
+    async snapshot(_project, id) {
+      const first = !reads.includes(id);
+      reads.push(id);
+      if (id === "m-1") return null;
+      if (id !== "m-0") return makeJob(id, "Queued");
+      if (first) {
+        await new Promise<void>((resolve) => {
+          resolveInitial = resolve;
+        });
+        return null;
+      }
+      return makeJob(id, "Running");
+    },
+    async retry(_project, id) {
+      return makeJob(id, "Queued");
+    },
+  };
+  const events: JobEventStream = {
+    subscribe(_project, listener) {
+      publish = listener.event;
+      return () => {};
+    },
+  };
+  render(
+    <MediaLibrary
+      projectId="project"
+      api={api(items)}
+      jobApi={inspection}
+      stream={events}
+      dedicated
+    />,
+  );
+  try {
+    const card = await screen.findByRole("article", { name: "clip-0.mp4" });
+    await waitFor(() => assert.equal(reads.length, 24));
+    assert.ok(within(card).getByText("Queued"));
+    const event = {
+      kind: "progress",
+      projectId: "project",
+      jobId: "job-m-0",
+      jobType: "media.inspect",
+      schemaVersion: 1,
+      eventId: "job-m-0:2",
+      sequence: 2,
+      attempt: 1,
+      occurredAt: "2026-12-11T00:00:00Z",
+      stage: "probing",
+      percentage: 25,
+    } as const;
+    await act(async () => {
+      for (let index = 0; index < 12; index++) publish!(event);
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.deepEqual(reads.slice(24), ["m-1"], "discovery waits for the active request");
+    resolveInitial!();
+    await within(card).findByText("Probing video streams");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "a null snapshot schedules no further reads");
+    // A steady stream of unknown jobs must not re-read job-less sources each burst (QA-UIB5R-1).
+    await act(async () => {
+      for (let index = 0; index < 12; index++)
+        publish!({ ...event, jobId: `job-unknown-${index}`, eventId: `job-unknown-${index}:2` });
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "job-less sources back off");
+  } finally {
+    resolveInitial?.();
+    cleanup();
+  }
+});
+
+test("retry keeps focus on the source status, or the filter when the card stops matching", async () => {
+  const failed = { ...ITEM, inspectionStatus: "failed", validationStatus: "pending" } as const;
+  const job: InspectionJob = {
+    jobId: "first-job",
+    jobType: "media.inspect",
+    status: "Failed",
+    attempt: 1,
+    reason: "processing_failed",
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  const jobs: JobStatusApi = {
+    snapshot: async () => job,
+    retry: async () => ({
+      ...job,
+      jobId: "retry-job",
+      status: "Queued",
+      createdAt: "2",
+      reason: null,
+    }),
+  };
+  for (const filterByFailure of [false, true]) {
+    const view = render(
+      <MediaLibrary
+        projectId="project"
+        api={api([failed])}
+        stream={stream}
+        jobApi={jobs}
+        dedicated
+        canRetry
+      />,
+    );
+    const button = await screen.findByRole("button", { name: "Retry inspection" });
+    const filter = screen.getByLabelText("Status");
+    if (filterByFailure) fireEvent.change(filter, { target: { value: "failed" } });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => assert.ok(!screen.queryByRole("button", { name: "Retry inspection" })));
+    if (filterByFailure)
+      assert.ok(document.activeElement === filter, "The status filter has focus");
+    else assert.equal(document.activeElement?.textContent, "Queued");
+    view.unmount();
+  }
+});
+
+test("the card drops the old inspection error once a retry is accepted", async () => {
+  const failed = {
+    ...ITEM,
+    inspectionStatus: "failed",
+    inspectionError: "Old failure.",
+    validationStatus: "pending",
+  } as const;
+  const job: InspectionJob = {
+    jobId: "old",
+    jobType: "media.inspect",
+    status: "Failed",
+    attempt: 1,
+    reason: "processing_failed",
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  render(
+    <MediaLibrary
+      projectId="project"
+      api={api([failed])}
+      stream={stream}
+      jobApi={{
+        snapshot: async () => job,
+        retry: async () => ({
+          ...job,
+          jobId: "new",
+          status: "Queued",
+          createdAt: "2",
+          reason: null,
+        }),
+      }}
+      dedicated
+      canRetry
+    />,
+  );
+  try {
+    const button = await screen.findByRole("button", { name: "Retry inspection" });
+    assert.ok(screen.getByText("Inspection failed: Old failure."));
+    fireEvent.click(button);
+    await screen.findByText("Waiting for inspection");
+    assert.equal(screen.queryByText("Inspection failed: Old failure."), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("library filenames are cleaned in visible text and accessible names", () => {
+  const spoof = { ...ITEM, displayFilename: "clip\u2069\u202Egnp.exe" };
+  render(<MediaCard projectId="project" item={spoof} api={api()} />);
+  try {
+    const card = screen.getByRole("article", { name: "clipgnp.exe" });
+    assert.doesNotMatch(card.textContent ?? "", /[\u202A-\u202E\u2066-\u2069]/);
+    // Only the helper's own isolate pair remains in the accessible name.
+    assert.ok(within(card).getByRole("button", { name: "Play proxy for \u2068clipgnp.exe\u2069" }));
+  } finally {
+    cleanup();
+  }
+});
+
+test("source reasons and server errors are isolated inside an Arabic layout", async () => {
+  const rejected = {
+    ...ITEM,
+    validationStatus: "rejected",
+    rejectionMessage: "This source did not pass validation.",
+  } as const;
+  render(
+    <div lang="ar" dir="rtl">
+      <MediaCard projectId="project" item={rejected} api={api()} />
+    </div>,
+  );
+  try {
+    const message = screen.getByText("This source did not pass validation.");
+    assert.equal(message.tagName, "BDI");
+    assert.ok(message.closest('[dir="rtl"]'));
+  } finally {
+    cleanup();
+  }
+  const service = api();
+  service.listMedia = async () => ({
+    ok: false,
+    status: 503,
+    message: "The media service is unavailable.",
+  });
+  render(
+    <div lang="ar" dir="rtl">
+      <MediaLibrary projectId="project" api={service} stream={stream} />
+    </div>,
+  );
+  try {
+    const message = await screen.findByText("The media service is unavailable.");
+    assert.equal(message.tagName, "BDI");
+    assert.ok(message.closest('[dir="rtl"]'));
+  } finally {
+    cleanup();
+  }
+});
+
+test("one Arabic media status region announces only changed files by name", async () => {
+  const pending: LibraryItem = {
+    ...ITEM,
+    inspectionStatus: "pending",
+    validationStatus: "pending",
+    previews: { proxy: false, poster: false, sprite: false },
+  };
+  const other = { ...pending, id: "other", displayFilename: "other.mp4" };
+  let items: readonly LibraryItem[] = [pending, other];
+  const media = api(items);
+  media.listMedia = async () => ({ ok: true, data: items });
+  const view = render(
+    <PreferencesProvider language="ar">
+      <MediaLibrary projectId="project" api={media} stream={stream} />
+    </PreferencesProvider>,
+  );
+  try {
+    const card = await screen.findByRole("article", { name: "clip.mp4" });
+    const announcement = screen.getByRole("status", { name: "تحديثات حالة الوسائط" });
+    const cardStatus = card.querySelector('[aria-live="off"]');
+    assert.ok(cardStatus);
+    assert.equal(cardStatus.getAttribute("tabindex"), "-1");
+    assert.equal(card.querySelector('[role="status"]'), null);
+    assert.equal(announcement.textContent, "");
+
+    items = [ITEM, other];
+    const refresh = screen.getByRole("button", { name: "تحديث المكتبة" });
+    fireEvent.click(refresh);
+    await waitFor(() => assert.equal(announcement.textContent, "clip.mp4: جاهز"));
+    assert.equal(announcement.querySelector("bdi")?.getAttribute("lang"), "en");
+    const entry = announcement.firstChild;
+
+    // A fresh response with the same data must leave the announcement node alone.
+    items = items.map((item) => ({ ...item }));
+    await act(async () => fireEvent.click(refresh));
+    assert.equal(announcement.firstChild, entry);
+    assert.equal(announcement.childElementCount, 1);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("a late inspection baseline is silent and batches two real inspection updates", async () => {
+  const items = ["one", "two"].map((id) => ({
+    ...ITEM,
+    id,
+    displayFilename: `${id}.mp4`,
+    inspectionStatus: "pending" as const,
+    validationStatus: "pending" as const,
+    previews: { proxy: false, poster: false, sprite: false },
+  }));
+  const snapshots = new Map<string, (job: InspectionJob) => void>();
+  let notify: ((event: JobEvent) => void) | undefined;
+  const job = (id: string): InspectionJob => ({
+    jobId: `job-${id}`,
+    jobType: "media.inspect",
+    status: "Running",
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  });
+  const jobs: JobStatusApi = {
+    snapshot: (_project, id) => new Promise((resolve) => snapshots.set(id, resolve)),
+    retry: async (_project, id) => job(id),
+  };
+  const events: JobEventStream = {
+    subscribe(_project, handlers) {
+      notify = handlers.event;
+      return () => {};
+    },
+  };
+  const myApi = api(items);
+  const view = render(
+    <PreferencesProvider language="ar">
+      <MediaLibrary projectId="first" api={myApi} stream={events} jobApi={jobs} dedicated />
+    </PreferencesProvider>,
+  );
+  try {
+    const region = screen.getByRole("status", { name: "تحديثات حالة الوسائط" });
+    await screen.findByRole("article", { name: "one.mp4" });
+    assert.equal(region.textContent, "");
+    await waitFor(() => assert.equal(snapshots.size, 2));
+    await act(async () => {
+      for (const [id, resolve] of snapshots) resolve(job(id));
+    });
+    await waitFor(() =>
+      assert.equal(
+        screen
+          .getAllByRole("article")
+          .filter((card) => within(card).queryByText("جارٍ الفحص", { exact: true })).length,
+        2,
+      ),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 125)));
+    assert.equal(region.textContent, "");
+
+    await act(async () => {
+      for (const { id } of items) {
+        notify!({
+          kind: "state",
+          projectId: "first",
+          jobId: `job-${id}`,
+          jobType: "media.inspect",
+          schemaVersion: 1,
+          eventId: `job-${id}:2`,
+          sequence: 2,
+          attempt: 1,
+          occurredAt: "2026-12-11T00:00:00Z",
+          status: "Failed",
+        });
+      }
+    });
+    await waitFor(() =>
+      assert.deepEqual(
+        Array.from(region.children, (entry) => entry.textContent),
+        ["one.mp4: تعذّرت المعالجة", "two.mp4: تعذّرت المعالجة"],
+      ),
+    );
+  } finally {
+    view.unmount();
+  }
 });

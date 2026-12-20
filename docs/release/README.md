@@ -31,6 +31,12 @@ TLS ingress/reverse proxy for web and S3 is provisioned by the Owner; published 
 
 Before enabling CD, replace any development-only Docker boot hook that rebuilds source with an Owner-installed service/drop-in that runs `infra/scripts/staging-boot.sh <STAGING_PATH>` after Docker starts. That hook resumes the recorded current immutable release through the same firewall-first path, using already-pulled images rather than requiring a persistent registry credential. Keep these deployed images in the host cache; boot fails closed if an image is missing. Preserve dependency ordering and run it as the authorized operator/root; validate reboot separately on the actual host. This implementation does not claim a staging reboot was executed.
 
+### Localized page caching at staging ingress
+
+Before enabling staging, identify each ingress, reverse proxy and CDN that can cache web responses. Verify that these layers preserve `Cache-Control: private, no-store` for locale-selected HTML and RSC responses and bypass their caches for those responses. Keep Next.js's framework-required `Vary` headers and immutable caching for `/_next/static/…`. If an eligible public page is ever approved for caching, use a locale-aware cache key. `Vary: Cookie` alone is insufficient for authenticated or personalized responses.
+
+Through the deployed HTTPS ingress, send consecutive Arabic and English requests to the same public and protected application URLs with anonymous and distinct signed-in sessions. Include document, RSC navigation and prefetch requests. Verify the final headers, the requested language and direction, and isolation of account and project data. Record the result before staging is enabled. Ingress configuration requires separate Owner authorization.
+
 ## Deployment, smoke and failure
 
 The workflow uploads the accepted bundle under `releases/<SHA>`, takes a host lock, validates image/SBOM identity and runtime settings, pulls immutable images, then uses existing SeaweedFS secret/network/firewall scripts before any storage listener starts. It performs `docker compose up --no-build --wait`, provisions the bucket through existing authenticated SigV4 bootstrap, then starts application services. Nothing is rebuilt on the host. GitHub staging concurrency and the host lock prevent simultaneous updates.
