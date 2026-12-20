@@ -1,6 +1,6 @@
 # A–J completion matrix
 
-This snapshot covers the 114 numbered screen, panel and state units in [UI-01 discovery §4](../discovery.md#4-complete-ui-inventory) at product commit `cb3888c`. Consult the [Figma-to-code map](figma-to-code-traceability.md) for individual frames, additional visual states and tests. The [backend dependency list](backend-dependencies.md) explains the live limits.
+This snapshot covers the 114 numbered screen, panel and state units in [UI-01 discovery §4](../discovery.md#4-complete-ui-inventory) at product commit `cc2b82f`. Consult the [Figma-to-code map](figma-to-code-traceability.md) for individual frames, additional visual states and tests. The [backend dependency list](backend-dependencies.md) explains the live limits.
 
 - **Figma EN/AR** shows explicit frame evidence. A tilde (~) marks a related or narrower frame. A dash means evidence for that exact locale and unit was not found in the ledgers. UI-06 provides an Arabic representative for all ten groups, with a separate project-details example. Most individual states still lack a dedicated Arabic frame.
 - **Implemented** describes the mode that meets the discovery definition or, when labelled partial, implements or verifies a subset. The notes record narrower behavior in another mode and any gaps in independent evidence. Demo implementations use simulated operations.

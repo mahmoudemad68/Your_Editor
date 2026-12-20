@@ -1,6 +1,6 @@
 # Backend dependencies for live UI
 
-This list describes gaps in the product snapshot at `cb3888c`. “Backend story” describes proposed follow-up scope. References to missing endpoint shapes describe the contract needed and do not imply that a route has been registered.
+This list describes gaps in the product snapshot at `cc2b82f`. “Backend story” describes proposed follow-up scope. References to missing endpoint shapes describe the contract needed and do not imply that a route has been registered.
 
 The live bundle returns typed unavailable outcomes for unsupported operations. In particular, `NO_WEB_ROUTE` means the operation is unwired at the web boundary, `NO_BACKEND_API` means the port has no suitable live API, and `PLANNER_NOT_CONFIGURED` means prompt-driven editing is disabled. The demo bundle is selected by route and server flag. The live bundle uses authorized API responses and typed unavailability. Production never fabricates success. See `apps/web/src/composition/live-capabilities.ts:173`, `apps/web/src/composition/live-capabilities.ts:304` and the [capability architecture](../architecture.md).
 
