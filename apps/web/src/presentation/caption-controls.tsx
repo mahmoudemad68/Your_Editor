@@ -1,9 +1,10 @@
 "use client";
 
-import { usePreferences } from "./preferences-provider";
+import type { Language } from "../contracts/locale";
+import { usePreferences, usePreferenceStore } from "./preferences-provider";
 import { localizeEditorError } from "./editor/capability-copy";
 import { contentLanguage } from "./text/content-language";
-import { useEditorCopy } from "./editor/copy";
+import { editorCopyFor, useEditorCopy, type EditorCopyKey } from "./editor/copy";
 
 import { useEffect, useId, useRef, useState } from "react";
 import { isDemoIdentifier } from "../contracts/workspace-mode";
@@ -25,6 +26,13 @@ const uuid = () => {
 };
 type Api = <T>(url: string, options?: RequestInit) => Promise<ApiResult<T>>;
 type Operation = "add" | "style" | "undo";
+const captionNoticeKeys = {
+  add: "Source-bound captions saved.",
+  style: "Caption style saved.",
+  undo: "Caption edit undone.",
+} as const satisfies Record<Operation, EditorCopyKey>;
+type CaptionNoticeKey = (typeof captionNoticeKeys)[Operation];
+
 interface CaptionControlOptions {
   projectId: string;
   stored: EditorTimeline | null;
@@ -52,11 +60,12 @@ export function useCaptionControls({
   api = request,
 }: CaptionControlOptions) {
   const existing = stored?.timeline.captionsV1?.find((track) => track.assetId === assetId);
-  const copyText = useEditorCopy();
-  const { language } = usePreferences();
+  const preferences = usePreferenceStore();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<{ code: string; announcedIn: Language } | null>(null);
+  const [notice, setNotice] = useState<{ key: CaptionNoticeKey; announcedIn: Language } | null>(
+    null,
+  );
   const savedStyle = { ...initialCaptionStyle(stored), ...existing?.style };
   const styleKey = JSON.stringify([
     projectId,
@@ -138,29 +147,28 @@ export function useCaptionControls({
           const current = await api<EditorTimeline>(timelinePath, { signal });
           if (signal.aborted) return;
           if (current.ok && current.data.stateSha256 === stored.stateSha256) {
-            setError(copyText("This caption edit can no longer be undone."));
+            setError({
+              code: "This caption edit can no longer be undone.",
+              announcedIn: preferences.getSnapshot().language,
+            });
             return;
           }
           if (!current.ok && [401, 403, 404].includes(current.status)) take(current);
         }
         onSaved(take(result));
-        setNotice(
-          operation === "undo"
-            ? copyText("Caption edit undone.")
-            : operation === "style"
-              ? copyText("Caption style saved.")
-              : copyText("Source-bound captions saved."),
-        );
+        setNotice({
+          key: captionNoticeKeys[operation],
+          announcedIn: preferences.getSnapshot().language,
+        });
       } catch (failure) {
         if (!signal.aborted)
-          setError(
-            localizeEditorError(
+          setError({
+            code:
               failure instanceof Error
                 ? failure.message
                 : "The caption edit could not be completed.",
-              language,
-            ),
-          );
+            announcedIn: preferences.getSnapshot().language,
+          });
       } finally {
         setBusy(false);
         onBusyChange?.(false);
@@ -198,7 +206,13 @@ export function CaptionControlsForm({
   reason?: string | null;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
+  const count = existing?.blocks.length;
+  const [announcedCount, setAnnouncedCount] = useState({ count, language });
+  if (announcedCount.count !== count) setAnnouncedCount({ count, language });
+  const noticeText = notice ? copyText(notice.key) : null;
+  const errorText = error ? localizeEditorError(error.code, language) : null;
   const invalid = !validCaptionColors(style);
   const reasonId = useId();
   // QA-UIB3R-1: every disabled command names its reason, visibly and as its description.
@@ -246,22 +260,39 @@ export function CaptionControlsForm({
           {copyText("Undo last caption edit")}
         </Button>
       </div>
-      <p role="status" className={panelNote} dir="auto" data-caption-id={existing?.id}>
+      {/* Keep live-region text stable while the visible feedback follows the interface language. */}
+      <p role="status" className="sr-only" dir="auto">
         {notice ? (
+          <bdi lang={notice.announcedIn}>{editorCopyFor(notice.announcedIn)(notice.key)}</bdi>
+        ) : null}
+        {notice && count !== undefined ? " " : null}
+        {announcedCount.count !== undefined ? (
+          <bdi lang={announcedCount.language}>
+            {editorCopyFor(announcedCount.language)("{count} saved caption blocks", {
+              count: announcedCount.count,
+            })}
+          </bdi>
+        ) : null}
+      </p>
+      <p aria-hidden="true" className={panelNote} dir="auto" data-caption-id={existing?.id}>
+        {noticeText ? (
           <>
-            <bdi dir="auto" lang={contentLanguage(copyText(notice))}>
-              {copyText(notice)}
+            <bdi dir="auto" lang={contentLanguage(noticeText)}>
+              {noticeText}
             </bdi>{" "}
           </>
         ) : null}
-        {existing
-          ? copyText("{count} saved caption blocks", { count: existing.blocks.length })
-          : ""}
+        {count === undefined ? "" : copyText("{count} saved caption blocks", { count })}
       </p>
       {error ? (
-        <p role="alert" className="ui-caption text-status-danger-text">
-          <bdi dir="auto" lang={contentLanguage(error)}>
-            {error}
+        <p role="alert" className="sr-only" dir="auto" lang={error.announcedIn}>
+          {localizeEditorError(error.code, error.announcedIn)}
+        </p>
+      ) : null}
+      {errorText ? (
+        <p aria-hidden="true" className="ui-caption text-status-danger-text">
+          <bdi dir="auto" lang={contentLanguage(errorText)}>
+            {errorText}
           </bdi>
         </p>
       ) : null}

@@ -6,6 +6,8 @@ import { ManualEditor, secondsToUs } from "./manual-editor";
 import type { EditorApi } from "./editor-api";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
 import { CaptionControls } from "./caption-controls";
+import { LanguageToggle } from "./language-switcher";
+import { PreferencesProvider } from "./preferences-provider";
 
 const PROJECT = "018f6b6e-7c3a-7000-8000-000000000001";
 const ID = "018f6b6e-7c3a-7000-8000-000000000002";
@@ -77,6 +79,77 @@ const fixture = (): EditorTimeline => ({
     ],
   },
 });
+
+test("caption feedback follows the interface language and clears on the next command", async () => {
+  const stored = fixture();
+  const englishError = "No caption command is available to undo.";
+  const arabicError = "لا يوجد إجراء ترجمة يمكن التراجع عنه.";
+  const englishNotice = "Source-bound captions saved.";
+  const arabicNotice = "حُفظت الترجمة المتزامنة مع المصدر.";
+  let requests = 0;
+  const visibleMessage = (text: string) =>
+    screen.queryByText(text, { selector: '[aria-hidden="true"] bdi' });
+  const switchToArabic = () =>
+    fireEvent.click(screen.getByRole("button", { name: "العربية — تغيير لغة الواجهة" }));
+  const switchToEnglish = () =>
+    fireEvent.click(screen.getByRole("button", { name: "English — change interface language" }));
+  render(
+    <PreferencesProvider language="en">
+      <LanguageToggle />
+      <CaptionControls
+        projectId={PROJECT}
+        stored={stored}
+        assetId={ID}
+        disabled={false}
+        onSaved={() => {}}
+        api={async <T,>(url: string) => {
+          requests += 1;
+          const data = url.endsWith("/history")
+            ? []
+            : url.includes("/sources/")
+              ? { assetId: ID, sourceSha256: "b".repeat(64), analysisSha256: "c".repeat(64) }
+              : stored;
+          return { ok: true, data: data as T };
+        }}
+      />
+    </PreferencesProvider>,
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent, englishError);
+    switchToArabic();
+    assert.equal(screen.getByText(arabicError).getAttribute("lang"), "ar");
+    assert.ok(screen.getByRole("alert") === alert);
+    assert.equal(alert.textContent, englishError);
+    switchToEnglish();
+    assert.equal(visibleMessage(englishError)?.getAttribute("lang"), "en");
+    assert.ok(!visibleMessage(arabicError));
+    assert.equal(requests, 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
+    await waitFor(() =>
+      assert.equal(screen.getByRole("status").textContent?.trim(), englishNotice),
+    );
+    assert.ok(!screen.queryByRole("alert"));
+    const status = screen.getByRole("status");
+    switchToArabic();
+    assert.equal(screen.getByText(arabicNotice).getAttribute("lang"), "ar");
+    assert.ok(screen.getByRole("status") === status);
+    assert.equal(status.textContent?.trim(), englishNotice);
+    switchToEnglish();
+    assert.equal(visibleMessage(englishNotice)?.getAttribute("lang"), "en");
+    assert.ok(!visibleMessage(arabicNotice));
+    assert.equal(requests, 3);
+  } finally {
+    const englishSwitch = screen.queryByRole("button", {
+      name: "English — change interface language",
+    });
+    if (englishSwitch) fireEvent.click(englishSwitch);
+    cleanup();
+  }
+});
+
 test("caption form restores saved style and preserves fields outside the edited controls", async () => {
   const stored = fixture();
   const original: CaptionStyle = {
