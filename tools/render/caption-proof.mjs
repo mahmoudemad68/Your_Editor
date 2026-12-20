@@ -10,6 +10,7 @@ import { Pool } from "pg";
 import { setTimeout } from "node:timers";
 import { captionVisualProof } from "./caption-visual-proof.mjs";
 import { captionBoundaryProof } from "./caption-boundary-proof.mjs";
+import { sanitizeCaptionDiagnostics } from "./caption-diagnostics.mjs";
 
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 export async function runCaptionProof({
@@ -34,6 +35,7 @@ export async function runCaptionProof({
     phase = "immutable-bilingual-source",
     agentName = null,
     measuredMedia = null,
+    browserDiagnostics,
     licensedSources = [];
   try {
     const manifest = JSON.parse(
@@ -127,9 +129,11 @@ export async function runCaptionProof({
       },
     );
     if ((await browserProcess.wait(390000)) !== 0) {
+      browserDiagnostics = sanitizeCaptionDiagnostics(undefined);
       const failed = JSON.parse(
         await readFile(path.join(privateDir, "browser-result.json"), "utf8").catch(() => "{}"),
       );
+      browserDiagnostics = sanitizeCaptionDiagnostics(failed?.diagnostics);
       if (
         [
           "authentication",
@@ -378,6 +382,7 @@ export async function runCaptionProof({
         status: "FAIL",
         phase,
         ...codeIdentity,
+        browserDiagnostics,
         measuredMedia,
         sourceFixtures: licensedSources,
       }) + "\n",
