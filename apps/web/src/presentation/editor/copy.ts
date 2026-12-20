@@ -6,6 +6,7 @@ export const editorArabicCopy = {
   "Source-bound captions saved.": "حُفظت الترجمة المتزامنة مع المصدر.",
   "Caption style saved.": "حُفظ نمط الترجمة.",
   "Caption edit undone.": "أُلغي تعديل الترجمة.",
+  "This caption edit can no longer be undone.": "لم يعد من الممكن التراجع عن تعديل الترجمة هذا.",
   "The caption edit could not be completed.": "تعذّر إكمال تعديل الترجمة.",
   "Above guidance": "أعلى من المستوى الموصى به",
   Ambient: "موسيقى هادئة",

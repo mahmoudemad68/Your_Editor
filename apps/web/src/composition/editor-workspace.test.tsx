@@ -22,6 +22,7 @@ import { DemoEditor } from "../presentation/editor/demo-editor";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
 import { useEditorController } from "../presentation/editor/use-editor-controller";
+import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
 import { PreferencesProvider, usePreferenceStore } from "../presentation/preferences-provider";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { proxyError } from "../contracts/proxy-errors";
@@ -560,6 +561,81 @@ test("no split runs while a caption change is being saved", async () => {
     globalThis.fetch = original;
   }
 });
+
+for (const timelineChanged of [false, true]) {
+  const scenario = timelineChanged ? "a stale timeline" : "a stale receipt";
+  test(`caption undo conflict from ${scenario} only blocks edits when the timeline changed`, async () => {
+    const saved = fixture();
+    saved.timeline.captionsV1 = [
+      {
+        id: CLIP,
+        assetId: MEDIA,
+        sourceSha256: "d".repeat(64),
+        style: initialCaptionStyle(saved),
+        evidence: { kind: "media-analysis", documentSha256: "e".repeat(64), version: "1.1.0" },
+        blocks: [],
+      },
+    ];
+    const updated = structuredClone(saved);
+    updated.stateSha256 = "b".repeat(64);
+    updated.timeline.captionsV1![0]!.style.highlight = "#00ff00";
+    const timelinePath = `/api/projects/${PROJECT}/editor/${TIMELINE}`;
+    const original = globalThis.fetch;
+    const writes: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const path = String(input);
+      if (path === `${timelinePath}/captions/history`) {
+        return Response.json({ ok: true, data: [{ id: CLIP, status: "committed" }] });
+      }
+      if (path === timelinePath && init?.method !== "POST") {
+        const current = timelineChanged ? updated : saved;
+        return Response.json({ ok: true, data: current });
+      }
+      writes.push(path);
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.stateSha256, saved.stateSha256);
+      if (path.endsWith("/undo")) {
+        return Response.json(
+          { ok: false, status: 409, message: proxyError.EDITOR_CONFLICT },
+          { status: 409 },
+        );
+      }
+      assert.equal(path, `${timelinePath}/captions/${CLIP}/style`);
+      assert.equal(body.style.highlight, "#00ff00");
+      return Response.json({ ok: true, data: updated });
+    };
+    try {
+      renderLive(liveWorkspace({ reads: [saved] }));
+      const timeline = await timelineRegion();
+      const captions = within(screen.getByRole("region", { name: "Word-synchronized captions" }));
+      const style = captions.getByRole<HTMLButtonElement>("button", {
+        name: "Update caption style",
+      });
+      fireEvent.click(captions.getByRole("button", { name: "Undo last caption edit" }));
+      const alert = await captions.findByRole("alert");
+      assert.equal(timeline.getAttribute("data-timeline-sha256"), saved.stateSha256);
+      assert.deepEqual(writes, [`${timelinePath}/captions/${CLIP}/undo`]);
+      assert.equal(style.disabled, timelineChanged);
+      if (timelineChanged) {
+        assert.ok(screen.getByRole("button", { name: "Review saved version" }));
+        assert.ok(screen.getByRole("button", { name: "Reload saved timeline" }));
+      } else {
+        assert.equal(alert.textContent, "This caption edit can no longer be undone.");
+        assert.ok(!screen.queryByRole("button", { name: "Review saved version" }));
+        fireEvent.change(captions.getByLabelText("Highlight hex value"), {
+          target: { value: "#00ff00" },
+        });
+        fireEvent.click(style);
+        await waitFor(() =>
+          assert.equal(timeline.getAttribute("data-timeline-sha256"), updated.stateSha256),
+        );
+      }
+    } finally {
+      cleanup();
+      globalThis.fetch = original;
+    }
+  });
+}
 
 test("clip context menu opens from the keyboard and explains unavailable actions", async () => {
   renderLive(liveWorkspace());

@@ -80,7 +80,8 @@ export function useCaptionControls({
     if (operation === "add" && existing) return;
     if (operation === "style" && !existing) return;
     if (operation !== "undo" && !validCaptionColors(style)) return;
-    const base = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(stored.timeline.id)}/captions`;
+    const timelinePath = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(stored.timeline.id)}`;
+    const base = `${timelinePath}/captions`;
     const controller = new AbortController();
     active.current = controller;
     async function submit(signal: AbortSignal) {
@@ -125,16 +126,24 @@ export function useCaptionControls({
           body = { stateSha256: stored.stateSha256 };
         }
         if (signal.aborted) return;
-        const saved = take(
-          await api<EditorTimeline>(path, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-            signal,
-          }),
-        );
+        const result = await api<EditorTimeline>(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          signal,
+        });
         if (signal.aborted) return;
-        onSaved(saved);
+        if (operation === "undo" && !result.ok && result.status === 409) {
+          // A caption receipt can be stale even when the editor has the current timeline.
+          const current = await api<EditorTimeline>(timelinePath, { signal });
+          if (signal.aborted) return;
+          if (current.ok && current.data.stateSha256 === stored.stateSha256) {
+            setError(copyText("This caption edit can no longer be undone."));
+            return;
+          }
+          if (!current.ok && [401, 403, 404].includes(current.status)) take(current);
+        }
+        onSaved(take(result));
         setNotice(
           operation === "undo"
             ? copyText("Caption edit undone.")
