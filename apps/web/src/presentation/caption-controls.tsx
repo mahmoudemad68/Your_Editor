@@ -18,6 +18,12 @@ import {
 } from "./editor/panels/caption-style";
 import { panelNote } from "./editor/panels/panel-ui";
 import { Button } from "./ui/button";
+import {
+  captionUndo,
+  isCaptionUndoTarget,
+  type CaptionUndo,
+  type CaptionUndoTarget,
+} from "./caption-undo";
 
 const uuid = () => {
   const stamp = Date.now().toString(16).padStart(12, "0"),
@@ -32,6 +38,13 @@ const captionNoticeKeys = {
   undo: "Caption edit undone.",
 } as const satisfies Record<Operation, EditorCopyKey>;
 type CaptionNoticeKey = (typeof captionNoticeKeys)[Operation];
+const undoReasonKeys = {
+  checking: "Checking whether you have a caption edit to undo…",
+  none: "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
+  unknown:
+    "Caption undo could not be checked for this version. Reload the saved timeline to try again.",
+} as const satisfies Record<Exclude<CaptionUndo["kind"], "ready">, EditorCopyKey>;
+type UndoReasonKey = (typeof undoReasonKeys)[keyof typeof undoReasonKeys];
 /** How long a new message stays in its announcer region. The visible text is the lasting copy. */
 const ANNOUNCEMENT_MS = 7_000;
 
@@ -84,8 +97,43 @@ export function useCaptionControls({
 
   const isolated =
     !stored || !assetId || [projectId, stored.timeline.id, assetId].some(isDemoIdentifier);
+  // QA-UIQCI3-2: history is shared, undo is personal. Ask the server which of the
+  // caller's own commands (if any) can be undone at the revision on screen.
+  const timelineId = stored?.timeline.id;
+  const shownSha256 = stored?.stateSha256;
+  const [undoRefresh, setUndoRefresh] = useState(0);
+  const undoKey = isolated || !timelineId ? null : `${timelineId}/${shownSha256}/${undoRefresh}`;
+  const [undoAnswer, setUndoAnswer] = useState<{
+    key: string;
+    value: CaptionUndoTarget | "failed";
+  } | null>(null);
+  // Callers may pass a new api function each render; the check follows the revision only.
+  const undoApi = useRef(api);
+  undoApi.current = api;
+  useEffect(() => {
+    if (!undoKey || !timelineId) return;
+    const controller = new AbortController();
+    const path = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(timelineId)}/captions/undo-target`;
+    void (async () => {
+      let value: CaptionUndoTarget | "failed" = "failed";
+      try {
+        const result = await undoApi.current<unknown>(path, { signal: controller.signal });
+        if (result.ok && isCaptionUndoTarget(result.data)) value = result.data;
+      } catch {
+        // An unreachable check leaves Undo unavailable; it never guesses a target.
+      }
+      if (!controller.signal.aborted) setUndoAnswer({ key: undoKey, value });
+    })();
+    return () => controller.abort();
+  }, [projectId, timelineId, undoKey]);
+  const undo = captionUndo(shownSha256, undoAnswer?.key === undoKey ? undoAnswer.value : null);
+  const undoCommand = undo.kind === "ready" ? undo.commandId : null;
+  // A copy key, not text: the form renders it in the current interface language.
+  const undoReason: UndoReasonKey | null =
+    undo.kind === "ready" || isolated ? null : undoReasonKeys[undo.kind];
   async function edit(operation: Operation) {
     if (disabled || isolated || active.current) return;
+    if (operation === "undo" && !undoCommand) return;
     if (operation === "add" && existing) return;
     if (operation === "style" && !existing) return;
     if (operation !== "undo" && !validCaptionColors(style)) return;
@@ -126,12 +174,8 @@ export function useCaptionControls({
           path += `/${encodeURIComponent(existing.id)}/style`;
           body = { stateSha256: stored.stateSha256, requestId: uuid(), style };
         } else {
-          const history = take(
-            await api<{ id: string; status: string }[]>(`${base}/history`, { signal }),
-          );
-          const last = history.find((item) => item.status === "committed");
-          if (!last) throw new Error("No caption command is available to undo.");
-          path += `/${encodeURIComponent(last.id)}/undo`;
+          if (!undoCommand) throw new Error("No caption command is available to undo.");
+          path += `/${encodeURIComponent(undoCommand)}/undo`;
           body = { stateSha256: stored.stateSha256 };
         }
         if (signal.aborted) return;
@@ -144,6 +188,8 @@ export function useCaptionControls({
         if (signal.aborted) return;
         if (operation === "undo" && !result.ok && result.status === 409) {
           // A caption receipt can be stale even when the editor has the current timeline.
+          // Re-check eligibility so the next Undo is a fresh, informed action.
+          setUndoRefresh((n) => n + 1);
           const current = await api<EditorTimeline>(timelinePath, { signal });
           if (signal.aborted) return;
           if (current.ok && current.data.stateSha256 === stored.stateSha256) {
@@ -186,6 +232,9 @@ export function useCaptionControls({
     /** A style change that is not saved yet. */
     dirty: draft?.key === styleKey && JSON.stringify(draft.style) !== JSON.stringify(savedStyle),
     blocked: disabled || busy || isolated,
+    /** Undo needs the caller's own eligible command for the revision on screen. */
+    undoReady: undoCommand !== null,
+    undoReason,
   };
 }
 
@@ -228,10 +277,12 @@ export function CaptionControlsForm({
   const copyText = useEditorCopy();
   const { language } = usePreferences();
   const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
+  const { undoReady } = controls;
   const count = existing?.blocks.length;
   const countText = count === undefined ? "" : copyText("{count} saved caption blocks", { count });
   const noticeText = notice ? copyText(notice.key) : null;
   const errorText = error ? localizeEditorError(error.code, language) : null;
+  const undoReason = controls.undoReason ? copyText(controls.undoReason) : null;
   const status = useAnnouncement(
     notice,
     noticeText && `${noticeText} ${countText}`.trim(),
@@ -240,8 +291,12 @@ export function CaptionControlsForm({
   const alert = useAnnouncement(error, errorText, language);
   const invalid = !validCaptionColors(style);
   const reasonId = useId();
+  const undoReasonId = useId();
   // QA-UIB3R-1: every disabled command names its reason, visibly and as its description.
   const describedBy = reason ? reasonId : undefined;
+  const showUndoReason = Boolean(undoReason) && !blocked;
+  const undoDescribedBy =
+    [describedBy, showUndoReason ? undoReasonId : undefined].filter(Boolean).join(" ") || undefined;
   return (
     <section
       aria-label={copyText("Word-synchronized captions")}
@@ -278,13 +333,19 @@ export function CaptionControlsForm({
         </Button>
         <Button
           size="sm"
-          disabled={blocked}
-          aria-describedby={describedBy}
+          disabled={blocked || !undoReady}
+          aria-describedby={undoDescribedBy}
           onClick={() => void edit("undo")}
         >
           {copyText("Undo last caption edit")}
         </Button>
       </div>
+      {/* Not a live region: it describes the Undo button and is read with it (QA-UIB3R-1). */}
+      {showUndoReason ? (
+        <p id={undoReasonId} className={panelNote} dir="auto" data-caption-undo-reason="">
+          {undoReason}
+        </p>
+      ) : null}
       {/* Announcers: the status region stays mounted; an inserted alert is announced on insertion. */}
       <p role="status" className="sr-only" dir="auto" lang={language}>
         {status ?? ""}

@@ -7,6 +7,12 @@ export const editorArabicCopy = {
   "Caption style saved.": "حُفظ نمط الترجمة.",
   "Caption edit undone.": "أُلغي تعديل الترجمة.",
   "This caption edit can no longer be undone.": "لم يعد من الممكن التراجع عن تعديل الترجمة هذا.",
+  "Checking whether you have a caption edit to undo…":
+    "جارٍ التحقق مما إذا كان لديك تعديل ترجمة يمكن التراجع عنه…",
+  "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.":
+    "ليس لديك تعديل ترجمة يمكن التراجع عنه هنا. يعمل التراجع على أحدث تعديل ترجمة أجريته أنت، إلى أن يُحفظ تغيير آخر.",
+  "Caption undo could not be checked for this version. Reload the saved timeline to try again.":
+    "تعذّر التحقق من إمكانية التراجع عن تعديل الترجمة في هذه النسخة. أعد تحميل الخط الزمني المحفوظ وحاول مجددًا.",
   "The caption edit could not be completed.": "تعذّر إكمال تعديل الترجمة.",
   "Above guidance": "أعلى من المستوى الموصى به",
   Ambient: "موسيقى هادئة",

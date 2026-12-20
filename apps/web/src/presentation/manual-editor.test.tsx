@@ -43,6 +43,10 @@ test("caption controls request current evidence and persist through fixed routes
   try {
     fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
     await waitFor(() => assert.notEqual(saved, null));
+    // The caller-specific undo check is a separate read; it never carries a body.
+    const reads = calls.filter((call) => call.url.endsWith("/captions/undo-target"));
+    assert.ok(reads.every((call) => call.body === null));
+    calls.splice(0, calls.length, ...calls.filter((call) => !reads.includes(call)));
     assert.equal(calls.length, 2);
     assert.ok(calls[0]!.url.endsWith(`/captions/sources/${ID}`));
     assert.ok(calls[1]!.url.endsWith("/captions"));
