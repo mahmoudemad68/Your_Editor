@@ -973,7 +973,9 @@ export function localizeWorkspaceMessage(
   const copy = projectErrorMessage(message) ?? message;
   if (copy === "DEMO_ID_REFUSAL" || copy === "The project was not found.")
     return refusedItem[language];
-  if (!Object.hasOwn(workspaceFailures, copy)) return fallback;
+  // The generic request failure carries no detail: prefer the caller's more specific copy.
+  if (copy === "The request was not completed." || !Object.hasOwn(workspaceFailures, copy))
+    return fallback;
   return language === "ar" ? workspaceFailures[copy as keyof typeof workspaceFailures] : copy;
 }
 
