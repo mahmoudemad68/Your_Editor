@@ -134,12 +134,20 @@ QA verdicts: `PASS`, `PASS_WITH_FINDINGS`, `FAIL`, `BLOCKED`, `NOT_VERIFIED`. A 
 
 Last verified state and its evidence are in the task ledger. Re-check before relying on it.
 
-- `main` is protected: required checks `ci` and `supply-chain-security` (strict, branch must be up to date), 1 approving review, admins enforced, no force pushes or deletions. Ruleset `main` also requires resolved review threads and dismisses stale approvals on push.
+- `main` is protected: required checks `ci` and `supply-chain-security` (strict, branch must be up to date), admins enforced, no force pushes or deletions. Ruleset `main` also requires resolved review threads and dismisses stale approvals on push. Owner decision 2026-12-21: no approving review is required (it was 1); the Owner changes this setting, agents do not.
+- **Standing merge authorization (Owner, 2026-12-21).** The orchestrator may merge an agent PR into `main` without asking, when all of these hold:
+  - independent QA on the PR's content gave `PASS` or `PASS_WITH_FINDINGS`, with no open Critical, High or Medium finding;
+  - every required check is green on the current head, and the branch is up to date with `main`;
+  - the PR is merged in its recorded dependency order;
+  - the merge method is "Create a merge commit".
+
+  An update from `main` that changes lockfiles or resolves conflicts gets a QA re-check first. Each merge is recorded in the ledger (PR, merge SHA, checks, QA report). Only the orchestrator merges; other agents do not. This covers merging PRs only. It does not cover the other actions listed below, including pushing directly to `main`.
+
 - Work lands through a short-lived branch and PR per [ADR-007](docs/architecture/adr/007-trunk-based-development.md) and [docs/process/pull-requests.md](docs/process/pull-requests.md). Conventional Commits.
 - **Release hold:** image publication needs a `push` to `main` plus repository variables `RELEASE_HOLD=false` and `RELEASE_PUBLICATION_ENABLED=true`, compared case-exactly (`release-authorization` job, `.github/workflows/supply-chain.yml`). Staging CD also needs `STAGING_CD_ENABLED=true`, the `staging` GitHub Environment with required reviewers and self-review prevented, and its secrets. While the variables are unset, publication and deployment fail closed. Only the Owner changes them. See [docs/release/README.md](docs/release/README.md).
 - Respect the accepted ADRs in `docs/architecture/adr/` and the contracts in `docs/contracts/`.
 
-Without explicit Owner authorization in the current request, no agent may: merge a PR; push to `main`; change required checks, rulesets, branch protection, environments or repository variables; lift the release hold; deploy; touch production credentials; rewrite history or force-push; run destructive Git commands; change git or gh config; or hide a security finding. Preparing a change does not authorize merging or deploying it. Approval in one request does not carry to the next.
+Without explicit Owner authorization in the current request, no agent may: merge a PR (except under the standing merge authorization above); push to `main`; change required checks, rulesets, branch protection, environments or repository variables; lift the release hold; deploy; touch production credentials; rewrite history or force-push; run destructive Git commands; change git or gh config; or hide a security finding. Preparing a change does not authorize merging or deploying it. Approval in one request does not carry to the next.
 
 GitHub auth on the VPS comes from a token file that non-interactive shells do not load; never print, copy or move it.
 
