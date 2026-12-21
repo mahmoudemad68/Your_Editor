@@ -3417,3 +3417,39 @@ Local gates did not catch these. The architecture and integration tests live in 
     - #13 and #98: left as drafts.
     - Review backlog, in order: #55 (actions) → #109 (python group; coordinate with the Owner's local `redis<9` change) → #65 (docker group) → the joint #100/#103/#107 qualification review → #14 → #15.
     - Each item needs fresh independent QA and current gates. No other closure, merge or activation is authorised.
+- 2026-12-21 — **FU-QF11c** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session) on #129 at `314fb31`: **PASS_WITH_FINDINGS**, 0 C / 0 H / 0 M / 2 L / 3 Info. QA-FUQF11B-1 to -3 resolved. Report: `.local/followups/qa/fu-qf11c.md`.
+  - **QA-FUQF11C-1 (Low), orchestrator error, acknowledged.**
+    - The F9 removal loop wrapped the Advisor's guarded subshell as `( set -eu … ) && echo REMOVED || echo SKIPPED`. In bash this disables `set -e` inside the subshell, so a failing guard would **not** have stopped `git worktree remove`.
+    - No harm: QA verified afterwards that all 11 removed worktrees met every condition (tip on `origin/main`, no open PR, branches intact). Before removal, `git worktree remove` without `--force` still refused dirty trees.
+    - Correction: the earlier ledger wording "removed with the Advisor's guarded sequence" overstates the protection.
+    - Rule for future cleanups: run each guarded block as a standalone `bash -euo pipefail` script, or chain the guards with explicit `|| exit 1`, never inside an `&&`/`||` list.
+  - **QA-FUQF11C-2 (Low), #128 merge basis.**
+    - #128 does **not** merge under the standing authority. Under the adopted §6 wording, QA-FUQF1314-1 would block, because FU-QF13-14 does not state that the PR neither introduced nor worsened it.
+    - #128 merges on the Owner's explicit delegation in the current request. The Owner answered "Take the best you see" to the #128 question at 18:35 UTC, and the orchestrator decided: accept as a recorded process lapse and merge once CI is green.
+    - The previously quoted phrase "about how the work was done, not the code" paraphrases the QA final message. It is not a quotation from the report.
+  - Info, not changed:
+    - The #102 comment adds "and the branch is kept" plus the attribution line to the Advisor's text. Comment link: https://github.com/mahmoudemad68/Your_Editor/pull/102#issuecomment-7923517230.
+    - Some times drift a few minutes: the sudo decision was 18:58 (recorded 19:00) and the FU-A12 dispatch 19:00 (recorded 19:05).
+    - The inventory had 42 worktrees including main, not 43.
+    - The new §6 item keeps the Advisor's verbatim capitalisation and curly apostrophe.
+- 2026-12-21 19:35 UTC — **#128 merged** → `ed51551`.
+  - Basis: the Owner's explicit delegation in the current request ("Take the best you see", 18:35 UTC). The orchestrator decided to accept QA-FUQF1314-1 as a recorded process lapse. This is **not** the standing authority (QA-FUQF11C-2).
+  - Code QA basis: FU-QF13-14 PASS_WITH_FINDINGS, with no code finding above Info.
+  - Checks: `ci` and `supply-chain-security` green on `8b889da`; main was `72585af`; mergeable_state clean. Marked ready and merged with a merge commit.
+  - QA-FUQF1314-1 stays on record as an accepted process finding.
+- 2026-12-21 19:37 UTC — #129 updated from main with merge commit `e73acad` (clean; AGENTS.md and the ledger only; Prettier and diff-check pass), then pushed. Merge check scheduled for 20:30 UTC.
+- 2026-12-21 19:40 UTC — The drift check on main `ed51551` found 6 stale `caption-controls.tsx` citations in `sequence-caption-edit-undo.puml`, each off by +2, caused by #128. There are 0 broken citations. **FU-F16g** was dispatched to claudeAgent / claude-opus-5-5 / effort **low** (echoed). Low because the fix is mechanical: the Owner's diagram exception applies, and the task stops and reports if the diagram content changed. QA follows. Report: `.local/followups/evidence/fu-f16g/report.md`.
+- 2026-12-21 — FU-F16g completed: `95665fd` on `docs/uml-caption-cites` (worktree `t3-39bdbf46-1f67d297fe7e4cc6`, base `ed51551`). Six citations moved +2. cites 0 broken; drift against `ed51551` 0. No diagram content changed by #128.
+  - The orchestrator's brief wrongly asked for 0 drift against `06c68ef`. That is impossible for a correct fix, as the implementer explained.
+- **FU-QF16g** dispatched: claudeAgent / claude-opus-5-5 / effort high (echoed), fresh session. Report: `.local/followups/qa/fu-qf16g.md`.
+- 2026-12-21 — **FU-QF16g** returned **PASS_WITH_FINDINGS**: 0 C / 0 H / 0 M / 1 L / 2 Info. QA states that none of them was introduced or worsened by the PR.
+  - QA-FUQF16G-1 (Low): the implementer's evidence report says 5 drifted where the data shows 6. This concerns the report text, not the commit; noted here and left unchanged.
+  - QA-FUQF16G-2 (Info): future fixes like this one map the old citations forward instead of relying on the drift run against the new base.
+  - QA-FUQF16G-3 (Info): an optional wording change, "Undo disabled" → "unavailable".
+  - Report: `.local/followups/qa/fu-qf16g.md`.
+- 2026-12-21 — `docs/uml-caption-cites` pushed at `95665fd` and **Draft PR #130** opened and linked. Merge order: #129 first (check at 20:30 UTC), then #130 after it is updated from main and CI is green. QA basis: FU-QF16g.
+- 2026-12-21 20:30 UTC — **#129 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on `e73acad`, main was `ed51551`, and the PR was clean. It was marked ready and merged with a merge commit → `e1842d6`. QA basis: FU-QF11c PASS_WITH_FINDINGS, with no C/H/M finding. AGENTS.md §6 now carries the standing merge authority and the Advisor's wording on blocking findings. The main checkout's copies of AGENTS.md and the ledger were synced from origin/main, by file copy only.
+- 2026-12-21 20:31 UTC — #130 updated from main with merge commit `ef57429` (clean; the diff is the single .puml file) and pushed. Merge check scheduled for 21:25 UTC.
+  - **Process slip (orchestrator):** the push was chained in the same shell command as the diff-name and `git diff --check` checks, so their results were not read before the push. This breaks the rule set after the #121 slip. Both checks passed (one file; diff-check exit 0), so nothing bad was pushed. The rule stands: run checks and read them in one command, and push in a separate later command.
+- 2026-12-21 21:25 UTC — **#130 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on `ef57429`, main was `e1842d6`, and the PR was clean. Marked ready, then merged with a merge commit → `242746a`. QA basis: FU-QF16g PASS_WITH_FINDINGS (no C/H/M; QA states the PR neither introduced nor worsened any finding). **The cycle's merges are complete.**
+- 2026-12-21 21:26 UTC — Final records batch prepared from `origin/main` `242746a`. It carries the entries after #129, the QF11c corrections, and the #128, #129 and #130 merges. Independent QA follows.
