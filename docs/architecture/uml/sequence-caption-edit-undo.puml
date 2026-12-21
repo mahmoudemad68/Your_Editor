@@ -1,9 +1,13 @@
 @startuml sequence_caption_edit_undo
 ' Sources: apps/api/src/presentation/timeline-captions.controller.ts:37,
-' apps/api/src/infrastructure/postgres-caption-edits.ts:103, apps/api/src/infrastructure/postgres-caption-edits.ts:181,
+' apps/api/src/presentation/timeline-captions.controller.ts:40, apps/api/src/presentation/timeline-captions.controller.ts:49,
+' apps/api/src/presentation/timeline-captions.controller.ts:93, apps/api/src/infrastructure/postgres-caption-edits.ts:103,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:123, apps/api/src/infrastructure/postgres-caption-edits.ts:181,
 ' apps/api/src/infrastructure/postgres-caption-edits.ts:206, apps/api/src/infrastructure/postgres-caption-edits.ts:252,
-' apps/web/src/presentation/caption-controls.tsx:120, apps/web/src/composition/editor-proxy.ts:37,
-' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/contracts/timed-captions.md:175
+' apps/api/src/infrastructure/postgres-caption-edits.ts:292, apps/web/src/presentation/caption-controls.tsx:108,
+' apps/web/src/presentation/caption-controls.tsx:120, apps/web/src/presentation/caption-controls.tsx:135,
+' apps/web/src/composition/editor-proxy.ts:37, apps/api/migrations/0024_timed_caption_commands.sql:3,
+' docs/contracts/timed-captions.md:166
 <style>
 root {
   Margin 5
@@ -11,34 +15,38 @@ root {
 </style>
 title Caption compare-and-swap and guarded undo
 actor Editor
-participant "Browser / Web BFF" as Web
-participant "Captions API / PostgresCaptionEdits" as API
-participant "ToolExecutor / caption tool" as Tool
+participant "Browser\n(through BFF editor proxy)" as Web
+participant "Captions API\nPostgresCaptionEdits" as API
+participant "ToolExecutor\ncaption tool" as Tool
 participant "Editing domain" as Domain
 database PostgreSQL as PG
 
 Editor -> Web : Add timed captions or change style
-Web -> API : POST .../captions or .../captions/{captionId}/style\n(requestId, stateSha256, payload)
-API -> PG : Authorize actor and look up existing request receipt
-alt Existing receipt conflicts or has unconfirmed outcome
+opt add
+  Web -> API : GET .../captions/sources/{assetId}
+  API --> Web : sourceSha256, analysisSha256
+end
+Web -> API : POST .../captions or .../captions/{captionId}/style\n(requestId, stateSha256, input)
+API -> PG : Authorize Owner/Editor; find receipt for\n(project, actor, requestId)
+alt receipt exists with other input or not committed
   API --> Web : 409 Conflict
-else Matching committed request replay
-  API --> Web : Current authorized Timeline, effect already committed
-else New request
-  API -> PG : Lock Timeline, compare basis hash\nand persist admitted command receipt
-  alt Stale basis or competing admission
+else matching committed receipt (replay)
+  API --> Web : Current Timeline and stateSha256
+else new request
+  API -> PG : Lock Timeline at stateSha256,\ninsert admitted receipt
+  alt stale basis or competing admission
     API --> Web : 409 Conflict
-  else Admission succeeds
-    API -> Tool : Execute pinned tool with server-derived identity
-    Tool -> PG : Check scoped authority and read Timeline / evidence
-    Tool --> API : Validated command proposal and basis hash
-    API -> PG : Recheck locked Timeline hash, role, receipt\nand current evidence for add
-    alt Rejected proposal or stale commit basis
+  else admitted
+    API -> Tool : executeWithIdentity(derived execution id)
+    Tool -> PG : Check permissions, read Timeline and evidence
+    Tool --> API : One validated command proposal
+    alt ToolError or proposal mismatch
       API --> Web : 409 Conflict
-    else Basis and evidence still current
+    else proposal matches request and basis
+      API -> PG : Relock Timeline at stateSha256, lock\nadmitted receipt; recheck evidence for add
       API -> Domain : applyCommand(current, command)
-      Domain --> API : Updated Timeline and inverse
-      API -> PG : Atomically save snapshot, new hash,\ncommand, inverse and committed receipt
+      Domain --> API : Timeline and inverse
+      API -> PG : Save snapshot and new hash; receipt committed\nwith command, inverse and result hash
       API --> Web : Updated Timeline and stateSha256
     end
   end
@@ -46,27 +54,27 @@ end
 
 == Find an undo candidate and attempt undo ==
 Editor -> Web : Undo caption edit
-note over Web,API
-  Current candidate lookup uses the history endpoint.
-  There is no dedicated undo-target route on this base.
-end note
 Web -> API : GET .../captions/history
-API -> PG : Read authorized bounded receipt metadata, newest first
-API --> Web : Command IDs and statuses
-Web -> Web : Select first committed receipt, if present
-opt A committed candidate exists
-  Web -> API : POST .../captions/{commandId}/undo\n(stateSha256)
-  API -> PG : Lock Timeline and receipt\nCheck same actor, project, Timeline and exact result hash
-  alt Receipt eligible and current hash matches
+API -> PG : Receipts for the Timeline, newest first, limit 100
+API --> Web : id, operation, status, createdAt
+Web -> Web : Pick first committed receipt
+opt committed candidate found
+  Web -> API : POST .../captions/{commandId}/undo (stateSha256)
+  API -> PG : Lock Timeline at stateSha256; lock receipt\nfor same actor, project and Timeline
+  alt receipt committed and result hash equals stateSha256
     API -> Domain : applyInverse(current, receipt.inverse)
     Domain --> API : Restored Timeline
-    API -> PG : Commit restored snapshot and hash, mark receipt undone
+    API -> PG : Save restored snapshot and hash,\nmark receipt undone
     API --> Web : Restored Timeline and stateSha256
-  else Stale or ineligible
+  else stale or ineligible
     API --> Web : 409 Conflict
-    Web -> API : Re-read Timeline
-    API --> Web : Current hash (if still authorized)
-    Web --> Editor : Surface conflict or expired undo eligibility
+    Web -> API : GET timeline
+    API --> Web : Current Timeline
+    Web --> Editor : "can no longer be undone" when the hash is unchanged
   end
 end
+note over Web, API
+  No dedicated undo-target route exists on this base;
+  it is pending in PR #122. The client scans history.
+end note
 @enduml

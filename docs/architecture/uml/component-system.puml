@@ -1,61 +1,71 @@
 @startuml component_system
-' Sources: docs/architecture/c4-container.md:50, compose.yaml:247, compose.yaml:289,
-' compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:411, compose.yaml:465,
+' Sources: docs/architecture/c4-container.md:50, compose.yaml:5, compose.yaml:205, compose.yaml:247, compose.yaml:289,
+' compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388, compose.yaml:411, compose.yaml:432,
+' compose.yaml:465, compose.yaml:509, compose.yaml:560,
 ' apps/web/src/composition/job-proxy.ts:15, apps/api/src/presentation/job-events.controller.ts:48,
-' workers/media-worker/src/consume-analysis.ts:35, workers/agent-worker/src/index.ts:24,
+' workers/media-worker/src/consume-analysis.ts:40, workers/agent-worker/src/index.ts:24,
 ' workers/render-worker/src/index.ts:38, workers/render-worker/src/infrastructure/remote-render.ts:40,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,
 ' docs/operations/seaweedfs-object-storage.md:3, docs/contracts/rendering.md:9
 !pragma layout smetana
-left to right direction
 title EditAgent runtime components and interfaces
 skinparam componentStyle uml2
 
-actor "Editor browser" as Browser
-rectangle "EditAgent deployment" {
-  component "Web\nNext.js UI and BFF routes" as Web
-  component "API\nNestJS controllers and use cases" as API
-  component "Media worker\nInspection, validation, derivatives, acoustic analysis" as MW
-  component "AI worker\nPython / faster-whisper / Silero VAD" as AI
-  component "Agent worker\nAgentRun admission recovery and lifecycle" as AW
-  component "Render worker\nCoordinator / editing tool runtime" as RW
-  component "Render executor\nRemotion / FFmpeg, network disabled" as RE
-  database "PostgreSQL" as PG
-  database "Redis" as Redis
-  database "SeaweedFS S3 gateway\nmaster / filer / volume" as S3
-  () "UI and BFF HTTP + SSE" as UI
-  () "NestJS HTTP / JSON + SSE" as HTTP
-  () "PostgreSQL protocol / SQL" as SQL
-  () "Redis / BullMQ + progress pub/sub" as Q
-  () "S3 HTTP object API" as OBJ
-  () "Unix control socket + shared scratch" as IPC
-}
-Browser ..> UI : pages, commands, progress
-Web -- UI
-Web ..> HTTP : internal HTTP
-API -- HTTP
-Browser ..> OBJ : presigned PUT / GET
-S3 -- OBJ
-PG -- SQL
-Redis -- Q
+actor "Browser" as Browser
+
+component "Web\n(Next.js UI, BFF)" as Web
+() "UI" as UI
+Web - UI
+component "API\n(NestJS)" as API
+() "REST+SSE" as HTTP
+API - HTTP
+
+component "Media worker\n(inspection, validation,\nderivatives, acoustic analysis)" as MW
+component "AI worker\n(Python ASR and VAD)" as AI
+component "Agent worker\n(AgentRun lifecycle)" as AW
+component "Render worker\n(coordinator, editing tools)" as RW
+component "Render executor\n(Remotion, FFmpeg;\nno network)" as RE
+() "IPC" as IPC
+RE - IPC
+
+database "PostgreSQL" as PG
+() "SQL" as SQL
+PG - SQL
+database "Redis" as Redis
+() "Queue" as Q
+Redis - Q
+database "SeaweedFS\n(S3 gateway, filer,\nmaster, volume)" as S3
+() "S3" as OBJ
+S3 - OBJ
+
+Browser ..> UI
+Browser ..> OBJ : presigned\nPUT/GET
+Web ..> HTTP
 API ..> SQL
 API ..> Q
-API ..> OBJ : signing and object checks
+API ..> OBJ
 MW ..> SQL
 MW ..> Q
 MW ..> OBJ
 AI ..> SQL
-AI ..> Q : BullMQ Python consumer
-AI ..> OBJ : verified audio derivative
+AI ..> Q
+AI ..> OBJ
 AW ..> SQL
 AW ..> Q
 RW ..> SQL
 RW ..> Q
-RW ..> OBJ : staging and published output
+RW ..> OBJ
 RW ..> IPC
-RE -- IPC
-legend bottom
-  Solid line attaches a provided interface to its provider.
-  Dashed arrow points from an interface consumer to the interface it requires.
+
+legend right
+  Lollipop: provided interface. Dashed arrow: required interface (dependency).
+  UI: pages, BFF routes and progress SSE. REST+SSE: the API's HTTP/JSON
+  routes and job event stream, reached only through the web BFF.
+  SQL: PostgreSQL protocol. Queue: BullMQ queues and progress pub/sub
+  (the AI worker is a Python BullMQ consumer). S3: S3 HTTP object API.
+  IPC: Unix control socket plus shared tmpfs scratch volumes. The render
+  executor has network_mode: none; the coordinator stages verified inputs
+  and publishes validated output. The agent worker has no S3 credentials.
+  An optional ai-worker-gpu service runs under the gpu Compose profile.
 endlegend
 @enduml

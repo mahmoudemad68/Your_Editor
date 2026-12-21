@@ -1,40 +1,45 @@
 @startuml state_job_lifecycle
-' Sources: packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job.ts:118,
-' packages/domain/src/modules/jobs/job.ts:155, packages/job-queue/src/application/run-job.ts:109,
-' packages/job-queue/src/application/run-job.ts:185, packages/job-queue/src/application/run-job.ts:230,
+' Sources: packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job.ts:22,
+' packages/domain/src/modules/jobs/job.ts:118, packages/domain/src/modules/jobs/job.ts:155,
+' packages/job-queue/src/application/run-job.ts:109, packages/job-queue/src/application/run-job.ts:115,
+' packages/job-queue/src/application/run-job.ts:185, packages/job-queue/src/application/run-job.ts:203,
 ' packages/job-queue/src/application/run-job.ts:389, packages/job-queue/src/application/run-job.ts:426,
 ' packages/job-queue/src/application/run-job.ts:464, packages/job-queue/src/infrastructure/bullmq-job-queue.ts:73,
-' docs/contracts/job-events.md:57, docs/contracts/media-inspection-jobs.md:40
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:75,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:259,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_queue.py:269,
+' apps/api/src/application/inspection-job.ts:55, docs/contracts/job-events.md:57,
+' docs/contracts/media-inspection-jobs.md:36
 !pragma layout smetana
-title Durable Job lifecycle (TypeScript job-queue runner)
+title Durable Job lifecycle (Job aggregate and both queue runners)
 
 [*] --> Queued : create / persist before broker publication
-Queued --> Running : reserve / increment attempt and open JobAttempt
-Running --> Completed : handler succeeds / commit result and attempt
+Queued --> Running : reserve / increment attempt, open JobAttempt
+Running --> Completed : handler succeeds / commit Job and attempt
 Running --> Retrying : transient failure or timeout [attempts remain]
-Running --> Retrying : recovered abandoned attempt [attempts remain]
-Running --> Failed : permanent failure or exhausted attempts / dead-letter
+Running --> Retrying : abandoned attempt recovered [attempts remain]
+Running --> Failed : permanent error, invalid envelope\nor attempts exhausted / dead-letter
 Retrying --> Running : reserve again / increment attempt
-Retrying --> Failed : fail() [legal aggregate transition]
-Queued --> Cancelled : cancel request / discard queued work
-Retrying --> Cancelled : cancel request / discard queued work
+Retrying -[dashed]-> Failed : invalid envelope\n[Python ai-worker]
+Queued -[dashed]-> Failed : invalid envelope\n[Python ai-worker]
+Queued --> Cancelled : cancel request
+Retrying --> Cancelled : cancel request
 Running --> Cancelled : cancel observed / abort and settle
 Completed --> [*]
 Failed --> [*]
 Cancelled --> [*]
 
-note right of Running
-  The per-attempt deadline aborts with JobTimeoutError.
-  The runner applies its retry/failure rules after abort.
-  Lock loss or unconfirmed cleanup leaves settlement
-  for recovery. Terminal DB rows precede broker acknowledgement.
-end note
-note right of Retrying
-  BullMQ delays ordinary transient retries with exponential backoff.
-  Abandoned Running work can be recovered under a new reservation.
-end note
-note bottom of Failed
-  A new explicit inspection retry creates a successor Job.
-  It leaves the prior terminal row intact.
-end note
+legend bottom right
+  Legal moves (job.ts:22): Queued -> Running | Cancelled;
+  Running -> Completed | Failed | Retrying | Cancelled;
+  Retrying -> Running | Failed | Cancelled. Terminal states have none.
+  The TypeScript runner moves Queued/Retrying through Running before Failed.
+  Dashed: the Python ai-worker SQL writes Failed straight from Queued or
+  Retrying (job_history.py:259). The aggregate forbids Queued -> Failed.
+  Timeout aborts with JobTimeoutError. Lock loss or an unconfirmed
+  execution leaves settlement to recovery. Terminal rows precede the
+  broker acknowledgement. BullMQ backs off retries exponentially.
+  Inspection retry (inspection-job.ts:55) accepts a Failed or Cancelled
+  latest Job and creates a successor Job; old rows stay unchanged.
+endlegend
 @enduml

@@ -1,53 +1,59 @@
 @startuml sequence_render_export
-' Sources: apps/api/src/presentation/timeline-exports.controller.ts:20, apps/api/src/application/timeline-exports.ts:47,
-' apps/api/src/infrastructure/postgres-timeline-renders.ts:34, workers/render-worker/src/index.ts:52,
-' workers/render-worker/src/application/strategy-selection.ts:4, workers/render-worker/src/infrastructure/strategy.ts:31,
-' workers/render-worker/src/infrastructure/remote-render.ts:40, docs/contracts/rendering.md:9,
-' docs/contracts/rendering.md:19, docs/contracts/rendering.md:47
+' Sources: apps/web/src/composition/editor-proxy.ts:37, apps/api/src/presentation/timeline-exports.controller.ts:20,
+' apps/api/src/application/timeline-exports.ts:47, apps/api/src/application/timeline-exports.ts:55,
+' apps/api/src/application/timeline-exports.ts:93, apps/api/src/infrastructure/postgres-timeline-renders.ts:34,
+' apps/api/src/infrastructure/postgres-timeline-renders.ts:61, workers/render-worker/src/index.ts:38,
+' workers/render-worker/src/application/strategy-selection.ts:4, workers/render-worker/src/infrastructure/strategy.ts:21,
+' workers/render-worker/src/infrastructure/strategy.ts:31, workers/render-worker/src/infrastructure/remote-render.ts:40,
+' docs/contracts/rendering.md:9, docs/contracts/rendering.md:19, docs/contracts/rendering.md:47
 title Timeline render and authorized MP4 download
 actor Creator
-participant "Browser / Web BFF" as Web
+participant "Browser\n(through BFF editor proxy)" as Web
 participant "TimelineExports API" as API
 database PostgreSQL as PG
 queue "Redis / BullMQ" as Redis
-participant "Render coordinator" as Worker
-participant "Render executor\nnetwork disabled" as Executor
+participant "Render coordinator\n(render-worker)" as Worker
+participant "Render executor\n(no network)" as Executor
 database "SeaweedFS S3" as S3
 
 Creator -> Web : Export current Timeline
-Web -> API : POST /projects/{p}/timelines/{t}/render\n(stateSha256, requestId)
-API -> PG : Check Owner/Editor and compare saved hash
-alt Stale state
+Web -> API : POST .../timelines/{t}/render\n(stateSha256, requestId)
+API -> PG : Require Owner or Editor; read saved Timeline
+alt saved hash differs from stateSha256
   API --> Web : 409 Conflict
-  break Export not admitted
-    Web --> Creator : Refresh Timeline before re-submitting
-  end
-else Admission succeeds
-  API -> PG : Persist Job with pinned renderVersion and snapshot
-  API -> Redis : Publish render.remotion on render-remotion-v1
-  API --> Web : Job snapshot
+else hash matches
+  API -> PG : One transaction: recheck role and hash FOR SHARE,\npersist Queued Job with renderVersion and snapshot
+  API -> Redis : Enqueue render.remotion on render-remotion-v1
+  API --> Web : Job snapshot (jobId, status, attempt)
 end
-Redis --> Worker : Reserve admitted render job
-Worker -> PG : Resolve authorized source IDs and identities
-Worker -> S3 : Read and verify source objects into private scratch
-alt Supported simple frame-aligned video Timeline
-  Worker -> Executor : Unix socket + scratch: FFmpeg render
-else Other supported composition, including timed captions
-  Worker -> Executor : Unix socket + scratch: Remotion render
+Redis --> Worker : Reserve render job
+Worker -> PG : Resolve and authorize Timeline sources
+Worker -> S3 : Stage verified source objects into private scratch
+alt FFmpeg subset: one video track, at most 8 cut-only,\nframe-aligned clips, no effects, no timed captions
+  Worker -> Executor : FFmpeg render request (Unix socket)
+else otherwise, including timed captions
+  Worker -> Executor : Remotion render request (Unix socket)
 end
-Executor --> Worker : MP4 via scratch; progress over socket
+Executor --> Worker : Progress over socket; MP4 in shared scratch
 Worker -> Worker : Validate MP4 and decoded frames
-Worker -> S3 : Conditionally publish canonical output key
-Worker -> PG : Record validation evidence and settle Completed
-Worker -> Redis : Acknowledge job and publish state
-Web -> API : GET /projects/{p}/exports/{jobId}/download
-API -> PG : Recheck membership and completed project Job
-alt Job has completed with an output
-  API -> API : Sign preview and attachment GET URLs (60 s)
-  API --> Web : Preview and download URLs
-  Web -> S3 : Browser GET with signed URL
+Worker -> S3 : Publish canonical output key
+Worker -> PG : Record validation evidence; Job Completed
+Worker -> Redis : Acknowledge and publish state event
+
+Web -> API : GET .../exports/{jobId}/download
+API -> PG : Recheck membership (any role); read render Job
+alt Job Completed with an output key
+  API -> API : Sign preview and download GET URLs (60 s)
+  API --> Web : previewUrl, downloadUrl
+  Web -> S3 : GET signed URL
   S3 --> Web : MP4
-else Export is still unavailable
+else not available
   API --> Web : 409 Conflict
 end
+note over Web, API
+  A Viewer may read and download exports; only an
+  Owner or Editor may render or cancel. An existing
+  output with the same input signature is revalidated
+  and reused instead of rendering again.
+end note
 @enduml

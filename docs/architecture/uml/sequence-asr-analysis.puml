@@ -1,53 +1,61 @@
 @startuml sequence_asr_analysis
-' Sources: workers/media-worker/src/consume-analysis.ts:35,
+' Sources: workers/media-worker/src/consume-analysis.ts:35, workers/media-worker/src/consume-analysis.ts:40,
+' packages/analysis-core/src/infrastructure/postgres-analysis.ts:143,
 ' packages/analysis-core/src/infrastructure/postgres-analysis.ts:222,
 ' packages/analysis-core/src/infrastructure/postgres-analysis.ts:545,
 ' packages/analysis-core/src/infrastructure/postgres-analysis.ts:629,
+' workers/media-worker/src/handlers/media-jobs.ts:34, workers/media-worker/src/application/derive-media.ts:69,
+' workers/media-worker/src/handlers/analysis-audio.ts:83,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:88,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:229,
 ' workers/ai-worker/src/editagent_ai_worker/infrastructure/faster_whisper.py:387,
-' apps/api/src/presentation/media-analysis.controller.ts:125, docs/contracts/transcription-analysis.md:21,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/silero_vad.py:40,
+' apps/api/src/presentation/media-analysis.controller.ts:125, docs/contracts/transcription-analysis.md:13,
 ' docs/roadmap/phases/phase-2-perception-editing-core.md:156, docs/roadmap/phases/phase-2-perception-editing-core.md:177
 title Analysis from verified audio to MediaAnalysis
-participant "Media worker / analysis-core" as Media
+participant "Media worker\n(analysis-core loop)" as Media
 queue "Redis / BullMQ" as Q
 database PostgreSQL as PG
 database "SeaweedFS S3" as S3
 participant "Python AI worker" as AI
-participant "Local faster-whisper / Silero" as Model
+participant "Local faster-whisper\nand Silero VAD" as Model
+participant "Scene and face\ndetectors" as Visual <<planned>> #FFE6B0
 participant "Analysis API" as API
-actor "Project member" as Viewer
-participant "Scene / face detectors" as Visual <<planned>> #FFE6B0
+actor "Project member" as Member
 
-Media -> PG : Discover validated assets and schedule derivatives
-Media -> S3 : Publish immutable asr and mix audio derivatives
-Media -> PG : Admit analyzer jobs and durable generation / publication intents
-Media -> Q : Deliver transcript, speech and acoustic jobs
-par Transcript and speech
+Media -> PG : scheduleDerivations: validated video sources
+Media -> Q : Enqueue media.derive
+Q --> Media : Reserve media.derive
+Media -> S3 : Publish immutable asr and mix\naudio derivatives
+Media -> PG : discover: admit analyzer Jobs, configuration,\ngeneration and publication intents
+Media -> Q : recover: publish media-analysis-v1-\ntranscript, -speech and -audio
+par transcript and speech
   Q --> AI : Reserve transcript or speech Job
-  AI -> PG : Verify attempt, deadline, generation and source scope
+  AI -> PG : Verify attempt, deadline, generation, source
   AI -> S3 : Read verified mono 16 kHz PCM16 asr derivative
-  AI -> Model : Transcribe timed words or run VAD
-  Model --> AI : Transcript with provenance or speech intervals
-  AI -> PG : Record validated analyzer result and settle Job
-else Acoustic analysis
-  Q --> Media : Reserve acoustic Job
+  AI -> Model : Transcribe timed words, or run VAD
+  Model --> AI : Words with provenance, or speech intervals
+  AI -> PG : Record validated result; settle Job
+else acoustic
+  Q --> Media : Reserve media-analysis-v1-audio Job
   Media -> S3 : Read verified mix derivative
-  Media -> Media : Measure acoustic silence and loudness
-  Media -> PG : Record validated analyzer result and settle Job
+  Media -> Media : Measure silence and loudness
+  Media -> PG : Record validated result; settle Job
 end
-Media -> PG : Reconcile terminal tasks and assemble versioned MediaAnalysis\nfor the current source and generation
-note over Media,PG
-  Failed analyzers leave other sections available.
-  Superseded, cancelled or expired results cannot complete a section.
+group <<planned>> visual sections (US-206, US-207)
+  Media -> Visual : Shot, scene and face detection
+  Visual --> Media : Visual sections
+end
+Media -> PG : recover: apply terminal tasks and assemble\nversioned MediaAnalysis for the current source
+Member -> API : GET /projects/{p}/media/{m}/analysis
+API -> PG : Authorize; read current MediaAnalysis
+API --> Member : Versioned document
+note over Media, PG
+  A failed analyzer leaves other sections available.
+  Superseded, cancelled or expired results cannot
+  complete a section. Visual sections are
+  not_available today
+  (docs/roadmap/phases/phase-2-perception-editing-core.md:156).
 end note
-note right of Visual #FFE6B0
-  Planned shot/scene and face analysis (US-206, US-207).
-  docs/roadmap/phases/phase-2-perception-editing-core.md:156
-  Current visual sections remain not_available.
-end note
-Viewer -> API : GET /projects/{p}/media/{m}/analysis
-API -> PG : Authorize and read current MediaAnalysis
-API --> Viewer : Versioned document
 @enduml

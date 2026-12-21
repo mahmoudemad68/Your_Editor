@@ -1,7 +1,7 @@
 @startuml sequence_agent_loop
 ' Sources: apps/api/src/presentation/agent-runs.controller.ts:46, workers/agent-worker/src/index.ts:37,
 ' workers/agent-worker/src/controlled.ts:34, packages/agent-core/src/runtime.ts:9,
-' packages/agent-core/src/runtime.ts:39, packages/agent-core/src/loop.ts:52,
+' packages/agent-core/src/runtime.ts:39, packages/agent-core/src/postgres.ts:270, packages/agent-core/src/loop.ts:52,
 ' packages/agent-core/src/postgres.ts:885, packages/agent-core/src/provider-http.ts:397,
 ' packages/tool-sdk/src/executor.ts:158, packages/tool-sdk/src/executor.ts:438,
 ' docs/contracts/agent-runs.md:36, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
@@ -15,12 +15,13 @@ participant "ToolExecutor" as SDK
 database "PostgreSQL\nAgentRun, Timeline and audit" as PG
 
 alt Current production composition
-  Creator -> API : Start AgentRun with idempotency key\nand optional Timeline hash
-  API -> PG : Authorize and capture immutable source basis
-  API -> BullMQ : Publish AgentRun job (recoverable from durable admission)
+  Creator -> API : POST /projects/{p}/agent-runs\n(idempotencyKey [, timelineId, stateSha256])
+  API -> PG : Authorize Owner/Editor; persist run,\nsource basis and durable job admission
+  API -> BullMQ : Enqueue AgentRun job (recovery republishes)
+  API --> Creator : 201 AgentRun view (Pending)
   BullMQ --> Worker : Reserve job
   Worker -> PG : Claim lease; Pending → Observing → Planning
-  Worker -> PG : AgentRun Failed: PLANNER_NOT_CONFIGURED
+  Worker -> PG : AgentRun Failed: PLANNER_NOT_CONFIGURED\n(EXECUTION_UNCONFIRMED if found past Planning)
 else Current controlled qualification composition
   note over Worker,Model
     Trusted, isolated entry point. Model evidence must be

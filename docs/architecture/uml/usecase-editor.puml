@@ -1,100 +1,66 @@
 @startuml usecase_editor
-' Sources: docs/architecture/use-case-diagram.md:5, docs/requirements/use-cases.md:17, docs/requirements/use-cases.md:23,
-' docs/requirements/use-cases.md:35, docs/requirements/use-cases.md:53, docs/requirements/use-cases.md:101,
-' apps/api/src/application/timeline-exports.ts:47, apps/api/src/presentation/timeline-captions.controller.ts:37,
-' apps/api/src/application/uploads.ts:118, docs/contracts/transcription-analysis.md:21,
-' docs/contracts/agent-runs.md:3, docs/ui/discovery.md:229, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129,
-' docs/roadmap/phases/phase-5-advanced-autonomy.md:174,
-' docs/requirements/use-cases.md:29, docs/requirements/use-cases.md:59, docs/requirements/use-cases.md:71,
-' docs/requirements/use-cases.md:77, docs/requirements/use-cases.md:83, docs/requirements/use-cases.md:95,
-' docs/requirements/use-cases.md:107
-' External Asset Providers actor: docs/requirements/use-cases.md:15
+' Sources: docs/architecture/use-case-diagram.md:5, docs/architecture/use-case-diagram.md:34,
+' docs/requirements/use-cases.md:9, docs/requirements/use-cases.md:17, docs/requirements/use-cases.md:23,
+' docs/requirements/use-cases.md:29, docs/requirements/use-cases.md:35, docs/requirements/use-cases.md:41,
+' docs/requirements/use-cases.md:53, docs/requirements/use-cases.md:65, docs/requirements/use-cases.md:101,
+' apps/api/src/presentation/auth.controller.ts:93, apps/api/src/presentation/projects.controller.ts:42,
+' apps/api/src/presentation/uploads.controller.ts:27, apps/api/src/presentation/media.controller.ts:50,
+' apps/api/src/presentation/timeline-editor.controller.ts:42,
+' apps/api/src/presentation/timeline-captions.controller.ts:37,
+' apps/api/src/presentation/timeline-captions.controller.ts:93,
+' apps/api/src/application/timeline-exports.ts:47, packages/domain/src/modules/projects/project.ts:134,
+' apps/api/src/presentation/health.controller.ts:14, docs/ui/discovery.md:133, docs/ui/discovery.md:163
 !pragma layout smetana
-left to right direction
-title EditAgent editor use cases
-
-actor "Creator" as Creator
-actor "Project Owner" as Owner
-actor "Viewer" as Viewer
-actor "Admin" as Admin
-actor "External Asset Providers" as Stock <<planned>> #FFE6B0
-
-rectangle EditAgent {
-  actor "AI Agent" as Agent <<secondary>>
-  usecase "UC-02 Manage membership and roles" as Membership
-  usecase "UC-15 Administer the deployment" as Ops
-  usecase "UC-04 Upload and validate a MediaAsset" as Upload
-  usecase "Validate and inspect source" as Validate
-  usecase "UC-05 Inspect media and play a proxy" as Playback
-  usecase "UC-06 Analyse a MediaAsset" as Analysis
-  usecase "UC-07 Edit the Timeline" as Edit
-  usecase "Add or style timed captions" as Captions
-  usecase "Undo an eligible caption edit" as Undo
-  usecase "Request render or export" as Render
-  usecase "UC-09 Render and download" as Download
-  usecase "UC-08 Produce a short-form edit" as Propose <<planned>> #FFE6B0
-  usecase "Review a plan before execution" as Review <<planned>> #FFE6B0
-  usecase "UC-13 Acquire an external resource" as Assets <<planned>> #FFE6B0
-  usecase "UC-01 Sign in" as SignIn
-  usecase "UC-03 Create and configure a Project" as CreateProject
-  usecase "UC-10 Review and refine" as Refine <<planned>> #FFE6B0
-  usecase "UC-11 Revise in natural language" as Revise <<planned>> #FFE6B0
-  usecase "UC-12 Insert a local asset" as LocalAsset <<planned>> #FFE6B0
-  usecase "UC-14 Generate a Component" as Component <<planned>> #FFE6B0
-  usecase "UC-16 Apply a BrandKit" as BrandKit <<planned>> #FFE6B0
+title EditAgent use cases for people
+skinparam usecase {
+  BackgroundColor<<planned>> #FFE6B0
+  BackgroundColor<<partial>> #E3F0FF
 }
+
+actor "Admin" as Admin
+actor "Viewer" as Viewer
+actor "Creator" as Creator
+actor "Owner" as Owner
+
+rectangle "EditAgent" {
+  usecase "UC-01 Sign in" as SignIn
+  usecase "UC-02 Manage membership\nand roles" as Membership <<partial>>
+  usecase "UC-03 Create and configure\na Project" as CreateProject
+  usecase "UC-04 Upload and validate\na MediaAsset" as Upload
+  usecase "Validate and inspect\nthe stored source" as Validate
+  usecase "UC-05 Inspect media\nand play a proxy" as Playback
+  usecase "UC-07 Edit the Timeline" as Edit
+  usecase "Add or style\ntimed captions" as Captions
+  usecase "Undo an eligible\ncaption edit" as Undo
+  usecase "UC-09 Render and download" as Download
+  usecase "UC-15 Administer\nthe deployment" as Ops <<planned>>
+}
+
 Owner --|> Creator
 Owner -- Membership
-Admin -- Ops
 Creator -- SignIn
-Viewer -- SignIn
-Admin -- SignIn
 Creator -- CreateProject
-Creator -- Revise
-Creator -- LocalAsset
 Creator -- Upload
 Creator -- Playback
 Creator -- Edit
-Creator -- Render
-Creator -- Propose
-Creator -- Review
+Creator -- Download
+Viewer -- SignIn
 Viewer -- Playback
 Viewer -- Download
-Creator -- Download
+Admin -- SignIn
+Admin -- Ops
 Upload ..> Validate : <<include>>
-Captions ..> Edit : <<extend>>\n[caption operation selected]
-Undo ..> Edit : <<extend>>\n[eligible caption receipt]
-Agent ..> Propose
-Agent ..> Analysis
-Agent ..> Assets
-Agent ..> Refine
-Agent ..> Revise
-Agent ..> LocalAsset
-Agent ..> Component
-Agent ..> BrandKit
-Stock -- Assets
-Review ..> Propose : <<extend>>\n[proposal offered for review]
+Captions ..> Edit : <<extend>>\n[caption operation]
+Undo ..> Edit : <<extend>>\n[eligible receipt]
 
-note right of Analysis
-  Validated sources trigger current analysis automatically.
-  Agent-initiated analysis belongs to the target use case (UC-06).
-end note
-note left of Review #FFF0CB
-  Production proposal and review plan:
-  docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
-  docs/ui/discovery.md:229
-end note
-note right of Assets #FFF0CB
-  External sourcing is advanced scope.
-  docs/roadmap/phases/phase-5-advanced-autonomy.md:174
-end note
 legend bottom left
-  Planned use-case catalogue entries
-  UC-08  docs/requirements/use-cases.md:59
-  UC-10  docs/requirements/use-cases.md:71
-  UC-11  docs/requirements/use-cases.md:77
-  UC-12  docs/requirements/use-cases.md:83
-  UC-14  docs/requirements/use-cases.md:95
-  UC-16  docs/requirements/use-cases.md:107
+  Creator means the person acting as Owner or Editor on a Project.
+  UC-09: an Owner or Editor requests a render; a Viewer only reads
+  and downloads completed exports (timeline-exports.ts:47).
+  Blue <<partial>> UC-02: grant and revoke exist in the domain
+  (project.ts:134); there is no HTTP route (docs/ui/discovery.md:133).
+  Amber <<planned>> UC-15: only /health and /ready exist; the admin
+  API and screens are planned (docs/ui/discovery.md:163).
+  Agent and planned editing use cases: usecase-agent.puml.
 endlegend
 @enduml

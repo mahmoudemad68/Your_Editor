@@ -1,66 +1,75 @@
 @startuml deployment
-' Sources: compose.yaml:43, compose.yaml:86, compose.yaml:205, compose.yaml:247,
-' compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:411, compose.yaml:465,
-' compose.staging.yaml:1, .github/workflows/ci.yml:345, .github/workflows/e2e.yml:26,
-' .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:304,
-' .github/workflows/supply-chain.yml:384, docs/release/README.md:20, docs/release/README.md:30,
-' docs/release/README.md:40, docs/operations/seaweedfs-object-storage.md:5
+' Sources: compose.yaml:43, compose.yaml:66, compose.yaml:86, compose.yaml:133, compose.yaml:169, compose.yaml:205,
+' compose.yaml:247, compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388,
+' compose.yaml:411, compose.yaml:432, compose.yaml:465, compose.yaml:560, compose.staging.yaml:1,
+' .github/workflows/ci.yml:17, .github/workflows/ci.yml:278, .github/workflows/ci.yml:345,
+' .github/workflows/e2e.yml:26, .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:152,
+' .github/workflows/supply-chain.yml:270, .github/workflows/supply-chain.yml:304,
+' .github/workflows/supply-chain.yml:354, .github/workflows/supply-chain.yml:384, docs/release/README.md:20,
+' docs/release/README.md:30, docs/release/README.md:40, docs/operations/seaweedfs-object-storage.md:5
 !pragma layout smetana
 title Compose, GitHub Actions and planned staging
+skinparam node {
+  BackgroundColor<<planned>> #FFE6B0
+}
 
-node "Local Docker host" as Dev {
-  node "Compose stack" as Compose {
-    node "web / api" as Apps
-    node "media-worker / ai-worker / agent-worker" as Workers
-    node "render-worker" as Render
-    node "render-executor\nnetwork_mode: none" as Executor
-    node "postgres / redis" as Data
-    node "SeaweedFS\nS3 gateway + master / filer / volume" as Store
-    Apps -- Data : SQL / Redis
-    Workers -- Data : SQL / Redis
-    Render -- Data : SQL / Redis
-    Apps -- Store : S3
-    Workers -- Store : media / analysis S3
-    Render -- Store : S3
-    Render -- Executor : Unix socket and scratch
+node "Developer machine" as Dev <<device>> {
+  node "Browser" as Client <<executionEnvironment>>
+  node "Docker Compose" as Compose <<executionEnvironment>> {
+    artifact "web, api" as Apps
+    artifact "media-worker,\nai-worker" as Workers
+    artifact "agent-worker" as Agent
+    artifact "render-worker\n(network render_control)" as Render
+    artifact "render-executor\n(network_mode: none)" as Executor
+    artifact "postgres, redis" as Data
+    artifact "seaweed-s3, -filer,\n-master, -volume" as Store
   }
 }
-actor "Browser" as Client
-Client --> Apps : development HTTP
-Client --> Store : loopback S3 presigned PUT/GET
+node "User browser" as Visitor <<device>>
+Client -- Apps : HTTP localhost
+Client -- Store : presigned S3, loopback
+Apps -- Data
+Workers -- Data
+Agent -- Data
+Render -- Data
+Apps -- Store
+Workers -- Store
+Render -- Store
+Render -- Executor : Unix socket,\ntmpfs scratch
 
-node "GitHub Actions runners" as CI {
-  artifact "ci (repository + real ASR)\nwalking-skeleton (disposable Compose)" as Tests
-  artifact "supply-chain-security\nscans and SBOM evidence" as Scan
-  artifact "release-authorization + publish" as Publish
-  artifact "staging workflow job\nprotected environment" as CD
+node "GitHub Actions runners" as CI <<executionEnvironment>> {
+  artifact "ci: repository + real-asr\nwalking-skeleton" as Tests
+  artifact "images: build and scan\nsupply-chain-security" as Scan
+  artifact "release-authorization" as Auth
+  artifact "publish: push scanned\nbytes by digest" as Publish
+  artifact "release: manifest and\nrelease-bundle.tar.gz" as Release
+  artifact "staging job\n(environment: staging)" as CD
 }
-node "GHCR" as Registry
-Scan --> Publish : scans must pass
-Publish --> Registry : scanned image bytes by immutable digest
-Publish --> CD : accepted release bundle (SHA)
-note right of Publish
-  Publication requires push to refs/heads/main,
-  RELEASE_HOLD=false and RELEASE_PUBLICATION_ENABLED=true.
-  Variables are case-sensitive. Unset values fail closed.
-end note
-note right of CD
-  Also requires STAGING_CD_ENABLED=true, environment
-  reviewers with self-review prevented, and staging secrets.
-  These controls guard the implemented workflow.
-end note
+node "GHCR registry" as Registry
+Scan ..> Publish : scans must pass
+Auth ..> Publish : authorized == 1
+Publish -- Registry : SHA tag, digest
+Publish ..> Release
+Release ..> CD : accepted bundle
+Auth ..> CD : staging_authorized == 1
 
-node "Live staging host" as Stage <<planned>> #FFE6B0 {
-  node "Owner-provisioned HTTPS ingress\nfor web and public S3" as Edge <<planned>> #FFE6B0
-  node "Digest-pinned Compose stack\nbase + staging override" as Prod <<planned>> #FFE6B0
+node "Staging host" as Stage <<planned>> {
+  node "HTTPS ingress\nfor web and S3" as Edge <<planned>>
+  node "Compose: base +\nstaging override,\ndigest-pinned" as Prod <<planned>>
 }
-Client --> Edge : HTTPS
-Edge --> Prod : loopback web / S3
-CD --> Prod : SSH, host lock, immutable bundle, smoke
-Registry --> Prod : pull exact digests
-note bottom of Stage #FFE6B0
-  Live deployment and ingress/TLS are Owner-gated.
-  The repo ships staging configuration and release scripts.
-  docs/release/README.md:20, :30, :40
-end note
+Visitor -- Stage : HTTPS via ingress
+Edge -- Prod : loopback
+CD -- Prod : SSH, host lock, smoke
+Registry -- Prod : pull exact digests
+
+legend bottom left
+  Publication needs a push to refs/heads/main with RELEASE_HOLD=false and
+  RELEASE_PUBLICATION_ENABLED=true (case-exact); unset values fail closed.
+  Staging also needs STAGING_CD_ENABLED=true, the staging environment with
+  required reviewers and self-review prevented, and its secrets.
+  The workflow, override and scripts exist. A live staging host and its
+  TLS ingress are planned and Owner-gated (docs/release/README.md:20, :30, :40).
+  Local Compose: render-worker joins only the internal render_control
+  network, which postgres, redis and seaweed-s3 also join.
+endlegend
 @enduml

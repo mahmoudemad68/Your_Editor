@@ -1,0 +1,65 @@
+@startuml usecase_agent
+' Sources: docs/architecture/use-case-diagram.md:5, docs/architecture/use-case-diagram.md:34,
+' docs/requirements/use-cases.md:9, docs/requirements/use-cases.md:47, docs/requirements/use-cases.md:59,
+' docs/requirements/use-cases.md:71, docs/requirements/use-cases.md:77, docs/requirements/use-cases.md:83,
+' docs/requirements/use-cases.md:89, docs/requirements/use-cases.md:95, docs/requirements/use-cases.md:107,
+' apps/api/src/presentation/media-analysis.controller.ts:78, apps/api/src/presentation/agent-runs.controller.ts:46,
+' packages/agent-core/src/runtime.ts:28, docs/ui/discovery.md:229,
+' docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129, docs/roadmap/phases/phase-5-advanced-autonomy.md:174
+!pragma layout smetana
+title EditAgent use cases with the AI Agent
+skinparam usecase {
+  BackgroundColor<<planned>> #FFE6B0
+}
+skinparam actor {
+  BackgroundColor<<planned>> #FFE6B0
+}
+
+actor "Creator" as Creator
+rectangle "EditAgent" {
+  usecase "UC-06 Analyse a MediaAsset" as Analysis
+  usecase "UC-08 Produce a\nshort-form edit" as Propose <<planned>>
+  usecase "Review a plan\nbefore execution" as Review <<planned>>
+  usecase "UC-10 Review and refine" as Refine <<planned>>
+  usecase "UC-11 Revise in\nnatural language" as Revise <<planned>>
+  usecase "UC-12 Insert a local asset" as LocalAsset <<planned>>
+  usecase "UC-13 Acquire an\nexternal resource" as Assets <<planned>>
+  usecase "UC-14 Generate a Component" as Component <<planned>>
+  usecase "UC-16 Apply a BrandKit" as BrandKit <<planned>>
+}
+actor "AI Agent" as Agent <<secondary>>
+actor "External Asset\nProviders" as Stock <<planned>>
+
+Creator -- Propose
+Creator -- Revise
+Creator -- LocalAsset
+Review ..> Propose : <<extend>>\n[plan offered]
+Analysis -- Agent
+Propose -- Agent
+Refine -- Agent
+Revise -- Agent
+LocalAsset -- Agent
+Assets -- Agent
+Component -- Agent
+BrandKit -- Agent
+Assets -- Stock
+
+legend bottom left
+  The AI Agent is a secondary actor implemented inside EditAgent
+  (docs/architecture/use-case-diagram.md:5). Production AgentRuns
+  stop at PLANNER_NOT_CONFIGURED (packages/agent-core/src/runtime.ts:28).
+  UC-06 today: a validated source triggers analysis automatically and
+  the API offers an analyzer retry; Agent-initiated analysis is planned.
+  Amber <<planned>>, with plan citations:
+  UC-08  docs/requirements/use-cases.md:59
+  Review a plan  docs/ui/discovery.md:229 (AI-07),
+     docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129 (US-305)
+  UC-10  docs/requirements/use-cases.md:71
+  UC-11  docs/requirements/use-cases.md:77
+  UC-12  docs/requirements/use-cases.md:83
+  UC-13  docs/requirements/use-cases.md:89,
+     docs/roadmap/phases/phase-5-advanced-autonomy.md:174 (US-507)
+  UC-14  docs/requirements/use-cases.md:95
+  UC-16  docs/requirements/use-cases.md:107
+endlegend
+@enduml
