@@ -355,6 +355,7 @@ export const editorArabicCopy = {
   "Licensing, upload, quarantine approval and generated components are planned.":
     "الترخيص والرفع والموافقة على الأصول المحجوزة وإنشاء المكوّنات قيد التخطيط.",
   "Loading sample asset review…": "جارٍ تحميل مراجعة الأصول التجريبية…",
+  "The sample asset review could not be loaded.": "تعذّر تحميل مراجعة الأصول التجريبية.",
   "Sample approved": "اعتُمدت العيّنة",
   "Sample rejected": "رُفضت العيّنة",
   "Sample pending review": "العيّنة بانتظار المراجعة",
