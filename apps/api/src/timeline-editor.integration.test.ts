@@ -302,6 +302,11 @@ test(
       );
       assert.equal((await store.load(project, timeline)).stateSha256, current.stateSha256);
       revoke = false;
+      // The revocation above demoted the editor for good; later checks need a real editor.
+      await pool.query(
+        "UPDATE project_memberships SET role='editor' WHERE project_id=$1 AND user_id=$2",
+        [project, editorId],
+      );
       const request = {
         stateSha256: current.stateSha256,
         requestId: "req_" + randomBytes(16).toString("hex"),
@@ -1035,6 +1040,16 @@ async function checkTwoEditorCaptionUndo(p: {
 }) {
   const { pool, store, media, now, owner, editor, viewer, stranger, project, other, source } = p;
   const { base, headers, post, newId } = p;
+  // Precondition: B is a real editor here, not left demoted by an earlier membership check.
+  const roleOf = async (actor: UserId) =>
+    (
+      await pool.query("SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2", [
+        project,
+        actor,
+      ])
+    ).rows[0]?.role as string | undefined;
+  assert.equal(await roleOf(owner), "owner");
+  assert.equal(await roleOf(editor), "editor");
   // A second validated source with Small analysis, so each editor owns one caption track.
   const second = mediaAssetId(newId()),
     secondSha = "f".repeat(64);
