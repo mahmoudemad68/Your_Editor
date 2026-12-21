@@ -4,7 +4,8 @@
 ' packages/domain/src/modules/editing/captions.ts:7, packages/domain/src/modules/editing/captions.ts:39,
 ' packages/domain/src/modules/editing/captions.ts:44, packages/domain/src/modules/editing/commands.ts:23,
 ' packages/domain/src/modules/editing/commands.ts:71, apps/api/src/infrastructure/postgres-timeline-store.ts:28,
-' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/src/infrastructure/postgres-caption-edits.ts:252,
+' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/src/infrastructure/postgres-caption-edits.ts:253,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:315,
 ' apps/api/src/infrastructure/postgres-timeline-renders.ts:71, apps/api/src/application/timeline-exports.ts:13,
 ' docs/contracts/timed-captions.md:66, docs/contracts/rendering.md:19, docs/architecture/adr/008-integer-time.md:15
 !pragma layout smetana
@@ -155,5 +156,7 @@ end note
 note right of R
   The receipt is undo-eligible for userB only
   while result_sha256 equals the saved stateSha256.
+  GET .../captions/undo-target then returns its id
+  to userB (newest such receipt) and null to others.
 end note
 @enduml

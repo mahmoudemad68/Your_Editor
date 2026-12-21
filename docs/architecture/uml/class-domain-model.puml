@@ -16,6 +16,8 @@
 ' packages/domain/src/modules/jobs/job.ts:70, packages/domain/src/modules/jobs/job-attempt.ts:21,
 ' apps/api/src/application/timeline-editor.ts:19, apps/api/src/application/timeline-exports.ts:13,
 ' apps/api/src/infrastructure/postgres-timeline-store.ts:28, apps/api/src/infrastructure/postgres-timeline-renders.ts:42,
+' apps/api/src/infrastructure/postgres-timeline-renders.ts:49, apps/api/src/infrastructure/postgres-timeline-renders.ts:74,
+' packages/domain/src/modules/jobs/job.ts:83,
 ' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/architecture/adr/008-integer-time.md:15,
 ' packages/domain/src/kernel/clock.ts:11
 !pragma layout smetana
@@ -179,6 +181,7 @@ package "Jobs and export" {
     attemptCount: integer
     timeoutMs: integer [0..1]
     maxAttempts: integer [0..1]
+    payload: JSON object
   }
   class JobAttempt {
     attemptNumber: integer
@@ -227,7 +230,7 @@ Receipt --> "0..1" InverseCommand : inverse
 Receipt ..> StoredTimeline : basis and result stateSha256
 Job "1" *-- "0..*" JobAttempt
 Export ..> Job : projection of render job
-Export ..> Timeline : frozen snapshot
+Job ..> Timeline : payload.props.timeline\n(frozen snapshot, render jobs)
 
 legend bottom right
   StoredTimeline.stateSha256 is the Timeline revision token for

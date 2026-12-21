@@ -1,6 +1,7 @@
 @startuml state_job_lifecycle
 ' Sources: packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job.ts:22,
-' packages/domain/src/modules/jobs/job.ts:118, packages/domain/src/modules/jobs/job.ts:155,
+' packages/domain/src/modules/jobs/job.ts:25, packages/domain/src/modules/jobs/job.ts:118,
+' packages/domain/src/modules/jobs/job.ts:155, packages/domain/src/modules/jobs/job.ts:163,
 ' packages/job-queue/src/application/run-job.ts:109, packages/job-queue/src/application/run-job.ts:115,
 ' packages/job-queue/src/application/run-job.ts:185, packages/job-queue/src/application/run-job.ts:203,
 ' packages/job-queue/src/application/run-job.ts:389, packages/job-queue/src/application/run-job.ts:426,
@@ -20,7 +21,7 @@ Running --> Retrying : transient failure or timeout [attempts remain]
 Running --> Retrying : abandoned attempt recovered [attempts remain]
 Running --> Failed : permanent error, invalid envelope\nor attempts exhausted / dead-letter
 Retrying --> Running : reserve again / increment attempt
-Retrying -[dashed]-> Failed : invalid envelope\n[Python ai-worker]
+Retrying --> Failed : fail(reason) / legal move;\nalso the Python invalid-envelope SQL
 Queued -[dashed]-> Failed : invalid envelope\n[Python ai-worker]
 Queued --> Cancelled : cancel request
 Retrying --> Cancelled : cancel request
@@ -34,8 +35,10 @@ legend bottom right
   Running -> Completed | Failed | Retrying | Cancelled;
   Retrying -> Running | Failed | Cancelled. Terminal states have none.
   The TypeScript runner moves Queued/Retrying through Running before Failed.
-  Dashed: the Python ai-worker SQL writes Failed straight from Queued or
-  Retrying (job_history.py:259). The aggregate forbids Queued -> Failed.
+  Solid: legal aggregate moves. The Python ai-worker SQL writes Failed
+  straight from Queued or Retrying (job_history.py:259); from Retrying
+  that is a legal move (job.ts:25). Dashed: only Queued -> Failed, which
+  the aggregate forbids and only that Python SQL performs.
   Timeout aborts with JobTimeoutError. Lock loss or an unconfirmed
   execution leaves settlement to recovery. Terminal rows precede the
   broker acknowledgement. BullMQ backs off retries exponentially.

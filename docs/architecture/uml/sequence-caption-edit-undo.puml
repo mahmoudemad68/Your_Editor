@@ -1,80 +1,132 @@
 @startuml sequence_caption_edit_undo
 ' Sources: apps/api/src/presentation/timeline-captions.controller.ts:37,
 ' apps/api/src/presentation/timeline-captions.controller.ts:40, apps/api/src/presentation/timeline-captions.controller.ts:49,
-' apps/api/src/presentation/timeline-captions.controller.ts:93, apps/api/src/infrastructure/postgres-caption-edits.ts:103,
-' apps/api/src/infrastructure/postgres-caption-edits.ts:123, apps/api/src/infrastructure/postgres-caption-edits.ts:181,
-' apps/api/src/infrastructure/postgres-caption-edits.ts:206, apps/api/src/infrastructure/postgres-caption-edits.ts:252,
-' apps/api/src/infrastructure/postgres-caption-edits.ts:292, apps/web/src/presentation/caption-controls.tsx:108,
-' apps/web/src/presentation/caption-controls.tsx:120, apps/web/src/presentation/caption-controls.tsx:135,
-' apps/web/src/composition/editor-proxy.ts:37, apps/api/migrations/0024_timed_caption_commands.sql:3,
-' docs/contracts/timed-captions.md:166
+' apps/api/src/presentation/timeline-captions.controller.ts:54, apps/api/src/presentation/timeline-captions.controller.ts:68,
+' apps/api/src/presentation/timeline-captions.controller.ts:71, apps/api/src/presentation/timeline-captions.controller.ts:111,
+' apps/api/src/application/timeline-captions.ts:36, apps/api/src/application/timeline-captions.ts:39,
+' apps/api/src/application/timeline-captions.ts:50, apps/api/src/application/caption-undo-eligibility.ts:22,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:61, apps/api/src/infrastructure/postgres-caption-edits.ts:104,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:124, apps/api/src/infrastructure/postgres-caption-edits.ts:182,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:207, apps/api/src/infrastructure/postgres-caption-edits.ts:253,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:272, apps/api/src/infrastructure/postgres-caption-edits.ts:315,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:326, apps/api/src/infrastructure/postgres-caption-edits.ts:340,
+' apps/api/src/presentation/project-exception.filter.ts:80, apps/api/src/presentation/project-exception.filter.ts:90,
+' apps/web/src/app/api/projects/[projectId]/editor/[[...path]]/route.ts:5,
+' apps/web/src/composition/editor-proxy.ts:37, apps/web/src/composition/editor-proxy.ts:67,
+' apps/web/src/composition/editor-proxy.ts:101, apps/web/src/composition/editor-proxy.ts:127,
+' apps/web/src/presentation/caption-controls.tsx:105, apps/web/src/presentation/caption-controls.tsx:113,
+' apps/web/src/presentation/caption-controls.tsx:129, apps/web/src/presentation/caption-controls.tsx:165,
+' apps/web/src/presentation/caption-controls.tsx:189, apps/web/src/presentation/caption-controls.tsx:201,
+' apps/web/src/presentation/caption-undo.ts:34,
+' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/contracts/timed-captions.md:166,
+' docs/contracts/timed-captions.md:195
 <style>
 root {
   Margin 5
 }
 </style>
-title Caption compare-and-swap and guarded undo
+title Caption compare-and-swap, caller-specific undo target and guarded undo
 actor Editor
-participant "Browser\n(through BFF editor proxy)" as Web
-participant "Captions API\nPostgresCaptionEdits" as API
+participant "Browser\ncaption controls" as Web
+participant "BFF\nproxyEditor" as BFF
+participant "TimelineCaptions\nController" as Ctl
+participant "TimelineCaptions\n(application)" as Svc
+participant "PostgresCaptionEdits\n(adapter)" as API
 participant "ToolExecutor\ncaption tool" as Tool
 participant "Editing domain" as Domain
 database PostgreSQL as PG
 
+== Caption edit (compare-and-swap) ==
 Editor -> Web : Add timed captions or change style
-opt add
-  Web -> API : GET .../captions/sources/{assetId}
-  API --> Web : sourceSha256, analysisSha256
-end
-Web -> API : POST .../captions or .../captions/{captionId}/style\n(requestId, stateSha256, input)
+Web -> BFF : (add only) GET /api/.../editor/{t}/captions/sources/{assetId},\nthen POST .../captions or .../captions/{captionId}/style
+BFF -> Ctl : Fixed route allowlist; forwards cookie,\nCSRF header and request id
+Ctl -> Svc : source() for add, then execute(actor, project, timeline,\n{requestId, stateSha256, operation, input})
+Svc -> API : Delegates unchanged
 API -> PG : Authorize Owner/Editor; find receipt for\n(project, actor, requestId)
 alt receipt exists with other input or not committed
-  API --> Web : 409 Conflict
+  API --> Ctl : TimelineConflict
 else matching committed receipt (replay)
-  API --> Web : Current Timeline and stateSha256
+  API --> Ctl : Current Timeline and stateSha256
 else new request
   API -> PG : Lock Timeline at stateSha256,\ninsert admitted receipt
   alt stale basis or competing admission
-    API --> Web : 409 Conflict
+    API --> Ctl : TimelineConflict
   else admitted
     API -> Tool : executeWithIdentity(derived execution id)
     Tool -> PG : Check permissions, read Timeline and evidence
     Tool --> API : One validated command proposal
     alt ToolError or proposal mismatch
-      API --> Web : 409 Conflict
+      API --> Ctl : TimelineConflict
     else proposal matches request and basis
       API -> PG : Relock Timeline at stateSha256, lock\nadmitted receipt; recheck evidence for add
       API -> Domain : applyCommand(current, command)
       Domain --> API : Timeline and inverse
       API -> PG : Save snapshot and new hash; receipt committed\nwith command, inverse and result hash
-      API --> Web : Updated Timeline and stateSha256
+      API --> Ctl : Updated Timeline and stateSha256
     end
   end
 end
+Ctl --> BFF : 200, or 409 for TimelineConflict,\n404 for ProjectNotFoundError
+BFF --> Web : {ok, data} or {ok: false, status, fixed message}
+Web -> Web : On success: show the saved revision\nand ask for the undo target again
 
-== Find an undo candidate and attempt undo ==
-Editor -> Web : Undo caption edit
-Web -> API : GET .../captions/history
-API -> PG : Receipts for the Timeline, newest first, limit 100
-API --> Web : id, operation, status, createdAt
-Web -> Web : Pick first committed receipt
-opt committed candidate found
-  Web -> API : POST .../captions/{commandId}/undo (stateSha256)
-  API -> PG : Lock Timeline at stateSha256; lock receipt\nfor same actor, project and Timeline
-  alt receipt committed and result hash equals stateSha256
-    API -> Domain : applyInverse(current, receipt.inverse)
-    Domain --> API : Restored Timeline
-    API -> PG : Save restored snapshot and hash,\nmark receipt undone
-    API --> Web : Restored Timeline and stateSha256
-  else stale or ineligible
-    API --> Web : 409 Conflict
-    Web -> API : GET timeline
-    API --> Web : Current Timeline
-    Web --> Editor : "can no longer be undone" when the hash is unchanged
+== Ask for the caller's undo target (each shown revision) ==
+Web -> BFF : GET /api/.../editor/{t}/captions/undo-target\n(key: Timeline id, shown stateSha256, refresh count)
+BFF -> Ctl : GET /projects/{p}/timelines/{t}/captions/undo-target
+Ctl -> Svc : undoTarget(actor, project, timeline)
+Svc -> API : undoTarget(actor, project, timeline)
+API -> PG : Authorize project.read
+alt not a reader, or no such Timeline in the Project
+  API --> Ctl : ProjectNotFoundError
+  Ctl --> BFF : 404
+else reader
+  API -> PG : One statement: current state_sha256 and the caller's newest\ncommitted receipt whose result_sha256 = state_sha256,\nwhile the caller is Owner or Editor
+  API -> PG : Authorize project.read again
+  API -> API : eligibleCaptionUndo(stateSha256, candidates)
+  API --> Ctl : {stateSha256, commandId or null}
+  Ctl --> BFF : 200
+  BFF -> BFF : Keep only stateSha256 (64 hex)\nand commandId (UUIDv7 or null); else 502
+end
+BFF --> Web : {ok, data} or {ok: false, status, fixed message}
+Web -> Web : captionUndo(shown stateSha256, answer)
+alt answer is for the shown revision and names a command
+  Web --> Editor : Undo enabled (ready)
+else commandId null, check failed, or answer for another revision
+  Web --> Editor : Undo disabled with a localized reason\n(none or unknown; checking while pending)
+end
+
+== Undo ==
+Editor -> Web : Undo caption edit (only when ready)
+Web -> BFF : POST /api/.../editor/{t}/captions/{commandId}/undo\n(stateSha256 shown)
+BFF -> Ctl : POST /projects/{p}/timelines/{t}/captions/{commandId}/undo
+Ctl -> Svc : undo(actor, project, timeline, commandId, stateSha256)
+Svc -> API : Delegates unchanged
+API -> PG : Authorize Owner/Editor; lock Timeline at stateSha256;\nlock receipt for same actor, project and Timeline
+alt receipt committed and result hash equals stateSha256
+  API -> Domain : applyInverse(current, receipt.inverse)
+  Domain --> API : Restored Timeline
+  API -> PG : Save restored snapshot and hash,\nmark receipt undone
+  API --> Ctl : Restored Timeline and stateSha256
+  Ctl --> BFF : 200
+  BFF --> Web : Restored Timeline
+  Web -> Web : Show it; ask for the undo target again
+else stale basis, other actor, not committed or other result hash
+  API --> Ctl : TimelineConflict
+  Ctl --> BFF : 409
+  BFF --> Web : {ok: false, 409, EDITOR_CONFLICT}
+  Web -> Web : Ask for the undo target again
+  Web -> BFF : GET /api/.../editor/{t}
+  BFF --> Web : Current Timeline (through controller and store)
+  alt saved hash unchanged
+    Web --> Editor : "This caption edit can no longer be undone."
+  else saved hash changed
+    Web --> Editor : The 409 conflict message; a new action is needed
   end
 end
-note over Web, API
-  No dedicated undo-target route exists on this base;
-  it is pending in PR #122. The client scans history.
+note over Web, Ctl
+  The undo target is advisory. The undo route keeps its own
+  locks and actor, status and hash checks, so a race still
+  returns 409. The client never retries and never reads the
+  shared history (GET .../captions/history) to pick a target.
 end note
 @enduml

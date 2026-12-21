@@ -7,7 +7,8 @@
 ' apps/api/src/presentation/uploads.controller.ts:27, apps/api/src/presentation/media.controller.ts:50,
 ' apps/api/src/presentation/timeline-editor.controller.ts:42,
 ' apps/api/src/presentation/timeline-captions.controller.ts:37,
-' apps/api/src/presentation/timeline-captions.controller.ts:93,
+' apps/api/src/presentation/timeline-captions.controller.ts:54,
+' apps/api/src/presentation/timeline-captions.controller.ts:111,
 ' apps/api/src/application/timeline-exports.ts:47, packages/domain/src/modules/projects/project.ts:134,
 ' apps/api/src/presentation/health.controller.ts:14, docs/ui/discovery.md:133, docs/ui/discovery.md:163
 !pragma layout smetana
@@ -51,7 +52,7 @@ Admin -- SignIn
 Admin -- Ops
 Upload ..> Validate : <<include>>
 Captions ..> Edit : <<extend>>\n[caption operation]
-Undo ..> Edit : <<extend>>\n[eligible receipt]
+Undo ..> Edit : <<extend>>\n[own eligible receipt]
 
 legend bottom left
   Creator means the person acting as Owner or Editor on a Project.
@@ -61,6 +62,9 @@ legend bottom left
   (project.ts:134); there is no HTTP route (docs/ui/discovery.md:133).
   Amber <<planned>> UC-15: only /health and /ready exist; the admin
   API and screens are planned (docs/ui/discovery.md:163).
+  Undo: GET .../captions/undo-target names only the caller's newest
+  committed caption command whose result is the current Timeline
+  (timeline-captions.controller.ts:54); the undo route re-checks it.
   Agent and planned editing use cases: usecase-agent.puml.
 endlegend
 @enduml

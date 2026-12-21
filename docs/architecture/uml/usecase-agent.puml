@@ -4,7 +4,7 @@
 ' docs/requirements/use-cases.md:71, docs/requirements/use-cases.md:77, docs/requirements/use-cases.md:83,
 ' docs/requirements/use-cases.md:89, docs/requirements/use-cases.md:95, docs/requirements/use-cases.md:107,
 ' apps/api/src/presentation/media-analysis.controller.ts:78, apps/api/src/presentation/agent-runs.controller.ts:46,
-' packages/agent-core/src/runtime.ts:28, docs/ui/discovery.md:229,
+' packages/agent-core/src/runtime.ts:33, docs/ui/discovery.md:229,
 ' docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129, docs/roadmap/phases/phase-5-advanced-autonomy.md:174
 !pragma layout smetana
 title EditAgent use cases with the AI Agent
@@ -47,7 +47,7 @@ Assets -- Stock
 legend bottom left
   The AI Agent is a secondary actor implemented inside EditAgent
   (docs/architecture/use-case-diagram.md:5). Production AgentRuns
-  stop at PLANNER_NOT_CONFIGURED (packages/agent-core/src/runtime.ts:28).
+  stop at PLANNER_NOT_CONFIGURED (packages/agent-core/src/runtime.ts:33).
   UC-06 today: a validated source triggers analysis automatically and
   the API offers an analyzer retry; Agent-initiated analysis is planned.
   Amber <<planned>>, with plan citations:
