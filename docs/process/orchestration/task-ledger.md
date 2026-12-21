@@ -3380,7 +3380,7 @@ Local gates did not catch these. The architecture and integration tests live in 
   - **QA-FUQF11-2 (Low):** wrong QA basis or verdict text for #123, #124 and #120. Corrected inline.
   - **QA-FUQF11-3 (Low):** the "update changes lockfiles" re-check rule is ambiguous. The orchestrator's narrower reading (a re-check when the PR's own diff against main changes manifests or lockfiles, or when the update had conflicts) was put to the Owner. AGENTS.md is reworded only on the Owner's instruction.
   - Info: GitHub shows `mahmoudemad68` as the merger, because the agent token is the Owner's account. Classic protection requires only `ci`; the ruleset requires both checks. Some entries are out of order or lack a dated heading. No change made.
-- 2026-12-21 16:40 UTC — **Owner decisions on FU-QF11** (AskUserQuestion):
+- 2026-12-21 18:35 UTC — **Owner decisions on FU-QF11** (AskUserQuestion):
   - **QA-FUQF11-1:** confirmed that only open C/H/M findings against the PR's own change block the standing merge authority. The #122 and #125 merges therefore stand.
   - **QA-FUQF11-3:** confirmed the narrower lockfile re-check reading.
   - Both readings are now written into AGENTS.md §6, as the Owner's current request authorises a policy change.
