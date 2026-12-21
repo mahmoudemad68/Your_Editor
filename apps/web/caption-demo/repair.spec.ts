@@ -72,7 +72,7 @@ test("QA93-F1 real Small captions, rapid edits, restart, boundary cuts and expor
     phase = "caption-tool-persistence";
     await link.click();
     await page.getByRole("button", { name: "Create timeline from video", exact: true }).click();
-    const timeline = page.getByRole("region", { name: "Timeline" });
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
     await expect(timeline).toBeVisible();
     const timelineId = (await timeline.getAttribute("data-timeline-id"))!;
     const original = await timeline.getAttribute("data-timeline-sha256");
