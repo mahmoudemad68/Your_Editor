@@ -3,7 +3,7 @@
 ' apps/api/src/infrastructure/postgres-upload-publication.ts:100, apps/api/src/infrastructure/postgres-upload-publication.ts:130,
 ' packages/job-queue/src/application/publish-media-inspect.ts:35, workers/media-worker/src/handlers/media-jobs.ts:68,
 ' workers/media-worker/src/application/validate-media.ts:28, apps/api/src/presentation/job-events.controller.ts:45,
-' apps/web/src/composition/job-proxy.ts:15, docs/contracts/job-events.md:180, docs/contracts/media-inspection-jobs.md:58
+' apps/web/src/composition/job-proxy.ts:15, docs/contracts/job-events.md:180, docs/contracts/media-inspection-jobs.md:48
 title Single-object upload, inspection and progress
 actor Creator
 participant "Browser / Web BFF" as Web

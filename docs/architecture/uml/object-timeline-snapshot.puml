@@ -65,16 +65,22 @@ object "words : CaptionTrackV1" as CT {
   style.preset = vertical
 }
 object "welcome : CaptionBlockV1" as B1 {
-  source interval = [300000, 1300000)
-  text from words = "Welcome"
+  startUs = "300000"
+  endUs = "1300000"
+  lines = [[{text: "Welcome", startUs: "300000", endUs: "1300000", confidence: null}]]
 }
 object "studio : CaptionBlockV1" as B2 {
-  source interval = [1500000, 2600000)
-  text from words = "أهلاً بكم"
+  startUs = "1500000"
+  endUs = "2600000"
+  lines = [[{text: "أهلاً", startUs: "1500000", endUs: "2050000", confidence: null},
+    {text: "بكم", startUs: "2050000", endUs: "2600000", confidence: null}]]
 }
 object "closing : CaptionBlockV1" as B3 {
-  source interval = [5400000, 7200000)
-  text from words = "See you قريباً"
+  startUs = "5400000"
+  endUs = "7200000"
+  lines = [[{text: "See", startUs: "5400000", endUs: "5900000", confidence: null},
+    {text: "you", startUs: "5900000", endUs: "6350000", confidence: null},
+    {text: "قريباً", startUs: "6350000", endUs: "7200000", confidence: null}]]
 }
 object "latest : Caption command receipt" as R {
   actorId = userB
@@ -85,8 +91,8 @@ object "latest : Caption command receipt" as R {
 object "addWords : AddTimedCaption" as CMD
 object "inverse : InverseCommand" as I {
   type = RestoreTimeline
-  expected digest = currentHash
-  restore digest = priorHash
+  expected = snapshot#currentHash
+  restore = snapshot#priorHash
 }
 object "render : Job" as J {
   subject = project(tour)

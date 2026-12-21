@@ -4,7 +4,7 @@
 ' packages/domain/src/modules/editing/timeline.ts:42, packages/domain/src/modules/editing/timeline.ts:144,
 ' packages/domain/src/modules/editing/timeline.ts:451, packages/domain/src/modules/editing/captions.ts:7,
 ' packages/domain/src/modules/editing/commands.ts:23, packages/domain/src/modules/editing/commands.ts:521,
-' packages/domain/src/modules/jobs/job.ts:19, packages/domain/src/modules/jobs/job-attempt.ts:1,
+' packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job-attempt.ts:1,
 ' apps/api/src/application/timeline-editor.ts:19, apps/api/src/application/timeline-exports.ts:13,
 ' apps/api/src/infrastructure/postgres-timeline-store.ts:28,
 ' apps/api/src/infrastructure/postgres-timeline-renders.ts:34, apps/api/migrations/0024_timed_caption_commands.sql:3,

@@ -5,9 +5,9 @@
 ' packages/analysis-core/src/infrastructure/postgres-analysis.ts:629,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:88,
-' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:225,
+' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:229,
 ' workers/ai-worker/src/editagent_ai_worker/infrastructure/faster_whisper.py:387,
-' apps/api/src/presentation/media-analysis.controller.ts:111, docs/contracts/transcription-analysis.md:21,
+' apps/api/src/presentation/media-analysis.controller.ts:125, docs/contracts/transcription-analysis.md:21,
 ' docs/roadmap/phases/phase-2-perception-editing-core.md:156, docs/roadmap/phases/phase-2-perception-editing-core.md:177
 title Analysis from verified audio to MediaAnalysis
 participant "Media worker / analysis-core" as Media

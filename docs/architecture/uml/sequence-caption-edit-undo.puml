@@ -2,7 +2,7 @@
 ' Sources: apps/api/src/presentation/timeline-captions.controller.ts:37,
 ' apps/api/src/infrastructure/postgres-caption-edits.ts:103, apps/api/src/infrastructure/postgres-caption-edits.ts:181,
 ' apps/api/src/infrastructure/postgres-caption-edits.ts:206, apps/api/src/infrastructure/postgres-caption-edits.ts:252,
-' apps/web/src/presentation/caption-controls.tsx:105, apps/web/src/composition/editor-proxy.ts:37,
+' apps/web/src/presentation/caption-controls.tsx:118, apps/web/src/composition/editor-proxy.ts:37,
 ' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/contracts/timed-captions.md:175
 title Caption compare-and-swap and guarded undo
 actor Editor

@@ -1,5 +1,5 @@
 @startuml sequence_render_export
-' Sources: apps/api/src/presentation/timeline-exports.controller.ts:20, apps/api/src/application/timeline-exports.ts:46,
+' Sources: apps/api/src/presentation/timeline-exports.controller.ts:20, apps/api/src/application/timeline-exports.ts:47,
 ' apps/api/src/infrastructure/postgres-timeline-renders.ts:34, workers/render-worker/src/index.ts:52,
 ' workers/render-worker/src/application/strategy-selection.ts:4, workers/render-worker/src/infrastructure/strategy.ts:31,
 ' workers/render-worker/src/infrastructure/remote-render.ts:40, docs/contracts/rendering.md:9,

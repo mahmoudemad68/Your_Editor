@@ -1,10 +1,10 @@
 @startuml state_job_lifecycle
-' Sources: packages/domain/src/modules/jobs/job.ts:19, packages/domain/src/modules/jobs/job.ts:118,
+' Sources: packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job.ts:118,
 ' packages/domain/src/modules/jobs/job.ts:155, packages/job-queue/src/application/run-job.ts:109,
 ' packages/job-queue/src/application/run-job.ts:185, packages/job-queue/src/application/run-job.ts:230,
 ' packages/job-queue/src/application/run-job.ts:389, packages/job-queue/src/application/run-job.ts:426,
 ' packages/job-queue/src/application/run-job.ts:464, packages/job-queue/src/infrastructure/bullmq-job-queue.ts:73,
-' docs/contracts/job-events.md:58, docs/contracts/media-inspection-jobs.md:40
+' docs/contracts/job-events.md:57, docs/contracts/media-inspection-jobs.md:40
 !pragma layout smetana
 title Durable Job lifecycle (TypeScript job-queue runner)
 
