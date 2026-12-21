@@ -323,12 +323,10 @@ test("live captions display source intervals and bidi text, with exact-hash styl
       target: { value: "orange" },
     });
     assert.equal(
-      (
-        properties("Captions").getByRole("button", {
-          name: "Update caption style",
-        }) as HTMLButtonElement
-      ).disabled,
-      true,
+      properties("Captions")
+        .getByRole("button", { name: "Update caption style" })
+        .getAttribute("aria-disabled"),
+      "true",
     );
     fireEvent.change(properties("Captions").getByLabelText("Text hex value"), {
       target: { value: "#ffeecc" },

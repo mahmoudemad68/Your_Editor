@@ -630,16 +630,18 @@ for (const timelineChanged of [false, true]) {
       const undo = captions.getByRole<HTMLButtonElement>("button", {
         name: "Undo last caption edit",
       });
-      await waitFor(() => assert.equal(undo.disabled, false));
+      await waitFor(() => assert.equal(undo.getAttribute("aria-disabled"), null));
+      undo.focus();
       fireEvent.click(undo);
       const alert = await captions.findByRole("alert");
+      assert.equal(document.activeElement, undo);
       assert.equal(timeline.getAttribute("data-timeline-sha256"), saved.stateSha256);
       assert.deepEqual(writes, [`${timelinePath}/captions/${CLIP}/undo`]);
-      assert.equal(style.disabled, timelineChanged);
+      assert.equal(style.getAttribute("aria-disabled"), "true");
       // The race re-reads both the Timeline and the caller's eligibility; no retry is sent.
       await waitFor(() => assert.equal(targetReads, 2));
       assert.equal(timelineReads, 1);
-      assert.equal(undo.disabled, true);
+      assert.equal(undo.getAttribute("aria-disabled"), "true");
       if (timelineChanged) {
         assert.ok(screen.getByRole("button", { name: "Review saved version" }));
         assert.ok(screen.getByRole("button", { name: "Reload saved timeline" }));
@@ -652,6 +654,7 @@ for (const timelineChanged of [false, true]) {
         fireEvent.change(captions.getByLabelText("Highlight hex value"), {
           target: { value: "#00ff00" },
         });
+        assert.equal(style.getAttribute("aria-disabled"), null);
         fireEvent.click(style);
         await waitFor(() =>
           assert.equal(timeline.getAttribute("data-timeline-sha256"), updated.stateSha256),
@@ -711,7 +714,8 @@ test("caption Undo uses the caller's eligible command, never the newest shared h
     const undo = captions.getByRole<HTMLButtonElement>("button", {
       name: "Undo last caption edit",
     });
-    await waitFor(() => assert.equal(undo.disabled, false));
+    await waitFor(() => assert.equal(undo.getAttribute("aria-disabled"), null));
+    undo.focus();
     fireEvent.click(undo);
     await waitFor(() =>
       assert.equal(timeline.getAttribute("data-timeline-sha256"), undone.stateSha256),
@@ -726,7 +730,8 @@ test("caption Undo uses the caller's eligible command, never the newest shared h
     const reason = await captions.findByText(
       "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
     );
-    assert.equal(undo.disabled, true);
+    assert.equal(undo.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement, undo);
     assert.ok(undo.getAttribute("aria-describedby")?.split(" ").includes(reason.id));
   } finally {
     cleanup();
@@ -773,7 +778,7 @@ for (const language of ["en", "ar"] as const) {
       const region = await screen.findByRole("region", { name: copy.region });
       const captions = within(region);
       const undo = captions.getByRole<HTMLButtonElement>("button", { name: copy.undo });
-      assert.equal(undo.disabled, true);
+      assert.equal(undo.getAttribute("aria-disabled"), "true");
       const reason = await captions.findByText(copy.none);
       assert.equal(reason.getAttribute("dir"), "auto");
       assert.ok(undo.getAttribute("aria-describedby")?.split(" ").includes(reason.id));
@@ -1234,7 +1239,7 @@ test("caption commands name their disabled reason as visible text and descriptio
     "Undo last caption edit",
   ]) {
     const button = within(captions).getByRole("button", { name }) as HTMLButtonElement;
-    assert.equal(button.disabled, true, name);
+    assert.equal(button.getAttribute("aria-disabled"), "true", name);
     const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
     assert.match(reason?.textContent ?? "", /An export is rendering/, name);
   }
