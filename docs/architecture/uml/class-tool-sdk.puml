@@ -1,0 +1,106 @@
+@startuml class_tool_sdk
+' Sources: packages/tool-sdk/src/registry.ts:19, packages/tool-sdk/src/registry.ts:62,
+' packages/tool-sdk/src/registry.ts:77, packages/tool-sdk/src/registry.ts:80, packages/tool-sdk/src/registry.ts:98,
+' packages/tool-sdk/src/executor.ts:14, packages/tool-sdk/src/executor.ts:22, packages/tool-sdk/src/executor.ts:57,
+' packages/tool-sdk/src/executor.ts:94, packages/tool-sdk/src/executor.ts:102, packages/tool-sdk/src/executor.ts:117,
+' packages/tool-sdk/src/executor.ts:438, packages/tool-sdk/src/remote.ts:57, packages/tool-sdk/src/remote.ts:71,
+' packages/tool-sdk/src/infrastructure/postgres.ts:59, packages/tool-sdk/src/infrastructure/postgres.ts:334,
+' packages/tool-sdk/src/caption-tools.ts:122, packages/tool-sdk/src/editing-tools.ts:217,
+' workers/render-worker/src/infrastructure/editing-runtime.ts:78,
+' packages/domain/src/modules/jobs/job-queue.ts:63, packages/domain/src/modules/jobs/job-repository.ts:13
+!pragma layout smetana
+title Tool SDK: executor, registry, authority and audit
+hide empty members
+skinparam classAttributeIconSize 0
+
+package "packages/tool-sdk" as SDK {
+  class ToolExecutor {
+    maximumConcurrency: integer
+    execute(call: ToolCall): ToolExecution
+    executeWithIdentity(executionId, call): ToolExecution
+    recover()
+  }
+  class ToolRegistry {
+    register(manifest, binding)
+    lookup(name, version): RegisteredTool
+    discover(): ToolManifest[]
+  }
+  class RegisteredTool <<value>> {
+    fingerprint: string
+    binding: in-process | remote
+  }
+  class ToolManifest <<value>> {
+    name: string
+    version: string
+    permissions: ToolPermission[]
+    capabilities: ToolCapability[]
+    inputSchema: JsonSchema
+    outputSchema: JsonSchema
+    estimatedCostMicros: number
+    maximumCostMicros: number
+    timeoutMs: number
+    mutating: boolean
+  }
+  interface ITool {
+    start(input, context): OwnedToolRun
+  }
+  interface ToolAuthority {
+    authorize(call, permissions)
+    timeline(projectId, timelineId): Timeline
+  }
+  interface ToolAuditRepository {
+    begin()
+    reserve()
+    finish()
+  }
+  interface RemoteToolDispatcher {
+    start(tool, input, context): OwnedToolRun
+    reconcile(registry, limit)
+  }
+  interface ToolJobLifecycle {
+    enqueue(job)
+    cancel(id)
+  }
+  class ToolExecution <<value>> {
+    record: ExecutionRecord
+    output: unknown
+    commands: EditCommand[]
+  }
+  class CaptionTool
+  class TimelineEditingTool
+  class PostgresToolAuthority
+  class PostgresToolAuditRepository
+  class QueueToolDispatcher
+}
+
+package "packages/domain" as DomainPorts {
+  interface JobQueue
+  interface JobRepository
+}
+
+ToolExecutor --> "1" ToolRegistry
+ToolExecutor --> "1" ToolAuthority
+ToolExecutor --> "1" ToolAuditRepository
+ToolExecutor --> "0..1" RemoteToolDispatcher
+ToolExecutor ..> ToolExecution : returns
+ToolRegistry *-- "0..*" RegisteredTool
+RegisteredTool *-- "1" ToolManifest
+RegisteredTool --> "0..1" ITool : in-process
+ITool <|.. CaptionTool
+ITool <|.. TimelineEditingTool
+ToolAuthority <|.. PostgresToolAuthority
+ToolAuditRepository <|.. PostgresToolAuditRepository
+RemoteToolDispatcher <|.. QueueToolDispatcher
+QueueToolDispatcher --> ToolJobLifecycle
+QueueToolDispatcher --> ToolAuditRepository
+QueueToolDispatcher --> JobRepository
+ToolJobLifecycle ..> JobQueue : wraps enqueueJob
+
+legend bottom left
+  ToolExecution.commands are validated proposals (validateCommands);
+  a separate authorized caller commits Timeline changes.
+  A remote binding names a worker target (media, ai or render);
+  the render worker composes QueueToolDispatcher with an
+  enqueueJob/cancelJob lifecycle (editing-runtime.ts:78).
+endlegend
+@enduml

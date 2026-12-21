@@ -1,0 +1,75 @@
+@startuml deployment
+' Sources: compose.yaml:43, compose.yaml:66, compose.yaml:86, compose.yaml:133, compose.yaml:169, compose.yaml:205,
+' compose.yaml:247, compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388,
+' compose.yaml:411, compose.yaml:432, compose.yaml:465, compose.yaml:560, compose.staging.yaml:1,
+' .github/workflows/ci.yml:17, .github/workflows/ci.yml:278, .github/workflows/ci.yml:345,
+' .github/workflows/e2e.yml:26, .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:152,
+' .github/workflows/supply-chain.yml:270, .github/workflows/supply-chain.yml:304,
+' .github/workflows/supply-chain.yml:354, .github/workflows/supply-chain.yml:384, docs/release/README.md:20,
+' docs/release/README.md:30, docs/release/README.md:40, docs/operations/seaweedfs-object-storage.md:5
+!pragma layout smetana
+title Compose, GitHub Actions and planned staging
+skinparam node {
+  BackgroundColor<<planned>> #FFE6B0
+}
+
+node "Developer machine" as Dev <<device>> {
+  node "Browser" as Client <<executionEnvironment>>
+  node "Docker Compose" as Compose <<executionEnvironment>> {
+    artifact "web, api" as Apps
+    artifact "media-worker,\nai-worker" as Workers
+    artifact "agent-worker" as Agent
+    artifact "render-worker\n(network render_control)" as Render
+    artifact "render-executor\n(network_mode: none)" as Executor
+    artifact "postgres, redis" as Data
+    artifact "seaweed-s3, -filer,\n-master, -volume" as Store
+  }
+}
+node "User browser" as Visitor <<device>>
+Client -- Apps : HTTP localhost
+Client -- Store : presigned S3, loopback
+Apps -- Data
+Workers -- Data
+Agent -- Data
+Render -- Data
+Apps -- Store
+Workers -- Store
+Render -- Store
+Render -- Executor : Unix socket,\ntmpfs scratch
+
+node "GitHub Actions runners" as CI <<executionEnvironment>> {
+  artifact "ci: repository + real-asr\nwalking-skeleton" as Tests
+  artifact "images: build and scan\nsupply-chain-security" as Scan
+  artifact "release-authorization" as Auth
+  artifact "publish: push scanned\nbytes by digest" as Publish
+  artifact "release: manifest and\nrelease-bundle.tar.gz" as Release
+  artifact "staging job\n(environment: staging)" as CD
+}
+node "GHCR registry" as Registry
+Scan ..> Publish : scans must pass
+Auth ..> Publish : authorized == 1
+Publish -- Registry : SHA tag, digest
+Publish ..> Release
+Release ..> CD : accepted bundle
+Auth ..> CD : staging_authorized == 1
+
+node "Staging host" as Stage <<planned>> {
+  node "HTTPS ingress\nfor web and S3" as Edge <<planned>>
+  node "Compose: base +\nstaging override,\ndigest-pinned" as Prod <<planned>>
+}
+Visitor -- Stage : HTTPS via ingress
+Edge -- Prod : loopback
+CD -- Prod : SSH, host lock, smoke
+Registry -- Prod : pull exact digests
+
+legend bottom left
+  Publication needs a push to refs/heads/main with RELEASE_HOLD=false and
+  RELEASE_PUBLICATION_ENABLED=true (case-exact); unset values fail closed.
+  Staging also needs STAGING_CD_ENABLED=true, the staging environment with
+  required reviewers and self-review prevented, and its secrets.
+  The workflow, override and scripts exist. A live staging host and its
+  TLS ingress are planned and Owner-gated (docs/release/README.md:20, :30, :40).
+  Local Compose: render-worker joins only the internal render_control
+  network, which postgres, redis and seaweed-s3 also join.
+endlegend
+@enduml

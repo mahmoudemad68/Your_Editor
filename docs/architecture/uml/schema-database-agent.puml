@@ -1,0 +1,171 @@
+@startuml schema_database_agent
+' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 4 of 4:
+' agent runs and the controlled planning loop.
+' Sources: apps/api/migrations/0022_agent_runs.sql:2, apps/api/migrations/0022_agent_runs.sql:20,
+' apps/api/migrations/0022_agent_runs.sql:33, apps/api/migrations/0023_agent_planning.sql:3,
+' apps/api/migrations/0023_agent_planning.sql:10, apps/api/migrations/0023_agent_planning.sql:22
+' The blue-grey <<ref>> box is a table defined in schema-database-core.puml; only its key is repeated.
+!pragma layout smetana
+title EditAgent PostgreSQL schema after migration 0024: agent runs
+hide circle
+
+package "Referenced from the other schema files" {
+  entity "projects" as projects_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+}
+
+package "Agent" {
+  entity "agent_runs" as agent_runs {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    actor_id : uuid NOT NULL
+    admission_key : text NOT NULL
+    state : text NOT NULL DEFAULT 'Pending'
+    revision : integer NOT NULL DEFAULT 0
+    sequence : integer NOT NULL DEFAULT 0
+    checkpoint : integer NOT NULL DEFAULT 0
+    generation : integer NOT NULL DEFAULT 0
+    stop_reason : text NULL
+    source_timeline_id : uuid NULL
+    source_sha256 : text NULL
+    source_snapshot : jsonb NULL
+    lease_owner : uuid NULL
+    lease_until : timestamptz NULL
+    correlation_id : uuid NOT NULL
+    request_correlation_sha256 : text NOT NULL
+    created_at_ms : bigint NOT NULL
+    updated_at_ms : bigint NOT NULL
+    deadline_at_ms : bigint NOT NULL
+    runtime_driver : text NOT NULL DEFAULT 'infrastructure-v1'
+    planning_stop_reason : text NULL
+    tool_attempts : integer NOT NULL DEFAULT 0
+    .. constraints ..
+    UNIQUE (project_id, actor_id, admission_key)
+    id is UUIDv7; actor_id and source_timeline_id have no FK
+    state IN (Pending, Observing, Planning, Executing, Rendering,
+    Evaluating, Completed, Failed, Cancelled)
+    stop_reason: 9 codes, set exactly when Failed or Cancelled
+    source_timeline_id, source_sha256, source_snapshot set together
+    checkpoint 0 to 64; tool_attempts 0 to 64
+    runtime_driver IN ('infrastructure-v1', 'controlled-loop-v1')
+    planning_stop_reason: 14 codes (0023)
+    .. indexes ..
+    agent_runs_pkey (id)
+    agent_runs_project_id_actor_id_admission_key_key
+    agent_runs_pending (created_at_ms)
+    WHERE state NOT IN ('Completed', 'Failed', 'Cancelled') (partial)
+    .. migrations ..
+    apps/api/migrations/0022_agent_runs.sql:2
+    apps/api/migrations/0023_agent_planning.sql:3
+  }
+
+  entity "agent_steps" as agent_steps {
+    id : uuid NOT NULL PK
+    run_id : uuid NOT NULL FK agent_runs(id)
+    ordinal : integer NOT NULL
+    generation : integer NOT NULL
+    receipt_id : uuid NOT NULL UK
+    tool_name : text NOT NULL
+    tool_version : text NOT NULL
+    input_sha256 : text NOT NULL
+    outcome : text NOT NULL
+    output_sha256 : text NULL
+    duration_ms : integer NULL
+    cost_micros : bigint NULL
+    basis_sha256 : text NULL
+    result_sha256 : text NULL
+    commands : jsonb NULL
+    created_at_ms : bigint NOT NULL
+    finished_at_ms : bigint NULL
+    .. constraints ..
+    UNIQUE (run_id, ordinal); ordinal 0 to 63; generation > 0
+    outcome IN ('running', 'succeeded', 'failed', 'unconfirmed')
+    commands NULL or an array of at most 100
+    receipt_id has no FK; it becomes the tool_executions id
+    trigger agent_step_immutable: identity fixed once running ends
+    .. indexes ..
+    agent_steps_pkey (id); agent_steps_receipt_id_key (receipt_id)
+    agent_steps_run_id_ordinal_key (run_id, ordinal)
+    .. migrations ..
+    apps/api/migrations/0022_agent_runs.sql:20
+  }
+
+  entity "agent_events" as agent_events {
+    id : uuid NOT NULL PK
+    run_id : uuid NOT NULL FK agent_runs(id)
+    sequence : integer NOT NULL
+    event : jsonb NOT NULL
+    .. constraints ..
+    UNIQUE (run_id, sequence); sequence > 0
+    event is an object of at most 16384 bytes matching id, runId, sequence
+    trigger agent_event_immutable: append only
+    .. indexes ..
+    agent_events_pkey (id); agent_events_run_id_sequence_key
+    .. migrations ..
+    apps/api/migrations/0022_agent_runs.sql:33
+  }
+
+  entity "agent_loop_sessions" as agent_loop_sessions {
+    run_id : uuid NOT NULL PK FK agent_runs(id)
+    schema_version : text NOT NULL
+    configuration : jsonb NOT NULL
+    profile_sha256 : text NOT NULL
+    context_snapshot : jsonb NULL
+    plan : jsonb NULL
+    plan_sha256 : text NULL
+    render_receipt_id : uuid NULL
+    render_job_id : uuid NULL
+    render_outcome : text NULL
+    render_output : jsonb NULL
+    .. constraints ..
+    schema_version = '1.0.0'; JSON size limits per column
+    (plan IS NULL) = (plan_sha256 IS NULL)
+    (render_receipt_id IS NULL) = (render_outcome IS NULL)
+    render_job_id has no FK
+    trigger agent_loop_identity: identity, plan, receipt fixed once set
+    .. indexes ..
+    agent_loop_sessions_pkey (run_id)
+    .. migrations ..
+    apps/api/migrations/0023_agent_planning.sql:10
+  }
+
+  entity "agent_model_calls" as agent_model_calls {
+    id : uuid NOT NULL PK
+    run_id : uuid NOT NULL FK agent_loop_sessions(run_id)
+    ordinal : integer NOT NULL
+    generation : integer NOT NULL
+    request_sha256 : text NOT NULL
+    outcome : text NOT NULL
+    audit : jsonb NOT NULL
+    validated_result : jsonb NULL
+    .. constraints ..
+    UNIQUE (run_id, ordinal); ordinal 0 to 15
+    outcome IN ('running', 'succeeded', 'failed', 'unconfirmed')
+    trigger agent_model_identity: identity fixed once running ends
+    .. indexes ..
+    agent_model_calls_pkey (id); agent_model_calls_run_id_ordinal_key
+    .. migrations ..
+    apps/api/migrations/0023_agent_planning.sql:22
+  }
+}
+
+projects_ref ||--o{ agent_runs : project_id
+agent_runs ||--o{ agent_steps : run_id
+agent_runs ||--o{ agent_events : run_id
+agent_runs ||--o| agent_loop_sessions : run_id
+agent_loop_sessions ||--o{ agent_model_calls : run_id
+
+legend bottom left
+  Crow's foot: || exactly one, |o zero or one, o{ zero or many.
+  Lines are declared FOREIGN KEY constraints only.
+  Every FK here is ON DELETE NO ACTION, the PostgreSQL default.
+  NOT NULL / NULL is the column nullability; PK and UK mark key columns.
+  No enum or domain types exist: enumerations are text plus CHECK.
+  Times are integer epoch milliseconds (bigint) unless typed timestamptz.
+  The blue-grey ref box repeats only the key of projects, which is
+  drawn in schema-database-core.puml.
+  agent_runs.id is also the agent.run.v1 Job id; see erd-data-model.puml.
+  Index names ending in _pkey or _key are PostgreSQL's generated names.
+endlegend
+@enduml
