@@ -1,22 +1,23 @@
 @startuml usecase_editor
-' Sources: docs/architecture/use-case-diagram.md:5, docs/requirements/use-cases.md:23,
+' Sources: docs/architecture/use-case-diagram.md:5, docs/requirements/use-cases.md:17, docs/requirements/use-cases.md:23,
 ' docs/requirements/use-cases.md:35, docs/requirements/use-cases.md:53, docs/requirements/use-cases.md:101,
 ' apps/api/src/application/timeline-exports.ts:47, apps/api/src/presentation/timeline-captions.controller.ts:37,
 ' apps/api/src/application/uploads.ts:118, docs/contracts/transcription-analysis.md:21,
 ' docs/contracts/agent-runs.md:3, docs/ui/discovery.md:229, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129,
-' docs/roadmap/phases/phase-5-advanced-autonomy.md:174, docs/requirements/use-cases.md:15,
-' docs/requirements/use-cases.md:27, docs/requirements/use-cases.md:59, docs/requirements/use-cases.md:71,
+' docs/roadmap/phases/phase-5-advanced-autonomy.md:174,
+' docs/requirements/use-cases.md:29, docs/requirements/use-cases.md:59, docs/requirements/use-cases.md:71,
 ' docs/requirements/use-cases.md:77, docs/requirements/use-cases.md:83, docs/requirements/use-cases.md:95,
 ' docs/requirements/use-cases.md:107
+' External Asset Providers actor: docs/requirements/use-cases.md:15
 !pragma layout smetana
 left to right direction
 title EditAgent editor use cases
 
-actor "Creator (Owner or Editor)" as Creator
+actor "Creator" as Creator
 actor "Project Owner" as Owner
-actor "Project Viewer" as Viewer
-actor "Admin (operator)" as Admin
-actor "External asset provider" as Stock <<planned>> #FFE6B0
+actor "Viewer" as Viewer
+actor "Admin" as Admin
+actor "External Asset Providers" as Stock <<planned>> #FFE6B0
 
 rectangle EditAgent {
   actor "AI Agent" as Agent <<secondary>>
@@ -60,7 +61,6 @@ Creator -- Review
 Viewer -- Playback
 Viewer -- Download
 Creator -- Download
-Render ..> Download : <<extend>>\n[Creator requests a render]
 Upload ..> Validate : <<include>>
 Captions ..> Edit : <<extend>>\n[caption operation selected]
 Undo ..> Edit : <<extend>>\n[eligible caption receipt]
@@ -75,11 +75,11 @@ Agent ..> BrandKit
 Stock -- Assets
 Review ..> Propose : <<extend>>\n[proposal offered for review]
 
-note bottom of Analysis
+note right of Analysis
   Validated sources trigger current analysis automatically.
   Agent-initiated analysis belongs to the target use case (UC-06).
 end note
-note right of Review #FFF0CB
+note left of Review #FFF0CB
   Production proposal and review plan:
   docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
   docs/ui/discovery.md:229
@@ -88,4 +88,13 @@ note right of Assets #FFF0CB
   External sourcing is advanced scope.
   docs/roadmap/phases/phase-5-advanced-autonomy.md:174
 end note
+legend bottom left
+  Planned use-case catalogue entries
+  UC-08  docs/requirements/use-cases.md:59
+  UC-10  docs/requirements/use-cases.md:71
+  UC-11  docs/requirements/use-cases.md:77
+  UC-12  docs/requirements/use-cases.md:83
+  UC-14  docs/requirements/use-cases.md:95
+  UC-16  docs/requirements/use-cases.md:107
+endlegend
 @enduml

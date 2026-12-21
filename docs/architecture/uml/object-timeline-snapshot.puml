@@ -67,7 +67,7 @@ object "words : CaptionTrackV1" as CT {
 object "welcome : CaptionBlockV1" as B1 {
   startUs = "300000"
   endUs = "1300000"
-  lines = [[{text: "Welcome", startUs: "300000", endUs: "1300000", confidence: null}]]
+  lines = ~[[{text: "Welcome", startUs: "300000", endUs: "1300000", confidence: null}]]
 }
 object "studio : CaptionBlockV1" as B2 {
   startUs = "1500000"
