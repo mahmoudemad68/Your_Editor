@@ -3150,7 +3150,7 @@ Local gates did not catch these. The architecture and integration tests live in 
 - **#124 merged** with a merge commit under the standing authority: merge `4e281b2`, head `f73f22c`.
   - The PR was marked ready for review first, using GraphQL.
   - Conditions checked:
-    - QA: FU-QF6d, FU-QF6d-b and FU-QF124u all PASS.
+    - QA: FU-QF6d PASS_WITH_FINDINGS, FU-QF6d-b PASS_WITH_FINDINGS, FU-QF124u PASS (corrected per QA-FUQF11-2).
     - `ci`, `supply-chain-security` and `walking-skeleton` are green.
     - The branch was up to date with `686f302`, and `mergeable_state` was `clean`.
     - 0 approvals are required.
@@ -3167,7 +3167,7 @@ Local gates did not catch these. The architecture and integration tests live in 
 ### 2026-12-21 09:05 UTC — #120 MERGED by the orchestrator; #121 updated
 
 - **#120 merged.** Merge commit `645a2c6`, head `ca8407b`. Marked ready via GraphQL first.
-  - QA: FU-QF73 and FU-QF73b, both PASS.
+  - QA: FU-QF73 PASS_WITH_FINDINGS, FU-QF73b PASS (corrected per QA-FUQF11-2).
   - Checks: `ci`, `supply-chain-security`, `walking-skeleton` and all 6 real-ASR shards green on the first attempt.
   - Branch up to date with `4e281b2`; `mergeable_state` was `clean`. 0 approvals were required.
 - **#121 updated from main.** Merge commit `54d29c4`, pushed.
@@ -3299,7 +3299,7 @@ Local gates did not catch these. The architecture and integration tests live in 
 - 2026-12-21 — `docs/plantuml-architecture` pushed (`938b001`, docs/architecture only) and **Draft PR #127** opened and linked. Plan: after #122 merges, one follow-up commit (QA-FUQF16-5 caption-undo diagram update plus QA-FUQF16D-1..4), then a QA re-check, then update from main and merge in order after #123.
 - 2026-12-21 — Owner asked for the missing ERD and database-schema diagrams. Owner decision (AskUserQuestion): Opus 5.5 high writes them, extending the diagram exception. **FU-F16e** dispatched to claudeAgent / claude-opus-5-5 / effort high (echoed), working on `docs/plantuml-architecture` on top of `938b001` (PR #127). Deliverables: `erd-data-model.puml` (IE notation, planned entities marked) and `schema-database*.puml` (final state after migrations 0001–0024), plus a README update and a script that cross-checks the schema against the migrations. Migrations and `data-model.md` are unchanged between `645a2c6` and `ed0652f`, and no open PR adds a migration. Report `.local/followups/evidence/fu-f16e/report.md`. Independent QA follows in a separate session. Slots 1/3.
 - 2026-12-21 11:20 UTC — FU-F16e ran out of the Claude 5-hour limit (reset 12:20 UTC) after it had committed `00d44e6` on `docs/plantuml-architecture` and written `.local/followups/evidence/fu-f16e/report.md`. The commit adds `erd-data-model.puml` and four `schema-database-*.puml` files: 29 tables, 290 columns. The cross-check script passes, the SVG checker passes, Gitleaks is clean. The task was cancelled at 12:21 so that a limit auto-resume cannot touch the worktree.
-- 2026-12-21 12:21 UTC — **#122 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on head `c2e1f8a`, main was `ed0652f`, approvals required 0, mergeable_state clean. Marked ready, merged with a merge commit as `06c68ef`. QA basis: QF5c PASS_WITH_FINDINGS. This unblocks QA-FUQF16-5, FU-F13 and FU-F14.
+- 2026-12-21 12:21 UTC — **#122 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on head `c2e1f8a`, main was `ed0652f`, approvals required 0, mergeable_state clean. Marked ready, merged with a merge commit as `06c68ef`. QA basis: QF5c PASS_WITH_FINDINGS. Its open Medium QA-FUQF5C-1 (audit false positive) is a pre-existing CI-audit issue that QF5c marked "not an F5 defect"; the orchestrator read §6 as blocking only on findings against the PR's own change, and did not record that reading at merge time (QA-FUQF11-1, Owner confirmation requested). This unblocks QA-FUQF16-5, FU-F13 and FU-F14.
 - 2026-12-21 12:22 UTC — **FU-F16f** dispatched to claudeAgent / claude-opus-5-5 / effort high (echoed; the Owner's diagram exception). It merges main (`06c68ef`) into `docs/plantuml-architecture`, moves the baseline to `06c68ef` and re-resolves all citations. It also draws `undo-target` (QA-FUQF16-5), fixes QA-FUQF16D-1..4, and re-runs the ERD cross-check. One independent QA pass then covers `938b001..HEAD`, which includes FU-F16e. Report `.local/followups/evidence/fu-f16f/report.md`.
 - 2026-12-21 12:24 UTC — #117 updated locally from main: merge commit (agent identity, no conflicts). The PR diff against `origin/main` matches the pre-update diff in numstat per file: 4 test files, no manifest or lockfile changes. Local checks are running before the push (`.local/followups/evidence/fu-merge/117u/`).
 - 2026-12-21 12:23 UTC — #117 local checks on `76f598f`: install, build and typecheck exit 0; `@editagent/web` 536/536. Read before the push, then pushed `c599cc2..76f598f` without force. Merge check scheduled for 13:20 UTC. QA basis: FU-QF4 PASS_WITH_FINDINGS (Info only).
@@ -3356,9 +3356,9 @@ Local gates did not catch these. The architecture and integration tests live in 
   - Info findings: unavailable Add/Undo are not tabbable (same as main); tab stops shift while busy; one more visible hint; caption journey/repair specs not run locally.
   - Report: `.local/followups/qa/fu-qf13-14.md`.
 - 2026-12-21 — `fix/caption-controls-style-focus` pushed (`75f9379`, 5 web files). **Draft PR #128** opened and linked; CI runs the Docker-based caption specs. Future implementer contracts state: no `sudo`, no system Docker.
-- 2026-12-21 14:15 UTC — **#125 merged** under the standing merge authority: `ci` and `supply-chain-security` green on `7d5010f` at the first attempt; main was `7aed230`; approvals required 0; clean. Marked ready, merged with a merge commit → `9debdf4`. QA basis: FU-QF15 and FU-QF15b. The walking-skeleton audit diagnostics are now on main.
+- 2026-12-21 14:15 UTC — **#125 merged** under the standing merge authority: `ci` and `supply-chain-security` green on `7d5010f` at the first attempt; main was `7aed230`; approvals required 0; clean. Marked ready, merged with a merge commit → `9debdf4`. QA basis: FU-QF15 and FU-QF15b. The walking-skeleton audit diagnostics are now on main. QA-FUQF5C-1 (Medium, audit false positive) was still open: #125 adds diagnostics for it but does not resolve it. Same §6 reading as for #122, not recorded at merge time (QA-FUQF11-1, Owner confirmation requested).
 - 2026-12-21 14:15 UTC — #123 updated from main with merge commit `84bf0fe` (clean). The diff equals the pre-update diff: 2 docs files. Prettier and `git diff --check` pass and were read before the push. Pushed `c9d1a5e..84bf0fe`. Merge check scheduled for 15:10 UTC; #127 comes after it. #128 is held pending the Owner's decision on QA-FUQF1314-1.
-- 2026-12-21 15:10 UTC — **#123 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on `84bf0fe`, main was `9debdf4`, approvals 0, clean. Marked ready and merged with a merge commit → `a2a9339`. QA basis: QF6d and QF6d-b.
+- 2026-12-21 15:10 UTC — **#123 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on `84bf0fe`, main was `9debdf4`, approvals 0, clean. Marked ready and merged with a merge commit → `a2a9339`. QA basis: FU-QF8 PASS_WITH_FINDINGS and FU-QF8b PASS (corrected per QA-FUQF11-2; the entry first cited #124's reports).
 - 2026-12-21 15:10 UTC — #127 updated from main with merge commit `7f3e3df` (clean; docs/architecture only).
   - Checks, read before the push: citation resolver 589 citations / 0 broken; drift against `06c68ef` 0. No diagram cites any of the 9 files main changed after `06c68ef`. Prettier and `git diff --check` pass.
   - Pushed `79e2a5a..7f3e3df`. Merge check scheduled for 16:05 UTC.
@@ -3375,3 +3375,14 @@ Local gates did not catch these. The architecture and integration tests live in 
   - Checks: Prettier, `git diff --check`, commitlint and Gitleaks are clean.
   - Excluded: the uncommitted `workers/ai-worker` `redis<9` bump in the main checkout. It is not from this programme and was reported to the Owner.
   - Next: independent QA re-check before merge.
+- 2026-12-21 — **FU-QF11** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session) on PR #129 at `1841d0b`: **PASS_WITH_FINDINGS**, 0 C / 0 H / 1 M / 2 L / 3 Info. Report `.local/followups/qa/fu-qf11.md`. It verified all 9 merges, the live protection settings, and the disclosure of QA-FUQF1314-1 and the #121 push slip.
+  - **QA-FUQF11-1 (Medium):** the #122 and #125 merge entries did not record that QA-FUQF5C-1 (Medium) was still open in their QA basis. Remediation (orchestrator, records only): both entries now state the open finding and the §6 reading used: only findings against the PR's own change block. The Owner was asked to confirm or reject that reading.
+  - **QA-FUQF11-2 (Low):** wrong QA basis or verdict text for #123, #124 and #120. Corrected inline.
+  - **QA-FUQF11-3 (Low):** the "update changes lockfiles" re-check rule is ambiguous. The orchestrator's narrower reading (a re-check when the PR's own diff against main changes manifests or lockfiles, or when the update had conflicts) was put to the Owner. AGENTS.md is reworded only on the Owner's instruction.
+  - Info: GitHub shows `mahmoudemad68` as the merger, because the agent token is the Owner's account. Classic protection requires only `ci`; the ruleset requires both checks. Some entries are out of order or lack a dated heading. No change made.
+- 2026-12-21 16:40 UTC — **Owner decisions on FU-QF11** (AskUserQuestion):
+  - **QA-FUQF11-1:** confirmed that only open C/H/M findings against the PR's own change block the standing merge authority. The #122 and #125 merges therefore stand.
+  - **QA-FUQF11-3:** confirmed the narrower lockfile re-check reading.
+  - Both readings are now written into AGENTS.md §6, as the Owner's current request authorises a policy change.
+  - **#128 (QA-FUQF1314-1):** the Owner left the decision to the orchestrator. The orchestrator accepts it as a recorded process lapse: the 3 `sudo docker` commands were read-only, nothing persisted, and independent QA verified the code. QA-FUQF1314-1 stays recorded, not hidden. Prevention: implementer contracts forbid `sudo` and system Docker. #128 proceeds: update from main, green CI, merge.
+  - **`redis<9` local change:** the Owner left the decision to the orchestrator. It is the Owner's pre-existing uncommitted change, recorded at programme start (2026-12-10). Dependabot PR #109 (python group) covers the same dependency area. Decision: leave it untouched and do not open a duplicate PR. #109 remains a separate, untriaged item.

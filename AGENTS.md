@@ -136,12 +136,12 @@ Last verified state and its evidence are in the task ledger. Re-check before rel
 
 - `main` is protected: required checks `ci` and `supply-chain-security` (strict, branch must be up to date), admins enforced, no force pushes or deletions. Ruleset `main` also requires resolved review threads and dismisses stale approvals on push. Owner decision 2026-12-21: no approving review is required (it was 1); the Owner changes this setting, agents do not.
 - **Standing merge authorization (Owner, 2026-12-21).** The orchestrator may merge an agent PR into `main` without asking, when all of these hold:
-  - independent QA on the PR's content gave `PASS` or `PASS_WITH_FINDINGS`, with no open Critical, High or Medium finding;
+  - independent QA on the PR's content gave `PASS` or `PASS_WITH_FINDINGS`, with no open Critical, High or Medium finding against the PR's own change (a pre-existing or out-of-scope finding that QA explicitly marks as not caused by the PR does not block; it stays open and is recorded with the merge);
   - every required check is green on the current head, and the branch is up to date with `main`;
   - the PR is merged in its recorded dependency order;
   - the merge method is "Create a merge commit".
 
-  An update from `main` that changes lockfiles or resolves conflicts gets a QA re-check first. Each merge is recorded in the ledger (PR, merge SHA, checks, QA report). Only the orchestrator merges; other agents do not. This covers merging PRs only. It does not cover the other actions listed below, including pushing directly to `main`.
+  An update from `main` gets a QA re-check first when the PR's own diff against `main` then changes manifests or lockfiles, or when the update resolved conflicts; lockfile changes that only come in from `main` do not need one (Owner, 2026-12-21). Each merge is recorded in the ledger (PR, merge SHA, checks, QA report). Only the orchestrator merges; other agents do not. This covers merging PRs only. It does not cover the other actions listed below, including pushing directly to `main`.
 
 - Work lands through a short-lived branch and PR per [ADR-007](docs/architecture/adr/007-trunk-based-development.md) and [docs/process/pull-requests.md](docs/process/pull-requests.md). Conventional Commits.
 - **Release hold:** image publication needs a `push` to `main` plus repository variables `RELEASE_HOLD=false` and `RELEASE_PUBLICATION_ENABLED=true`, compared case-exactly (`release-authorization` job, `.github/workflows/supply-chain.yml`). Staging CD also needs `STAGING_CD_ENABLED=true`, the `staging` GitHub Environment with required reviewers and self-review prevented, and its secrets. While the variables are unset, publication and deployment fail closed. Only the Owner changes them. See [docs/release/README.md](docs/release/README.md).
