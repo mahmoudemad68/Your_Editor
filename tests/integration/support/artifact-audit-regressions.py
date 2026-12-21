@@ -4,6 +4,7 @@ import base64
 import codecs
 import io
 import json
+import random
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,25 @@ class ArtifactAuditRegression(unittest.TestCase):
                         {finding["scanPath"] for finding in report["findings"]},
                     )
 
+    def test_raw_known_secret_in_utf16_binary_without_bom(self):
+        known = "fake-audit-café-canary"
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                payload = b"\xff\x83\x00 " + known.encode(encoding) + b" \xfe\x00"
+                report = self.assert_blocked("capture.webm", payload, (known,))
+                self.assertGreater(report["secret"], 0)
+                self.assertEqual(
+                    report["findings"],
+                    [
+                        {
+                            "detector": "known_secret",
+                            "scanPath": "raw_bytes",
+                            "artifactClass": ".webm",
+                            "count": 1,
+                        }
+                    ],
+                )
+
     def test_independent_generic_credential_carriers(self):
         for name, payload in carriers(URI).items():
             with self.subTest(name=name):
@@ -151,6 +171,24 @@ class ArtifactAuditRegression(unittest.TestCase):
                     "detector": "url_userinfo",
                     "scanPath": "ascii_projection",
                     "artifactClass": ".png",
+                    "count": 1,
+                }
+            ],
+        )
+
+    def test_seeded_webm_documents_known_projection_false_positive(self):
+        # QA-FUQF5C-1: once projection preserves byte contiguity, expect exit 0.
+        payload = random.Random(1510).randbytes(200_000)
+        report = self.assert_blocked("video.webm", payload)
+        self.assertEqual(report["secret"], 1)
+        self.assertEqual(report["db_credentials"], 1)
+        self.assertEqual(
+            report["findings"],
+            [
+                {
+                    "detector": "url_userinfo",
+                    "scanPath": "ascii_projection",
+                    "artifactClass": ".webm",
                     "count": 1,
                 }
             ],
