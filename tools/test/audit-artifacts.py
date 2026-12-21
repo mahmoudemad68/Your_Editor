@@ -10,6 +10,7 @@ import io
 import json
 import re
 import zipfile
+from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote_plus
 
@@ -29,6 +30,32 @@ ESCAPE = re.compile(
 RAW_ESCAPE = re.compile(
     rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]"
 )
+ARTIFACT_EXTENSIONS = {
+    ".css",
+    ".html",
+    ".jpeg",
+    ".jpg",
+    ".js",
+    ".json",
+    ".jsonl",
+    ".log",
+    ".mp4",
+    ".network",
+    ".png",
+    ".trace",
+    ".txt",
+    ".webm",
+    ".zip",
+}
+
+
+class AuditFailure(ValueError):
+    """An audit failure whose message is safe to publish."""
+
+
+def artifact_class(name):
+    suffix = Path(name).suffix.lower()
+    return suffix if suffix in ARTIFACT_EXTENSIONS else "other"
 
 
 def variants(secrets):
@@ -87,6 +114,7 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
             "db_credentials",
         )
     }
+    findings = Counter()
     entries = 0
     service_logs_found = 0
     service_logs_audited = 0
@@ -100,7 +128,8 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
     def safe(value):
         return value is None or value == "" or value == "[REDACTED]"
 
-    def finding(key):
+    def finding(key, detector, scan_path, kind):
+        findings[detector, scan_path, kind] += 1
         counts["secret"] += 1
         if "signature" in key.lower():
             counts["x_amz_signature"] += 1
@@ -109,21 +138,21 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
         elif "token" in key.lower() or "cookie" in key.lower() or "csrf" in key.lower():
             counts["token"] += 1
 
-    def text(value):
+    def text(value, scan_path, kind):
         value = normalized(value)
         decoded = unquote_plus(value)
         if any(secret in value or secret in decoded for secret in known):
-            finding("known")
+            finding("known", "known_secret", scan_path, kind)
         if JWT.search(value):
-            finding("token")
+            finding("token", "jwt", scan_path, kind)
         for match in BEARER.finditer(value):
             if not safe(match[1].strip("\"'.,}")):
                 counts["bearer"] += 1
-                finding("token")
+                finding("token", "bearer", scan_path, kind)
         for match in URI_USER.finditer(value):
             if not safe(unquote_plus(match[1])):
                 counts["db_credentials"] += 1
-                finding("userinfo")
+                finding("userinfo", "url_userinfo", scan_path, kind)
         for match in ASSIGNMENT.finditer(decoded):
             candidate = match[2].strip("\"'")
             # Closing JSON/array/escaped-quote punctuation is not credential
@@ -131,11 +160,11 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
             if not safe(candidate) and not re.fullmatch(
                 r"\[REDACTED\][\]\)}\\]*", candidate
             ):
-                finding(match[1])
+                finding(match[1], "assignment", scan_path, kind)
 
-    def structured(value, depth=0):
+    def structured(value, depth, scan_path, kind):
         if depth > MAX_JSON_DEPTH:
-            raise ValueError("Artifact audit nesting exceeds safe limit")
+            raise AuditFailure("Artifact audit nesting exceeds safe limit")
         if isinstance(value, dict):
             for key_field in ("name", "key"):
                 if isinstance(value.get(key_field), str) and KEY.search(
@@ -143,50 +172,65 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
                 ):
                     for value_field in ("value", "val"):
                         if value_field in value and not safe(value[value_field]):
-                            finding(value[key_field])
+                            finding(
+                                value[key_field], "structured_field", scan_path, kind
+                            )
             for key, child in value.items():
                 if KEY.search(normalized(key)) and not safe(child):
-                    finding(key)
+                    finding(key, "structured_field", scan_path, kind)
                 elif key == "body" and isinstance(child, str):
                     try:
                         raw = base64.b64decode(child, validate=True)
                     except ValueError:
                         pass
                     else:
-                        content(raw, depth=depth + 1)
+                        content(raw, depth=depth + 1, kind=kind, base64_body=True)
                 else:
-                    structured(child, depth + 1)
+                    structured(child, depth + 1, scan_path, kind)
         elif isinstance(value, list):
             for child in value:
-                structured(child, depth + 1)
+                structured(child, depth + 1, scan_path, kind)
         elif isinstance(value, str):
             try:
                 embedded = json.loads(value)
             except ValueError:
-                text(value)
+                text(value, scan_path, kind)
             else:
                 if isinstance(embedded, (dict, list, str)) and embedded != value:
-                    structured(embedded, depth + 1)
+                    structured(embedded, depth + 1, scan_path, kind)
                 else:
-                    text(value)
+                    text(value, scan_path, kind)
 
-    def content(raw, archive_depth=0, depth=0, name=""):
+    def content(
+        raw, archive_depth=0, depth=0, name="", kind="other", base64_body=False
+    ):
         nonlocal entries
         entries += 1
+        origin = "base64_" if base64_body else ""
         # No binary/text classifier may suppress a raw known-secret check.
         if any(secret in raw for secret in raw_known):
-            finding("known_raw")
+            finding("known_raw", "known_secret", origin + "raw_bytes", kind)
         archive_claim = Path(name).suffix.lower() == ".zip" or raw.startswith(b"PK")
         if archive_claim or zipfile.is_zipfile(io.BytesIO(raw)):
             if archive_depth >= MAX_ARCHIVE_DEPTH:
-                raise ValueError("Artifact audit archive nesting exceeds safe limit")
+                raise AuditFailure("Artifact audit archive nesting exceeds safe limit")
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 for entry in z.infolist():
                     budget[0] -= entry.file_size
                     if budget[0] < 0:
-                        raise ValueError("Artifact audit expanded-byte budget exceeded")
-                    text(entry.filename)
-                    content(z.read(entry), archive_depth + 1, depth, entry.filename)
+                        raise AuditFailure(
+                            "Artifact audit expanded-byte budget exceeded"
+                        )
+                    entry_kind = artifact_class(entry.filename)
+                    text(entry.filename, origin + "artifact_name", entry_kind)
+                    content(
+                        z.read(entry),
+                        archive_depth + 1,
+                        depth,
+                        entry.filename,
+                        entry_kind,
+                        base64_body,
+                    )
             return
         # Scan a control-free ASCII projection regardless of encoding, magic,
         # extension or successful decoding. This catches skipped canary logs and
@@ -195,16 +239,17 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
         projected_text = bytes(
             b for b in projected if b in (9, 10, 13) or 32 <= b < 127
         ).decode("ascii")
-        inspect_text(projected_text, depth)
+        inspect_text(projected_text, depth, origin + "ascii_projection", kind)
         decoded = normalized(
             raw.decode(
                 "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig",
                 errors="replace",
             )
         )
-        inspect_text(decoded, depth)
+        inspect_text(decoded, depth, origin + "unicode_normalized", kind)
 
-    def inspect_text(decoded, depth):
+    def inspect_text(decoded, depth, scan_path, kind):
+        structured_path = "structured_" + scan_path
         try:
             parsed = json.loads(decoded)
         except ValueError:
@@ -215,19 +260,20 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
                 except ValueError:
                     parsed = None
                 if parsed is None:
-                    text(line)
+                    text(line, scan_path, kind)
                 else:
-                    text(line[:offset])
-                    structured(parsed, depth)
+                    text(line[:offset], scan_path, kind)
+                    structured(parsed, depth, structured_path, kind)
         else:
-            structured(parsed, depth)
+            structured(parsed, depth, structured_path, kind)
 
     for file in directory.rglob("*"):
         if file.is_file():
-            text(str(file.relative_to(directory)))
+            kind = artifact_class(file.name)
+            text(str(file.relative_to(directory)), "artifact_name", kind)
             if file.name == "services.log":
                 service_logs_found += 1
-            content(file.read_bytes(), name=str(file))
+            content(file.read_bytes(), name=str(file), kind=kind)
             if file.name == "services.log":
                 service_logs_audited += 1
     result = {
@@ -235,9 +281,18 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
         "servicesLogFilesFound": service_logs_found,
         "servicesLogFilesAudited": service_logs_audited,
         **counts,
+        "findings": [
+            {
+                "detector": detector,
+                "scanPath": scan_path,
+                "artifactClass": kind,
+                "count": count,
+            }
+            for (detector, scan_path, kind), count in sorted(findings.items())
+        ],
     }
     if counts["secret"]:
-        raise ValueError("Artifact credential audit failed: " + json.dumps(result))
+        raise AuditFailure("Artifact credential audit failed: " + json.dumps(result))
     return result
 
 
@@ -246,7 +301,11 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--secret-file", type=Path)
     args = parser.parse_args()
-    print(
-        "ACTUAL_ARTIFACT_SECRET_AUDIT",
-        json.dumps(audit(args.directory, args.secret_file)),
-    )
+    try:
+        result = audit(args.directory, args.secret_file)
+    except AuditFailure as error:
+        raise SystemExit(str(error)) from None
+    except Exception:  # noqa: BLE001 -- any exception detail can contain credential material
+        # Exceptions from ZIP and filesystem reads can include untrusted names.
+        raise SystemExit("Artifact credential audit could not complete") from None
+    print("ACTUAL_ARTIFACT_SECRET_AUDIT", json.dumps(result))
