@@ -3386,3 +3386,34 @@ Local gates did not catch these. The architecture and integration tests live in 
   - Both readings are now written into AGENTS.md §6, as the Owner's current request authorises a policy change.
   - **#128 (QA-FUQF1314-1):** the Owner left the decision to the orchestrator. The orchestrator accepts it as a recorded process lapse: the 3 `sudo docker` commands were read-only, nothing persisted, and independent QA verified the code. QA-FUQF1314-1 stays recorded, not hidden. Prevention: implementer contracts forbid `sudo` and system Docker. #128 proceeds: update from main, green CI, merge.
   - **`redis<9` local change:** the Owner left the decision to the orchestrator. It is the Owner's pre-existing uncommitted change, recorded at programme start (2026-12-10). Dependabot PR #109 (python group) covers the same dependency area. Decision: leave it untouched and do not open a duplicate PR. #109 remains a separate, untriaged item.
+- 2026-12-21 18:40 UTC — #128 updated from main with merge commit `8b889da` (clean; the diff equals the pre-update diff: 5 web files). Local install, typecheck and web tests passed (537/537); results were read before the push. Pushed `75f9379..8b889da`. Merge check scheduled for 19:35 UTC.
+- 2026-12-21 18:39 UTC — FU-QF11b dispatched: QA re-check of #129 at `bd9d9df` (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session). Report: `.local/followups/qa/fu-qf11b.md`.
+- 2026-12-21 — **FU-QF11b** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session) on #129 at `bd9d9df`: **PASS_WITH_FINDINGS**, 0 C / 0 H / 0 M / 2 L / 1 Info.
+  - Resolved: QA-FUQF11-1, -2 and -3.
+  - Report: `.local/followups/qa/fu-qf11b.md`.
+  - **QA-FUQF11B-1 (Low), remediated here.** Status of QA-FUQF1314-1 after the 18:35 decision: **accepted (Owner-delegated orchestrator decision), remains on record as a process finding, not a code defect**.
+    - Basis for merging #128: FU-QF13-14 PASS_WITH_FINDINGS, with no finding against the PR's own change. QA marked QA-FUQF1314-1 as "about how the work was done, not the code".
+    - Merging also rests on green required checks and the confirmed §6 reading.
+    - This supersedes the earlier line saying the standing authority does not apply to #128.
+    - QA's recommendation that the Owner review passwordless `sudo` for the agent account is passed to the Owner.
+  - **QA-FUQF11B-2 (Low).** §6 condition 1 does not address a pre-existing finding that a PR makes worse. Raised with the Owner; AGENTS.md is unchanged pending the Owner's instruction. Orchestrator practice until then: a PR that worsens a pre-existing C/H/M finding is treated as having an own-change finding, and so blocks.
+  - **QA-FUQF11B-3 (Info).** In the #122 and #125 entries, "Owner confirmation requested" was answered by the 18:35 UTC decision entry.
+- 2026-12-21 19:00 UTC — **Owner decision:** the agent account keeps passwordless `sudo`, closing QA's recommendation from QA-FUQF1314-1 / QA-FUQF11B-1. The Docker rule (isolated rootless only) is unchanged. Agent task contracts keep the explicit ban: no `sudo`, no system Docker. The ban is enforced by contract and by QA review of `/var/log/auth.log`, not by the OS.
+- 2026-12-21 19:05 UTC — Owner: "Ask the advisor for the rest". **FU-A12** dispatched to codex / gpt-6.3-astra / reasoningEffort high (echoed). Scout delegation allowed: up to 2 Scouts, codex / gpt-6-luna / high, read-only.
+  - Questions:
+    - the merge-rule gap QA-FUQF11B-2, with authority to set the AGENTS.md wording;
+    - the F9 worktree cleanup policy (43 worktrees, 31 GB);
+    - triage of the stale PRs #109, #65, #55, #13–15, #98, #100, #102, #103 and #107, with authority to close.
+  - Facts: `.local/followups/advisor/fu-a12/`.
+  - Answers: `.local/followups/advisor/fu-a12.md`.
+- 2026-12-21 19:20 UTC — **FU-A12 Advisor answers** (codex / gpt-6.3-astra / high; 2 Scouts codex / gpt-6-luna / high). Report: `.local/followups/advisor/fu-a12.md`. The Owner delegated all three decisions to the Advisor.
+  - **Merge rule (QA-FUQF11B-2):** AGENTS.md §6 condition 1 now uses the Advisor's verbatim wording. Each open C/H/M finding blocks unless QA states the PR neither introduced nor worsened it. This replaces both the earlier "own change" wording and the orchestrator's interim practice.
+  - **F9 worktree cleanup:** 11 merged, clean, unlocked worktrees with no open PR were removed with the Advisor's guarded sequence (no `--force`): docs-orchestration, s3-combined and the worktrees of #120, #127, #125, #123, #121, #118, #119, #117 and #124.
+    - Before removal: ignored data was checked. The `.local/` files (8 per tree) were byte-identical to the main checkout. The benchmark `source-60s.mp4` is regenerable by `generate-fixture.mjs`. No process had a cwd in them.
+    - `git worktree prune --dry-run` found nothing. Local branches were retained.
+    - Disk: 71 GB → 64 GB used. The worktree directory went from 31 GB to 23 GB; 31 worktrees remain.
+    - Evidence: `.local/followups/evidence/f9-cleanup/`.
+  - **Stale PRs:** #102 (evidence-only, "do not merge") was closed with the Advisor's comment; its branch was kept.
+    - #13 and #98: left as drafts.
+    - Review backlog, in order: #55 (actions) → #109 (python group; coordinate with the Owner's local `redis<9` change) → #65 (docker group) → the joint #100/#103/#107 qualification review → #14 → #15.
+    - Each item needs fresh independent QA and current gates. No other closure, merge or activation is authorised.
