@@ -81,3 +81,9 @@ test("F32 sanitizer structured, encoded, nested archive and binary regressions",
     stdio: "inherit",
   });
 });
+
+test("artifact audit blocks synthetic credentials and reports redacted findings", () => {
+  execFileSync("python3", ["-I", "tests/integration/support/artifact-audit-regressions.py"], {
+    stdio: "inherit",
+  });
+});
