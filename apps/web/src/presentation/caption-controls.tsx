@@ -91,12 +91,14 @@ export function useCaptionControls({
   // Timeline writes can replace the caption track object without changing its saved style.
   if (draft && draft.key !== styleKey) setDraft(null);
   const style = draft?.key === styleKey ? draft.style : savedStyle;
+  const dirty = JSON.stringify(style) !== JSON.stringify(savedStyle);
   const setStyle = (value: CaptionStyle) => setDraft({ key: styleKey, style: value });
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
   const isolated =
     !stored || !assetId || [projectId, stored.timeline.id, assetId].some(isDemoIdentifier);
+  const blocked = disabled || busy || isolated;
   // QA-UIQCI3-2: history is shared, undo is personal. Ask the server which of the
   // caller's own commands (if any) can be undone at the revision on screen.
   const timelineId = stored?.timeline.id;
@@ -132,10 +134,10 @@ export function useCaptionControls({
   const undoReason: UndoReasonKey | null =
     undo.kind === "ready" || isolated ? null : undoReasonKeys[undo.kind];
   async function edit(operation: Operation) {
-    if (disabled || isolated || active.current) return;
+    if (blocked || active.current) return;
     if (operation === "undo" && !undoCommand) return;
     if (operation === "add" && existing) return;
-    if (operation === "style" && !existing) return;
+    if (operation === "style" && (!existing || !dirty)) return;
     if (operation !== "undo" && !validCaptionColors(style)) return;
     const timelinePath = `/api/projects/${encodeURIComponent(projectId)}/editor/${encodeURIComponent(stored.timeline.id)}`;
     const base = `${timelinePath}/captions`;
@@ -199,7 +201,8 @@ export function useCaptionControls({
           if (!current.ok && [401, 403, 404].includes(current.status)) take(current);
         }
         onSaved(take(result));
-        // A write can leave the hash unchanged (the same style again); re-check anyway.
+        if (operation === "style") setDraft(null);
+        // Re-check the caller's undo target even when the revision hash stays the same.
         setUndoRefresh((n) => n + 1);
         setNotice({ key: captionNoticeKeys[operation] });
       } catch (failure) {
@@ -232,8 +235,8 @@ export function useCaptionControls({
     setStyle,
     edit,
     /** A style change that is not saved yet. */
-    dirty: draft?.key === styleKey && JSON.stringify(draft.style) !== JSON.stringify(savedStyle),
-    blocked: disabled || busy || isolated,
+    dirty,
+    blocked,
     /** Undo needs the caller's own eligible command for the revision on screen. */
     undoReady: undoCommand !== null,
     undoReason,
@@ -278,8 +281,8 @@ export function CaptionControlsForm({
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
-  const { existing, busy, blocked, error, notice, style, setStyle, edit } = controls;
-  const { undoReady } = controls;
+  const { existing, busy, blocked, error, notice, style, setStyle, edit, dirty, undoReady } =
+    controls;
   const count = existing?.blocks.length;
   const countText = count === undefined ? "" : copyText("{count} saved caption blocks", { count });
   const noticeText = notice ? copyText(notice.key) : null;
@@ -294,11 +297,18 @@ export function CaptionControlsForm({
   const invalid = !validCaptionColors(style);
   const reasonId = useId();
   const undoReasonId = useId();
+  const styleHintId = useId();
   // QA-UIB3R-1: every disabled command names its reason, visibly and as its description.
   const describedBy = reason ? reasonId : undefined;
   const showUndoReason = Boolean(undoReason) && !blocked;
   const undoDescribedBy =
     [describedBy, showUndoReason ? undoReasonId : undefined].filter(Boolean).join(" ") || undefined;
+  const showStyleHint = Boolean(existing) && !blocked && !dirty;
+  // A command can become unavailable after it finishes, too. Keep the focused button mounted
+  // and focusable, and let edit() enforce the same availability rules at activation time.
+  const addUnavailable = blocked || invalid || Boolean(existing);
+  const styleUnavailable = blocked || invalid || !existing || !dirty;
+  const undoUnavailable = blocked || !undoReady;
   return (
     <section
       aria-label={copyText("Word-synchronized captions")}
@@ -318,7 +328,8 @@ export function CaptionControlsForm({
       <div className="flex flex-wrap gap-ui-8">
         <Button
           size="sm"
-          disabled={blocked || invalid || Boolean(existing)}
+          aria-disabled={addUnavailable || undefined}
+          tabIndex={addUnavailable && !busy ? -1 : undefined}
           aria-describedby={describedBy}
           onClick={() => void edit("add")}
         >
@@ -327,21 +338,28 @@ export function CaptionControlsForm({
         <Button
           size="sm"
           variant="primary"
-          disabled={blocked || invalid || !existing}
-          aria-describedby={describedBy}
+          aria-disabled={styleUnavailable || undefined}
+          tabIndex={styleUnavailable && !busy && !showStyleHint ? -1 : undefined}
+          aria-describedby={showStyleHint ? styleHintId : describedBy}
           onClick={() => void edit("style")}
         >
           {copyText("Update caption style")}
         </Button>
         <Button
           size="sm"
-          disabled={blocked || !undoReady}
+          aria-disabled={undoUnavailable || undefined}
+          tabIndex={undoUnavailable && !busy ? -1 : undefined}
           aria-describedby={undoDescribedBy}
           onClick={() => void edit("undo")}
         >
           {copyText("Undo last caption edit")}
         </Button>
       </div>
+      {showStyleHint ? (
+        <p id={styleHintId} className={panelNote} dir="auto">
+          {copyText("Change a style setting to enable this update.")}
+        </p>
+      ) : null}
       {/* Not a live region: it describes the Undo button and is read with it (QA-UIB3R-1). */}
       {showUndoReason ? (
         <p id={undoReasonId} className={panelNote} dir="auto" data-caption-undo-reason="">

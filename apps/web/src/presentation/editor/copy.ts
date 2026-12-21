@@ -521,6 +521,7 @@ export const editorArabicCopy = {
     "تتبع الترجمة الجزء المحتفَظ به من المصدر وتتطلّب اكتمال تحليل الكلام بنموذج Small.",
   "Add word-synchronized captions": "إضافة ترجمة متزامنة مع الكلمات",
   "Update caption style": "تحديث نمط الترجمة",
+  "Change a style setting to enable this update.": "غيّر أحد إعدادات النمط لتتمكّن من تحديثه.",
   "Undo last caption edit": "التراجع عن آخر تعديل للترجمة",
   "Caption text color": "لون نص الترجمة",
   "Caption background color": "لون خلفية الترجمة",
