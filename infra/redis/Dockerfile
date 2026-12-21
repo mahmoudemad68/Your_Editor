@@ -4,7 +4,7 @@
 # Upgrade through the signed apk index and reject anything older than that
 # revision. A newer revision still satisfies the check.
 
-FROM redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+FROM redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 USER root
 COPY infra/redis/require-openssl.sh /usr/local/bin/require-openssl.sh
 RUN chmod 0755 /usr/local/bin/require-openssl.sh \

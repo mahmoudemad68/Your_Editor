@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Production image for the media worker. Multi-stage, non-root, no secrets in the image.
 
-FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS base
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS base
 ENV PNPM_HOME="/pnpm" \
     PATH="/pnpm:$PATH" \
     CI=true \
@@ -48,7 +48,7 @@ RUN pnpm --filter @editagent/media-worker... build \
     && pnpm --filter @editagent/media-worker --prod deploy --legacy /out \
     && rm -f /out/node_modules/.pnpm/node_modules/@editagent/media-worker
 
-FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS ffmpeg
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS ffmpeg
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -66,7 +66,7 @@ WORKDIR /src
 COPY workers/media-worker/build-ffmpeg.sh /tmp/build-ffmpeg.sh
 RUN chmod 0755 /tmp/build-ffmpeg.sh && /tmp/build-ffmpeg.sh
 
-FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS runtime
+FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runtime
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && apt-get update \
     && apt-get install -y --no-install-recommends libx264-164 libvpx9 libopus0 \
