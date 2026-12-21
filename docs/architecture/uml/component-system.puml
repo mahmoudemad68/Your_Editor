@@ -1,0 +1,61 @@
+@startuml component_system
+' Sources: docs/architecture/c4-container.md:50, compose.yaml:247, compose.yaml:289,
+' compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:411, compose.yaml:465,
+' apps/web/src/composition/job-proxy.ts:15, apps/api/src/presentation/job-events.controller.ts:48,
+' workers/media-worker/src/consume-analysis.ts:35, workers/agent-worker/src/index.ts:24,
+' workers/render-worker/src/index.ts:38, workers/render-worker/src/infrastructure/remote-render.ts:40,
+' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,
+' docs/operations/seaweedfs-object-storage.md:3, docs/contracts/rendering.md:9
+!pragma layout smetana
+left to right direction
+title EditAgent runtime components and interfaces
+skinparam componentStyle uml2
+
+actor "Editor browser" as Browser
+rectangle "EditAgent deployment" {
+  component "Web\nNext.js UI and BFF routes" as Web
+  component "API\nNestJS controllers and use cases" as API
+  component "Media worker\nInspection, validation, derivatives, acoustic analysis" as MW
+  component "AI worker\nPython / faster-whisper / Silero VAD" as AI
+  component "Agent worker\nAgentRun admission recovery and lifecycle" as AW
+  component "Render worker\nCoordinator / editing tool runtime" as RW
+  component "Render executor\nRemotion / FFmpeg, network disabled" as RE
+  database "PostgreSQL" as PG
+  database "Redis" as Redis
+  database "SeaweedFS S3 gateway\nmaster / filer / volume" as S3
+  () "UI and BFF HTTP + SSE" as UI
+  () "NestJS HTTP / JSON + SSE" as HTTP
+  () "PostgreSQL protocol / SQL" as SQL
+  () "Redis / BullMQ + progress pub/sub" as Q
+  () "S3 HTTP object API" as OBJ
+  () "Unix control socket + shared scratch" as IPC
+}
+Browser ..> UI : pages, commands, progress
+Web -- UI
+Web ..> HTTP : internal HTTP
+API -- HTTP
+Browser ..> OBJ : presigned PUT / GET
+S3 -- OBJ
+PG -- SQL
+Redis -- Q
+API ..> SQL
+API ..> Q
+API ..> OBJ : signing and object checks
+MW ..> SQL
+MW ..> Q
+MW ..> OBJ
+AI ..> SQL
+AI ..> Q : BullMQ Python consumer
+AI ..> OBJ : verified audio derivative
+AW ..> SQL
+AW ..> Q
+RW ..> SQL
+RW ..> Q
+RW ..> OBJ : staging and published output
+RW ..> IPC
+RE -- IPC
+legend bottom
+  Solid line attaches a provided interface to its provider.
+  Dashed arrow points from an interface consumer to the interface it requires.
+endlegend
+@enduml

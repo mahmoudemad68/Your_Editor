@@ -1,0 +1,182 @@
+@startuml class_domain_model
+' Sources: packages/domain/src/modules/projects/project.ts:12, packages/domain/src/modules/identity/user.ts:11,
+' packages/domain/src/modules/media/media-asset.ts:87, packages/schemas/src/media-analysis-v1_2.generated.ts:914,
+' packages/domain/src/modules/editing/timeline.ts:42, packages/domain/src/modules/editing/timeline.ts:144,
+' packages/domain/src/modules/editing/timeline.ts:451, packages/domain/src/modules/editing/captions.ts:7,
+' packages/domain/src/modules/editing/commands.ts:23, packages/domain/src/modules/editing/commands.ts:521,
+' packages/domain/src/modules/jobs/job.ts:19, packages/domain/src/modules/jobs/job-attempt.ts:1,
+' apps/api/src/application/timeline-editor.ts:19, apps/api/src/application/timeline-exports.ts:13,
+' apps/api/src/infrastructure/postgres-timeline-store.ts:28,
+' apps/api/src/infrastructure/postgres-timeline-renders.ts:34, apps/api/migrations/0024_timed_caption_commands.sql:3,
+' docs/architecture/adr/008-integer-time.md:15, packages/domain/src/kernel/clock.ts:1
+!pragma layout smetana
+title EditAgent domain and persistence contracts
+hide empty members
+
+class Project {
+  id: ProjectId
+  name: string
+  deletedAt: Instant?
+}
+class ProjectMembership {
+  userId: UserId
+  createdAt: Instant
+}
+enum ProjectMembershipRole {
+  owner
+  editor
+  viewer
+}
+class User
+enum OperatorRole {
+  admin
+}
+class MediaAsset {
+  id: MediaAssetId
+  projectId: ProjectId
+  storageKey: string?
+  displayFilename: string?
+  uploadState: uploaded | null
+  contentSha256: string?
+  duration: Microseconds?
+  inspectionStatus: pending | completed | failed
+  validation.status: pending | validated | rejected
+}
+class MediaAnalysis <<schema>> {
+  schemaVersion: string
+  source: MediaAnalysisSource
+  provenance: MediaAnalysisDocumentProvenance
+  sections: MediaAnalysisSections
+}
+class Timeline {
+  id: TimelineId
+  projectId: ProjectId
+}
+class StoredTimeline <<application>> {
+  timeline: Timeline
+  stateSha256: string
+}
+class Composition {
+  durationUs: Microseconds
+  frameRate: FrameRate
+}
+class Track {
+  id: TrackId
+  kind: TrackKind
+}
+class Clip {
+  id: ClipId
+  sourceId: MediaAssetId?
+  inPoint: Microseconds
+  outPoint: Microseconds
+  timelineStartUs: Microseconds
+}
+class Caption <<legacy clip>>
+class CaptionTrackV1 {
+  createdBy: UserId
+  assetId: MediaAssetId
+  sourceSha256: string
+  evidence: kind + documentSha256 + version
+  style: CaptionStyleV1
+}
+class CaptionBlockV1 {
+  startUs: Microseconds
+  endUs: Microseconds
+}
+class CaptionWordV1 {
+  text: string
+  startUs: Microseconds
+  endUs: Microseconds
+}
+class EditCommand <<tagged union>> {
+  id: string
+  timelineId: string
+  type: command discriminator
+}
+class AddTimedCaption <<v2 variant>> {
+  payload.caption: CaptionTrackV1
+}
+class UpdateCaptionStyle <<v2 variant>> {
+  payload.captionId: string
+  payload.style: CaptionStyleV1
+}
+class InverseCommand {
+  type: RestoreTimeline
+  expected: TimelineSnapshot
+  restore: TimelineSnapshot
+}
+class CommandBus {
+  cursor: integer
+  apply()
+  undo()
+  redo()
+}
+class "Caption command receipt" as Receipt <<persistence>> {
+  actorId: UserId
+  requestId: string
+  basisSha256: string
+  resultSha256: string?
+  status: admitted | committed | undone
+}
+class Job {
+  id: JobId
+  subject: JobSubject
+  status: JobStatus
+  attemptCount: integer
+  timeoutMs: integer?
+  maxAttempts: integer?
+}
+class JobAttempt
+class "TimelineRenderSnapshot" as Export <<application>> {
+  jobId: string
+  status: JobStatus
+  attempt: number
+  updatedAt: string
+}
+
+Project "1" *-- "1..*" ProjectMembership
+ProjectMembership --> ProjectMembershipRole
+ProjectMembership --> User
+User --> "0..1" OperatorRole
+Project "1" -- "0..*" MediaAsset : projectId
+MediaAsset "1" -- "0..1" MediaAnalysis : current per asset/source
+Project "1" -- "0..*" Timeline : projectId
+StoredTimeline --> Timeline : restored from persisted snapshot
+Timeline *-- "1" Composition
+Timeline *-- "0..*" Track
+Track *-- "0..*" Clip
+Clip --> "0..1" MediaAsset : sourceId
+Clip <|-- Caption
+Timeline *-- "0..*" CaptionTrackV1
+CaptionTrackV1 *-- "1..*" CaptionBlockV1
+CaptionBlockV1 *-- "1..*" CaptionWordV1 : lines
+CaptionTrackV1 ..> MediaAnalysis : evidence digest
+AddTimedCaption --|> EditCommand
+UpdateCaptionStyle --|> EditCommand
+EditCommand ..> Timeline : applyCommand
+CommandBus o-- "0..*" EditCommand : history
+CommandBus o-- "0..*" InverseCommand : history
+Receipt --> "0..1" EditCommand
+Receipt --> "0..1" InverseCommand
+Receipt --> StoredTimeline : exact result hash for undo
+Job *-- "0..*" JobAttempt
+Job ..> Project : render subject
+Job ..> MediaAsset : inspection / analysis subject
+Export ..> Job : render job projection
+Export ..> StoredTimeline : render input freezes snapshot at admission
+
+note right of StoredTimeline
+  stateSha256 is the Timeline revision token for compare-and-swap.
+  The Timeline has no numeric revision field.
+end note
+note right of Composition
+  Media positions and durations are integer microseconds,
+  with half-open ranges and rational frame rates.
+  Snapshots can serialize integers as decimal strings.
+  Audit Instant and job deadlines use milliseconds.
+end note
+note right of Export
+  A completed render resolves an S3 object key.
+  The API issues short-lived preview/download URLs.
+end note
+@enduml

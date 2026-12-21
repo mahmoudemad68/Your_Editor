@@ -1,0 +1,62 @@
+@startuml activity_agent_proposal
+' Sources: workers/agent-worker/src/controlled.ts:34, packages/agent-core/src/loop.ts:52,
+' packages/agent-core/src/runtime.ts:39, packages/agent-core/src/postgres.ts:885,
+' packages/tool-sdk/src/executor.ts:158, packages/tool-sdk/src/executor.ts:438,
+' apps/web/src/presentation/editor/ai-assistant.tsx:329, apps/web/src/infrastructure/demo/agent-adapter.ts:143,
+' docs/contracts/agent-runs.md:3, docs/ui/discovery.md:229,
+' docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+title Agent proposal validation, review and apply
+|Agent worker|
+start
+:Build source-bound context\nand request a structured plan;
+note right
+  This tool path runs today in isolated controlled qualification.
+  Normal production stops at Planning with PLANNER_NOT_CONFIGURED.
+end note
+:Validate model output\nand select an allowed tool version;
+if (Plan and call valid?) then (yes)
+  :Persist intent with server-owned\nactor, project and scope;
+else (no)
+  :Reject invalid input or return bounded feedback;
+  stop
+endif
+|Tool Executor|
+:Recheck current authority\nand admit stable audit identity;
+:Execute registered tool and validate\ntyped commands as proposals;
+if (Proposal valid?) then (yes)
+else (no)
+  :Return a typed rejection;
+  stop
+endif
+|Agent worker|
+if (Production proposal review available?) then (planned)
+  |Web / API|
+  #FFE6B0:Present sanitized\nproposal summary <<planned>>;
+  note right
+    docs/ui/discovery.md:229
+    The isolated demo shows scripted review and approval
+    through its demo adapter.
+  end note
+  |Creator|
+  #FFE6B0:Review proposed changes <<planned>>;
+  if (Accept changes?) then (yes)
+    |Web / API|
+    #FFE6B0:Send accepted intent for\nguarded execution <<planned>>;
+    note right
+      docs/ui/discovery.md:229
+      No public plan/approval API on this base.
+    end note
+  else (no)
+    #FFE6B0:Keep the current Timeline <<planned>>;
+    stop
+  endif
+endif
+|Agent worker|
+:Recheck lease, deadline,\nmembership and source basis;
+if (Commit authority still holds?) then (yes)
+  :Apply commands and atomically store changed Timeline,\nreceipt, checkpoint and result event;
+else (no)
+  :Reject stale or fenced proposal;
+endif
+stop
+@enduml

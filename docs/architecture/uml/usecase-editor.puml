@@ -1,0 +1,69 @@
+@startuml usecase_editor
+' Sources: docs/architecture/use-case-diagram.md:5, docs/requirements/use-cases.md:23,
+' docs/requirements/use-cases.md:35, docs/requirements/use-cases.md:53, docs/requirements/use-cases.md:101,
+' apps/api/src/application/timeline-exports.ts:46, apps/api/src/presentation/timeline-captions.controller.ts:37,
+' apps/api/src/application/uploads.ts:118, docs/contracts/transcription-analysis.md:21,
+' docs/contracts/agent-runs.md:3, docs/ui/discovery.md:229, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129,
+' docs/roadmap/phases/phase-5-advanced-autonomy.md:174
+!pragma layout smetana
+left to right direction
+title EditAgent editor use cases
+
+actor "Creator (project Editor)" as Editor
+actor "Project Owner" as Owner
+actor "Project Viewer" as Viewer
+actor "Admin (operator)" as Admin
+actor "External asset provider" as Stock <<planned>> #FFE6B0
+
+rectangle EditAgent {
+  actor "AI Agent" as Agent <<secondary>>
+  usecase "Manage project membership" as Membership
+  usecase "Administer deployment" as Ops
+  usecase "Upload and validate media" as Upload
+  usecase "Validate and inspect source" as Validate
+  usecase "Read metadata / play proxy" as Playback
+  usecase "Analyse a MediaAsset" as Analysis
+  usecase "Edit Timeline" as Edit
+  usecase "Add or style timed captions" as Captions
+  usecase "Undo an eligible caption edit" as Undo
+  usecase "Request render / export" as Render
+  usecase "Download a completed export" as Download
+  usecase "Generate an agent proposal" as Propose <<planned>> #FFE6B0
+  usecase "Review a plan before execution" as Review <<planned>> #FFE6B0
+  usecase "Acquire quarantined external assets" as Assets <<planned>> #FFE6B0
+}
+Owner --|> Editor
+Owner -- Membership
+Admin -- Ops
+Editor -- Upload
+Editor -- Playback
+Editor -- Edit
+Editor -- Render
+Editor -- Download
+Editor -- Propose
+Editor -- Review
+Viewer -- Playback
+Viewer -- Download
+Upload ..> Validate : <<include>>
+Captions ..> Edit : <<extend>>\n[caption operation selected]
+Undo ..> Edit : <<extend>>\n[eligible caption receipt]
+Agent ..> Propose
+Agent ..> Analysis
+Agent ..> Assets
+Stock -- Assets
+Review ..> Propose : <<extend>>\n[proposal offered for review]
+
+note bottom of Analysis
+  Validated sources trigger current analysis automatically.
+  Agent-initiated analysis belongs to the target use case (UC-06).
+end note
+note right of Review #FFF0CB
+  Production proposal and review plan:
+  docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+  docs/ui/discovery.md:229
+end note
+note right of Assets #FFF0CB
+  External sourcing is advanced scope.
+  docs/roadmap/phases/phase-5-advanced-autonomy.md:174
+end note
+@enduml

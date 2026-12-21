@@ -1,0 +1,100 @@
+@startuml activity_edit_to_export
+' Sources: apps/api/src/application/uploads.ts:118, workers/media-worker/src/handlers/media-jobs.ts:79,
+' docs/contracts/media-inspection-jobs.md:32, docs/contracts/transcription-analysis.md:21,
+' apps/api/src/presentation/media-analysis.controller.ts:78, apps/api/src/presentation/timeline-editor.controller.ts:24,
+' docs/contracts/timed-captions.md:166, docs/ui/discovery.md:225, apps/api/src/application/timeline-exports.ts:55,
+' docs/contracts/rendering.md:19, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+title Edit-to-export workflow
+|Creator|
+start
+:Select footage;
+|Web / API|
+:Authorize upload and issue presigned PUT;
+|Creator|
+:Upload bytes from browser;
+|Web / API|
+:Verify the stored object and complete upload;
+:Persist MediaAsset and inspection intent;
+repeat
+  |Workers|
+  :Inspect and validate media;
+  |Web / API|
+  :Show job progress and current verdict;
+  if (Media rejected by policy?) then (yes)
+    |Creator|
+    :See rejection reason and choose different footage;
+    stop
+  endif
+  if (Inspection failed or cancelled?) then (yes)
+    |Creator|
+    if (Request an eligible retry?) then (yes)
+      |Web / API|
+      :Admit retry of the latest eligible inspection;
+    else (no)
+      stop
+    endif
+  endif
+repeat while (Retry admitted?) is (yes) not (no)
+|Workers|
+:Produce derivatives and run analysis jobs;
+|Web / API|
+:Read completed sections and show analyzer failures;
+if (Analyzer failed?) then (yes)
+  |Creator|
+  if (Request retry of an eligible analyzer?) then (yes)
+    |Web / API|
+    :Admit next generation from terminal predecessor;
+    note right
+      The backend exposes analyzer retry.
+      Web BFF coverage is a separate delivery item.
+      docs/ui/discovery.md:228
+    end note
+    |Workers|
+    :Run admitted analyzer and reconcile its result;
+  endif
+endif
+|Creator|
+:Edit the Timeline and optionally add captions;
+|Web / API|
+:Commit authorized commands against current state hash;
+if (Use production agent proposal workflow?) then (planned path)
+  |Creator|
+  #FFE6B0:Review agent proposal <<planned>>;
+  note right
+    AI-07 plan review / summary:
+    docs/ui/discovery.md:229
+  end note
+  if (Accept proposal?) then (yes)
+    |Web / API|
+    #FFE6B0:Submit accepted proposal for guarded execution <<planned>>;
+    note right
+      Production plan execution remains US-305.
+      docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+    end note
+  else (no)
+    |Creator|
+    :Continue with manual edit;
+  endif
+endif
+repeat
+  |Web / API|
+  :Admit export against saved Timeline hash;
+  |Workers|
+  :Render, validate, and publish MP4;
+  |Web / API|
+  :Read export status;
+  if (Export failed?) then (yes)
+    |Creator|
+    if (Request another export?) then (yes)
+      :Choose a new export request;
+    else (no)
+      stop
+    endif
+  endif
+repeat while (New export requested?) is (yes) not (no)
+|Web / API|
+:Sign download URL for completed Job;
+|Creator|
+:Download MP4;
+stop
+@enduml

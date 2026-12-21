@@ -1,0 +1,67 @@
+@startuml sequence_caption_edit_undo
+' Sources: apps/api/src/presentation/timeline-captions.controller.ts:37,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:103, apps/api/src/infrastructure/postgres-caption-edits.ts:181,
+' apps/api/src/infrastructure/postgres-caption-edits.ts:206, apps/api/src/infrastructure/postgres-caption-edits.ts:252,
+' apps/web/src/presentation/caption-controls.tsx:105, apps/web/src/composition/editor-proxy.ts:37,
+' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/contracts/timed-captions.md:175
+title Caption compare-and-swap and guarded undo
+actor Editor
+participant "Browser / Web BFF" as Web
+participant "Captions API / PostgresCaptionEdits" as API
+participant "ToolExecutor / caption tool" as Tool
+participant "Editing domain" as Domain
+database PostgreSQL as PG
+
+Editor -> Web : Add timed captions or change style
+Web -> API : POST .../captions or .../captions/{captionId}/style\n(requestId, stateSha256, payload)
+API -> PG : Authorize actor and look up existing request receipt
+alt Existing receipt conflicts or has unconfirmed outcome
+  API --> Web : 409 Conflict
+else Matching committed request replay
+  API --> Web : Current authorized Timeline, effect already committed
+else New request
+  API -> PG : Lock Timeline, compare basis hash\nand persist admitted command receipt
+  alt Stale basis or competing admission
+    API --> Web : 409 Conflict
+  else Admission succeeds
+    API -> Tool : Execute pinned tool with server-derived identity
+    Tool -> PG : Check scoped authority and read Timeline / evidence
+    Tool --> API : Validated command proposal and basis hash
+    API -> PG : Recheck locked Timeline hash, role, receipt\nand current evidence for add
+    alt Rejected proposal or stale commit basis
+      API --> Web : 409 Conflict
+    else Basis and evidence still current
+      API -> Domain : applyCommand(current, command)
+      Domain --> API : Updated Timeline and inverse
+      API -> PG : Atomically save snapshot, new hash,\ncommand, inverse and committed receipt
+      API --> Web : Updated Timeline and stateSha256
+    end
+  end
+end
+
+== Find an undo candidate and attempt undo ==
+Editor -> Web : Undo caption edit
+note over Web,API
+  Current candidate lookup uses the history endpoint.
+  There is no dedicated undo-target route on this base.
+end note
+Web -> API : GET .../captions/history
+API -> PG : Read authorized bounded receipt metadata, newest first
+API --> Web : Command IDs and statuses
+Web -> Web : Select first committed receipt, if present
+opt A committed candidate exists
+  Web -> API : POST .../captions/{commandId}/undo\n(stateSha256)
+  API -> PG : Lock Timeline and receipt\nCheck same actor, project, Timeline and exact result hash
+  alt Receipt eligible and current hash matches
+    API -> Domain : applyInverse(current, receipt.inverse)
+    Domain --> API : Restored Timeline
+    API -> PG : Commit restored snapshot and hash, mark receipt undone
+    API --> Web : Restored Timeline and stateSha256
+  else Stale or ineligible
+    API --> Web : 409 Conflict
+    Web -> API : Re-read Timeline
+    API --> Web : Current hash (if still authorized)
+    Web --> Editor : Surface conflict or expired undo eligibility
+  end
+end
+@enduml

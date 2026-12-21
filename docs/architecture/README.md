@@ -11,6 +11,7 @@ Baseline for US-103. This directory is the architecture source of truth. The Agi
 | [modules.md](modules.md)                       | Bounded-module responsibilities, public interfaces, and the story ownership matrix |
 | [c4-context.md](c4-context.md)                 | System context diagram                                                             |
 | [c4-container.md](c4-container.md)             | Container diagram, communication paths, trust boundaries                           |
+| [UML diagrams](uml/README.md)                  | PlantUML views of the current and planned system                                   |
 | [layer-rules.md](layer-rules.md)               | Clean Architecture dependency direction and the enforced rule names                |
 | [ports-and-adapters.md](ports-and-adapters.md) | Port catalogue. Contracts only; adapters are later stories                         |
 | [adr/README.md](adr/README.md)                 | ADR index                                                                          |

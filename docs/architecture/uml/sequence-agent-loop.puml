@@ -1,0 +1,49 @@
+@startuml sequence_agent_loop
+' Sources: apps/api/src/presentation/agent-runs.controller.ts:46, workers/agent-worker/src/index.ts:37,
+' workers/agent-worker/src/controlled.ts:34, packages/agent-core/src/runtime.ts:9,
+' packages/agent-core/src/runtime.ts:39, packages/agent-core/src/loop.ts:52,
+' packages/agent-core/src/postgres.ts:885, packages/agent-core/src/provider-http.ts:397,
+' packages/tool-sdk/src/executor.ts:158, packages/tool-sdk/src/executor.ts:438,
+' docs/contracts/agent-runs.md:36, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+title Agent run and controlled tool-to-commit boundary
+actor Creator
+participant "AgentRuns API" as API
+queue BullMQ
+participant "Agent worker" as Worker
+participant "Model adapter" as Model
+participant "ToolExecutor" as SDK
+database "PostgreSQL\nAgentRun, Timeline and audit" as PG
+
+alt Current production composition
+  Creator -> API : Start AgentRun with idempotency key\nand optional Timeline hash
+  API -> PG : Authorize and capture immutable source basis
+  API -> BullMQ : Publish AgentRun job (recoverable from durable admission)
+  BullMQ --> Worker : Reserve job
+  Worker -> PG : Claim lease; Pending → Observing → Planning
+  Worker -> PG : AgentRun Failed: PLANNER_NOT_CONFIGURED
+else Current controlled qualification composition
+  note over Worker,Model
+    Trusted, isolated entry point. Model evidence must be
+    synthetic replay or an offline HTTP fixture.
+  end note
+  Worker -> PG : Claim run and read scoped context
+  Worker -> Model : Request structured plan / bounded tool choice
+  Model --> Worker : Candidate tool call (untrusted model data)
+  Worker -> Worker : Validate plan and pinned tool, check scope and budgets
+  Worker -> PG : Persist tool intent and stable receipt identity under lease
+  Worker -> SDK : Execute with server-owned actor, project and Timeline
+  SDK -> PG : Recheck authority and reserve durable audit identity
+  SDK -> SDK : Validate input, execute registered trim/split,\nvalidate proposal commands
+  SDK --> Worker : Validated proposals and audited result
+  alt Lease, role, deadline and source basis still current
+    Worker -> PG : Apply typed commands and atomically commit\nTimeline, receipt, checkpoint and result event
+  else Fenced or invalid
+    Worker -> PG : Settle or recover the run without committing the proposal
+  end
+end
+note over Worker,SDK #FFE6B0
+  <<planned>> Full production observe-plan-act.
+  Adapter code exists for OpenAI-compatible and Anthropic calls.
+  docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+end note
+@enduml

@@ -1,0 +1,53 @@
+@startuml sequence_asr_analysis
+' Sources: workers/media-worker/src/consume-analysis.ts:35,
+' packages/analysis-core/src/infrastructure/postgres-analysis.ts:222,
+' packages/analysis-core/src/infrastructure/postgres-analysis.ts:545,
+' packages/analysis-core/src/infrastructure/postgres-analysis.ts:629,
+' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,
+' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:88,
+' workers/ai-worker/src/editagent_ai_worker/composition/analysis_job.py:225,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/faster_whisper.py:387,
+' apps/api/src/presentation/media-analysis.controller.ts:111, docs/contracts/transcription-analysis.md:21,
+' docs/roadmap/phases/phase-2-perception-editing-core.md:156, docs/roadmap/phases/phase-2-perception-editing-core.md:177
+title Analysis from verified audio to MediaAnalysis
+participant "Media worker / analysis-core" as Media
+queue "Redis / BullMQ" as Q
+database PostgreSQL as PG
+database "SeaweedFS S3" as S3
+participant "Python AI worker" as AI
+participant "Local faster-whisper / Silero" as Model
+participant "Analysis API" as API
+actor "Project member" as Viewer
+participant "Scene / face detectors" as Visual <<planned>> #FFE6B0
+
+Media -> PG : Discover validated assets and schedule derivatives
+Media -> S3 : Publish immutable asr and mix audio derivatives
+Media -> PG : Admit analyzer jobs and durable generation / publication intents
+Media -> Q : Deliver transcript, speech and acoustic jobs
+par Transcript and speech
+  Q --> AI : Reserve transcript or speech Job
+  AI -> PG : Verify attempt, deadline, generation and source scope
+  AI -> S3 : Read verified mono 16 kHz PCM16 asr derivative
+  AI -> Model : Transcribe timed words or run VAD
+  Model --> AI : Transcript with provenance or speech intervals
+  AI -> PG : Record validated analyzer result and settle Job
+else Acoustic analysis
+  Q --> Media : Reserve acoustic Job
+  Media -> S3 : Read verified mix derivative
+  Media -> Media : Measure acoustic silence and loudness
+  Media -> PG : Record validated analyzer result and settle Job
+end
+Media -> PG : Reconcile terminal tasks and assemble versioned MediaAnalysis\nfor the current source and generation
+note over Media,PG
+  Failed analyzers leave other sections available.
+  Superseded, cancelled or expired results cannot complete a section.
+end note
+note right of Visual #FFE6B0
+  Planned shot/scene and face analysis (US-206, US-207).
+  docs/roadmap/phases/phase-2-perception-editing-core.md:156
+  Current visual sections remain not_available.
+end note
+Viewer -> API : GET /projects/{p}/media/{m}/analysis
+API -> PG : Authorize and read current MediaAnalysis
+API --> Viewer : Versioned document
+@enduml

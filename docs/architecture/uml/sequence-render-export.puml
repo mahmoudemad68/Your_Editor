@@ -1,0 +1,53 @@
+@startuml sequence_render_export
+' Sources: apps/api/src/presentation/timeline-exports.controller.ts:20, apps/api/src/application/timeline-exports.ts:46,
+' apps/api/src/infrastructure/postgres-timeline-renders.ts:34, workers/render-worker/src/index.ts:52,
+' workers/render-worker/src/application/strategy-selection.ts:4, workers/render-worker/src/infrastructure/strategy.ts:31,
+' workers/render-worker/src/infrastructure/remote-render.ts:40, docs/contracts/rendering.md:9,
+' docs/contracts/rendering.md:19, docs/contracts/rendering.md:47
+title Timeline render and authorized MP4 download
+actor Creator
+participant "Browser / Web BFF" as Web
+participant "TimelineExports API" as API
+database PostgreSQL as PG
+queue "Redis / BullMQ" as Redis
+participant "Render coordinator" as Worker
+participant "Render executor\nnetwork disabled" as Executor
+database "SeaweedFS S3" as S3
+
+Creator -> Web : Export current Timeline
+Web -> API : POST /projects/{p}/timelines/{t}/render\n(stateSha256, requestId)
+API -> PG : Check Owner/Editor and compare saved hash
+alt Stale state
+  API --> Web : 409 Conflict
+  break Export not admitted
+    Web --> Creator : Refresh Timeline before re-submitting
+  end
+else Admission succeeds
+  API -> PG : Persist Job with pinned renderVersion and snapshot
+  API -> Redis : Publish render.remotion on render-remotion-v1
+  API --> Web : Job snapshot
+end
+Redis --> Worker : Reserve admitted render job
+Worker -> PG : Resolve authorized source IDs and identities
+Worker -> S3 : Read and verify source objects into private scratch
+alt Supported simple frame-aligned video Timeline
+  Worker -> Executor : Unix socket + scratch: FFmpeg render
+else Other supported composition, including timed captions
+  Worker -> Executor : Unix socket + scratch: Remotion render
+end
+Executor --> Worker : MP4 via scratch; progress over socket
+Worker -> Worker : Validate MP4 and decoded frames
+Worker -> S3 : Conditionally publish canonical output key
+Worker -> PG : Record validation evidence and settle Completed
+Worker -> Redis : Acknowledge job and publish state
+Web -> API : GET /projects/{p}/exports/{jobId}/download
+API -> PG : Recheck membership and completed project Job
+alt Job has completed with an output
+  API -> API : Sign preview and attachment GET URLs (60 s)
+  API --> Web : Preview and download URLs
+  Web -> S3 : Browser GET with signed URL
+  S3 --> Web : MP4
+else Export is still unavailable
+  API --> Web : 409 Conflict
+end
+@enduml

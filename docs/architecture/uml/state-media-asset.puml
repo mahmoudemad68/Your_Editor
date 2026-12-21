@@ -1,0 +1,47 @@
+@startuml state_media_asset
+' Sources: apps/api/src/application/uploads.ts:126, apps/api/src/application/uploads.ts:159,
+' packages/domain/src/modules/media/media-asset.ts:201, packages/domain/src/modules/media/media-asset.ts:273,
+' packages/domain/src/modules/media/media-validation.ts:24, workers/media-worker/src/application/validate-media.ts:28,
+' workers/media-worker/src/handlers/media-jobs.ts:79, workers/media-worker/src/infrastructure/postgres-media-inspection-repository.ts:76,
+' docs/contracts/media-inspection-jobs.md:30, packages/analysis-core/src/infrastructure/postgres-analysis.ts:143
+!pragma layout smetana
+title MediaAsset upload, inspection and validation
+
+state "Presigned PUT pending / object awaiting completion" as Before
+state "Uploaded\ninspection=pending; validation=pending" as Uploaded
+state "Ready for derivatives\ninspection=completed; validation=validated" as Ready
+state "Rejected\nvalidation=rejected" as Rejected
+state "Inspected only\ninspection=completed; validation=pending" as Probed
+state "Inspection failed\ninspection=failed; validation=pending" as ProbeFailed
+
+[*] --> Before : begin upload
+Before --> Before : complete fails object identity checks
+Before --> Uploaded : complete verified upload / persist MediaAsset
+Uploaded --> Ready : media.inspect passes policy / save metadata and verdict
+Uploaded --> Rejected : media.inspect records content rejection
+Uploaded --> Uploaded : transient job failure / no new verdict
+Uploaded --> Probed : inspection-only path records probe metadata
+Uploaded --> ProbeFailed : inspection-only path records probe failure
+Probed --> Ready : validation succeeds
+Probed --> Rejected : validation rejects source
+ProbeFailed --> Ready : later validation succeeds
+ProbeFailed --> Rejected : later validation records rejection
+Rejected --> Ready : eligible revalidation succeeds
+Rejected --> Rejected : eligible revalidation rejects again
+Ready --> Ready : successful revalidation / updated evidence
+Ready --> Rejected : revalidation records rejection
+
+note right of Before
+  Presigning creates no persisted pending MediaAsset
+  in this single-object upload flow.
+end note
+note right of Rejected
+  On initial rejection, inspection is failed.
+  Existing completed probe metadata can be retained on revalidation.
+  Current worker persists rejection before settling the Job as Failed.
+end note
+note bottom of Ready
+  Ready labels the validated-media eligibility predicate.
+  Proxy/derivative, analyzer and export progress have their own Jobs.
+end note
+@enduml

@@ -1,0 +1,66 @@
+@startuml deployment
+' Sources: compose.yaml:43, compose.yaml:86, compose.yaml:205, compose.yaml:247,
+' compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:411, compose.yaml:465,
+' compose.staging.yaml:1, .github/workflows/ci.yml:345, .github/workflows/e2e.yml:26,
+' .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:304,
+' .github/workflows/supply-chain.yml:384, docs/release/README.md:20, docs/release/README.md:30,
+' docs/release/README.md:40, docs/operations/seaweedfs-object-storage.md:5
+!pragma layout smetana
+title Compose, GitHub Actions and planned staging
+
+node "Local Docker host" as Dev {
+  node "Compose stack" as Compose {
+    node "web / api" as Apps
+    node "media-worker / ai-worker / agent-worker" as Workers
+    node "render-worker" as Render
+    node "render-executor\nnetwork_mode: none" as Executor
+    node "postgres / redis" as Data
+    node "SeaweedFS\nS3 gateway + master / filer / volume" as Store
+    Apps -- Data : SQL / Redis
+    Workers -- Data : SQL / Redis
+    Render -- Data : SQL / Redis
+    Apps -- Store : S3
+    Workers -- Store : media / analysis S3
+    Render -- Store : S3
+    Render -- Executor : Unix socket and scratch
+  }
+}
+actor "Browser" as Client
+Client --> Apps : development HTTP
+Client --> Store : loopback S3 presigned PUT/GET
+
+node "GitHub Actions runners" as CI {
+  artifact "ci (repository + real ASR)\nwalking-skeleton (disposable Compose)" as Tests
+  artifact "supply-chain-security\nscans and SBOM evidence" as Scan
+  artifact "release-authorization + publish" as Publish
+  artifact "staging workflow job\nprotected environment" as CD
+}
+node "GHCR" as Registry
+Scan --> Publish : scans must pass
+Publish --> Registry : scanned image bytes by immutable digest
+Publish --> CD : accepted release bundle (SHA)
+note right of Publish
+  Publication requires push to refs/heads/main,
+  RELEASE_HOLD=false and RELEASE_PUBLICATION_ENABLED=true.
+  Variables are case-sensitive. Unset values fail closed.
+end note
+note right of CD
+  Also requires STAGING_CD_ENABLED=true, environment
+  reviewers with self-review prevented, and staging secrets.
+  These controls guard the implemented workflow.
+end note
+
+node "Live staging host" as Stage <<planned>> #FFE6B0 {
+  node "Owner-provisioned HTTPS ingress\nfor web and public S3" as Edge <<planned>> #FFE6B0
+  node "Digest-pinned Compose stack\nbase + staging override" as Prod <<planned>> #FFE6B0
+}
+Client --> Edge : HTTPS
+Edge --> Prod : loopback web / S3
+CD --> Prod : SSH, host lock, immutable bundle, smoke
+Registry --> Prod : pull exact digests
+note bottom of Stage #FFE6B0
+  Live deployment and ingress/TLS are Owner-gated.
+  The repo ships staging configuration and release scripts.
+  docs/release/README.md:20, :30, :40
+end note
+@enduml
