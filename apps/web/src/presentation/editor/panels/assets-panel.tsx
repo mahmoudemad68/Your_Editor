@@ -19,7 +19,7 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
   const copyText = useEditorCopy();
   const [outcome, setOutcome] = useState<{
     items: readonly AssetSummary[];
-    error: string | null;
+    failed: boolean;
   } | null>(null);
   useEffect(() => {
     if (!assets?.availability.list.available) return;
@@ -30,10 +30,10 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
     ).then((results) => {
       if (controller.signal.aborted) return;
       const items = results.flatMap((result) => (result.kind === "success" ? result.data : []));
-      const failed = results.find(
+      const failed = results.some(
         (result) => result.kind !== "success" && result.kind !== "cancelled",
       );
-      setOutcome({ items, error: failed && "message" in failed ? failed.message : null });
+      setOutcome({ items, failed });
     });
     return () => controller.abort();
   }, [assets, projectId]);
@@ -49,9 +49,9 @@ function AssetReview({ projectId, assets }: { projectId: string; assets: AssetsP
           {copyText("Loading sample asset review…")}
         </p>
       ) : null}
-      {outcome?.error ? (
+      {outcome?.failed ? (
         <p role="alert" className="ui-caption text-status-danger-text">
-          {outcome.error}
+          {copyText("The sample asset review could not be loaded.")}
         </p>
       ) : null}
       {outcome?.items.length ? (
