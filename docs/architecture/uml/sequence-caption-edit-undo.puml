@@ -14,9 +14,9 @@
 ' apps/web/src/app/api/projects/[projectId]/editor/[[...path]]/route.ts:5,
 ' apps/web/src/composition/editor-proxy.ts:37, apps/web/src/composition/editor-proxy.ts:67,
 ' apps/web/src/composition/editor-proxy.ts:101, apps/web/src/composition/editor-proxy.ts:127,
-' apps/web/src/presentation/caption-controls.tsx:105, apps/web/src/presentation/caption-controls.tsx:113,
-' apps/web/src/presentation/caption-controls.tsx:129, apps/web/src/presentation/caption-controls.tsx:165,
-' apps/web/src/presentation/caption-controls.tsx:189, apps/web/src/presentation/caption-controls.tsx:201,
+' apps/web/src/presentation/caption-controls.tsx:107, apps/web/src/presentation/caption-controls.tsx:115,
+' apps/web/src/presentation/caption-controls.tsx:131, apps/web/src/presentation/caption-controls.tsx:167,
+' apps/web/src/presentation/caption-controls.tsx:191, apps/web/src/presentation/caption-controls.tsx:203,
 ' apps/web/src/presentation/caption-undo.ts:34,
 ' apps/api/migrations/0024_timed_caption_commands.sql:3, docs/contracts/timed-captions.md:166,
 ' docs/contracts/timed-captions.md:195
