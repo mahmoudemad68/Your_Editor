@@ -97,6 +97,8 @@ Prototype probes run for the Advisor (UI-A2), recorded in `.local/ui-program/adv
 
 ## Validation
 
+See the [implementation and acceptance evidence](evidence/009-evidence.md).
+
 UI-QL1 verifies, on the production standalone build:
 
 - the initial render in both languages;
