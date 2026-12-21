@@ -190,7 +190,28 @@ proposal receipt, distinct from the committed caption command record.
 Undo requires the same actor, project, Timeline and exact current result hash,
 and uses the domain inverse in a transaction. It cannot overwrite intervening
 edits. History returns bounded status/identity metadata only; raw transcript and
-inverse documents are not published through audit/SSE/logs. Existing CSRF,
+inverse documents are not published through audit/SSE/logs.
+
+History is shared by every project member; undo is personal (QA-UIQCI3-2).
+`GET /projects/{projectId}/timelines/{timelineId}/captions/undo-target` is an
+additive, caller-specific companion to the unchanged history array. It returns
+`{ "stateSha256": "<current Timeline hash>", "commandId": "<uuid>" | null }`.
+`commandId` is the authenticated caller's newest committed caption command on that
+project and Timeline whose result hash equals the current Timeline hash, and only
+while the caller is an Owner or Editor; otherwise it is null. One SQL statement
+reads the hash and the command, so the answer is bound to the revision it reports.
+It is computed independently of the 100-entry history page and never infers
+eligibility from history order. The response names no actor; any project reader
+may ask, and a non-member receives 404. Shared undo of another member's command,
+and selective undo across intervening edits, are out of scope and need an Owner
+decision. The undo route keeps its own transaction, row locks and actor, status
+and hash checks; the target is advisory and a race still returns 409.
+
+The web editor takes the Undo target only from this answer, and only when its
+`stateSha256` equals the revision on screen. Without a target, Undo is disabled
+and a localized (English/Arabic) reason is shown and linked as the button's
+description. A 409 on undo re-reads the Timeline and the caller's eligibility,
+explains the conflict, and requires a fresh action; it never retries. Existing CSRF,
 membership, error redaction and render/export authorization remain in force.
 Existing AgentRun lease/generation fencing is unchanged: this batch exposes
 explicit user-directed caption commands, not autonomous planner execution.

@@ -64,6 +64,8 @@ export async function proxyEditor(
     if (parts.length === 2 && request.method === "POST") path = `timelines/${parts[0]}/captions`;
     if (parts.length === 3 && parts[2] === "history" && request.method === "GET")
       path = `timelines/${parts[0]}/captions/history`;
+    if (parts.length === 3 && parts[2] === "undo-target" && request.method === "GET")
+      path = `timelines/${parts[0]}/captions/undo-target`;
     if (parts.length === 4 && parts[2] === "sources" && uuid(parts[3]!) && request.method === "GET")
       path = `timelines/${parts[0]}/captions/sources/${parts[3]}`;
     if (
@@ -110,16 +112,29 @@ export async function proxyEditor(
                 : proxyError.EDITOR_REQUEST_FAILED;
       return fail(response.status, message);
     }
-    const data = await json(response.body, 524288);
+    let data = await json(response.body, 524288);
     if (!data || typeof data !== "object") throw new Error("Invalid editing response");
     const record = data as Record<string, unknown>;
     const expectsHistory = path.endsWith("/captions/history");
+    const expectsUndoTarget = path.endsWith("/captions/undo-target");
     const expectsCaptionSource = path.includes("/captions/sources/");
     const expectsTimeline =
       path.startsWith("timelines") &&
       !path.endsWith("/render") &&
       !expectsHistory &&
+      !expectsUndoTarget &&
       !expectsCaptionSource;
+    if (expectsUndoTarget) {
+      // Caller-specific and closed: only the revision and the caller's own command id.
+      const commandId = record.commandId;
+      if (
+        typeof record.stateSha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(record.stateSha256) ||
+        (commandId !== null && (typeof commandId !== "string" || !uuid(commandId)))
+      )
+        throw new Error("Invalid caption undo target");
+      data = { stateSha256: record.stateSha256, commandId };
+    }
     if (
       expectsHistory &&
       (!Array.isArray(data) ||
@@ -154,6 +169,7 @@ export async function proxyEditor(
     if (
       !expectsTimeline &&
       !expectsHistory &&
+      !expectsUndoTarget &&
       !expectsCaptionSource &&
       !expectsDownload &&
       (!uuid(String(record.jobId)) || (parts[0] === "exports" && record.jobId !== parts[1]))
