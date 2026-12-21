@@ -35,6 +35,55 @@ test("caption proxy admits fixed caption paths and source hashes, refuses arbitr
 beforeEach(() => {
   process.env.API_BASE_URL = "http://api.test";
 });
+test("caption undo target is a fixed GET route that forwards only the closed caller answer", async () => {
+  const COMMAND = "018f6b6e-7c3a-7000-8000-000000000009";
+  for (const commandId of [COMMAND, null]) {
+    const response = await proxyEditor(
+      new Request("http://web.test/", { method: "GET" }),
+      PROJECT,
+      [ID, "captions", "undo-target"],
+      async (url) => {
+        assert.equal(
+          String(url),
+          `http://api.test/projects/${PROJECT}/timelines/${ID}/captions/undo-target`,
+        );
+        return Response.json({ stateSha256: "a".repeat(64), commandId, actorId: PROJECT });
+      },
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      ok: true,
+      data: { stateSha256: "a".repeat(64), commandId },
+    });
+  }
+  for (const body of [
+    [],
+    { stateSha256: "A".repeat(64), commandId: null },
+    { stateSha256: "a".repeat(64), commandId: "../history" },
+    { stateSha256: "a".repeat(64) },
+  ]) {
+    const response = await proxyEditor(
+      new Request("http://web.test/", { method: "GET" }),
+      PROJECT,
+      [ID, "captions", "undo-target"],
+      async () => Response.json(body),
+    );
+    assert.equal(response.status, 502);
+  }
+  const post = await proxyEditor(
+    new Request("http://web.test/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }),
+    PROJECT,
+    [ID, "captions", "undo-target"],
+    async () => {
+      throw new Error("Must not fetch");
+    },
+  );
+  assert.equal(post.status, 400);
+});
 afterEach(() => {
   if (prior === undefined) delete process.env.API_BASE_URL;
   else process.env.API_BASE_URL = prior;

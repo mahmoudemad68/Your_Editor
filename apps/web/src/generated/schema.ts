@@ -349,6 +349,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/timelines/{timelineId}/captions/undo-target": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["TimelineCaptionsController_undoTarget"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/timelines/{timelineId}/captions": {
     parameters: {
       query?: never;
@@ -3091,6 +3107,33 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+    };
+  };
+  TimelineCaptionsController_undoTarget: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's own newest committed caption command whose result is the current Timeline, or null. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            stateSha256: string;
+            /** Format: uuid */
+            commandId: string | null;
+          };
+        };
       };
     };
   };

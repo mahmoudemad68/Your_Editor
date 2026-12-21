@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Req, BadRequestException } from "@nestjs/common";
-import { ApiBody, ApiProperty, ApiTags } from "@nestjs/swagger";
+import { ApiBody, ApiOkResponse, ApiProperty, ApiTags } from "@nestjs/swagger";
 import { captionStyle, projectId, uuidV7 } from "@editagent/domain";
 import { TimelineCaptions } from "../application/timeline-captions.js";
 import { requireActor } from "./actor.js";
@@ -49,6 +49,24 @@ export class TimelineCaptionsController {
   @Get("history")
   history(@Param("projectId") p: string, @Param("timelineId") t: string, @Req() r: object) {
     return this.captions.history(requireActor(r), projectId(p), uuidV7(t));
+  }
+  /** Additive, caller-specific companion to the shared history: never names another actor. */
+  @Get("undo-target")
+  @ApiOkResponse({
+    description:
+      "The caller's own newest committed caption command whose result is the current Timeline, or null.",
+    schema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["stateSha256", "commandId"],
+      properties: {
+        stateSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        commandId: { type: "string", format: "uuid", nullable: true },
+      },
+    },
+  })
+  undoTarget(@Param("projectId") p: string, @Param("timelineId") t: string, @Req() r: object) {
+    return this.captions.undoTarget(requireActor(r), projectId(p), uuidV7(t));
   }
   @Post()
   @ApiBody({ type: AddTimedCaptionDto })

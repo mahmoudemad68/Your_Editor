@@ -64,6 +64,9 @@ async function main(): Promise<void> {
       async history() {
         throw new Error("Document generation only.");
       },
+      async undoTarget() {
+        throw new Error("Document generation only.");
+      },
       async source() {
         throw new Error("Document generation only.");
       },
