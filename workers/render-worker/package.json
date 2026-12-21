@@ -18,15 +18,15 @@
     "@editagent/schemas": "workspace:*",
     "@editagent/shared": "workspace:*",
     "@editagent/tool-sdk": "workspace:*",
-    "@remotion/renderer": "4.0.549",
-    "ajv": "8.17.1",
+    "@remotion/renderer": "4.0.550",
+    "ajv": "8.20.0",
     "pg": "8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "remotion": "4.0.549"
+    "remotion": "4.0.550"
   },
   "devDependencies": {
-    "@remotion/bundler": "4.0.549",
+    "@remotion/bundler": "4.0.550",
     "@types/node": "catalog:",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
@@ -34,6 +34,6 @@
     "typescript": "catalog:"
   },
   "optionalDependencies": {
-    "@remotion/compositor-linux-x64-gnu": "4.0.549"
+    "@remotion/compositor-linux-x64-gnu": "4.0.550"
   }
 }
