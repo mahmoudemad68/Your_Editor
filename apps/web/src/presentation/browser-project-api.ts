@@ -1,3 +1,4 @@
+import { bffErrorCode } from "../contracts/proxy-errors";
 import { sessionClient } from "./session-client";
 
 import type {
@@ -60,7 +61,12 @@ export async function request<T>(url: string, init?: RequestInit): Promise<ApiRe
     const response = await sessionClient.authenticatedFetch(url, { ...init, headers });
     const body: unknown = await response.json();
     if (isResult<T>(body)) {
-      return body;
+      if (body.ok) return body;
+      return {
+        ok: false,
+        status: body.status,
+        message: bffErrorCode("code" in body ? body.code : body.message) ?? "",
+      };
     }
     return { ok: false, status: response.status, message: "The request was not completed." };
   } catch {

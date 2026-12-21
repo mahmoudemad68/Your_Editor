@@ -11,7 +11,7 @@ import type { EditorApi, EditorTimeline } from "../../editor-contract";
 import type { ApiResult } from "../../project-contract";
 import type { RenderState } from "../export/export-model";
 import { changedClipIds, videoClips } from "./track-model";
-import { useEditorCopy } from "./copy";
+import { useEditorCopy, type EditorCopyKey } from "./copy";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
 
@@ -21,6 +21,9 @@ export type SaveState =
 
 /** Saved-timeline edits. Rendering goes through the export flow (`presentation/export`). */
 export type Operation = "create" | "trim" | "split";
+
+type EditorIssue =
+  { key: EditorCopyKey } | { code: string; parameters?: CapabilityMessageParameters };
 
 function useOnline() {
   const [online, setOnline] = useState(true);
@@ -74,9 +77,7 @@ export function useEditorController({
   const [start, setStart] = useState("0"),
     [end, setEnd] = useState("0"),
     [split, setSplit] = useState("0");
-  const [issue, setError] = useState<
-    string | { message: string; parameters?: CapabilityMessageParameters } | null
-  >(null);
+  const [issue, setError] = useState<EditorIssue | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | null>(null);
   const [captionSaving, setCaptionSaving] = useState(false);
@@ -124,7 +125,7 @@ export function useEditorController({
   function allow(intent: EditIntent): boolean {
     const reason = blockReason(intent, currentRenderState.current);
     if (!reason) return true;
-    if (reason === GUARD_REASON.offline) setError(copyText(reason));
+    if (reason === GUARD_REASON.offline) setError({ key: reason });
     else onBlocked?.(reason);
     return false;
   }
@@ -142,7 +143,7 @@ export function useEditorController({
   const accept = useCallback(
     <T>(result: ApiResult<T>): T | null => {
       if (result.ok) return result.data;
-      setError({ message: result.message });
+      setError({ code: result.message });
       if (result.status === 409 || result.status === 412) setConflict(true);
       if ([401, 403, 404].includes(result.status)) clearProtected();
       return null;
@@ -250,13 +251,13 @@ export function useEditorController({
         }
       }
     } catch (error) {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
         setError(
-          localizeEditorError(
-            error instanceof Error ? error.message : "The edit could not be completed.",
-            language,
-          ),
+          error instanceof Error
+            ? { code: error.message }
+            : { key: "The edit could not be completed." },
         );
+      }
     } finally {
       mutating.current = false;
       if (!controller.signal.aborted) {
@@ -276,17 +277,17 @@ export function useEditorController({
         return null;
       case "conflict":
         setConflict(true);
-        setError({ message: outcome.message });
+        setError({ code: outcome.message });
         return null;
       case "unauthenticated":
       case "forbidden":
       case "not-found":
-        setError({ message: outcome.message });
+        setError({ code: outcome.message });
         clearProtected();
         return null;
       default:
         setError({
-          message: outcome.message,
+          code: outcome.message,
           ...(outcome.kind === "unavailable" && outcome.parameters
             ? { parameters: outcome.parameters }
             : {}),
@@ -422,10 +423,11 @@ export function useEditorController({
     setEnd,
     split,
     setSplit,
-    error:
-      issue && typeof issue === "object"
-        ? localizeEditorError(issue.message, language, issue.parameters)
-        : issue,
+    error: issue
+      ? "key" in issue
+        ? copyText(issue.key)
+        : localizeEditorError(issue.code, language, issue.parameters)
+      : null,
     setError,
     busy,
     setBusy,

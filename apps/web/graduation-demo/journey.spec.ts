@@ -85,7 +85,7 @@ test("graduation upload → inspection → analysis → edit → render → down
     phase = "timeline-editing";
     await library.getByRole("link", { name: "Edit video" }).click();
     await page.getByRole("button", { name: "Create timeline from video" }).click();
-    const timeline = page.getByRole("region", { name: "Timeline" });
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
     await expect(timeline).toBeVisible();
     const originalHash = await timeline.getAttribute("data-timeline-sha256");
     await page.getByLabel("Trim start (timeline seconds)").fill("0.2");

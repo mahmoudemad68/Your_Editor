@@ -13,6 +13,7 @@ test("project envelopes stay private and uncached, including 401", async () => {
   assert.deepEqual(await denied.json(), {
     ok: false,
     status: 401,
+    code: "PROJECT_SIGN_IN_REQUIRED",
     message: "Sign in is required.",
   });
 

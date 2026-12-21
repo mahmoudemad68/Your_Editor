@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "pnpm": {
+    "overrides": {
+      "@remotion/renderer@4.0.549>ws": "8.23.4"
+    },
     "onlyBuiltDependencies": [
       "esbuild"
     ]

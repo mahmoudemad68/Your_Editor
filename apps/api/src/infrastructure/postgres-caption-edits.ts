@@ -21,6 +21,7 @@ import {
 } from "@editagent/tool-sdk";
 import type { CaptionEditPort, CaptionEditRequest } from "../application/timeline-captions.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
+import { eligibleCaptionUndo } from "../application/caption-undo-eligibility.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { PostgresTimelineStore } from "./postgres-timeline-store.js";
 
@@ -304,5 +305,51 @@ export class PostgresCaptionEdits implements CaptionEditPort {
       status: r.status,
       createdAt: r.created_at.toISOString(),
     }));
+  }
+  /**
+   * Caller-specific undo eligibility. One statement reads the current Timeline hash and
+   * the caller's newest committed receipt with that exact result, so the answer is bound
+   * to the revision it reports. It is independent of the bounded shared history page.
+   * The undo route still re-checks actor, status and hash under its row locks.
+   */
+  async undoTarget(actor: UserId, project: ProjectId, timeline: string) {
+    uuidV7(timeline);
+    await this.authorize(actor, project, timeline, false);
+    const row = (
+      await this.pool.query<{
+        state_sha256: string;
+        id: string | null;
+        status: string | null;
+        result_sha256: string | null;
+        created_at: Date | null;
+      }>(
+        `SELECT t.state_sha256,c.id,c.status,c.result_sha256,c.created_at FROM editing_timelines t
+         LEFT JOIN LATERAL (
+           SELECT r.id,r.status,r.result_sha256,r.created_at FROM editing_caption_commands r
+           JOIN project_memberships m ON m.project_id=r.project_id AND m.user_id=r.actor_id
+             AND m.role IN ('owner','editor')
+           WHERE r.project_id=t.project_id AND r.timeline_id=t.id AND r.actor_id=$3
+             AND r.status='committed' AND r.result_sha256=t.state_sha256
+           ORDER BY r.created_at DESC,r.id DESC LIMIT 1
+         ) c ON true
+         WHERE t.id=$1 AND t.project_id=$2`,
+        [timeline, project, actor],
+      )
+    ).rows[0];
+    await this.authorize(actor, project, timeline, false);
+    if (!row) throw new ProjectNotFoundError();
+    return eligibleCaptionUndo(
+      row.state_sha256,
+      row.id && row.status && row.created_at
+        ? [
+            {
+              id: row.id,
+              status: row.status,
+              resultSha256: row.result_sha256,
+              createdAt: row.created_at,
+            },
+          ]
+        : [],
+    );
   }
 }

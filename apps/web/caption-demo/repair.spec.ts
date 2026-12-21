@@ -72,7 +72,7 @@ test("QA93-F1 real Small captions, rapid edits, restart, boundary cuts and expor
     phase = "caption-tool-persistence";
     await link.click();
     await page.getByRole("button", { name: "Create timeline from video", exact: true }).click();
-    const timeline = page.getByRole("region", { name: "Timeline" });
+    const timeline = page.getByRole("region", { name: "Timeline", exact: true });
     await expect(timeline).toBeVisible();
     const timelineId = (await timeline.getAttribute("data-timeline-id"))!;
     const original = await timeline.getAttribute("data-timeline-sha256");
@@ -143,16 +143,38 @@ test("QA93-F1 real Small captions, rapid edits, restart, boundary cuts and expor
       ["6000000", "12000000", "6000000"],
     ]);
     const editedHash = saved.stateSha256;
-    // An intervening clip edit makes the old caption receipt stale. It must not
-    // overwrite newer edits; independently verify the rejected undo is unchanged.
-    const rejectedUndo = page.waitForResponse(
-      (r) =>
-        r.url().includes("/captions/") &&
-        r.url().endsWith("/undo") &&
-        r.request().method() === "POST",
+    // An intervening clip edit makes the old caption receipt stale. The editor offers
+    // no Undo for it (QA-UIQCI3-2: only the caller's own command whose result is the
+    // current revision), and the server still fences a direct stale undo of the newest
+    // committed caption command without overwriting the newer edits.
+    await expect(page.locator("[data-caption-undo-reason]")).toHaveText(
+      "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
+      { timeout: 15000 },
     );
-    await page.getByRole("button", { name: "Undo last caption edit", exact: true }).click();
-    expect((await rejectedUndo).status()).toBe(409);
+    await expect(
+      page.getByRole("button", { name: "Undo last caption edit", exact: true }),
+    ).toBeDisabled();
+    const captionApi = `/api/projects/${projectId}/editor/${timelineId}/captions`;
+    const eligibility = await page.request.get(`${captionApi}/undo-target`);
+    expect(eligibility.ok()).toBe(true);
+    expect((await eligibility.json()).data).toEqual({ stateSha256: editedHash, commandId: null });
+    const history = await page.request.get(`${captionApi}/history`);
+    expect(history.ok()).toBe(true);
+    const staleCommand = ((await history.json()).data as { id: string; status: string }[]).find(
+      (entry) => entry.status === "committed",
+    );
+    if (!staleCommand) throw new Error("A committed caption command is unavailable.");
+    // The browser supplies its existing CSRF cookie as the public contract requires.
+    // No session/CSRF value is logged, reported or exported.
+    const staleCsrf = (await page.context().cookies()).find(
+      (cookie) => cookie.name === "editagent_csrf",
+    );
+    if (!staleCsrf) throw new Error("Authenticated CSRF state is unavailable.");
+    const rejectedUndo = await page.request.post(`${captionApi}/${staleCommand.id}/undo`, {
+      data: { stateSha256: editedHash },
+      headers: { "x-editagent-csrf": staleCsrf.value },
+    });
+    expect(rejectedUndo.status()).toBe(409);
     expect((await read()).stateSha256).toBe(editedHash);
     // A current-state caption command remains genuinely undoable after clip edits.
     await page.getByLabel("Caption highlight color").fill("#00ff00");
