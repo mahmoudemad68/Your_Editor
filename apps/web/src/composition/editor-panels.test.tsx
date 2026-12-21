@@ -507,6 +507,57 @@ test("demo effects observe the edit guard, change the timeline, and undo through
   }
 });
 
+test("a demo save notice follows the interface language until its timeout", async (t) => {
+  const { workspace } = await demo(undefined, "ar");
+  const save = t.mock.method(workspace.editor as DemoPanelEditorApi, "editDemoPanel");
+  const english = "Sample mix saved.";
+  const arabic = "حُفظ مزيج الصوت التجريبي.";
+  const visibleNotice = (text: string) =>
+    screen.queryByText(text, { selector: '[aria-hidden="true"]' });
+  const switchToEnglish = () =>
+    fireEvent.click(screen.getByRole("button", { name: "English — change interface language" }));
+  try {
+    const timelineRegion = screen.getByRole("region", { name: "الخط الزمني" });
+    const before = timelineRegion.getAttribute("data-timeline-sha256");
+    const tools = within(screen.getByRole("toolbar", { name: "أدوات التحرير" }));
+    fireEvent.click(tools.getByRole("button", { name: "الصوت" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "إضافة موسيقى تجريبية" })[0]!);
+    await waitFor(() => assert.ok(visibleNotice(arabic)));
+    const saved = timelineRegion.getAttribute("data-timeline-sha256");
+    assert.notEqual(saved, before);
+    const announcement = screen.getAllByRole("status").find((node) => node.textContent === arabic);
+    assert.ok(announcement);
+
+    switchToEnglish();
+    assert.equal(document.documentElement.lang, "en");
+    assert.ok(visibleNotice(english));
+    assert.ok(!visibleNotice(arabic));
+
+    fireEvent.click(screen.getByRole("button", { name: "العربية — تغيير لغة الواجهة" }));
+    assert.equal(document.documentElement.lang, "ar");
+    assert.ok(visibleNotice(arabic));
+    assert.ok(!visibleNotice(english));
+    assert.ok(announcement.isConnected);
+    assert.equal(announcement.textContent, arabic);
+
+    switchToEnglish();
+    assert.equal(document.documentElement.lang, "en");
+    assert.ok(visibleNotice(english));
+    assert.ok(!visibleNotice(arabic));
+    assert.equal(sha(), saved);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(announcement.textContent, arabic);
+    await waitFor(() => assert.ok(!visibleNotice(english)), { timeout: 6500 });
+    assert.equal(announcement.textContent, "");
+  } finally {
+    const englishSwitch = screen.queryByRole("button", {
+      name: "English — change interface language",
+    });
+    if (englishSwitch) fireEvent.click(englishSwitch);
+    workspace.dispose();
+  }
+});
+
 test("demo audio mix and prepared voiceover persist in sample state, and assets show planned labels", async () => {
   const { workspace, scenario } = await demo();
   try {

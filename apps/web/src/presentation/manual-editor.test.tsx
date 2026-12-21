@@ -1,11 +1,13 @@
 import "./dom-setup";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ManualEditor, secondsToUs } from "./manual-editor";
 import type { EditorApi } from "./editor-api";
 import type { CaptionStyle, EditorTimeline } from "../editor-contract";
 import { CaptionControls } from "./caption-controls";
+import { LanguageToggle } from "./language-switcher";
+import { PreferencesProvider } from "./preferences-provider";
 
 const PROJECT = "018f6b6e-7c3a-7000-8000-000000000001";
 const ID = "018f6b6e-7c3a-7000-8000-000000000002";
@@ -77,6 +79,242 @@ const fixture = (): EditorTimeline => ({
     ],
   },
 });
+
+/** Text assistive technology can reach: everything outside `aria-hidden` subtrees. */
+function exposedText() {
+  const copy = document.body.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll('[aria-hidden="true"]').forEach((node) => node.remove());
+  return copy.textContent ?? "";
+}
+
+/** Every non-empty text the caption announcers receive. */
+function recordAnnouncements(root: HTMLElement) {
+  const said: string[] = [];
+  const read = () => {
+    for (const region of root.querySelectorAll('[role="status"], [role="alert"]')) {
+      const text = region.textContent?.trim() ?? "";
+      if (text && said.at(-1) !== text) said.push(text);
+    }
+  };
+  const observer = new MutationObserver(read);
+  observer.observe(root, { childList: true, characterData: true, subtree: true });
+  return { said, stop: () => observer.disconnect() };
+}
+
+const switchToArabic = () =>
+  fireEvent.click(screen.getByRole("button", { name: "العربية — تغيير لغة الواجهة" }));
+const switchToEnglish = () =>
+  fireEvent.click(screen.getByRole("button", { name: "English — change interface language" }));
+const restoreEnglish = () => {
+  const englishSwitch = screen.queryByRole("button", {
+    name: "English — change interface language",
+  });
+  if (englishSwitch) fireEvent.click(englishSwitch);
+};
+
+test("caption feedback follows the interface language and clears on the next command", async () => {
+  const stored = fixture();
+  const englishError = "No caption command is available to undo.";
+  const arabicError = "لا يوجد إجراء ترجمة يمكن التراجع عنه.";
+  const englishNotice = "Source-bound captions saved.";
+  const arabicNotice = "حُفظت الترجمة المتزامنة مع المصدر.";
+  let requests = 0;
+  const visibleMessage = (text: string) => screen.queryByText(text, { selector: "bdi" });
+  render(
+    <PreferencesProvider language="en">
+      <LanguageToggle />
+      <CaptionControls
+        projectId={PROJECT}
+        stored={stored}
+        assetId={ID}
+        disabled={false}
+        onSaved={() => {}}
+        api={async <T,>(url: string) => {
+          requests += 1;
+          const data = url.endsWith("/history")
+            ? []
+            : url.includes("/sources/")
+              ? { assetId: ID, sourceSha256: "b".repeat(64), analysisSha256: "c".repeat(64) }
+              : stored;
+          return { ok: true, data: data as T };
+        }}
+      />
+    </PreferencesProvider>,
+  );
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    assert.equal((await screen.findByRole("alert")).textContent, englishError);
+    switchToArabic();
+    assert.equal(visibleMessage(arabicError)?.getAttribute("lang"), "ar");
+    switchToEnglish();
+    assert.equal(visibleMessage(englishError)?.getAttribute("lang"), "en");
+    assert.ok(!visibleMessage(arabicError));
+    assert.equal(requests, 1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
+    await waitFor(() =>
+      assert.equal(screen.getByRole("status").textContent?.trim(), englishNotice),
+    );
+    assert.ok(!screen.queryByRole("alert"), "a successful command left the alert");
+    assert.ok(!visibleMessage(englishError));
+    switchToArabic();
+    assert.equal(visibleMessage(arabicNotice)?.getAttribute("lang"), "ar");
+    switchToEnglish();
+    assert.equal(visibleMessage(englishNotice)?.getAttribute("lang"), "en");
+    assert.ok(!visibleMessage(arabicNotice));
+    assert.equal(requests, 3);
+  } finally {
+    restoreEnglish();
+    cleanup();
+  }
+});
+
+test("caption count and messages stay readable in the interface language and are announced once", async () => {
+  // QA-FUQF12-1: the visible caption text is the accessible copy; announcers only speak news.
+  const stored = fixture();
+  stored.timeline.captionsV1 = [
+    {
+      id: CLIP,
+      assetId: ID,
+      sourceSha256: "b".repeat(64),
+      style: {
+        color: "#eeeeee",
+        background: "#111111",
+        highlight: "#00ff00",
+        outline: "#222222",
+        outlinePx: 1,
+        shadowPx: 2,
+        font: "DejaVu Sans",
+        fontSize: 20,
+        direction: "ltr",
+        preset: "landscape",
+        marginPermille: 10,
+      },
+      evidence: { kind: "media-analysis", documentSha256: "c".repeat(64), version: "1.1.0" },
+      blocks: [0, 1, 2].map((index) => {
+        const startUs = String(index * 500000),
+          endUs = String(index * 500000 + 400000);
+        return { startUs, endUs, lines: [[{ text: "Hello", startUs, endUs, confidence: 0.9 }]] };
+      }),
+    },
+  ];
+  const english = {
+    count: "3 saved caption blocks",
+    error: "No caption command is available to undo.",
+    notice: "Caption style saved.",
+  };
+  const arabic = {
+    count: "عدد كتل الترجمة المحفوظة: 3",
+    error: "لا يوجد إجراء ترجمة يمكن التراجع عنه.",
+    notice: "حُفظ نمط الترجمة.",
+  };
+  const readable = (
+    copy: typeof english,
+    other: typeof english,
+    keys: (keyof typeof english)[],
+  ) => {
+    const text = exposedText();
+    for (const key of keys) {
+      assert.ok(text.includes(copy[key]), `${copy[key]} is not exposed in: ${text}`);
+      assert.ok(!text.includes(other[key]), `${other[key]} is still exposed in: ${text}`);
+    }
+  };
+  const view = render(
+    <PreferencesProvider language="en">
+      <LanguageToggle />
+      <CaptionControls
+        projectId={PROJECT}
+        stored={stored}
+        assetId={ID}
+        disabled={false}
+        onSaved={() => {}}
+        api={async <T,>(url: string) =>
+          ({ ok: true, data: (url.endsWith("/history") ? [] : stored) as T }) as const
+        }
+      />
+    </PreferencesProvider>,
+  );
+  const announcements = recordAnnouncements(view.container);
+  try {
+    // The persistent count is plain text in the interface language, never a live region.
+    readable(english, arabic, ["count"]);
+    switchToArabic();
+    readable(arabic, english, ["count"]);
+    switchToEnglish();
+    readable(english, arabic, ["count"]);
+    assert.equal(screen.getByRole("status").textContent, "");
+    assert.deepEqual(announcements.said, []);
+
+    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    assert.equal((await screen.findByRole("alert")).textContent, english.error);
+    assert.deepEqual(announcements.said, [english.error]);
+    switchToArabic();
+    // The switch empties the announcer silently; the visible error is the Arabic copy.
+    assert.ok(!screen.queryByRole("alert"), "the announcer still holds the alert");
+    readable(arabic, english, ["count", "error"]);
+    switchToEnglish();
+    assert.ok(!screen.queryByRole("alert"), "the announcer still holds the alert");
+    readable(english, arabic, ["count", "error"]);
+    assert.deepEqual(announcements.said, [english.error]);
+
+    // A new message is announced once, in the language it arrives in.
+    switchToArabic();
+    fireEvent.click(screen.getByRole("button", { name: "تحديث نمط الترجمة" }));
+    await waitFor(() =>
+      assert.equal(screen.getByRole("status").textContent, `${arabic.notice} ${arabic.count}`),
+    );
+    assert.equal(screen.getByRole("status").getAttribute("lang"), "ar");
+    readable(arabic, english, ["count", "notice"]);
+    switchToEnglish();
+    assert.equal(screen.getByRole("status").textContent, "");
+    readable(english, arabic, ["count", "notice"]);
+    // The same error again is a new message, so it is announced again.
+    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    assert.equal((await screen.findByRole("alert")).textContent, english.error);
+    assert.deepEqual(announcements.said, [
+      english.error,
+      `${arabic.notice} ${arabic.count}`,
+      english.error,
+    ]);
+  } finally {
+    announcements.stop();
+    restoreEnglish();
+    cleanup();
+  }
+});
+
+test("caption announcements leave their live region after a pause", async (t) => {
+  const stored = fixture();
+  render(
+    <PreferencesProvider language="en">
+      <CaptionControls
+        projectId={PROJECT}
+        stored={stored}
+        assetId={ID}
+        disabled={false}
+        onSaved={() => {}}
+        api={async <T,>() => ({ ok: true, data: [] as T }) as const}
+      />
+    </PreferencesProvider>,
+  );
+  try {
+    // Mock only setTimeout, before the alert schedules its pause; async test helpers are avoided.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    fireEvent.click(screen.getByRole("button", { name: "Undo last caption edit" }));
+    for (let turn = 0; turn < 50 && !screen.queryByRole("alert"); turn += 1)
+      await act(async () => {});
+    assert.equal(screen.getByRole("alert").textContent, "No caption command is available to undo.");
+    act(() => t.mock.timers.tick(6_999));
+    assert.ok(screen.queryByRole("alert"));
+    act(() => t.mock.timers.tick(1));
+    assert.ok(!screen.queryByRole("alert"), "the announcer still holds the alert");
+    assert.ok(screen.getByText("No caption command is available to undo."));
+  } finally {
+    t.mock.timers.reset();
+    cleanup();
+  }
+});
+
 test("caption form restores saved style and preserves fields outside the edited controls", async () => {
   const stored = fixture();
   const original: CaptionStyle = {
