@@ -1,7 +1,7 @@
 "use client";
 
-import { localizeCapabilityMessage } from "./capability-copy";
-import { useEditorCopy } from "./copy";
+import { localizeCapabilityMessage, localizeEditorError } from "./capability-copy";
+import { editorCopyFor, useEditorCopy, type EditorCopyKey } from "./copy";
 
 import { PanelRightClose, PanelRightOpen, Upload } from "lucide-react";
 import {
@@ -19,8 +19,10 @@ import type {
   DemoPanelEditorApi,
   DemoPanelTimeline,
 } from "../../contracts/demo-panels-port";
+import type { CapabilityMessageParameters } from "../../contracts/capability-outcome";
 import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
+import type { Language } from "../../contracts/locale";
 import type { EditorApi } from "../../editor-contract";
 import type { LibraryItem } from "../../media-library-contract";
 import type { ProjectRecord } from "../../project-contract";
@@ -137,6 +139,56 @@ function isTyping(target: EventTarget | null) {
 const DEMO_NO_RESULT = "This sample has no prepared result for that edit.";
 const LIVE_NO_COMMAND = "The live editor has no command for this yet.";
 
+type WorkspaceMessage =
+  | { kind: "copy"; key: EditorCopyKey }
+  | { kind: "blocked"; reason: string }
+  | {
+      kind: "clip";
+      key:
+        | "That line is outside the part of the source {clip} keeps."
+        | "Move the playhead inside {clip} to split it.";
+      number: number;
+    }
+  | { kind: "trim"; edge: "start" | "end"; at: string }
+  | { kind: "delete"; reason: typeof DEMO_NO_RESULT | typeof LIVE_NO_COMMAND }
+  | {
+      kind: "history";
+      fallback: "Undo is not available here." | "Redo is not available here.";
+      reason: string;
+      parameters: CapabilityMessageParameters | undefined;
+      captionUndo?: boolean;
+    };
+
+function workspaceMessageText(message: WorkspaceMessage, language: Language) {
+  const copyText = editorCopyFor(language);
+  switch (message.kind) {
+    case "copy":
+      return copyText(message.key);
+    case "blocked":
+      return localizeEditorError(message.reason, language);
+    case "clip":
+      return copyText(message.key, { clip: `${copyText("Clip")} ${message.number}` });
+    case "trim":
+      return copyText("Trim {edge} draft set to {at} s. Apply trim to save it.", {
+        edge: copyText(message.edge),
+        at: message.at,
+      });
+    case "delete":
+      return copyText("Delete is not available: {reason}", { reason: copyText(message.reason) });
+    case "history": {
+      const reason = localizeCapabilityMessage(
+        message.reason,
+        language,
+        copyText(message.fallback),
+        message.parameters,
+      );
+      return message.captionUndo
+        ? `${reason} ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
+        : reason;
+    }
+  }
+}
+
 export function EditorWorkspace({
   projectId,
   mediaId,
@@ -155,7 +207,19 @@ export function EditorWorkspace({
   const mode = workspace?.mode.kind ?? "live";
   const history = workspace?.history ?? null;
   const [chosenMedia, setChosenMedia] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ message: WorkspaceMessage; announcedIn: Language } | null>(
+    null,
+  );
+  const preferences = usePreferenceStore();
+  function showNotice(message: WorkspaceMessage) {
+    const announcedIn = preferences.getSnapshot().language;
+    // Repeating an identical message while it is visible leaves its dismissal timer in place.
+    setNotice((previous) =>
+      previous && JSON.stringify(previous.message) === JSON.stringify(message)
+        ? previous
+        : { message, announcedIn },
+    );
+  }
   const editorBody = useRef<HTMLDivElement>(null);
   const timelineRegion = useRef<HTMLDivElement>(null);
   const activityRegion = useRef<HTMLElement>(null);
@@ -196,7 +260,7 @@ export function EditorWorkspace({
       trackLocked: videoLocked,
       audioTrackLocked: audioLocked,
     }),
-    onBlocked: (reason) => setNotice(reason),
+    onBlocked: (reason) => showNotice({ kind: "blocked", reason }),
     onClearProtected: reserveClearedLayout,
   });
   const { stored, clip, saveState, conflict, review, error } = controller;
@@ -306,9 +370,7 @@ export function EditorWorkspace({
   const activeTool = layout === "mobile" ? panelTool(rightTab) : leftOpen && panelTool(resource);
   const captionVisible = activeTool === "captions";
   const readOnly = project?.role === "viewer";
-  const readOnlyReason = readOnly
-    ? copyText("You have view access only. Editing is disabled.")
-    : null;
+  const readOnlyReason = readOnly ? "You have view access only. Editing is disabled." : null;
   const projectName = displayTextOr(
     project?.name ?? "",
     mode === "demo" ? copyText("Sample project") : copyText("Project"),
@@ -363,24 +425,26 @@ export function EditorWorkspace({
           if (signal.aborted) return false;
           if (!result.ok) {
             controller.onCaptionFailure(result.status);
-            controller.setError({ message: result.message });
+            controller.setError({ code: result.message });
             return false;
           }
           controller.setError(null);
           controller.onDemoPanelSaved(result.data);
-          setNotice(
-            edit.kind === "caption-style"
-              ? copyText("Sample caption style saved.")
-              : edit.kind === "caption-correction"
-                ? copyText("Sample caption correction saved.")
-                : edit.kind === "mix"
-                  ? copyText("Sample mix saved.")
-                  : copyText("Sample effect updated."),
-          );
+          showNotice({
+            kind: "copy",
+            key:
+              edit.kind === "caption-style"
+                ? "Sample caption style saved."
+                : edit.kind === "caption-correction"
+                  ? "Sample caption correction saved."
+                  : edit.kind === "mix"
+                    ? "Sample mix saved."
+                    : "Sample effect updated.",
+          });
           return true;
         } catch {
           if (!signal.aborted)
-            controller.setError(copyText("The sample timeline edit could not be completed."));
+            controller.setError({ key: "The sample timeline edit could not be completed." });
           return false;
         }
       }),
@@ -432,11 +496,11 @@ export function EditorWorkspace({
     const sourceIn = BigInt(clip.inPoint),
       sourceOut = BigInt(clip.outPoint);
     if (sourceUs < sourceIn || sourceUs >= sourceOut) {
-      setNotice(
-        copyText("That line is outside the part of the source {clip} keeps.", {
-          clip: clipLabel(stored, clip.id, copyText),
-        }),
-      );
+      showNotice({
+        kind: "clip",
+        key: "That line is outside the part of the source {clip} keeps.",
+        number: controller.clips.findIndex((item) => item.id === clip.id) + 1,
+      });
       return;
     }
     seekTimeline(BigInt(clip.timelineStartUs) + sourceUs - sourceIn);
@@ -444,17 +508,20 @@ export function EditorWorkspace({
 
   function splitAtPlayhead(target = clip) {
     if (!target || !stored) return;
-    const blocked = guard("split");
+    const blocked = controller.blockReason("split");
     if (blocked) {
-      setNotice(blocked);
+      showNotice({ kind: "blocked", reason: blocked });
       return;
     }
     const at = snapToFrame(clock.get(), rate);
     const from = BigInt(target.timelineStartUs);
     const to = from + BigInt(target.outPoint) - BigInt(target.inPoint);
-    const label = clipLabel(stored, target.id, copyText);
     if (at <= from || at >= to) {
-      setNotice(copyText("Move the playhead inside {clip} to split it.", { clip: label }));
+      showNotice({
+        kind: "clip",
+        key: "Move the playhead inside {clip} to split it.",
+        number: controller.clips.findIndex((item) => item.id === target.id) + 1,
+      });
       return;
     }
     controller.setSplit(seconds(String(at)));
@@ -463,24 +530,19 @@ export function EditorWorkspace({
 
   function trimEdgeToPlayhead(edge: "start" | "end", target = clip) {
     if (!target) return;
-    const blocked = guard("draft");
+    const blocked = controller.blockReason("draft");
     if (blocked) {
-      setNotice(blocked);
+      showNotice({ kind: "blocked", reason: blocked });
       return;
     }
     if (target.id !== clip?.id) controller.setSelected(target.id);
     const at = seconds(String(snapToFrame(clock.get(), rate)));
     if (edge === "start") controller.setStart(at);
     else controller.setEnd(at);
-    setNotice(
-      copyText("Trim {edge} draft set to {at} s. Apply trim to save it.", {
-        edge: copyText(edge),
-        at,
-      }),
-    );
+    showNotice({ kind: "trim", edge, at });
   }
 
-  const unavailableEdit = copyText(mode === "demo" ? DEMO_NO_RESULT : LIVE_NO_COMMAND);
+  const unavailableEdit = mode === "demo" ? DEMO_NO_RESULT : LIVE_NO_COMMAND;
   const handlers: ClipHandlers = {
     select(item: TimelineItem) {
       if (item.clip) controller.setSelected(item.id);
@@ -511,14 +573,14 @@ export function EditorWorkspace({
         {
           label: copyText("Duplicate clip"),
           shortcut: "Ctrl+D",
-          unavailable: unavailableEdit,
+          unavailable: copyText(unavailableEdit),
           onSelect: () => {},
         },
         {
           label: copyText("Delete clip"),
           shortcut: "Delete",
           tone: "destructive",
-          unavailable: unavailableEdit,
+          unavailable: copyText(unavailableEdit),
           onSelect: () => {},
         },
       ];
@@ -534,7 +596,7 @@ export function EditorWorkspace({
         return true;
       }
       if (event.key === "Delete" || event.key === "Backspace") {
-        setNotice(copyText("Delete is not available: {reason}", { reason: unavailableEdit }));
+        showNotice({ kind: "delete", reason: unavailableEdit });
         return true;
       }
       return false;
@@ -549,30 +611,33 @@ export function EditorWorkspace({
 
   const undoAvailability = history?.availability.undoTimeline;
   const redoAvailability = history?.availability.redoTimeline;
-  const historyBlocked = stored ? guard("history") : null;
-  const undoReason = !undoAvailability?.available
-    ? localizeCapabilityMessage(
-        undoAvailability?.message ?? "",
-        language,
-        copyText("Undo is not available here."),
-        undoAvailability?.parameters,
-      ) +
-      (mode === "live"
-        ? ` ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
-        : "")
+  const blockedHistory = stored ? controller.blockReason("history") : null;
+  const historyBlock: WorkspaceMessage | null = blockedHistory
+    ? { kind: "blocked", reason: blockedHistory }
+    : null;
+  const undoMessage: WorkspaceMessage | null = !undoAvailability?.available
+    ? {
+        kind: "history",
+        fallback: "Undo is not available here.",
+        reason: undoAvailability?.message ?? "",
+        parameters: undoAvailability?.parameters,
+        captionUndo: mode === "live",
+      }
     : controller.undoDepth === 0
-      ? copyText("Nothing to undo.")
-      : historyBlocked;
-  const redoReason = !redoAvailability?.available
-    ? localizeCapabilityMessage(
-        redoAvailability?.message ?? "",
-        language,
-        copyText("Redo is not available here."),
-        redoAvailability?.parameters,
-      )
+      ? { kind: "copy", key: "Nothing to undo." }
+      : historyBlock;
+  const redoMessage: WorkspaceMessage | null = !redoAvailability?.available
+    ? {
+        kind: "history",
+        fallback: "Redo is not available here.",
+        reason: redoAvailability?.message ?? "",
+        parameters: redoAvailability?.parameters,
+      }
     : controller.redoDepth === 0
-      ? copyText("Nothing to redo.")
-      : historyBlocked;
+      ? { kind: "copy", key: "Nothing to redo." }
+      : historyBlock;
+  const undoReason = undoMessage ? workspaceMessageText(undoMessage, language) : null;
+  const redoReason = redoMessage ? workspaceMessageText(redoMessage, language) : null;
 
   // Workspace shortcuts. They never fire while typing, or inside a dialog or menu.
   const keys = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -586,8 +651,9 @@ export function EditorWorkspace({
     if (mod && (event.key === "z" || event.key === "Z" || event.key === "y")) {
       event.preventDefault();
       const redo = event.key === "y" || event.shiftKey;
-      if (redo ? !redoReason : !undoReason) void controller.step(redo ? "redo" : "undo");
-      else setNotice((redo ? redoReason : undoReason) ?? "");
+      const message = redo ? redoMessage : undoMessage;
+      if (message) showNotice(message);
+      else void controller.step(redo ? "redo" : "undo");
       return;
     }
     if (mod || event.altKey) return;
@@ -633,7 +699,6 @@ export function EditorWorkspace({
     });
   }, []);
   const languageSwitchBlocked = unsaved || panelDrafts.size > 0;
-  const preferences = usePreferenceStore();
   useEffect(() => {
     if (!languageSwitchBlocked) return;
     const confirmDiscard = (event: BeforeUnloadEvent) => {
@@ -730,15 +795,16 @@ export function EditorWorkspace({
       ) : null}
       {/* The global offline state (UI-05 J/07). Edits stay blocked by the guard while offline. */}
       <OfflineBanner />
-      <p role="status" className="sr-only">
-        {notice ? copyText(notice) : ""}
+      {/* A language change updates the visible notice without changing the announcement. */}
+      <p role="status" className="sr-only" lang={notice?.announcedIn}>
+        {notice ? workspaceMessageText(notice.message, notice.announcedIn) : ""}
       </p>
       {notice ? (
         <p
           aria-hidden="true"
           className="border-b border-border-default bg-status-info-surface px-ui-12 py-ui-4 text-sm text-status-info-text"
         >
-          {copyText(notice)}
+          {workspaceMessageText(notice.message, language)}
         </p>
       ) : null}
     </>

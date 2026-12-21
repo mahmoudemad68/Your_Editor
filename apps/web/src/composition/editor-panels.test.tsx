@@ -9,6 +9,7 @@ import { demoFixture, demoScenarioSummaries } from "../infrastructure/demo/scena
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { EditorWorkspace } from "../presentation/editor/editor-workspace";
+import { AssetsPanel } from "../presentation/editor/panels/assets-panel";
 import { CAPTION_GUIDES, serializeSidecar } from "../presentation/editor/panels/caption-model";
 import { CaptionSidecar } from "../presentation/editor/panels/caption-sidecar";
 import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
@@ -59,6 +60,30 @@ async function demo(
 
 for (const language of ["en", "ar"] as const) {
   const arabic = language === "ar";
+  test(`asset review shows safe failed-port copy in ${language}`, async () => {
+    const marker = "asset port diagnostic marker";
+    render(
+      <PreferencesProvider language={language}>
+        <AssetsPanel
+          demo
+          projectId="demo_project_mixed_language"
+          assets={{
+            availability: { list: { available: true } },
+            list: async () => ({ kind: "error", message: marker, retryable: true }),
+          }}
+        />
+      </PreferencesProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: arabic ? "المراجعة" : "Review" }));
+    assert.equal(
+      (await screen.findByRole("alert")).textContent,
+      arabic
+        ? "تعذّر تحميل مراجعة الأصول التجريبية."
+        : "The sample asset review could not be loaded.",
+    );
+    assert.doesNotMatch(document.body.textContent ?? "", new RegExp(marker));
+  });
+
   test(`demo caption validation shows the seconds error in ${language}`, async () => {
     const { workspace } = await demo(undefined, language);
     try {
@@ -478,6 +503,57 @@ test("demo effects observe the edit guard, change the timeline, and undo through
       false,
     );
   } finally {
+    workspace.dispose();
+  }
+});
+
+test("a demo save notice follows the interface language until its timeout", async (t) => {
+  const { workspace } = await demo(undefined, "ar");
+  const save = t.mock.method(workspace.editor as DemoPanelEditorApi, "editDemoPanel");
+  const english = "Sample mix saved.";
+  const arabic = "حُفظ مزيج الصوت التجريبي.";
+  const visibleNotice = (text: string) =>
+    screen.queryByText(text, { selector: '[aria-hidden="true"]' });
+  const switchToEnglish = () =>
+    fireEvent.click(screen.getByRole("button", { name: "English — change interface language" }));
+  try {
+    const timelineRegion = screen.getByRole("region", { name: "الخط الزمني" });
+    const before = timelineRegion.getAttribute("data-timeline-sha256");
+    const tools = within(screen.getByRole("toolbar", { name: "أدوات التحرير" }));
+    fireEvent.click(tools.getByRole("button", { name: "الصوت" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "إضافة موسيقى تجريبية" })[0]!);
+    await waitFor(() => assert.ok(visibleNotice(arabic)));
+    const saved = timelineRegion.getAttribute("data-timeline-sha256");
+    assert.notEqual(saved, before);
+    const announcement = screen.getAllByRole("status").find((node) => node.textContent === arabic);
+    assert.ok(announcement);
+
+    switchToEnglish();
+    assert.equal(document.documentElement.lang, "en");
+    assert.ok(visibleNotice(english));
+    assert.ok(!visibleNotice(arabic));
+
+    fireEvent.click(screen.getByRole("button", { name: "العربية — تغيير لغة الواجهة" }));
+    assert.equal(document.documentElement.lang, "ar");
+    assert.ok(visibleNotice(arabic));
+    assert.ok(!visibleNotice(english));
+    assert.ok(announcement.isConnected);
+    assert.equal(announcement.textContent, arabic);
+
+    switchToEnglish();
+    assert.equal(document.documentElement.lang, "en");
+    assert.ok(visibleNotice(english));
+    assert.ok(!visibleNotice(arabic));
+    assert.equal(sha(), saved);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(announcement.textContent, arabic);
+    await waitFor(() => assert.ok(!visibleNotice(english)), { timeout: 6500 });
+    assert.equal(announcement.textContent, "");
+  } finally {
+    const englishSwitch = screen.queryByRole("button", {
+      name: "English — change interface language",
+    });
+    if (englishSwitch) fireEvent.click(englishSwitch);
     workspace.dispose();
   }
 });
