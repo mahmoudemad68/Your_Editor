@@ -2303,3 +2303,1117 @@ Local gates did not catch these. The architecture and integration tests live in 
 
 - **Checks:** scope, Prettier, commitlint and Gitleaks: clean. QA-UIQR1B-1 is resolved. Report `.local/ui-program/qa/ui-qr1c/report.md`.
 - **QA-UIQR1C-1 (Low):** "the Owner later merged #114" overstated what GitHub shows. Fixed in the amended, still unpublished commit with QA's recommended wording: "#114 was later merged", plus the observed `merged_by` (`Molomo9`, confirmed with the GitHub API at 15:17 UTC) and the Owner's in-session report.
+
+### 2026-12-20 16:28 UTC — PR #111 hosted checks on e0583e1
+
+- **`supply-chain-security` success.** Dependencies, Gitleaks and images 11/11 all passed.
+- **`repository checks` success**, which includes lint and Prettier on the records.
+- **Also passed:** real ASR 5/6. Correction: the walking-skeleton workflow did not run on this head; it is not among the check runs. An earlier version of this entry said it passed, which was wrong.
+- **`ci` FAIL** because of `real ASR (alignment)`.
+  - The Silero model was ready. The Faster-Whisper model download in `workers/ai-worker/src/editagent_ai_worker/infrastructure/asr_model.py:100` then raised `HTTPError 429 Too Many Requests`. No test ran.
+  - **Classification:** external model-host rate limit. It is unrelated to this docs-only diff, and the same job passed on #114 today.
+- **Action:** failed jobs re-run once on run 50643550942. This is the same unchanged job, so no gate is weakened. Not treated as a remediation, so the Advisor was not consulted.
+- **Evidence:** `.local/ui-program/evidence/ui-qr1/hosted/`. Check scheduled for 17:13 UTC.
+- **QA note:** QA-UIQR1C-1 was fixed in e0583e1 with QA's recommended wording. No separate QA re-run was done for that phrase.
+
+### 2026-12-20 17:13 UTC — PR #111 re-run: all required checks green
+
+- **After re-running the failed jobs** (run 50643550942), on e0583e1:
+  - `real ASR (alignment)` success, so real ASR is 6/6;
+  - `ci` success;
+  - `supply-chain-security` success;
+  - repository checks, dependencies and release authorization: success.
+  - Publish, manifest and staging: skipped (release hold).
+- **Classification confirmed:** the 429 was transient and external.
+- **Evidence:** `.local/ui-program/evidence/ui-qr1/hosted/check-runs-e0583e1-rerun.tsv`.
+- **#111:** open and Draft. Ready for the Owner's own decision: mark it ready, review it, merge it. A squash merge keeps 8513c43 off `main`.
+- **QA:** QA-UIQR1C-1 was fixed with QA's recommended wording. No separate QA re-run was done for that phrase.
+
+### 2026-12-20 19:13 UTC — PR #111 merged by the Owner
+
+- **#111:** merged into `main` as merge commit **c6cd0d0**, a two-parent merge, not a squash. GitHub `merged_by` = `Molomo9`. The Owner reported "Merged" in this session. Agents took no merge action.
+- **Consequence:** 8513c43 is now in `main`'s history. It contains the closed, non-resolving trycloudflare preview address (QA-UIQR1-1 and UI-QR1b residual-risk note). Removing it would need a history rewrite or force push, which is not authorized. Accepted as low risk and disclosed to the Owner.
+- **Now on `main`:** `AGENTS.md`, `docs/process/orchestration/*` and the `graphify-out/` `.gitignore` entry. This closes QA-UIQM1-1.
+- **Local main checkout:** still at 6918110. Its untracked `AGENTS.md`, `docs/process/orchestration/` and modified `.gitignore` now overlap tracked files on `origin/main`. The ledger here also has entries newer than the merged copy, from 2026-12-20 16:28 UTC onwards. The Owner's uncommitted `workers/ai-worker` changes are present. Not synced; the Owner decides.
+
+### 2026-12-20 20:10 UTC — Owner: "Continue work and if you need to ask me ask the advisor instead"
+
+- **Interpretation:** judgement calls go to the Technical Advisor instead of the Owner. The §6 Owner-only actions (merge, push to `main`, rulesets/variables, release hold, deploy, destructive git, force push) still need explicit Owner authorization. No agent performs them on the Advisor's say-so.
+- **Main checkout synced** to `origin/main` c6cd0d0 by fast-forward.
+  - Before syncing, the untracked `AGENTS.md`, `docs/process/orchestration/` and the modified `.gitignore` were backed up to `.local/backup-main-sync-20261220/`. All were byte-identical to `main`, except the ledger, whose local copy extends `main`'s (2305-line prefix verified).
+  - The Owner's uncommitted `workers/ai-worker/pyproject.toml` and `uv.lock` changes were preserved; the patch is byte-identical before and after.
+  - The newer ledger was restored on top and is now a working-tree modification, to land in a follow-up docs PR.
+  - `CLAUDE.md`, `.claude/` and `.codex/` stay untracked.
+  - `graphify update .` run.
+- **UI-A9 Advisor consultation dispatched:** codex / `gpt-6.3-astra` / `reasoningEffort: high` (echoed back), in a fresh session.
+  - Questions: `.local/ui-program/advisor/ui-a9-questions.md`. They cover follow-ups F1–F11: priority; proof-locator tightening; caption undo design; the High advisories; branch cleanup.
+  - Scout delegation is allowed.
+  - Answer: `.local/ui-program/advisor/ui-a9.md`.
+
+### 2026-12-20 — UI-A9 Advisor answer; follow-up DAG (FU) started
+
+- **UI-A9 answer:** `.local/ui-program/advisor/ui-a9.md` (codex / `gpt-6.3-astra` / high; the Scouts ran on `gpt-6-luna` / high).
+  - **F6 and F4 first.** One PR each, in parallel, with one slot kept for QA.
+  - **Then:**
+    - F7+F3: one error-handling PR;
+    - F1+F2: one localization PR;
+    - F5: on its own. Actor- and revision-specific eligible undo is in scope if the contract is preserved; shared or selective undo would need the Owner.
+    - F8: evidence collection;
+    - F11: docs PR.
+  - **F9:** inventory only. **F10:** paused.
+  - **F4:** agents may prepare it. It tightens the check without weakening it; the Owner merges.
+  - **F6:** happy-dom major and Python handled separately.
+- **Follow-up tasks:**
+
+| ID     | Task                                          | Agent / model / effort       | Branch                        | State                      |
+| ------ | --------------------------------------------- | ---------------------------- | ----------------------------- | -------------------------- |
+| FU-F6a | Node High advisories, non-major               | codex / `gpt-6.2-sol` / high | `fix/node-high-advisories`    | IN_PROGRESS                |
+| FU-F4  | Exact "Timeline" locator in the 3 proof specs | codex / `gpt-6.2-sol` / low  | `test/exact-timeline-locator` | IN_PROGRESS                |
+| FU-F9  | Worktree and branch inventory                 | orchestrator                 | —                             | COMPLETED (inventory only) |
+
+- FU-F4 effort is low because it is a mechanical selector change.
+- Both implementer tasks run in worktrees from c6cd0d0 (`isolation: worktree`). Contracts: `.local/followups/contracts/`.
+- **FU-F9 inventory:** `.local/followups/evidence/fu-f9/cleanup-proposal.md`.
+  - 26 worktrees hold content already on `main`: 7 directly merged, 19 rewritten-equivalent through `sha-map.tsv`. The only untracked path in them is `graphify-out/`.
+  - 3 are proposed for removal after review: `diag/caption-steps`, `fix/vite-advisory`, and the detached `preview`.
+  - The backup ref is kept.
+  - Removal waits for explicit Owner authorization (§6).
+- **Deferred:**
+  - FU-F6c (Python filelock): the Owner has uncommitted `workers/ai-worker` lock changes in the main checkout.
+  - F10: Figma.
+
+### 2026-12-20 — FU-F4 IMPLEMENTED; FU-QF4 and FU-F12 dispatched
+
+- **FU-F4:** commit c599cc2 on `test/exact-timeline-locator` (worktree `t3-abcf0f9b…`), local only.
+  - The 3 proof selectors gain `exact: true`.
+  - The `editor-workspace.test.tsx` regression now checks the exact name, timeline ID and hash.
+  - Implementer gates: frozen install, typecheck, lint, architecture → 0; web 518/518.
+  - Report: `.local/followups/evidence/fu-f4/report.md`.
+- **FU-QF4 dispatched:** claudeAgent / `claude-opus-5-5` / `effort: low` (echoed back), in a fresh session. Reason for low effort: a 5-line selector and test tightening. Report: `.local/followups/qa/fu-qf4/report.md`.
+- **FU-F12 dispatched:** F1+F2, locale-following messages (QA-UIQCI3-1, QA-UIQL2D-2).
+  - Agent: codex / `gpt-6.2-sol` / `reasoningEffort: high` (echoed back), worktree from c6cd0d0, branch `fix/web-live-locale-messages`.
+  - Contract: `.local/followups/contracts/fu-f12.md`.
+- **Slots:** 3/3 in use (FU-F6a, FU-QF4, FU-F12).
+
+### 2026-12-20 — FU-QF4 PASS_WITH_FINDINGS; Draft PR #117 opened
+
+- **FU-QF4 verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf4/report.md`).
+  - Scope: exactly 3 selectors plus a tightened regression test.
+  - The proofs render English: the label is `copyText("Timeline")` and there is no locale cookie.
+  - No exact-name collision.
+  - Mutation check: the regression fails when the region is renamed "Empty timeline".
+  - Gates 0; web 518/518; Gitleaks clean.
+- **Findings:**
+  - QA-FUQF4-1 (Info): the proofs rely on the English default locale.
+  - QA-FUQF4-2 (Info): only review guards removal of `exact` from the specs.
+- **QA deviation, disclosed by QA:** graphify was not used for the collision check; the source was read directly.
+- **Push:** `test/exact-timeline-locator` c599cc2 pushed (new branch). Draft **PR #117** opened via REST and linked: https://github.com/mahmoudemad68/Your_Editor/pull/117. The hosted `ci` check is the end-to-end proof. Merging is the Owner's decision.
+
+### 2026-12-20 — FU-F73 dispatched
+
+- **FU-F73:** F7+F3 (QA-UIQL2D-1), safe localized error copy from upstream failures.
+- **Agent:** codex / `gpt-6.2-sol` / `reasoningEffort: high` (echoed back).
+- **Worktree and branch:** worktree from c6cd0d0, branch `fix/web-safe-upstream-errors`.
+- **Contract:** `.local/followups/contracts/fu-f73.md`.
+- **Coordination:** stay out of `caption-controls.tsx`, which FU-F12 owns.
+- **Slots:** 3/3 in use (FU-F6a, FU-F12, FU-F73). A hosted-CI check for #117 is scheduled.
+
+### 2026-12-20 — FU-F6a IMPLEMENTED (58a8a6b, local); FU-QF6a dispatched
+
+- **FU-F6a:** commit 58a8a6b on `fix/node-high-advisories` (worktree `t3-8e0fd3fa…`).
+  - **Changes:**
+    - Nest/Express update (`apps/api`);
+    - Remotion → 4.0.549 (`render-worker`; it changes the pinned Rspack, MediaBunny and native bindings);
+    - zod catalog bump;
+    - both lockfiles.
+    - No new overrides.
+  - **Result:** the 9 registry-reported High advisories on the 6 target packages go to 0, and the benchmark clears its 2 target findings.
+  - **Residual:**
+    - 4 newer maintainer-published High ws advisories (fixed in 8.23.2 / 8.23.4) remain on both Remotion paths. Remotion 4.0.549 and 4.0.550 pin ws exactly to 8.23.0.
+    - The happy-dom advisories (FU-F6b) and the benchmark's cross-spawn findings are unchanged.
+  - **Implementer gates:** frozen installs, build, typecheck, lint, architecture and focused tests → 0. Root `pnpm test` fails the same service-backed set as the baseline.
+  - **Report:** `.local/followups/evidence/fu-f6a/report.md`.
+- **FU-QF6a dispatched:** claudeAgent / `claude-opus-5-5` / `effort: high` (echoed back), in a fresh session. Report: `.local/followups/qa/fu-qf6a/report.md`.
+- **Queued:** an Advisor question on the residual ws pin (an out-of-range scoped override versus waiting for upstream). It is queued because 3/3 slots are in use (FU-F12, FU-F73, FU-QF6a).
+
+### 2026-12-20 — FU-F12 IMPLEMENTED (e9fd248, local); FU-QF12 dispatched
+
+- **FU-F12:** commit e9fd248 on `fix/web-live-locale-messages` (worktree `t3-7a97d404…`).
+  - Changed files: `caption-controls.tsx`, `editor-workspace.tsx`, `use-editor-controller.ts`, plus 2 test files (+336/−113).
+  - Messages are stored as keys and parameters and resolved at render time.
+  - Both regressions fail on the base modules and pass with the fix.
+  - Gates: build, typecheck, lint and architecture → 0; web 520/520 ×2.
+  - One earlier run failed once in the media-library preview test ("no signed requests"). It cleared on 2 reruns and is under investigation by QA.
+  - Report: `.local/followups/evidence/fu-f12/report.md`.
+- **FU-QF12 dispatched:** claudeAgent / `claude-opus-5-5` / `effort: high` (echoed back), in a fresh session.
+  - Scope: browser screenshots EN/AR, axe, the flake investigation, and a note on F73 coordination risk.
+  - Report: `.local/followups/qa/fu-qf12/report.md`.
+- **Slots:** 3/3 in use (FU-F73, FU-QF6a, FU-QF12). The ws Advisor question is still queued.
+
+### 2026-12-20 — FU-F73 IMPLEMENTED (3b2c8dc, local); FU-QF73 dispatched
+
+- **FU-F73:** commit 3b2c8dc on `fix/web-safe-upstream-errors` (worktree `t3-1c12b046…`), 14 files.
+  - The BFF returns only approved error fields, and the UI shows safe EN/AR copy, including for failed asset reviews.
+  - Status and recovery semantics are preserved.
+  - Marker regressions fail on `main` and pass with the fix.
+  - Gates: web 523/523 ×2; build, typecheck, lint, architecture, config boundary and 2 service-free integration tests → 0.
+  - Report: `.local/followups/evidence/fu-f73/report.md`.
+  - The only file shared with FU-F12 is the test file `editor-panels.test.tsx`.
+- **FU-QF73 dispatched:** claudeAgent / `claude-opus-5-5` / `effort: high` (echoed back), in a fresh session.
+  - Scope: an independent sink inventory, marker tests across all proxies, a semantics check, and a trial merge with FU-F12.
+  - Report: `.local/followups/qa/fu-qf73/report.md`.
+- **Slots:** 3/3 in use (FU-QF6a, FU-QF12, FU-QF73). Still queued: the ws Advisor question, FU-F5, FU-F8, FU-F11 and FU-F6b.
+
+### 2026-12-20 — FU-QF6a PASS_WITH_FINDINGS; Draft PR #118 opened; FU-A10 Advisor dispatched
+
+- **FU-QF6a verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf6a/report.md`).
+  - Independent audits: target-package High 9 → 0; all High 11 → 2 (happy-dom, FU-F6b); Critical 0; no new advisories.
+  - All 61 new packages match registry integrity hashes. Gitleaks clean.
+  - Gates 0; web 518, render-worker 60, schemas plus 13 zod round-trips. Service-backed failures are identical on base and candidate.
+  - Local render frames are identical.
+- **Findings:**
+  - **QA-FUQF6A-1 (Medium, pre-existing):** 4 maintainer ws advisories remain on the exact-pinned Remotion paths. ws is used only as a CDP client to the local Chrome, with deflate off.
+  - **QA-FUQF6A-2 (Low):** stale current-state versions in contracts. **Fixed by the orchestrator** in 886cbd7: `rendering.md` now says Remotion 4.0.549 and the licence line is updated; `media-analysis.md` now says Zod 4.6.7, the actual catalog value. Historical proof and research records are unchanged. This doc fix still needs a QA re-check.
+  - **QA-FUQF6A-3 (Low):** Remotion now tests against Chrome 158 while the image pins 157. The hosted render proof must confirm compatibility.
+  - **QA-FUQF6A-4 (Info):** 413/400 now replace 500, with plain-text bodies.
+  - **QA-FUQF6A-5/6/7 (Info):** see the report.
+- **Push:** `fix/node-high-advisories` (58a8a6b + 886cbd7) pushed as a new branch. Draft **PR #118** opened and linked: https://github.com/mahmoudemad68/Your_Editor/pull/118.
+- **FU-A10 dispatched:** codex / `gpt-6.3-astra` / high, in a fresh session. The question: a scoped out-of-range ws override versus waiting for Remotion. Questions: `.local/followups/advisor/fu-a10-questions.md`.
+- **Slots:** 3/3 in use (FU-QF12, FU-QF73, FU-A10).
+
+### 2026-12-20 — Codex usage limit; FU-A10 interrupted; FU-F6b on the Opus fallback
+
+- **FU-A10 (Advisor, codex / `gpt-6.3-astra`):** failed on the Codex usage limit, which resets 2026-12-21 01:11 UTC.
+  - Its last partial message leaned toward a **time-limited wait for upstream Remotion**, with a deadline and triggers for switching to an override. That message is unverified and incomplete.
+  - Interim position: no override; #118 keeps the documented Medium residual.
+  - FU-A10 will be resumed in its own thread after the reset to finalize.
+  - The Advisor is not a code task, so there is no Opus fallback for it.
+- **FU-F6b dispatched:** happy-dom 20 → 21 (GHSA-834v-8h66-3h79, GHSA-c8p4-j97h-3vg8).
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), worktree from c6cd0d0, branch `fix/happy-dom-21`.
+  - This uses the **standing Opus fallback for Codex usage limits** (Owner authorization 2026-12-10, restored 2026-12-18). QA will run in a separate session.
+  - Contract: `.local/followups/contracts/fu-f6b.md`.
+- **Slots:** 3/3 in use (FU-QF12, FU-QF73, FU-F6b).
+
+### 2026-12-20 — FU-QF73 PASS_WITH_FINDINGS; FU-F73b remediation dispatched
+
+- **FU-QF73 verdict:** PASS_WITH_FINDINGS. SECURITY_STATUS: PASS (`.local/followups/qa/fu-qf73/report.md`).
+  - QA built an independent sink inventory with graphify and found no sink the implementer missed. On base, raw upstream text leaked from:
+    - the 5 auth routes;
+    - 10 Project-envelope handlers;
+    - the assets-panel alert.
+  - Marker matrix: 23 proxy paths × 11 statuses × 3 shapes. Clean on 3b2c8dc; 8/30 tests fail on base.
+  - Statuses unchanged. Route table identical. Web 523/523 ×2. Gates 0.
+  - Trial merge with FU-F12: clean, web 525/525.
+- **Findings:**
+  - **QA-FUQF73-1 (Low):** unrecognised upload and media-detail failures now show "The request was not completed." instead of the caller's fallback ("The upload failed."). `localizeWorkspaceMessage` resolves PROJECT_REQUEST_FAILED to the generic copy.
+  - **QA-FUQF73-2 (Info):** live 404s now read "This item is not available.", matching demo. Accepted.
+- **FU-F73b (remediation round 1 for QA-FUQF73-1):**
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: low`** (echoed back), using the Opus fallback because Codex is at its limit.
+  - Reason for low effort: a one-function copy fallback fix.
+  - Same worktree and branch as FU-F73. Report: `.local/followups/evidence/fu-f73b/report.md`.
+- **Slots:** 3/3 in use (FU-QF12, FU-F6b, FU-F73b).
+
+### 2026-12-20 — FU-F6b IMPLEMENTED (5647883, local); FU-QF6b dispatched
+
+- **FU-F6b:** commit 5647883 on `fix/happy-dom-21` (worktree `t3-aae85ec8…`). Implementer: claudeAgent / `claude-opus-5-5` / high, on the Opus fallback.
+  - happy-dom 20.14.5 → 21.0.4. The lockfile changes 11 lines, all happy-dom; no test changes.
+  - Audits: GHSA-834v-8h66-3h79 (High) and GHSA-c8p4-j97h-3vg8 (High) gone, and GHSA-5fpq-26gf-qwcr (Moderate) also gone. Full High 13 → 11; dev High 10 → 8; Critical 0.
+  - Gates 0; web 518/518 ×2; domain 182/182.
+  - **Residual:** ws 8.22.0 on the happy-dom path (GHSA-37g9-w4hg-h9qr). #118 already refreshes this path, so the two lockfiles will interact.
+  - The commit hook used, then removed, a temporary entry in the shared git stash. The implementer reports none left; the orchestrator re-checked `git stash list`.
+- **FU-QF6b dispatched:** claudeAgent / `claude-opus-5-5` / `effort: low` (echoed back), in a fresh session.
+  - Covers F6b and the re-check of the orchestrator's #118 doc fix 886cbd7, plus a trial merge of the #118 and F6b lockfiles.
+  - Reason for low effort: a 12-line dev-dependency change and a 3-line doc fix.
+  - Report: `.local/followups/qa/fu-qf6b/report.md`.
+- **Slots:** 3/3 in use (FU-QF12, FU-F73b, FU-QF6b).
+
+### 2026-12-20 — FU-F73b IMPLEMENTED (5ba2f6c); FU-QF73b dispatched
+
+- **FU-F73b:** commit 5ba2f6c on `fix/web-safe-upstream-errors`, on top of 3b2c8dc. Implementer: claudeAgent / `claude-opus-5-5` / low, on the Opus fallback.
+  - `localizeWorkspaceMessage` returns the caller's fallback for the generic request-failed code or string. Callers that pass no fallback still get the generic copy. The 404/refused-item mapping is unchanged.
+  - The regression test fails without the fix and passes with it.
+  - Gates 0; web 524/524.
+  - Shared `git stash list` re-checked by the orchestrator: empty.
+  - Report: `.local/followups/evidence/fu-f73b/report.md`.
+- **FU-QF73b dispatched:** claudeAgent / `claude-opus-5-5` / `effort: low` (echoed back), in a fresh session. Re-checks the remediation, including an audit of every caller's fallback for leak safety. Report: `.local/followups/qa/fu-qf73b/report.md`.
+- **Slots:** 3/3 in use (FU-QF12, FU-QF6b, FU-QF73b).
+
+### 2026-12-20 — FU-QF6b PASS (A and B); Draft PR #119 opened; FU-F5 dispatched
+
+- **FU-QF6b:** **A (FU-F6b 5647883): PASS. B (orchestrator doc fix 886cbd7 on #118): PASS.** Report: `.local/followups/qa/fu-qf6b/report.md`.
+  - Fix floors confirmed with the GitHub advisory API. Audits show only the 3 happy-dom advisories disappearing, nothing new, Critical 0. Gates 0; Gitleaks clean.
+  - Trial merge with #118: no conflict, and byte-identical to `pnpm install --lockfile-only`. Combined: 0 Critical, 0 High.
+  - Landing order: #118 first, then update F6b from `main`.
+  - Doc fix: versions match. Remotion's `LICENSE.md` in 4.0.534 and 4.0.549 differs only in two links. Historical lines are untouched.
+  - QA-FUQF6B-1 (Info): the lint pass was a turbo cache hit.
+  - QA-FUQF6A-2 → closed.
+- **Push:** `fix/happy-dom-21` 5647883 pushed (new branch). Draft **PR #119** opened and linked: https://github.com/mahmoudemad68/Your_Editor/pull/119.
+- **FU-F5 dispatched:** eligible personal caption undo with two editors (QA-UIQCI3-2), following the Advisor UI-A9 §3 design.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), on the Opus fallback because Codex is limited until 01:11 UTC.
+  - Worktree from c6cd0d0, branch `fix/caption-undo-eligibility`. Contract: `.local/followups/contracts/fu-f5.md`.
+  - The API integration tests run in hosted CI only (no local PostgreSQL).
+- **Slots:** 3/3 in use (FU-QF12, FU-QF73b, FU-F5).
+
+### 2026-12-20 — FU-QF73b PASS; Draft PR #120 opened
+
+- **FU-QF73b verdict:** PASS (`.local/followups/qa/fu-qf73b/report.md`).
+  - Scope: 2 files.
+  - Behaviour is verified in EN and AR.
+  - Every caller's fallback was audited. The fallbacks built from server data pass through `localizeMediaError`, which never returns raw text.
+  - Mutation check: the test fails without the fix.
+  - Gates 0; web 524/524; Gitleaks clean; stash empty.
+  - QA-FUQF73-1 → closed.
+- **Push:** `fix/web-safe-upstream-errors` (3b2c8dc + 5ba2f6c) pushed. Draft **PR #120** opened and linked: https://github.com/mahmoudemad68/Your_Editor/pull/120.
+- **Queued until Codex resets (01:11 UTC):**
+  - FU-F8, the ADR-009 evidence package (evidence collection suits the Codex implementer or Scout);
+  - the FU-A10 Advisor resume.
+- **FU-F11:** the docs/ledger PR, done by the orchestrator at the end of the cycle.
+- **Slots:** 2/3 in use (FU-QF12, FU-F5).
+
+### 2026-12-20 — FU-QF12 PASS_WITH_FINDINGS (1 Medium); FU-F12b remediation dispatched
+
+- **FU-QF12 verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf12/report.md`).
+  - Behaviour confirmed in a real browser, with EN/AR screenshots of the demo notice and axe 0 violations in both locales.
+  - Nine-case caption error-path comparison: identical to `main` apart from the locale.
+  - Regressions fail on base and pass with the fix. Uncached build with identical routes; typecheck, architecture, Prettier, web 520/520 ×2, copy-guard and Gitleaks all 0.
+- **Findings:**
+  - **QA-FUQF12-1 (Medium, accessibility regression):** the visible caption text is `aria-hidden`, and the live-region copy keeps the old language after a switch. The "N saved caption blocks" count no longer follows the locale for screen readers.
+  - **QA-FUQF12-2 (Info):** the editor-level alert may be re-announced on a locale switch.
+  - **QA-FUQF12-3 (Info):** the media-library preview test flake is pre-existing on c6cd0d0 under CPU load. e9fd248 cannot cause it.
+  - **QA-FUQF12-4 (Info):** the demo-notice test waits on a real 6 s timer.
+- **F73 coordination rules:**
+  - `localizeEditorError` stays the single pure mapping.
+  - No translated strings go into state.
+  - Whichever of F12 and F73 lands second gets a full re-run.
+- **FU-F12b (remediation round 1 for QA-FUQF12-1):**
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), on the Opus fallback because Codex is at its limit.
+  - Scope: same worktree and branch. Keep the visible text accessible and announce through a separate live region.
+  - The use of `git stash` is forbidden because the stash is shared.
+  - Report: `.local/followups/evidence/fu-f12b/report.md`.
+- **Slots:** 2/3 in use (FU-F5, FU-F12b).
+
+### 2026-12-20 21:32 UTC — hosted checks on #117–#120
+
+- **#117 (c599cc2): ALL GREEN.**
+  - `ci` and `supply-chain-security` success.
+  - GRADUATION_DEMO, CONTROLLED_AGENT_LOOP, WORD_CAPTIONS and CAPTION_REPAIR all PASS, with the exact-name selectors exercised.
+  - Real ASR 6/6, walking-skeleton, images 11/11.
+  - Evidence: `.local/followups/evidence/fu-f4/hosted/`.
+  - Ready for the Owner's merge decision.
+- **#118 (886cbd7):**
+  - `repository checks` success, with all four demo proofs PASS on Remotion 4.0.549 and the production Chrome 157 image. **This closes QA-FUQF6A-3.**
+  - `supply-chain-security` success.
+  - `ci` waits on real ASR (long-input), still in progress.
+  - Evidence: `.local/followups/evidence/fu-f6a/hosted/`.
+- **#119 (5647883) and #120 (5ba2f6c):** `supply-chain-security` success. Repository checks and 1–2 ASR shards are still running.
+- **Next:** re-check in ~35 min.
+
+### 2026-12-20 — FU-F12b IMPLEMENTED (ca9639c); FU-QF12b dispatched
+
+- **FU-F12b:** commit ca9639c on `fix/web-live-locale-messages`, on top of e9fd248. Implementer: claudeAgent / `claude-opus-5-5` / high, on the Opus fallback.
+  - **Changes:** only `caption-controls.tsx` and the tests.
+    - The visible count, notice and error are accessible text in the current locale.
+    - The `useAnnouncement` hook announces once through a hidden status/alert region. A locale switch is silent, and announcements clear after 7 s.
+    - The count is no longer a live region (behaviour change).
+  - **Tests:** 3/5 caption tests fail on the e9fd248 module; 5/5 pass with the fix. Web 522/522 ×2. Typecheck, lint, architecture and build → 0.
+  - **QA-FUQF12-2:** not applied. Four editor-level alerts follow the existing pattern; a follow-up can use the same hook.
+  - **Report:** `.local/followups/evidence/fu-f12b/report.md`.
+- **FU-QF12b dispatched:** claudeAgent / `claude-opus-5-5` / `effort: high` (echoed back), in a fresh session.
+  - Scope: the browser accessibility tree before and after the switch, axe, mutation checks, a check that the test update is a correction and not a loosening, and a trial merge with #120.
+  - Report: `.local/followups/qa/fu-qf12b/report.md`.
+- **Slots:** 2/3 in use (FU-F5, FU-QF12b).
+
+### 2026-12-20 — FU-QF12b PASS_WITH_FINDINGS; Draft PR #121 opened
+
+- **FU-QF12b verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf12b/report.md`). QA-FUQF12-1 is fixed.
+  - **Browser check:** QA compared the real-Chrome accessibility tree on ca9639c, e9fd248 and c6cd0d0, using a bundled `CaptionControls` harness with a failing fake API.
+    - After a switch, screen readers read the Arabic count with no English left.
+    - The locale switch is silent.
+    - New messages are announced once with the correct `lang`, and repeated errors are re-announced.
+  - **axe:** 0 violations in EN and AR.
+  - **Tests:** mutation checks pass. The test update was confirmed as a correction, not a loosening.
+  - **Gates:** all 0, including a forced build (routes are the same apart from padding). Web 522/522 ×2.
+  - **Trial merge with #120:** clean; web 528/528.
+- **Findings:**
+  - QA-FUQF12B-1 (Low, pre-existing): focus moves to `<body>` while a caption command is busy.
+  - QA-FUQF12B-2 to QA-FUQF12B-5 (Info).
+  - QA-FUQF12-2 and QA-FUQF12B-4 remain as follow-ups.
+- **Push:** `fix/web-live-locale-messages` (e9fd248 + ca9639c) pushed. Draft **PR #121** opened and linked: https://github.com/mahmoudemad68/Your_Editor/pull/121.
+- **Slots:** 1/3 in use (FU-F5).
+
+### 2026-12-20 22:07 UTC — hosted checks: #118, #119 and #120 all green
+
+- **#118 (886cbd7), #119 (5647883), #120 (5ba2f6c):**
+  - `ci` and `supply-chain-security` success;
+  - all 4 demo proofs PASS;
+  - walking-skeleton success; real ASR 6/6; images 11/11.
+  - Evidence: `.local/followups/evidence/{fu-f6a,fu-f6b,fu-f73}/hosted/`.
+- **Ready for the Owner's merge decision:** #117, #118, #119 and #120. Landing order: #118 before #119. Whichever of #120 and #121 lands second is updated and re-verified.
+- **#121 (ca9639c):** `supply-chain-security` success. Repository checks and 2 ASR shards are running. Check scheduled for 22:47 UTC.
+
+### 2026-12-20 22:47 UTC — #121 all green
+
+- **#121 (ca9639c):**
+  - `ci` and `supply-chain-security` success;
+  - all 4 demo proofs PASS;
+  - walking-skeleton, real ASR and images success.
+  - Evidence: `.local/followups/evidence/fu-f12/hosted/`.
+- **Merge state:** #117–#121 are all open Drafts, green, and waiting for the Owner's merge decision. None has been merged yet, so no branch updates are needed.
+
+### 2026-12-20 — FU-F5 IMPLEMENTED (e3b1119 + 2714c10, local); FU-QF5 dispatched
+
+- **FU-F5:** branch `fix/caption-undo-eligibility` (worktree `t3-c956f46b…`). Implementer: claudeAgent / `claude-opus-5-5` / high, on the Opus fallback.
+  - **Server:** new read endpoint `GET …/captions/undo-target` → `{ stateSha256, commandId | null }`.
+    - One SQL statement returns the caller's newest committed caption command whose result hash equals the current hash.
+    - Owners and Editors only; non-members get 404; no actor IDs.
+    - History and the undo route are unchanged.
+  - **Web:** Undo uses the eligible ID only when the hashes match; otherwise it is disabled with an EN/AR explanation via `aria-describedby`. A 409 re-reads the timeline and eligibility.
+  - **Gates:** build, typecheck, lint, architecture and `check:api-client` → 0; web 526/526 ×2; API service-free tests 88/88, with 7 new unit tests.
+  - **Integration tests:** the new two-editor PostgreSQL tests were **not run locally** (hosted CI only).
+  - **Root `pnpm test`:** the service-backed failure set is identical to `main`. It is recorded as exit 124 because the 50-minute run exceeded its own timeout.
+  - **Report:** `.local/followups/evidence/fu-f5/report.md`.
+- **Design decision:** the implementer used a new endpoint instead of a field, because the history response is a bare array (≤ 100 entries), so a field would not be additive.
+  - Orchestrator assessment: this is within Advisor UI-A9 §3 ("nullable eligible command ID **or equivalent** … alongside shared history"). A new endpoint is additive and backwards-compatible, so it is accepted.
+  - It is recorded for confirmation in the FU-A10 Advisor resume after the Codex reset. It is not an Owner-only matter.
+- **FU-QF5 dispatched:** claudeAgent / `claude-opus-5-5` / `effort: high` (echoed back), in a fresh session.
+  - Scope: authorization and exposure, the eligibility SQL, the undo route unchanged, integration-test assumptions, the contract, web accessibility, gates, and trial merges with #120 and #121.
+  - Report: `.local/followups/qa/fu-qf5/report.md`.
+- **Slots:** 1/3 in use (FU-QF5).
+
+### 2026-12-20 23:00 UTC — FU-QF5 PASS_WITH_FINDINGS; FU-F5b dispatched; Codex resume scheduled
+
+- **FU-QF5 verdict:** PASS_WITH_FINDINGS, SECURITY PASS (`.local/followups/qa/fu-qf5/report.md`).
+  - **Security:** same guards as `history`; non-members get 404; parameterized SQL scoped to project, timeline and actor; no actor IDs; the BFF allows GET only and forwards 2 fields.
+  - **Eligibility rule:** correct. It excludes undone and never-committed commands and mirrors every undo-route condition. The undo route is unchanged.
+  - **Implementer assumptions:** (a) the same-style re-save and (b) the concurrent-add race were both verified in code.
+  - **Integration tests:** reviewed by reading; **not run locally**.
+  - **Gates:** 0, including a forced uncached build and typecheck. Web 526/526; API 88/88; Gitleaks clean.
+- **Findings:**
+  - **QA-FUQF5-1 (Medium):** merge conflict with #121 in `caption-controls.tsx`, and #121's 2 announcement tests depend on history-based undo.
+  - **QA-FUQF5-2 (Low, pre-existing):** a no-change style save becomes the undo target.
+  - **QA-FUQF5-3/4/5 (Info).**
+- **FU-F5b (remediation round 1 for QA-FUQF5-1):** rebase F5 onto `origin/fix/web-live-locale-messages` (ca9639c) and resolve with #121's key/code design. Rewrite #121's 2 announcement tests to use the eligible target, without loosening them. Trial-merge with #120.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), on the Opus fallback.
+  - Report: `.local/followups/evidence/fu-f5b/report.md`.
+  - **Planned PR:** against `main`, containing #121's commits until #121 merges, with the dependency stated in the body. CI runs only on PRs to `main`.
+- **Scheduled:** at 01:20 UTC, resume FU-A10 (Advisor, plus the F5 endpoint confirmation and the low-priority follow-ups) and dispatch FU-F8 on Codex.
+- **Slots:** 1/3 in use (FU-F5b).
+
+### 2026-12-20 — FU-F5b IMPLEMENTED; FU-QF5b dispatched
+
+- **FU-F5b: IMPLEMENTED** (report: `.local/followups/evidence/fu-f5b/report.md`).
+  - **Rebase:** F5 is rebased onto `ca9639c` (#121's tip) as `a7eb889` and `08f377f`; the new test commit is `caf9af7`. Not pushed.
+  - **Conflict resolution:** kept #121's key/code message state, the single `localizeEditorError` mapping and `useAnnouncement`.
+    - The 409 path now uses `setError({ code })`.
+    - The undo-reason text is now a key returned by the hook and translated in the form. The text users see is unchanged.
+  - **Tests:** 3 of #121's tests rewritten, not 2: "follows the interface language and clears" also used undo. They now use an "eligible target + undo 409" stub, and their request counting is stricter. One F5 test was adjusted because the text also appears in the live region.
+  - **Mutation check:** 3 deliberate breaks, each caught by the tests.
+  - **Gates:** all exit 0. Web 530/530, run twice; API 88/88. The PostgreSQL integration tests and hosted CI did not run.
+  - **Trial merge with #120 (`5ba2f6c`):** no conflicts; web 536/536.
+- **FU-QF5b dispatched:** independent QA re-check of `ca9639c..caf9af7`.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), in a fresh session separate from the implementer's.
+  - Report: `.local/followups/qa/fu-qf5b/report.md`.
+- **Slots:** 1/3 in use (FU-QF5b).
+
+### 2026-12-20 — FU-QF5b PASS_WITH_FINDINGS; Draft PR #122 opened
+
+- **FU-QF5b verdict:** PASS_WITH_FINDINGS, SECURITY PASS (`.local/followups/qa/fu-qf5b/report.md`).
+  - QA-FUQF5-1: **resolved**.
+  - #121's design is intact, and F5's eligibility logic is intact.
+  - `range-diff` shows only `caption-controls.tsx` changed; the other 17 files are byte-identical to what FU-QF5 audited.
+  - The 4 adapted tests are equal to or stricter than the originals; 5 deliberate breaks were each caught.
+  - **Gates, all exit 0:** install, build (including a forced uncached build of api and web), typecheck, lint, architecture, `check:api-client`, commitlint. Web 530/530, run twice; API 88/88; Gitleaks found no leaks.
+  - **Trial merge with #120:** clean; web 536/536.
+  - **NOT_VERIFIED:** the PostgreSQL/Redis integration tests, e2e, walking-skeleton, real-ASR/render, and the hosted workflows.
+  - **New findings:** QA-FUQF5B-1 (Info: merge after #121, `rebase --onto` if #121 is squashed); QA-FUQF5B-2 (Info: an error message that can no longer be reached).
+  - QA-FUQF5-2 (Low) stays open as an optional follow-up; QA-FUQF5-3/4/5 are unchanged.
+- **Push:** pushed `fix/caption-undo-eligibility` (`caf9af7`, a new remote branch, no force).
+- **Draft PR #122:** https://github.com/mahmoudemad68/Your_Editor/pull/122 against `main`, linked to this thread.
+  - Its body states the dependency on #121 and the merge order: #120, then #121, then #122.
+  - Not authorized to merge.
+- **Scheduled:** CI check at 00:15 UTC.
+- **Slots:** 0/3 in use.
+
+### 2026-12-21 00:20 UTC — PR #122 hosted CI FAILED (3 genuine failures); FU-F5c dispatched
+
+- **Head:** PR #122 at `caf9af7`.
+  - Green: `supply-chain-security`, all 6 real-ASR shards, and the image builds.
+  - Failed: `ci` (aggregate), `repository checks` and `walking-skeleton`.
+  - On #121's head `ca9639c`, both of those jobs are green, so the regression comes from the F5 commits.
+- **Failures:**
+  1. **apps/api integration test:** `checkTwoEditorCaptionUndo` fails with `404 !== 201` inside "manual editor fences real SDK proposals…". This is the PostgreSQL-backed test that QA marked NOT_VERIFIED locally.
+  2. **`pnpm render:test --graduation-demo`:** "Graduation demo failed at caption-edit-restart-repair".
+  3. **walking-skeleton:** the `tools/test/audit-artifacts.py` credential audit failed with `secret: 1` and `db_credentials: 1` in the services logs.
+     - This is a security-relevant finding: a service log may have contained a credential. It is fixed only at the root cause; the audit is never weakened.
+     - The artifacts are uploaded only to the CI run; the audit's purpose is to fail before that.
+- **Classification:** none of these is transient, so no re-run.
+- **Logs:** saved to `.local/followups/evidence/fu-f5c/ci-logs/` (git-ignored).
+- **FU-F5c dispatched:** remediation round 1 for the CI failures on PR #122, finding the root cause of each from code and logs. No push. Commits are added, not amended.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), on the Opus fallback; Codex is limited until 01:11 UTC.
+  - Report: `.local/followups/evidence/fu-f5c/report.md`.
+  - Per §2 step 8: if this round fails, consult the Technical Advisor before round 2.
+- **Slots:** 1/3 in use.
+- **Artifact exposure check:** walking-skeleton run 50694436201 has **0 artifacts**. The audit failed before upload, so nothing containing the flagged strings was published. The plain CI logs are masked by GitHub. The gate worked as designed.
+
+### 2026-12-21 — FU-F5c IMPLEMENTED (2 of 3); FU-QF5c dispatched
+
+- **FU-F5c:** report at `.local/followups/evidence/fu-f5c/report.md`. Head `258ff72`, not pushed.
+  1. **Integration test `404 !== 201`: fixed in `0bf7591`.**
+     - Cause: an earlier step demoted the editor to viewer and never restored the role, so the viewer's write was rejected with 404.
+     - Fix: the role is now restored, and the two-editor check asserts both roles up front.
+  2. **Graduation demo `caption-edit-restart-repair`: fixed in `258ff72`, test only.**
+     - Cause: `repair.spec.ts` clicked Undo in a state where F5 now deliberately disables it, and Playwright waited until the driver's 240 s timeout.
+     - Fix: the spec now asserts the disabled Undo, its reason, and that `undo-target` returns `commandId: null`. It then sends the old undo request directly through the BFF and requires 409 and an unchanged timeline.
+  3. **walking-skeleton audit `secret: 1` / `db_credentials: 1`: no code change.** The implementer diagnoses a false positive in raw-byte scanning of binary artifacts.
+     - Experiment: the unmodified audit flagged 9 of 40 random 5 MB files, 7 of them with CI's exact signature.
+     - F5 adds no log lines, and the walking-skeleton specs never touch captions.
+     - The flagged file cannot be identified, because nothing was uploaded.
+     - Proposed handling: re-run on the new head. Any narrowing of the audit is a security-gate change for the Owner or Advisor. **The audit is not weakened.**
+  - **Gates, all exit 0:** web 530/530, API 88/88, Gitleaks, commitlint.
+  - **Not run locally:** the PostgreSQL integration tests, the graduation demo and walking-skeleton.
+- **FU-QF5c dispatched:** an independent re-check of `caf9af7..258ff72`. It also independently tests the false-positive claim on the audit.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back), in a fresh session.
+- **The 01:20 UTC Advisor resume now includes Q6:** how to handle the audit false positive without weakening the gate.
+- **Slots:** 1/3 in use.
+
+### 2026-12-21 00:40 UTC — FU-QF5c PASS_WITH_FINDINGS; PR #122 updated to 258ff72
+
+- **FU-QF5c verdict:** PASS_WITH_FINDINGS, SECURITY PASS (`.local/followups/qa/fu-qf5c/report.md`).
+  - Both root causes were confirmed from the code.
+  - The stale-undo proof is **not weakened**: the same endpoint, payload, cookie and CSRF header; it requires 409 and an unchanged timeline; and the proof markers are intact.
+  - No other spec clicks a disabled Undo.
+  - Gates all pass: web 530/530, API 88/88, `tsc` on the specs, Gitleaks, commitlint.
+  - **NOT_VERIFIED locally:** the integration test, the graduation demo and walking-skeleton.
+- **Walking-skeleton audit:** not caused by F5, and very likely a false positive.
+  - A single count arises only from a match in the raw-byte scan inside binary content; a real text leak counts 2 or more times.
+  - The **identical signature failed before** on unrelated run 42161830282 (2026-11-06), with the same audit script.
+- **Findings:**
+  - **QA-FUQF5C-1 (Medium, Owner or Advisor):** the audit fails at random on binary evidence. QA's suggested fix is to count raw-scan URL matches only when the bytes are contiguous ASCII, keeping the known-secret byte checks unconditional. Not changed; needs Owner approval. Sent to the Advisor as FU-A10 Q6.
+  - **QA-FUQF5C-2 (Info):** the implementer's false-positive rate is overstated. The diagnosis stands.
+  - **QA-FUQF5C-3 (Info):** the role restore is not in a `finally`. Harmless today.
+- **Push:** `0bf7591` and `258ff72` pushed to `fix/caption-undo-eligibility` (`caf9af7..258ff72`, fast-forward, no force). The CI check is scheduled for 01:40 UTC.
+- **Slots:** 0/3 in use.
+
+### 2026-12-21 01:20 UTC — Codex resumed: FU-A10 and FU-F8 dispatched
+
+- **FU-A10 (Advisor), new session:** **codex / `gpt-6.3-astra` / `reasoningEffort: high`** (echoed back). Read-only. It may delegate up to 2 Scout tasks (codex / `gpt-6-luna` / high).
+  - **Questions:**
+    - Q1–Q3: ws pin, override vs. waiting.
+    - Q4: confirm F5's additive `undo-target` endpoint.
+    - Q5: which Low/Info follow-ups deserve a PR now.
+    - Q6: how to handle the walking-skeleton audit false positive, and whether changing the audit (QA-FUQF5C-1) is safe and needs the Owner.
+  - Output: `.local/followups/advisor/fu-a10.md`.
+- **FU-F8 (ADR-009 evidence package, docs only):** **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back), `isolation: worktree` from `main` at `c6cd0d0` (equal to `origin/main`).
+  - Maps each ADR-009 criterion to a revision and result. Missing proof and the deferred TLS are marked explicitly. No ingress or release changes.
+  - Branch `docs/adr-009-evidence`, one commit, not pushed. Report: `.local/followups/evidence/fu-f8/report.md`.
+- **PR #122:** already pushed at `258ff72` (00:40 UTC); its CI check is scheduled for 01:40 UTC.
+- **Slots:** 2/3, or 3/3 while an Advisor Scout runs. Nothing more is dispatched until one finishes.
+
+### 2026-12-21 — FU-A10 Advisor decisions; FU-F6d and FU-F15 dispatched
+
+- **FU-A10 decisions** (`.local/followups/advisor/fu-a10.md`): codex / `gpt-6.3-astra` / high, with 2 Scouts on `gpt-6-luna` / high.
+  - A Scout accidentally overwrote `fu-a10-questions.md`. The Advisor restored and verified it, and the orchestrator re-checked it at 28 lines with the same content.
+  - **Q1–Q3:** Option B, a scoped override `"@remotion/renderer@4.0.549>ws": "8.23.4"` in both pnpm roots, in a separate PR based on #118.
+    - It is a single documented exception to FU-F6a's in-range rule.
+    - Validation: hosted render proofs plus independent QA.
+    - Remove the override once Remotion resolves ws ≥ 8.23.4 unaided, re-checking at each renderer bump.
+    - No additional Owner permission is needed to prepare it.
+  - **Q4:** F5's `undo-target` endpoint is **accepted**. Hosted PostgreSQL coverage on the current head is still required.
+  - **Q5:**
+    - Separate PRs: QA-FUQF5-2 (unchanged style save) and QA-FUQF12B-1 (focus).
+    - Deferred: QA-FUQF12-2 and QA-FUQF12B-4 (next accessibility pass), QA-FUQF5B-2 (keep the defensive error), QA-FUQF5C-3 (fix when the test next changes).
+  - **Q6:**
+    - (a) One diagnostic retry on the same SHA is acceptable. If the signature recurs, stop, block, and keep the run IDs.
+    - (b) A separate audit PR. Diagnostics first. Reject a blanket ASCII filter; only stop the printable-ASCII projection from joining disjoint byte spans. Preserve all other scans and limits, with full true-positive fixtures and independent security QA.
+    - (c) No extra permission for a change that preserves coverage. Any relaxation of policy escalates to the Owner.
+- **FU-F6d dispatched:** ws override. **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back), worktree, branch `fix/remotion-ws-override` on `origin/fix/node-high-advisories`. Not pushed. Report: `.local/followups/evidence/fu-f6d/report.md`.
+- **FU-F15 dispatched:** artifact-audit diagnostics and projection hardening (closes QA-FUQF5C-1). **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back), worktree, branch `fix/artifact-audit-projection` from `main`. Not pushed. Report: `.local/followups/evidence/fu-f15/report.md`.
+- **Queued until slots free up and #121/#122 settle:**
+  - FU-F13 (QA-FUQF5-2, style save) and FU-F14 (QA-FUQF12B-1, focus). Both touch the caption controls that #121 and #122 change, so they start after those land to avoid a three-deep stack.
+  - F11 (docs/ledger PR).
+- **Slots:** 3/3 (FU-F8, FU-F6d, FU-F15).
+
+### 2026-12-21 — FU-F8 IMPLEMENTED; FU-QF8 dispatched
+
+- **FU-F8:** `docs/architecture/adr/evidence/009-evidence.md`, plus one link in ADR-009's validation section.
+  - Commit `a3b42ae` on `docs/adr-009-evidence`, local only. Worktree: `t3-6bb655ad-59aa29c4a38c9ec6`.
+  - 29 criteria: 21 PROVEN, 4 PARTIAL, 2 MISSING PROOF and 2 DEFERRED.
+    - MISSING PROOF: formal Owner acceptance and comparable build timings.
+    - DEFERRED to staging: HTTPS cookie delivery and ingress cache isolation.
+  - Prettier, scoped Gitleaks and commitlint passed. The broad Gitleaks scan hit only the local `graphify-out/`, which is not committed.
+  - Report: `.local/followups/evidence/fu-f8/report.md`.
+- **FU-QF8 dispatched:** independent review of the evidence package, checking completeness, over-claiming and links. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 3/3 (FU-F6d, FU-F15, FU-QF8).
+
+### 2026-12-21 — FU-F6d IMPLEMENTED; FU-QF6d dispatched
+
+- **FU-F6d:** commit `ceddcd2` on `fix/remotion-ws-override` (based on #118 at `886cbd7`, local only). Report: `.local/followups/evidence/fu-f6d/report.md`.
+  - **Result:** in both pnpm roots, `@remotion/renderer@4.0.549` resolves `ws` 8.23.4. The lockfile diff is limited to the override and the `ws` resolution. The installed files contain all four upstream fixes.
+  - **Checks that passed:** frozen installs, build, typecheck, lint and architecture; 60 render-worker tests; the Chrome CDP smoke; the 60 s benchmark render; Gitleaks; Prettier.
+  - **Checks that failed:** the audit parsers for the benchmark root, both all-dependencies and production, still exit 1 on an existing Critical `cross-spawn` finding. QA will check whether it was already there and whether hosted CI audits that root.
+  - **Not verified:** the hosted graduation demo and independent QA.
+- **FU-QF6d dispatched:** an independent review of the override. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 3/3 (FU-F15, FU-QF8, FU-QF6d).
+
+### 2026-12-21 — FU-QF8 PASS_WITH_FINDINGS; FU-F8b dispatched
+
+- **FU-QF8 verdict:** PASS_WITH_FINDINGS, no security findings (`.local/followups/qa/fu-qf8/report.md`).
+  - **What QA verified:**
+    - All 29 rows, against criteria QA extracted independently.
+    - All 24 cited commits and the 14 Actions runs.
+    - The boot-script hash, recomputed.
+    - All 31 relative links. No secrets, and nothing from `graphify-out/` committed.
+    - No over-claiming.
+  - **QA-FUQF8-1 (Medium):** 5 tested commits from before the history cleanup are not on GitHub (they return 422). The fix is a table mapping each to its published equivalent on `main`.
+  - **QA-FUQF8-2 (Low):** the failed first attempt of #111's CI is not mentioned.
+  - **QA-FUQF8-3 (Low):** row 10 omits that the static-file exclusion is missing.
+  - **QA-FUQF8-4 to -7 (Info).**
+- **FU-F8b dispatched:** remediation round 1, docs only. **codex / `gpt-6.2-sol` / `reasoningEffort: low`** (echoed back).
+  - **Why low effort:** a mechanical docs edit with QA-specified corrections and SHA pairs to verify.
+  - **Next:** a QA re-check follows.
+- **Slots:** 3/3 (FU-F15, FU-QF6d, FU-F8b).
+
+### 2026-12-21 — FU-F15 IMPLEMENTED (diagnostics-only fallback); FU-QF15 dispatched
+
+- **FU-F15:** commit `7a2f87b` on `fix/artifact-audit-projection`, local only, from `main`. Report: `.local/followups/evidence/fu-f15/report.md`.
+  - **Diagnostics added:** the audit now reports redacted counts by detector, scan path and artifact class.
+  - **Errors:** scan errors still block. The CLI no longer prints ZIP member names in its error output.
+  - **Projection fix: not shipped.** A trial version cleared the benign binary reproducer, but it also let a genuine JSON-escaped credential through. Following the Advisor's fallback, detection is unchanged.
+    - The benign reproducer still blocks; the diagnostics now attribute it to the ASCII projection.
+    - QA-FUQF5C-1 therefore stays open.
+  - **Checks passed:** the 10 new tests, the existing artifact suite, build, lint, architecture, Ruff and Gitleaks.
+  - **Not verified:** walking-skeleton, which runs only in hosted CI.
+- **FU-QF15 dispatched:** an independent security review. Checks:
+  - identical detection between the old and new script on a full fixture matrix;
+  - no leakage through the diagnostics;
+  - mutation tests;
+  - workflow integration.
+
+  Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+
+- **Slots:** 3/3 (FU-QF6d, FU-F8b, FU-QF15).
+- **FU-F8b IMPLEMENTED:** commit `c9d1a5e` on `docs/adr-009-evidence`, local only.
+  - **Commit map:** the 5 tested commits from before the history cleanup are now mapped to their published equivalents. Each pair was verified to differ by exactly one test-fixture line.
+  - **Low and Info findings:** also addressed.
+  - **Statuses:** all 29 are unchanged.
+  - **Checks:** Prettier, commitlint and Gitleaks pass.
+- **FU-QF8b dispatched:** a QA re-check of the fix. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 3/3 (FU-QF6d, FU-QF15, FU-QF8b).
+
+### 2026-12-21 02:20 UTC — PR #122 hosted CI GREEN at 258ff72; FU-QF6d re-dispatched after a Claude 5-hour limit
+
+- **PR #122 at `258ff72`:** every check succeeded: `ci`, `repository checks`, `walking-skeleton`, `supply-chain-security`, the 6 real-ASR shards, release authorization and dependencies.
+  - `repository checks`: the "manual editor fences…" integration test passes, with no failing tests (0 `✖`), so `checkTwoEditorCaptionUndo` now runs in hosted PostgreSQL. The proof lines GRADUATION_DEMO, CONTROLLED_AGENT_LOOP, WORD_CAPTIONS and CAPTION_REPAIR all report PASS.
+  - `walking-skeleton`: every `ACTUAL_ARTIFACT_SECRET_AUDIT` reports 0 across all detectors (up to 158 entries, 3 service logs). This is consistent with the false-positive diagnosis; the earlier failure did not recur.
+  - Logs: `.local/followups/evidence/fu-f5c/ci-logs-258ff72/`.
+  - QA-FUQF5-1, the CI failures and the hosted verification are now closed for #122.
+  - Merge order: #120 → #121 → #122. Not authorized to merge.
+- **Claude 5-hour usage limit (reset 02:20 UTC):** FU-QF6d failed on the rate limit before producing a report.
+  - Re-dispatched as a fresh session, FU-QF6d-r: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+  - FU-QF15 and FU-QF8b may also have been affected. Each will be re-dispatched on its failure notification.
+- **FU-QF15 and FU-QF8b also failed** on the Claude 5-hour limit before producing a report.
+  - Both were re-dispatched as fresh sessions, FU-QF15-r and FU-QF8b-r: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 3/3 (FU-QF6d-r, FU-QF15-r, FU-QF8b-r).
+
+### 2026-12-21 — FU-QF8b PASS; Draft PR #123 opened; duplicate QA runs cancelled
+
+- **FU-QF8b PASS** (`.local/followups/qa/fu-qf8b/report.md`). The original run resumed automatically after the limit and completed.
+  - QA-FUQF8-1 through -4 and -6 are resolved; -5 and -7 are acceptably unchanged.
+  - QA checked each of the 5 SHA pairs itself: each differs by exactly one fixture line, and every published SHA is on `origin/main`.
+  - All 29 statuses are unchanged, and all 32 links resolve.
+  - Prettier, Gitleaks, commitlint, `git diff --check` and the roadmap validator all exit 0.
+  - New: QA-FUQF8B-1 (Info), 5 non-PROVEN rows that do not link the map table.
+- **Duplicate runs cancelled** (the platform auto-resumes runs that hit the limit):
+  - FU-QF8b-r, which duplicated the completed FU-QF8b.
+  - The originals of FU-QF6d and FU-QF15, which already showed `failed`. Cancelling them prevents a second auto-resume alongside the -r runs.
+  - The FU-QF8b report was checked afterwards and is intact.
+- **Push:** `docs/adr-009-evidence` (`a3b42ae`, `c9d1a5e`) pushed as a new branch.
+- **Draft PR #123:** https://github.com/mahmoudemad68/Your_Editor/pull/123, linked. Docs only. Not authorized to merge.
+- **Scheduled:** CI check at 03:20 UTC.
+- **Slots:** 2/3 (FU-QF6d-r, FU-QF15-r).
+
+### 2026-12-21 — FU-QF6d PASS_WITH_FINDINGS; FU-F6d-b dispatched
+
+- **FU-QF6d-r verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf6d/report.md`).
+  - **Override:** exact form, in both roots. Lockfile changes are limited to `ws`. The `ws@8.23.4` integrity matches the registry and an independent tarball hash.
+  - **Resolution:**
+    - `pnpm why ws` shows only 8.23.4.
+    - The renderer's CJS and ESM builds load `ws` externally.
+    - `pnpm deploy --legacy` (the Dockerfile path) also resolves 8.23.4.
+  - **The 4 fixes:**
+    - Fix commits are in tag 8.23.4 and absent from 8.23.0. The installed files are byte-identical to the tag.
+    - The GHSA-w7p6 proof of concept crashes 8.23.0 but not 8.23.4.
+  - **Tests and smokes:** render-worker 60/60 and chromium-sandbox 17/17. Chrome smoke and a 30-frame benchmark smoke pass.
+  - **Audits:** same as the base. The benchmark `cross-spawn` Critical is **pre-existing** (identical on `c6cd0d0` and `886cbd7`). Hosted CI audits only the workspace root (already QA-FUQF6A-7).
+  - **Gates:** build and typecheck with `--force`, lint, architecture, Gitleaks, commitlint, Prettier and `git diff --check` all exit 0.
+  - **NOT_VERIFIED:** hosted graduation demo, Docker image build, hosted checks, full benchmark render.
+- **Findings:**
+  - **QA-FUQF6D-1 (Low):** the override stops applying silently at the next renderer bump. A Dependabot grouped update to 4.0.550 would bring back ws 8.23.0, and audits can't see it.
+  - **QA-FUQF6D-2 (Info):** the docs note cites an internal rule ID that the repo does not define.
+- **QA-FUQF6A-1:** fixed on the branch. It closes when the branch merges with green checks.
+- **FU-F6d-b dispatched:** docs-note fix for both findings (remediation round 1). **codex / `gpt-6.2-sol` / `reasoningEffort: low`** (echoed back). Low effort because it is a one-paragraph docs edit specified by QA.
+- **Slots:** 2/3 (FU-QF15-r, FU-F6d-b).
+- **FU-F6d-b IMPLEMENTED:** commit `bda31d5` on `fix/remotion-ws-override`, not pushed.
+  - **Change:** the note in `docs/contracts/rendering.md` (around line 59) now explains:
+    - that the override silently lapses on a renderer bump;
+    - why `pnpm audit` misses the regression;
+    - how to re-check `ws` resolution in both roots;
+    - the approved exception, stated without internal IDs.
+  - **Checks:** Prettier, commitlint, Gitleaks and `git diff --check` all exit 0.
+- **FU-QF6d-b dispatched:** the QA re-check. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 2/3 (FU-QF15-r, FU-QF6d-b).
+
+### 2026-12-21 02:35 UTC — FU-QF6d-b PASS_WITH_FINDINGS; Draft PR #124 opened
+
+- **FU-QF6d-b verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf6d-b/report.md`).
+  - QA-FUQF6D-1 and QA-FUQF6D-2 are fixed.
+  - QA checked each claim in the note against the repo (Dependabot grouping, both roots, the override key). The two `pnpm why ws` commands in the note exit 0 and show only 8.23.4.
+  - **New finding, QA-FUQF6DB-1 (Info):** add "and repeat validation" at the next edit.
+- **Push:** `fix/remotion-ws-override` (`ceddcd2`, `bda31d5`, on #118's head `886cbd7`) pushed as a new branch.
+- **Draft PR #124:** https://github.com/mahmoudemad68/Your_Editor/pull/124, linked.
+  - The body states the dependency on #118 and the merge order: #118, then #124.
+  - Not authorized to merge.
+- **Scheduled:** CI check at 03:35 UTC. The graduation demo is the key validation for the override.
+- **Slots:** 1/3 (FU-QF15-r).
+
+### 2026-12-21 — FU-QF15 PASS_WITH_FINDINGS; FU-F15b dispatched
+
+- **FU-QF15-r verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf15/report.md`).
+  - **Detection unchanged:** the old (`c6cd0d0`) and new (`7a2f87b`) scripts gave identical exit codes and aggregate counts on 115 synthetic fixtures.
+  - **No leakage:** diagnostics labels are fixed strings; the artifact class comes from a 15-extension allowlist, else `other`. A scan error still exits 1, and the ZIP member name is no longer printed.
+  - **Tests:** the new suite caught 14 of 15 mutants.
+  - **Callers:** none parses the output line; all check only the exit code. No workflow, required check or sanitizer changed.
+  - **Gates:** Ruff, lint, architecture, Gitleaks, commitlint and Prettier all exit 0.
+  - **QA-FUQF5C-1 stays open.** QA agrees with not shipping the projection fix: in 2 fixtures a genuine escaped credential is caught only through the projection's JSON decoding. A safe-fix recipe is in §6 of the report.
+- **Findings:**
+
+  | ID          | Severity          | Summary                                                                                                      | Disposition      |
+  | ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------ | ---------------- |
+  | QA-FUQF15-1 | Low               | No test pins UTF-16 known-secret detection in binary                                                         | Fixed by FU-F15b |
+  | QA-FUQF15-2 | Low, pre-existing | Fully percent-encoded userinfo, and a base64 credential outside `body`, go undetected                        | Follow-up        |
+  | QA-FUQF15-3 | Low, pre-existing | The `ASSIGNMENT` / `URI_USER` regexes backtrack badly (~230 s on a 50 KB line); the audit still fails closed | Follow-up        |
+  | QA-FUQF15-4 | Info              | —                                                                                                            | Deferred         |
+  | QA-FUQF15-5 | Info              | A deterministic false-positive reproducer is available                                                       | Fixed by FU-F15b |
+
+- **Housekeeping:** removed the leftover `/tmp/fu-qf15-work` and `/tmp/fu-qf15-graphify.log` from the cancelled original FU-QF15 run, after inspecting them: throwaway QA scripts and logs only.
+- **FU-F15b dispatched:** test-only remediation of QA-FUQF15-1, plus the -5 reproducer documenting the known false positive. **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back). High effort because it is security-gate test coverage.
+- **Slots:** 1/3 (FU-F15b).
+- **FU-F15b IMPLEMENTED:** commit `a5a31bd` on `fix/artifact-audit-projection`, not pushed.
+  - **QA-FUQF15-1:** added BOM-free UTF-16 LE and BE tests for a known secret in binary. Each requires exit 1 and a `known_secret` finding from `raw_bytes`. Both fail against the mutation that removes the UTF-16 encodings.
+  - **QA-FUQF15-5:** added the seed-1510 `.webm` fixture, which documents the current false positive from `ascii_projection` (QA-FUQF5C-1).
+  - **Checks:** regression file, artifact suite, Ruff, commitlint, Gitleaks and `git diff --check` all exit 0.
+- **FU-QF15b dispatched:** QA re-check. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 1/3 (FU-QF15b).
+
+### 2026-12-21 03:18 UTC — FU-QF15b PASS_WITH_FINDINGS; Draft PR #125 opened
+
+- **FU-QF15b verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf15b/report.md`).
+  - **QA-FUQF15-1 closed.** QA reproduced the mutation itself: only the 2 new subtests fail, and each encoding is caught individually. The tests require exactly one `known_secret` / `raw_bytes` finding.
+  - **QA-FUQF15-5 closed.** The fixture is labelled and still requires exit 1. It is deterministic on Python 3.11 and 3.12 and takes about 0.27 s.
+  - **Checks:** 12/12, Node 3/3, sanitizer, Ruff, Gitleaks, commitlint and `git diff --check` all pass.
+  - **New:** QA-FUQF15B-1 (Info), stability of `random.randbytes`.
+- **Push:** `fix/artifact-audit-projection` (`7a2f87b`, `a5a31bd`, from `main` `c6cd0d0`) pushed as a new branch.
+- **Draft PR #125:** https://github.com/mahmoudemad68/Your_Editor/pull/125, linked. Diagnostics and tests only; detection is unchanged. Not authorized to merge.
+- **Scheduled:** CI check at 04:20 UTC.
+- **Slots:** 0/3.
+
+### 2026-12-21 03:20 UTC — PR #123 hosted CI GREEN
+
+- **PR #123** (`c9d1a5e`, docs only): green on `ci`, `repository checks`, `supply-chain-security`, all 6 real-ASR shards, release authorization and dependencies. Publish, staging and the release manifest were skipped, as expected under the release hold.
+- **walking-skeleton:** **not run** (path filters, docs-only change). It is not recorded as passed.
+- Ready for the Owner's review. Not authorized to merge.
+
+### 2026-12-21 03:35 UTC — PR #124 hosted CI GREEN
+
+- **PR #124** (`bda31d5`, the ws override built on #118): every check succeeded.
+  - `ci`, `repository checks` and `walking-skeleton` passed.
+  - `supply-chain-security` passed, including all 11 image builds (render-worker and render-executor among them).
+  - All 6 real-ASR shards, release authorization and dependencies passed.
+  - Graduation demo proof lines: GRADUATION_DEMO, CONTROLLED_AGENT_LOOP, WORD_CAPTIONS and CAPTION_REPAIR all PASS. This is the hosted Docker render validation of ws 8.23.4 that the Advisor required.
+  - Logs: `.local/followups/evidence/fu-f6d/ci-logs-bda31d5/`.
+- **QA-FUQF6A-1** is fully validated on #124. It closes when #118 and then #124 merge.
+- Not authorized to merge.
+
+### 2026-12-21 04:20 UTC — PR #125 hosted CI GREEN
+
+- **PR #125** (`a5a31bd`, audit diagnostics and tests): every check succeeded.
+  - Passed: `ci`, `repository checks`, `walking-skeleton`, `supply-chain-security`, all 6 real-ASR shards, release authorization and dependencies.
+  - **`walking-skeleton`:** ran. Both `ACTUAL_ARTIFACT_SECRET_AUDIT` lines show the new redacted output: 133 and 134 entries, 3 service logs audited, every detector 0, and `"findings": []`. No values were printed. The false positive did not recur.
+  - **`repository checks`:** `✔ artifact audit blocks synthetic credentials and reports redacted findings` (`artifact-sanitization.test.mjs`, 100% coverage), so the new regression suite ran in hosted CI.
+  - Logs: `.local/followups/evidence/fu-f15/ci-logs-a5a31bd/`.
+- **QA-FUQF5C-1** stays open: the projection fix that preserves coverage is a follow-up.
+- Not authorized to merge.
+- **All follow-up Draft PRs are now green:** #117, #118, #119, #120, #121, #122, #123, #124 and #125.
+
+### 2026-12-21 — #118 merged; Owner grants standing merge authority
+
+- **#118 merged** by `Molomo9` with a merge commit (`fba5239`, "Merge pull request #118"). `main` is now `fba5239`. #119 is behind `main`.
+- **Read-only snapshot of protection (before the change):**
+  - Classic branch protection: `required_approving_review_count: 1`, `dismiss_stale_reviews: false`, required check `ci`, strict, admins enforced.
+  - Ruleset `main` (24207418), active:
+    - required checks `ci` and `supply-chain-security` (strict);
+    - pull_request rule with `required_approving_review_count: 0`, `dismiss_stale_reviews_on_push: true`, review threads must be resolved;
+    - non_fast_forward and deletion blocked.
+  - The agent token has admin permission. It was not used to change anything.
+- **Owner decision 2026-12-21** (AskUserQuestion answers, recorded verbatim):
+  - Scope: "Standing authority".
+  - Who changes the protection: "I'll do it in Settings". The Owner sets required approvals from 1 to 0. Agents do not change the protection.
+- **AGENTS.md §6 updated** on the Owner's request, as a policy change. The working copy now carries:
+  - the approval change;
+  - the standing merge authorization and its conditions: QA PASS or PASS_WITH_FINDINGS with no open Critical, High or Medium finding; green required checks on an up-to-date head; recorded dependency order; merge commit; a QA re-check after updates that touch lockfiles or resolve conflicts; a ledger record of every merge;
+  - an exception for that authorization in the list of Owner-only actions.
+
+  This change lands with the F11 docs PR.
+
+- **Merge plan** (each step waits for green checks after updating from `main`): #119 → #124 → #120 → #121 → #122 → #117 → #125 → #123.
+- **#119 updated** from `main` by `Molomo9` at 05:07 UTC: merge commit `cd07417` (parents `5647883` and `fba5239`).
+  - **Orchestrator verification:**
+    - The `cd07417` tree `1f017fb` is **identical** to `git merge-tree 5647883 886cbd7`, the trial merge QA already verified for #119. The QA re-check condition for the lockfile update is therefore met by the existing QA evidence.
+    - The diff against `main` is `apps/web/package.json` and `pnpm-lock.yaml` only.
+    - Frozen install exits 0. Web tests 518/518.
+    - `pnpm audit`: production has 0 Critical and 0 High (2 Low, 6 Moderate). All dependencies: 0 Critical and 0 High (2 Low, 14 Moderate).
+    - Evidence: `.local/followups/evidence/fu-merge/119/`.
+  - At 05:14 UTC `supply-chain-security` was green and `repository checks` was still running.
+- **Scheduled at 06:00 UTC:** merge #119 if every §6 condition holds. The orchestrator will not change the protection; the Owner's approval change still needs to be confirmed. Then update #124 from `main`, with a QA re-check because its lockfile changes.
+- **05:16 UTC: the Owner's protection change was verified read-only.**
+  - Classic protection: `required_approving_review_count` is **0**.
+  - Unchanged:
+    - required check `ci`, strict;
+    - admins enforced;
+    - force pushes and deletions blocked;
+    - `dismiss_stale_reviews: false`.
+  - Ruleset `main` is still active with the same rule types: deletion, non_fast_forward, required_status_checks (`ci` and `supply-chain-security`) and pull_request.
+  - #119 is `blocked` only because checks are pending: `repository checks` and walking-skeleton are running; `supply-chain-security` is green.
+
+### 2026-12-21 06:00 UTC — #119 merge held: walking-skeleton audit failure; one same-SHA retry
+
+- **#119** (`cd07417`): `ci`, `repository checks`, `supply-chain-security`, the real-ASR jobs, release authorization and dependencies are all green. Protection requires 0 approvals. `mergeable_state` is `unstable`.
+- **`walking-skeleton` failed** in run 50732845390, attempt 1. The only failure is the artifact credential audit.
+  - Test results: the real tests passed (2 passed); the broken-metadata negative test failed as designed (`FAIL_AS_EXPECTED`).
+  - Audit signature: `{"entriesAudited": 138/139, "secret": 1, "token": 1, "db_credentials": 0}`. This is a **different signature** from #122's `secret:1, db_credentials:1`. Both counts of 1 point to a single match in the raw-byte scan.
+  - 0 artifacts were uploaded.
+  - #119 changes only `happy-dom`, a web test devDependency that is not in any runtime image.
+  - Log: `.local/followups/evidence/fu-merge/119/walking-skeleton.log`.
+  - Treated as a likely recurrence of QA-FUQF5C-1, but not proven, because #119 has no diagnostics (those are in #125).
+- **Action:** one diagnostic same-SHA re-run of the failed jobs (attempt 2), as Advisor FU-A10 Q6a allows.
+  - **Not merged.** `walking-skeleton` is not a required check, but §5 forbids bypassing a gate.
+  - If the audit fails again: stop, record it, and consult the Advisor.
+- **Scheduled:** merge check at 06:25 UTC.
+
+### 2026-12-21 06:25 UTC — #119 MERGED by the orchestrator; #124 updated from main
+
+- **Walking-skeleton retry:** run 50732845390, attempt 2, **passed**. Both audits reported 0 on every detector (143 and 144 entries). Attempt 1's `secret:1, token:1` did not recur. This is consistent with QA-FUQF5C-1.
+- **#119 merged** with a merge commit under the standing authority (AGENTS.md §6).
+  - Merge commit: `686f302`. Head: `cd07417`.
+  - Every condition held:
+    - QA: the #119 QA PASS, plus the trial-merge tree, which is identical to the head tree `1f017fb`.
+    - `ci`, `supply-chain-security` and `walking-skeleton` are green.
+    - The branch was up to date with `main` (`fba5239`), and `mergeable_state` was `clean`.
+    - Approvals required: 0.
+    - The PR was in its recorded order, after #118.
+- **#124 updated from main:** merge commit `f73f22c` (parents `bda31d5` and `686f302`), with the agent identity and no force. Pushed.
+  - Git auto-merged `pnpm-lock.yaml` without conflicts.
+  - The diff against `main` is the same 5 files and the same hunks as the QA-verified change; only the lockfile blob index line differs.
+  - Frozen installs exit 0 in both roots, and both resolve `ws` 8.23.4 only. Web tests 518/518, render-worker tests 60/60.
+  - Evidence: `.local/followups/evidence/fu-merge/124/`.
+- **FU-QF124u dispatched:** the QA re-check required because the lockfile changed. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- #124 is still a Draft. It will be marked ready immediately before it is merged.
+- **Slots:** 1/3.
+- **FU-QF124u: PASS** (`.local/followups/qa/fu-qf124u/report.md`).
+  - **Merge integrity:** the content is identical to a clean auto-merge of `bda31d5` and `686f302`, with no manual edits.
+  - **Diff against `main`:** identical to the QA-verified change apart from the index line. happy-dom 21.0.4 is intact, with no duplicates.
+  - **Frozen installs:** pass in both roots, in the worktree and in a clean scratch extract. The root lockfile is unchanged.
+  - **`ws` resolution:** `pnpm why ws` shows only 8.23.4. happy-dom's `ws ^8.21.0` is satisfied.
+  - **Gates:** build (14/14, uncached), typecheck, lint and architecture pass. Web tests 518/518; render-worker tests 60/60. Gitleaks is clean on both the range and the full diff. Root audits show 0 Critical and 0 High.
+  - **No new findings.** QA-FUQF6DB-1 (Info) and QA-FUQF6A-7 are unchanged.
+  - **Hosted `ci`:** still running at 06:31 UTC. Merge is waiting on it (scheduled check at 07:20 UTC).
+- **Slots:** 0/3.
+
+### 2026-12-21 07:20 UTC — #124 merge held: repository-checks flake; one retry
+
+- **#124** (`f73f22c`): green on `supply-chain-security`, `walking-skeleton` (passed), all 6 real-ASR jobs, release authorization and dependencies.
+  - `repository checks` printed all 4 graduation proof lines as PASS: GRADUATION_DEMO, CONTROLLED_AGENT_LOOP, WORD_CAPTIONS and CAPTION_REPAIR.
+- **`repository checks` failed** (job 156582193857, run 50742959307), and the aggregate `ci` failed with it.
+  - **Failing test:** the media-worker integration test "round 3 blockers stay fixed on Redis and Postgres" (89 of 90 passed): `lost.code` 1 !== 0, with empty stdout and stderr, at `job-queue-round3.integration.test.ts:280`. That is a timing-dependent Python lock-loss race. The test file has had several earlier timing fixes, e.g. `96ffab1`.
+  - **Not caused by #124:** #124 changes only the Remotion renderer's `ws` (plus the benchmark root and a docs note). The same test passed on #119 and on `main`.
+  - **Other lines:** `@editagent/api:test` printed `ELIFECYCLE Test failed` without listing any failing tests, which looks consistent with turbo cancelling it after the media-worker failure.
+  - **Evidence:** `.local/followups/evidence/fu-merge/124/repository-checks.log`.
+- **Action:** one re-run of the failed jobs, as a transient failure. **Not merged.**
+  - If the test fails again: record it as a flaky-test finding, gather its failure history through the Scout, and consult the Advisor.
+- **Scheduled:** merge check at 08:10 UTC.
+
+### 2026-12-21 08:10 UTC — #124 MERGED by the orchestrator; #120 updated
+
+- **Retry:** the re-run of `repository checks` (run 50742959307, attempt 2) passed. The media-worker round3 lock-loss failure did not recur.
+  - Recorded as a **flaky-test observation**, single occurrence: `job-queue-round3.integration.test.ts:280`, attempt 1 job 156582193857, attempt 2 job 156605691057.
+  - All 4 graduation proof lines report PASS.
+- **#124 merged** with a merge commit under the standing authority: merge `4e281b2`, head `f73f22c`.
+  - The PR was marked ready for review first, using GraphQL.
+  - Conditions checked:
+    - QA: FU-QF6d PASS_WITH_FINDINGS, FU-QF6d-b PASS_WITH_FINDINGS, FU-QF124u PASS (corrected per QA-FUQF11-2).
+    - `ci`, `supply-chain-security` and `walking-skeleton` are green.
+    - The branch was up to date with `686f302`, and `mergeable_state` was `clean`.
+    - 0 approvals are required.
+    - It merged after #118 and #119, in order.
+  - **QA-FUQF6A-1 is now closed on `main`:** the renderer resolves `ws` 8.23.4.
+- **#120 updated from `main`:** merge commit `ca8407b`, with the agent identity and no force. Pushed.
+  - No conflicts. The PR diff against `main` is identical to the pre-update diff, and it contains no manifest or lockfile changes.
+  - Local results: frozen install 0, build 0, web tests 524/524.
+  - The API tests that need PostgreSQL or Redis failed locally with ECONNREFUSED (15), which is expected on the VPS. They are covered by hosted CI.
+  - Evidence: `.local/followups/evidence/fu-merge/120/`.
+  - **No QA re-check needed.** I read the §6 lockfile condition as: the PR's diff against `main` changes manifests or lockfiles, or the merge had conflicts. Neither is true here; the branch only took `main`'s already-verified lockfile.
+- **Scheduled:** merge check for #120 at 09:05 UTC.
+
+### 2026-12-21 09:05 UTC — #120 MERGED by the orchestrator; #121 updated
+
+- **#120 merged.** Merge commit `645a2c6`, head `ca8407b`. Marked ready via GraphQL first.
+  - QA: FU-QF73 PASS_WITH_FINDINGS, FU-QF73b PASS (corrected per QA-FUQF11-2).
+  - Checks: `ci`, `supply-chain-security`, `walking-skeleton` and all 6 real-ASR shards green on the first attempt.
+  - Branch up to date with `4e281b2`; `mergeable_state` was `clean`. 0 approvals were required.
+- **#121 updated from main.** Merge commit `54d29c4`, pushed.
+  - No conflicts. `editor-panels.test.tsx` was auto-merged, since #120 and #121 both changed it.
+  - For each of the 5 files, the +/- lines match the pre-update diff (`c6cd0d0..ca9639c`) exactly; only the context differs. No manifest or lockfile diff against main.
+  - Local checks: install 0, build 0, typecheck 0.
+  - Web tests:
+    - **Run 1:** 527/528. The one failure was the known flake QA-FUQF12-3: media-library "500 ready sources…", with the same signature `+ [] - ['m-0'..'m-3']`.
+    - **Runs 2 and 3:** 528/528, matching the trial merge QA verified for #120 plus #121.
+  - Evidence: `.local/followups/evidence/fu-merge/121/`.
+- **Process slip (orchestrator).** The push ran in the same command chain as the tests, so it went out before I read run 1's result. Nothing harmful was pushed: the failure is the known flake, and no merge happened before the re-runs.
+  - Fix: from now on, read test results before pushing. Added to the next scheduled prompt.
+- **Scheduled:** merge check for #121 at 10:00 UTC, followed by the #122 update.
+
+### 2026-12-21 — FU-F16 PlantUML diagrams dispatched (Owner request)
+
+- **Owner request:** "prepare Uml diagrams written in plantuml depending on the existing project code and parts and future parts from the docs". The work runs while the merge sequence waits on CI.
+- **FU-F16 (docs only).** **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back). Runs in its own worktree on branch `docs/plantuml-architecture`, created from `origin/main`. Not pushed.
+  - **Diagrams:** system context, components, layers/packages, domain model, job lifecycle, five sequence diagrams (upload/inspect, caption edit/undo, render/export, agent loop, ASR analysis) and deployment, current and planned.
+  - **Planned elements:** marked `<<planned>>`, each with a citation to the doc it comes from.
+  - **Sources:** each file lists the `path:line` lines it was drawn from.
+  - **Output:** `docs/architecture/uml/` plus a README with a "Gaps between code and docs" section.
+  - **Syntax checking:** no PlantUML or Java on the VPS. The implementer may download a pinned `plantuml.jar` and a portable Temurin JRE into `/tmp`, verifying each against its official SHA-256, to run `-checkonly`. No remote rendering server, and nothing is installed system-wide.
+  - **Next:** independent QA before the push.
+- **Slots:** 1/3.
+- **FU-F16 scope changed by the Owner:** "No i need class , object ,use case, component,sequence,activity,state,deployment diagrams".
+  - Sent as a steer into the running FU-F16 turn. It is the same task with a clarified scope, not a new task.
+  - **New set of 15 `.puml` files plus the README:**
+    - Class: `class-domain-model`, `class-tool-sdk-and-ports`
+    - Object: `object-timeline-snapshot`
+    - Use case: `usecase-editor`
+    - Component: `component-system`
+    - Sequence: `sequence-upload-inspect`, `sequence-caption-edit-undo`, `sequence-render-export`, `sequence-agent-loop`, `sequence-asr-analysis`
+    - Activity: `activity-edit-to-export`, `activity-agent-proposal`
+    - State: `state-job-lifecycle`, `state-media-asset`, plus an optional third
+    - Deployment: `deployment`
+  - **Dropped:** `system-context` and `layers-and-packages`.
+- **FU-F16 IMPLEMENTED.** Commit `6dc2f23` on `docs/plantuml-architecture`, local only. Worktree: `t3-1ef2bd30-3bda021497e4709a`.
+  - 15 `.puml` files covering all 8 types, plus `uml/README.md` and one link in `docs/architecture/README.md`.
+  - All 15 pass PlantUML `-checkonly` and render locally with checksum-verified tools in `/tmp`. Prettier, commitlint and Gitleaks pass.
+  - The caption sequence follows the shipped history lookup and guarded undo, including the 409 path. `undo-target` is absent because it lands with #122.
+  - Report: `.local/followups/evidence/fu-f16/report.md`.
+- **FU-QF16 dispatched:** independent review of accuracy against the code, `<<planned>>` marking, citations and syntax. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 1/3.
+- **FU-QF16 verdict:** PASS_WITH_FINDINGS (`.local/followups/qa/fu-qf16/report.md`).
+  - **Coverage:** all 8 UML types are present and use proper notation.
+  - **Accuracy:**
+    - The job state machine matches all 11 `LEGAL_TRANSITIONS` exactly.
+    - The caption undo sequence matches the code. `undo-target` is correctly left out until #122 merges.
+    - Nothing is invented, and every `<<planned>>` element is backed by a doc.
+  - **Citations:** all 222 resolve; 30 were spot-checked.
+  - **Tools and syntax:** the plantuml jar and JRE checksums were re-verified against upstream. All 15 files pass `-checkonly`, and a deliberately broken file fails it.
+  - **Checks:** Prettier, Gitleaks, commitlint and `git diff --check` all exit 0.
+  - **Findings:**
+    - QA-FUQF16-1 (Low): the MediaAsset inspection-only path is not wired in production.
+    - QA-FUQF16-2 (Low): the use case diagram is missing UC-01, UC-03 and 6 planned use cases, has no UC IDs, and uses non-canonical actor wording.
+    - QA-FUQF16-3 (Low): 9 imprecise citations.
+    - QA-FUQF16-4 (Info): object slot labels differ from field names.
+    - QA-FUQF16-5 (Info): the caption undo diagram needs updating after #122.
+- **FU-F16b dispatched:** fixes for -1 to -4. **codex / `gpt-6.2-sol` / `reasoningEffort: low`** (echoed back). Low effort because QA specified the exact corrections.
+- **Slots:** 1/3.
+- **FU-F16b IMPLEMENTED:** commit `57388c0`, local only.
+  - Media validation now follows the production flow.
+  - All 16 canonical use cases are included, with planned ones marked.
+  - Citations corrected, and the object field names now match the real ones.
+  - Checks: `-checkonly` 0 on all 10 changed files. Prettier, commitlint, `git diff --check` and Gitleaks pass.
+- **FU-QF16b dispatched:** QA re-check. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 1/3.
+- **FU-QF16b: FAIL** (`.local/followups/qa/fu-qf16b/report.md`).
+  - **Original findings:**
+    - QA-FUQF16-1, -2 and -4: resolved in content.
+    - QA-FUQF16-3: 8 of 9 resolved.
+    - QA-FUQF16-5: stays open until #122. Recorded here as a follow-up: update the caption-undo diagram and the README note after #122 merges.
+  - **New regressions,** found only by rendering, not by `-checkonly`:
+    - **QA-FUQF16B-1 (Medium):** the use-case notes render off-canvas because of the new `Render ..> Download <<extend>>` edge.
+    - **QA-FUQF16B-2 (Low):** `[[…]]` in the object diagram is parsed as a link.
+    - **QA-FUQF16B-3 (Low):** 3 citations are still imprecise.
+    - **QA-FUQF16B-4 (Info):** actor-name wording.
+  - **Checks:** the SVG render of all 15 files and the other checks pass. A negative control confirms the checks catch failures.
+- **Per §2 step 8,** remediation round 1 failed QA, so I consulted the Technical Advisor before round 2.
+  - **FU-A11:** **codex / `gpt-6.3-astra` / `reasoningEffort: high`** (echoed back), with at most 1 Scout.
+  - **Proposed round 2:** fix the layout or drop the edge; escape `~[[`; fix the citations and names; add full SVG rendering plus an off-canvas check to validation.
+- **FU-A11 Advisor decision** (`.local/followups/advisor/fu-a11.md`):
+  1. Drop the `<<extend>>` edge; it is not canonical.
+  2. Checking the viewBox alone is not enough. Also assert the rendered content (caption value, citations) and visually inspect the changed diagrams.
+  3. Run round 2 at **high** effort.
+- **FU-F16c dispatched** as remediation round 2: **codex / `gpt-6.2-sol` / `reasoningEffort: high`** (echoed back).
+  - Fixes QA-FUQF16B-1 to -4.
+  - Validation: full SVG render of all 15 diagrams, a viewBox and content checker, and visual inspection.
+  - If round 2 fails QA, escalate to the Owner (§2 step 8).
+- **Slots:** 1/3.
+- **FU-F16c IMPLEMENTED:** commit `fe51292`, local only.
+  - Fixed: B-1 (edge dropped), B-2 (`~[[`), B-3 (citations) and B-4 (actor names). Also a small margin for the caption sequence divider.
+  - **Rendering checks:**
+    - All 15 files: `-checkonly` 0, SVG render 0, and the bounds-and-content checker passes.
+    - The checker catches both regressions on `57388c0`.
+    - The 3 changed diagrams were inspected visually. Some connectors cross and some arrowheads stop short; this is cosmetic.
+  - **Other checks:** Prettier, commitlint, Gitleaks and `git diff --check` all pass.
+- **FU-QF16c dispatched:** QA re-check of round 2. **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+- **Slots:** 1/3.
+
+### 2026-12-21 10:00 UTC — #121 merge held: real-ASR runner infrastructure failure; one retry
+
+- **#121** (`54d29c4`) is green on `repository checks`, `walking-skeleton`, `supply-chain-security` and 5 of the 6 real-ASR shards.
+- **`real ASR (state-single)` failed before running any test.** The runner's apt step failed: `packages.microsoft.com … 403 Forbidden` / "is no longer signed" (job 156658434546).
+  - This is a GitHub-runner infrastructure error, not a code issue. The aggregate `ci` therefore failed.
+  - Log: `.local/followups/evidence/fu-merge/121/real-asr-state-single.log`.
+- **Action:** one re-run of the failed jobs (run 50766506459). Not merged.
+- **Scheduled:** merge check at 10:30 UTC.
+
+### 2026-12-21 10:05 UTC — Owner exception: Opus takes over the UML diagrams
+
+- **Owner instruction (Arabic, verbatim):** "حالة استثنائية بما ان فيه اخطاء كثيرة ف ال diagrams خلي opus 5.5 high يرجعها ويعدلها هو"
+  - In English: "Exceptional case: since there are many errors in the diagrams, have Opus 5.5 high review and fix them itself."
+- **FU-QF16c cancelled:** the read-only QA re-check of round 2 is superseded by the takeover.
+- **FU-F16d dispatched:** Opus reviews all 15 diagrams element by element against the code and docs, corrects every error, re-checks all citations, then renders and inspects each diagram visually. Not pushed.
+  - Agent: **claudeAgent / `claude-opus-5-5` / `effort: high`** (echoed back).
+  - Report: `.local/followups/evidence/fu-f16d/report.md`.
+- **After FU-F16d:** independent QA in a separate fresh Opus session. QA is never the implementer's thread.
+- **Slots:** 1/3.
+
+- 2026-12-21 10:28 UTC — FU-F16d completed (claudeAgent / claude-opus-5-5 / effort high, echoed). Local commit `938b001` on `docs/plantuml-architecture` (parent `fe51292`), not pushed: 15 diagrams reviewed against code at `645a2c6`, now 17 (`class-tool-sdk-and-ports` split into `class-tool-sdk` + `class-ports-and-adapters`; `usecase-agent` split out), 381 citations resolve, all 17 render with no warnings, checker 17/17 plus negative controls, Prettier/Gitleaks/commitlint/diff-check clean. Report `.local/followups/evidence/fu-f16d/report.md`.
+- 2026-12-21 10:28 UTC — FU-QF16d dispatched: independent QA of `fe51292..938b001`, claudeAgent / claude-opus-5-5 / effort high (echoed), fresh session, read-only. Report `.local/followups/qa/fu-qf16d.md`. Slots 1/3.
+
+- 2026-12-21 10:30 UTC — **#121 merged** under the standing merge authority: run 50766506459 attempt 2 green (the apt 403 did not recur); `ci` and `supply-chain-security` green on head `54d29c4`; main was `645a2c6` (up to date); approvals required 0; marked ready, merged with a merge commit → `ed0652f`. QA basis: QF12/QF12b reports for #121 (no open Critical/High/Medium).
+- 2026-12-21 10:31 UTC — #122 updated from main locally: merge commit `c2e1f8a` (agent identity, no conflicts). PR diff vs `origin/main` equals `git diff ca9639c 258ff72` by numstat per file. Manifest lines in the diff are only the PR's own test-script entries (apps/api, apps/web `package.json`), unchanged from the QF5c-reviewed diff; no dependency or lockfile change, so no QA re-check is needed. Running install/build/typecheck/web tests before push (evidence `.local/followups/evidence/fu-merge/122u/`).
+- 2026-12-21 10:32 UTC — #122 local checks on `c2e1f8a`: install, build, typecheck exit 0; `@editagent/web` tests 536/536 (a first run used a wrong package filter and matched nothing; it was discarded and re-run). Results read before the push. Pushed `258ff72..c2e1f8a` (no force). Merge check scheduled for 11:28 UTC (`scheduled-task:4f23184f…`). Evidence `.local/followups/evidence/fu-merge/122u/`.
+- 2026-12-21 — FU-QF16d completed (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session, not the implementer's thread): **PASS_WITH_FINDINGS** on `938b001`, 0 C / 0 H / 0 M / 2 Low / 3 Info. Low: QA-FUQF16D-1 (`class-domain-model.puml:230` frozen-snapshot edge on the wrong class; it belongs on the render Job payload, as in the object diagram), QA-FUQF16D-2 (`usecase-agent.puml:50` cites `runtime.ts:28`, should be `:33`). Info: -3 (two header citations off by 1–2 lines), -4 (Retrying → Failed is legal but only drawn as the dashed Python path), -5 (wide diagrams, disclosed). Report `.local/followups/qa/fu-qf16d.md`.
+- 2026-12-21 — `docs/plantuml-architecture` pushed (`938b001`, docs/architecture only) and **Draft PR #127** opened and linked. Plan: after #122 merges, one follow-up commit (QA-FUQF16-5 caption-undo diagram update plus QA-FUQF16D-1..4), then a QA re-check, then update from main and merge in order after #123.
+- 2026-12-21 — Owner asked for the missing ERD and database-schema diagrams. Owner decision (AskUserQuestion): Opus 5.5 high writes them, extending the diagram exception. **FU-F16e** dispatched to claudeAgent / claude-opus-5-5 / effort high (echoed), working on `docs/plantuml-architecture` on top of `938b001` (PR #127). Deliverables: `erd-data-model.puml` (IE notation, planned entities marked) and `schema-database*.puml` (final state after migrations 0001–0024), plus a README update and a script that cross-checks the schema against the migrations. Migrations and `data-model.md` are unchanged between `645a2c6` and `ed0652f`, and no open PR adds a migration. Report `.local/followups/evidence/fu-f16e/report.md`. Independent QA follows in a separate session. Slots 1/3.
+- 2026-12-21 11:20 UTC — FU-F16e ran out of the Claude 5-hour limit (reset 12:20 UTC) after it had committed `00d44e6` on `docs/plantuml-architecture` and written `.local/followups/evidence/fu-f16e/report.md`. The commit adds `erd-data-model.puml` and four `schema-database-*.puml` files: 29 tables, 290 columns. The cross-check script passes, the SVG checker passes, Gitleaks is clean. The task was cancelled at 12:21 so that a limit auto-resume cannot touch the worktree.
+- 2026-12-21 12:21 UTC — **#122 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on head `c2e1f8a`, main was `ed0652f`, approvals required 0, mergeable_state clean. Marked ready, merged with a merge commit as `06c68ef`. QA basis: QF5c PASS_WITH_FINDINGS. Its open Medium QA-FUQF5C-1 (audit false positive) is a pre-existing CI-audit issue that QF5c marked "not an F5 defect"; the orchestrator read §6 as blocking only on findings against the PR's own change, and did not record that reading at merge time (QA-FUQF11-1, Owner confirmation requested). This unblocks QA-FUQF16-5, FU-F13 and FU-F14.
+- 2026-12-21 12:22 UTC — **FU-F16f** dispatched to claudeAgent / claude-opus-5-5 / effort high (echoed; the Owner's diagram exception). It merges main (`06c68ef`) into `docs/plantuml-architecture`, moves the baseline to `06c68ef` and re-resolves all citations. It also draws `undo-target` (QA-FUQF16-5), fixes QA-FUQF16D-1..4, and re-runs the ERD cross-check. One independent QA pass then covers `938b001..HEAD`, which includes FU-F16e. Report `.local/followups/evidence/fu-f16f/report.md`.
+- 2026-12-21 12:24 UTC — #117 updated locally from main: merge commit (agent identity, no conflicts). The PR diff against `origin/main` matches the pre-update diff in numstat per file: 4 test files, no manifest or lockfile changes. Local checks are running before the push (`.local/followups/evidence/fu-merge/117u/`).
+- 2026-12-21 12:23 UTC — #117 local checks on `76f598f`: install, build and typecheck exit 0; `@editagent/web` 536/536. Read before the push, then pushed `c599cc2..76f598f` without force. Merge check scheduled for 13:20 UTC. QA basis: FU-QF4 PASS_WITH_FINDINGS (Info only).
+- 2026-12-21 — FU-F16f completed (claudeAgent / claude-opus-5-5 / effort high, echoed).
+  - Commits on `docs/plantuml-architecture`, not pushed:
+    - merge of main `06c68ef` → `d36df88`, no conflicts;
+    - `79e2a5a`: baseline moved to `06c68ef`, 12 moved citations fixed, caption undo-target drawn (QA-FUQF16-5), QA-FUQF16D-1..4 fixed.
+  - Checks: 22 diagrams render clean; checker 22/22; 589 citations, 0 broken; schema cross-check pass; Gitleaks clean.
+  - Report: `.local/followups/evidence/fu-f16f/report.md`.
+- 2026-12-21 — **FU-QF16f** dispatched to claudeAgent / claude-opus-5-5 / effort high, fresh session, read-only.
+  - Covers `938b001..79e2a5a`: the ERD, the 4 schema files with an independent migration parse, undo-target, and the QF16D fixes.
+  - Report: `.local/followups/qa/fu-qf16f.md`.
+- 2026-12-21 — FU-QF16f completed with **PASS_WITH_FINDINGS** on `79e2a5a`: 0 C / 0 H / 0 M / 0 L / 3 Info (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session).
+  - Schema: an independent parser matches 29 tables and 290 columns, and catches all 8 planted mutations. FKs: 34 NO ACTION and 1 CASCADE, as claimed.
+  - Undo-target confirmed. QA-FUQF16D-1..4 fixed.
+  - Open Info findings, optional:
+    - QA-FUQF16F-1: PostgreSQL-generated index names are not drawn.
+    - QA-FUQF16F-2: the ERD has no Clip–Component line, and the Clip citation is `:146` instead of `:144`.
+    - QA-FUQF16F-3: a package border crosses the new class-diagram label.
+  - Report: `.local/followups/qa/fu-qf16f.md`.
+- 2026-12-21 — `docs/plantuml-architecture` pushed `938b001..79e2a5a` (no force). The diff covers only docs/architecture and the branch is up to date with main `06c68ef`. PR #127 body updated: 22 diagrams, including the ERD and 4 schema files. #127 stays Draft and merges last, after #117 → #125 → #123, each time after an update from main and green CI.
+- 2026-12-21 13:20 UTC — **#117 merged** under the standing merge authority.
+  - Before merging: `ci` and `supply-chain-security` green on `76f598f`; main was `06c68ef`; approvals required 0; mergeable_state clean.
+  - Marked ready and merged with a merge commit → `7aed230`.
+  - QA basis: FU-QF4 PASS_WITH_FINDINGS.
+- 2026-12-21 13:20 UTC — #125 updated from main with merge commit `7d5010f` (agent identity, clean).
+  - The diff against main equals the pre-update diff (numstat, per file): 3 test/tool files, no manifest or lockfile change.
+  - Local results, read before the push: artifact-audit regressions 12 OK; artifact-sanitization 3/3.
+  - Pushed `a5a31bd..7d5010f` without force.
+  - Merge check scheduled for 14:15 UTC. #123 and #127 follow in order after #125 merges.
+  - Evidence: `.local/followups/evidence/fu-merge/125u/`.
+- 2026-12-21 13:25 UTC — **FU-F13 + FU-F14** dispatched as one task because both edit `caption-controls.tsx`, and two agents must not edit the same file.
+  - Agent: codex / gpt-6.2-sol / reasoningEffort high (echoed).
+  - Isolation: worktree; branch `fix/caption-controls-style-focus` from `origin/main` `7aed230`.
+  - F13 (QA-FUQF5-2): client-only "not dirty" gate on "Update caption style". Orchestrator's choice: the server-side reject would change the API contract for a Low finding.
+  - F14 (QA-FUQF12B-1, WCAG 2.4.3): keep focus on caption command buttons while busy (aria-disabled plus a guarded handler, per the guidance).
+  - Contract: `modern-web-guidance@1.0.4` with the pinned skill-version, plus the accessibility skill; unit tests for gate, no-op, double activation, focus and busy semantics; no push, no PR.
+  - Report: `.local/followups/evidence/fu-f13-14/report.md`. Independent Opus QA follows. Slots 1/3.
+- 2026-12-21 — FU-F13/F14 completed (codex / gpt-6.2-sol / reasoningEffort high, echoed). Commit `75f9379` on `fix/caption-controls-style-focus` (worktree `t3-ae12ae5f-6b1ddd41b0e2f15e`, base `7aed230`), local only.
+  - F13: dirty gate plus a localized hint.
+  - F14: `aria-disabled` plus a guarded handler; focus is kept after success, error and 409.
+  - Results: web tests 537/537; locale Playwright 7/7; Chrome stub harness EN and AR; typecheck, lint and architecture pass.
+  - Not run: the caption-demo journey/repair specs (need `CAPTION_DEMO_URL`); `render:test` blocked at the Docker socket.
+  - Limitation: an access-loss teardown can remove the invoking control.
+  - Process note: the report mentions "a privileged image inspection" of a Docker image. Owner policy allows Docker only via isolated rootless setup. QA was asked to check group and Docker config; the orchestrator also checked `id` and the docker group (see the next entry).
+- 2026-12-21 — **FU-QF13-14** dispatched (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session). Report `.local/followups/qa/fu-qf13-14.md`.
+- 2026-12-21 — Orchestrator check: `azureuser` is not in the `docker` group, and the group has no members (`docker:x:114:`). Group membership is unchanged. The implementer's "privileged image inspection" was most likely a one-off `sudo docker image inspect` (read-only); this is not confirmed. It is recorded as a process deviation from the Docker-only-isolated rule and reported to the Owner. Future contracts state explicitly: no `sudo` and no system Docker.
+- 2026-12-21 — FU-QF13-14 completed: **PASS_WITH_FINDINGS** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session).
+  - Code: no finding above Info.
+  - Checks: web tests 537/537 ×2; locale Playwright 7/7; Chrome harness 31/31 in EN and 31/31 in AR RTL; axe 0 violations in 8 runs; Gitleaks clean. The harness reproduced both bugs on `7aed230`.
+  - **QA-FUQF1314-1 (Medium, process):** `/var/log/auth.log` shows 3 `sudo docker` commands as root (`info`, `image ls`, `image inspect editagent-ai-asr:test`) from the FU-F13/F14 worktree, 13:22–13:26 UTC. This breaks the Owner's rule that Docker runs only in isolated rootless mode.
+    - Nothing persisted: no group change, `/etc/group` mtime 2026-12-10, socket and config unchanged.
+    - **This needs an Owner decision.** The standing merge authority does not apply to #128 while the finding is open.
+  - Info findings: unavailable Add/Undo are not tabbable (same as main); tab stops shift while busy; one more visible hint; caption journey/repair specs not run locally.
+  - Report: `.local/followups/qa/fu-qf13-14.md`.
+- 2026-12-21 — `fix/caption-controls-style-focus` pushed (`75f9379`, 5 web files). **Draft PR #128** opened and linked; CI runs the Docker-based caption specs. Future implementer contracts state: no `sudo`, no system Docker.
+- 2026-12-21 14:15 UTC — **#125 merged** under the standing merge authority: `ci` and `supply-chain-security` green on `7d5010f` at the first attempt; main was `7aed230`; approvals required 0; clean. Marked ready, merged with a merge commit → `9debdf4`. QA basis: FU-QF15 and FU-QF15b. The walking-skeleton audit diagnostics are now on main. QA-FUQF5C-1 (Medium, audit false positive) was still open: #125 adds diagnostics for it but does not resolve it. Same §6 reading as for #122, not recorded at merge time (QA-FUQF11-1, Owner confirmation requested).
+- 2026-12-21 14:15 UTC — #123 updated from main with merge commit `84bf0fe` (clean). The diff equals the pre-update diff: 2 docs files. Prettier and `git diff --check` pass and were read before the push. Pushed `c9d1a5e..84bf0fe`. Merge check scheduled for 15:10 UTC; #127 comes after it. #128 is held pending the Owner's decision on QA-FUQF1314-1.
+- 2026-12-21 15:10 UTC — **#123 merged** under the standing merge authority. `ci` and `supply-chain-security` were green on `84bf0fe`, main was `9debdf4`, approvals 0, clean. Marked ready and merged with a merge commit → `a2a9339`. QA basis: FU-QF8 PASS_WITH_FINDINGS and FU-QF8b PASS (corrected per QA-FUQF11-2; the entry first cited #124's reports).
+- 2026-12-21 15:10 UTC — #127 updated from main with merge commit `7f3e3df` (clean; docs/architecture only).
+  - Checks, read before the push: citation resolver 589 citations / 0 broken; drift against `06c68ef` 0. No diagram cites any of the 9 files main changed after `06c68ef`. Prettier and `git diff --check` pass.
+  - Pushed `79e2a5a..7f3e3df`. Merge check scheduled for 16:05 UTC.
+  - Evidence: `.local/followups/evidence/fu-merge/127u/`.
+- 2026-12-21 16:05 UTC — **#127 merged** under the standing merge authority.
+  - Checks: `ci` and `supply-chain-security` green on `7f3e3df`.
+  - State: main was `a2a9339`, approvals 0, clean.
+  - Marked ready and merged with a merge commit → `72585af`.
+  - QA basis: FU-QF16f PASS_WITH_FINDINGS (Info only).
+  - **The follow-up merge sequence is complete:** #118, #119, #124, #120, #121, #122, #117, #125, #123, #127.
+- 2026-12-21 16:06 UTC — F11 records PR prepared on `docs/orchestration-records-2026-12-21` from `origin/main` `72585af` (worktree `records-f11`).
+  - Scope: AGENTS.md §6 (standing merge authority; 0 approvals) and this ledger. Paths were staged explicitly; no graphify-out.
+  - Formatting: Prettier moved the closing paragraph of the authority bullet into the last sub-item, so it was re-indented to keep its meaning.
+  - Checks: Prettier, `git diff --check`, commitlint and Gitleaks are clean.
+  - Excluded: the uncommitted `workers/ai-worker` `redis<9` bump in the main checkout. It is not from this programme and was reported to the Owner.
+  - Next: independent QA re-check before merge.
+- 2026-12-21 — **FU-QF11** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session) on PR #129 at `1841d0b`: **PASS_WITH_FINDINGS**, 0 C / 0 H / 1 M / 2 L / 3 Info. Report `.local/followups/qa/fu-qf11.md`. It verified all 9 merges, the live protection settings, and the disclosure of QA-FUQF1314-1 and the #121 push slip.
+  - **QA-FUQF11-1 (Medium):** the #122 and #125 merge entries did not record that QA-FUQF5C-1 (Medium) was still open in their QA basis. Remediation (orchestrator, records only): both entries now state the open finding and the §6 reading used: only findings against the PR's own change block. The Owner was asked to confirm or reject that reading.
+  - **QA-FUQF11-2 (Low):** wrong QA basis or verdict text for #123, #124 and #120. Corrected inline.
+  - **QA-FUQF11-3 (Low):** the "update changes lockfiles" re-check rule is ambiguous. The orchestrator's narrower reading (a re-check when the PR's own diff against main changes manifests or lockfiles, or when the update had conflicts) was put to the Owner. AGENTS.md is reworded only on the Owner's instruction.
+  - Info: GitHub shows `mahmoudemad68` as the merger, because the agent token is the Owner's account. Classic protection requires only `ci`; the ruleset requires both checks. Some entries are out of order or lack a dated heading. No change made.
+- 2026-12-21 18:35 UTC — **Owner decisions on FU-QF11** (AskUserQuestion):
+  - **QA-FUQF11-1:** confirmed that only open C/H/M findings against the PR's own change block the standing merge authority. The #122 and #125 merges therefore stand.
+  - **QA-FUQF11-3:** confirmed the narrower lockfile re-check reading.
+  - Both readings are now written into AGENTS.md §6, as the Owner's current request authorises a policy change.
+  - **#128 (QA-FUQF1314-1):** the Owner left the decision to the orchestrator. The orchestrator accepts it as a recorded process lapse: the 3 `sudo docker` commands were read-only, nothing persisted, and independent QA verified the code. QA-FUQF1314-1 stays recorded, not hidden. Prevention: implementer contracts forbid `sudo` and system Docker. #128 proceeds: update from main, green CI, merge.
+  - **`redis<9` local change:** the Owner left the decision to the orchestrator. It is the Owner's pre-existing uncommitted change, recorded at programme start (2026-12-10). Dependabot PR #109 (python group) covers the same dependency area. Decision: leave it untouched and do not open a duplicate PR. #109 remains a separate, untriaged item.
+- 2026-12-21 18:40 UTC — #128 updated from main with merge commit `8b889da` (clean; the diff equals the pre-update diff: 5 web files). Local install, typecheck and web tests passed (537/537); results were read before the push. Pushed `75f9379..8b889da`. Merge check scheduled for 19:35 UTC.
+- 2026-12-21 18:39 UTC — FU-QF11b dispatched: QA re-check of #129 at `bd9d9df` (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session). Report: `.local/followups/qa/fu-qf11b.md`.
+- 2026-12-21 — **FU-QF11b** (claudeAgent / claude-opus-5-5 / effort high, echoed; fresh session) on #129 at `bd9d9df`: **PASS_WITH_FINDINGS**, 0 C / 0 H / 0 M / 2 L / 1 Info.
+  - Resolved: QA-FUQF11-1, -2 and -3.
+  - Report: `.local/followups/qa/fu-qf11b.md`.
+  - **QA-FUQF11B-1 (Low), remediated here.** Status of QA-FUQF1314-1 after the 18:35 decision: **accepted (Owner-delegated orchestrator decision), remains on record as a process finding, not a code defect**.
+    - Basis for merging #128: FU-QF13-14 PASS_WITH_FINDINGS, with no finding against the PR's own change. QA marked QA-FUQF1314-1 as "about how the work was done, not the code".
+    - Merging also rests on green required checks and the confirmed §6 reading.
+    - This supersedes the earlier line saying the standing authority does not apply to #128.
+    - QA's recommendation that the Owner review passwordless `sudo` for the agent account is passed to the Owner.
+  - **QA-FUQF11B-2 (Low).** §6 condition 1 does not address a pre-existing finding that a PR makes worse. Raised with the Owner; AGENTS.md is unchanged pending the Owner's instruction. Orchestrator practice until then: a PR that worsens a pre-existing C/H/M finding is treated as having an own-change finding, and so blocks.
+  - **QA-FUQF11B-3 (Info).** In the #122 and #125 entries, "Owner confirmation requested" was answered by the 18:35 UTC decision entry.
+- 2026-12-21 19:00 UTC — **Owner decision:** the agent account keeps passwordless `sudo`, closing QA's recommendation from QA-FUQF1314-1 / QA-FUQF11B-1. The Docker rule (isolated rootless only) is unchanged. Agent task contracts keep the explicit ban: no `sudo`, no system Docker. The ban is enforced by contract and by QA review of `/var/log/auth.log`, not by the OS.
+- 2026-12-21 19:05 UTC — Owner: "Ask the advisor for the rest". **FU-A12** dispatched to codex / gpt-6.3-astra / reasoningEffort high (echoed). Scout delegation allowed: up to 2 Scouts, codex / gpt-6-luna / high, read-only.
+  - Questions:
+    - the merge-rule gap QA-FUQF11B-2, with authority to set the AGENTS.md wording;
+    - the F9 worktree cleanup policy (43 worktrees, 31 GB);
+    - triage of the stale PRs #109, #65, #55, #13–15, #98, #100, #102, #103 and #107, with authority to close.
+  - Facts: `.local/followups/advisor/fu-a12/`.
+  - Answers: `.local/followups/advisor/fu-a12.md`.
+- 2026-12-21 19:10 UTC — **FU-A12 Advisor answers** (codex / gpt-6.3-astra / high; 2 Scouts codex / gpt-6-luna / high). Report: `.local/followups/advisor/fu-a12.md`. The Owner delegated all three decisions to the Advisor.
+  - **Merge rule (QA-FUQF11B-2):** AGENTS.md §6 condition 1 now uses the Advisor's verbatim wording. Each open C/H/M finding blocks unless QA states the PR neither introduced nor worsened it. This replaces both the earlier "own change" wording and the orchestrator's interim practice.
+  - **F9 worktree cleanup:** 11 merged, clean, unlocked worktrees with no open PR were removed with the Advisor's guarded sequence (no `--force`): docs-orchestration, s3-combined and the worktrees of #120, #127, #125, #123, #121, #118, #119, #117 and #124.
+    - Before removal: ignored data was checked. The `.local/` files (8 per tree) were byte-identical to the main checkout. The benchmark `source-60s.mp4` is regenerable by `generate-fixture.mjs`. No process had a cwd in them.
+    - `git worktree prune --dry-run` found nothing. Local branches were retained.
+    - Disk: 71 GB → 64 GB used. The worktree directory went from 31 GB to 23 GB; 31 worktrees remain.
+    - Evidence: `.local/followups/evidence/f9-cleanup/`.
+  - **Stale PRs:** #102 (evidence-only, "do not merge") was closed with the Advisor's comment; its branch was kept.
+    - #13 and #98: left as drafts.
+    - Review backlog, in order: #55 (actions) → #109 (python group; coordinate with the Owner's local `redis<9` change) → #65 (docker group) → the joint #100/#103/#107 qualification review → #14 → #15.
+    - Each item needs fresh independent QA and current gates. No other closure, merge or activation is authorised.
