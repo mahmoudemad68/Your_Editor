@@ -9,6 +9,7 @@ import { demoFixture, demoScenarioSummaries } from "../infrastructure/demo/scena
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { EditorWorkspace } from "../presentation/editor/editor-workspace";
+import { AssetsPanel } from "../presentation/editor/panels/assets-panel";
 import { CAPTION_GUIDES, serializeSidecar } from "../presentation/editor/panels/caption-model";
 import { CaptionSidecar } from "../presentation/editor/panels/caption-sidecar";
 import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
@@ -59,6 +60,30 @@ async function demo(
 
 for (const language of ["en", "ar"] as const) {
   const arabic = language === "ar";
+  test(`asset review shows safe failed-port copy in ${language}`, async () => {
+    const marker = "asset port diagnostic marker";
+    render(
+      <PreferencesProvider language={language}>
+        <AssetsPanel
+          demo
+          projectId="demo_project_mixed_language"
+          assets={{
+            availability: { list: { available: true } },
+            list: async () => ({ kind: "error", message: marker, retryable: true }),
+          }}
+        />
+      </PreferencesProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: arabic ? "المراجعة" : "Review" }));
+    assert.equal(
+      (await screen.findByRole("alert")).textContent,
+      arabic
+        ? "تعذّر تحميل مراجعة الأصول التجريبية."
+        : "The sample asset review could not be loaded.",
+    );
+    assert.doesNotMatch(document.body.textContent ?? "", new RegExp(marker));
+  });
+
   test(`demo caption validation shows the seconds error in ${language}`, async () => {
     const { workspace } = await demo(undefined, language);
     try {

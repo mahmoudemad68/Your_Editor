@@ -103,7 +103,7 @@ pnpm --filter @editagent/ai-worker test
 
 The repository compiler `tools/schema/generate-media-analysis.mjs` is version **1.0.0** and uses
 existing pinned Prettier **3.9.9** for TS. It runs offline after dependencies are installed and has
-no external generator dependency. Runtime bindings use existing catalog Zod **4.6.5** and locked
+no external generator dependency. Runtime bindings use existing catalog Zod **4.6.7** and locked
 Pydantic **2.13.5** (Python 3.11). Zod is newly declared only in the schema package; it was already
 in the workspace lock. No Python dependency graph changes are needed.
 

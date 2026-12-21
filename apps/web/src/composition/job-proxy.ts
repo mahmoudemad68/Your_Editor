@@ -114,8 +114,10 @@ export async function proxyInspectionJob(
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
   const headers = { "cache-control": "private, no-store", "content-type": "application/json" };
+  const failure = (status: number, code: string, message: string) =>
+    Response.json({ status, code, message }, { status, headers });
   if (!UUID.test(project) || !UUID.test(media))
-    return Response.json({ message: "Identifiers must be UUIDv7." }, { status: 400, headers });
+    return failure(400, "INSPECTION_INVALID_ID", "Identifiers must be UUIDv7.");
   try {
     const response = await fetchImpl(
       `${loadWebConfig().apiBaseUrl}/projects/${project}/media/${media}/${retry ? "inspection/retry" : "inspection-job"}`,
@@ -129,16 +131,14 @@ export async function proxyInspectionJob(
     );
     if (!response.ok) {
       await response.body?.cancel();
-      return Response.json(
-        { message: "The inspection request was not completed." },
-        { status: response.status, headers },
+      return failure(
+        response.status,
+        "INSPECTION_REQUEST_FAILED",
+        "The inspection request was not completed.",
       );
     }
     return new Response(response.body, { status: response.status, headers });
   } catch {
-    return Response.json(
-      { message: "The inspection service is unavailable." },
-      { status: 502, headers },
-    );
+    return failure(502, "INSPECTION_UNAVAILABLE", "The inspection service is unavailable.");
   }
 }
