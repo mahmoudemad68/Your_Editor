@@ -1,0 +1,95 @@
+@startuml activity_edit_to_export
+' Sources: apps/api/src/application/uploads.ts:118, apps/api/src/application/uploads.ts:149,
+' workers/media-worker/src/handlers/media-jobs.ts:79, workers/media-worker/src/handlers/media-jobs.ts:106,
+' apps/api/src/application/inspection-job.ts:45, apps/web/src/presentation/job-progress.tsx:65,
+' docs/contracts/media-inspection-jobs.md:30, docs/contracts/transcription-analysis.md:13,
+' apps/api/src/presentation/media-analysis.controller.ts:78, docs/ui/discovery.md:228,
+' apps/api/src/presentation/timeline-editor.controller.ts:24, apps/api/src/presentation/timeline-captions.controller.ts:37,
+' docs/contracts/timed-captions.md:166, apps/api/src/application/timeline-exports.ts:55,
+' apps/api/src/application/timeline-exports.ts:93, docs/contracts/rendering.md:19,
+' docs/ui/discovery.md:229, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+title Edit-to-export workflow
+|Creator|
+start
+:Select footage;
+|Web / API|
+:Authorize upload and presign PUT;
+|Creator|
+:Upload bytes from the browser;
+|Web / API|
+:Verify stored object, persist MediaAsset\nand inspection intent;
+|Workers|
+:Inspect and validate the source;
+|Web / API|
+:Show progress, Job state and verdict;
+while (Source validated?) is (no)
+  |Creator|
+  if (Retry the latest Failed or\nCancelled inspection?) then (no)
+    :Choose different footage;
+    stop
+  else (yes)
+  endif
+  |Web / API|
+  :Admit a revalidation Job\nafter the terminal predecessor;
+  |Workers|
+  :Inspect and validate the source again;
+  |Web / API|
+  :Show the new Job state and verdict;
+endwhile (yes)
+|Workers|
+:Derive audio and run analyzers;
+|Web / API|
+:Show completed sections and analyzer failures;
+if (Analyzer failed and Creator retries?) then (yes)
+  :Admit next analyzer generation\n(backend API only; no BFF route yet);
+  |Workers|
+  :Run the analyzer and reconcile its result;
+else (no)
+endif
+|Creator|
+:Create or open a Timeline;
+:Trim, split or add timed captions;
+|Web / API|
+:Commit authorized commands against\nthe current stateSha256;
+if (Agent proposal available?) then (planned)
+  |Creator|
+  #FFE6B0:Review the plan <<planned>>;
+  if (Accept?) then (yes)
+    |Web / API|
+    #FFE6B0:Execute the accepted plan\nthrough guarded tools <<planned>>;
+  else (no)
+  endif
+else (manual only, today)
+endif
+|Web / API|
+:Admit export against the saved Timeline hash;
+|Workers|
+:Render, validate and publish MP4;
+|Web / API|
+:Read export status;
+while (Export Completed?) is (no: Failed or Cancelled)
+  |Creator|
+  if (Request a new export?) then (no)
+    stop
+  else (yes)
+  endif
+  |Web / API|
+  :Admit a new export Job\nagainst the saved Timeline hash;
+  |Workers|
+  :Render, validate and publish MP4;
+  |Web / API|
+  :Read export status;
+endwhile (yes)
+:Sign 60 s download URL;
+|Creator|
+:Download MP4;
+stop
+legend bottom left
+  Rejection gap: the contract offers no retry after a validation rejection
+  (docs/contracts/media-inspection-jobs.md:30). Today a rejection settles the
+  Job Failed, so the UI and API treat it as retryable and admit revalidation.
+  Planned plan review: docs/ui/discovery.md:229 (AI-07) and
+  docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129 (US-305).
+  Analyzer retry BFF gap: docs/ui/discovery.md:228 (AI-06).
+endlegend
+@enduml

@@ -1,0 +1,43 @@
+@startuml state_media_asset
+' Sources: apps/api/src/application/uploads.ts:126, apps/api/src/application/uploads.ts:159,
+' apps/api/src/application/uploads.ts:169, apps/api/src/application/uploads.ts:176,
+' packages/domain/src/modules/media/media-asset.ts:201, packages/domain/src/modules/media/media-asset.ts:273,
+' packages/domain/src/modules/media/media-asset.ts:284, packages/domain/src/modules/media/media-asset.ts:297,
+' packages/domain/src/modules/media/media-validation.ts:24, workers/media-worker/src/application/validate-media.ts:28,
+' workers/media-worker/src/application/validate-media.ts:66, workers/media-worker/src/handlers/media-jobs.ts:79,
+' workers/media-worker/src/handlers/media-jobs.ts:106, workers/media-worker/src/inspect.ts:33,
+' workers/media-worker/src/enqueue-inspect.ts:13, packages/job-queue/src/application/publish-media-inspect.ts:67,
+' apps/api/src/application/inspection-job.ts:55, docs/contracts/media-inspection-jobs.md:36,
+' packages/analysis-core/src/infrastructure/postgres-analysis.ts:143
+!pragma layout smetana
+title MediaAsset upload, inspection and validation
+
+state "Awaiting upload completion" as Before : presigned PUT issued; no MediaAsset row
+state "Uploaded" as Uploaded : inspection = pending\nvalidation = pending
+state "Ready for derivatives" as Ready : inspection = completed\nvalidation = validated
+state "Rejected" as Rejected : validation = rejected\ninspection = failed (first verdict)\nor completed (kept on revalidation)
+
+[*] --> Before : presign upload
+Before --> Before : complete fails\nobject checks / 4xx
+Before --> Uploaded : complete verified upload\n/ persist MediaAsset
+Uploaded --> Uploaded : transient failure, timeout\nor cancel / no verdict
+Uploaded --> Ready : validation passes\n/ save probe and verdict
+Uploaded --> Rejected : typed rejection\n/ save verdict, Job Failed
+Rejected --> Ready : revalidation passes
+Rejected --> Rejected : revalidation rejects again
+Ready --> Ready : operator revalidation passes
+Ready --> Rejected : operator revalidation rejects
+
+legend bottom right
+  validateMediaAsset (validate-media.ts:28) runs from the media.inspect handler
+  and from the manual inspect entry point (inspect.ts:33), under the source lock.
+  Only a typed MediaRejected becomes a verdict; other errors leave the row as is.
+  Revalidation is a new media.inspect Job after a terminal predecessor
+  (publish-media-inspect.ts:67). The HTTP retry (Owner or Editor) accepts only a
+  Failed or Cancelled latest Job, so it reaches Uploaded and Rejected assets.
+  The operator CLI (enqueue-inspect.ts) also accepts a Completed predecessor,
+  so only it revalidates a Ready asset.
+  Ready is the validated-media predicate. Derivatives, analysis and export
+  run as their own Jobs.
+endlegend
+@enduml
