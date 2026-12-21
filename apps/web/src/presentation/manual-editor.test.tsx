@@ -123,7 +123,8 @@ const UNDO_COMMAND = "018f6b6e-7c3a-7000-8000-000000000004";
 const undoButton = () =>
   screen.getByRole("button", { name: "Undo last caption edit" }) as HTMLButtonElement;
 /** Undo is enabled only once the undo-target check has answered for the revision on screen. */
-const untilUndoReady = () => waitFor(() => assert.equal(undoButton().disabled, false));
+const untilUndoReady = () =>
+  waitFor(() => assert.equal(undoButton().getAttribute("aria-disabled"), null));
 
 /**
  * A caption API in which the caller always holds an eligible undo target for the revision on
@@ -309,6 +310,9 @@ test("caption count and messages stay readable in the interface language and are
 
     // A new message is announced once, in the language it arrives in.
     switchToArabic();
+    fireEvent.change(screen.getByLabelText("قيمة لون التمييز بالنظام السداسي العشري"), {
+      target: { value: "#ff00ff" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "تحديث نمط الترجمة" }));
     await waitFor(() =>
       assert.equal(screen.getByRole("status").textContent, `${arabic.notice} ${arabic.count}`),
@@ -410,18 +414,52 @@ test("caption form restores saved style and preserves fields outside the edited 
     assetId: ID,
     disabled: false,
     onSaved: () => {},
-    api: async <T,>(_url: string, options?: RequestInit) => {
+    api: async <T,>(url: string, options?: RequestInit) => {
+      if (url.endsWith("/undo-target"))
+        return {
+          ok: true as const,
+          data: { stateSha256: stored.stateSha256, commandId: null } as T,
+        };
       submitted = JSON.parse(String(options?.body)) as Record<string, unknown>;
       return { ok: true as const, data: stored as T };
     },
   };
-  const view = render(<CaptionControls {...props} />);
+  const renderControls = (timeline: EditorTimeline) => (
+    <PreferencesProvider language="en">
+      <LanguageToggle />
+      <CaptionControls {...props} stored={timeline} />
+    </PreferencesProvider>
+  );
+  const view = render(renderControls(stored));
   try {
+    const style = screen.getByRole("button", { name: "Update caption style" });
+    const hint = "Change a style setting to enable this update.";
+    assert.equal(style.getAttribute("aria-disabled"), "true");
+    assert.equal(style.getAttribute("aria-describedby"), screen.getByText(hint).id);
+    switchToArabic();
+    assert.equal(
+      screen.getByRole("button", { name: "تحديث نمط الترجمة" }).getAttribute("aria-describedby"),
+      screen.getByText("غيّر أحد إعدادات النمط لتتمكّن من تحديثه.").id,
+    );
+    switchToEnglish();
+    fireEvent.click(style);
+    assert.equal(submitted, null);
     assert.equal(
       (screen.getByLabelText("Caption highlight color") as HTMLInputElement).value,
       "#00ff00",
     );
     assert.equal((screen.getByLabelText("Caption direction") as HTMLSelectElement).value, "rtl");
+    fireEvent.change(screen.getByLabelText("Caption highlight color"), {
+      target: { value: "#ff00ff" },
+    });
+    assert.equal(style.getAttribute("aria-disabled"), null);
+    assert.equal(screen.queryByText(hint), null);
+    fireEvent.change(screen.getByLabelText("Caption highlight color"), {
+      target: { value: original.highlight },
+    });
+    assert.equal(style.getAttribute("aria-disabled"), "true");
+    fireEvent.click(style);
+    assert.equal(submitted, null);
     fireEvent.change(screen.getByLabelText("Caption highlight color"), {
       target: { value: "#ff00ff" },
     });
@@ -439,7 +477,7 @@ test("caption form restores saved style and preserves fields outside the edited 
       outPoint: "2000000",
       timelineStartUs: "1000000",
     });
-    view.rerender(<CaptionControls {...props} stored={afterSplit} />);
+    view.rerender(renderControls(afterSplit));
     assert.equal(
       (screen.getByLabelText("Caption highlight color") as HTMLInputElement).value,
       "#ff00ff",
@@ -448,8 +486,15 @@ test("caption form restores saved style and preserves fields outside the edited 
       (screen.getByRole("slider", { name: "Font size" }) as HTMLInputElement).value,
       "70",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Update caption style" }));
+    assert.equal(style.getAttribute("aria-disabled"), null);
+    style.focus();
+    fireEvent.click(style);
     await waitFor(() => assert.notEqual(submitted, null));
+    await waitFor(() =>
+      assert.match(screen.getByRole("status").textContent!, /Caption style saved/),
+    );
+    assert.equal(style.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement, style);
     assert.deepEqual((submitted as unknown as { style: CaptionStyle }).style, {
       ...original,
       highlight: "#ff00ff",
@@ -462,19 +507,82 @@ test("caption form restores saved style and preserves fields outside the edited 
       afterSplit.stateSha256,
     );
     const restored = structuredClone(stored);
+    restored.stateSha256 = "e".repeat(64);
     restored.timeline.captionsV1![0]!.style = {
       ...original,
       highlight: "#ffff00",
       direction: "ltr",
     };
-    view.rerender(<CaptionControls {...props} stored={restored} />);
+    fireEvent.change(screen.getByLabelText("Caption direction"), { target: { value: "ltr" } });
+    assert.equal(style.getAttribute("aria-disabled"), null);
+    view.rerender(renderControls(restored));
     await waitFor(() => {
       assert.equal(
         (screen.getByLabelText("Caption highlight color") as HTMLInputElement).value,
         "#ffff00",
       );
       assert.equal((screen.getByLabelText("Caption direction") as HTMLSelectElement).value, "ltr");
+      assert.equal(style.getAttribute("aria-disabled"), "true");
     });
+  } finally {
+    restoreEnglish();
+    cleanup();
+  }
+});
+
+test("caption commands expose busy state, ignore repeat activation, and retain focus on error", async () => {
+  const stored = fixture();
+  let settle!: (result: ApiResult<never>) => void;
+  const response = new Promise<ApiResult<never>>((resolve) => {
+    settle = resolve;
+  });
+  let writes = 0;
+  render(
+    <CaptionControls
+      projectId={PROJECT}
+      stored={stored}
+      assetId={ID}
+      disabled={false}
+      onSaved={() => assert.fail("a failed command cannot save")}
+      api={async <T,>(url: string) => {
+        if (url.endsWith("/undo-target"))
+          return {
+            ok: true,
+            data: { stateSha256: stored.stateSha256, commandId: UNDO_COMMAND } as T,
+          };
+        writes += 1;
+        return response;
+      }}
+    />,
+  );
+  try {
+    const region = screen.getByRole("region", { name: "Word-synchronized captions" });
+    const undo = undoButton();
+    const add = within(region).getByRole("button", { name: "Add word-synchronized captions" });
+    await untilUndoReady();
+    undo.focus();
+    act(() => {
+      fireEvent.click(undo);
+      fireEvent.click(undo);
+    });
+    assert.equal(region.getAttribute("aria-busy"), "true");
+    for (const button of within(region).getAllByRole<HTMLButtonElement>("button")) {
+      assert.equal(button.getAttribute("aria-disabled"), "true");
+      assert.equal(button.disabled, false);
+    }
+    assert.equal(document.activeElement, undo);
+    fireEvent.click(undo);
+    fireEvent.click(add);
+    assert.equal(writes, 1);
+
+    settle({ ok: false, status: 500, message: proxyError.EDITOR_REQUEST_FAILED });
+    assert.equal(
+      (await within(region).findByRole("alert")).textContent,
+      "The editing request could not be completed. Try again.",
+    );
+    assert.equal(region.getAttribute("aria-busy"), null);
+    assert.equal(undo.getAttribute("aria-disabled"), null);
+    assert.equal(document.activeElement, undo);
   } finally {
     cleanup();
   }
@@ -682,7 +790,6 @@ test("a caption write that keeps the same revision still re-checks the caller's 
       api={async <T,>(url: string) => {
         if (url.endsWith("/captions/undo-target")) {
           checks += 1;
-          // Re-saving the same style is a new, newer command at the same hash.
           return {
             ok: true as const,
             data: { stateSha256: stored.stateSha256, commandId: checks === 1 ? null : OWN } as T,
@@ -695,10 +802,14 @@ test("a caption write that keeps the same revision still re-checks the caller's 
   try {
     const undo = screen.getByRole<HTMLButtonElement>("button", { name: "Undo last caption edit" });
     await waitFor(() => assert.equal(checks, 1));
-    assert.equal(undo.disabled, true);
+    assert.equal(undo.getAttribute("aria-disabled"), "true");
+    // Exercise the re-check even if the API returns the same revision after a changed style.
+    fireEvent.change(screen.getByLabelText("Highlight hex value"), {
+      target: { value: "#ff00ff" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Update caption style" }));
     await waitFor(() => assert.equal(checks, 2));
-    await waitFor(() => assert.equal(undo.disabled, false));
+    await untilUndoReady();
   } finally {
     cleanup();
   }
