@@ -3406,7 +3406,7 @@ Local gates did not catch these. The architecture and integration tests live in 
     - triage of the stale PRs #109, #65, #55, #13–15, #98, #100, #102, #103 and #107, with authority to close.
   - Facts: `.local/followups/advisor/fu-a12/`.
   - Answers: `.local/followups/advisor/fu-a12.md`.
-- 2026-12-21 19:20 UTC — **FU-A12 Advisor answers** (codex / gpt-6.3-astra / high; 2 Scouts codex / gpt-6-luna / high). Report: `.local/followups/advisor/fu-a12.md`. The Owner delegated all three decisions to the Advisor.
+- 2026-12-21 19:10 UTC — **FU-A12 Advisor answers** (codex / gpt-6.3-astra / high; 2 Scouts codex / gpt-6-luna / high). Report: `.local/followups/advisor/fu-a12.md`. The Owner delegated all three decisions to the Advisor.
   - **Merge rule (QA-FUQF11B-2):** AGENTS.md §6 condition 1 now uses the Advisor's verbatim wording. Each open C/H/M finding blocks unless QA states the PR neither introduced nor worsened it. This replaces both the earlier "own change" wording and the orchestrator's interim practice.
   - **F9 worktree cleanup:** 11 merged, clean, unlocked worktrees with no open PR were removed with the Advisor's guarded sequence (no `--force`): docs-orchestration, s3-combined and the worktrees of #120, #127, #125, #123, #121, #118, #119, #117 and #124.
     - Before removal: ignored data was checked. The `.local/` files (8 per tree) were byte-identical to the main checkout. The benchmark `source-60s.mp4` is regenerable by `generate-fixture.mjs`. No process had a cwd in them.
