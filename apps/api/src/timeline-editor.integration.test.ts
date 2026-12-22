@@ -29,6 +29,8 @@ import { PostgresTimelineStore } from "./infrastructure/postgres-timeline-store.
 import { PostgresTimelineRenders } from "./infrastructure/postgres-timeline-renders.js";
 import { timelineProposals } from "./infrastructure/timeline-proposals.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
@@ -114,6 +116,7 @@ test(
       "a".repeat(64),
     );
     const tokens = new JwtSessionTokens("editor-integration-signing-key-32chars");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const app = await createApiApplication(
       {
         editor,
@@ -130,7 +133,7 @@ test(
         presignTtlSeconds: 60,
       },
       (use) => {
-        use(authenticateRequest(tokens, now));
+        use(authenticateRequest(tokens, sessions, now));
         const csrf = requireCookieCsrf();
         use((req, res, next) => csrf(req, res as Parameters<typeof csrf>[1], next));
       },
@@ -214,7 +217,7 @@ test(
       const base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/projects`;
       const headers = async (actor = owner) => ({
         "content-type": "application/json",
-        cookie: `editagent_access=${(await tokens.issueAccess(actor, now())).token}; editagent_csrf=fixture-csrf`,
+        cookie: `editagent_access=${(await issueSessionAccess(tokens, sessions, actor, now())).token}; editagent_csrf=fixture-csrf`,
         "x-editagent-csrf": "fixture-csrf",
       });
       const post = async (route: string, body: object, actor = owner) =>

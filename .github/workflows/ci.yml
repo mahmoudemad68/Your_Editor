@@ -207,60 +207,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm asr:container
 
-      - name: Real production render, cancellation and timeline golden frames
-        if: ${{ !cancelled() }}
-        env:
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: pnpm render:test --graduation-demo
-
-      - name: Audit graduation demonstration evidence
-        id: graduation-audit
-        if: ${{ !cancelled() }}
-        run: |
-          if [ -d .local/graduation-demo-public ]; then
-            python3 tools/test/audit-artifacts.py .local/graduation-demo-public
-          fi
-          if [ -d .local/agent-loop-public ]; then
-            python3 tools/test/audit-artifacts.py .local/agent-loop-public
-          fi
-          if [ -d .local/caption-public ]; then
-            python3 tools/test/audit-artifacts.py .local/caption-public
-          fi
-
       - name: Upload allowlisted test summary
-        if: ${{ !cancelled() && steps.graduation-audit.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: test-summary-${{ github.sha }}
-          if-no-files-found: ignore
-          # Exact allowlist: counts and the newly generated graduation demo.
-          # Native diagnostics, private logs, gold and existing render evidence
-          # remain excluded. Screenshots mask account identity and transcript.
+          if-no-files-found: error
+          # Exact allowlist: counts only. The render job uploads the demo evidence.
           path: |
             .local/asr-public/test-summary.json
-            .local/graduation-demo-public/report.json
-            .local/graduation-demo-public/upload-inspection.png
-            .local/graduation-demo-public/analysis-status.png
-            .local/graduation-demo-public/timeline.png
-            .local/graduation-demo-public/export.png
-            .local/graduation-demo-public/demo-export.mp4
-            .local/agent-loop-public/report.json
-            .local/agent-loop-public/timeline.png
-            .local/agent-loop-public/playback.png
-            .local/agent-loop-public/agent-export.mp4
-            .local/caption-public/report.json
-            .local/caption-public/boundary-proof.json
-            .local/caption-public/saved-captions.png
-            .local/caption-public/caption-playback.png
-            .local/caption-public/caption-export.mp4
-            .local/caption-public/repair-report.json
-            .local/caption-public/repair-saved.png
-            .local/caption-public/repair-playback.png
-            .local/caption-public/repair-export.mp4
-            .local/caption-public/repair-boundary-export.mp4
-            .local/caption-public/boundary-*.png
-            .local/caption-public/visual/visual-report.json
-            .local/caption-public/visual/*.png
 
       - name: Upload coverage reports
         if: ${{ !cancelled() }}
@@ -343,16 +298,144 @@ jobs:
           path: |
             .local/asr-public/test-summary.json
 
+  render:
+    name: real production render
+    runs-on: ubuntu-24.04
+    # Estimated from step timings of 16 runs plus cold image builds: 24m typical, 28m slowest.
+    # The rest is reserve for slow runners.
+    timeout-minutes: 40
+    # Narrower than the workflow default: this job only reads the checkout.
+    permissions:
+      contents: read
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+    # The proof starts its own PostgreSQL, Redis and S3 containers on random ports, so this
+    # job needs no services, SeaweedFS or uv.
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          cache: pnpm
+          node-version-file: .nvmrc
+
+      # Only the artifact audit uses Python; keep the interpreter it is tested with.
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The proof loads host builds of the API, web and workers. The AI worker runs only as
+      # the image built below, so its uv environment and host models are not needed.
+      - name: Build
+        run: pnpm exec turbo run build --filter='!@editagent/ai-worker'
+
+      - name: Install FFmpeg and Chrome
+        run: |
+          sh tools/test/ensure-ffmpeg.sh
+          sh tools/test/ensure-chrome.sh
+          ffprobe -version
+          command -v google-chrome
+          google-chrome --version
+
+      - name: Verify Git LFS fixture checkout
+        run: |
+          git lfs version
+          git lfs ls-files
+          pnpm test:fixtures
+
+      # The graduation demo requires editagent-ai-asr:test. The repository job builds and
+      # verifies the same Dockerfile, but images do not cross runners.
+      - name: Build the production ASR image
+        run: pnpm asr:container --build-only --model tiny
+
+      - name: Real production render, cancellation and timeline golden frames
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: pnpm render:test --graduation-demo
+
+      # The audit skips absent directories and the upload accepts partial matches, so a
+      # passing proof must be shown to have written every report.
+      - name: Require every render evidence report
+        run: |
+          test -s .local/graduation-demo-public/report.json
+          test -s .local/agent-loop-public/report.json
+          test -s .local/caption-public/report.json
+          test -s .local/caption-public/boundary-proof.json
+          test -s .local/caption-public/repair-report.json
+          test -s .local/caption-public/visual/visual-report.json
+
+      - name: Audit graduation demonstration evidence
+        id: graduation-audit
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -d .local/graduation-demo-public ]; then
+            python3 tools/test/audit-artifacts.py .local/graduation-demo-public
+          fi
+          if [ -d .local/agent-loop-public ]; then
+            python3 tools/test/audit-artifacts.py .local/agent-loop-public
+          fi
+          if [ -d .local/caption-public ]; then
+            python3 tools/test/audit-artifacts.py .local/caption-public
+          fi
+
+      - name: Upload allowlisted render evidence
+        if: ${{ !cancelled() && steps.graduation-audit.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: render-evidence-${{ github.sha }}
+          if-no-files-found: error
+          # Exact allowlist: the newly generated graduation demo.
+          # Native diagnostics, private logs, gold and existing render evidence
+          # remain excluded. Screenshots mask account identity and transcript.
+          path: |
+            .local/graduation-demo-public/report.json
+            .local/graduation-demo-public/upload-inspection.png
+            .local/graduation-demo-public/analysis-status.png
+            .local/graduation-demo-public/timeline.png
+            .local/graduation-demo-public/export.png
+            .local/graduation-demo-public/demo-export.mp4
+            .local/agent-loop-public/report.json
+            .local/agent-loop-public/timeline.png
+            .local/agent-loop-public/playback.png
+            .local/agent-loop-public/agent-export.mp4
+            .local/caption-public/report.json
+            .local/caption-public/boundary-proof.json
+            .local/caption-public/saved-captions.png
+            .local/caption-public/caption-playback.png
+            .local/caption-public/caption-export.mp4
+            .local/caption-public/repair-report.json
+            .local/caption-public/repair-saved.png
+            .local/caption-public/repair-playback.png
+            .local/caption-public/repair-export.mp4
+            .local/caption-public/repair-boundary-export.mp4
+            .local/caption-public/boundary-*.png
+            .local/caption-public/visual/visual-report.json
+            .local/caption-public/visual/*.png
+
   ci:
     name: ci
     runs-on: ubuntu-24.04
-    needs: [repository, real-asr]
+    needs: [repository, real-asr, render]
     if: ${{ always() }}
     steps:
-      - name: Require repository checks and every real-inference shard
+      - name: Require repository checks, every real-inference shard and the production render
         env:
           REPOSITORY_RESULT: ${{ needs.repository.result }}
           REAL_ASR_RESULT: ${{ needs['real-asr'].result }}
+          RENDER_RESULT: ${{ needs.render.result }}
         run: |
           test "$REPOSITORY_RESULT" = success
           test "$REAL_ASR_RESULT" = success
+          test "$RENDER_RESULT" = success

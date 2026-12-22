@@ -1,0 +1,12 @@
+# Build tools for the opencv-python-headless sdist. Names come from its
+# pyproject.toml; numpy and setuptools versions are the ones it pins.
+cmake==4.5.1
+ninja==1.13.2
+numpy==2.0.2
+packaging==26.4
+pathspec==1.1.1
+pip==26.3.1
+scikit-build==1.0.1
+scikit-build-core==1.2.1
+setuptools==59.2.0
+wheel==0.48.0
