@@ -67,10 +67,13 @@ const stop = clock.subscribe(() => clock.get()); // or usePreviewTime(clock) in 
 ```
 
 Published times are frame starts. The video itself is sent to the centre of the frame, so a
-browser that rounds a seek still shows the right picture, and `requestVideoFrameCallback` reports
-which frame was really presented (older browsers follow `currentTime`). `PROXY_FRAME_RATE` is the
-only statement of the proxy's 30 fps in this app; the editor keeps stepping at the timeline's
-composition rate. Space, comma and period work while focus is inside the player.
+browser that rounds a seek still shows the right picture. The clock follows
+`requestVideoFrameCallback` (older browsers follow `currentTime`), whose `mediaTime` is only a time
+inside the presented frame: Chrome reports the frame's start, but Firefox reports the seek target
+after a seek, so the player takes the frame that contains it. Firefox can also pause on a frame it
+never reported, so on pause the player sends the picture to the clock's frame. `PROXY_FRAME_RATE`
+is the only statement of the proxy's 30 fps in this app; the editor keeps stepping at the
+timeline's composition rate. Space, comma and period work while focus is inside the player.
 `e2e/frame-player.spec.ts` steps a numbered video made with the production proxy recipe and reads
 the frame number back from the picture.
 

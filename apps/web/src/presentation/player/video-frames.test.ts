@@ -209,6 +209,67 @@ test("playing from the last frame starts again from the first", () => {
   assert.equal(clock.get(), 0n);
 });
 
+test("a browser that reports the seek target as mediaTime still moves one frame per step", () => {
+  const { video, clock, driver } = setup(new FramePresentingVideo());
+  video.load(10);
+  const steps = [...Array<number>(299).fill(1), ...Array<number>(299).fill(-1)];
+  let index = 0;
+  for (const step of steps) {
+    driver.step(step);
+    index += step;
+    // Firefox: the picture is right, but mediaTime is the requested time, not the frame's start.
+    video.settle();
+    video.present(video.seeks.at(-1)!);
+    assert.equal(clock.get(), at(index));
+    assert.equal(video.seeks.at(-1), frameCentreSeconds(BigInt(index), PROXY_FRAME_RATE));
+  }
+});
+
+test("frame starts rounded by the container still name their own frame", () => {
+  const { video, clock } = setup(new FramePresentingVideo());
+  video.load(1800);
+  for (const index of [1, 2, 31, 1_799, 53_998])
+    for (const roundedTo of [1_000, 90_000, 1_000_000])
+      for (const round of [Math.floor, Math.ceil]) {
+        video.present(round((index / 30) * roundedTo) / roundedTo);
+        assert.equal(clock.get(), at(index), `${index} at 1/${roundedTo}`);
+      }
+});
+
+test("a pause puts the picture on the clock's frame, and the next step moves one frame", () => {
+  const { video, clock, driver } = setup(new FramePresentingVideo());
+  video.load(10);
+  driver.toggle();
+  video.present(11 / 30);
+  // Firefox: frame 12 is already on screen and never reported; currentTime names a third frame.
+  video.advance(10.84 / 30);
+  driver.toggle();
+  assert.deepEqual(video.seeks, [frameCentreSeconds(11n, PROXY_FRAME_RATE)]);
+  assert.equal(clock.get(), at(11));
+  video.settle();
+  video.present(video.seeks.at(-1)!);
+  driver.step(1);
+  assert.equal(clock.get(), at(12));
+  assert.equal(video.seeks.at(-1), frameCentreSeconds(12n, PROXY_FRAME_RATE));
+});
+
+test("a pause does not replace a pending seek, a step, the end, or playback that resumed", () => {
+  const { video, clock, driver } = setup(new FramePresentingVideo());
+  video.load(10);
+  driver.toggle();
+  clock.seek(at(50));
+  driver.toggle();
+  assert.deepEqual(video.seeks, [frameCentreSeconds(50n, PROXY_FRAME_RATE)], "pending seek");
+  video.settle();
+  driver.toggle();
+  // Media events are queued: playback can have resumed before the pause is delivered.
+  video.dispatchEvent(new Event("pause"));
+  assert.equal(video.seeks.length, 1, "resumed");
+  video.ended = true;
+  video.pause();
+  assert.equal(video.seeks.length, 1, "ended");
+});
+
 test("without requestVideoFrameCallback the clock follows currentTime until playback pauses", async () => {
   Object.assign(globalThis, {
     requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 1),

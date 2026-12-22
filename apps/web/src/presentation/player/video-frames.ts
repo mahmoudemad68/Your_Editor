@@ -17,6 +17,17 @@ function nearestFrame(seconds: number, rate: FrameRate): bigint {
 }
 
 /**
+ * Index of the frame that contains a reported media time. Browsers report either the frame's start,
+ * which a container may have rounded slightly early, or, in Firefox after a seek, the requested
+ * time, here the frame's centre. Rounding down with a quarter-frame tolerance reads both correctly.
+ */
+function containingFrame(seconds: number, rate: FrameRate): bigint {
+  const numerator = 4n * BigInt(Math.round(seconds * US)) * BigInt(rate.numerator);
+  const denominator = BigInt(rate.denominator) * BigInt(US);
+  return (numerator + denominator) / (4n * denominator);
+}
+
+/**
  * Index of the last frame of a constant-rate video. A proxy holds a whole number of frames, but
  * its container may round the duration to a millisecond, so the count is the nearest integer.
  */
@@ -65,7 +76,7 @@ export function driveVideoFrames(
 
   function followFrames() {
     callback = video.requestVideoFrameCallback((_now, frame) => {
-      show(frameUs(nearestFrame(frame.mediaTime, rate), rate));
+      show(frameUs(containingFrame(frame.mediaTime, rate), rate));
       followFrames();
     });
   }
@@ -103,9 +114,11 @@ export function driveVideoFrames(
       callback = requestAnimationFrame(followTime);
     },
     pause() {
-      // currentTime can already name the frame after the picture, so make both show the same one.
-      if (presentsFrames || last === null || seeking || video.ended) return;
-      clock.seek(BigInt(Math.round(video.currentTime * US)));
+      if (last === null || seeking || video.ended || !video.paused) return;
+      // Firefox can leave a frame on screen that it never reports, one after the clock's, and
+      // currentTime can name a neighbour of the picture in any browser. Neither tells which frame
+      // is shown, so send the picture to the last known one. In Chrome that is already the picture.
+      clock.seek(presentsFrames ? clock.get() : BigInt(Math.round(video.currentTime * US)));
     },
     ended() {
       if (last !== null) show(frameUs(last, rate));
