@@ -1,5 +1,6 @@
 import { ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { type UserId } from "@editagent/domain";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { type AccessGrant } from "../application/session-tokens.js";
 
 const ACTOR_USER_ID = Symbol("editagent.actorUserId");
@@ -30,8 +31,8 @@ function sessionGuard(request: object): SessionGuard | undefined {
 export async function sessionStillValid(request: object): Promise<boolean> {
   try {
     return (await sessionGuard(request)?.isLive()) ?? false;
-  } catch {
-    throw authenticationUnavailable();
+  } catch (error) {
+    throw authenticationUnavailable(error);
   }
 }
 
@@ -57,9 +58,11 @@ export function bindAccess(request: object, grant: AccessGrant): void {
   Object.defineProperty(request, ACCESS_GRANT, { value: grant });
 }
 
-/** The token verified but its session could not be looked up. */
-export function bindAuthenticationUnavailable(request: object): void {
-  Object.defineProperty(request, AUTHENTICATION_UNAVAILABLE, { value: true });
+/** The token verified but its session could not be looked up, because of `cause`. */
+export function bindAuthenticationUnavailable(request: object, cause: unknown): void {
+  Object.defineProperty(request, AUTHENTICATION_UNAVAILABLE, {
+    value: authenticationUnavailable(cause),
+  });
 }
 
 export function requireActor(request: object): UserId {
@@ -79,11 +82,15 @@ export function presentedAccess(request: object): AccessGrant | undefined {
 
 /** A 401 would tell the client it is signed out, which nobody established. */
 function refuseUnavailable(request: object): void {
-  if ((request as { [AUTHENTICATION_UNAVAILABLE]?: true })[AUTHENTICATION_UNAVAILABLE] === true) {
-    throw authenticationUnavailable();
+  const failure = (request as { [AUTHENTICATION_UNAVAILABLE]?: Error })[AUTHENTICATION_UNAVAILABLE];
+  if (failure !== undefined) {
+    throw failure;
   }
 }
 
-function authenticationUnavailable(): ServiceUnavailableException {
-  return new ServiceUnavailableException("Authentication is unavailable.");
+/** Both are 503. An outage stays recognizable, so it is logged as one. */
+function authenticationUnavailable(cause: unknown): Error {
+  return cause instanceof DatabaseUnavailable
+    ? cause
+    : new ServiceUnavailableException("Authentication is unavailable.");
 }

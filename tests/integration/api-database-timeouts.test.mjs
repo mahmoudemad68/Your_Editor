@@ -28,6 +28,11 @@ const { RedisJobEventPublisher } = require("@editagent/job-queue");
 const { DatabaseUnavailable } = require("./dist/application/database-unavailable.js");
 const { createApiApplication } = require("./dist/create-api-application.js");
 const { bindActor } = require("./dist/presentation/actor.js");
+const { authenticateRequest } = require("./dist/presentation/authenticate-request.js");
+const { JwtSessionTokens } = require("./dist/infrastructure/jwt-session-tokens.js");
+const {
+  PostgresRefreshSessionRepository,
+} = require("./dist/infrastructure/postgres-identity-repository.js");
 const {
   InMemoryMediaAssetRepository,
 } = require("./dist/application/in-memory-media-repository.js");
@@ -78,7 +83,8 @@ const int32 = (value) => {
 
 /**
  * Answers every statement with no rows unless `reply` returns something else:
- * { rows: [{ column: "text" }] }, { error: "SQLSTATE" } or { wait: ms }.
+ * { rows: [{ column: "text" }] }, { error: "SQLSTATE" } or { wait: ms }. Columns are
+ * text unless `types` gives another type OID.
  * While paused it accepts connections and reads nothing, as a paused server does.
  */
 async function startServer(reply = () => undefined) {
@@ -135,7 +141,7 @@ async function startServer(reply = () => undefined) {
                   text(name),
                   int32(0),
                   int16(0),
-                  int32(25),
+                  int32(answer.types?.[name] ?? 25),
                   int16(-1),
                   int32(-1),
                   int16(0),
@@ -664,4 +670,70 @@ test("HTTP requests get a safe 503 during an outage and succeed after it", async
   assert.equal(failures.length, 27);
   assert.ok(failures.every((line) => line.errorCode === "database_unavailable"));
   assert.doesNotMatch(logs.join(""), /SECRET_CANARY|ECONNREFUSED|timeout|postgresql:/);
+});
+
+test("a signed-in request during an outage is classified like any other", async () => {
+  const session = { live: () => ({ rows: [{ live: "t" }], types: { live: 16 } }) };
+  const { server, pool } = await startPool((sql) =>
+    sql.includes("AS live") ? session.live() : undefined,
+  );
+  const logs = [];
+  const tokens = new JwtSessionTokens("outage-test-secret-outage-test-secret");
+  const app = await createApiApplication(
+    {
+      projects: new PostgresProjectRepository(pool),
+      media: new InMemoryMediaAssetRepository(),
+      objects: new MemoryObjectStorage(),
+      clock: { now: () => instant(0n) },
+      ids: { next: () => PROJECT },
+      mediaIds: { next: () => MEDIA },
+      presignTtlSeconds: 900,
+      logger: createServiceLogger(
+        "api",
+        new Writable({
+          write(chunk, _encoding, done) {
+            logs.push(chunk.toString());
+            done();
+          },
+        }),
+      ),
+    },
+    // The API's own authentication, so the request fails in the session lookup.
+    (use) => use(authenticateRequest(tokens, new PostgresRefreshSessionRepository(pool), () => 0n)),
+  );
+  cleanup.push(() => app.close());
+  await app.listen(0, "127.0.0.1");
+  const base = `http://127.0.0.1:${app.getHttpServer().address().port}`;
+  const { token } = await tokens.issueAccess(ACTOR, UPLOAD, 0n);
+  const get = (route) =>
+    fetch(`${base}${route}`, {
+      headers: { cookie: `editagent_access=${token}`, "x-request-id": "outage-2" },
+    });
+  const failures = () =>
+    logs
+      .map((line) => JSON.parse(line))
+      .filter((line) => line.message === "request.failed")
+      .map((line) => `${line.status} ${line.errorCode}`);
+
+  assert.equal((await get("/projects")).status, 200);
+  await server.stop();
+  const refused = await get("/projects");
+  assert.equal(refused.status, 503);
+  assert.match(refused.headers.get("content-type"), /application\/problem\+json/);
+  assert.deepEqual(await refused.json(), {
+    type: "about:blank",
+    title: "Service Unavailable",
+    status: 503,
+    detail: "The service is temporarily unavailable. Try again shortly.",
+    traceId: "outage-2",
+  });
+  assert.deepEqual(failures(), ["503 database_unavailable"]);
+  assert.equal((await get("/health")).status, 200, "a public route needs no session");
+
+  // A lookup that fails for another reason is not an outage.
+  await server.restart();
+  session.live = () => ({ error: "42P01" });
+  assert.equal((await get("/projects")).status, 503);
+  assert.deepEqual(failures(), ["503 database_unavailable", "503 http_server_error"]);
+  assert.doesNotMatch(logs.join(""), /SECRET_CANARY|ECONNREFUSED|42P01|postgresql:/);
 });
