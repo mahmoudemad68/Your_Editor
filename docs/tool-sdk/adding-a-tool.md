@@ -99,21 +99,83 @@ Run `node --test tests/integration/tool-sdk-admission-recovery.test.mjs` for rea
 
 ## Budget settlement evidence
 
-Migration `0025_tool_budget_settlement.sql` (Issue 51). A reservation is settled once, in the transaction that makes its audit terminal. `PostgresToolAuditRepository.finish` and `recoverAdmissions` read the evidence under the audit row lock; the cost a caller passes for a failure is only a request. Outcome and code are never changed by settlement: a job denied after revocation stays `failed`/`denied`.
+Migration `0025_tool_budget_settlement.sql` (Issue 51). A reservation is settled once, in the transaction that makes its audit terminal. `PostgresToolAuditRepository.finish` and `recoverAdmissions` read the evidence under the audit row lock; the cost a caller passes for a failure is only a request. Settlement never changes the outcome or code of a failure: a job denied after revocation stays `failed`/`denied`. A late in-process success is the one outcome it can refuse (see below).
 
-| Evidence                 | Durable proof                                                                                                            | Settled cost            | `cost_basis` |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------ |
-| `remote_not_admitted`    | Remote execution without a Job                                                                                           | 0                       | `none`       |
-| `remote_not_started`     | Job exists and is not Completed, no result, private cleanup receipt still `not_required`                                 | 0                       | `none`       |
-| `in_process_not_started` | `execution_start='not_started'`                                                                                          | 0                       | `none`       |
-| `cost_receipt`           | Validated result                                                                                                         | Reported cost           | `actual`     |
-| `validation_receipt`     | Exactly one start, acknowledged cleanup, no result, and a receipt that the implementation itself refused `invalid_input` | Manifest's declared fee | `validation` |
-| `effects_unconfirmed`    | Anything else: started work, a missing or contradictory record, any in-process row admitted before the migration         | Whole reservation       | `reserved`   |
+| Evidence                 | Durable proof                                                                                                                                                                    | Settled cost            | `cost_basis` |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------------ |
+| `remote_not_admitted`    | Remote execution without a Job                                                                                                                                                   | 0                       | `none`       |
+| `remote_not_started`     | Job exists and is not Completed, no result, private cleanup receipt still `not_required`                                                                                         | 0                       | `none`       |
+| `in_process_not_started` | `execution_start='not_started'`                                                                                                                                                  | 0                       | `none`       |
+| `cost_receipt`           | Validated result                                                                                                                                                                 | Reported cost           | `actual`     |
+| `validation_receipt`     | Job permanently failed as `invalid_input`, audit failing with the same code, exactly one start, acknowledged cleanup, no result, and a receipt for the charge bound at admission | Bound validation charge | `validation` |
+| `effects_unconfirmed`    | Anything else: started work, a missing or contradictory record, any in-process row admitted before the migration                                                                 | Whole reservation       | `reserved`   |
 
 **Start markers.** The proof of non-execution is a marker that commits before the implementation is called. A remote worker writes `unconfirmed` to `tool_remote_calls.cleanup_status`; an in-process coordinator calls `markStarted`, which sets `execution_start='started'`. PostgreSQL refuses either marker once the audit is terminal or has a stop intent. It also refuses the remote marker unless the Job is Running, and the in-process marker after the deadline. `markStarted` additionally requires the admission owner. Marker and settlement take the same audit lock, so a paused worker or coordinator cannot start work on budget that was already released. A crash after the marker but before the call keeps the whole reservation, because the two cannot be told apart later.
 
-**Validation-only failures.** A remote manifest may declare `validationCostMicros` (at least 1, at most `maximumCostMicros`). Declaring it asserts that the implementation throws `invalid_input` only before it publishes anything. The worker stores a receipt after acknowledged cleanup; redelivery reuses it instead of inspecting again. A second start, failed cleanup or missing receipt keeps the reservation. Media-editing tools declare one tenth of the configured cost, rounded up. This is a policy charge for probing and decoding, not a metered cost, so it has its own basis and is never zero.
+A committed rejection receipt closes the remote marker too. Receipt and marker are written to the same `tool_remote_calls` row, so PostgreSQL orders them: a start that commits first voids the receipt, and a receipt that commits first refuses every later start. A delivery that loses that race returns the stored rejection.
+
+**Late success.** `finish` compares an in-process success with the admission deadline and stop intent under the audit lock, in the settlement transaction. A success that arrives after either settles as `timed_out` or `cancelled` with the whole reservation, exactly as recovery would settle it, and the executor exposes no output. Remote success is decided by the Completed Job instead.
 
 **History.** `tool_budget_transitions` is append-only: sequence 1 is the original reservation, sequence 2 its only settlement, with the previous amount, new amount, basis and evidence. The primary key rules out a second release, and a settled reservation can no longer change. Settlements made before the migration have no history rows, and their audits and costs are not rewritten.
 
-Run `node --test tests/integration/tool-sdk-budget-settlement.test.mjs` for the real PostgreSQL/Redis/BullMQ proof: revocation, worker and coordinator SIGKILL, concurrent recovery, stale starts, late completion and budget competition.
+Run `node --test tests/integration/tool-sdk-budget-settlement.test.mjs` for the real PostgreSQL/Redis/BullMQ proof: revocation, worker and coordinator SIGKILL, concurrent recovery, stale starts, receipt and start interleavings, late completion, budget competition and the 0025 cutover. It prints `BUDGET_SETTLEMENT_COUNTS tests= pass= fail= skip=` for this file; a case that never finished counts as a skip.
+
+### Validation charge
+
+A validation charge replaces the full reservation when a remote tool refuses its input before doing any billable work. It is an **internal quota default, not customer billing**: it moves units in the project's lifetime budget and must not be used for invoices, purchased credits or a contractual rate without an Owner decision.
+
+**Units.** `validationCostMicros` uses the same integer micro-units as `maximumCostMicros`. One unit is a budget accounting unit, not a currency amount. A manifest may declare it only for a remote binding, from 1 up to `maximumCostMicros`. Registration rejects zero, negative, fractional or larger values.
+
+**Default.** For a positive full cost `F`, the media-editing tools declare `ceil(F / 10)`. Rounding up keeps the charge positive, so a rejection is never free. Another tool, or a later reviewed version, can declare a different amount in its manifest; settlement logic does not change. A tool with zero cost declares none.
+
+| Full cost `F` | Charge | Released on an eligible rejection |
+| ------------- | ------ | --------------------------------- |
+| 1             | 1      | 0 (no discount)                   |
+| 9             | 1      | 8                                 |
+| 10            | 1      | 9                                 |
+| 11            | 2      | 9                                 |
+| 1000          | 100    | 900                               |
+
+**Eligible failures.** Every condition in the `validation_receipt` row above must hold. For the shipped tools that means a source the edit cannot use, such as normalizing audio that is missing or silent. Declaring a charge asserts that the implementation throws `invalid_input` only before it publishes anything.
+
+**Fallback.** Everything else keeps the whole reservation, even when a receipt exists: a timeout, cancellation, denial, binding mismatch or worker failure that ends the same execution, a second start, failed or unacknowledged cleanup, a tool without a declaration, or a receipt whose amount is not the bound one. For `F = 1000`, a clip rejected as silent costs 100. If access is revoked, or the deadline passes, after its receipt commits but before the Job fails, it costs 1000.
+
+**Why an estimate.** Inspecting a source takes real worker time, so zero would let repeated bad requests run for free. The full cost would let a few unsuitable clips exhaust a shared budget. Nothing meters inspection today, so one tenth is a policy estimate and is recorded as `validation`, never `actual`. It lets a project run about ten times as many rejected attempts as a full charge would, so media limits and concurrency limits must not rely on it. Raise a tool's declared charge if its inspection approaches the cost of a full edit.
+
+**Binding.** Admission stores the charge and the manifest fingerprint, which covers version and charge, in the hash-bound private call. The worker writes that stored amount to the receipt, a PostgreSQL constraint refuses any other amount, and settlement checks it again. A later default therefore never reprices anything: a retry under a changed manifest fails with `remote_binding_mismatch` before it starts, a pending receipt falls back to the whole reservation, and a settled execution cannot change.
+
+### Deploying migration 0025
+
+Coordinators and workers from before and after 0025 must not run together. Declaring a validation charge changes the fingerprint of every positive-cost media-editing manifest, so a call admitted by one side fails on the other with `remote_binding_mismatch`. A coordinator from before 0025 can also still settle after the migration, without writing ledger sequence 2.
+
+The coordinators and writers are `api`, `agent-worker` and `render-worker`. `api` applies pending migrations when it starts, so starting the new `api` is what applies 0025. There is no admission switch in the application.
+
+1. **Pause admissions.** Block edit, caption and agent requests at ingress, and stop `agent-worker` once its active runs have ended. Keep `render-worker` running.
+2. **Drain.** Let queued, delayed, retrying and active tool jobs finish under the old bindings. This must return 0:
+
+   ```sql
+   SELECT count(*) FROM jobs WHERE job_type='tool.execute.v1' AND status IN ('Queued','Running','Retrying');
+   ```
+
+3. **Reconcile.** The running `render-worker` recovers abandoned executions every second. An in-process execution can be recovered only after its deadline, at most ten minutes. This must return 0:
+
+   ```sql
+   SELECT count(*) FROM tool_executions WHERE outcome='running';
+   ```
+
+4. **Stop the old writers.** Stop every old `api`, `agent-worker` and `render-worker` replica, and confirm that none can restart from the old image.
+5. **Apply 0025.** Start one new `api` replica with ingress still blocked, and check that `schema_migrations` lists `0025_tool_budget_settlement.sql`.
+6. **Upgrade together.** Start the remaining `api`, `agent-worker` and `render-worker` replicas from the same release, with the same `EDITAGENT_EDITING_COST_MICROS`.
+7. **Verify.** This must return no rows. A row is an execution that an old coordinator settled after the migration:
+
+   ```sql
+   SELECT t.execution_id FROM tool_budget_transitions t JOIN tool_executions e ON e.id=t.execution_id
+   WHERE t.sequence=1 AND e.outcome<>'running' AND NOT EXISTS (
+     SELECT 1 FROM tool_budget_transitions s WHERE s.execution_id=t.execution_id AND s.sequence=2);
+   ```
+
+8. **Reopen admissions.** Unblock ingress, then check that the first edit succeeds and has ledger sequences 1 and 2.
+
+If the drain cannot finish, do not deploy. An undrained job fails closed rather than running under the wrong binding: it is released if it never started and keeps its whole reservation if it did. Changing `EDITAGENT_EDITING_COST_MICROS` later also changes the fingerprints, so drain and restart coordinators and workers together for that as well.
+
+**Older rows.** The migration opens ledger history only for executions that are still running. An execution that was already terminal keeps its charge, because its original reservation may be lost; 0025 neither refunds it nor invents history. Releasing such a hold needs its own audited decision.
