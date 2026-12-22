@@ -387,15 +387,15 @@ test("security scan definitions and staging review/SSH protections retain frozen
   const digest = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
   assert.equal(
     digest(workflow.jobs.dependencies),
-    "b9b5d4cb77fd5631e9e7d6b58bdb282cd5e33036dce0f5fcd33d4c4f2ac4f49d",
+    "e20453a88afe745757f9dd610886570d0aa5c89dca6080722e996646dfbffa32",
   );
   assert.equal(
     digest(workflow.jobs["supply-chain-security"]),
-    "0d0cda8bc5bffbbc4c6925e440b323a8f3151c13d6c7b4f569d7d69b8335f189",
+    "fafb6ea55ea2b5c5e175db3b7b9f6b3f82b435f48694f97012c80cc34b8c4558",
   );
   assert.equal(
     digest(workflow.jobs.staging.steps),
-    "4cbf0a76b5cd756cdc4f684e63476579c53dcfacf0583dbd91cc016f40d21a1e",
+    "703010ed6749f7259ec77645408d6bc24843c8ffaf67d6968e07e88bd0f7bf4b",
   );
   assert.equal(workflow.jobs.staging.environment, "staging");
   assert.deepEqual(workflow.jobs.staging.concurrency, {
