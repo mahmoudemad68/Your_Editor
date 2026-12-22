@@ -105,6 +105,7 @@ async function reset(withJobs = false) {
         refresh,
         logout: new LogoutUser(sessions, clock),
         tokens,
+        sessions,
         now,
         cookieSecure: false,
         trustedOrigins: ["http://127.0.0.1:3030"],

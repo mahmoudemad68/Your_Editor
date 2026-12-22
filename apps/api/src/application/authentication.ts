@@ -15,7 +15,7 @@ import {
 import { type Clock } from "./clock.js";
 import { LoginRateLimit } from "./login-rate-limit.js";
 import { type PasswordHasher } from "./password-hasher.js";
-import { type SessionTokens } from "./session-tokens.js";
+import { type AccessGrant, type SessionTokens } from "./session-tokens.js";
 
 const ACCESS_TTL_MS = 15n * 60n * 1000n;
 const REFRESH_TTL_MS = 14n * 24n * 60n * 60n * 1000n;
@@ -218,7 +218,7 @@ export class RefreshAccess {
         };
       },
       async (replacement) => {
-        const access = await this.tokens.issueAccess(replacement.userId, now);
+        const access = await this.tokens.issueAccess(replacement.userId, replacement.id, now);
         accessToken = access.token;
         accessExpiresAt = access.expiresAt;
       },
@@ -242,13 +242,54 @@ export class RefreshAccess {
   }
 }
 
+export type LiveSessions = Pick<RefreshSessionRepository, "isSessionLive" | "writeWhileLive">;
+
+/**
+ * Accepts an access token only while the session it was issued for is live, so
+ * sign-out ends it before the JWT expires. A failed session lookup throws; the
+ * caller must not treat that as either signed in or signed out.
+ */
+export class VerifyAccess {
+  constructor(
+    private readonly tokens: SessionTokens,
+    private readonly sessions: LiveSessions,
+    private readonly now: () => bigint,
+  ) {}
+
+  async execute(token: string): Promise<AccessGrant | null> {
+    const now = this.now();
+    const grant = await this.tokens.verifyAccess(token, now);
+    if (grant === null) {
+      return null;
+    }
+    return (await this.sessions.isSessionLive(grant.sessionId, grant.userId, now)) ? grant : null;
+  }
+
+  /** Writes only if the token is accepted, and never after its sign-out has completed. */
+  async write(token: string, write: () => void): Promise<boolean> {
+    const now = this.now();
+    const grant = await this.tokens.verifyAccess(token, now);
+    return (
+      grant !== null &&
+      (await this.sessions.writeWhileLive(grant.sessionId, grant.userId, now, write))
+    );
+  }
+}
+
 export class LogoutUser {
   constructor(
     private readonly sessions: RefreshSessionRepository,
     private readonly clock: Clock,
   ) {}
 
-  async execute(refreshToken: string | undefined): Promise<void> {
+  /**
+   * Ends the session of the verified access token and of the refresh token.
+   * They are normally the same session. Either one alone is enough to end it.
+   */
+  async execute(refreshToken: string | undefined, access?: AccessGrant): Promise<void> {
+    if (access !== undefined) {
+      await this.sessions.endOwnedSession(access.sessionId, access.userId, this.clock.now());
+    }
     if (refreshToken === undefined || refreshToken.length === 0) {
       return;
     }
@@ -280,7 +321,7 @@ async function openSession(
     rotatedFromId,
   );
   await sessions.save(session);
-  const access = await tokens.issueAccess(user.id, now);
+  const access = await tokens.issueAccess(user.id, session.id, now);
   return {
     userId: user.id,
     email: user.email,

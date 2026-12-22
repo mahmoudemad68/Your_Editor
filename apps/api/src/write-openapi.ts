@@ -130,6 +130,7 @@ async function main(): Promise<void> {
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: [],

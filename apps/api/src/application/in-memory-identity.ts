@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import {
+  MAX_ACCESS_ROTATIONS,
   type ClearAttemptsResult,
   type FailedAttemptResult,
   type RefreshRotation,
@@ -83,6 +84,47 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
     }
   }
 
+  async isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean> {
+    return this.live(sessionId, userId, now);
+  }
+
+  /** Check and write share one synchronous turn, so no revocation can fall between them. */
+  async writeWhileLive(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    write: () => void,
+  ): Promise<boolean> {
+    if (!this.live(sessionId, userId, now)) {
+      return false;
+    }
+    write();
+    return true;
+  }
+
+  private live(sessionId: string, userId: UserId, now: bigint): boolean {
+    let current = this.byId.get(sessionId);
+    for (let rotations = 0; current?.userId === userId; rotations += 1) {
+      if (current.isActive(now)) {
+        return true;
+      }
+      if (current.revokedAt === null || rotations === MAX_ACCESS_ROTATIONS) {
+        return false;
+      }
+      const parent: string = current.id;
+      current = [...this.byId.values()].find((session) => session.rotatedFromId === parent);
+    }
+    return false;
+  }
+
+  async endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void> {
+    await this.exclusive(async () => {
+      if (this.byId.get(sessionId)?.userId === userId) {
+        this.revokeLineage(sessionId, now);
+      }
+    });
+  }
+
   async endSession(
     sessionId: string,
     now: bigint,
@@ -93,26 +135,7 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
       if (current === undefined || !sameHash(current.secretHash, presentedSecretHash)) {
         return "rejected";
       }
-      const chain = new Set<string>();
-      const pending = [sessionId];
-      while (pending.length > 0) {
-        const id = pending.pop();
-        if (id === undefined || chain.has(id)) {
-          continue;
-        }
-        chain.add(id);
-        for (const session of this.byId.values()) {
-          if (session.rotatedFromId === id) {
-            pending.push(session.id);
-          }
-        }
-      }
-      for (const id of chain) {
-        const session = this.byId.get(id);
-        if (session !== undefined) {
-          this.byId.set(id, session.revoke(now));
-        }
-      }
+      this.revokeLineage(sessionId, now);
       return "ended";
     });
   }
@@ -157,6 +180,29 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
         replacement: decision.replacement,
       };
     });
+  }
+
+  private revokeLineage(sessionId: string, now: bigint): void {
+    const chain = new Set<string>();
+    const pending = [sessionId];
+    while (pending.length > 0) {
+      const id = pending.pop();
+      if (id === undefined || chain.has(id)) {
+        continue;
+      }
+      chain.add(id);
+      for (const session of this.byId.values()) {
+        if (session.rotatedFromId === id) {
+          pending.push(session.id);
+        }
+      }
+    }
+    for (const id of chain) {
+      const session = this.byId.get(id);
+      if (session !== undefined) {
+        this.byId.set(id, session.revoke(now));
+      }
+    }
   }
 
   private async exclusive<T>(work: () => Promise<T>): Promise<T> {
