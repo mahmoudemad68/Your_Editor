@@ -313,6 +313,8 @@ test("500 ready sources mount a bounded window and only sign visible previews, f
     render(<MediaLibrary projectId="project" api={service} stream={stream} dedicated />);
     await screen.findByText("Page 1 of 21");
     assert.equal(screen.getAllByRole("article").length, 24);
+    // The cards can render before their effects register the visibility observers.
+    await waitFor(() => assert.equal(callbacks.size, 24));
     assert.deepEqual(reads, []);
     const visible = [...callbacks.values()].slice(0, 6);
     await act(async () => visible.forEach((show) => show()));
