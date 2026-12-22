@@ -161,13 +161,13 @@ async function main() {
     );
     assert.equal(previewAssets[0].proxy.sha256, proxySha256, "Preview must read the US-128 proxy");
     const artifacts = [],
-      ratios = {};
+      wall = {};
     for (const [engine, us, caption] of [
       ["ffmpeg", seconds * 1000000, null],
-      ["remotion", 5000000, "Caption مرحبا"],
+      // One second shows both sizes, captions and the proxy; browser start-up would hide the ratio.
+      ["remotion", 1000000, "Caption مرحبا"],
     ]) {
-      const base = timeline(reel, us, caption),
-        wall = {};
+      const base = timeline(reel, us, caption);
       for (const [profile, width, height] of [
         ["preview", 540, 960],
         ["final", 1080, 1920],
@@ -180,7 +180,7 @@ async function main() {
         assert.equal(result.proof.audioCodec, "aac");
         const { loudness } = measured.get(result.id);
         assert.ok(loudness.truePeakDbtp > -30 && loudness.integratedLufs > -40, label);
-        wall[profile] = result.wallMs;
+        wall[label] = result.wallMs;
         artifacts.push({
           label,
           key: result.key,
@@ -191,10 +191,10 @@ async function main() {
           loudness,
         });
       }
-      ratios[engine] = wall.final / wall.preview;
     }
-    // AC1. The short captioned pair is only recorded: browser start-up dominates five seconds.
-    assert.ok(ratios.ffmpeg >= 3, `Preview is only ${ratios.ffmpeg.toFixed(2)}x faster than final`);
+    // AC1, on complete jobs: queue, staging, render, both validations and upload.
+    const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];
+    assert.ok(ffmpegRatio >= 3, `Preview is only ${ffmpegRatio.toFixed(2)}x faster than final`);
     const refused = await run({ ...timeline(mislabelled, 1000000, null), profile: "preview" });
     assert.equal(refused.job.status, "Failed");
     assert.equal(refused.job.failureReason, "render_output_streams_invalid");
@@ -207,7 +207,7 @@ async function main() {
     assert.deepEqual(await fs.readdir("/render-work"), []);
     console.log(
       "PROFILE_EVIDENCE " +
-        JSON.stringify({ artifacts, ratios, refusedReason: refused.job.failureReason }),
+        JSON.stringify({ artifacts, ffmpegRatio, refusedReason: refused.job.failureReason }),
     );
   } finally {
     await queue.close(true);

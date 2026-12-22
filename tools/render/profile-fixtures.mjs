@@ -10,7 +10,11 @@ const { buildDerivativePreset } = createRequire(
   new URL("../../workers/render-worker/package.json", import.meta.url),
 )("@editagent/media-core");
 
-export const PROFILE_REEL_SECONDS = 12;
+/**
+ * Every extra second costs about six in the profile proof. At five seconds the fixed job overhead
+ * still leaves the preview well clear of the threefold limit.
+ */
+export const PROFILE_REEL_SECONDS = 5;
 
 export async function prepareProfileFixtures({ pool, s3, project, newId, directory }) {
   const durationUs = String(PROFILE_REEL_SECONDS * 1000000);
