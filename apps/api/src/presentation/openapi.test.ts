@@ -101,3 +101,20 @@ test("the build writes an OpenAPI document for the Project routes", () => {
     assert.equal(credentials.properties["password"] === undefined, false);
   }
 });
+
+test("every operation with a request body documents the shared 413", () => {
+  const file = path.resolve(__dirname, "../openapi.json");
+  const document = JSON.parse(readFileSync(file, "utf8")) as OpenAPIObject;
+  let withBody = 0;
+  for (const [route, item] of Object.entries(document.paths)) {
+    for (const method of ["get", "post", "put", "patch", "delete"] as const) {
+      const operation = item[method];
+      if (operation === undefined) continue;
+      const documented = operation.responses["413"] !== undefined;
+      assert.equal(documented, operation.requestBody !== undefined, `${method} ${route}`);
+      if (documented) withBody += 1;
+    }
+  }
+  assert.ok(withBody > 0);
+  assert.ok(document.paths["/projects/{projectId}/agent-runs"]?.post?.responses["413"]);
+});
