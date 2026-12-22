@@ -500,15 +500,12 @@ test("an upload lock wait outlasts the statement timeout but not an outage", asy
 test("a full upload gate refuses a waiter at its deadline and stays usable", async () => {
   const { pool } = await startPool();
   const sessions = new PostgresUploadSessionRepository(pool, 400);
-  let finish;
-  const work = new Promise((resolve) => {
-    finish = resolve;
-  });
+  const finish = [];
   let started = 0;
   const holders = Array.from({ length: 4 }, () =>
     sessions.withSession(UPLOAD, async () => {
       started++;
-      await work;
+      await new Promise((resolve) => finish.push(resolve));
     }),
   );
   await until(() => started === 4);
@@ -524,8 +521,11 @@ test("a full upload gate refuses a waiter at its deadline and stays usable", asy
   const second = sessions.withSession(UPLOAD, async () => order.push("second"));
   gone.abort();
   await assert.rejects(left, UploadSessionBusy);
-  finish();
-  await Promise.all([...holders, first, second]);
+  // One place at a time: this server grants every lock at once, so two would race.
+  finish.shift()();
+  await Promise.all([first, second]);
+  for (const end of finish) end();
+  await Promise.all(holders);
   assert.deepEqual(order, ["first", "second"]);
   await assert.rejects(
     () => sessions.withSession(UPLOAD, async () => order.push("aborted"), AbortSignal.abort()),
