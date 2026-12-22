@@ -72,7 +72,7 @@ export async function bootstrap(): Promise<void> {
     currentUser: new GetCurrentUser(users),
     register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
     login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-    refresh: new RefreshAccess(users, sessions, tokens, clock),
+    refresh: new RefreshAccess(sessions, tokens, clock),
     logout: new LogoutUser(sessions, clock),
     tokens,
     sessions,

@@ -73,11 +73,11 @@ async function reset(withJobs = false) {
   now = () => instant(BigInt(Date.now()) + offset);
   const clock = { now };
   users = jobFixture?.users ?? new InMemoryUserRepository();
-  sessions = jobFixture?.sessions ?? new InMemoryRefreshSessionRepository();
+  sessions = jobFixture?.sessions ?? new InMemoryRefreshSessionRepository(users);
   const passwords = new Argon2idHasher();
   const tokens = new JwtSessionTokens("us119-browser-fixture-signing-key-at-least-32chars");
   const rateLimit = new LoginRateLimit(30, 60_000);
-  const refresh = new RefreshAccess(users, sessions, tokens, clock);
+  const refresh = new RefreshAccess(sessions, tokens, clock);
   const execute = refresh.execute.bind(refresh);
   refresh.execute = async (token) => {
     rotations++;

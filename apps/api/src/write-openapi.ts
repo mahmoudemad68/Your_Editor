@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   const passwords = new Argon2idHasher();
   const tokens = new JwtSessionTokens(DOCUMENT_SIGNING_KEY);
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const rateLimit = new LoginRateLimit(30, 60_000);
   const document = await createOpenApiDocument({
     agentRuns: {
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
       sessions,

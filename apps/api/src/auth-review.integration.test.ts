@@ -37,7 +37,7 @@ import {
   PostgresUserRepository,
 } from "./infrastructure/postgres-identity-repository.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 
 const SECRET = "local-development-jwt-secret-32chars";
 const PASSWORD = "correct-horse-battery";
@@ -57,7 +57,7 @@ async function start(
 }> {
   const clock = new MutableClock();
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const passwords = new Argon2idHasher();
   const tokens = new JwtSessionTokens(SECRET);
   const rateLimit = new LoginRateLimit(100, 60_000);
@@ -74,7 +74,7 @@ async function start(
         currentUser: new GetCurrentUser(users),
         register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
         login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-        refresh: new RefreshAccess(users, sessions, tokens, clock),
+        refresh: new RefreshAccess(sessions, tokens, clock),
         logout: new LogoutUser(sessions, clock),
         tokens,
         sessions,
@@ -192,7 +192,7 @@ async function startPostgres(
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
       sessions,
@@ -321,8 +321,9 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
     const leaving = await signIn("leaving@example.test");
     const queued = await signIn("queued@example.test");
     const replayed = await signIn("replayed@example.test");
+    const renewing = await signIn("renewing@example.test");
     const before = await rows();
-    assert.equal(before.length, 6);
+    assert.equal(before.length, 8);
 
     // What a stuck stream holds, and what a stuck revocation of the same account holds.
     await holder.query("BEGIN");
@@ -330,7 +331,8 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
       await holder.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 79))", [
         id,
       ]);
-    await holder.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [queued.id]);
+    for (const { id } of [queued, renewing])
+      await holder.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [id]);
     const refused = async (traceId: string, request: Promise<Response>): Promise<void> => {
       const started = performance.now();
       const response = await request;
@@ -352,6 +354,7 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
       refused("sign-out-fence", post("logout", leaving.second, "sign-out-fence")),
       refused("sign-out-account", post("logout", queued.second, "sign-out-account")),
       refused("refresh-reuse", post("refresh", replayed.first, "refresh-reuse")),
+      refused("refresh-current", post("refresh", renewing.second, "refresh-current")),
     ]);
     // Checked while the locks are still held, so nothing can finish late.
     assert.deepEqual(await rows(), before);
@@ -367,14 +370,14 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
         .map((line) => JSON.parse(line) as { traceId: string; status: number; errorCode: string })
         .map(({ traceId, status, errorCode }) => `${traceId} ${status} ${errorCode}`)
         .sort(),
-      ["refresh-reuse", "sign-out-account", "sign-out-fence"].map(
+      ["refresh-current", "refresh-reuse", "sign-out-account", "sign-out-fence"].map(
         (traceId) => `${traceId} 503 database_unavailable`,
       ),
     );
     assert.doesNotMatch(lines.join(""), /55P03|lock timeout|advisory|refresh_sessions/i);
 
-    // The failed sign-outs left working sessions: access, rotation and then a retry.
-    for (const { first, second } of [leaving, queued]) {
+    // The failed requests left working sessions: access, rotation and then sign-out.
+    for (const { first, second } of [leaving, queued, renewing]) {
       for (const session of [first, second]) assert.equal(await read(session), 200);
       const refreshed = await post("refresh", second);
       assert.equal(refreshed.status, 200);
@@ -389,6 +392,115 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
     assert.equal((await post("refresh", replayed.first)).status, 401);
     assert.equal(await read(replayed.second), 401);
     assert.equal((await post("refresh", replayed.second)).status, 401);
+  } finally {
+    holder.release(true);
+    await close();
+  }
+});
+
+/** Calls the auth routes as a browser with a cookie jar does. */
+function authClient(base: string) {
+  type Session = ReturnType<typeof sessionOf>;
+  return {
+    async authenticate(action: "register" | "login", email: string) {
+      const response = await fetch(`${base}/auth/${action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password: PASSWORD }),
+      });
+      assert.ok(response.ok, await response.clone().text());
+      return sessionOf(response);
+    },
+    post: (action: "refresh" | "logout", session: Session) =>
+      fetch(`${base}/auth/${action}`, {
+        method: "POST",
+        headers: { cookie: session.cookie, "x-editagent-csrf": session.csrf },
+      }),
+    read: async (session: Session) =>
+      (await fetch(`${base}/projects`, { headers: { cookie: session.cookie } })).status,
+  };
+}
+
+test("PostgreSQL refresh on an exhausted pool consumes the token only if it answers with new cookies", async () => {
+  let hold: ReturnType<typeof holdStatement> | undefined;
+  const { base, pool, close } = await startPostgres(
+    await createDatabase("editagent_issue82_refresh_commit"),
+    { sessionPool: (inner) => (hold = holdStatement(inner, "COMMIT", "after")).pool },
+  );
+  const { authenticate, post, read } = authClient(base);
+  let load: Array<Promise<PoolClient>> = [];
+  try {
+    assert.ok(hold);
+    const first = await authenticate("register", "owner@example.test");
+    const elsewhere = await authenticate("login", "owner@example.test");
+
+    // The rotation has committed and still holds its connection. Other requests take
+    // the rest of the pool, and one of them is next in line for this connection.
+    const refreshing = post("refresh", first);
+    await hold.reached();
+    load = Array.from({ length: pool.options.max }, () => pool.connect());
+    hold.release();
+    const refreshed = await refreshing;
+    assert.equal(refreshed.status, 200, await refreshed.clone().text());
+    assert.equal(((await refreshed.json()) as { email: string }).email, "owner@example.test");
+    const second = sessionOf(refreshed);
+
+    // A refresh that cannot get a connection fails before it consumes anything.
+    await Promise.all(load);
+    const refused = await post("refresh", second);
+    assert.equal(refused.status, 503);
+    assert.deepEqual(refused.headers.getSetCookie(), []);
+
+    for (const client of await Promise.all(load.splice(0))) client.release();
+    const retried = await post("refresh", second);
+    assert.equal(retried.status, 200, "the token of the refused refresh still works");
+    for (const session of [first, second, sessionOf(retried), elsewhere])
+      assert.equal(await read(session), 200);
+  } finally {
+    hold?.release();
+    for (const client of await Promise.allSettled(load))
+      if (client.status === "fulfilled") client.value.release();
+    await close();
+  }
+});
+
+test("PostgreSQL sign-out that ended only the access token's session is a 503 and can be repeated", async () => {
+  const { base, pool, close } = await startPostgres(
+    await createDatabase("editagent_issue82_sign_out_retry"),
+  );
+  const { authenticate, post, read } = authClient(base);
+  const holder = await pool.connect();
+  try {
+    const access = await authenticate("register", "access@example.test");
+    const refresh = await authenticate("register", "refresh@example.test");
+    // The two tokens name sessions of two accounts, so each transaction ends one.
+    const both = {
+      cookie: [
+        ...access.cookie.split("; ").filter((pair) => !pair.startsWith("editagent_refresh=")),
+        ...refresh.cookie.split("; ").filter((pair) => pair.startsWith("editagent_refresh=")),
+      ].join("; "),
+      csrf: access.csrf,
+    };
+    await holder.query("BEGIN");
+    await holder.query("SELECT id FROM users WHERE email = 'refresh@example.test' FOR UPDATE");
+    const refused = await post("logout", both);
+    assert.equal(refused.status, 503);
+    assert.deepEqual(
+      refused.headers.getSetCookie(),
+      [],
+      "the browser keeps what it needs to retry",
+    );
+    assert.equal(await read(access), 401, "the first transaction took effect");
+    assert.equal(await read(refresh), 200, "the second one did not");
+    await holder.query("ROLLBACK");
+
+    const repeated = await post("logout", both);
+    assert.equal(repeated.status, 204);
+    assert.match(repeated.headers.getSetCookie().join("\n"), /editagent_refresh=;/);
+    for (const session of [access, refresh]) {
+      assert.equal(await read(session), 401);
+      assert.equal((await post("refresh", session)).status, 401);
+    }
   } finally {
     holder.release(true);
     await close();

@@ -263,13 +263,18 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
         sessionId,
       ]);
       const owner = preview.rows[0]?.user_id;
+      let email: string | undefined;
       if (owner !== undefined) {
-        await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [owner]);
+        const account = await client.query<{ email: string }>(
+          "SELECT email FROM users WHERE id = $1 FOR UPDATE",
+          [owner],
+        );
+        email = account.rows[0]?.email;
       }
       const locked = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [sessionId]);
       const current = locked.rows[0] === undefined ? null : toSession(locked.rows[0]);
       const decision = await decide(current);
-      if (decision.action === "reject" || current === null) {
+      if (decision.action === "reject" || current === null || email === undefined) {
         await client.query("COMMIT");
         return { outcome: "rejected" };
       }
@@ -298,7 +303,13 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
       await insertSession(client, decision.replacement);
       await beforeCommit?.(decision.replacement);
       await client.query("COMMIT");
-      return { outcome: "consumed", userId: current.userId, replacement: decision.replacement };
+      // The token is spent now. Nothing after this may need the database.
+      return {
+        outcome: "consumed",
+        userId: current.userId,
+        email,
+        replacement: decision.replacement,
+      };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw revocationFailure(error);
