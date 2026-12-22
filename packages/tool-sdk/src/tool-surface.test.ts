@@ -85,7 +85,8 @@ test("US-319 T2: the manifest vocabulary has no shell, file, network or delete p
 });
 
 test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect or binding", () => {
-  const crop = editingToolManifests().find((m) => m.name === "editing.crop-video")!;
+  // Cost 0: a pending change adds a validation charge that only a remote binding may declare.
+  const crop = editingToolManifests(0).find((m) => m.name === "editing.crop-video")!;
   const properties = crop.inputSchema.properties as Record<string, unknown>;
   const remote = { mode: "remote", target: "render" } as const;
   const review = (m: ToolManifest, local = false) => {
