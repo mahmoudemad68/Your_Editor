@@ -24,6 +24,7 @@ import { verifyStorageReadiness, verifyStorageStartup } from "./readiness-proof.
 import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
+import { prepareProfileFixtures } from "./profile-fixtures.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
 import {
@@ -521,6 +522,43 @@ try {
   if (audioReport.resourceObservation.pidsPeak)
     assert.ok(Number(audioReport.resourceObservation.pidsPeak) <= 256);
   await writeFile(artifactDir + "/audio-report.json", JSON.stringify(audioReport, null, 2) + "\n");
+  if (!editingOnly) {
+    const profileFixtures = await prepareProfileFixtures({
+      pool,
+      s3,
+      project: fixtureProject,
+      newId,
+      directory: artifactDir,
+    });
+    const profileReport = parseEvidence(
+      await runProof(
+        `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_PROFILE_FIXTURES=${JSON.stringify(JSON.stringify(profileFixtures))};\n` +
+          (await readFile(new URL("./profile-proof.cjs", import.meta.url), "utf8")),
+      ),
+      "PROFILE_EVIDENCE",
+    );
+    for (const artifact of profileReport.artifacts) {
+      const file = artifactDir + "/" + artifact.label + ".mp4";
+      const object = await s3.send(
+        new GetObjectCommand({ Bucket: "editagent", Key: artifact.key }),
+      );
+      await writeFile(file, await object.Body.transformToByteArray());
+      const { streams } = JSON.parse(
+        execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", file], {
+          encoding: "utf8",
+        }),
+      );
+      const video = streams.find((s) => s.codec_type === "video");
+      assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
+      assert.equal(Number(video.nb_frames), artifact.seconds * 30);
+      assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+    }
+    await writeFile(
+      artifactDir + "/profile-report.json",
+      JSON.stringify(profileReport, null, 2) + "\n",
+    );
+    report.profiles = profileReport;
+  }
   const processCheck = JSON.parse(
     docker([
       "exec",
