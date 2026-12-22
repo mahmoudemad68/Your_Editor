@@ -25,7 +25,7 @@ import { TimelineConflict } from "../application/timeline-editor.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { RenderValidationV1Schema } from "@editagent/schemas";
 
-/** A 1080p final of a one-minute captioned reel does not fit in five minutes on two CPUs. */
+/** A captioned 45-second 1080p final measured 327 s; see docs/contracts/rendering-validation.md. */
 const TIMEOUT_MS: Readonly<Record<RenderProfile, number>> = { preview: 300_000, final: 600_000 };
 
 /** Fixed producer for existing render.remotion/SelectingRenderStrategy; no paths or filters from HTTP. */
