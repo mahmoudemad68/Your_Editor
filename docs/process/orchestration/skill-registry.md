@@ -1,6 +1,6 @@
 # Skill registry
 
-Skills installed for agents working on Your AI Editor. Policy for using and installing skills is in [AGENTS.md section 3](../../../AGENTS.md#3-skills). Only the orchestrator installs skills, and only after Owner approval.
+Skills installed for agents working on Your AI Editor. Policy for using and installing skills is in [AGENTS.md section 3](../../../AGENTS.md#3-skills). Only the orchestrator installs skills. Since the Owner decision of 2026-12-22 it may install a candidate that passes every vetting gate in AGENTS.md §3 without asking; any other candidate needs Owner approval. Check this registry and its search log before searching again.
 
 Install locations:
 
@@ -38,16 +38,16 @@ Install locations:
 
 ## find-skills
 
-| Field             | Value                                                                                                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Purpose           | Discover candidate skills on skills.sh when no installed skill fits                                                                                                                          |
-| Trusted source    | `vercel-labs/skills` (GitHub, official Vercel Labs)                                                                                                                                          |
-| Version           | Commit `2e23a462e251c5a93cb136196e6b01be07e3e748`                                                                                                                                            |
-| Paths             | `~/.agents/skills/find-skills/SKILL.md` (sha256 `c00eeea0…`); Claude symlink `~/.claude/skills/find-skills`                                                                                  |
-| Applicable tasks  | Capability gaps needing specialised knowledge                                                                                                                                                |
-| Responsible agent | Orchestrator only (discovery and install); others request through the orchestrator                                                                                                           |
-| Security review   | Discovery is read-only. Installing runs `npx skills add`, which writes to the user's skill folders; every install needs Owner approval and a review of the candidate's SKILL.md and scripts. |
-| Last verified     | 2026-12-10 — files present and loadable in Claude Code                                                                                                                                       |
+| Field             | Value                                                                                                                                                                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Purpose           | Discover candidate skills on skills.sh when no installed skill fits                                                                                                                                                                                                                                                      |
+| Trusted source    | `vercel-labs/skills` (GitHub, official Vercel Labs)                                                                                                                                                                                                                                                                      |
+| Version           | Commit `2e23a462e251c5a93cb136196e6b01be07e3e748`                                                                                                                                                                                                                                                                        |
+| Paths             | `~/.agents/skills/find-skills/SKILL.md` (sha256 `c00eeea0…`); Claude symlink `~/.claude/skills/find-skills`                                                                                                                                                                                                              |
+| Applicable tasks  | Capability gaps needing specialised knowledge                                                                                                                                                                                                                                                                            |
+| Responsible agent | Orchestrator only (discovery and install, before each task contract); others request through the orchestrator                                                                                                                                                                                                            |
+| Security review   | Discovery is read-only. Installing runs `npx skills add`, which writes to the user's skill folders; every install needs a review of the candidate's SKILL.md and every shipped file. Since 2026-12-22 a candidate passing every AGENTS.md §3 gate may be installed without asking; otherwise Owner approval is required. |
+| Last verified     | 2026-12-10 — files present and loadable in Claude Code                                                                                                                                                                                                                                                                   |
 
 ## Subagent access
 
@@ -100,3 +100,14 @@ Last checked 2026-12-10 with `orchestrator_capabilities`: `codex` and `claudeAge
 | Responsible agent | Figma design tasks on `codex` / `gpt-6.2-sol` (Owner, 2026-12-22: Figma design stays on Codex after the role swap; the Implementation Engineer role is now Opus). Not available to Claude-side agents. |
 | Installer note    | Installed with the Codex runtime; not through `npx skills`. `npx skills add` with `-a '*'` also links skills into ~55 other agent folders.                                                             |
 | Last verified     | See ledger task UI-00                                                                                                                                                                                  |
+
+## Search log
+
+Searches with `npx -y skills@1.12.1 find`, newest first. Reuse an entry for the same kind of task for 30 days instead of searching again.
+
+| Date       | Task                                                             | Query                       | Candidates checked (installs; source repo)                                                                                                                                                                     | Decision | Reason                                                                                                                 |
+| ---------- | ---------------------------------------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-22 | QA of Dependabot GitHub Actions bumps (#55) and workflow reviews | `github actions security`   | goldenwing-360/claude-security-skills (26), dayanruben/agent-skills (21), securityfortech/hacking-skills (46), konstruktoid, agentpatterns-ai, security-talent (≤5)                                            | None     | All under 100 installs                                                                                                 |
+| 2026-12-22 | QA of dependency bumps (#109 Python, #131 npm)                   | `dependency upgrade review` | equinor/fusion-skills@fusion-dependency-review (2K; repo 404 on GitHub), souliane/skills@ac-reviewing-codebase (1.2K; general codebase review), others under 300                                               | None     | Top candidate's source repo is not publicly reachable; the rest are off-topic or under 1K installs                     |
+| 2026-12-22 | QA of Docker image bumps (#65)                                   | `dockerfile security`       | akin-ozer/cc-devops-skills@dockerfile-validator (921; 355 stars, individual), alirezarezvani/claude-skills@docker-development (765), briiirussell/cybersecurity-skills@container-audit (573), others off-topic | None     | All under 1K installs; existing Trivy/Syft gates in `supply-chain-security` cover image scanning                       |
+| 2026-12-22 | React test fixes (#134)                                          | `react testing library`     | ulyssesc56/claude-md-best-practices-claude-code-hooks-kit (3.2K; repo 404 on GitHub), itechmeat/llm-code (1.4K; 24 stars, individual), pproenca/dot-skills (454)                                               | None     | Top candidates fail the source gate (repo unreachable or under 500 stars from an individual author); the rest under 1K |
