@@ -1183,6 +1183,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   ProjectsController_remove: {
@@ -1297,6 +1304,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   UploadsController_begin: {
@@ -1345,6 +1359,13 @@ export interface operations {
       };
       /** @description The Project is not visible to the caller. */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -1405,6 +1426,13 @@ export interface operations {
       };
       /** @description The stored object is missing or mismatched, or this declaration conflicts with the upload already stored for that key. */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -1684,6 +1712,13 @@ export interface operations {
                 };
               };
         };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };
@@ -2999,6 +3034,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineEditorController_read: {
@@ -3043,6 +3085,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineEditorController_split: {
@@ -3062,6 +3111,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3159,6 +3215,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineCaptionsController_style: {
@@ -3179,6 +3242,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3209,6 +3279,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineExportsController_start: {
@@ -3228,6 +3305,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3657,6 +3741,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
         headers: {
@@ -3917,6 +4008,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
         headers: {
@@ -4059,6 +4157,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Too many attempts from this client. */
       429: {
         headers: {
@@ -4099,6 +4204,13 @@ export interface operations {
       };
       /** @description Email or password is incorrect. */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };

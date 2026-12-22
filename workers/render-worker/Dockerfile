@@ -65,6 +65,13 @@ RUN --mount=type=secret,id=proxy_ca \
  && cp COPYING Changes /out/usr/local/share/editagent/expat/ \
  && printf '%s\n' 'expat 2.9.0' 'source=https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-2.9.0.tar.xz' 'sourceSha256=1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051' > /out/usr/local/share/editagent/expat/provenance.txt
 
+# Issue #50: stacks on the container runtime's seccomp filter, never replaces it.
+FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS seccomp-build
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY packages/media-core/native/render-seccomp.c /src/render-seccomp.c
+RUN gcc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now \
+    /src/render-seccomp.c -o /usr/local/bin/editagent-render-seccomp
+
 FROM node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4 AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libx264-164 libvpx9 libopus0 ca-certificates \
  && rm -rf /var/lib/apt/lists/* /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
@@ -89,8 +96,11 @@ COPY --from=emoji-font /font/NotoColorEmoji.ttf /usr/share/fonts/truetype/noto/N
 COPY --from=emoji-font /font/LICENSE /usr/local/share/editagent/noto-emoji/LICENSE
 
 FROM browser-runtime AS executor
+COPY --from=seccomp-build /usr/local/bin/editagent-render-seccomp /usr/local/bin/editagent-render-seccomp
 COPY --from=build --chown=10001:10001 /out/ ./
 USER 10001:10001
+# Do not override: the executor refuses to start without this filter.
+ENTRYPOINT ["/usr/local/bin/editagent-render-seccomp"]
 CMD ["node", "dist/infrastructure/executor.js"]
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=20 \
  CMD ["node", "-e", "require('node:http').get({socketPath:'/run/render/control.sock',path:'/ready'},r=>{r.resume();process.exit(r.statusCode===200?0:1)}).on('error',()=>process.exit(1))"]

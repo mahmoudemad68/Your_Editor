@@ -143,7 +143,7 @@ function evidence() {
       ctranslate2: "4.8.2",
       "faster-whisper": "1.2.1",
       onnxruntime: "1.31.0",
-      av: "18.1.0",
+      av: "18.1.1",
     },
     ctranslate2ExtensionSha256: "a".repeat(64),
     vadGraphSha256: "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",

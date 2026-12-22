@@ -21,6 +21,9 @@ project are admitted under a project advisory lock. The original Timeline snapsh
 and content hash are captured inside the admission transaction, never reconstructed
 from a changed timeline. Snapshots remain private database data.
 
+Oversized and unreadable bodies are refused before admission, as described in
+[HTTP request bodies](http-request-bodies.md).
+
 The normal graph is Pending → Observing → Planning → Executing → Rendering →
 Evaluating → Completed. Executing may skip Rendering and enter Evaluating for a
 command-only run. Any nonterminal state may become Failed or Cancelled. Terminal
