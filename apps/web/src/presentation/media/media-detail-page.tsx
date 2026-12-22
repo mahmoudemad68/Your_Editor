@@ -6,11 +6,10 @@ import { localizeMediaError } from "../proxy-error-copy";
 import { contentLanguage } from "../text/content-language";
 import { useMediaCopy } from "./copy";
 
-import { Film } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { AnalysisOverview, TranscriptSegmentView } from "../../contracts/analysis-port";
+import type { AnalysisOverview } from "../../contracts/analysis-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
-import type { LibraryItem, MediaPreview } from "../../media-library-contract";
+import type { LibraryItem } from "../../media-library-contract";
 import type { ApiResult, MediaDetails, ProjectRecord } from "../../project-contract";
 import { formatDuration } from "../media-library";
 import { MediaDetailsPanel } from "../media-details";
@@ -23,6 +22,7 @@ import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
+import { SourcePreview } from "./source-preview";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
 import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
@@ -369,6 +369,7 @@ export function MediaDetail({
         <div className="grid min-w-0 items-start gap-ui-16 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <div className="grid min-w-0 gap-ui-16">
             <SourcePreview
+              key={source.id}
               projectId={project.id}
               mediaId={source.id}
               enabled={Boolean(item?.previews.proxy || item?.previews.poster)}
@@ -559,136 +560,5 @@ function MediaDetailFeedback({
       </p>
       {children}
     </div>
-  );
-}
-
-function captionTime(microseconds: string) {
-  const ms = BigInt(microseconds) / 1_000n;
-  return (
-    [ms / 3_600_000n, (ms / 60_000n) % 60n, (ms / 1_000n) % 60n]
-      .map((value) => String(value).padStart(2, "0"))
-      .join(":") +
-    "." +
-    String(ms % 1_000n).padStart(3, "0")
-  );
-}
-
-function SourcePreview({
-  projectId,
-  mediaId,
-  enabled,
-  transcript,
-}: {
-  projectId: string;
-  mediaId: string;
-  enabled: boolean;
-  transcript:
-    { readonly language: string; readonly segments: readonly TranscriptSegmentView[] } | undefined;
-}) {
-  const copyText = useMediaCopy();
-  const { media } = useWorkspace();
-  const [preview, setPreview] = useState<MediaPreview>();
-  const [broken, setBroken] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [revision, refresh] = useState(0);
-  const [captions, setCaptions] = useState<string>();
-  const segments = transcript?.segments;
-  useEffect(() => {
-    setCaptions(undefined);
-    if (!segments?.length) return;
-    const cues = segments.map((cue) => {
-      const start = captionTime(cue.startUs);
-      const end = captionTime(cue.endUs);
-      const line = cue.text
-        .replace(/[\r\n]+/g, " ")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;");
-      return start < end ? `${start} --> ${end}\n${line}\n\n` : "";
-    });
-    const url = URL.createObjectURL(new Blob(["WEBVTT\n\n", ...cues], { type: "text/vtt" }));
-    setCaptions(url);
-    return () => URL.revokeObjectURL(url);
-  }, [segments]);
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setBroken(false);
-    void media
-      .getMediaPreview(projectId, mediaId, { signal: controller.signal })
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        if (result.ok) setPreview(result.data);
-        else {
-          setPreview(undefined);
-          setBroken(true);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setBroken(true);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [enabled, media, mediaId, projectId, revision]);
-  const video = preview?.proxy.url;
-  const poster = preview?.poster.url;
-  return (
-    <section className="grid gap-ui-8 rounded-8 border border-border-default bg-surface p-ui-16">
-      <h2 className="font-semibold">{copyText("Source video")}</h2>
-      {enabled && !broken && (video || poster) ? (
-        video ? (
-          <video
-            key={revision}
-            aria-label={copyText("Source video preview")}
-            className="aspect-video w-full rounded-6 bg-surface-sunken"
-            preload="metadata"
-            playsInline
-            controls
-            src={video}
-            poster={poster ?? undefined}
-            onError={() => setBroken(true)}
-          >
-            {captions && (
-              <track
-                kind="captions"
-                label={copyText("Source captions")}
-                srcLang={transcript?.language}
-                src={captions}
-              />
-            )}
-          </video>
-        ) : (
-          // The poster URL is private and must go directly to object storage.
-          <img
-            className="aspect-video w-full rounded-6 bg-surface-sunken object-contain"
-            alt={copyText("Source thumbnail")}
-            src={poster!}
-            onError={() => setBroken(true)}
-          />
-        )
-      ) : (
-        <div className="grid aspect-video place-content-center justify-items-center gap-ui-8 rounded-6 bg-surface-sunken p-ui-12 text-center text-text-secondary">
-          <Film aria-hidden="true" />
-          <p role="status" className="ui-body">
-            {loading
-              ? copyText("Loading source preview…")
-              : copyText("Source preview unavailable.")}
-          </p>
-        </div>
-      )}
-      {enabled && (
-        <Button
-          className="w-fit"
-          size="md"
-          loading={loading}
-          onClick={() => refresh((value) => value + 1)}
-        >
-          {copyText("Refresh source preview")}
-        </Button>
-      )}
-    </section>
   );
 }
