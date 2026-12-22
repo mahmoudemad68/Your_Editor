@@ -107,7 +107,7 @@ export class MemoryAudit implements ToolAuditRepository {
   }
   async requestStop(id: string, code: "cancelled" | "timed_out"): Promise<void> {
     const r = this.rows.get(id)!;
-    if (r.outcome === "running") this.rows.set(id, { ...r, stopCode: code });
+    if (r.outcome === "running") this.rows.set(id, { ...r, stopCode: r.stopCode ?? code });
   }
   async confirmCleanup(): Promise<void> {}
   async recoverAdmissions(): Promise<readonly ExecutionRecord[]> {

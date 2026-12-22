@@ -114,7 +114,17 @@ Migration `0025_tool_budget_settlement.sql` (Issue 51). A reservation is settled
 
 A committed rejection receipt closes the remote marker too. Receipt and marker are written to the same `tool_remote_calls` row, so PostgreSQL orders them: a start that commits first voids the receipt, and a receipt that commits first refuses every later start. A delivery that loses that race returns the stored rejection.
 
-**Late success.** `finish` compares an in-process success with the admission deadline and stop intent under the audit lock, in the settlement transaction. A success that arrives after either settles as `timed_out` or `cancelled` with the whole reservation, exactly as recovery would settle it, and the executor exposes no output. Remote success is decided by the Completed Job instead.
+**Late success.** One database clock sample, taken in the settlement transaction after the audit lock, decides how an in-process success ends. If the audit is already terminal, that decision stands. Otherwise a persisted stop wins, then the deadline. The local clock and a cancellation that arrives while the write waits decide nothing.
+
+| State under the lock                         | Recorded as | `finished_at_ms`                         |
+| -------------------------------------------- | ----------- | ---------------------------------------- |
+| Persisted cancellation                       | `cancelled` | The time of the decision                 |
+| Persisted timeout                            | `timed_out` | The deadline, or the decision if earlier |
+| No stop, at or past the deadline             | `timed_out` | The deadline                             |
+| No stop, before the deadline                 | `succeeded` | When the result was reported             |
+| Already terminal, for example after recovery | Unchanged   | Unchanged                                |
+
+Recovery uses the same outcomes and times, and `finished_at_ms` is never before the start. Ledger `recorded_at_ms` is always the actual settlement time. A started execution that ends as `timed_out` or `cancelled` keeps its whole reservation as `effects_unconfirmed`, even if its implementation reported a lower cost. The executor emits and throws the recorded code and exposes no output or commands. Remote success is decided by the Completed Job instead.
 
 **History.** `tool_budget_transitions` is append-only: sequence 1 is the original reservation, sequence 2 its only settlement, with the previous amount, new amount, basis and evidence. The primary key rules out a second release, and a settled reservation can no longer change. Settlements made before the migration have no history rows, and their audits and costs are not rewritten.
 

@@ -42,6 +42,30 @@ type SettlementEvidence =
   | "validation_receipt"
   | "cost_receipt"
   | "effects_unconfirmed";
+/** Settlement facts read together under the audit row lock, with one database clock sample. */
+interface SettlementState {
+  readonly held: number;
+  readonly rejectionCost: number | null;
+  readonly evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
+  readonly inProcess: boolean;
+  readonly stopCode: "cancelled" | "timed_out" | null;
+  readonly deadlineAtMs: number;
+  readonly nowMs: number;
+}
+/** The stop that ends an in-process execution, or null when the requested outcome stands. A
+ * persisted stop wins, then the deadline. The caller's clock and its own signal decide nothing.
+ * A timeout ended at the deadline; no other stop has a recorded time, so it ends when decided. */
+function stopFor(
+  s: SettlementState,
+  outcome: ExecutionOutcome,
+): { code: "cancelled" | "timed_out"; atMs: number } | null {
+  if (!s.inProcess) return null;
+  let code = s.stopCode;
+  if (outcome === "succeeded") code ??= s.nowMs >= s.deadlineAtMs ? "timed_out" : null;
+  else if (outcome === "cancelled" || outcome === "timed_out") code ??= outcome;
+  else return null;
+  return code && { code, atMs: code === "timed_out" ? Math.min(s.nowMs, s.deadlineAtMs) : s.nowMs };
+}
 function record(r: Row): ExecutionRecord {
   return {
     schemaVersion: r.schema_version,
@@ -154,7 +178,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
     settlement: AuditSettlement = {},
   ): Promise<ExecutionRecord> {
     code = code === null ? null : safeErrorCode(code);
-    const at = settlement.finishedAtMs ?? Date.now();
+    let at = settlement.finishedAtMs ?? Date.now();
     if (!Number.isSafeInteger(cost) || cost < 0 || !Number.isSafeInteger(at) || at < 0)
       throw new ToolError("invalid_cost");
     const cleanup = settlement.cleanupStatus ?? "not_required";
@@ -167,12 +191,16 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       // it therefore stays true once this transaction makes the audit terminal.
       await c.query("SELECT id FROM tool_executions WHERE id=$1 FOR UPDATE", [id]);
       const found = await this.settlementEvidence(c, id);
-      if (outcome === "succeeded" && found?.closed) {
-        // This write waited past the admission deadline, or behind a stop. Recovery could have
-        // settled the same row, so the outcome must not depend on which of them got here first.
-        outcome = code = found.closed;
-        cost = 0;
-        basis = "none";
+      const stop = found && stopFor(found, outcome);
+      if (stop) {
+        // A success may have waited here past the admission deadline, or behind a stop. Recovery
+        // could have settled the same row, so the result must not depend on which came first.
+        if (outcome === "succeeded") {
+          cost = 0;
+          basis = "none";
+        }
+        outcome = code = stop.code;
+        at = stop.atMs;
       }
       let evidence: SettlementEvidence =
         basis === "actual" ? "cost_receipt" : "effects_unconfirmed";
@@ -203,8 +231,8 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         }
       }
       const r = await c.query<Row>(
-        "UPDATE tool_executions SET outcome=$2,code=$3,cost_micros=$4,finished_at_ms=GREATEST(started_at_ms,$5),cleanup_status=CASE WHEN cleanup_status='failed' THEN cleanup_status WHEN job_id IS NOT NULL THEN COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') ELSE $6 END,cleanup_code=CASE WHEN cleanup_status='failed' OR (job_id IS NULL AND $6 IN ('failed','unconfirmed')) OR (job_id IS NOT NULL AND COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') IN ('failed','unconfirmed')) THEN 'cleanup_unconfirmed' ELSE NULL END,cost_basis=$7 WHERE id=$1 AND outcome='running' RETURNING *",
-        [id, outcome, code, cost, at, cleanup, basis],
+        "UPDATE tool_executions SET outcome=$2,code=$3,stop_code=COALESCE(stop_code,$8),cost_micros=$4,finished_at_ms=GREATEST(started_at_ms,$5),cleanup_status=CASE WHEN cleanup_status='failed' THEN cleanup_status WHEN job_id IS NOT NULL THEN COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') ELSE $6 END,cleanup_code=CASE WHEN cleanup_status='failed' OR (job_id IS NULL AND $6 IN ('failed','unconfirmed')) OR (job_id IS NOT NULL AND COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') IN ('failed','unconfirmed')) THEN 'cleanup_unconfirmed' ELSE NULL END,cost_basis=$7 WHERE id=$1 AND outcome='running' RETURNING *",
+        [id, outcome, code, cost, at, cleanup, basis, stop?.code ?? null],
       );
       if (r.rows[0]) await this.settleReservation(c, id, cost, basis, evidence);
       const existing =
@@ -224,27 +252,21 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
    * `evidence` is null whenever effects cannot be disproved, including every pre-0025
    * in-process row, a missing private call and a Completed Job without a start marker.
    * `validation_receipt` needs a Job that permanently failed as invalid_input and a receipt for
-   * exactly the charge bound at admission. `closed` is set for an in-process execution whose
-   * admission deadline or stop has already passed. */
-  private async settlementEvidence(
-    c: PoolClient,
-    id: string,
-  ): Promise<{
-    held: number;
-    rejectionCost: number | null;
-    closed: "cancelled" | "timed_out" | null;
-    evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
-  } | null> {
+   * exactly the charge bound at admission. */
+  private async settlementEvidence(c: PoolClient, id: string): Promise<SettlementState | null> {
     const r = await c.query<{
       held: string | null;
       rejection_cost: string | null;
-      closed: "cancelled" | "timed_out" | null;
-      evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
+      evidence: SettlementState["evidence"];
+      in_process: boolean;
+      stop_code: SettlementState["stopCode"];
+      deadline_at_ms: string;
+      now_ms: string;
     }>(
       `SELECT b.cost_micros::text AS held,r.rejection_cost_micros::text AS rejection_cost,
-        CASE WHEN e.execution_mode='in-process' THEN COALESCE(e.stop_code,
-          CASE WHEN e.admission_deadline_at_ms <= (extract(epoch FROM clock_timestamp())*1000)::bigint
-            THEN 'timed_out' END) END AS closed,
+        e.execution_mode='in-process' AS in_process,e.stop_code,
+        e.admission_deadline_at_ms::text AS deadline_at_ms,
+        (extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms,
         CASE
         WHEN e.execution_mode='remote' AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id=e.id OR x.id=e.job_id)
           THEN 'remote_not_admitted'
@@ -271,8 +293,11 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       ? {
           held: Number(row.held ?? 0),
           rejectionCost: row.rejection_cost === null ? null : Number(row.rejection_cost),
-          closed: row.closed,
           evidence: row.evidence,
+          inProcess: row.in_process,
+          stopCode: row.stop_code,
+          deadlineAtMs: Number(row.deadline_at_ms),
+          nowMs: Number(row.now_ms),
         }
       : null;
   }
@@ -406,8 +431,14 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       for (const e of candidates.rows) {
         // Recheck after acquiring the row lock: a concurrent inserter may have committed
         // while this statement waited. Never infer success or release Job-backed exposure.
-        const job = await c.query("SELECT id FROM jobs WHERE id=$1 OR id=$2", [e.id, e.job_id]);
-        if (job.rowCount) continue;
+        const { admitted, now_ms } = (
+          await c.query<{ admitted: boolean; now_ms: string }>(
+            `SELECT EXISTS (SELECT 1 FROM jobs WHERE id=$1 OR id=$2) AS admitted,
+            (extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now_ms`,
+            [e.id, e.job_id],
+          )
+        ).rows[0]!;
+        if (admitted) continue;
         // This row is locked and past its deadline, so neither start marker can commit any more.
         // An in-process start that did commit may have had effects: keep its maximum exposure.
         const remote = e.execution_mode === "remote";
@@ -416,9 +447,11 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         const cost = unused ? 0 : Number(e.cost_micros);
         const basis: CostBasis = unused ? "none" : e.cost_basis;
         const outcome = e.stop_code === "cancelled" ? "cancelled" : "timed_out";
+        // Same times as stopFor: a cancellation has no recorded time, so it ends when decided.
+        const at = outcome === "cancelled" ? now_ms : e.admission_deadline_at_ms;
         const r = await c.query<Row>(
           `UPDATE tool_executions SET outcome=$2,code=$2,stop_code=COALESCE(stop_code,$2),
-          finished_at_ms=GREATEST(started_at_ms,admission_deadline_at_ms),cost_micros=$3,cost_basis=$4,
+          finished_at_ms=GREATEST(started_at_ms,$7::bigint),cost_micros=$3,cost_basis=$4,
           cleanup_status=$5,cleanup_code=$6 WHERE id=$1 AND outcome='running' RETURNING *`,
           [
             e.id,
@@ -427,6 +460,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
             basis,
             unused ? "not_required" : "unconfirmed",
             unused ? null : "cleanup_unconfirmed",
+            at,
           ],
         );
         if (r.rows[0]) {

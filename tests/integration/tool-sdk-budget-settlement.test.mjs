@@ -175,6 +175,7 @@ test(
       const checked = manifest("settle.checked", { validationCostMicros: CHARGE });
       const brief = manifest("settle.brief", { validationCostMicros: CHARGE, timeoutMs: 6000 });
       const local = manifest("settle.local", { timeoutMs: 2000 });
+      const roomy = manifest("settle.roomy");
       let effects = 0;
       const echo = {
         start(input) {
@@ -194,10 +195,11 @@ test(
       const registry = new ToolRegistry();
       for (const m of [plain, checked, brief])
         registry.register(m, { mode: "remote", target: "media" });
-      registry.register(local, {
-        mode: "in-process",
-        tool: { start: (...args) => localTool.start(...args) },
-      });
+      for (const m of [local, roomy])
+        registry.register(m, {
+          mode: "in-process",
+          tool: { start: (...args) => localTool.start(...args) },
+        });
       const authority = new PostgresToolAuthority(pool, async () => {
         throw new ToolError("invalid_subject");
       });
@@ -244,7 +246,7 @@ test(
         };
       };
       const deps = depsFor(consumerFor(workerCalls));
-      const executorFor = (repository, tools = registry) =>
+      const executorFor = (repository, tools = registry, onRecord) =>
         new ToolExecutor(
           tools,
           authority,
@@ -255,6 +257,8 @@ test(
             calls,
             repository,
           ),
+          4,
+          onRecord,
         );
       const executor = executorFor(audit);
 
@@ -402,27 +406,72 @@ test(
       const startCount = async (id) =>
         (await pool.query("SELECT start_count FROM tool_remote_calls WHERE execution_id=$1", [id]))
           .rows[0].start_count;
+      const blockedWriters = (n) =>
+        until(
+          async () =>
+            (
+              await bootstrap.query(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0",
+              )
+            ).rows[0].n === n,
+          `${n} blocked writers`,
+        );
+      /** Issues one write that waits for the audit lock while `during` runs. */
+      const behindAuditLock = async (id, write, during) => {
+        const holder = await pool.connect();
+        let released = false;
+        try {
+          await holder.query("BEGIN");
+          assert.equal((await holder.query(AUDIT_LOCK, [id])).rowCount, 1);
+          const writing = outcomeOf(write());
+          await blockedWriters(1);
+          await during();
+          await holder.query("COMMIT");
+          released = true;
+          const { value, error } = await writing;
+          if (error) throw error;
+          return value;
+        } finally {
+          holder.release(!released);
+        }
+      };
+      /** Production recovery settles first; the write waits for its uncommitted transaction. */
+      const behindRecovery = async (id, write) => {
+        let writing;
+        const recovering = new PostgresToolAuditRepository(
+          {
+            connect: async () => {
+              const client = await pool.connect();
+              return {
+                query: async (...args) => {
+                  if (args[0] === "COMMIT") {
+                    writing = outcomeOf(write());
+                    await blockedWriters(1);
+                  }
+                  return client.query(...args);
+                },
+                release: () => client.release(),
+              };
+            },
+          },
+          RESERVED,
+        );
+        assert.equal((await recovering.recoverAdmissions(1, id)).length, 1);
+        const { value, error } = await writing;
+        if (error) throw error;
+        return value;
+      };
       /** Queues two writers behind one held row lock; PostgreSQL grants it in arrival order. */
       const inOrder = async (lockSql, id, first, second) => {
         const holder = await pool.connect();
         let released = false;
-        const waiting = (n) =>
-          until(
-            async () =>
-              (
-                await bootstrap.query(
-                  "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid))>0",
-                )
-              ).rows[0].n === n,
-            `${n} blocked writers`,
-          );
         try {
           await holder.query("BEGIN");
           assert.equal((await holder.query(lockSql, [id])).rowCount, 1);
           const one = outcomeOf(first());
-          await waiting(1);
+          await blockedWriters(1);
           const two = outcomeOf(second());
-          await waiting(2);
+          await blockedWriters(2);
           await holder.query("COMMIT");
           released = true;
           return await Promise.all([one, two]);
@@ -1441,20 +1490,14 @@ test(
           const blocked = await newProject();
           const late = await admit(blocked, local, "in-process", 2000);
           await audit.markStarted(late.id, late.ownerId);
-          const holder = await pool.connect();
-          let finishing;
-          try {
-            await holder.query("BEGIN");
-            await holder.query(AUDIT_LOCK, [late.id]);
-            finishing = outcomeOf(success(late.id));
-            await expired(late.id);
-            await holder.query("COMMIT");
-          } finally {
-            holder.release(true);
-          }
-          assert.equal((await finishing).value?.outcome, "timed_out");
+          await behindAuditLock(
+            late.id,
+            () => success(late.id),
+            () => expired(late.id),
+          );
           const timedOut = { ...closed, outcome: "timed_out", code: "timed_out" };
-          await assertSettled(late.id, blocked, timedOut);
+          const row = await assertSettled(late.id, blocked, timedOut);
+          assert.equal(row.finishedAtMs, row.startedAtMs + 2000);
           // A durable stop closes success as well, with its own outcome.
           const stopped = await newProject();
           const halted = await admit(stopped, local, "in-process", 20000);
@@ -1463,23 +1506,121 @@ test(
           await success(halted.id);
           const cancelled = { ...closed, outcome: "cancelled", code: "cancelled" };
           await assertSettled(halted.id, stopped, cancelled);
-          // The executor reports the durable outcome and exposes no output.
-          const project = await newProject(),
-            first = effects;
-          const slow = Object.create(audit);
-          slow.finish = async (id, outcome, ...rest) => {
-            if (outcome === "succeeded") await expired(id);
-            return audit.finish(id, outcome, ...rest);
-          };
-          const { value, error } = await outcomeOf(
-            executorFor(slow).execute(callFor(project, local)),
-          );
-          assert.equal(value, undefined);
-          assert.equal(error?.code, "timed_out");
-          assert.equal(effects, first + 1);
-          await assertSettled((await only(project)).id, project, timedOut);
         },
       );
+
+      const lateTimeout = { ...retained, outcome: "timed_out", code: "timed_out" };
+      const stopped = { ...retained, outcome: "cancelled", code: "cancelled" };
+      const onTime = {
+        cost: 0,
+        basis: "actual",
+        evidence: "cost_receipt",
+        outcome: "succeeded",
+        code: null,
+      };
+      for (const [name, options, expected] of [
+        ["finish first at expiry", { expires: true }, lateTimeout],
+        ["finish first, local cancellation", { expires: true, cancel: true }, lateTimeout],
+        ["recovery first at expiry", { recover: true }, lateTimeout],
+        ["recovery first, local cancellation", { recover: true, cancel: true }, lateTimeout],
+        ["finish first, persisted cancellation", { expires: true, stop: true }, stopped],
+        ["recovery first, persisted cancellation", { recover: true, stop: true }, stopped],
+        ["persisted cancellation before expiry", { stop: true }, stopped],
+        ["on time", {}, onTime],
+        ["on time, local cancellation", { cancel: true }, onTime],
+      ])
+        check(`QA-FUQF20B-2: ${name}: caller, sink and audit agree`, async () => {
+          const expires = options.expires || options.recover;
+          const m = expires ? local : roomy;
+          const project = await newProject(),
+            first = effects;
+          const controller = new AbortController();
+          const cancel = () => options.cancel && controller.abort();
+          const emitted = [],
+            writes = { finish: 0, stop: 0 };
+          const observed = Object.create(audit);
+          observed.requestStop = (...args) => {
+            writes.stop++;
+            return audit.requestStop(...args);
+          };
+          observed.finish = async (id, ...rest) => {
+            writes.finish++;
+            const finish = () => audit.finish(id, ...rest);
+            // Another writer's stop: this executor's own signal does not know about it.
+            if (options.stop) await audit.requestStop(id, "cancelled");
+            if (!options.recover)
+              return behindAuditLock(id, finish, async () => {
+                cancel();
+                if (expires) await expired(id);
+              });
+            cancel();
+            await expired(id);
+            return behindRecovery(id, finish);
+          };
+          const { value, error } = await outcomeOf(
+            executorFor(observed, registry, (r) => emitted.push(r)).execute(
+              callFor(project, m),
+              controller.signal,
+            ),
+          );
+          const { id } = await only(project);
+          const row = await assertSettled(id, project, {
+            ...expected,
+            cleanup: options.recover ? "unconfirmed" : "succeeded",
+          });
+          assert.deepEqual(emitted, [row]);
+          assert.equal(effects, first + 1);
+          assert.deepEqual(writes, { finish: 1, stop: 0 });
+          if (expected === onTime) {
+            assert.deepEqual(value.output, { text: "مرحبا" });
+            assert.equal(row.stopCode, null);
+            return;
+          }
+          assert.equal(value, undefined);
+          assert.equal(error?.code, row.code);
+          assert.equal(row.stopCode, row.code);
+          const deadline = row.startedAtMs + m.timeoutMs;
+          const settledAt = Number(
+            (
+              await pool.query(
+                "SELECT recorded_at_ms FROM tool_budget_transitions WHERE execution_id=$1 AND sequence=2",
+                [id],
+              )
+            ).rows[0].recorded_at_ms,
+          );
+          assert.ok(settledAt >= row.finishedAtMs);
+          if (expected === lateTimeout) assert.equal(row.finishedAtMs, deadline);
+          // A cancellation has no recorded time of its own: it ends when it is decided.
+          else assert.ok(row.finishedAtMs >= (expires ? deadline : row.startedAtMs));
+          if (expires) assert.ok(settledAt >= deadline);
+        });
+
+      check("QA-FUQF20B-2: a persisted cancellation outlives a later local timeout", async () => {
+        const project = await newProject(),
+          first = effects;
+        const emitted = [];
+        localTool = {
+          start(_input, context) {
+            effects++;
+            void audit.requestStop(context.executionId, "cancelled");
+            return { result: new Promise(() => undefined), cancel: async () => undefined };
+          },
+        };
+        try {
+          const { error } = await outcomeOf(
+            executorFor(audit, registry, (r) => emitted.push(r)).execute(callFor(project, local)),
+          );
+          assert.equal(error?.code, "cancelled");
+        } finally {
+          localTool = echo;
+        }
+        const row = await assertSettled((await only(project)).id, project, {
+          ...stopped,
+          cleanup: "succeeded",
+        });
+        assert.deepEqual(emitted, [row]);
+        assert.equal(effects, first + 1);
+      });
 
       check(
         "ownership, evidence and history are fenced in PostgreSQL for every writer",

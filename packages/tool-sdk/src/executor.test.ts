@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Timeline, parseCommand, replay } from "@editagent/domain";
 import { ToolRegistry, type ITool } from "./registry.js";
-import { ToolExecutor } from "./executor.js";
+import { ToolExecutor, type ExecutionRecord } from "./executor.js";
 import { manifest, tool, ids, call, authority, MemoryAudit } from "./test-support.js";
 import { ToolError } from "./validation.js";
 const setup = (
@@ -481,21 +481,109 @@ test("a fenced or stalled start marker never reaches the implementation", async 
     assert.equal(row!.cleanupStatus, "not_required");
   }
 });
-test("a success that settlement closes at the deadline is reported as timed out, not exposed", async () => {
-  // PostgresToolAuditRepository.finish decides this under the audit lock; see tests/integration.
-  class Closed extends MemoryAudit {
-    override async finish(
-      ...[id, outcome, code, cost, settlement]: Parameters<MemoryAudit["finish"]>
-    ): ReturnType<MemoryAudit["finish"]> {
-      return outcome === "succeeded"
-        ? super.finish(id, "timed_out", "timed_out", 10, { ...settlement, costBasis: "reserved" })
-        : super.finish(id, outcome, code, cost, settlement);
-    }
+/** The settling write, as PostgresToolAuditRepository.finish decides it under the audit lock.
+ * The real decision is covered in tests/integration; here only its effect on the caller. */
+class DecidedAudit extends MemoryAudit {
+  readonly writes: string[] = [];
+  constructor(
+    private readonly decide: () => "cancelled" | "timed_out" | null,
+    /** Runs while the write waits for its lock. */
+    private readonly during: () => void | Promise<void> = () => undefined,
+  ) {
+    super();
   }
-  const { executor, audit } = setup(undefined, {}, new Closed());
-  await assert.rejects(executor.execute(call), { code: "timed_out" });
-  const [row] = [...audit.rows.values()];
-  assert.equal(row!.outcome, "timed_out");
-  assert.equal(row!.costMicros, 10);
-  assert.equal(row!.costBasis, "reserved");
+  override async finish(
+    ...[id, outcome, code, cost, settlement]: Parameters<MemoryAudit["finish"]>
+  ): ReturnType<MemoryAudit["finish"]> {
+    this.writes.push(`finish ${outcome}`);
+    await this.during();
+    const decided = this.decide();
+    return decided
+      ? super.finish(id, decided, decided, 10, { ...settlement, costBasis: "reserved" })
+      : super.finish(id, outcome, code, cost, settlement);
+  }
+  override async requestStop(...args: Parameters<MemoryAudit["requestStop"]>): Promise<void> {
+    this.writes.push(`stop ${args[1]}`);
+    await super.requestStop(...args);
+  }
+}
+const observe = (audit: MemoryAudit, impl: ITool, change: Parameters<typeof manifest>[0] = {}) => {
+  const registry = new ToolRegistry();
+  registry.register(manifest(change), { mode: "in-process", tool: impl });
+  const emitted: ExecutionRecord[] = [];
+  const executor = new ToolExecutor(registry, authority, audit, undefined, 4, (r) => {
+    emitted.push(r);
+  });
+  return { executor, emitted };
+};
+test("a success closed by settlement reports the durable code, never a local abort", async () => {
+  for (const decided of ["timed_out", "cancelled"] as const)
+    for (const local of ["none", "cancelled", "timed_out"] as const) {
+      const controller = new AbortController();
+      const audit = new DecidedAudit(
+        () => decided,
+        async () => {
+          if (local === "cancelled") controller.abort();
+          if (local === "timed_out") await new Promise((r) => setTimeout(r, 150));
+        },
+      );
+      let cleanups = 0;
+      const { executor, emitted } = observe(
+        audit,
+        {
+          start: (input) => ({
+            result: Promise.resolve({ output: input, costMicros: 1 }),
+            cancel: async () => void cleanups++,
+          }),
+        },
+        local === "timed_out" ? { timeoutMs: 100 } : {},
+      );
+      await assert.rejects(executor.execute(call, controller.signal), (error: ToolError) => {
+        const [row] = [...audit.rows.values()];
+        assert.equal(error.code, decided);
+        assert.equal(error.message, `Tool execution ${row!.id}: ${decided}`);
+        assert.equal(row!.outcome, decided);
+        assert.equal(row!.costMicros, 10);
+        assert.equal(row!.costBasis, "reserved");
+        assert.deepEqual(emitted, [row]);
+        return true;
+      });
+      assert.deepEqual(audit.writes, ["finish succeeded"]);
+      assert.equal(cleanups, 1);
+    }
+});
+test("a cancellation during an on-time settlement does not undo the durable success", async () => {
+  const controller = new AbortController();
+  const audit = new DecidedAudit(
+    () => null,
+    () => controller.abort(),
+  );
+  const { executor, emitted } = observe(
+    audit,
+    tool((i) => ({ output: i, costMicros: 1 })),
+  );
+  const { record, output } = await executor.execute(call, controller.signal);
+  assert.equal(record.outcome, "succeeded");
+  assert.deepEqual(output, call.input);
+  assert.deepEqual(emitted, [record]);
+  assert.deepEqual(audit.writes, ["finish succeeded"]);
+});
+test("a failure that another writer already settled reports that writer's code", async () => {
+  for (const cancel of [true, false]) {
+    const controller = new AbortController();
+    const audit = new MemoryAudit();
+    const { executor, emitted } = observe(
+      audit,
+      tool(async () => {
+        const [id] = [...audit.rows.keys()];
+        await audit.finish(id!, "timed_out", "timed_out", 10, { costBasis: "reserved" });
+        if (cancel) controller.abort();
+        throw new ToolError("execution_failed");
+      }),
+    );
+    await assert.rejects(executor.execute(call, controller.signal), { code: "timed_out" });
+    const [row] = [...audit.rows.values()];
+    assert.equal(row!.code, "timed_out");
+    assert.deepEqual(emitted, [row]);
+  }
 });

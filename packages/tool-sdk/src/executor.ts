@@ -65,7 +65,9 @@ export interface ToolAuditRepository {
    * is called, and MUST reject once the owner, deadline, stop or terminal fence has closed. */
   markStarted(id: string, ownerId: string): Promise<void>;
   /** The caller's failure cost is a request: the repository releases a reservation only on
-   * durable non-execution evidence, otherwise it keeps the reserved exposure. */
+   * durable non-execution evidence, otherwise it keeps the reserved exposure. The returned
+   * record is the durable decision. It differs from the request when another writer settled
+   * first, or when an in-process success came after a persisted stop or the deadline. */
   finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,
@@ -237,6 +239,7 @@ export class ToolExecutor {
     let reserved = 0,
       admitted = false,
       occupied = false;
+    let closed: ExecutionRecord;
     try {
       if (malformed) throw new ToolError("invalid_call");
       if (Object.keys(call).sort().join() !== "callerId,input,name,projectId,resource,version")
@@ -314,9 +317,9 @@ export class ToolExecutor {
         cleanupStatus,
         costBasis: "actual",
       });
-      if (record.outcome !== "succeeded") throw new ToolError(record.code ?? "execution_failed");
       this.emit(record);
-      return { record, output, commands };
+      if (record.outcome === "succeeded") return { record, output, commands };
+      closed = record;
     } catch (error) {
       const code = controller.signal.aborted
         ? (controller.signal.reason as ToolError).code
@@ -340,10 +343,12 @@ export class ToolExecutor {
         costBasis: reserved ? "reserved" : "none",
       });
       this.emit(record);
+      // Another writer may have settled first. Its durable code is the one to report.
+      const durable = record.code ?? sanitized;
       throw new ToolError(
-        sanitized,
-        `Tool execution ${id}: ${sanitized}` +
-          (!admitted && code === "invalid_input" && inputDiagnostics
+        durable,
+        `Tool execution ${id}: ${durable}` +
+          (!admitted && durable === "invalid_input" && inputDiagnostics
             ? `; ${inputDiagnostics}`
             : ""),
       );
@@ -352,6 +357,10 @@ export class ToolExecutor {
       if (timeout) clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
     }
+    // The audit is already terminal and cleanup is done. An abort that arrived while the write
+    // waited cannot replace the durable decision, so this stays outside the abort handler.
+    const code = closed.code ?? "execution_failed";
+    throw new ToolError(code, `Tool execution ${id}: ${code}`);
   }
   private emit(record: ExecutionRecord): void {
     try {
