@@ -43,6 +43,8 @@ The workflow uploads the accepted bundle under `releases/<SHA>`, takes a host lo
 
 Smoke checks all 12 required Compose containers are running/healthy, every container's immutable image/config ID and revision match the release, and HTTP `/health` + `/ready` for all six application services. Dependency 503, missing/unhealthy container and wrong image/SHA fail. Each command/probe has a timeout; retry windows are bounded. Successful smoke atomically updates `current`, `previous` and `deployed.json`. A failed smoke leaves the current known-good release record intact; containers may have partially updated. Inspect safe `failed-compose-status.json` and deliberately roll back. Credentials, arbitrary container environment and raw exception text are not printed. Database schema rollback is not automated; check backward compatibility/backups before switching releases.
 
+The first release that contains migration `0025_tool_budget_settlement.sql` cannot be rolled out next to older coordinators or workers. Follow the [0025 cutover](../tool-sdk/adding-a-tool.md#deploying-migration-0025) instead of a rolling update.
+
 ## Rollback
 
 After explicit Owner authorization, use the prior retained bundle and recorded digests, not an old source rebuild:
