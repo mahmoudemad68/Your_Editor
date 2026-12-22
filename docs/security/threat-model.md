@@ -2,7 +2,7 @@
 
 Version 0, from the accepted [container diagram](../architecture/c4-container.md). The method is STRIDE on each data flow. Threat IDs are stable. Later tests should name `TM-017` rather than rephrase "command injection".
 
-Nothing in this document is claimed as an implemented control unless the status cell says `Partial`. `Partial` means US-114 did only the slice named there. The threat stays open. Stories in later phases are planned, not done.
+Nothing in this document is claimed as an implemented control unless the status cell says `Partial`. `Partial` means only a slice is implemented, as the row says. The threat stays open. Stories in later phases are planned, not done.
 
 ## Data flows
 
@@ -63,11 +63,11 @@ Each threat named in the roadmap has at least one planned control.
 | TM-021 | Denial of service      | Media upload            | A huge or pathological file exhausts disk, CPU, or a decoder.                                                                                                                                                                       | US-123, US-127, US-422                                                    | Planned |
 | TM-022 | Spoofing               | Object storage          | A stolen object-storage key writes or reads objects.                                                                                                                                                                                | US-113, US-422. US-114 does not bake the key into images.                 | Partial |
 | TM-023 | Denial of service      | Object storage          | Objects fill the development bucket.                                                                                                                                                                                                | US-127, US-422                                                            | Planned |
-| TM-024 | Tampering              | External LLM            | Prompt injection in footage, metadata, or user text steers the agent.                                                                                                                                                               | US-319, US-602, US-301                                                    | Planned |
+| TM-024 | Tampering              | External LLM            | Prompt injection in footage, metadata, or user text steers the agent.                                                                                                                                                               | US-319 ([agent model](agent-security-model.md)), US-602, US-301           | Partial |
 | TM-025 | Information disclosure | External LLM            | Transcripts or frames are sent to a provider beyond what the run needs.                                                                                                                                                             | US-304, US-301                                                            | Planned |
 | TM-026 | Spoofing               | External LLM            | Model output is treated as a plan before schema validation.                                                                                                                                                                         | US-301, US-305                                                            | Planned |
 | TM-027 | Denial of service      | External LLM            | Calls continue until the provider bill or the context window is exhausted.                                                                                                                                                          | US-107, US-304, US-410                                                    | Planned |
-| TM-028 | Elevation              | External LLM, workers   | A model-issued tool call runs without the manifest permission.                                                                                                                                                                      | US-221, US-319, US-305                                                    | Planned |
+| TM-028 | Elevation              | External LLM, workers   | A model-issued tool call runs without the manifest permission.                                                                                                                                                                      | US-221, US-305, US-319 ([agent model](agent-security-model.md))           | Partial |
 | TM-029 | Elevation              | Future sandbox          | Malicious generated code escapes the sandbox onto the host.                                                                                                                                                                         | US-501, US-503, US-603                                                    | Planned |
 | TM-030 | Elevation              | Future sandbox, workers | Generated code or a tool gets a host shell.                                                                                                                                                                                         | US-501, US-220, US-221                                                    | Planned |
 | TM-031 | Tampering              | Future sandbox          | A malicious or tampered package is installed for generated code.                                                                                                                                                                    | US-502, US-509, US-113                                                    | Planned |
@@ -108,6 +108,10 @@ US-114 is a runtime and configuration baseline.
 - The shared development object-storage key is not limited to a prefix. Prefix-scoped keys are not implemented. That is TM-039 and it stays open.
 - Published development ports bind all interfaces. This baseline does not claim localhost-only binding. TM-009 and TM-013 stay open.
 - No authentication, queue consumer, object-storage adapter, FFmpeg, LLM client, or sandbox is implemented here.
+
+## What US-319 changes
+
+An agent run has its own permission sets and argument allow-lists, enforced on the server for every tool call, and an injection suite tests them. The [agent security model](agent-security-model.md) has the details. TM-024 stays open until the US-602 red-team with real models. TM-028 stays open because production has no planner to qualify yet.
 
 ## Current Compose credential boundary
 
