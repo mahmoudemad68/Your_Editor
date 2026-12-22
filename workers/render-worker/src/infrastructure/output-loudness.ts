@@ -1,5 +1,5 @@
 import path from "node:path";
-import { buildFfmpegArgs, FfmpegExecutor, parseLoudness } from "@editagent/media-core";
+import { buildFfmpegArgs, FfmpegExecutor, parseLoudnessSummary } from "@editagent/media-core";
 import type { ProgrammeLoudness, RenderInput, VerifiedAsset } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
@@ -7,18 +7,23 @@ import { mapTimeline } from "../application/timeline-mapping.js";
 /** ebur128 prints one line per 100 ms; 30 minutes stay far below this. */
 export const LOUDNESS_LOG_BYTES = 16777216;
 /**
- * 0 LUFS cannot be reached by programme material: a full-scale 1 kHz tone on both channels
- * measures about 0. Only a runaway mix gets there. Platform targets are not checked here.
+ * The loudest signal that fits in full scale, a clipped 3 kHz square wave on both channels, measures
+ * about 6 LUFS. Loud but valid material stays below that; twice full scale is a broken mix.
+ * Platform targets are not checked here.
  */
-const MAX_INTEGRATED_LUFS = 0;
+const MAX_INTEGRATED_LUFS = 12;
+/** BS.1770 integrated loudness needs one whole 400 ms block. FFmpeg prints -70 LUFS without one. */
+const GATING_BLOCK_SAMPLES = 19200n;
 /** At or below this true peak the output has no sound; AAC coding noise of silence is lower. */
 const SILENT_DBTP = -70;
 /** A source this loud must be heard in the output. The 20 dB gap keeps near-silence out of it. */
 const AUDIBLE_DBTP = -50;
 
-export function parseProgrammeLoudness(log: string, durationUs: bigint): ProgrammeLoudness {
+/** True peak is measured from the first sample, so even one frame of sound has one. */
+export function parseProgrammeLoudness(log: string, decodedSamples: bigint): ProgrammeLoudness {
   try {
-    return parseLoudness(log, durationUs).loudness;
+    const summary = parseLoudnessSummary(log);
+    return decodedSamples < GATING_BLOCK_SAMPLES ? { ...summary, integratedLufs: null } : summary;
   } catch (cause) {
     throw new RenderOutputError(
       "render_output_loudness_invalid",
@@ -33,7 +38,7 @@ export async function assertLoudness(
   loudness: ProgrammeLoudness,
   sourcesAudible: () => Promise<boolean>,
 ): Promise<void> {
-  if (loudness.integratedLufs > MAX_INTEGRATED_LUFS)
+  if (loudness.integratedLufs !== null && loudness.integratedLufs > MAX_INTEGRATED_LUFS)
     throw new RenderOutputError(
       "render_output_loudness_invalid",
       `Rendered loudness ${loudness.integratedLufs} LUFS is not a plausible programme.`,
@@ -43,6 +48,11 @@ export async function assertLoudness(
       "render_output_loudness_invalid",
       "Rendered audio is silent although its sources are audible.",
     );
+}
+
+/** The loudness rules came with profiles: a payload without one keeps its earlier validation. */
+export function hasLoudnessRules(input: RenderInput): boolean {
+  return input.compositionId === "TimelineV1" && input.profile !== undefined;
 }
 
 /** True when any used source range is clearly audible after the clip's own gain. */

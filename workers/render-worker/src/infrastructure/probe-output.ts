@@ -5,6 +5,7 @@ import {
   buildFfmpegArgs,
   FfmpegError,
   FfmpegExecutor,
+  FFprobeExitError,
 } from "@editagent/media-core";
 import type { ProgrammeLoudness, RenderInput } from "../application/ports.js";
 import { MAX_OUTPUT_BYTES, outputTiming } from "../application/render-profile.js";
@@ -189,10 +190,7 @@ export async function validateOutput(
         "MP4 duration does not agree with validated stream clocks.",
       );
     if (sourcesAudible) {
-      loudness = parseProgrammeLoudness(
-        decoded.stderr,
-        ((decodedAudioSamples + 1024n) * 1000000n) / 48000n,
-      );
+      loudness = parseProgrammeLoudness(decoded.stderr, decodedAudioSamples);
       await assertLoudness(loudness, sourcesAudible);
     }
   }
@@ -254,6 +252,7 @@ async function readable<T>(read: () => Promise<T>): Promise<T> {
   } catch (cause) {
     if (
       cause instanceof MediaProbeError &&
+      !(cause instanceof FFprobeExitError && cause.exitCode === null) &&
       ["exit", "invalid_json", "invalid_result"].includes(cause.code)
     )
       throw new RenderOutputError(

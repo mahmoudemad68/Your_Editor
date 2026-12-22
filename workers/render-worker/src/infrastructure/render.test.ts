@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import type { ResolvedAsset } from "../application/ports.js";
 import { parseRenderInput, outputKey, progressPercentage, canonicalJson } from "./contract.js";
 import { loadRenderWorkerConfig, loadRendererProcessConfig } from "./config.js";
 import { textRuns } from "../composition/unicode-text.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
 import { PostgresRenderAssetResolver } from "./asset-resolver.js";
+import { renderSignature, stageAssets } from "./asset-staging.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
 const id = "018fe277-6ec0-7000-8000-000000000001";
@@ -318,4 +324,81 @@ test("a preview uses only the proxy made from the current source bytes", async (
     { ...proxy, byte_size: "0" },
   ])
     await assert.rejects(resolve("preview", [bad]), /untrusted/);
+});
+
+test("a proxy never decides whether a preview can finish or what its identity is", async () => {
+  const work = await mkdtemp(path.join(tmpdir(), "render-staging-"));
+  const file = (letter: string, extra = {}) => ({
+    sha256: letter.repeat(64),
+    byteSize: 1,
+    name: letter.repeat(64) + ".mp4",
+    objectKey: letter,
+    ...extra,
+  });
+  const original = file("a", {
+    sourceId: id,
+    kind: "video",
+    durationUs: "2000000",
+    audioPresent: true,
+  }) as unknown as ResolvedAsset;
+  const withProxy: ResolvedAsset = { ...original, proxy: file("b") };
+  const signal = new AbortController().signal;
+  const context = { jobId: id, correlationId: "render-test" };
+  const staged: string[] = [];
+  const objects = (broken: string, onBroken = () => undefined as void) => ({
+    stage: async (key: string, target: string) => {
+      staged.push(key);
+      await writeFile(target, "partial", { flag: "wx" });
+      if (key !== broken) return;
+      onBroken();
+      throw new Error("missing object");
+    },
+  });
+  try {
+    assert.deepEqual(await stageAssets(objects("none"), [withProxy], work, signal, context), [
+      withProxy,
+    ]);
+    assert.deepEqual(staged, ["a", "b"]);
+    for (const name of await readdir(work)) await rm(path.join(work, name));
+
+    // Two sources may share one proxy; the partial download must not block the second attempt.
+    const second = { ...withProxy, sourceId: "second" };
+    assert.deepEqual(await stageAssets(objects("b"), [withProxy, second], work, signal, context), [
+      original,
+      { ...original, sourceId: "second" },
+    ]);
+    assert.deepEqual(await readdir(work), [original.name]);
+    await rm(path.join(work, original.name));
+
+    await assert.rejects(
+      stageAssets(objects("a"), [withProxy], work, signal, context),
+      /missing object/,
+    );
+    await rm(path.join(work, original.name));
+    const controller = new AbortController();
+    await assert.rejects(
+      stageAssets(
+        objects("b", () => controller.abort(new Error("cancelled"))),
+        [withProxy],
+        work,
+        controller.signal,
+        context,
+      ),
+      /cancelled/,
+    );
+
+    const input = timelineFixture();
+    const signature = renderSignature(input, [original]);
+    assert.equal(renderSignature(input, [withProxy]), signature);
+    // Unchanged from releases without proxies, so earlier outputs keep their identity.
+    assert.equal(
+      signature,
+      createHash("sha256")
+        .update(canonicalJson({ input, assets: [original] }))
+        .digest("hex"),
+    );
+    assert.notEqual(renderSignature(input, [{ ...original, sha256: "c".repeat(64) }]), signature);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 });

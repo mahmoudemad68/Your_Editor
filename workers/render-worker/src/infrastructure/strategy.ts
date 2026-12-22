@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { PermanentJobError } from "@editagent/job-queue";
 import { FFprobeMediaProbe } from "@editagent/media-core";
-import { createHash } from "node:crypto";
 import path from "node:path";
 import type {
   IRenderStrategy,
@@ -11,14 +10,15 @@ import type {
   ResolvedAsset,
   VerifiedAsset,
 } from "../application/ports.js";
-import { parseRenderInput, outputKey, canonicalJson } from "./contract.js";
+import { parseRenderInput, outputKey } from "./contract.js";
+import { renderSignature, stageAssets } from "./asset-staging.js";
 import { remoteRender } from "./remote-render.js";
 import { RenderObjects, workspace } from "./storage.js";
 import { validateOutput } from "./probe-output.js";
 import { compositionTiming } from "../application/timeline-mapping.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { expectedTimelineAudio } from "./audio-contract.js";
-import { timelineSourcesAudible } from "./output-loudness.js";
+import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";
 import { RenderOutputError } from "../application/render-output-error.js";
 import { contentHash } from "@editagent/tool-sdk";
 import { RenderValidationV1Schema } from "@editagent/schemas";
@@ -68,9 +68,7 @@ class StoredRenderStrategy implements IRenderStrategy {
       throw new PermanentJobError("Caption source provenance differs from verified media.");
     const audioSources = new Set(resolved.filter((a) => a.audioPresent).map((a) => a.sourceId));
     const audioPresent = expectedTimelineAudio(input, audioSources);
-    const signature = createHash("sha256")
-      .update(canonicalJson({ input, assets: resolved }))
-      .digest("hex");
+    const signature = renderSignature(input, resolved);
     const stage = await workspace();
     try {
       const existing = await this.objects.find(key, signature, signal);
@@ -84,7 +82,7 @@ class StoredRenderStrategy implements IRenderStrategy {
           signal,
           audioPresent,
           undefined,
-          async () => false,
+          hasLoudnessRules(input) ? async () => false : undefined,
         );
         return {
           objectKey: key,
@@ -106,22 +104,15 @@ class StoredRenderStrategy implements IRenderStrategy {
             : {}),
         };
       }
-      const staged = new Set<string>();
-      for (const asset of resolved.flatMap((a) => (a.proxy ? [a, a.proxy] : [a]))) {
-        if (!staged.has(asset.name))
-          await this.objects.stage(
-            asset.objectKey,
-            path.join(stage.work, asset.name),
-            asset,
-            signal,
-          );
-        staged.add(asset.name);
-      }
+      const assets = await stageAssets(this.objects, resolved, stage.work, signal, {
+        jobId,
+        correlationId: input.correlationId,
+      });
       let engine = this.engine;
       if (engine === "ffmpeg" && renderEngine(input) !== "ffmpeg") engine = "remotion";
       if (engine === "ffmpeg") {
         const probe = new FFprobeMediaProbe({ timeoutMs: 10000 });
-        for (const asset of resolved) {
+        for (const asset of assets) {
           // A proxy always runs at 30 fps and is converted; an original must match exactly.
           if (
             !(await probe.supportsCutRendering(
@@ -143,11 +134,18 @@ class StoredRenderStrategy implements IRenderStrategy {
         this.timeoutMs,
         signal,
         progress,
-        resolved.map(stagedIdentity),
+        assets.map(stagedIdentity),
         engine,
       );
-      const measured = await validateOutput(output, input, signal, audioPresent, undefined, () =>
-        timelineSourcesAudible(input, resolved, audioSources, stage.work, signal),
+      const measured = await validateOutput(
+        output,
+        input,
+        signal,
+        audioPresent,
+        undefined,
+        hasLoudnessRules(input)
+          ? () => timelineSourcesAudible(input, assets, audioSources, stage.work, signal)
+          : undefined,
       );
       const saved = await this.objects.put(key, signature, output, signal);
       signal.throwIfAborted();

@@ -27,7 +27,8 @@ export interface RenderArtifact {
   readonly loudness?: ProgrammeLoudness | null;
 }
 export interface ProgrammeLoudness {
-  readonly integratedLufs: number;
+  /** Null below 400 ms of sound, where integrated loudness is undefined. */
+  readonly integratedLufs: number | null;
   readonly loudnessRangeLu: number;
   readonly truePeakDbtp: number;
 }

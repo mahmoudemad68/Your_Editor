@@ -15,7 +15,7 @@ import { MediaEditInputError } from "./media-edit-error.js";
 import { stagedAudioSources, expectedTimelineAudio } from "./audio-contract.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 import { RenderOutputError } from "../application/render-output-error.js";
-import { timelineSourcesAudible } from "./output-loudness.js";
+import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";
 const controller = new AbortController();
 const cancel = makeCancelSignal();
 controller.signal.addEventListener("abort", () => cancel.cancel(), { once: true });
@@ -53,7 +53,9 @@ async function run(
       controller.signal,
       expectedTimelineAudio(input, audioSources),
       undefined,
-      () => timelineSourcesAudible(input, assets, audioSources, work, controller.signal),
+      hasLoudnessRules(input)
+        ? () => timelineSourcesAudible(input, assets, audioSources, work, controller.signal)
+        : undefined,
     );
   if (engine === "ffmpeg") {
     if (input.compositionId !== "TimelineV1") throw new Error("FFmpeg requires a timeline.");

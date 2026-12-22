@@ -75,7 +75,7 @@ export class RenderJobSupervisor implements JobSupervisor {
           wallTimeMs: Date.now() - started,
           outputKey: artifact.objectKey,
           outputSha256: artifact.sha256,
-          loudness: artifact.loudness ?? null,
+          ...artifact.loudness,
         },
         "render.finished",
       );
