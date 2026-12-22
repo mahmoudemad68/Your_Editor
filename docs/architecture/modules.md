@@ -31,7 +31,7 @@ Does not own project records, media bytes, or job execution.
 - `authorize(principal, action, resource)`
 - Types: `UserId`, `Role`, `Session`
 
-**Code home:** `packages/domain/src/modules/identity/`. HTTP registration, login, refresh, and logout live in `apps/api`. Project authorization stays in the application use cases.
+**Code home:** `packages/domain/src/modules/identity/`. HTTP registration, login, refresh, and logout live in `apps/api`. Sign-out also ends the access tokens of that session; see the `RefreshSession` notes in [data-model.md](data-model.md). Project authorization stays in the application use cases.
 
 ### Projects
 

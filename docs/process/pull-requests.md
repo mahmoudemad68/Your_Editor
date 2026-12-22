@@ -12,7 +12,13 @@ Open the pull request against `main`. Fill in the template: summary, stories, th
 
 ## Automated checks
 
-Every pull request targeting `main` runs the [CI workflow](../../.github/workflows/ci.yml). The job name is `ci`, which is the GitHub status check context. The workflow calls the monorepo commands:
+Every pull request targeting `main` runs the [CI workflow](../../.github/workflows/ci.yml). The job name is `ci`, which is the GitHub status check context. It passes only when all three jobs it needs succeed:
+
+- `repository checks` runs the monorepo commands below, then `pnpm asr:container`.
+- `real ASR` runs the real-inference tests in six shards.
+- `real production render` runs `pnpm render:test --graduation-demo` on its own runner and uploads the audited `render-evidence` artifact.
+
+The `repository checks` job calls the monorepo commands:
 
 | Step         | Command                                                                 |
 | ------------ | ----------------------------------------------------------------------- |
