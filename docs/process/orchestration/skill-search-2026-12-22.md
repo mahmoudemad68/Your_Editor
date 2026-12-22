@@ -15,7 +15,7 @@ All 18 queries were run again in full, labelled **Re-run 2026-12-22 for QA**. Th
 - **Exit status:** the batch did not record exit statuses. Each query was run once more between 13:08:43Z and 13:09:12Z to observe them. All 18 exited 0, and each output was identical to its capture. Each section gives the time and exit status of that check run.
 - **Extract:** each block lists every printed result in order as number, identifier, displayed count and URL. Colour codes, blank lines and the `Install with npx skills add <owner/repo@skill>` header were removed, each URL was moved onto its result's line, and numbers were added. “Partial matches” notices are kept.
 - **Limit:** ten queries printed exactly 100 results, which is probably the CLI's or index's maximum. Later results, if any, were not seen.
-- **Source checks:** the GitHub API was queried for all source repositories of results at or above 1K installs between 13:05:06Z and 13:05:59Z. See [Source evidence](#source-evidence).
+- **Source checks:** the GitHub API was queried for all source repositories of results at or above 1K installs between 13:05:06Z and 13:05:59Z, except one checked at 13:16:47Z. See [Source evidence](#source-evidence).
 - **Totals:** 1,348 results, of which 187 show at least 1K installs. The same skill can appear under more than one query.
 
 ### Dispositions
@@ -1879,7 +1879,7 @@ No skills matched every term in "express body size limit". Partial matches:
 
 ## Source evidence
 
-Checked with `gh api repos/<owner>/<repo>` on 2026-12-22 between 13:05:06Z and 13:05:59Z. The list covers every GitHub source of a result at or above 1K installs. “No license detected” means GitHub reported none for the repository. “Unrecognised license” means a license file exists but GitHub could not classify it. Stars are context, not a gate.
+Checked with `gh api repos/<owner>/<repo>` on 2026-12-22 between 13:05:06Z and 13:05:59Z, except `zgupta424/markdown-clerk-kit` at 13:16:47Z. The list covers every GitHub source of a result at or above 1K installs. “No license detected” means GitHub reported none for the repository. “Unrecognised license” means a license file exists but GitHub could not classify it. Stars are context, not a gate.
 
 ### Reachable repositories
 
