@@ -36,6 +36,8 @@ import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
@@ -183,9 +185,8 @@ test(
       b = projectId(newId()),
       deleted = projectId(newId());
     const tokens = new JwtSessionTokens("us130-test-signing-secret-at-least-32");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const now = () => instant(BigInt(Date.now()));
-    const issued = await tokens.issueAccess(actor, now());
-    const viewerToken = await tokens.issueAccess(viewer, now());
     const reports: Reports[] = [];
     const streams: Stream[] = [];
     const deps = { jobs, queue, now, newAttemptId: newId, supervisor: { async run() {} } };
@@ -200,7 +201,7 @@ test(
         presignTtlSeconds: 900,
         jobEvents: subscriber,
       },
-      (use) => use(authenticateRequest(tokens, now)),
+      (use) => use(authenticateRequest(tokens, sessions, now)),
     );
     const runWorker = (mode = "success", transportUrl = redisUrl) =>
       new Promise<void>((resolve, reject) => {
@@ -247,6 +248,8 @@ test(
           "INSERT INTO users (id,email,password_hash,created_at,updated_at) VALUES ($1,$2,$3,1,1)",
           [id, `${id}@example.test`, "$argon2id$test-fixture"],
         );
+      const issued = await issueSessionAccess(tokens, sessions, actor, now());
+      const viewerToken = await issueSessionAccess(tokens, sessions, viewer, now());
       for (const [id, owner, gone] of [
         [a, actor, false],
         [b, other, false],
@@ -564,6 +567,20 @@ test(
         ),
       );
       assert.ok(reconnected.events.every(({ event }) => event.projectId === a));
+      const ending = await issueSessionAccess(tokens, sessions, actor, now());
+      const signedOut = await connect(route(a), ending.token);
+      streams.push(signedOut);
+      assert.equal(subscriber.subscriptionCount, 2);
+      await sessions.endOwnedSession(ending.sessionId, actor, now());
+      const afterSignOut = await create();
+      await runWorker();
+      await until(() => subscriber.subscriptionCount === 1);
+      await until(() => reconnected.events.some(({ event }) => event.jobId === afterSignOut));
+      assert.deepEqual(signedOut.events, [], "a signed-out session receives no later event");
+      assert.equal(
+        (await fetch(route(a), { headers: { authorization: `Bearer ${ending.token}` } })).status,
+        401,
+      );
       reconnected.res.pause();
       for (let i = 0; i < 1000; i++)
         await redis.publish(

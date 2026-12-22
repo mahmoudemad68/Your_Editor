@@ -64,6 +64,9 @@ async function main(): Promise<void> {
       async history() {
         throw new Error("Document generation only.");
       },
+      async undoTarget() {
+        throw new Error("Document generation only.");
+      },
       async source() {
         throw new Error("Document generation only.");
       },
@@ -127,6 +130,7 @@ async function main(): Promise<void> {
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: [],

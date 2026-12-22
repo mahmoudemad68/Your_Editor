@@ -2,6 +2,35 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { proxyAuth } from "./auth-proxy";
 
+test("auth failure bodies are private and status and cookies are preserved", async () => {
+  const marker = "upstream auth diagnostic marker";
+  const cookie = "editagent_refresh=; Path=/auth; Max-Age=0; HttpOnly";
+  for (const [action, status, code] of [
+    ["login", 400, "AUTH_INVALID_REQUEST"],
+    ["me", 401, "AUTH_UNAUTHENTICATED"],
+    ["refresh", 403, "AUTH_REFUSED"],
+    ["register", 409, "AUTH_CONFLICT"],
+    ["login", 429, "AUTH_RATE_LIMITED"],
+    ["logout", 503, "AUTH_UNAVAILABLE"],
+  ] as const) {
+    const response = await proxyAuth(
+      new Request(`https://app.example/auth/${action}`),
+      action,
+      "http://api",
+      async () =>
+        Response.json(
+          { message: marker, detail: marker, code: marker },
+          { status, headers: { "set-cookie": cookie } },
+        ),
+    );
+    assert.equal(response.status, status);
+    assert.deepEqual(response.headers.getSetCookie(), [cookie]);
+    const body = await response.text();
+    assert.doesNotMatch(body, new RegExp(marker));
+    assert.deepEqual(JSON.parse(body), { status, code });
+  }
+});
+
 test("cross-site and untrusted login/register requests are refused before upstream", async () => {
   for (const action of ["login", "register"] as const) {
     for (const headers of [

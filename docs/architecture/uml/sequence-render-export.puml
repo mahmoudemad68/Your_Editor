@@ -1,0 +1,59 @@
+@startuml sequence_render_export
+' Sources: apps/web/src/composition/editor-proxy.ts:37, apps/api/src/presentation/timeline-exports.controller.ts:20,
+' apps/api/src/application/timeline-exports.ts:47, apps/api/src/application/timeline-exports.ts:55,
+' apps/api/src/application/timeline-exports.ts:93, apps/api/src/infrastructure/postgres-timeline-renders.ts:34,
+' apps/api/src/infrastructure/postgres-timeline-renders.ts:61, workers/render-worker/src/index.ts:38,
+' workers/render-worker/src/application/strategy-selection.ts:4, workers/render-worker/src/infrastructure/strategy.ts:21,
+' workers/render-worker/src/infrastructure/strategy.ts:31, workers/render-worker/src/infrastructure/remote-render.ts:40,
+' docs/contracts/rendering.md:9, docs/contracts/rendering.md:19, docs/contracts/rendering.md:47
+title Timeline render and authorized MP4 download
+actor Creator
+participant "Browser\n(through BFF editor proxy)" as Web
+participant "TimelineExports API" as API
+database PostgreSQL as PG
+queue "Redis / BullMQ" as Redis
+participant "Render coordinator\n(render-worker)" as Worker
+participant "Render executor\n(no network)" as Executor
+database "SeaweedFS S3" as S3
+
+Creator -> Web : Export current Timeline
+Web -> API : POST .../timelines/{t}/render\n(stateSha256, requestId)
+API -> PG : Require Owner or Editor; read saved Timeline
+alt saved hash differs from stateSha256
+  API --> Web : 409 Conflict
+else hash matches
+  API -> PG : One transaction: recheck role and hash FOR SHARE,\npersist Queued Job with renderVersion and snapshot
+  API -> Redis : Enqueue render.remotion on render-remotion-v1
+  API --> Web : Job snapshot (jobId, status, attempt)
+end
+Redis --> Worker : Reserve render job
+Worker -> PG : Resolve and authorize Timeline sources
+Worker -> S3 : Stage verified source objects into private scratch
+alt FFmpeg subset: one video track, at most 8 cut-only,\nframe-aligned clips, no effects, no timed captions
+  Worker -> Executor : FFmpeg render request (Unix socket)
+else otherwise, including timed captions
+  Worker -> Executor : Remotion render request (Unix socket)
+end
+Executor --> Worker : Progress over socket; MP4 in shared scratch
+Worker -> Worker : Validate MP4 and decoded frames
+Worker -> S3 : Publish canonical output key
+Worker -> PG : Record validation evidence; Job Completed
+Worker -> Redis : Acknowledge and publish state event
+
+Web -> API : GET .../exports/{jobId}/download
+API -> PG : Recheck membership (any role); read render Job
+alt Job Completed with an output key
+  API -> API : Sign preview and download GET URLs (60 s)
+  API --> Web : previewUrl, downloadUrl
+  Web -> S3 : GET signed URL
+  S3 --> Web : MP4
+else not available
+  API --> Web : 409 Conflict
+end
+note over Web, API
+  A Viewer may read and download exports; only an
+  Owner or Editor may render or cancel. An existing
+  output with the same input signature is revalidated
+  and reused instead of rendering again.
+end note
+@enduml
