@@ -1,5 +1,12 @@
 import type { Pool } from "pg";
-import { createUuidV7, jobId, type Timeline, type UserId } from "@editagent/domain";
+import {
+  createUuidV7,
+  isRenderProfile,
+  jobId,
+  type RenderProfile,
+  type Timeline,
+  type UserId,
+} from "@editagent/domain";
 import {
   cancelJob,
   enqueueJob,
@@ -9,6 +16,7 @@ import {
 import { contentHash } from "@editagent/tool-sdk";
 import { randomBytes } from "node:crypto";
 import {
+  publicFailureReason,
   RenderUnavailable,
   type TimelineRenderJobs,
   type TimelineRenderSnapshot,
@@ -16,6 +24,9 @@ import {
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { RenderValidationV1Schema } from "@editagent/schemas";
+
+/** A 1080p final of a one-minute captioned reel does not fit in five minutes on two CPUs. */
+const TIMEOUT_MS: Readonly<Record<RenderProfile, number>> = { preview: 300_000, final: 600_000 };
 
 /** Fixed producer for existing render.remotion/SelectingRenderStrategy; no paths or filters from HTTP. */
 export class PostgresTimelineRenders implements TimelineRenderJobs {
@@ -35,6 +46,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
     actor: UserId,
     timeline: Timeline,
     requestId: string,
+    profile: RenderProfile,
   ): Promise<TimelineRenderSnapshot> {
     if (!this.renderVersion) throw new RenderUnavailable();
     if (requestId.length !== 36 || !/^req_[a-f0-9]{32}$/.test(requestId))
@@ -43,6 +55,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
     const input = {
       schemaVersion: 1,
       compositionId: "TimelineV1",
+      profile,
       renderVersion: this.renderVersion,
       correlationId: requestId,
       props: {
@@ -73,7 +86,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
         idempotencyKey: `render:${timeline.projectId}:${actor}:${requestId}`,
         payload: input,
         subject: { kind: "project", projectId: timeline.projectId },
-        timeoutMs: 300_000,
+        timeoutMs: TIMEOUT_MS[profile],
         maxAttempts: 3,
         backoffBaseMs: 1000,
       });
@@ -120,6 +133,9 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
         status: row.status,
         attempt: row.attemptCount,
         updatedAt: String(row.updatedAt),
+        profile: isRenderProfile(row.payload["profile"]) ? row.payload["profile"] : null,
+        stateSha256: contentHash((row.payload["props"] as { timeline: unknown }).timeline),
+        failureReason: publicFailureReason(row.status, row.failureReason),
       },
       outputKey: row.status === "Completed" ? `renders/${version}/${project}/${row.id}.mp4` : null,
       ...(parsed.success ? { validation: parsed.data } : {}),

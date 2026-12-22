@@ -993,6 +993,11 @@ export interface components {
     RenderTimelineDto: {
       stateSha256: string;
       requestId: string;
+      /**
+       * @description Defaults to final.
+       * @enum {string}
+       */
+      profile?: "preview" | "final";
     };
     InspectionJobDto: {
       /** Format: uuid */
