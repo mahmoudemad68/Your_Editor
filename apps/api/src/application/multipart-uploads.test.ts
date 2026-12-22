@@ -42,6 +42,7 @@ async function fixture() {
     objects = new MemoryObjectStorage(),
     media = new InMemoryMediaAssetRepository();
   let now = instant(100n);
+  const reanalysis: unknown[] = [];
   const p = Project.create(PROJECT, "Edit", OWNER, now)
     .grantMembership(OWNER, EDITOR, "editor", now)
     .grantMembership(OWNER, VIEWER, "viewer", now);
@@ -55,9 +56,19 @@ async function fixture() {
     { next: () => mediaAssetId(createUuidV7(100, randomBytes(10))) },
     { now: () => now },
     900,
+    undefined,
+    {
+      async read() {
+        return null;
+      },
+      async requestReanalysis(...request) {
+        reanalysis.push(request);
+      },
+    },
   );
   return {
     service,
+    reanalysis,
     sessions,
     objects,
     media,
@@ -149,6 +160,14 @@ test("final real bytes SHA-256, serialized idempotent completion and checksum re
     f.service.complete(OWNER, PROJECT, s.id, "req_2"),
   ]);
   assert.equal(first.id, replay.id);
+  // The same user uploading the same file again resumes the finished session.
+  assert.deepEqual(f.reanalysis, [[first.id, PROJECT, OWNER]]);
+  assert.equal((await f.service.start(OWNER, PROJECT, declaration)).session.status, "completed");
+  await f.service.complete(OWNER, PROJECT, s.id, "req_3");
+  assert.equal(f.reanalysis.length, 2);
+  for (const actor of [EDITOR, VIEWER, STRANGER])
+    await assert.rejects(() => f.service.complete(actor, PROJECT, s.id, "req_4"));
+  assert.equal(f.reanalysis.length, 2);
   assert.equal(first.contentSha256, declaration.sha256);
   assert.equal((await f.media.listByProject(PROJECT)).length, 1);
   await assert.rejects(() => f.service.signPart(OWNER, PROJECT, s.id, 1), UploadObjectMismatch);
