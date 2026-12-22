@@ -4,6 +4,6 @@ packages:
   - "packages/*"
 
 catalog:
-  typescript: "7.1.2"
+  typescript: "6.0.3"
   "@types/node": "26.6.12"
   zod: "4.6.7"
