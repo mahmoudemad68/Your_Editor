@@ -79,6 +79,21 @@ CREATE TRIGGER tool_remote_rejection_fence
   BEFORE UPDATE OF rejection_code,rejection_cost_micros ON tool_remote_calls
   FOR EACH ROW EXECUTE FUNCTION tool_remote_rejection_fence();
 
+-- The hash-bound call carries the terms that admission agreed: identity, input, manifest
+-- fingerprint, queue, timeout and validation charge. Settlement prices from it, so no writer
+-- may replace it, not even together with a matching hash.
+CREATE FUNCTION tool_remote_binding_fence() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.execution_id IS DISTINCT FROM OLD.execution_id OR NEW.call IS DISTINCT FROM OLD.call
+    OR NEW.binding_hash IS DISTINCT FROM OLD.binding_hash THEN
+    RAISE EXCEPTION 'remote_binding_immutable';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER tool_remote_binding_fence
+  BEFORE UPDATE OF execution_id,call,binding_hash ON tool_remote_calls
+  FOR EACH ROW EXECUTE FUNCTION tool_remote_binding_fence();
+
 -- Append-only budget history: sequence 1 is the reservation, sequence 2 its only
 -- settlement. The primary key makes a second release impossible for any writer.
 CREATE TABLE tool_budget_transitions (

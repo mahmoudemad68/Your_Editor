@@ -142,7 +142,16 @@ A validation charge replaces the full reservation when a remote tool refuses its
 
 **Why an estimate.** Inspecting a source takes real worker time, so zero would let repeated bad requests run for free. The full cost would let a few unsuitable clips exhaust a shared budget. Nothing meters inspection today, so one tenth is a policy estimate and is recorded as `validation`, never `actual`. It lets a project run about ten times as many rejected attempts as a full charge would, so media limits and concurrency limits must not rely on it. Raise a tool's declared charge if its inspection approaches the cost of a full edit.
 
-**Binding.** Admission stores the charge and the manifest fingerprint, which covers version and charge, in the hash-bound private call. The worker writes that stored amount to the receipt, a PostgreSQL constraint refuses any other amount, and settlement checks it again. A later default therefore never reprices anything: a retry under a changed manifest fails with `remote_binding_mismatch` before it starts, a pending receipt falls back to the whole reservation, and a settled execution cannot change.
+**Binding.** An execution has one price, fixed at admission. Before the Job is enqueued, admission stores the charge in the hash-bound private call, together with the identity, input hash, tool name and version, manifest fingerprint, queue and timeout. PostgreSQL refuses any later edit of that call or its hash. The worker writes the stored amount to the receipt, a constraint refuses any other amount, and settlement checks it again under the audit lock.
+
+**After a manifest change.** A later default never reprices an execution:
+
+- **Settled:** nothing changes.
+- **Job permanently failed as `invalid_input`, with a matching receipt and no result, but not settled yet:** recovery checks the Job and audit against the stored call instead of the loaded registry. A coordinator with the old manifest, a changed one or none at all records the same `failed`/`invalid_input`, the same Job time and the stored charge.
+- **Receipt committed, Job still open:** the receipt settles nothing yet. A retry on a worker with a changed manifest fails with `remote_binding_mismatch` before it starts, and the execution then keeps its whole reservation.
+- **Anything else:** recovery still validates against the loaded registry.
+
+If the stored call does not match the Job or audit, or lacks its queue or timeout, recovery reports `remote_binding_mismatch` and keeps the whole reservation. It never fills in missing terms from the current manifest.
 
 ### Deploying migration 0025
 

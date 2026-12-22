@@ -252,7 +252,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
           AND r.cleanup_status='not_required' THEN 'remote_not_started'
         WHEN e.execution_mode='remote' AND j.status='Failed' AND j.failure_reason='invalid_input'
           AND r.result IS NULL AND r.cleanup_status='succeeded' AND r.start_count=1
-          AND r.rejection_code='invalid_input' AND r.rejection_cost_micros<=b.cost_micros
+          AND r.rejection_code='invalid_input' AND r.rejection_cost_micros BETWEEN 1 AND b.cost_micros
           AND r.rejection_cost_micros=(r.call->>'validationCostMicros')::bigint
           THEN 'validation_receipt'
         WHEN e.execution_mode='in-process' AND e.execution_start='not_started'

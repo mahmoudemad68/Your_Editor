@@ -40,6 +40,10 @@ export interface RemoteCall {
   readonly fingerprint: string;
   readonly input: unknown;
   readonly inputHash: string;
+  /** The queue and Job timeout that admission will use. Absent only on calls admitted before
+   * migration 0025; never fill them in from a current registry. */
+  readonly queueName?: string;
+  readonly timeoutMs?: number;
   /** The manifest's validation charge at admission. It is hash-bound with the call, so a later
    * default can never reprice this execution. Absent when the tool declares none. */
   readonly validationCostMicros?: number;
@@ -92,6 +96,8 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
   ) {}
   async start(tool: RegisteredTool, input: unknown, context: ToolContext): Promise<OwnedToolRun> {
     if (tool.binding.mode !== "remote") throw new ToolError("invalid_binding");
+    const queueName = toolQueueName(tool.binding.target);
+    const { timeoutMs } = tool.manifest;
     const call: RemoteCall = {
       executionId: context.executionId,
       callerId: context.callerId,
@@ -102,6 +108,8 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
       fingerprint: tool.fingerprint,
       input: jsonValue(input),
       inputHash: contentHash(input),
+      queueName,
+      timeoutMs,
       ...(tool.manifest.validationCostMicros === undefined
         ? {}
         : { validationCostMicros: tool.manifest.validationCostMicros }),
@@ -120,12 +128,12 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
       if (context.signal.aborted) throw context.signal.reason;
       await this.lifecycle.enqueue({
         id: context.executionId,
-        queueName: toolQueueName(tool.binding.mode === "remote" ? tool.binding.target : "media"),
+        queueName,
         jobType: TOOL_REMOTE_JOB_TYPE,
         idempotencyKey: `tool:${context.executionId}:${tool.fingerprint}`,
         payload: { schemaVersion: 1, executionId: context.executionId },
         subject: { kind: "project", projectId: projectId(call.projectId) },
-        timeoutMs: tool.manifest.timeoutMs,
+        timeoutMs,
         maxAttempts: 3,
         backoffBaseMs: 50,
       });
@@ -178,6 +186,12 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
       const call = await this.calls.get(record.id);
       // Read failures are infrastructure failures, not evidence of an invalid terminal outcome.
       const result = await this.calls.result(record.id);
+      // Only a Job that permanently failed on its input can owe the validation charge. A receipt
+      // under any other Job state says nothing about how the execution ended.
+      const rejection =
+        job.status === "Failed" && job.failureReason === "invalid_input" && !result
+          ? await this.calls.rejection(record.id)
+          : null;
       let cost = record.costMicros;
       // Reservation is exposure, not an invented actual charge when inference failed before a cost receipt.
       let basis: "actual" | "reserved" | "none" = "reserved";
@@ -202,30 +216,44 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
           job.payload.schemaVersion !== 1
         )
           throw new ToolError("remote_binding_mismatch");
-        const tool = registry.lookup(call.name, call.version);
         if (
-          tool.binding.mode !== "remote" ||
-          toolQueueName(tool.binding.target) !== job.queueName ||
-          tool.fingerprint !== call.fingerprint ||
-          tool.manifest.validationCostMicros !== call.validationCostMicros ||
-          job.timeoutMs !== tool.manifest.timeoutMs ||
-          job.idempotencyKey !== `tool:${record.id}:${tool.fingerprint}`
-        )
-          throw new ToolError("remote_binding_mismatch");
-        registry.validate(tool, "input", call.input);
-        cost = tool.manifest.maximumCostMicros;
-
-        if (result) {
-          registry.validate(tool, "output", result.output);
+          rejection?.code === "invalid_input" &&
+          rejection.costMicros === call.validationCostMicros
+        ) {
+          // The worker already ended this execution on the terms bound at admission. Whichever
+          // registry this coordinator loaded can change neither the outcome nor the charge.
           if (
-            !Number.isSafeInteger(result.costMicros) ||
-            result.costMicros < 0 ||
-            result.costMicros > cost
+            call.queueName !== job.queueName ||
+            call.timeoutMs !== job.timeoutMs ||
+            job.idempotencyKey !== `tool:${record.id}:${call.fingerprint}`
           )
-            throw new ToolError("invalid_cost");
-          cost = result.costMicros;
-          basis = "actual";
-        } else if (job.status === "Completed") throw new ToolError("remote_result_missing");
+            throw new ToolError("remote_binding_mismatch");
+        } else {
+          const tool = registry.lookup(call.name, call.version);
+          if (
+            tool.binding.mode !== "remote" ||
+            toolQueueName(tool.binding.target) !== job.queueName ||
+            tool.fingerprint !== call.fingerprint ||
+            tool.manifest.validationCostMicros !== call.validationCostMicros ||
+            job.timeoutMs !== tool.manifest.timeoutMs ||
+            job.idempotencyKey !== `tool:${record.id}:${tool.fingerprint}`
+          )
+            throw new ToolError("remote_binding_mismatch");
+          registry.validate(tool, "input", call.input);
+          cost = tool.manifest.maximumCostMicros;
+
+          if (result) {
+            registry.validate(tool, "output", result.output);
+            if (
+              !Number.isSafeInteger(result.costMicros) ||
+              result.costMicros < 0 ||
+              result.costMicros > cost
+            )
+              throw new ToolError("invalid_cost");
+            cost = result.costMicros;
+            basis = "actual";
+          } else if (job.status === "Completed") throw new ToolError("remote_result_missing");
+        }
       } catch (error) {
         outcome = "failed";
         code = error instanceof ToolError ? safeErrorCode(error.code) : "remote_binding_mismatch";

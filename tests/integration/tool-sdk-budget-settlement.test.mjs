@@ -360,8 +360,13 @@ test(
       };
       /** Fresh OS coordinators race three in-process ones, all released together. Every one must
        * finish its recovery, and nothing recovers again before the caller checks durable state. */
-      const recoverConcurrently = async (m, id, inProcess = false) => {
-        const fresh = [0, 1].map(() =>
+      const recoverConcurrently = async (
+        manifests,
+        id,
+        inProcess = false,
+        coordinators = [executor, executor, executor],
+      ) => {
+        const fresh = manifests.map((m) =>
           spawn("tool-coordinator.cjs", {
             mode: inProcess ? "recover" : "recover-concurrent",
             manifest: m,
@@ -378,9 +383,7 @@ test(
           for (const c of fresh) c.release();
         }
         const reported = await Promise.all([
-          executor.recover(),
-          executor.recover(),
-          executor.recover(),
+          ...coordinators.map((c) => c.recover()),
           ...fresh.map(async (c) => {
             assert.deepEqual(await c.ended, { code: 0, signal: null });
             const failures = c.messages.filter((m) => /error/.test(m.stage));
@@ -393,7 +396,7 @@ test(
         // An admission is claimed under its row lock by exactly one coordinator. Coordinators
         // that settle the same terminal Job all report the one durable settlement.
         if (inProcess) assert.equal(claims.flat().length, 1);
-        else for (const claim of claims.slice(3)) assert.equal(claim.length, 1);
+        else for (const claim of claims.slice(coordinators.length)) assert.equal(claim.length, 1);
         for (const row of claims.flat()) assert.deepEqual(row, durable);
       };
       const startCount = async (id) =>
@@ -533,7 +536,7 @@ test(
           }, "denied job");
           assert.equal((await audit.get(id)).outcome, "running");
           assert.deepEqual(await history(id), [opened]);
-          await recoverConcurrently(plain, id);
+          await recoverConcurrently([plain, plain], id);
           await assertSettled(id, project, { ...notStarted, outcome: "failed", code: "denied" });
           assert.equal(effects, first);
         },
@@ -769,7 +772,7 @@ test(
               assert.deepEqual(await history(id), [opened]);
               assert.equal(await exposure(project), RESERVED);
             }
-            await recoverConcurrently(local, id, true);
+            await recoverConcurrently([local, local], id, true);
             const row = await assertSettled(
               id,
               project,
@@ -827,7 +830,7 @@ test(
         m,
         mode,
         leaseMs,
-        { cost = RESERVED, charge = m.validationCostMicros } = {},
+        { cost = RESERVED, charge = m.validationCostMicros, bound = {} } = {},
       ) => {
         const id = newId(),
           ownerId = newId(),
@@ -859,7 +862,7 @@ test(
         await audit.reserve(id, project, cost, ownerId);
         if (mode === "remote") {
           const { fingerprint } = registry.lookup(m.name, m.version);
-          await calls.put({
+          const terms = {
             executionId: id,
             callerId: owner,
             projectId: project,
@@ -869,8 +872,14 @@ test(
             fingerprint,
             input,
             inputHash: contentHash(input),
-            ...(charge === undefined ? {} : { validationCostMicros: charge }),
-          });
+            queueName: "tools-media-v1",
+            timeoutMs: m.timeoutMs,
+            validationCostMicros: charge,
+            ...bound,
+          };
+          // JSON has no undefined: an undeclared or withheld term is absent.
+          for (const key of Object.keys(terms)) if (terms[key] === undefined) delete terms[key];
+          await calls.put(terms);
           await audit.attachJob(id, id, ownerId);
           const queued = Job.create(
             jobId(id),
@@ -898,9 +907,9 @@ test(
       const failJob = (id, reason) => endJob(id, (job, at) => job.fail(at, reason));
       const receipt = { code: "invalid_input", costMicros: CHARGE };
       /** One acknowledged start whose rejection receipt is committed while its Job still runs. */
-      const admitRejected = async () => {
+      const admitRejected = async (options) => {
         const project = await newProject();
-        const { id } = await admit(project, checked, "remote", 20000);
+        const { id } = await admit(project, checked, "remote", 20000, options);
         await calls.noteCleanup(id, "unconfirmed");
         await calls.noteCleanup(id, "succeeded");
         await calls.reject(id, receipt);
@@ -1105,36 +1114,214 @@ test(
         await audit.finish(id, "failed", "remote_failed", RESERVED);
       });
 
-      check("a new default after admission never reprices a retry or a settlement", async () => {
-        const changed = new ToolRegistry();
-        changed.register(
-          { ...checked, validationCostMicros: 5 * CHARGE },
-          { mode: "remote", target: "media" },
-        );
-        const upgraded = executorFor(audit, changed);
-        const mismatch = { outcome: "failed", code: "remote_binding_mismatch" };
+      const registryWith = (change, target = "media") => {
+        const other = new ToolRegistry();
+        other.register({ ...checked, ...change }, { mode: "remote", target });
+        return other;
+      };
+      const repriced = { ...checked, validationCostMicros: 5 * CHARGE };
+      const upgraded = executorFor(audit, registryWith(repriced));
+      const registryless = executorFor(audit, new ToolRegistry());
+      const mismatch = { outcome: "failed", code: "remote_binding_mismatch" };
 
+      /** The real worker ends the Job on a rejection; its coordinator is lost before settlement. */
+      const rejectedBeforeSettlement = async ({ sigkill = false } = {}) => {
+        const project = await newProject(),
+          first = effects;
+        remoteTool = refuse();
+        try {
+          if (sigkill) {
+            const child = spawn("tool-coordinator.cjs", {
+              mode: "execute",
+              manifest: checked,
+              call: callFor(project, checked),
+            });
+            const paused = () => child.messages.some((m) => m.stage === "before-finish");
+            await until(async () => paused() || (await work(), paused()), "settlement pause");
+            await child.kill();
+          } else {
+            const lost = Object.create(audit);
+            lost.finish = async () => {
+              throw new Error("coordinator lost");
+            };
+            const { error } = await consumeUntilSettled(
+              outcomeOf(executorFor(lost).execute(callFor(project, checked))),
+            );
+            assert.equal(error?.code, "audit_recovery_failed");
+          }
+        } finally {
+          remoteTool = echo;
+        }
+        const { id, outcome } = await only(project);
+        assert.equal(outcome, "running");
+        assert.deepEqual(await history(id), [opened]);
+        assert.deepEqual(await calls.rejection(id), receipt);
+        const job = await jobs.findById(jobId(id));
+        assert.equal(job.status, "Failed");
+        assert.equal(job.failureReason, "invalid_input");
+        return {
+          id,
+          /** F 1000 to V 100 at the Job's own time, unchanged by replay under any registry. */
+          assertCharged: async () => {
+            const row = await assertSettled(id, project, {
+              ...validation,
+              outcome: "failed",
+              code: "invalid_input",
+            });
+            const entries = await history(id);
+            assert.equal(entries[1].previous - entries[1].cost, 900);
+            assert.equal(row.finishedAtMs, Number(job.updatedAt));
+            for (const replay of [upgraded, registryless, executor]) {
+              await replay.recover();
+              assert.deepEqual(await audit.get(id), row);
+              assert.deepEqual(await history(id), entries);
+            }
+            assert.equal(effects, first + 1);
+            assert.equal(await startCount(id), 1);
+            assert.equal((await jobs.listAttempts(id)).length, 1);
+          },
+        };
+      };
+
+      check(
+        "QA-FUQF20B-1: a terminal rejection settles alike under every recovery registry",
+        async () => {
+          for (const coordinator of [
+            executor,
+            upgraded,
+            executorFor(audit, registryWith({ timeoutMs: 5000 }, "ai")),
+            registryless,
+          ]) {
+            const { id, assertCharged } = await rejectedBeforeSettlement();
+            const recovered = await coordinator.recover();
+            assert.deepEqual(
+              recovered.map((r) => r.id),
+              [id],
+            );
+            await assertCharged();
+          }
+        },
+      );
+
+      check(
+        "QA-FUQF20B-1: old, new and registryless coordinators race one rejection after coordinator SIGKILL",
+        async () => {
+          for (let round = 0; round < 2; round++) {
+            const { id, assertCharged } = await rejectedBeforeSettlement({ sigkill: true });
+            await recoverConcurrently([checked, repriced], id, false, [
+              executor,
+              upgraded,
+              registryless,
+            ]);
+            await assertCharged();
+          }
+        },
+      );
+
+      check("QA-FUQF20B-1: a receipt with a wrong or missing binding keeps F", async () => {
+        for (const bound of [
+          { fingerprint: registry.lookup(plain.name, plain.version).fingerprint },
+          { queueName: "tools-ai-v1" },
+          { timeoutMs: checked.timeoutMs + 1 },
+          { name: plain.name },
+          { callerId: newId() },
+          // Admitted without the terms: they are not taken from today's registry.
+          { queueName: undefined, timeoutMs: undefined },
+        ])
+          for (const coordinator of [executor, upgraded, registryless]) {
+            const { project, id } = await admitRejected({ bound });
+            await failJob(id, "invalid_input");
+            await coordinator.recover();
+            await assertSettled(id, project, { ...retained, ...mismatch, cleanup: "succeeded" });
+          }
+        // The bound terms cannot be edited afterwards, not even together with a matching hash.
+        const { id } = await admitRejected();
+        const call = { ...(await calls.get(id)), validationCostMicros: 1 };
+        for (const [sql, values] of [
+          ["call=$2::jsonb,binding_hash=$3", [JSON.stringify(call), contentHash(call)]],
+          ["call=$2::jsonb", [JSON.stringify(call)]],
+          ["binding_hash=$2", [contentHash(call)]],
+        ])
+          await assert.rejects(
+            pool.query(`UPDATE tool_remote_calls SET ${sql} WHERE execution_id=$1`, [
+              id,
+              ...values,
+            ]),
+            /remote_binding_immutable/,
+          );
+        assert.equal((await calls.get(id)).validationCostMicros, CHARGE);
+        await audit.finish(id, "failed", "remote_failed", RESERVED);
+      });
+
+      check("QA-FUQF20B-1: a receipt without its own terminal failure keeps F", async () => {
+        const cancelJobRow = (id) => endJob(id, (job, at) => job.cancel(at));
+        const failed = (reason) => (id) => failJob(id, reason);
+        const cancelled = { outcome: "cancelled", code: "cancelled" };
+        const denied = { outcome: "failed", code: "denied" };
+        const timedOut = { outcome: "timed_out", code: "timed_out" };
+        for (const [coordinator, end, expected] of [
+          [executor, failed("denied"), denied],
+          [upgraded, failed("denied"), mismatch],
+          [executor, cancelJobRow, cancelled],
+          [upgraded, cancelJobRow, mismatch],
+          [executor, failed("timed_out"), timedOut],
+          [registryless, failed("timed_out"), timedOut],
+          // A persisted timeout decides the outcome even when the Job then fails on input.
+          ...[executor, upgraded, registryless].map((c) => [
+            c,
+            async (id) => {
+              await audit.requestStop(id, "timed_out");
+              await failJob(id, "invalid_input");
+            },
+            timedOut,
+          ]),
+        ]) {
+          const { project, id } = await admitRejected();
+          // The Job is still Running: its receipt settles nothing yet.
+          await coordinator.recover();
+          assert.equal((await audit.get(id)).outcome, "running");
+          assert.deepEqual(await history(id), [opened]);
+          await end(id);
+          await coordinator.recover();
+          await assertSettled(id, project, { ...retained, ...expected, cleanup: "succeeded" });
+        }
+      });
+
+      check("QA-FUQF20B-1: a retry on a changed worker ends the receipt's discount", async () => {
+        const project = await newProject(),
+          first = effects;
+        const worker = spawn("tool-worker.cjs", {
+          manifest: checked,
+          rejectInput: true,
+          pause: "after-receipt",
+        });
+        const outcome = outcomeOf(executor.execute(callFor(project, checked)));
+        await worker.reached("after-receipt");
+        await worker.kill();
+        const { error } = await consumeUntilSettled(
+          outcome,
+          depsFor(consumerFor(calls, registryWith(repriced))),
+        );
+        assert.equal(error?.code, "remote_binding_mismatch");
+        const { id } = await only(project);
+        assert.deepEqual(await calls.rejection(id), receipt);
+        assert.equal(await startCount(id), 1);
+        assert.equal(effects, first);
+        await assertSettled(id, project, { ...retained, ...mismatch, cleanup: "succeeded" });
+      });
+
+      check("a new default after admission never reprices a retry or a settlement", async () => {
         const past = await admitRejected();
         await failJob(past.id, "invalid_input");
         await audit.finish(past.id, "failed", "invalid_input", RESERVED);
         const before = [await audit.get(past.id), await history(past.id)];
-
-        // A receipt from before the change: neither the old nor the new discount applies.
-        const open = await admitRejected();
-        await failJob(open.id, "invalid_input");
-        await upgraded.recover();
-        await assertSettled(open.id, open.project, {
-          ...retained,
-          ...mismatch,
-          cleanup: "succeeded",
-        });
 
         // A queued call from before the change: the new worker refuses it before any start.
         const project = await newProject(),
           first = effects;
         const { error } = await consumeUntilSettled(
           outcomeOf(executor.execute(callFor(project, checked))),
-          depsFor(consumerFor(calls, changed)),
+          depsFor(consumerFor(calls, registryWith(repriced))),
         );
         assert.equal(error?.code, "remote_binding_mismatch");
         assert.equal(effects, first);

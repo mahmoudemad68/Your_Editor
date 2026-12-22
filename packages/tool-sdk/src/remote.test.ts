@@ -85,6 +85,8 @@ async function setup(
     fingerprint,
     input: call.input,
     inputHash: contentHash(call.input),
+    queueName: "tools-media-v1",
+    timeoutMs: m.timeoutMs,
     ...(options.charge === undefined ? {} : { validationCostMicros: options.charge }),
     ...options.bound,
   });
@@ -210,14 +212,18 @@ test("a receipt committed after the lookup is returned instead of a second start
   assert.deepEqual(s.calls.log, []);
   assert.deepEqual(s.calls.receipt, { code: "invalid_input", costMicros: 3 });
 });
-test("admission binds the declared validation charge and the manifest fingerprint", async () => {
+test("admission binds the charge, fingerprint, queue and timeout before the Job exists", async () => {
   for (const charge of [undefined, 3]) {
     const s = await setup(refuse, charge === undefined ? {} : { charge });
-    const queued: { payload: unknown }[] = [];
+    const queued: { payload: unknown; queueName: string; timeoutMs: number }[] = [];
+    let boundAtEnqueue: RemoteCall | undefined;
     const dispatcher = new QueueToolDispatcher(
       { findById: async () => null } as unknown as JobRepository,
       {
-        enqueue: async (input) => void queued.push(input),
+        enqueue: async (input) => {
+          boundAtEnqueue = await s.calls.get();
+          queued.push(input);
+        },
         cancel: async () => undefined,
       },
       s.calls,
@@ -233,14 +239,72 @@ test("admission binds the declared validation charge and the manifest fingerprin
     });
     await assert.rejects(run.result, { code: "remote_missing" });
     const bound = await s.calls.get();
+    assert.deepEqual(boundAtEnqueue, bound);
+    assert.equal(bound.queueName, "tools-media-v1");
+    assert.equal(bound.timeoutMs, s.tool.manifest.timeoutMs);
+    assert.equal(queued[0]!.queueName, bound.queueName);
+    assert.equal(queued[0]!.timeoutMs, bound.timeoutMs);
     assert.equal(bound.validationCostMicros, charge);
     assert.equal("validationCostMicros" in bound, charge !== undefined);
     assert.equal(bound.fingerprint, s.tool.fingerprint);
-    // The charge is not queue input: only the hash-bound private call carries it.
+    // The terms are not queue payload: only the hash-bound private call carries it.
     assert.deepEqual(queued[0]!.payload, { schemaVersion: 1, executionId });
   }
 });
-test("a policy change after admission cannot start, reprice or reuse the old execution", async () => {
+type Setup = Awaited<ReturnType<typeof setup>>;
+/** A fresh coordinator that finds this execution's terminal Job after the admitting one died. */
+async function reconcile(
+  s: Setup,
+  registry: ToolRegistry,
+  change: { job?: Record<string, unknown>; record?: Partial<ExecutionRecord> } = {},
+): Promise<ExecutionRecord> {
+  const record = { ...(await s.audit.get(executionId))!, ...change.record };
+  class Pending extends MemoryAudit {
+    override async pendingRemote(): Promise<readonly ExecutionRecord[]> {
+      return [record];
+    }
+  }
+  const audit = new Pending();
+  await audit.begin(record);
+  const job = {
+    id: executionId,
+    status: "Failed",
+    failureReason: "invalid_input",
+    jobType: "tool.execute.v1",
+    queueName: "tools-media-v1",
+    idempotencyKey: `tool:${executionId}:${s.tool.fingerprint}`,
+    payload: { schemaVersion: 1, executionId },
+    subject: { kind: "project", projectId: call.projectId },
+    timeoutMs: s.tool.manifest.timeoutMs,
+    updatedAt: 1n,
+    ...change.job,
+  };
+  const [settled] = await new QueueToolDispatcher(
+    { findById: async () => job } as unknown as JobRepository,
+    { enqueue: async (_: unknown) => undefined, cancel: async () => undefined },
+    s.calls,
+    audit,
+  ).reconcile(registry, 1);
+  return settled!;
+}
+const registryOf = (change: Parameters<typeof manifest>[0], target: "media" | "ai" = "media") => {
+  const registry = new ToolRegistry();
+  registry.register(manifest(change), { mode: "remote", target });
+  return registry;
+};
+const assertKept = (record: ExecutionRecord, code: string) => {
+  assert.equal(record.outcome, code === "timed_out" ? "timed_out" : "failed");
+  assert.equal(record.code, code);
+  assert.equal(record.costMicros, 10);
+  assert.equal(record.costBasis, "reserved");
+};
+const rejected = async (bound: Partial<RemoteCall> = {}) => {
+  const s = await setup(refuse, { charge: 3, bound });
+  s.calls.receipt = { code: "invalid_input", costMicros: 3 };
+  return s;
+};
+
+test("a policy change after admission cannot start or reuse the old execution", async () => {
   const admitted = await setup(refuse, { charge: 3 });
   for (const bound of [
     // The deployed manifest declares 5; the call was admitted at 3.
@@ -253,37 +317,94 @@ test("a policy change after admission cannot start, reprice or reuse the old exe
     await assert.rejects(s.handle(), { code: "remote_binding_mismatch" });
     assert.equal(s.effects(), 0);
     assert.deepEqual(s.calls.receipt, { code: "invalid_input", costMicros: 3 });
-
-    // Reconciliation reports the mismatch too, so settlement keeps the reservation.
-    const record = (await s.audit.get(executionId))!;
-    class Pending extends MemoryAudit {
-      override async pendingRemote(): Promise<readonly ExecutionRecord[]> {
-        return [record];
-      }
-    }
-    const audit = new Pending();
-    await audit.begin(record);
-    const job = {
-      id: executionId,
-      status: "Failed",
-      failureReason: "invalid_input",
-      jobType: "tool.execute.v1",
-      queueName: "tools-media-v1",
-      idempotencyKey: `tool:${executionId}:${s.tool.fingerprint}`,
-      payload: { schemaVersion: 1, executionId },
-      subject: { kind: "project", projectId: call.projectId },
-      timeoutMs: s.tool.manifest.timeoutMs,
-      updatedAt: 1n,
-    };
-    const [settled] = await new QueueToolDispatcher(
-      { findById: async () => job } as unknown as JobRepository,
-      { enqueue: async (_: unknown) => undefined, cancel: async () => undefined },
-      s.calls,
-      audit,
-    ).reconcile(s.registry, 1);
-    assert.equal(settled!.outcome, "failed");
-    assert.equal(settled!.code, "remote_binding_mismatch");
-    assert.equal(settled!.costMicros, 10);
-    assert.equal(settled!.costBasis, "reserved");
+    // That retry ended the Job, so its receipt no longer explains the outcome.
+    const job = { failureReason: "remote_binding_mismatch" };
+    assertKept(await reconcile(s, s.registry, { job }), "remote_binding_mismatch");
   }
+});
+test("a terminal rejection keeps its outcome under every registry", async () => {
+  // The repository prices it under the audit lock; see tests/integration.
+  const s = await rejected();
+  const settled = [];
+  for (const registry of [
+    s.registry,
+    registryOf({ validationCostMicros: 5 }),
+    registryOf({ validationCostMicros: 3, timeoutMs: 2000 }, "ai"),
+    registryOf({
+      validationCostMicros: 3,
+      inputSchema: { type: "object", additionalProperties: false, required: [], properties: {} },
+    }),
+    new ToolRegistry(),
+  ])
+    settled.push(await reconcile(s, registry));
+  for (const record of settled) {
+    assert.equal(record.outcome, "failed");
+    assert.equal(record.code, "invalid_input");
+    assert.equal(record.finishedAtMs, 1);
+    assert.deepEqual(record, settled[0]);
+  }
+  assert.equal(s.effects(), 0);
+});
+test("a terminal rejection must match every term bound at admission", async () => {
+  for (const bound of [
+    { executionId: ids.tool },
+    { callerId: ids.viewer },
+    { projectId: ids.tool },
+    { name: "test.other" },
+    { version: "2.0.0" },
+    { fingerprint: "0".repeat(64) },
+    { inputHash: "0".repeat(64) },
+    { input: { text: "changed" } },
+    { queueName: "tools-ai-v1" },
+    { timeoutMs: 999 },
+  ]) {
+    const s = await rejected(bound);
+    assertKept(await reconcile(s, s.registry), "remote_binding_mismatch");
+  }
+  const s = await rejected();
+  for (const job of [
+    { id: ids.tool },
+    { jobType: "tool.other.v1" },
+    { queueName: "tools-ai-v1" },
+    { timeoutMs: 999 },
+    { idempotencyKey: `tool:${executionId}:other` },
+    { payload: { schemaVersion: 1, executionId: ids.tool } },
+    { payload: { schemaVersion: 1, executionId, extra: 1 } },
+    { subject: { kind: "project", projectId: ids.tool } },
+  ])
+    assertKept(await reconcile(s, s.registry, { job }), "remote_binding_mismatch");
+});
+test("terms missing from the call are not taken from the current registry", async () => {
+  for (const term of ["queueName", "timeoutMs"] as const) {
+    const s = await rejected();
+    const { [term]: _missing, ...bound } = await s.calls.get();
+    await s.calls.put(bound);
+    assertKept(await reconcile(s, s.registry), "remote_binding_mismatch");
+  }
+});
+test("only a matching receipt on a failed Job skips the current registry", async () => {
+  const other = registryOf({ validationCostMicros: 5 });
+  for (const [receipt, job] of [
+    [null, {}],
+    [{ code: "invalid_input", costMicros: 4 }, {}],
+    [{ code: "invalid_input", costMicros: 3 }, { failureReason: "denied" }],
+    [
+      { code: "invalid_input", costMicros: 3 },
+      { status: "Cancelled", failureReason: null },
+    ],
+  ] as const) {
+    const s = await rejected();
+    s.calls.receipt = receipt;
+    assertKept(await reconcile(s, other, { job }), "remote_binding_mismatch");
+  }
+  const stored = await rejected();
+  stored.calls.stored = { output: call.input, costMicros: 1 };
+  assertKept(await reconcile(stored, other), "remote_binding_mismatch");
+  // A persisted timeout still decides the outcome of a rejected execution.
+  const stopped = await rejected();
+  for (const registry of [stopped.registry, other])
+    assertKept(
+      await reconcile(stopped, registry, { record: { stopCode: "timed_out" } }),
+      "timed_out",
+    );
 });
