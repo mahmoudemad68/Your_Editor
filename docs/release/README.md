@@ -100,7 +100,10 @@ A `503` for a write does not say whether it committed. If the connection was los
 
 - Keep `DATABASE_STATEMENT_TIMEOUT_MS` above 3000. Caption edits and exports set `lock_timeout` to 3 seconds and rely on it firing first.
 - Startup migrations run on a separate connection with no statement timeout, because a table rebuild can be slow. Connecting is still bounded, so the API exits if PostgreSQL does not answer at startup.
-- Multipart upload requests wait for the upload session's advisory lock by polling, so a long completion is not cut off. Each poll is bounded like any other statement.
+- These variables are the only source of the two limits. `statement_timeout` and `query_timeout` parameters in `DATABASE_URL` are ignored, as is a `statement_timeout` inside its `options`; every other URL parameter still applies. Migrations also ignore `lock_timeout` and `idle_in_transaction_session_timeout` from the URL or the database role.
+- An operation that must wait longer declares its own limits with `beginWithBudget` in `apps/api/src/infrastructure/database-pool.ts`. It sets PostgreSQL's limits and the API's own together, for one transaction, up to 60 seconds.
+- Multipart upload requests use it to wait up to 10 seconds for the upload session's advisory lock, then answer `503`. If PostgreSQL stops answering during that wait, the request can take 11 seconds to fail. A completion that already holds the lock is not limited.
+- Job events are published through a separate pool of two connections with fixed 250 ms limits. The workers share that code, so it is not built by the API's pool factory; in the API it takes the factory's cleaned URL.
 - `cleanup-upload-sessions.js` uses the same limits and exits nonzero when one is reached.
 - `statement_timeout` is sent as a connection startup parameter. PgBouncer rejects that unless its `ignore_startup_parameters` lists `statement_timeout`; with it ignored, only the API's own limit (the statement timeout plus 500 ms) applies.
 - The workers have their own limits and do not read these variables.
