@@ -8,6 +8,7 @@ import { createApiApplication } from "../create-api-application.js";
 import { InMemoryProjectRepository } from "../application/in-memory-project-repository.js";
 import { InMemoryMediaAssetRepository } from "../application/in-memory-media-repository.js";
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { ObjectStorageUnavailable } from "../application/upload-errors.js";
 import { instant, projectId, mediaAssetId } from "@editagent/domain";
 import { ProjectExceptionFilter } from "./project-exception.filter.js";
@@ -186,4 +187,43 @@ test("known storage 502 retains its contract and logs a safe classification once
   assert.equal(status, 502);
   assert.equal(logs.length, 1);
   assert.equal(JSON.parse(logs[0]!).errorCode, "object_storage_unavailable");
+});
+
+test("a database outage is a safe 503 problem and logs a safe classification once", () => {
+  bindCorrelationId("web-request-2");
+  const { logger, logs } = capturedLogger();
+  let status = 0;
+  let contentType = "";
+  let body: unknown;
+  const failure = new DatabaseUnavailable(new Error(CANARIES.join("\n")));
+  new ProjectExceptionFilter(logger).catch(failure, {
+    switchToHttp: () => ({
+      getResponse: () => ({
+        status(code: number) {
+          status = code;
+          return {
+            type(value: string) {
+              contentType = value;
+            },
+            json(payload: unknown) {
+              body = payload;
+            },
+          };
+        },
+      }),
+    }),
+  } as never);
+  assert.equal(status, 503);
+  assert.equal(contentType, "application/problem+json");
+  assert.deepEqual(body, {
+    type: "about:blank",
+    title: "Service Unavailable",
+    status: 503,
+    detail: "The service is temporarily unavailable. Try again shortly.",
+    traceId: "web-request-2",
+  });
+  assert.equal(logs.length, 1);
+  assert.equal(JSON.parse(logs[0]!).errorCode, "database_unavailable");
+  for (const canary of CANARIES)
+    assert.equal((JSON.stringify(body) + logs.join("")).includes(canary), false);
 });

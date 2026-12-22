@@ -9,7 +9,7 @@ import {
   userId,
   mediaAssetId,
 } from "@editagent/domain";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { UploadObjectMismatch } from "../application/upload-errors.js";
 
 type SessionRow = {
@@ -50,6 +50,26 @@ async function reserve(pool: Pool): Promise<() => void> {
     else gate.active--;
   };
 }
+const LOCK_POLL_MS = [25, 50, 100, 250] as const;
+
+/**
+ * Waits as long as the current holder needs: completing a large object can take
+ * longer than any statement timeout. A blocking pg_advisory_lock would be
+ * cancelled by that timeout, so this polls with short statements instead. Each
+ * poll is bounded, so a waiter still fails fast when PostgreSQL stops answering.
+ */
+async function acquireSessionLock(client: PoolClient, id: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    const result = await client.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtextextended($1,123)) AS locked",
+      [id],
+    );
+    if (result.rows[0]?.locked === true) return;
+    const delay = LOCK_POLL_MS[Math.min(attempt, LOCK_POLL_MS.length - 1)];
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
 export class PostgresUploadSessionRepository implements UploadSessionRepository {
   constructor(private readonly pool: Pool) {
     const max = pool.options.max ?? 10;
@@ -101,10 +121,13 @@ export class PostgresUploadSessionRepository implements UploadSessionRepository 
     action: (upload: LockedUpload | null) => Promise<T>,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let held = false;
+    let released = false;
     try {
       // Session advisory lock survives the short writes below, including a crash
       // between provider completion and MediaAsset publication. No long transaction.
-      await client.query("SELECT pg_advisory_lock(hashtextextended($1,123))", [id]);
+      await acquireSessionLock(client, id);
+      held = true;
       const loaded = await client.query<SessionRow>("SELECT * FROM upload_sessions WHERE id=$1", [
         id,
       ]);
@@ -178,9 +201,13 @@ export class PostgresUploadSessionRepository implements UploadSessionRepository 
       });
     } finally {
       try {
-        await client.query("SELECT pg_advisory_unlock(hashtextextended($1,123))", [id]);
+        if (held) {
+          await client.query("SELECT pg_advisory_unlock(hashtextextended($1,123))", [id]);
+          released = true;
+        }
       } finally {
-        client.release();
+        // Closing the connection frees a lock whose release was not confirmed.
+        client.release(!released);
       }
     }
   }

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { ConfigurationError, loadApiConfig } from "./config.js";
+import { createDatabasePool } from "./database-pool.js";
 
 const databaseUrl = "postgresql://editagent:editagent-dev-password@postgres:5432/editagent";
 
@@ -68,6 +69,20 @@ test("a present database URL is returned unchanged", () => {
   assert.equal(config.objectStorage.presignTtlSeconds, 900);
   assert.equal(config.authJwtSecret, "local-development-jwt-secret-32chars");
   assert.equal(config.authCookieSecure, true);
+});
+
+test("the API pool is always bounded, and an unbounded setting stops startup", () => {
+  const config = loadApiConfig(apiEnv);
+  assert.equal(config.databaseConnectTimeoutMs, 2_000);
+  assert.equal(config.databaseStatementTimeoutMs, 4_000);
+  const { options } = createDatabasePool(config);
+  assert.equal(options.connectionTimeoutMillis, 2_000);
+  assert.equal(options.statement_timeout, 4_000);
+  assert.equal(options.query_timeout, 4_500);
+  assert.throws(
+    () => loadApiConfig({ ...apiEnv, DATABASE_STATEMENT_TIMEOUT_MS: "0" }),
+    /DATABASE_STATEMENT_TIMEOUT_MS must be a whole number of milliseconds from 100 through 60000/,
+  );
 });
 
 test("render catalog identity is optional and strictly operator configured", () => {

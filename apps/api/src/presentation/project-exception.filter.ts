@@ -5,6 +5,7 @@ import { RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
 import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "../application/project-access.js";
 import {
   ObjectStorageUnavailable,
@@ -105,6 +106,19 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     if (exception instanceof ObjectStorageUnavailable) {
       this.logFailure(502, "object_storage_unavailable");
       response.status(502).json({ statusCode: 502, message: exception.message });
+      return;
+    }
+    if (exception instanceof DatabaseUnavailable) {
+      const traceId = this.logFailure(503, "database_unavailable");
+      const sent = response.status(503);
+      sent.type?.("application/problem+json");
+      sent.json({
+        type: "about:blank",
+        title: "Service Unavailable",
+        status: 503,
+        detail: "The service is temporarily unavailable. Try again shortly.",
+        traceId,
+      });
       return;
     }
     if (exception instanceof DomainError) {
