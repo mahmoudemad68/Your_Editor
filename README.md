@@ -22,7 +22,7 @@ accepted those ADRs on 2026-09-29 through PR #2.
 
 ## Prerequisites
 
-- Node.js 22.23.2 (see `.nvmrc`). `package.json` `engines` accepts `>=22.14.0 <23` and `engine-strict` rejects anything outside that range. The pin stops a major-only selector from choosing 22.0–22.13.
+- Node.js 22.24.0 (see `.nvmrc`). `package.json` `engines` accepts `>=22.14.0 <23` and `engine-strict` rejects anything outside that range. The pin stops a major-only selector from choosing 22.0–22.13.
 - pnpm 10.33 (see `packageManager` in `package.json`). Enable it with Corepack:
   `corepack enable && corepack prepare pnpm@10.33.3 --activate`
 - [uv](https://docs.astral.sh/uv/) for the Python AI worker. uv installs CPython 3.11 from `workers/ai-worker/.python-version`.
