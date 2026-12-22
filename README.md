@@ -80,7 +80,7 @@ Copy `.env.example` to `.env` only when you need to override a development place
 
 `make up-gpu` needs the NVIDIA container runtime. The default `docker compose up` path does not. Details are in [infra/README.md](infra/README.md).
 
-The API exits immediately when `DATABASE_URL` is missing. The risk register and threat model are in [docs/security](docs/security/README.md).
+The API exits immediately when `DATABASE_URL` is missing. `DATABASE_CONNECT_TIMEOUT_MS` and `DATABASE_STATEMENT_TIMEOUT_MS` bound how long it waits for PostgreSQL; see [API behaviour while PostgreSQL is unavailable](docs/release/README.md#api-behaviour-while-postgresql-is-unavailable). The risk register and threat model are in [docs/security](docs/security/README.md).
 
 ## Commands
 

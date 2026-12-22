@@ -146,6 +146,8 @@ background service. Provision the hourly schedule before production; without it,
 abandoned provider parts are not reclaimed automatically. A database restart or
 API restart does not lose session/part rows. PostgreSQL advisory session locks
 serialize mutations/completion across API processes without a long transaction.
+Waiters poll `pg_try_advisory_lock` at most every 250 ms instead of blocking in one
+statement, so the API statement timeout does not cut off a wait for a long completion.
 The completed-part count is a cache; individual UploadPart rows are authoritative.
 
 Multipart repository operations share a per-pool concurrency gate (at most four,

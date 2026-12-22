@@ -84,3 +84,23 @@ TS Pino/AI structlog output JSON with service, level/message and request/job cor
 | ai-worker     | :3200/health | :3200/ready | PostgreSQL + Redis          | /ready        |
 
 Liveness stays 200 during dependency failure. Readiness 503 reports inability to accept useful work. SeaweedFS/Postgres/Redis retain their accepted native probes; they do not expose application RFC7807 routes. GPU AI uses the same health/readiness behavior and is not required for staging CPU deployment.
+
+### API behaviour while PostgreSQL is unavailable
+
+The API bounds both ways a request can wait for PostgreSQL. The settings are validated at startup; a value outside 100 through 60000 stops the process.
+
+| Variable                        | Default | Bounds                                                                                               |
+| ------------------------------- | ------: | ---------------------------------------------------------------------------------------------------- |
+| `DATABASE_CONNECT_TIMEOUT_MS`   |    2000 | Opening a connection, or waiting for a free one in the pool                                          |
+| `DATABASE_STATEMENT_TIMEOUT_MS` |    4000 | One SQL statement. PostgreSQL cancels it; the API stops waiting 500 ms later if no answer comes back |
+
+Past either limit, or when the connection is refused or lost, the request gets `503` as `application/problem+json` with a `traceId`. The log line is `request.failed` with `errorCode: "database_unavailable"`; neither carries driver text, SQL or the connection URL. With the defaults a request normally fails within 2 seconds, or 4.5 seconds if its connection was already open when the outage began. A request that waited for a busy pool first and then hung can take the sum, 6.5 seconds. No restart is needed: the first request after PostgreSQL returns opens a new connection.
+
+A `503` for a write does not say whether it committed. If the connection was lost during `COMMIT`, the change may be stored, so reload before repeating it. A connection that timed out is closed, never reused, so its unfinished transaction is rolled back.
+
+- Keep `DATABASE_STATEMENT_TIMEOUT_MS` above 3000. Caption edits and exports set `lock_timeout` to 3 seconds and rely on it firing first.
+- Startup migrations run on a separate connection with no statement timeout, because a table rebuild can be slow. Connecting is still bounded, so the API exits if PostgreSQL does not answer at startup.
+- Multipart upload requests wait for the upload session's advisory lock by polling, so a long completion is not cut off. Each poll is bounded like any other statement.
+- `cleanup-upload-sessions.js` uses the same limits and exits nonzero when one is reached.
+- `statement_timeout` is sent as a connection startup parameter. PgBouncer rejects that unless its `ignore_startup_parameters` lists `statement_timeout`; with it ignored, only the API's own limit (the statement timeout plus 500 ms) applies.
+- The workers have their own limits and do not read these variables.
