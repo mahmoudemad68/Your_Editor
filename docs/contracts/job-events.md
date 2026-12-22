@@ -137,7 +137,10 @@ membership (Owner, Editor or Viewer). Missing, deleted and non-member Projects
 all use the existing identical 404 response. Unauthorized requests get 401;
 invalid identifiers get 400; unavailable subscriptions get 503. Authorization is
 checked again before each event and heartbeat, so revocation/deletion closes an
-active stream before subsequent delivery. No browser filtering is needed.
+active stream before subsequent delivery. The same check covers the session: once
+it signs out or is revoked, or the access token expires, the stream closes before
+the next event, and at the next heartbeat when idle. Refresh rotation does not
+close it. A session that ends during subscription gets 401 before any stream byte. No browser filtering is needed.
 
 Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-store`,
 `Connection: keep-alive`, `X-Accel-Buffering: no`. Events use `event: job`, `id:
