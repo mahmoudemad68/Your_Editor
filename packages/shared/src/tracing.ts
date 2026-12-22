@@ -12,7 +12,6 @@ export function startNoopTracing(serviceName: string): void {
     return;
   }
   started = true;
-  const provider = new BasicTracerProvider();
-  provider.register();
+  trace.setGlobalTracerProvider(new BasicTracerProvider());
   trace.getTracer(serviceName);
 }
