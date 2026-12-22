@@ -1,0 +1,213 @@
+@startuml schema_database_jobs_tools
+' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 2 of 4:
+' durable job history and tool execution audit.
+' Sources: apps/api/migrations/0005_jobs.sql:4, apps/api/migrations/0005_jobs.sql:34, apps/api/migrations/0005_jobs.sql:50,
+' apps/api/migrations/0012_job_event_sequence.sql:2, apps/api/migrations/0013_tool_executions.sql:2,
+' apps/api/migrations/0013_tool_executions.sql:21, apps/api/migrations/0013_tool_executions.sql:27,
+' apps/api/migrations/0014_tool_execution_recovery.sql:2, apps/api/migrations/0015_tool_publication_outbox.sql:3,
+' apps/api/migrations/0015_tool_publication_outbox.sql:6, apps/api/migrations/0015_tool_publication_outbox.sql:10,
+' apps/api/migrations/0015_tool_publication_outbox.sql:30, apps/api/migrations/0015_tool_publication_outbox.sql:43,
+' apps/api/migrations/0016_tool_admission_leases.sql:3, apps/api/migrations/0016_tool_admission_leases.sql:27,
+' apps/api/migrations/0016_tool_admission_leases.sql:48, apps/api/migrations/0017_tool_legacy_deadline_and_terminal_snapshot.sql:12,
+' apps/api/migrations/0019_media_analysis.sql:96, apps/api/migrations/0019_media_analysis.sql:107,
+' apps/api/migrations/0022_agent_runs.sql:65, apps/api/migrations/0022_agent_runs.sql:95
+' One of four schema files split by context for readability; see schema-database-core.puml.
+!pragma layout smetana
+title EditAgent PostgreSQL schema after migration 0024: jobs and tool executions
+hide circle
+
+package "Jobs" {
+  entity "jobs" as jobs {
+    id : uuid NOT NULL PK
+    queue_name : text NOT NULL
+    job_type : text NOT NULL
+    idempotency_key : text NOT NULL UK
+    status : text NOT NULL
+    subject_kind : text NOT NULL
+    subject_id : uuid NOT NULL
+    payload : jsonb NOT NULL
+    timeout_ms : integer NOT NULL
+    max_attempts : integer NOT NULL
+    attempt_count : integer NOT NULL
+    failure_reason : text NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    event_sequence : bigint NOT NULL DEFAULT 0
+    event_state_token : text NULL
+    event_progress_attempt : integer NOT NULL DEFAULT 0
+    event_progress_percentage : double precision NOT NULL DEFAULT 0
+    .. checks ..
+    status IN (Queued, Running, Completed, Failed, Retrying, Cancelled)
+    subject_kind IN ('project', 'media-asset', 'derived-asset')
+    subject_id has no FK: the subject is a tagged union
+    timeout_ms >= 1; max_attempts >= 1; attempt_count >= 0
+    event_sequence 0 to 9007199254740991; names not blank
+    .. triggers ..
+    tool_job_publication_intent (after insert, tool.execute.v1)
+    tool_job_terminal_fence (before update, tool.execute.v1)
+    analysis_derivation_intent (after insert, media.derive)
+    analysis_terminal_fence (before update, analysis.*.v1)
+    agent_job_state_fence (before insert or update, agent.run.v1)
+    .. indexes ..
+    jobs_pkey (id); jobs_idempotency_key_key (idempotency_key)
+    .. migrations ..
+    apps/api/migrations/0005_jobs.sql:4
+    apps/api/migrations/0012_job_event_sequence.sql:2
+    triggers: apps/api/migrations/0015_tool_publication_outbox.sql:30,
+    apps/api/migrations/0015_tool_publication_outbox.sql:43,
+    apps/api/migrations/0017_tool_legacy_deadline_and_terminal_snapshot.sql:12,
+    apps/api/migrations/0019_media_analysis.sql:96,
+    apps/api/migrations/0019_media_analysis.sql:107,
+    apps/api/migrations/0022_agent_runs.sql:95
+  }
+
+  entity "job_attempts" as job_attempts {
+    id : uuid NOT NULL PK
+    job_id : uuid NOT NULL FK jobs(id)
+    attempt_number : integer NOT NULL
+    status : text NOT NULL
+    started_at : bigint NOT NULL
+    finished_at : bigint NULL
+    reason : text NULL
+    .. constraints ..
+    UNIQUE (job_id, attempt_number)
+    attempt_number >= 1; status uses the jobs status list
+    finished_at IS NULL OR started_at <= finished_at
+    .. indexes ..
+    job_attempts_pkey (id)
+    job_attempts_job_id_attempt_number_key (job_id, attempt_number)
+    job_attempts_job_id (job_id, attempt_number)
+    .. migrations ..
+    apps/api/migrations/0005_jobs.sql:34
+  }
+
+  entity "job_dead_letters" as job_dead_letters {
+    job_id : uuid NOT NULL PK FK jobs(id)
+    reason : text NOT NULL
+    envelope : jsonb NOT NULL
+    created_at : bigint NOT NULL
+    .. checks ..
+    length(btrim(reason)) > 0
+    .. indexes ..
+    job_dead_letters_pkey (job_id)
+    .. migrations ..
+    apps/api/migrations/0005_jobs.sql:50
+  }
+}
+
+package "Tools" {
+  entity "tool_executions" as tool_executions {
+    id : uuid NOT NULL PK
+    schema_version : integer NOT NULL
+    caller_id : uuid NULL
+    project_id : uuid NULL
+    tool_name : text NULL
+    tool_version : text NULL
+    input_hash : text NULL
+    started_at_ms : bigint NOT NULL
+    finished_at_ms : bigint NULL
+    outcome : text NOT NULL
+    code : text NULL
+    cost_micros : bigint NOT NULL DEFAULT 0
+    job_id : uuid NULL
+    cleanup_status : text NOT NULL DEFAULT 'not_required'
+    cleanup_code : text NULL
+    stop_code : text NULL
+    cost_basis : text NOT NULL DEFAULT 'none'
+    admission_owner_id : uuid NULL
+    execution_mode : text NOT NULL DEFAULT 'unknown'
+    admission_deadline_at_ms : bigint NOT NULL
+    .. checks ..
+    caller_id, project_id and job_id have no FK
+    schema_version = 1; input_hash NULL or 64 hex
+    outcome IN (running, succeeded, rejected, failed, cancelled, timed_out)
+    (outcome = 'running') = (finished_at_ms IS NULL)
+    cleanup_status IN (not_required, succeeded, failed, unconfirmed)
+    cleanup_code NULL or cleanup_unconfirmed
+    stop_code NULL or IN ('cancelled', 'timed_out')
+    cost_basis IN ('actual', 'reserved', 'none'); cost_micros >= 0
+    execution_mode IN ('remote', 'in-process', 'unknown')
+    admission_deadline_at_ms > started_at_ms
+    .. triggers ..
+    tool_admission_identity_fence (before update)
+    agent_tool_admission_fence (before insert, agent step receipts)
+    .. indexes ..
+    tool_executions_pkey (id)
+    tool_executions_project (project_id, started_at_ms DESC, id)
+    tool_executions_caller (caller_id, started_at_ms DESC, id)
+    tool_executions_recovery (id)
+    WHERE outcome = 'running' AND job_id IS NOT NULL (partial)
+    tool_admission_recovery (admission_deadline_at_ms, id)
+    WHERE outcome = 'running' (partial)
+    .. migrations ..
+    apps/api/migrations/0013_tool_executions.sql:2
+    apps/api/migrations/0014_tool_execution_recovery.sql:2
+    apps/api/migrations/0015_tool_publication_outbox.sql:3
+    apps/api/migrations/0016_tool_admission_leases.sql:3
+    triggers: apps/api/migrations/0016_tool_admission_leases.sql:27,
+    apps/api/migrations/0022_agent_runs.sql:65
+  }
+
+  entity "tool_cost_reservations" as tool_cost_reservations {
+    execution_id : uuid NOT NULL PK FK tool_executions(id)
+    project_id : uuid NOT NULL
+    cost_micros : bigint NOT NULL
+    .. checks ..
+    cost_micros >= 0; project_id has no FK
+    trigger tool_reservation_admission_fence: identity is
+    immutable and the execution must still be admissible
+    .. indexes ..
+    tool_cost_reservations_pkey (execution_id)
+    .. migrations ..
+    apps/api/migrations/0013_tool_executions.sql:21
+    trigger: apps/api/migrations/0016_tool_admission_leases.sql:48
+  }
+
+  entity "tool_remote_calls" as tool_remote_calls {
+    execution_id : uuid NOT NULL PK FK tool_executions(id)
+    binding_hash : text NOT NULL
+    call : jsonb NOT NULL
+    result : jsonb NULL
+    cleanup_status : text NOT NULL DEFAULT 'not_required'
+    .. checks ..
+    cleanup_status IN (not_required, succeeded, failed, unconfirmed)
+    .. indexes ..
+    tool_remote_calls_pkey (execution_id)
+    .. migrations ..
+    apps/api/migrations/0013_tool_executions.sql:27
+    apps/api/migrations/0015_tool_publication_outbox.sql:6
+  }
+
+  entity "tool_job_publications" as tool_job_publications {
+    job_id : uuid NOT NULL PK FK jobs(id)
+    deadline_at_ms : bigint NOT NULL
+    lease_until_ms : bigint NOT NULL DEFAULT 0
+    published : boolean NOT NULL DEFAULT false
+    .. notes ..
+    Inserted by the jobs trigger for each tool.execute.v1 Job
+    .. indexes ..
+    tool_job_publications_pkey (job_id)
+    .. migrations ..
+    apps/api/migrations/0015_tool_publication_outbox.sql:10
+  }
+}
+
+jobs ||--o{ job_attempts : job_id
+jobs ||--o| job_dead_letters : job_id
+jobs ||--o| tool_job_publications : job_id
+tool_executions ||--o| tool_cost_reservations : execution_id
+tool_executions ||--o| tool_remote_calls : execution_id
+
+legend bottom left
+  Crow's foot: || exactly one, |o zero or one, o{ zero or many.
+  Lines are declared FOREIGN KEY constraints only.
+  Every FK here is ON DELETE NO ACTION, the PostgreSQL default.
+  NOT NULL / NULL is the column nullability; PK and UK mark key columns.
+  No enum or domain types exist: enumerations are text plus CHECK.
+  Times are integer epoch milliseconds (bigint).
+  jobs.subject_id, tool_executions.caller_id, project_id and job_id
+  hold identifiers without a FK; erd-data-model.puml shows their use.
+  Tables that reference jobs or tool_executions from other contexts
+  are drawn in schema-database-editing-analysis.puml.
+endlegend
+@enduml

@@ -1,0 +1,48 @@
+@startuml state_job_lifecycle
+' Sources: packages/domain/src/modules/jobs/job.ts:20, packages/domain/src/modules/jobs/job.ts:22,
+' packages/domain/src/modules/jobs/job.ts:25, packages/domain/src/modules/jobs/job.ts:118,
+' packages/domain/src/modules/jobs/job.ts:155, packages/domain/src/modules/jobs/job.ts:163,
+' packages/job-queue/src/application/run-job.ts:109, packages/job-queue/src/application/run-job.ts:115,
+' packages/job-queue/src/application/run-job.ts:185, packages/job-queue/src/application/run-job.ts:203,
+' packages/job-queue/src/application/run-job.ts:389, packages/job-queue/src/application/run-job.ts:426,
+' packages/job-queue/src/application/run-job.ts:464, packages/job-queue/src/infrastructure/bullmq-job-queue.ts:73,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:75,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:259,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_queue.py:269,
+' apps/api/src/application/inspection-job.ts:55, docs/contracts/job-events.md:57,
+' docs/contracts/media-inspection-jobs.md:36
+!pragma layout smetana
+title Durable Job lifecycle (Job aggregate and both queue runners)
+
+[*] --> Queued : create / persist before broker publication
+Queued --> Running : reserve / increment attempt, open JobAttempt
+Running --> Completed : handler succeeds / commit Job and attempt
+Running --> Retrying : transient failure or timeout [attempts remain]
+Running --> Retrying : abandoned attempt recovered [attempts remain]
+Running --> Failed : permanent error, invalid envelope\nor attempts exhausted / dead-letter
+Retrying --> Running : reserve again / increment attempt
+Retrying --> Failed : fail(reason) / legal move;\nalso the Python invalid-envelope SQL
+Queued -[dashed]-> Failed : invalid envelope\n[Python ai-worker]
+Queued --> Cancelled : cancel request
+Retrying --> Cancelled : cancel request
+Running --> Cancelled : cancel observed / abort and settle
+Completed --> [*]
+Failed --> [*]
+Cancelled --> [*]
+
+legend bottom right
+  Legal moves (job.ts:22): Queued -> Running | Cancelled;
+  Running -> Completed | Failed | Retrying | Cancelled;
+  Retrying -> Running | Failed | Cancelled. Terminal states have none.
+  The TypeScript runner moves Queued/Retrying through Running before Failed.
+  Solid: legal aggregate moves. The Python ai-worker SQL writes Failed
+  straight from Queued or Retrying (job_history.py:259); from Retrying
+  that is a legal move (job.ts:25). Dashed: only Queued -> Failed, which
+  the aggregate forbids and only that Python SQL performs.
+  Timeout aborts with JobTimeoutError. Lock loss or an unconfirmed
+  execution leaves settlement to recovery. Terminal rows precede the
+  broker acknowledgement. BullMQ backs off retries exponentially.
+  Inspection retry (inspection-job.ts:55) accepts a Failed or Cancelled
+  latest Job and creates a successor Job; old rows stay unchanged.
+endlegend
+@enduml

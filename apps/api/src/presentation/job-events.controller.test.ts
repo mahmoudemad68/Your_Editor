@@ -5,8 +5,11 @@ import { performance } from "node:perf_hooks";
 import { Project, projectId, userId, instant, type JobEvent } from "@editagent/domain";
 import { InMemoryProjectRepository } from "../application/in-memory-project-repository.js";
 import { ProjectJobEvents } from "../application/job-events.js";
-import { bindActor } from "./actor.js";
-import { JobEventsController } from "./job-events.controller.js";
+import { UnauthorizedException } from "@nestjs/common";
+import { sessionGuard } from "../fixtures/session-guard.js";
+import { bindActor, bindSessionGuard } from "./actor.js";
+import { JobEventsController, SSE_HEARTBEAT_MS } from "./job-events.controller.js";
+import { SSE_AUTHORIZATION_TIMEOUT_MS } from "./stream-deadline.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 
 const project = projectId("018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f");
@@ -35,7 +38,7 @@ class Reply extends EventEmitter {
     this.ended = true;
   }
 }
-async function setup(writable = false) {
+async function setup(writable = false, live: () => boolean | Promise<boolean> = () => true) {
   const projects = new InMemoryProjectRepository();
   await projects.save(Project.create(project, "test", actor, instant(1n)), null);
   let receive: (event: JobEvent) => void = () => undefined;
@@ -57,6 +60,7 @@ async function setup(writable = false) {
   const controller = new JobEventsController(events);
   const request = {};
   bindActor(request, actor);
+  bindSessionGuard(request, sessionGuard(live));
   const response = new Reply();
   response.writable = writable;
   await controller.stream(project, request, response);
@@ -119,6 +123,10 @@ test("membership revoked during subscriber admission cannot open an authorized S
     request = {};
   response.writable = true;
   bindActor(request, actor);
+  bindSessionGuard(
+    request,
+    sessionGuard(() => true),
+  );
   const opening = controller.stream(project, request, response);
   try {
     await pending;
@@ -271,5 +279,137 @@ test("only a completed write or drain confirms writable progress while blocked",
     "queued report did not move the deadline to eight seconds",
   );
   assert.equal(response.destroyCalls, 1);
+  await events.onModuleDestroy();
+});
+
+test("a revoked session closes the stream before any further event", async () => {
+  let live = true;
+  const { events, response, send, count } = await setup(true, () => live);
+  await tick();
+  send({ ...base(1), kind: "state", status: "Running" });
+  await tick();
+  await tick();
+  assert.equal(response.chunks.length, 2, "connected comment and the event before sign-out");
+  live = false;
+  send({ ...base(2), kind: "state", status: "Completed" });
+  await tick();
+  await tick();
+  assert.equal(response.chunks.length, 2);
+  assert.equal(response.ended, true);
+  assert.equal(count(), 0);
+  assert.equal(response.listenerCount("close"), 0);
+  assert.equal(response.listenerCount("drain"), 0);
+  await events.onModuleDestroy();
+});
+
+test("an event that replaces the pending head during a check is checked itself", async () => {
+  const gates: Array<(live: boolean) => void> = [];
+  let gated = false;
+  const { events, response, send } = await setup(true, () =>
+    gated ? new Promise<boolean>((resolve) => gates.push(resolve)) : true,
+  );
+  await tick();
+  gated = true;
+  send({ ...base(1), kind: "progress", percentage: 10, stage: "proxy" });
+  await tick();
+  assert.equal(gates.length, 1);
+  // Published after sign-out, while the check for the earlier event still says live.
+  send({ ...base(2), kind: "progress", percentage: 20, stage: "proxy" });
+  gates[0]!(true);
+  await tick();
+  assert.equal(response.chunks.length, 1);
+  assert.equal(gates.length, 2);
+  gates[1]!(false);
+  await tick();
+  assert.equal(response.chunks.length, 1, "only the connected comment was written");
+  assert.equal(response.ended, true);
+  await events.onModuleDestroy();
+});
+
+test("an idle stream of a revoked session closes at the next heartbeat", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let live = true;
+  const { events, response, count } = await setup(true, () => live);
+  await tick();
+  t.mock.timers.tick(SSE_HEARTBEAT_MS);
+  await tick();
+  assert.equal(response.chunks.at(-1), ": heartbeat\n\n");
+  live = false;
+  t.mock.timers.tick(SSE_HEARTBEAT_MS);
+  await tick();
+  assert.equal(response.chunks.length, 2);
+  assert.equal(response.ended, true);
+  assert.equal(count(), 0);
+  await events.onModuleDestroy();
+});
+
+test("a session revoked before or during subscriber admission gets 401 and no stream", async () => {
+  for (const liveChecks of [0, 1]) {
+    let checks = 0;
+    await assert.rejects(
+      setup(true, () => ++checks <= liveChecks),
+      UnauthorizedException,
+    );
+    assert.equal(checks, liveChecks + 1);
+  }
+});
+
+test("an idle stream closes within 15 s of sign-out although the session lookup stalls", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let stalled = false;
+  const { events, response, count } = await setup(true, () =>
+    stalled ? new Promise<boolean>(() => undefined) : true,
+  );
+  await tick();
+  t.mock.timers.tick(SSE_HEARTBEAT_MS);
+  await tick();
+  assert.equal(response.chunks.length, 2, "connected comment and one heartbeat");
+  // Worst case: signed out right after a check that still saw the session.
+  stalled = true;
+  t.mock.timers.tick(SSE_HEARTBEAT_MS);
+  await tick();
+  assert.equal(response.ended, false);
+  t.mock.timers.tick(SSE_AUTHORIZATION_TIMEOUT_MS);
+  await tick();
+  assert.equal(response.ended, true);
+  assert.equal(response.chunks.length, 2);
+  assert.equal(count(), 0);
+  // The admission check may itself take one timeout before the first interval starts.
+  assert.ok(SSE_HEARTBEAT_MS + 2 * SSE_AUTHORIZATION_TIMEOUT_MS < 15_000);
+  await events.onModuleDestroy();
+});
+
+test("a stalled event check closes the stream, and its late answer writes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  let answer: ((live: boolean) => void) | undefined;
+  let stalled = false;
+  const { events, response, send, count } = await setup(true, () =>
+    stalled ? new Promise<boolean>((resolve) => (answer = resolve)) : true,
+  );
+  await tick();
+  stalled = true;
+  send({ ...base(1), kind: "state", status: "Running" });
+  await tick();
+  assert.ok(answer);
+  t.mock.timers.tick(SSE_AUTHORIZATION_TIMEOUT_MS);
+  await tick();
+  assert.equal(response.ended, true);
+  answer(true);
+  await tick();
+  assert.equal(response.chunks.length, 1, "only the connected comment was written");
+  assert.equal(count(), 0);
+  await events.onModuleDestroy();
+});
+
+test("a blocked stream of a revoked session is reset at the heartbeat, not left draining", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let live = true;
+  const { events, response, count } = await setup(false, () => live);
+  live = false;
+  t.mock.timers.tick(SSE_HEARTBEAT_MS);
+  await tick();
+  assert.equal(response.destroyCalls, 1);
+  assert.equal(response.ended, false);
+  assert.equal(count(), 0);
   await events.onModuleDestroy();
 });

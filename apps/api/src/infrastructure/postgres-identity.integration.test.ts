@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { createUuidV7, instant, RefreshSession, User, userId } from "@editagent/domain";
+import {
+  createUuidV7,
+  instant,
+  MAX_ACCESS_ROTATIONS,
+  RefreshSession,
+  User,
+  userId,
+  type UserId,
+} from "@editagent/domain";
 import { Pool } from "pg";
 import { Argon2idHasher } from "./argon2id-hasher.js";
+import { advisoryWaiters, holdStatement } from "../fixtures/held-pool.js";
 import { applyMigrations } from "./migrate.js";
 import {
   PostgresRefreshSessionRepository,
@@ -102,6 +111,207 @@ describe("Postgres identity", { concurrency: 1 }, () => {
     const revoked = await sessions.findById(session.id);
     assert.equal(revoked?.revokedAt, 30n);
     assert.equal(revoked?.isActive(instant(30n)), false);
+  });
+
+  test("access follows rotation, and sign-out or revocation ends it", async () => {
+    const owner = await users.findByEmail("owner@example.test");
+    assert.ok(owner);
+    const stranger = userId(newId());
+    const hash = "b".repeat(64);
+    const issue = async (now: bigint): Promise<string> => {
+      const session = RefreshSession.issue(newId(), owner.id, hash, now, now + 1_000n);
+      await sessions.save(session);
+      return session.id;
+    };
+    const rotate = async (parent: string, now: bigint): Promise<string> => {
+      const id = newId();
+      const rotation = await sessions.rotate(parent, now, () => ({
+        action: "replace",
+        replacement: RefreshSession.issue(id, owner.id, hash, now, now + 1_000n, parent),
+      }));
+      assert.equal(rotation.outcome, "consumed");
+      return id;
+    };
+    const live = (id: string, now: bigint, actor = owner.id) =>
+      sessions.isSessionLive(id, actor, now);
+
+    const first = await issue(100n);
+    const bystander = await issue(100n);
+    assert.equal(await live(first, 100n), true);
+    assert.equal(await live(first, 100n, stranger), false);
+    assert.equal(await live(newId(), 100n), false);
+    assert.equal(await live(first, 1_100n), false, "expired");
+    const second = await rotate(first, 200n);
+    const third = await rotate(second, 300n);
+    for (const id of [first, second, third]) assert.equal(await live(id, 300n), true);
+
+    await sessions.endOwnedSession(first, stranger, 400n);
+    assert.equal(await live(third, 400n), true, "another account cannot end the session");
+    assert.equal(await sessions.endSession(third, 400n, hash), "ended");
+    for (const id of [first, second, third]) assert.equal(await live(id, 400n), false);
+    assert.equal(await live(bystander, 400n), true);
+
+    const root = await issue(500n);
+    const leaf = await rotate(root, 500n);
+    await sessions.endOwnedSession(root, owner.id, 600n);
+    assert.equal(await live(root, 600n), false);
+    assert.equal(await live(leaf, 600n), false);
+    assert.equal((await sessions.findById(leaf))?.revokedAt, 600n);
+    assert.equal(await live(bystander, 600n), true);
+
+    let last = await issue(700n);
+    const chain = [last];
+    for (let rotations = 0; rotations <= MAX_ACCESS_ROTATIONS; rotations += 1) {
+      last = await rotate(last, 700n);
+      chain.push(last);
+    }
+    assert.equal(await live(chain[1]!, 700n), true);
+    assert.equal(await live(chain[0]!, 700n), false, "past the rotation bound");
+
+    await sessions.revokeAllForUser(owner.id, 800n);
+    assert.equal(await live(bystander, 800n), false);
+    assert.equal(await live(last, 800n), false);
+  });
+
+  // Each repository below has its own pool, as two API instances do.
+  const withOtherInstance = async (
+    run: (other: Pool, session: () => Promise<{ id: string; owner: UserId }>) => Promise<void>,
+  ): Promise<void> => {
+    const owner = await users.findByEmail("owner@example.test");
+    assert.ok(owner);
+    const other = new Pool({ connectionString: withDatabase(adminUrl(), TEST_DATABASE) });
+    // One test has the server end a connection of this pool.
+    other.on("error", () => undefined);
+    try {
+      await run(other, async () => {
+        const session = RefreshSession.issue(newId(), owner.id, "c".repeat(64), 1_000n, 2_000n);
+        await sessions.save(session);
+        return { id: session.id, owner: owner.id };
+      });
+    } finally {
+      await other.end();
+    }
+  };
+  const revocations: Record<
+    string,
+    (repository: PostgresRefreshSessionRepository, id: string, owner: UserId) => Promise<unknown>
+  > = {
+    endOwnedSession: (repository, id, owner) => repository.endOwnedSession(id, owner, 1_100n),
+    endSession: (repository, id) => repository.endSession(id, 1_100n, "c".repeat(64)),
+    revokeAllForUser: (repository, _id, owner) => repository.revokeAllForUser(owner, 1_100n),
+    "refresh reuse": (repository, id) => repository.rotate(id, 1_100n, () => ({ action: "reuse" })),
+  };
+
+  test("a revocation cannot commit between another instance's session check and its write", async () => {
+    await withOtherInstance(async (other, issue) => {
+      for (const [name, revoke] of Object.entries(revocations)) {
+        const { id, owner } = await issue();
+        const held = holdStatement(other, "AS live", "after");
+        const writer = new PostgresRefreshSessionRepository(held.pool);
+        const order: string[] = [];
+        const writing = writer.writeWhileLive(id, owner, 1_100n, () => order.push("write"));
+        await held.reached();
+        const revoking = revoke(sessions, id, owner).then(() => order.push("revoked"));
+        try {
+          await advisoryWaiters(pool, 1);
+          assert.equal((await sessions.findById(id))?.revokedAt, null, name);
+          assert.deepEqual(order, [], name);
+        } finally {
+          held.release();
+        }
+        assert.equal(await writing, true, name);
+        await revoking;
+        assert.deepEqual(order, ["write", "revoked"], name);
+        assert.equal(
+          await writer.writeWhileLive(id, owner, 1_100n, () => assert.fail(name)),
+          false,
+        );
+      }
+    });
+  });
+
+  test("a write that starts while a revocation commits waits for it and is refused", async () => {
+    await withOtherInstance(async (other, issue) => {
+      for (const [name, revoke] of Object.entries(revocations)) {
+        const { id, owner } = await issue();
+        const held = holdStatement(other, "COMMIT", "before");
+        const revoking = revoke(new PostgresRefreshSessionRepository(held.pool), id, owner);
+        await held.reached();
+        // A plain lookup still answers from before the commit, so it cannot order a write.
+        assert.equal(await sessions.isSessionLive(id, owner, 1_100n), true, name);
+        const writing = sessions.writeWhileLive(id, owner, 1_100n, () => assert.fail(name));
+        try {
+          await advisoryWaiters(pool, 1);
+        } finally {
+          held.release();
+        }
+        assert.equal(await writing, false, name);
+        await revoking;
+      }
+    });
+  });
+
+  test("rotation does not wait for a write, and the write still sees a live session", async () => {
+    await withOtherInstance(async (other, issue) => {
+      const { id, owner } = await issue();
+      const held = holdStatement(other, "AS live", "after");
+      let writes = 0;
+      const writing = new PostgresRefreshSessionRepository(held.pool).writeWhileLive(
+        id,
+        owner,
+        1_100n,
+        () => writes++,
+      );
+      await held.reached();
+      try {
+        const replacement = RefreshSession.issue(
+          newId(),
+          owner,
+          "c".repeat(64),
+          1_100n,
+          2_000n,
+          id,
+        );
+        const rotation = await sessions.rotate(id, 1_100n, () => ({
+          action: "replace",
+          replacement,
+        }));
+        assert.equal(rotation.outcome, "consumed");
+      } finally {
+        held.release();
+      }
+      assert.equal(await writing, true);
+      assert.equal(await sessions.writeWhileLive(id, owner, 1_100n, () => writes++), true);
+      assert.equal(writes, 2);
+    });
+  });
+
+  test("a silent writer neither blocks sign-out for ever nor writes after it", async () => {
+    await withOtherInstance(async (other, issue) => {
+      const { id, owner } = await issue();
+      const held = holdStatement(other, "AS live", "after");
+      const writing = new PostgresRefreshSessionRepository(held.pool).writeWhileLive(
+        id,
+        owner,
+        1_100n,
+        () => assert.fail("wrote under a fence PostgreSQL had dropped"),
+      );
+      // Attached now: the rejection can arrive before the assertion below.
+      const refused = assert.rejects(writing, /took too long/);
+      await held.reached();
+      await sessions.endOwnedSession(id, owner, 1_100n);
+      assert.equal(await sessions.isSessionLive(id, owner, 1_100n), false);
+      held.release();
+      await refused;
+      assert.equal(other.totalCount, 0, "the dead connection is not reused");
+    });
+  });
+
+  test("the lineage walk has an index to follow", async () => {
+    const index = await pool.query<{ indexdef: string }>(
+      "SELECT indexdef FROM pg_indexes WHERE indexname = 'refresh_sessions_rotated_from_id'",
+    );
+    assert.match(index.rows[0]?.indexdef ?? "", /\(rotated_from_id\)/);
   });
 
   test("a membership cannot name an account that was never registered", async () => {

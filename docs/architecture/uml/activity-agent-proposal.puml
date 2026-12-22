@@ -1,0 +1,59 @@
+@startuml activity_agent_proposal
+' Sources: workers/agent-worker/src/controlled.ts:34, packages/agent-core/src/loop.ts:52,
+' packages/agent-core/src/runtime.ts:9, packages/agent-core/src/runtime.ts:39, packages/agent-core/src/postgres.ts:816,
+' packages/agent-core/src/postgres.ts:885, packages/tool-sdk/src/executor.ts:158, packages/tool-sdk/src/executor.ts:438,
+' apps/web/src/presentation/editor/ai-assistant.tsx:329, apps/web/src/infrastructure/demo/agent-adapter.ts:143,
+' docs/contracts/agent-runs.md:3, docs/ui/discovery.md:229, docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129
+title Agent proposal validation, review and apply
+|Agent worker|
+start
+:Build source-bound context\nand request a structured plan;
+:Validate model output and select\nan allowed tool version;
+if (Plan and call valid?) then (yes)
+  :Persist step intent with server-owned\nactor, project and Timeline scope;
+else (no)
+  :Reject, or return bounded feedback;
+  stop
+endif
+|Tool Executor|
+:Recheck authority and admit\na stable audit identity;
+:Execute the registered tool;\nvalidate typed commands as proposals;
+if (Proposal valid?) then (yes)
+else (no)
+  :Return a typed rejection;
+  stop
+endif
+|Agent worker|
+if (Review step?) then (planned)
+  |Web / API|
+  #FFE6B0:Present a sanitized\nproposal summary <<planned>>;
+  |Creator|
+  #FFE6B0:Review proposed changes <<planned>>;
+  if (Accept changes?) then (yes)
+    |Web / API|
+    #FFE6B0:Send the accepted intent for\nguarded execution <<planned>>;
+  else (no)
+    |Creator|
+    #FFE6B0:Keep the current Timeline <<planned>>;
+    stop
+  endif
+else (none; controlled path today)
+endif
+|Agent worker|
+:Recheck lease, deadline,\nmembership and source basis;
+if (Commit authority still holds?) then (yes)
+  :Apply commands; atomically store Timeline,\nreceipt, checkpoint and result event;
+else (no)
+  :Reject the stale or fenced proposal;
+endif
+stop
+legend bottom left
+  Today this tool path runs only in the isolated controlled qualification
+  composition (workers/agent-worker/src/controlled.ts:34). Production runs stop
+  at Planning with PLANNER_NOT_CONFIGURED (packages/agent-core/src/runtime.ts:9).
+  Planned review: docs/ui/discovery.md:229 (AI-07: no public plan or approval API)
+  and docs/roadmap/phases/phase-3-agent-mvp-alpha.md:129 (US-305).
+  The web demo shows a scripted review and approval through its demo adapter
+  (apps/web/src/infrastructure/demo/agent-adapter.ts:143).
+endlegend
+@enduml

@@ -21,6 +21,7 @@ import { NodeMediaAssetIdGenerator } from "./node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./node-project-id-generator.js";
 import { S3ObjectStorage } from "./s3-object-storage.js";
 import { JwtSessionTokens } from "./jwt-session-tokens.js";
+import { issueSessionAccess } from "../fixtures/access-session.js";
 import { Argon2idHasher } from "./argon2id-hasher.js";
 import { GetCurrentUser } from "../application/current-user.js";
 import {
@@ -50,6 +51,7 @@ let pool: Pool,
   service: MultipartUploads,
   now = instant(BigInt(Date.now()));
 let app: Awaited<ReturnType<typeof createApiApplication>>, base: string, tokens: JwtSessionTokens;
+const sessions = new InMemoryRefreshSessionRepository();
 const keys = new Set<string>();
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 before(async () => {
@@ -109,7 +111,6 @@ before(async () => {
   );
   tokens = new JwtSessionTokens("us123-integration-signing-key-at-least-32chars");
   const users = new InMemoryUserRepository(),
-    refreshSessions = new InMemoryRefreshSessionRepository(),
     passwords = new Argon2idHasher(),
     rate = new LoginRateLimit(30, 60000);
   app = await createApiApplication({
@@ -124,11 +125,12 @@ before(async () => {
     publication,
     auth: {
       currentUser: new GetCurrentUser(users),
-      register: new RegisterUser(users, refreshSessions, passwords, tokens, clock, rate),
-      login: new LoginUser(users, refreshSessions, passwords, tokens, clock, rate),
-      refresh: new RefreshAccess(users, refreshSessions, tokens, clock),
-      logout: new LogoutUser(refreshSessions, clock),
+      register: new RegisterUser(users, sessions, passwords, tokens, clock, rate),
+      login: new LoginUser(users, sessions, passwords, tokens, clock, rate),
+      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => now,
       cookieSecure: false,
       trustedOrigins: [],
@@ -163,7 +165,7 @@ after(async () => {
 });
 
 async function headers(actor = OWNER, csrf = true) {
-  const token = await tokens.issueAccess(actor, now);
+  const token = await issueSessionAccess(tokens, sessions, actor, now);
   return {
     "content-type": "application/json",
     cookie: `editagent_access=${token.token}; editagent_csrf=${"ac".repeat(32)}`,

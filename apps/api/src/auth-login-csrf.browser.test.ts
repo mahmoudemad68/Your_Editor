@@ -99,6 +99,7 @@ test("a cross-site browser form cannot inject a sign-in session", async () => {
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: ["http://app.example"],

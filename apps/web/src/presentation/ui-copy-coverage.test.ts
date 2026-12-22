@@ -1606,6 +1606,26 @@ test("shared project failures and unknown failures render safe copy in either lo
   assert.equal(localizeWorkspaceMessage("unknown upstream response", "ar"), "لم يكتمل الطلب.");
 });
 
+test("generic request failures keep the caller's fallback copy (QA-FUQF73-1)", () => {
+  for (const generic of ["PROJECT_REQUEST_FAILED", "The request was not completed."]) {
+    assert.equal(
+      localizeWorkspaceMessage(generic, "en", "The upload failed."),
+      "The upload failed.",
+    );
+    assert.equal(localizeWorkspaceMessage(generic, "ar", "فشل الرفع."), "فشل الرفع.");
+    assert.equal(localizeWorkspaceMessage(generic, "en"), "The request was not completed.");
+    assert.equal(localizeWorkspaceMessage(generic, "ar"), "لم يكتمل الطلب.");
+  }
+  assert.equal(
+    localizeWorkspaceMessage("raw upstream detail", "en", "The upload failed."),
+    "The upload failed.",
+  );
+  assert.equal(
+    localizeWorkspaceMessage("PROJECT_NOT_FOUND", "en", "The upload failed."),
+    localizeWorkspaceMessage("The project was not found.", "en"),
+  );
+});
+
 test("capability keys resolve in both locales, including the demo identifier refusal", () => {
   const reasons = Object.keys(capabilityEnglish) as Array<keyof typeof capabilityEnglish>;
   assert.equal(reasons.length, 5);

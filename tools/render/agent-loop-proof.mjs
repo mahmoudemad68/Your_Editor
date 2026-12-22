@@ -30,6 +30,10 @@ export async function runAgentLoopProof({
     sdk = require("@editagent/tool-sdk"),
     domain = require("@editagent/domain");
   const { JwtSessionTokens } = require("./dist/infrastructure/jwt-session-tokens.js");
+  const {
+    PostgresRefreshSessionRepository,
+  } = require("./dist/infrastructure/postgres-identity-repository.js");
+  const { issueSessionAccess } = require("./dist/fixtures/access-session.js");
   const pool = new Pool({ connectionString: hostEnv.DATABASE_URL });
   const name = "agent-replay-proof-" + randomBytes(6).toString("hex"),
     apiOrigin = `http://127.0.0.1:${hostEnv.PORT}`;
@@ -51,7 +55,9 @@ export async function runAgentLoopProof({
     ).rows[0]?.user_id;
     if (!actor) throw new Error("missing_test_owner");
     const access = (
-      await new JwtSessionTokens(hostEnv.AUTH_JWT_SECRET).issueAccess(
+      await issueSessionAccess(
+        new JwtSessionTokens(hostEnv.AUTH_JWT_SECRET),
+        new PostgresRefreshSessionRepository(pool),
         domain.userId(actor),
         BigInt(Date.now()),
       )

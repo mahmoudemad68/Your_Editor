@@ -28,7 +28,7 @@ DEPENDENCIES = {
     "ctranslate2": "4.8.2",
     "faster-whisper": "1.2.1",
     "onnxruntime": "1.31.0",
-    "av": "18.1.0",
+    "av": "18.1.1",
 }
 
 
