@@ -14,6 +14,8 @@ import {
   type UserRepository,
 } from "@editagent/domain";
 import { type Pool, type PoolClient } from "pg";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
+import { beginWithBudget } from "./database-pool.js";
 
 interface UserRow {
   id: string;
@@ -180,13 +182,13 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   async revokeAllForUser(userId: UserId, revokedAt: bigint): Promise<void> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, REVOCATION_BUDGET);
       await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
       await revokeActive(client, userId, revokedAt);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -236,13 +238,13 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   async endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, REVOCATION_BUDGET);
       await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
       await revokeLineage(client, sessionId, userId, now);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -256,7 +258,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   ): Promise<RefreshRotation> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, REVOCATION_BUDGET);
       const preview = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [
         sessionId,
       ]);
@@ -299,7 +301,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
       return { outcome: "consumed", userId: current.userId, replacement: decision.replacement };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -312,7 +314,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   ): Promise<"ended" | "rejected"> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, REVOCATION_BUDGET);
       const preview = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [
         sessionId,
       ]);
@@ -333,7 +335,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
       return "ended";
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -363,8 +365,22 @@ const FENCE_USABLE_MS = 1500;
 const BEGIN_FENCED_WRITE = `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY;
   SET LOCAL statement_timeout = '1500ms';
   SET LOCAL idle_in_transaction_session_timeout = '2500ms'`;
-/** Longer than a silent writer can hold the fence: one statement and one idle limit. */
-const REVOCATION_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '5s'";
+/**
+ * For every transaction that may revoke, from its start: a second sign-out waits for
+ * the account row as long as the first waits for the fence. One lock wait is longer
+ * than a silent writer can hold the fence (one statement and one idle limit). The
+ * statement limit is longer still, so the lock limit is the one that ends a wait.
+ */
+const REVOCATION_BUDGET = { lockTimeoutMs: 5_000, statementTimeoutMs: 6_000 };
+/** PostgreSQL's lock_not_available: lock_timeout ended the wait. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/** An expired lock wait is a database that did not answer in time, as other limits are. */
+function revocationFailure(error: unknown): unknown {
+  return error instanceof Error && "code" in error && error.code === LOCK_NOT_AVAILABLE
+    ? new DatabaseUnavailable(error)
+    : error;
+}
 
 function ignoreLostConnection(): void {
   // The next query on the client reports it.
@@ -402,7 +418,6 @@ async function sessionLive(
  * before it changes a session.
  */
 async function fenceWrites(client: PoolClient, owner: string): Promise<void> {
-  await client.query(REVOCATION_LOCK_TIMEOUT);
   await client.query(`SELECT pg_advisory_xact_lock(${WRITE_FENCE})`, [owner]);
 }
 

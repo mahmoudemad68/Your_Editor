@@ -5,8 +5,9 @@ import { GetCurrentUser } from "./application/current-user.js";
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
+import { performance } from "node:perf_hooks";
 import { test } from "node:test";
-import { createServiceLogger } from "@editagent/shared";
+import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import { instant, type Instant, type JobEvent } from "@editagent/domain";
 import {
   LoginUser,
@@ -27,7 +28,7 @@ import { type ApiComposition } from "./app.module.js";
 import { createApiApplication } from "./create-api-application.js";
 import { advisoryWaiters, holdStatement } from "./fixtures/held-pool.js";
 import { Argon2idHasher } from "./infrastructure/argon2id-hasher.js";
-import { applyMigrations } from "./infrastructure/migrate.js";
+import { createDatabasePool, migrateDatabase } from "./infrastructure/database-pool.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
@@ -160,10 +161,17 @@ async function startPostgres(
     readonly streams?: Pick<ApiComposition, "jobEvents" | "agentRuns">;
     /** What the session repository uses, so a test can pause it. */
     readonly sessionPool?: (pool: Pool) => Pool;
+    readonly logger?: JsonLogger;
   } = {},
 ): Promise<{ base: string; pool: Pool; close: () => Promise<void> }> {
-  const pool = new Pool({ connectionString: url });
-  await applyMigrations(pool);
+  // The pool of the real API with its default limits.
+  const config = {
+    databaseUrl: url,
+    databaseConnectTimeoutMs: 2_000,
+    databaseStatementTimeoutMs: 4_000,
+  };
+  await migrateDatabase(config);
+  const pool = createDatabasePool(config);
   const clock = new MutableClock();
   const users = new PostgresUserRepository(pool);
   const sessions = new PostgresRefreshSessionRepository(options.sessionPool?.(pool) ?? pool);
@@ -172,6 +180,7 @@ async function startPostgres(
   const rateLimit = new LoginRateLimit(100, 60_000);
   const app = await createApiApplication({
     ...options.streams,
+    ...(options.logger === undefined ? {} : { logger: options.logger }),
     projects: new PostgresProjectRepository(pool),
     clock,
     ids: new NodeProjectIdGenerator(),
@@ -261,6 +270,127 @@ test("PostgreSQL sign-out refuses every access token of the session and no other
     assert.equal(await read(second), 401);
     assert.equal(await read(elsewhere), 200);
   } finally {
+    await close();
+  }
+});
+
+test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503 that changes nothing", async () => {
+  const lines: string[] = [];
+  const logger = createServiceLogger(
+    "api",
+    new Writable({
+      write(chunk, _encoding, callback) {
+        lines.push(Buffer.from(chunk).toString("utf8"));
+        callback();
+      },
+    }),
+  );
+  const { base, pool, close } = await startPostgres(
+    await createDatabase("editagent_issue82_revocation_timeout"),
+    { logger },
+  );
+  const post = (action: string, session: ReturnType<typeof sessionOf>, traceId = "retry") =>
+    fetch(`${base}/auth/${action}`, {
+      method: "POST",
+      headers: {
+        cookie: session.cookie,
+        "x-editagent-csrf": session.csrf,
+        "x-request-id": traceId,
+      },
+    });
+  const read = async (session: ReturnType<typeof sessionOf>) =>
+    (await fetch(`${base}/projects`, { headers: { cookie: session.cookie } })).status;
+  /** A session that was rotated once, so its lineage has two rows. */
+  const signIn = async (email: string) => {
+    const registered = await fetch(`${base}/auth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password: PASSWORD }),
+    });
+    assert.equal(registered.status, 201, await registered.clone().text());
+    const { id } = (await registered.json()) as { id: string };
+    const first = sessionOf(registered);
+    const refreshed = await post("refresh", first);
+    assert.equal(refreshed.status, 200);
+    return { id, first, second: sessionOf(refreshed) };
+  };
+  const rows = async () =>
+    (await pool.query("SELECT * FROM refresh_sessions ORDER BY id")).rows as unknown[];
+  const holder = await pool.connect();
+  try {
+    const leaving = await signIn("leaving@example.test");
+    const queued = await signIn("queued@example.test");
+    const replayed = await signIn("replayed@example.test");
+    const before = await rows();
+    assert.equal(before.length, 6);
+
+    // What a stuck stream holds, and what a stuck revocation of the same account holds.
+    await holder.query("BEGIN");
+    for (const { id } of [leaving, replayed])
+      await holder.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 79))", [
+        id,
+      ]);
+    await holder.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [queued.id]);
+    const refused = async (traceId: string, request: Promise<Response>): Promise<void> => {
+      const started = performance.now();
+      const response = await request;
+      const waited = performance.now() - started;
+      assert.equal(response.status, 503, traceId);
+      // One lock wait of 5 seconds, then slack for a loaded runner.
+      assert.ok(waited >= 4_900 && waited < 7_500, `${traceId} took ${Math.round(waited)}ms`);
+      assert.match(response.headers.get("content-type") ?? "", /^application\/problem\+json/);
+      assert.deepEqual(await response.json(), {
+        type: "about:blank",
+        title: "Service Unavailable",
+        status: 503,
+        detail: "The service is temporarily unavailable. Try again shortly.",
+        traceId,
+      });
+      assert.deepEqual(response.headers.getSetCookie(), [], "the browser keeps its session");
+    };
+    await Promise.all([
+      refused("sign-out-fence", post("logout", leaving.second, "sign-out-fence")),
+      refused("sign-out-account", post("logout", queued.second, "sign-out-account")),
+      refused("refresh-reuse", post("refresh", replayed.first, "refresh-reuse")),
+    ]);
+    // Checked while the locks are still held, so nothing can finish late.
+    assert.deepEqual(await rows(), before);
+    await holder.query("ROLLBACK");
+    assert.deepEqual(await rows(), before);
+
+    await new Promise<void>((resolve) => {
+      logger.flush(() => resolve());
+    });
+    const failures = lines.filter((line) => line.includes("request.failed"));
+    assert.deepEqual(
+      failures
+        .map((line) => JSON.parse(line) as { traceId: string; status: number; errorCode: string })
+        .map(({ traceId, status, errorCode }) => `${traceId} ${status} ${errorCode}`)
+        .sort(),
+      ["refresh-reuse", "sign-out-account", "sign-out-fence"].map(
+        (traceId) => `${traceId} 503 database_unavailable`,
+      ),
+    );
+    assert.doesNotMatch(lines.join(""), /55P03|lock timeout|advisory|refresh_sessions/i);
+
+    // The failed sign-outs left working sessions: access, rotation and then a retry.
+    for (const { first, second } of [leaving, queued]) {
+      for (const session of [first, second]) assert.equal(await read(session), 200);
+      const refreshed = await post("refresh", second);
+      assert.equal(refreshed.status, 200);
+      const third = sessionOf(refreshed);
+      assert.equal((await post("logout", third)).status, 204);
+      for (const session of [first, second, third]) assert.equal(await read(session), 401);
+      assert.equal((await post("refresh", third)).status, 401);
+    }
+
+    // The failed reuse was not forgotten: the same replay is detected again.
+    assert.equal(await read(replayed.second), 200);
+    assert.equal((await post("refresh", replayed.first)).status, 401);
+    assert.equal(await read(replayed.second), 401);
+    assert.equal((await post("refresh", replayed.second)).status, 401);
+  } finally {
+    holder.release(true);
     await close();
   }
 });

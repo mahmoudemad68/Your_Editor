@@ -4299,6 +4299,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The database did not answer in time. No new cookies were set. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   AuthController_logout: {
@@ -4326,6 +4333,13 @@ export interface operations {
       };
       /** @description The CSRF token does not match the cookie. */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign-out could not be confirmed in time. The cookies were kept. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };

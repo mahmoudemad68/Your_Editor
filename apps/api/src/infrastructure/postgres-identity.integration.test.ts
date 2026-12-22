@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   createUuidV7,
   instant,
@@ -11,7 +13,9 @@ import {
   type UserId,
 } from "@editagent/domain";
 import { Pool } from "pg";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { Argon2idHasher } from "./argon2id-hasher.js";
+import { createDatabasePool } from "./database-pool.js";
 import { advisoryWaiters, holdStatement } from "../fixtures/held-pool.js";
 import { applyMigrations } from "./migrate.js";
 import {
@@ -306,6 +310,103 @@ describe("Postgres identity", { concurrency: 1 }, () => {
       assert.equal(other.totalCount, 0, "the dead connection is not reused");
     });
   });
+
+  /**
+   * Holds one lock of a new account for `heldMs` while every kind of revocation runs on
+   * the API's own pool, whose 4 second statement limit is shorter than a revocation may
+   * wait. Each kind has its own account, so that they run at the same time.
+   */
+  const revokeBehindLock = async (lock: "stream fence" | "account row", heldMs: number) => {
+    const api = createDatabasePool({
+      databaseUrl: withDatabase(adminUrl(), TEST_DATABASE),
+      databaseConnectTimeoutMs: 2_000,
+      databaseStatementTimeoutMs: 4_000,
+    });
+    const repository = new PostgresRefreshSessionRepository(api);
+    const holder = await pool.connect();
+    try {
+      const accounts = await Promise.all(
+        Object.entries(revocations).map(async ([name, revoke]) => {
+          const owner = userId(newId());
+          await users.save(
+            User.create(owner, `${owner}@example.test`, "$argon2id$fixture", instant(10n)),
+          );
+          const root = RefreshSession.issue(newId(), owner, "c".repeat(64), 1_000n, 2_000n);
+          const leaf = RefreshSession.issue(
+            newId(),
+            owner,
+            "c".repeat(64),
+            1_050n,
+            2_000n,
+            root.id,
+          );
+          await sessions.save(root);
+          const rotation = await sessions.rotate(root.id, 1_050n, () => ({
+            action: "replace",
+            replacement: leaf,
+          }));
+          assert.equal(rotation.outcome, "consumed");
+          return { name, owner, root: root.id, leaf: leaf.id, revoke };
+        }),
+      );
+      await holder.query("BEGIN");
+      for (const { owner } of accounts)
+        await holder.query(
+          lock === "account row"
+            ? "SELECT id FROM users WHERE id = $1 FOR UPDATE"
+            : "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 79))",
+          [owner],
+        );
+      const working = Promise.all(
+        accounts.map(async ({ name, owner, root, leaf, revoke }) => {
+          const started = performance.now();
+          const error: unknown = await revoke(repository, root, owner).then(
+            () => undefined,
+            (reason: unknown) => reason,
+          );
+          const waited = performance.now() - started;
+          const [first, second] = await Promise.all([
+            sessions.findById(root),
+            sessions.findById(leaf),
+          ]);
+          return { name, error, waited, root: first?.revokedAt, leaf: second?.revokedAt };
+        }),
+      );
+      await delay(heldMs);
+      await holder.query("ROLLBACK");
+      const results = await working;
+      assert.equal(api.idleCount, api.totalCount, "every connection went back to the pool");
+      assert.ok(api.totalCount > 0, "an expired lock wait does not cost the connection");
+      return results;
+    } finally {
+      holder.release(true);
+      await api.end();
+    }
+  };
+
+  for (const lock of ["stream fence", "account row"] as const) {
+    test(`a revocation outlasts the API statement limit while it waits for the ${lock}`, async () => {
+      for (const result of await revokeBehindLock(lock, 4_300)) {
+        assert.equal(result.error, undefined, result.name);
+        assert.ok(result.waited >= 4_200, `${result.name} took ${result.waited}ms`);
+        assert.equal(result.root, 1_050n, `${result.name} keeps the rotation time`);
+        assert.equal(result.leaf, 1_100n, result.name);
+      }
+    });
+
+    test(`a revocation that cannot get the ${lock} in 5 seconds fails and changes no session`, async () => {
+      for (const result of await revokeBehindLock(lock, 7_000)) {
+        assert.ok(result.error instanceof DatabaseUnavailable, result.name);
+        assert.equal((result.error.cause as { code?: string }).code, "55P03", result.name);
+        assert.ok(
+          result.waited >= 4_900 && result.waited < 7_000,
+          `${result.name} took ${result.waited}ms`,
+        );
+        assert.equal(result.root, 1_050n, result.name);
+        assert.equal(result.leaf, null, result.name);
+      }
+    });
+  }
 
   test("the lineage walk has an index to follow", async () => {
     const index = await pool.query<{ indexdef: string }>(
