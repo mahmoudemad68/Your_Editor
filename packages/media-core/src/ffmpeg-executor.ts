@@ -59,6 +59,31 @@ export interface FfmpegExecutionOptions {
     readonly env: NodeJS.ProcessEnv;
   };
 }
+const GRAPH_OPTIONS = new Set(["-af", "-vf", "-filter_complex"]);
+const FILTER_BOUNDS = new Set(["-filter_threads", "-filter_complex_threads"]);
+/**
+ * A filter graph may enter argv only as `-af`, `-vf` or `-filter_complex`, whose value is
+ * validated. FFmpeg accepts the same graph through many other spellings (`-filter:a`,
+ * `-af:0`, `-lavfi`), from a file (`-filter_script`, `-filter_complex_script`, `-/option`)
+ * and as a lavfi demuxer input. No recipe needs those, so they are refused, not parsed.
+ */
+function validateFilterArgument(args: readonly string[], index: number): void {
+  const arg = args[index]!;
+  if (GRAPH_OPTIONS.has(arg)) {
+    validateFilterGraph(args[index + 1] ?? "", arg === "-filter_complex");
+    return;
+  }
+  if (!arg.startsWith("-") || FILTER_BOUNDS.has(arg)) return;
+  // `-option:specifier` selects the same option; the name ends at the first colon.
+  const name = arg.replace(/^-+/, "").split(":", 1)[0]!;
+  if (
+    name.startsWith("/") ||
+    name.includes("filter") ||
+    ["af", "vf", "lavfi", "graph", "graph_file"].includes(name) ||
+    (name === "f" && args[index + 1] === "lavfi")
+  )
+    throw new Error("Unsupported FFmpeg filter argument.");
+}
 /** Bounded fail-fast executor. Each instance admits at most its configured process count. */
 export class FfmpegExecutor {
   private active = 0;
@@ -93,8 +118,7 @@ export class FfmpegExecutor {
         if (!args.includes("-protocol_whitelist"))
           throw new Error("Input protocol policy is required.");
       }
-      if (args[i] === "-af" || args[i] === "-vf" || args[i] === "-filter_complex")
-        validateFilterGraph(args[i + 1] ?? "", args[i] === "-filter_complex");
+      validateFilterArgument(args, i);
     }
     if (args.includes("-i") && !["-", "pipe:1"].includes(args.at(-1) ?? ""))
       localMediaPath(args.at(-1) ?? "");
