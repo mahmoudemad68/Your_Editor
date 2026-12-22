@@ -19,6 +19,7 @@ process.once(
     pausePublication,
     pauseAdmission,
     inProcess,
+    awaitRelease,
   }) => {
     const pool = new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -153,6 +154,20 @@ process.once(
       // Production coordinators establish database readiness before accepting calls.
       // This real probe is fixture startup, not an extension of the 2,000 ms admission lease.
       if (!mode.startsWith("recover")) await pool.query("SELECT 1");
+      if (awaitRelease) {
+        // The parent releases every coordinator at once, so process startup cannot order them.
+        // Connect first: a loaded service may miss the bounded connection acquisition once.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await pool.query("SELECT 1");
+            break;
+          } catch (error) {
+            if (attempt === 5) throw error;
+          }
+        }
+        process.send({ stage: "ready" });
+        await new Promise((resolve) => process.once("message", resolve));
+      }
       if (mode === "recover-concurrent") {
         const finish = audit.finish.bind(audit);
         audit.finish = async (...args) => {

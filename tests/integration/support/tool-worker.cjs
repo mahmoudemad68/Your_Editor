@@ -72,6 +72,7 @@ process.once("message", async ({ manifest, rejectInput, pause }) => {
     now: () => instant(BigInt(Date.now())),
     newAttemptId: () => createUuidV7(Date.now(), randomBytes(10)),
   };
+  process.send({ stage: "ready" });
   // The parent always ends this process with SIGKILL.
   for (;;) {
     await jobsSdk.runNextJob(deps, "tools-media-v1", { modulePath: "fixed", exportName: "fixed" });
