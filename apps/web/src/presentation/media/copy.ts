@@ -213,8 +213,7 @@ export const mediaArabicCopy = {
     "اكتمل الرفع مباشرة إلى التخزين دون المرور بخادم التطبيق.",
   "Resuming verified parts.": "جارٍ استئناف النقل من الأجزاء التي جرى التحقّق منها.",
   "Uploading directly to object storage.": "جارٍ الرفع مباشرةً إلى مخزن الملفات.",
-  "Paused / interrupted. Completed parts are saved.":
-    "توقّف الرفع أو انقطع. حُفظت الأجزاء المكتملة.",
+  "Paused / interrupted. Completed parts are saved.": "توقّف الرفع أو انقطع. حُفظت الأجزاء المكتملة.",
   "Completing and verifying SHA-256.": "جارٍ إكمال الرفع والتحقّق من بصمة SHA-256.",
   "Upload complete.": "اكتمل الرفع.",
   "Calculating SHA-256.": "جارٍ حساب بصمة SHA-256.",
