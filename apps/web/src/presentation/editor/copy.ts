@@ -158,6 +158,7 @@ export const editorArabicCopy = {
   "Load the source preview to play it.": "حمّل معاينة المصدر لتشغيلها.",
   "Next frame": "الإطار التالي",
   Loop: "تكرار التشغيل",
+  "Full screen": "ملء الشاشة",
   Unmute: "إلغاء كتم الصوت",
   Mute: "كتم الصوت",
   "No audio in this preview.": "لا تحتوي هذه المعاينة على صوت.",

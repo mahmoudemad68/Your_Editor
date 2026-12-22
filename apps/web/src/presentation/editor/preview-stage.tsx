@@ -21,14 +21,9 @@ import type { CaptionStyle } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
 import { Button, IconButton } from "../ui/button";
 import { SegmentedControl } from "../ui/tabs";
-import { type PreviewClock, usePreviewTime } from "./preview-clock";
-import {
-  snapToFrame,
-  stepFrameIndex,
-  timecode,
-  type FrameRate,
-  type TimelineClipData,
-} from "./time";
+import { TransportTime } from "../player/transport-time";
+import type { PreviewClock } from "./preview-clock";
+import { snapToFrame, stepFrameIndex, type FrameRate, type TimelineClipData } from "./time";
 import type { TimelineItem } from "./track-model";
 import { safeZoneLabel, type CaptionPlatform } from "./panels/caption-model";
 import { DemoCaptionOverlay, SafeZoneFrame } from "./panels/caption-preview";
@@ -39,30 +34,6 @@ export type PreviewView = "composition" | "source";
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
-}
-
-function TransportTime({
-  clock,
-  duration,
-  rate,
-}: {
-  clock: PreviewClock;
-  duration: bigint;
-  rate: FrameRate;
-}) {
-  const copyText = useEditorCopy();
-  const now = usePreviewTime(clock);
-  return (
-    // Visually hidden words name each value; aria-label on a plain span is not reliably read.
-    // No live region: the time changes every frame while playing.
-    <span className="timecode px-ui-8 text-sm" dir="ltr">
-      <span className="sr-only">{copyText("Current time")} </span>
-      <span data-current-time>{timecode(now, rate)}</span>
-      <span aria-hidden="true"> / </span>
-      <span className="sr-only">{copyText(", duration")} </span>
-      <span data-duration>{timecode(duration, rate)}</span>
-    </span>
-  );
 }
 
 export function PreviewStage({
