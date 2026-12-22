@@ -25,6 +25,7 @@ import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
+import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
 import {
   solidHash,
   verifyGoldenFrames,
@@ -167,11 +168,7 @@ try {
     "--mount",
     `type=volume,source=${control},target=/run/render`,
   ];
-  docker([
-    "run",
-    "-d",
-    "--name",
-    executor,
+  const executorFlags = [
     ...limits,
     "--network",
     "none",
@@ -187,8 +184,8 @@ try {
     "1g",
     "--tmpfs",
     "/tmp:rw,nosuid,nodev,noexec,size=2147483648,mode=1777",
-    "editagent-render-executor:test",
-  ]);
+  ];
+  docker(["run", "-d", "--name", executor, ...executorFlags, "editagent-render-executor:test"]);
   const database = new URL(services.postgres.url);
   database.hostname = "postgres";
   database.port = "5432";
@@ -358,8 +355,10 @@ try {
       "--read-only",
       "--cap-drop",
       "ALL",
-      "editagent-render-executor:test",
+      // Reach the executor's own check: the image entrypoint would refuse first.
+      "--entrypoint",
       "node",
+      "editagent-render-executor:test",
       "-e",
       "require('./dist/infrastructure/security.js').assertRenderIsolation()",
     ]);
@@ -371,6 +370,11 @@ try {
     true,
     "Missing mandatory isolation controls must prevent startup",
   );
+  const seccomp = await verifySeccompProfile({
+    executor,
+    executorFlags,
+    image: "editagent-render-executor:test",
+  });
   const script = await readFile(new URL("./proof.cjs", import.meta.url), "utf8");
   async function runProof(script) {
     return await new Promise((resolve, reject) => {
@@ -649,6 +653,11 @@ try {
       p.argv?.some((a) => a.includes("chrome-headless-shell")),
     );
     assert.ok(browsers.length > 0 && browsers.every((p) => p.uid === "10001"));
+    for (const [name, processes] of Object.entries({
+      render: report.firstProcesses,
+      cancellation: report.cancellationProcesses,
+    }))
+      seccomp[name] = verifyRenderedUnderProfile(processes, seccomp.executorFilters);
     const coordinatorIdentity = docker([
       "exec",
       coordinator,
@@ -711,6 +720,7 @@ try {
       productionUid: 10001,
       coordinatorIdentity,
       noHostBindMounts: true,
+      seccomp,
     };
     // Independent process-identity proof after cancellation, in the browser's PID namespace.
     const check = `const fs=require('node:fs');const ids=${JSON.stringify([...report.cancellationProcesses, ...report.timeoutProcesses])};for(const p of ids){try{const f=fs.readFileSync('/proc/'+p.pid+'/stat','utf8').split(') ')[1].split(' ');if(f[19]===p.start)throw new Error('Browser/renderer PID survives cancellation');}catch(e){if(e.code!=='ENOENT')throw e;}}if(fs.readdirSync('/tmp').some(x=>x.startsWith('render-')))throw new Error('Temporary workspace leaked');`;
@@ -779,6 +789,10 @@ try {
       codec: video.codec_name,
       pixelFormat: video.pix_fmt,
     };
+    // The report file is not a CI artifact; keep this evidence readable in the job log.
+    console.log(
+      "SECCOMP_EVIDENCE " + JSON.stringify({ ...seccomp, fiveSecondRender: report.ffprobe }),
+    );
     report.container = {
       uid: inspect.Config.User,
       network: "none",
