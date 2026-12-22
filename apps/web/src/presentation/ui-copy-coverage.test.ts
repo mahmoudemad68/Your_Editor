@@ -187,6 +187,12 @@ const exceptionGroups: readonly (readonly [
     "Test fixture or simulated transport response",
   ],
   [
+    "src/presentation/media/source-preview.test.tsx",
+    "text",
+    ["Hello"],
+    "Test fixture or simulated transport response",
+  ],
+  [
     "src/presentation/player/frame-player.test.tsx",
     "label",
     ["Clip", "Source captions"],

@@ -52,7 +52,13 @@ function setup(language: "en" | "ar" = "en") {
           rate={PROXY_FRAME_RATE}
           src="https://private.test/proxy.mp4"
           label="Clip"
-          captions={{ src: "blob:captions", label: "Source captions", language: "en" }}
+          captions={{
+            src: "blob:captions",
+            label: "Source captions",
+            language: "en",
+            shown: false,
+            onShownChange: () => {},
+          }}
           onError={() => {}}
         />
         <Follower clock={clock} />
@@ -141,6 +147,36 @@ test("the scrubber counts frames, and a step is announced once it settles", asyn
   fireEvent.click(screen.getByRole("button", { name: "Next frame" }));
   fireEvent.click(screen.getByRole("button", { name: "Next frame" }));
   await waitFor(() => assert.equal(status.textContent, "00:00:00:19"));
+});
+
+test("a load that lasts is announced once, politely, and again only for a later wait", async () => {
+  const { video, container } = setup();
+  const visible = screen.getByText("Loading media…");
+  assert.equal(visible.getAttribute("aria-hidden"), "true", "only the status is spoken");
+  const regions = container.querySelectorAll('[role="status"], [role="alert"], [aria-live]');
+  assert.equal(regions.length, 1, "the region exists before its text, and is the only one");
+  const status = regions[0]!;
+  assert.equal(status.textContent, "", "a short wait is not announced");
+  await waitFor(() => assert.equal(status.textContent, "Loading media…"));
+  load(video);
+  assert.equal(status.textContent, "");
+
+  fireEvent.keyDown(screen.getByRole("slider"), { key: " ", code: "Space" });
+  fireEvent.waiting(video);
+  assert.ok(screen.getByText("Loading media…"));
+  fireEvent.playing(video);
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(status.textContent, "", "short buffering stays silent");
+  fireEvent.waiting(video);
+  await waitFor(() => assert.equal(status.textContent, "Loading media…"));
+});
+
+test("the player says that the preview has no sound, in both languages", () => {
+  setup();
+  assert.ok(screen.getByText("No audio in this preview."));
+  cleanup();
+  setup("ar");
+  assert.ok(screen.getByText("لا تحتوي هذه المعاينة على صوت."));
 });
 
 test("Arabic labels the controls and keeps the time axis left to right", () => {

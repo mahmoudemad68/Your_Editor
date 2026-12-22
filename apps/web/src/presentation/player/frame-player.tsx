@@ -65,7 +65,16 @@ export function FramePlayer({
   src: string;
   poster?: string | undefined;
   label: string;
-  captions?: { src: string; label: string; language: string | undefined } | undefined;
+  /** The parent keeps `shown`, so the choice survives a player that is removed and shown again. */
+  captions?:
+    | {
+        src: string;
+        label: string;
+        language: string | undefined;
+        shown: boolean;
+        onShownChange: (shown: boolean) => void;
+      }
+    | undefined;
   onError: () => void;
 }) {
   const copyText = useEditorCopy();
@@ -75,13 +84,15 @@ export function FramePlayer({
   const [last, setLast] = useState<bigint | null>(null);
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const [captionsShown, setCaptionsShown] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenAvailable, setFullscreenAvailable] = useState(false);
   const [stepped, setStepped] = useState<bigint | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const ready = last !== null;
+  const loading = !ready || (waiting && playing);
+  const loadingText = copyText("Loading media…");
   const captionsSrc = captions?.src;
+  const captionsShown = captions?.shown ?? false;
 
   useEffect(() => {
     const driver = driveVideoFrames(video.current!, clock, rate, setLast);
@@ -108,6 +119,16 @@ export function FramePlayer({
     const timer = setTimeout(() => setAnnouncement(timecode(stepped, rate)), 300);
     return () => clearTimeout(timer);
   }, [stepped, rate]);
+
+  // Short waits are not worth speaking. Clearing the text lets a later wait be announced again.
+  useEffect(() => {
+    if (!loading) return;
+    const timer = setTimeout(() => setAnnouncement(loadingText), 500);
+    return () => {
+      clearTimeout(timer);
+      setAnnouncement("");
+    };
+  }, [loading, loadingText]);
 
   function step(count: number) {
     frames.current?.step(count);
@@ -171,10 +192,14 @@ export function FramePlayer({
             />
           )}
         </video>
-        {!ready || (waiting && playing) ? (
-          <p className="ui-caption pointer-events-none absolute start-ui-8 top-ui-8 inline-flex items-center gap-ui-4 rounded-4 bg-black/70 px-ui-8 py-ui-4 text-white">
-            <LoaderCircle aria-hidden="true" size={16} className="motion-safe:animate-spin" />
-            {copyText("Loading media…")}
+        {loading ? (
+          // Hidden from screen readers: the status below says the same, once.
+          <p
+            aria-hidden="true"
+            className="ui-caption pointer-events-none absolute start-ui-8 top-ui-8 inline-flex items-center gap-ui-4 rounded-4 bg-black/70 px-ui-8 py-ui-4 text-white"
+          >
+            <LoaderCircle size={16} className="motion-safe:animate-spin" />
+            {loadingText}
           </p>
         ) : null}
       </div>
@@ -224,7 +249,7 @@ export function FramePlayer({
                 title={captions.label}
                 className="aria-pressed:border-border-focus"
                 icon={<Captions size={16} />}
-                onClick={() => setCaptionsShown((shown) => !shown)}
+                onClick={() => captions.onShownChange(!captionsShown)}
               />
             ) : null}
             {fullscreenAvailable ? (
@@ -240,6 +265,7 @@ export function FramePlayer({
           </span>
         </div>
       </div>
+      <p className="ui-caption text-text-secondary">{copyText("No audio in this preview.")}</p>
       <ul className="ui-caption flex flex-wrap gap-x-ui-16 gap-y-ui-4 text-text-secondary pointer-coarse:hidden">
         {SHORTCUTS.map(({ keys, action }) => (
           <li key={action} className="inline-flex items-center gap-ui-4">
@@ -250,7 +276,7 @@ export function FramePlayer({
           </li>
         ))}
       </ul>
-      <p role="status" className="sr-only" dir="ltr">
+      <p role="status" className="sr-only" dir="auto">
         {announcement}
       </p>
     </section>

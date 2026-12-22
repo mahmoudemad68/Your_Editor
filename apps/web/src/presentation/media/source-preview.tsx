@@ -46,8 +46,10 @@ export function SourcePreview({
   const [loading, setLoading] = useState(false);
   const [revision, refresh] = useState(0);
   const [captions, setCaptions] = useState<string>();
+  const [captionsShown, setCaptionsShown] = useState(false);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const rememberFocus = useFocusRecovery(refreshButton);
+  const refreshHadFocus = useRef(false);
   const segments = transcript?.segments;
   useEffect(() => {
     setCaptions(undefined);
@@ -86,6 +88,12 @@ export function SourcePreview({
       });
     return () => controller.abort();
   }, [enabled, media, mediaId, projectId, revision]);
+  // The button is disabled while loading, which drops its focus to the page.
+  useEffect(() => {
+    if (loading || !refreshHadFocus.current) return;
+    refreshHadFocus.current = false;
+    if (document.activeElement === document.body) refreshButton.current?.focus();
+  }, [loading]);
   function fail() {
     rememberFocus();
     setBroken(true);
@@ -109,6 +117,8 @@ export function SourcePreview({
                     src: captions,
                     label: copyText("Source captions"),
                     language: transcript?.language,
+                    shown: captionsShown,
+                    onShownChange: setCaptionsShown,
                   }
                 : undefined
             }
@@ -145,7 +155,10 @@ export function SourcePreview({
           className="w-fit"
           size="md"
           loading={loading}
-          onClick={() => refresh((value) => value + 1)}
+          onClick={(event) => {
+            refreshHadFocus.current = document.activeElement === event.currentTarget;
+            refresh((value) => value + 1);
+          }}
         >
           {copyText("Refresh source preview")}
         </Button>
