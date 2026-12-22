@@ -599,6 +599,8 @@ test("deleting a restored sample project announces the fresh committed action", 
     assert.equal((await workspace.demoMedia!.resetSelection()).kind, "success");
   });
   await screen.findByRole("textbox", { name: "Project name" });
-  assert.equal(screen.queryByText("Sample project deleted."), null);
+  // An effect clears the notice just after the restored project commits. Compare
+  // a count: printing a DOM node in a failed assertion exhausts memory.
+  await waitFor(() => assert.equal(screen.queryAllByText("Sample project deleted.").length, 0));
   await deleteFromSettings();
 });

@@ -10,6 +10,7 @@ install("window", window);
 // next/link prefetching reads `self` (the browser global object); Node has no such global.
 install("self", globalThis);
 install("document", window.document);
+install("EventTarget", window.EventTarget);
 install("Event", window.Event);
 install("CustomEvent", window.CustomEvent);
 install("KeyboardEvent", window.KeyboardEvent);
