@@ -341,6 +341,9 @@ async function main() {
       assert.equal(failed.status, "Failed");
       assert.equal(failed.attempt_count, 1, "Permanent unsuitable audio must not retry");
       assert.equal(failed.cleanup_status, "succeeded");
+      // Issue 51 / QA53-L3: inspection is charged, the rest of the reservation is released.
+      assert.equal(failed.cost_basis, "validation");
+      assert.equal(failed.cost_micros, String(Math.ceil(c.editingCostMicros / 10)));
     }
     await assert.rejects(
       runtime.executor.execute({

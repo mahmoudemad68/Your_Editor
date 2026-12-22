@@ -75,7 +75,9 @@ test(
         legacyId,
         project,
       ]);
-      for (const file of migrations.filter((f) => f.startsWith("0016")))
+      // 0025 depends only on 0013-0016. The current SDK needs its columns before the upgrade
+      // steps below replay 0017 on their own.
+      for (const file of migrations.filter((f) => f.startsWith("0016") || f.startsWith("0025")))
         await pool.query(await readFile(path.join(root, "apps/api/migrations", file), "utf8"));
       const audit = new PostgresToolAuditRepository(pool, 10000);
       const policies = [

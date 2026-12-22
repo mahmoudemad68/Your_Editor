@@ -4,6 +4,7 @@ import { Timeline, parseCommand, replay } from "@editagent/domain";
 import { ToolRegistry, type ITool } from "./registry.js";
 import { ToolExecutor } from "./executor.js";
 import { manifest, tool, ids, call, authority, MemoryAudit } from "./test-support.js";
+import { ToolError } from "./validation.js";
 const setup = (
   impl: ITool = tool((i) => ({ output: i, costMicros: 1 })),
   change: Parameters<typeof manifest>[0] = {},
@@ -436,4 +437,47 @@ test("QA49 F4 historical record ownership cannot bypass current authority or lis
     await assert.rejects(executor.records(ids.owner, ids.project, limit), /denied/);
   member = true;
   assert.equal((await executor.record(ids.owner, result.record.id))?.outcome, "succeeded");
+});
+test("in-process work starts only after its durable start marker", async () => {
+  const order: string[] = [];
+  class Ordered extends MemoryAudit {
+    override async markStarted(id: string): Promise<void> {
+      await super.markStarted(id);
+      order.push("marker");
+    }
+  }
+  const { executor } = setup(
+    tool((i) => {
+      order.push("work");
+      return { output: i, costMicros: 1 };
+    }),
+    {},
+    new Ordered(),
+  );
+  await executor.execute(call);
+  assert.deepEqual(order, ["marker", "work"]);
+});
+test("a fenced or stalled start marker never reaches the implementation", async () => {
+  for (const stalled of [false, true]) {
+    let effects = 0;
+    class Fenced extends MemoryAudit {
+      override async markStarted(): Promise<void> {
+        if (stalled) await new Promise(() => undefined);
+        throw new ToolError("timed_out");
+      }
+    }
+    const { executor, audit } = setup(
+      tool((i) => {
+        effects++;
+        return { output: i, costMicros: 1 };
+      }),
+      { timeoutMs: 30 },
+      new Fenced(),
+    );
+    await assert.rejects(executor.execute(call), { code: "timed_out" });
+    assert.equal(effects, 0);
+    const [row] = [...audit.rows.values()];
+    assert.equal(row!.outcome, "timed_out");
+    assert.equal(row!.cleanupStatus, "not_required");
+  }
 });

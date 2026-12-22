@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { editingToolManifests } from "./editing-tools.js";
 import { ToolRegistry } from "./registry.js";
 import { compileSchema, jsonValue, contentHash } from "./validation.js";
 import { manifest, tool, ids, objectSchema } from "./test-support.js";
@@ -262,4 +263,35 @@ test("QA49 M1 caller property names never enter public validation diagnostics", 
       );
     }
   }
+});
+test("a validation charge is a positive, bounded, remote-only declaration", () => {
+  const remote = { mode: "remote", target: "media" } as const;
+  const r = new ToolRegistry();
+  r.register(manifest({ validationCostMicros: 1 }), remote);
+  assert.equal(r.lookup("test.echo", "1.0.0").manifest.validationCostMicros, 1);
+  for (const validationCostMicros of [0, -1, 1.5, 11])
+    assert.throws(
+      () => new ToolRegistry().register(manifest({ validationCostMicros }), remote),
+      /[Mm]anifest/,
+    );
+  assert.throws(
+    () => new ToolRegistry().register(manifest({ validationCostMicros: 1 }), binding),
+    /invalid_manifest/,
+  );
+});
+test("media edits declare a nonzero validation charge; proposals and free tools do not", () => {
+  const charges = (cost: number) => editingToolManifests(cost).map((m) => m.validationCostMicros);
+  assert.deepEqual(charges(1000).slice(0, 2), [undefined, undefined]);
+  assert.ok(charges(1000).slice(2).length > 0);
+  assert.ok(
+    charges(1000)
+      .slice(2)
+      .every((c) => c === 100),
+  );
+  assert.ok(
+    charges(1)
+      .slice(2)
+      .every((c) => c === 1),
+  );
+  assert.ok(charges(0).every((c) => c === undefined));
 });

@@ -1,4 +1,4 @@
-import { type Pool } from "pg";
+import { type Pool, type PoolClient } from "pg";
 import { type Timeline } from "@editagent/domain";
 import { ToolError, safeErrorCode, checkedId } from "../validation.js";
 import {
@@ -8,6 +8,7 @@ import {
   type ToolAuthority,
   type ToolCall,
   type CleanupStatus,
+  type CostBasis,
   type AuditSettlement,
   type AdmissionLease,
   type AdmissionPolicy,
@@ -31,8 +32,16 @@ interface Row {
   cleanup_status: CleanupStatus;
   cleanup_code: "cleanup_unconfirmed" | null;
   stop_code: "cancelled" | "timed_out" | null;
-  cost_basis: "actual" | "reserved" | "none";
+  cost_basis: CostBasis;
 }
+/** Why a reservation was settled as it was. The first three prove that nothing ran. */
+type SettlementEvidence =
+  | "remote_not_admitted"
+  | "remote_not_started"
+  | "in_process_not_started"
+  | "validation_receipt"
+  | "cost_receipt"
+  | "effects_unconfirmed";
 function record(r: Row): ExecutionRecord {
   return {
     schemaVersion: r.schema_version,
@@ -75,7 +84,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         throw new ToolError("invalid_call");
     }
     await this.pool.query(
-      `INSERT INTO tool_executions (id,schema_version,caller_id,project_id,tool_name,tool_version,input_hash,started_at_ms,outcome,admission_owner_id,admission_deadline_at_ms,execution_mode) VALUES ($1,1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10)`,
+      `INSERT INTO tool_executions (id,schema_version,caller_id,project_id,tool_name,tool_version,input_hash,started_at_ms,outcome,admission_owner_id,admission_deadline_at_ms,execution_mode,execution_start) VALUES ($1,1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11)`,
       [
         r.id,
         r.callerId,
@@ -88,6 +97,8 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         // Legacy callers without a lease may use the manifest's maximum ten minutes.
         admission?.deadlineAtMs ?? r.startedAtMs + 600000,
         admission?.mode ?? "unknown",
+        // Only an owner that will commit markStarted may claim that nothing has run yet.
+        admission?.mode === "in-process" ? "not_started" : "unknown",
       ],
     );
   }
@@ -124,6 +135,17 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       c.release();
     }
   }
+  async markStarted(id: string, ownerId: string): Promise<void> {
+    checkedId(ownerId);
+    const r = await this.pool.query(
+      `UPDATE tool_executions SET execution_start='started' WHERE id=$1 AND outcome='running'
+      AND execution_mode='in-process' AND execution_start='not_started' AND stop_code IS NULL
+      AND admission_owner_id=$2::uuid
+      AND admission_deadline_at_ms > (extract(epoch FROM clock_timestamp())*1000)::bigint`,
+      [id, ownerId],
+    );
+    if (r.rowCount !== 1) throw new ToolError("timed_out");
+  }
   async finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,
@@ -136,36 +158,42 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
     if (!Number.isSafeInteger(cost) || cost < 0 || !Number.isSafeInteger(at) || at < 0)
       throw new ToolError("invalid_cost");
     const cleanup = settlement.cleanupStatus ?? "not_required";
-    const basis =
+    let basis: CostBasis =
       settlement.costBasis ?? (outcome === "succeeded" ? "actual" : cost ? "reserved" : "none");
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");
-      // A remote implementation cannot run without a durable Job. Prove unused exposure
-      // under the same audit lock used by attach/Job insertion; never release local work this way.
+      // Both start markers take this audit lock and require a running audit. Evidence read under
+      // it therefore stays true once this transaction makes the audit terminal.
       await c.query("SELECT id FROM tool_executions WHERE id=$1 FOR UPDATE", [id]);
-      const unused = await c.query(
-        `SELECT e.id FROM tool_executions e WHERE e.id=$1 AND e.outcome='running' AND e.execution_mode='remote'
-        AND (NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id=e.id OR j.id=e.job_id)
-          OR EXISTS (SELECT 1 FROM jobs j JOIN tool_remote_calls r ON r.execution_id=e.id
-            WHERE j.id=e.job_id AND j.status='Cancelled' AND j.attempt_count=0
-            AND r.result IS NULL AND r.cleanup_status='not_required'
-            AND NOT EXISTS (SELECT 1 FROM job_attempts a WHERE a.job_id=j.id)))`,
-        [id],
-      );
-      if (unused.rowCount === 1 && outcome === "succeeded") throw new ToolError("remote_missing");
-      if (unused.rowCount === 1) {
+      const found = await this.settlementEvidence(c, id);
+      let evidence: SettlementEvidence =
+        basis === "actual" ? "cost_receipt" : "effects_unconfirmed";
+      if (found?.evidence && found.evidence !== "validation_receipt") {
+        if (outcome === "succeeded")
+          throw new ToolError(
+            found.evidence === "in_process_not_started" ? "execution_failed" : "remote_missing",
+          );
+        evidence = found.evidence;
         cost = 0;
+        basis = "none";
+      } else if (basis !== "actual" && found && found.held > 0) {
+        const charge = found.evidence === "validation_receipt" ? found.rejectionCost : null;
+        if (charge !== null && charge <= found.held) {
+          evidence = "validation_receipt";
+          cost = charge;
+          basis = "validation";
+        } else {
+          // Never accept a smaller failure cost on the caller's word.
+          cost = found.held;
+          basis = "reserved";
+        }
       }
       const r = await c.query<Row>(
         "UPDATE tool_executions SET outcome=$2,code=$3,cost_micros=$4,finished_at_ms=GREATEST(started_at_ms,$5),cleanup_status=CASE WHEN cleanup_status='failed' THEN cleanup_status WHEN job_id IS NOT NULL THEN COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') ELSE $6 END,cleanup_code=CASE WHEN cleanup_status='failed' OR (job_id IS NULL AND $6 IN ('failed','unconfirmed')) OR (job_id IS NOT NULL AND COALESCE((SELECT r.cleanup_status FROM tool_remote_calls r WHERE r.execution_id=tool_executions.id),'unconfirmed') IN ('failed','unconfirmed')) THEN 'cleanup_unconfirmed' ELSE NULL END,cost_basis=$7 WHERE id=$1 AND outcome='running' RETURNING *",
-        [id, outcome, code, cost, at, cleanup, unused.rowCount === 1 ? "none" : basis],
+        [id, outcome, code, cost, at, cleanup, basis],
       );
-      if (r.rows[0])
-        await c.query("UPDATE tool_cost_reservations SET cost_micros=$2 WHERE execution_id=$1", [
-          id,
-          cost,
-        ]);
+      if (r.rows[0]) await this.settleReservation(c, id, cost, basis, evidence);
       const existing =
         r.rows[0] ??
         (await c.query<Row>("SELECT * FROM tool_executions WHERE id=$1", [id])).rows[0];
@@ -178,6 +206,76 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
     } finally {
       c.release();
     }
+  }
+  /** Caller MUST hold the audit row lock. Null when the audit is missing or already terminal.
+   * `evidence` is null whenever effects cannot be disproved, including every pre-0025
+   * in-process row, a missing private call and a Completed Job without a start marker. */
+  private async settlementEvidence(
+    c: PoolClient,
+    id: string,
+  ): Promise<{
+    held: number;
+    rejectionCost: number | null;
+    evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
+  } | null> {
+    const r = await c.query<{
+      held: string | null;
+      rejection_cost: string | null;
+      evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
+    }>(
+      `SELECT b.cost_micros::text AS held,r.rejection_cost_micros::text AS rejection_cost,CASE
+        WHEN e.execution_mode='remote' AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id=e.id OR x.id=e.job_id)
+          THEN 'remote_not_admitted'
+        WHEN e.execution_mode='remote' AND j.status<>'Completed' AND r.result IS NULL
+          AND r.cleanup_status='not_required' THEN 'remote_not_started'
+        WHEN e.execution_mode='remote' AND j.status<>'Completed' AND r.result IS NULL
+          AND r.cleanup_status='succeeded' AND r.start_count=1 AND r.rejection_code='invalid_input'
+          THEN 'validation_receipt'
+        WHEN e.execution_mode='in-process' AND e.execution_start='not_started'
+          AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id=e.id OR x.id=e.job_id)
+          THEN 'in_process_not_started'
+        END AS evidence
+      FROM tool_executions e
+      LEFT JOIN tool_cost_reservations b ON b.execution_id=e.id
+      LEFT JOIN tool_remote_calls r ON r.execution_id=e.id
+      LEFT JOIN jobs j ON j.id=e.job_id AND j.job_type='tool.execute.v1'
+      WHERE e.id=$1 AND e.outcome='running'`,
+      [id],
+    );
+    const row = r.rows[0];
+    return row
+      ? {
+          held: Number(row.held ?? 0),
+          rejectionCost: row.rejection_cost === null ? null : Number(row.rejection_cost),
+          evidence: row.evidence,
+        }
+      : null;
+  }
+  /** Same transaction as the terminal audit. The original amount survives in the history row. */
+  private async settleReservation(
+    c: PoolClient,
+    id: string,
+    cost: number,
+    basis: CostBasis,
+    evidence: SettlementEvidence,
+  ): Promise<void> {
+    const held = (
+      await c.query<{ project_id: string; cost_micros: string }>(
+        "SELECT project_id,cost_micros::text FROM tool_cost_reservations WHERE execution_id=$1 FOR UPDATE",
+        [id],
+      )
+    ).rows[0];
+    if (!held) return;
+    await c.query("UPDATE tool_cost_reservations SET cost_micros=$2 WHERE execution_id=$1", [
+      id,
+      cost,
+    ]);
+    await c.query(
+      `INSERT INTO tool_budget_transitions
+      (execution_id,sequence,project_id,kind,previous_micros,cost_micros,cost_basis,evidence,recorded_at_ms)
+      VALUES ($1,2,$2,'settled',$3,$4,$5,$6,(extract(epoch FROM clock_timestamp())*1000)::bigint)`,
+      [id, held.project_id, held.cost_micros, cost, basis, evidence],
+    );
   }
   async noteCleanupFailure(id: string): Promise<void> {
     await this.pool.query(
@@ -271,7 +369,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         [executionId ?? null],
       );
       const candidates = await c.query<
-        Row & { admission_deadline_at_ms: string; execution_mode: string }
+        Row & { admission_deadline_at_ms: string; execution_mode: string; execution_start: string }
       >(
         `SELECT e.* FROM tool_executions e WHERE e.outcome='running'
         AND e.admission_deadline_at_ms <= (extract(epoch FROM clock_timestamp())*1000)::bigint
@@ -285,7 +383,13 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         // while this statement waited. Never infer success or release Job-backed exposure.
         const job = await c.query("SELECT id FROM jobs WHERE id=$1 OR id=$2", [e.id, e.job_id]);
         if (job.rowCount) continue;
-        const remote = e.execution_mode === "remote" || e.cost_basis === "none";
+        // This row is locked and past its deadline, so neither start marker can commit any more.
+        // An in-process start that did commit may have had effects: keep its maximum exposure.
+        const remote = e.execution_mode === "remote";
+        const notStarted = e.execution_mode === "in-process" && e.execution_start === "not_started";
+        const unused = remote || notStarted || e.cost_basis === "none";
+        const cost = unused ? 0 : Number(e.cost_micros);
+        const basis: CostBasis = unused ? "none" : e.cost_basis;
         const outcome = e.stop_code === "cancelled" ? "cancelled" : "timed_out";
         const r = await c.query<Row>(
           `UPDATE tool_executions SET outcome=$2,code=$2,stop_code=COALESCE(stop_code,$2),
@@ -294,17 +398,24 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
           [
             e.id,
             outcome,
-            remote ? 0 : e.cost_micros,
-            remote ? "none" : e.cost_basis,
-            remote ? "not_required" : "unconfirmed",
-            remote ? null : "cleanup_unconfirmed",
+            cost,
+            basis,
+            unused ? "not_required" : "unconfirmed",
+            unused ? null : "cleanup_unconfirmed",
           ],
         );
         if (r.rows[0]) {
-          await c.query("UPDATE tool_cost_reservations SET cost_micros=$2 WHERE execution_id=$1", [
+          await this.settleReservation(
+            c,
             e.id,
-            remote ? 0 : e.cost_micros,
-          ]);
+            cost,
+            basis,
+            remote
+              ? "remote_not_admitted"
+              : notStarted
+                ? "in_process_not_started"
+                : "effects_unconfirmed",
+          );
           recovered.push(record(r.rows[0]));
         }
       }

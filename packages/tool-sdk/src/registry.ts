@@ -28,6 +28,10 @@ export interface ToolManifest {
   readonly capabilities: readonly ToolCapability[];
   readonly estimatedCostMicros: number;
   readonly maximumCostMicros: number;
+  /** Remote tools only. Declares that the implementation throws `invalid_input` solely before
+   * it publishes anything, and the charge for the inspection work done by then. Without it a
+   * rejected input keeps the whole reservation. */
+  readonly validationCostMicros?: number;
   readonly timeoutMs: number;
   readonly mutating: boolean;
   /** Named relational checks: enforced by validateInput/validateOutput, never exported as executable code. */
@@ -119,6 +123,7 @@ export class ToolRegistry {
         "capabilities",
         "estimatedCostMicros",
         "maximumCostMicros",
+        ...(m.validationCostMicros === undefined ? [] : ["validationCostMicros"]),
         "timeoutMs",
         "mutating",
         "validationRules",
@@ -163,6 +168,14 @@ export class ToolRegistry {
     for (const n of [m.estimatedCostMicros, m.maximumCostMicros, m.timeoutMs])
       if (!Number.isSafeInteger(n) || n < 0) throw new ToolError("invalid_manifest");
     if (m.timeoutMs < 1 || m.timeoutMs > 600_000 || m.maximumCostMicros < m.estimatedCostMicros)
+      throw new ToolError("invalid_manifest");
+    if (
+      m.validationCostMicros !== undefined &&
+      (!Number.isSafeInteger(m.validationCostMicros) ||
+        m.validationCostMicros < 1 ||
+        m.validationCostMicros > m.maximumCostMicros ||
+        binding?.mode !== "remote")
+    )
       throw new ToolError("invalid_manifest");
     if (!Array.isArray(m.validationRules) || m.validationRules.length > 32)
       throw new ToolError("invalid_manifest");

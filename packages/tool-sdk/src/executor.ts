@@ -29,10 +29,12 @@ export interface ToolAuthority {
 export type ExecutionOutcome =
   "running" | "succeeded" | "rejected" | "failed" | "cancelled" | "timed_out";
 export type CleanupStatus = "not_required" | "succeeded" | "failed" | "unconfirmed";
+/** `validation` is the declared charge for a confirmed input rejection, never a metered cost. */
+export type CostBasis = "actual" | "validation" | "reserved" | "none";
 export interface AuditSettlement {
   readonly finishedAtMs?: number;
   readonly cleanupStatus?: CleanupStatus;
-  readonly costBasis?: "actual" | "reserved" | "none";
+  readonly costBasis?: CostBasis;
 }
 export interface ExecutionRecord {
   readonly schemaVersion: 1;
@@ -52,13 +54,18 @@ export interface ExecutionRecord {
   readonly cleanupStatus: CleanupStatus;
   readonly cleanupCode: "cleanup_unconfirmed" | null;
   readonly stopCode: "cancelled" | "timed_out" | null;
-  readonly costBasis: "actual" | "reserved" | "none";
+  readonly costBasis: CostBasis;
 }
 export interface ToolAuditRepository {
   /** Atomic unique admission: an existing id MUST reject before any effect. */
   begin(record: ExecutionRecord, admission?: AdmissionLease): Promise<void>;
   /** Atomic per-project lifetime limit including concurrent reservations; trusted deployment config, never call payload. */
   reserve(id: string, projectId: string, costMicros: number, ownerId?: string): Promise<void>;
+  /** Durable proof that in-process work may have effects. MUST commit before the implementation
+   * is called, and MUST reject once the owner, deadline, stop or terminal fence has closed. */
+  markStarted(id: string, ownerId: string): Promise<void>;
+  /** The caller's failure cost is a request: the repository releases a reservation only on
+   * durable non-execution evidence, otherwise it keeps the reserved exposure. */
   finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,
@@ -279,10 +286,10 @@ export class ToolExecutor {
         signal: controller.signal,
         progress: async () => undefined,
       };
-      run =
-        tool.binding.mode === "in-process"
-          ? tool.binding.tool.start(input, context)
-          : await this.remoteStart(tool, input, context);
+      if (tool.binding.mode === "in-process") {
+        await withAbort(this.audit.markStarted(id, ownerId), controller.signal);
+        run = tool.binding.tool.start(input, context);
+      } else run = await this.remoteStart(tool, input, context);
       const result = await awaitOwned(run, controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
       const output = this.registry.validate(tool, "output", result.output);

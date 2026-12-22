@@ -65,6 +65,11 @@ export class MemoryAudit implements ToolAuditRepository {
     this.reserved.set(id, cost);
     this.rows.set(id, { ...this.rows.get(id)!, costMicros: cost, costBasis: "reserved" });
   }
+  readonly started = new Set<string>();
+  async markStarted(id: string): Promise<void> {
+    if (this.rows.get(id)?.outcome !== "running") throw new ToolError("timed_out");
+    this.started.add(id);
+  }
   async finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,

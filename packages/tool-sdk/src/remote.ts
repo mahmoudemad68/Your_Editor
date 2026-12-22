@@ -41,17 +41,27 @@ export interface RemoteCall {
   readonly input: unknown;
   readonly inputHash: string;
 }
+/** The implementation refused its input after acknowledged cleanup and before publishing. */
+export interface RemoteRejection {
+  readonly code: "invalid_input";
+  readonly costMicros: number;
+}
 export interface RemoteCallStore {
   put(call: RemoteCall): Promise<void>;
   get(executionId: string): Promise<RemoteCall | null>;
   result(executionId: string): Promise<ToolResult | null>;
   /** Private acknowledgment is independent of audit-note persistence. Missing acknowledgment is unconfirmed. */
   cleanup(executionId: string): Promise<CleanupStatus>;
+  /** `unconfirmed` is the start marker: it MUST commit before the implementation is called and
+   * MUST reject once the audit is settled or stopped, or the Job is no longer Running. */
   noteCleanup(executionId: string, status: CleanupStatus): Promise<void>;
   fence(executionId: string): Promise<void>;
   claimPublications(limit: number, executionId?: string): Promise<readonly EnqueueJobCommand[]>;
   acknowledgePublication(executionId: string): Promise<void>;
   complete(executionId: string, result: ToolResult): Promise<void>;
+  rejection(executionId: string): Promise<RemoteRejection | null>;
+  /** Records nothing unless this was the only start, so settlement keeps the reservation. */
+  reject(executionId: string, rejection: RemoteRejection): Promise<void>;
 }
 /** The composition root injects US-129 enqueueJob/cancelJob; this is not a second job state machine. */
 export interface ToolJobLifecycle {
@@ -389,6 +399,9 @@ export class RemoteToolConsumer {
         throw new ToolError("invalid_cost");
       return;
     }
+    // Crash after a rejection receipt but before the Job failed: do not inspect or charge again.
+    const rejection = await this.calls.rejection(call.executionId);
+    if (rejection) throw new ToolError(rejection.code);
     const impl = this.implementations.get(`${call.name}@${call.version}`);
     if (!impl) throw new ToolError("remote_implementation_unavailable");
     let last = 0;
@@ -417,8 +430,16 @@ export class RemoteToolConsumer {
     const run = impl.start(input, context);
     let result: ToolResult | undefined;
     let failure: unknown;
+    let rejectedInput = false;
     try {
-      result = await awaitOwned(run, signal);
+      try {
+        result = await awaitOwned(run, signal);
+      } catch (error) {
+        // Only the implementation's own refusal counts, not later SDK output/authority checks.
+        rejectedInput =
+          !signal.aborted && error instanceof ToolError && error.code === "invalid_input";
+        throw error;
+      }
       if (signal.aborted || (await withAbort(this.queue.isCancelRequested(envelope.jobId), signal)))
         throw new ToolError("cancelled");
       this.registry.validate(tool, "output", result.output);
@@ -449,6 +470,14 @@ export class RemoteToolConsumer {
         /* Private receipt remains authoritative. */
       }
       if (!failure) failure = new ToolError("cleanup_unconfirmed");
+    }
+    const charge = tool.manifest.validationCostMicros;
+    if (rejectedInput && cleanup === "succeeded" && acknowledged && charge !== undefined) {
+      try {
+        await this.calls.reject(call.executionId, { code: "invalid_input", costMicros: charge });
+      } catch {
+        // Without the receipt, settlement keeps the reservation. The primary error stands.
+      }
     }
     if (failure) {
       if (failure === signal.reason && signal.aborted) throw failure;

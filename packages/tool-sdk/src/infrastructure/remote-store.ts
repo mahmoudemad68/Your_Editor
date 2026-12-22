@@ -1,7 +1,7 @@
 import { type EnqueueJobCommand, projectId, jobId } from "@editagent/domain";
 import { type CleanupStatus } from "../executor.js";
 import { type Pool } from "pg";
-import { type RemoteCall, type RemoteCallStore } from "../remote.js";
+import { type RemoteCall, type RemoteCallStore, type RemoteRejection } from "../remote.js";
 import { type ToolResult } from "../registry.js";
 import { ToolError, canonicalJson, contentHash } from "../validation.js";
 export class PostgresRemoteCallStore implements RemoteCallStore {
@@ -37,7 +37,28 @@ export class PostgresRemoteCallStore implements RemoteCallStore {
       "UPDATE tool_remote_calls SET cleanup_status=$2 WHERE execution_id=$1",
       [id, status],
     );
-    if (r.rowCount !== 1) throw new ToolError("cleanup_unconfirmed");
+    if (r.rowCount === 1) return;
+    // The start marker is fenced by a terminal/stopped audit or a Job that is no longer Running.
+    throw new ToolError(status === "unconfirmed" ? "cancelled" : "cleanup_unconfirmed");
+  }
+  async rejection(id: string): Promise<RemoteRejection | null> {
+    const row = (
+      await this.pool.query<{ rejection_code: "invalid_input" | null; cost: string | null }>(
+        "SELECT rejection_code,rejection_cost_micros::text AS cost FROM tool_remote_calls WHERE execution_id=$1",
+        [id],
+      )
+    ).rows[0];
+    return row?.rejection_code ? { code: row.rejection_code, costMicros: Number(row.cost) } : null;
+  }
+  async reject(id: string, rejection: RemoteRejection): Promise<void> {
+    // start_count=1: an earlier attempt may have had effects that this rejection cannot describe.
+    await this.pool.query(
+      `UPDATE tool_remote_calls r SET rejection_code=$2,rejection_cost_micros=$3
+      FROM tool_executions e,jobs j WHERE r.execution_id=$1 AND e.id=r.execution_id AND j.id=e.job_id
+      AND e.outcome='running' AND e.stop_code IS NULL AND j.status='Running'
+      AND r.cleanup_status='succeeded' AND r.start_count=1 AND r.result IS NULL AND r.rejection_code IS NULL`,
+      [id, rejection.code, rejection.costMicros],
+    );
   }
   async fence(id: string): Promise<void> {
     // Never depends on Redis responding. Running work observes the durable audit stop intent itself.
