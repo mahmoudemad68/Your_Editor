@@ -53,7 +53,7 @@ Report back: status, files changed, commit SHA, commands run with results,
 
 ```text
 Task under review: <ID> at <commit SHA>
-Reviewer: claudeAgent / claude-opus-5-5 / effort: configured high (not self-observable)
+Reviewer: codex / gpt-6.2-sol / reasoningEffort: configured high (not self-observable)
 Verdict: PASS | PASS_WITH_FINDINGS | FAIL | BLOCKED | NOT_VERIFIED
 Skills used: <names>
 Graphify status: <graph present/rebuilt, node count, commands used>
