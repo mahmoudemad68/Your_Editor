@@ -7,12 +7,16 @@ import { JwtSessionTokens } from "./jwt-session-tokens.js";
 const SECRET = "local-development-jwt-secret-32chars";
 const NOW = 1_700_000_000_000n;
 const ACTOR = userId(createUuidV7(Number(NOW), Buffer.alloc(10, 1)));
+const SESSION = createUuidV7(Number(NOW), Buffer.alloc(10, 3));
 const OTHER = userId(createUuidV7(Number(NOW), Buffer.alloc(10, 2)));
 
 test("access tokens accept only an unexpired HS256 token for the issued subject", async () => {
   const tokens = new JwtSessionTokens(SECRET);
-  const issued = await tokens.issueAccess(ACTOR, NOW);
-  assert.equal(await tokens.verifyAccess(issued.token, NOW), ACTOR);
+  const issued = await tokens.issueAccess(ACTOR, SESSION, NOW);
+  assert.deepEqual(await tokens.verifyAccess(issued.token, NOW), {
+    userId: ACTOR,
+    sessionId: SESSION,
+  });
 
   const [header, payload, signature] = issued.token.split(".");
   assert.equal(header !== undefined && payload !== undefined && signature !== undefined, true);
@@ -34,7 +38,7 @@ test("access tokens accept only an unexpired HS256 token for the issued subject"
 
   const { privateKey } = await generateKeyPair("RS256");
   const issuedAt = Math.floor(Number(NOW) / 1000);
-  const rsa = await new SignJWT({})
+  const rsa = await new SignJWT({ sid: SESSION })
     .setProtectedHeader({ alg: "RS256" })
     .setSubject(ACTOR)
     .setIssuedAt(issuedAt)
@@ -42,4 +46,21 @@ test("access tokens accept only an unexpired HS256 token for the issued subject"
     .sign(privateKey);
   assert.equal(await tokens.verifyAccess(rsa, NOW), null);
   assert.equal(await tokens.verifyAccess(issued.token, NOW + 16n * 60n * 1000n), null);
+});
+
+test("a correctly signed token without a usable session id does not verify", async () => {
+  const tokens = new JwtSessionTokens(SECRET);
+  const issuedAt = Math.floor(Number(NOW) / 1000);
+  const sign = (claims: Record<string, unknown>) =>
+    new SignJWT(claims)
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(ACTOR)
+      .setIssuedAt(issuedAt)
+      .setExpirationTime(issuedAt + 900)
+      .sign(new TextEncoder().encode(SECRET));
+  assert.notEqual(await tokens.verifyAccess(await sign({ sid: SESSION }), NOW), null);
+  // The first case is the token format issued before the claim existed.
+  for (const claims of [{}, { sid: "" }, { sid: "not-a-uuid" }, { sid: 7 }, { sid: [SESSION] }]) {
+    assert.equal(await tokens.verifyAccess(await sign(claims), NOW), null, JSON.stringify(claims));
+  }
 });
