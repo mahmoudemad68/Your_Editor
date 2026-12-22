@@ -85,6 +85,26 @@ test("the API pool is always bounded, and an unbounded setting stops startup", (
   );
 });
 
+test("a DATABASE_URL loses only the parameters that would replace a validated limit", () => {
+  const connection = (url: string) =>
+    createDatabasePool(loadApiConfig({ ...apiEnv, DATABASE_URL: url })).options;
+  const kept =
+    "sslmode=verify-full&application_name=a%2Bb&options=-c+search_path%3Dapp&lock_timeout=900";
+  const mixed = connection(
+    `postgresql://us%40er:p%2Fw%3Fd@db.example:6432/edit%20agent?statement_timeout=0&${kept}&query_timeout=0&query_timeout=9`,
+  );
+  assert.equal(
+    mixed.connectionString,
+    `postgresql://us%40er:p%2Fw%3Fd@db.example:6432/edit%20agent?${kept}`,
+  );
+  assert.equal(mixed.statement_timeout, 4_000);
+  assert.equal(mixed.query_timeout, 4_500);
+  assert.equal(mixed.connectionTimeoutMillis, 2_000);
+  // Without such a parameter the URL is not rewritten, not even its escaping.
+  const untouched = `${databaseUrl}?application_name=a%20b&sslmode=no-verify`;
+  assert.equal(connection(untouched).connectionString, untouched);
+});
+
 test("render catalog identity is optional and strictly operator configured", () => {
   assert.throws(
     () => loadApiConfig({ ...apiEnv, EDITAGENT_RENDER_VERSION: "a".repeat(64) + "\n" }),

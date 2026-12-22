@@ -13,17 +13,25 @@ import { performance } from "node:perf_hooks";
 import { afterEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+const { AbortController, AbortSignal } = globalThis;
 const root = path.resolve(import.meta.dirname, "../..");
 const require = createRequire(path.join(root, "apps/api/package.json"));
 const { createServiceLogger } = require("@editagent/shared");
-const { instant, mediaAssetId, projectId, userId } = require("@editagent/domain");
-const { createDatabasePool, migrateDatabase } = require("./dist/infrastructure/database-pool.js");
+const { Project, instant, mediaAssetId, projectId, userId } = require("@editagent/domain");
+const {
+  beginWithBudget,
+  createDatabasePool,
+  migrateDatabase,
+} = require("./dist/infrastructure/database-pool.js");
+const { UploadSessionBusy } = require("./dist/application/upload-errors.js");
+const { RedisJobEventPublisher } = require("@editagent/job-queue");
 const { DatabaseUnavailable } = require("./dist/application/database-unavailable.js");
 const { createApiApplication } = require("./dist/create-api-application.js");
 const { bindActor } = require("./dist/presentation/actor.js");
 const {
   InMemoryMediaAssetRepository,
 } = require("./dist/application/in-memory-media-repository.js");
+const { InMemoryProjectRepository } = require("./dist/application/in-memory-project-repository.js");
 const { MemoryObjectStorage } = require("./dist/application/memory-object-storage.js");
 const { GetMediaAnalysis } = require("./dist/application/media-analysis.js");
 const {
@@ -37,6 +45,7 @@ const { PostgresCaptionEdits } = require("./dist/infrastructure/postgres-caption
 const ACTOR = userId("018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f");
 const PROJECT = projectId("018f6b6e-7c3a-7b2b-8d3e-9c0b1a2d3e4f");
 const MEDIA = mediaAssetId("018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f");
+const UPLOAD = "018f6b6e-7c3a-7b2d-8d3e-9c0b1a2d3e4f";
 const CONNECT_MS = 1_000;
 const STATEMENT_MS = 1_500;
 /** The pool gives up on the client 500 ms after PostgreSQL should have cancelled. */
@@ -111,7 +120,7 @@ async function startServer(reply = () => undefined) {
         );
         return;
       }
-      if (sql === "BEGIN") connection.status = "T";
+      if (/^BEGIN\b/.test(sql)) connection.status = "T";
       if (sql === "COMMIT" || sql === "ROLLBACK") connection.status = "I";
       const rows = answer.rows ?? [];
       const columns = Object.keys(rows[0] ?? {});
@@ -126,7 +135,7 @@ async function startServer(reply = () => undefined) {
                   text(name),
                   int32(0),
                   int16(0),
-                  int32(name === "locked" ? 16 : 25),
+                  int32(25),
                   int16(-1),
                   int32(-1),
                   int16(0),
@@ -228,8 +237,9 @@ async function startServer(reply = () => undefined) {
   return state;
 }
 
-async function startPool(reply) {
+async function startPool(reply, urlParameters = "") {
   const server = await startServer(reply);
+  server.config.databaseUrl += urlParameters;
   const pool = createDatabasePool(server.config);
   cleanup.push(async () => {
     server.resume();
@@ -346,6 +356,7 @@ test("startup migrations may outlast the request statement timeout", async () =>
   await migrateDatabase(server.config);
   assert.ok(performance.now() - started > QUERY_MS);
   assert.equal(server.connections[0].startup.statement_timeout, undefined);
+  assert.match(server.statements()[0], /^SET statement_timeout = 0; SET lock_timeout = 0;/);
   server.pause();
   within(await rejection(migrateDatabase(server.config)), CONNECT_MS);
 });
@@ -356,31 +367,221 @@ async function rejection(work) {
   return performance.now() - started;
 }
 
-test("an upload lock wait outlasts the statement timeout but not an outage", async () => {
-  let free = false;
-  const { server, pool } = await startPool((sql) =>
-    sql.includes("pg_try_advisory_lock") ? { rows: [{ locked: free ? "t" : "f" }] } : undefined,
+test("URL parameters cannot loosen the request limits, and the rest of the URL still applies", async () => {
+  const { server, pool } = await startPool(
+    undefined,
+    "?application_name=url%20app&statement_timeout=0&query_timeout=60000" +
+      "&connectionTimeoutMillis=60000&statement_timeout=90000",
   );
-  const sessions = new PostgresUploadSessionRepository(pool);
-  const id = "018f6b6e-7c3a-7b2d-8d3e-9c0b1a2d3e4f";
-  const waiting = sessions.withSession(id, async (upload) => upload);
+  await pool.query("SELECT 1");
+  const { startup } = server.connections[0];
+  assert.equal(startup.statement_timeout, String(STATEMENT_MS));
+  assert.equal(startup.application_name, "url app");
+  server.pause();
+  within(await unavailable(() => pool.query("SELECT 2")), QUERY_MS);
+  within(await unavailable(() => pool.query("SELECT 3")), CONNECT_MS);
+});
+
+test("URL parameters cannot put a limit back on startup migrations", async () => {
+  const server = await startServer((sql) =>
+    sql.includes("CREATE TABLE") ? { wait: 500 } : { rows: [{ id: "applied" }] },
+  );
+  server.config.databaseUrl += "?statement_timeout=100&query_timeout=100";
+  await migrateDatabase(server.config);
+  assert.equal(server.connections[0].startup.statement_timeout, undefined);
+});
+
+test("the job-event pool keeps its own short limits, whatever the URL says", async () => {
+  const { server, pool } = await startPool(undefined, "?statement_timeout=0&query_timeout=60000");
+  const publisher = new RedisJobEventPublisher(
+    pool,
+    "redis://127.0.0.1:1",
+    createServiceLogger("api", new Writable({ write: (_chunk, _encoding, done) => done() })),
+  );
+  cleanup.push(() => publisher.close());
+  // The first statement connects; the second hangs on the open connection.
+  await assert.rejects(() => publisher.state("job"));
+  assert.equal(server.connections[0].startup.statement_timeout, "250");
+  server.pause();
+  within(await rejection(publisher.state("job")), 250);
+});
+
+test("a transaction budget moves the client limit too, and ends with the transaction", async () => {
+  const { server, pool } = await startPool((sql) =>
+    sql === "SLOW" ? { wait: QUERY_MS + 300 } : undefined,
+  );
+  const client = await pool.connect();
+  cleanup.push(() => client.release());
+  await beginWithBudget(client, {
+    statementTimeoutMs: QUERY_MS + 1_000,
+    lockTimeoutMs: QUERY_MS + 500,
+  });
+  assert.equal(
+    server.statements()[0],
+    `BEGIN; SET LOCAL statement_timeout = ${QUERY_MS + 1_000}; SET LOCAL lock_timeout = ${QUERY_MS + 500}`,
+  );
+  await client.query("SLOW");
+  await client.query({ text: "SLOW" });
+  await client.query("COMMIT");
+  within(await unavailable(() => client.query("SLOW")), QUERY_MS);
+});
+
+test("a transaction budget is still a limit", async () => {
+  const { server, pool } = await startPool();
+  const client = await pool.connect();
+  cleanup.push(() => client.release());
+  await beginWithBudget(client, { statementTimeoutMs: 300 });
+  server.pause();
+  within(await unavailable(() => client.query("SELECT 1")), 300 + 500);
+  for (const budget of [
+    { statementTimeoutMs: 0 },
+    { statementTimeoutMs: 1.5 },
+    { statementTimeoutMs: 60_001 },
+    { statementTimeoutMs: 1_000, lockTimeoutMs: 0 },
+    { statementTimeoutMs: 1_000, lockTimeoutMs: 1_000 },
+    { statementTimeoutMs: "1; DROP TABLE users" },
+  ])
+    await assert.rejects(() => beginWithBudget(client, budget), RangeError);
+});
+
+/** Grants pg_advisory_lock as told by the test instead of at once. */
+function heldLock() {
+  const waiting = [];
+  return {
+    waiting,
+    reply: (sql) =>
+      sql.includes("pg_advisory_lock")
+        ? new Promise((resolve) => waiting.push(resolve))
+        : undefined,
+  };
+}
+async function until(condition) {
+  const deadline = performance.now() + 10_000;
+  while (!condition()) {
+    assert.ok(performance.now() < deadline, `never happened: ${condition}`);
+    await delay(5);
+  }
+}
+
+test("an upload lock wait outlasts the statement timeout but not an outage", async () => {
+  const lock = heldLock();
+  const { server, pool } = await startPool(lock.reply);
+  const sessions = new PostgresUploadSessionRepository(pool, QUERY_MS + 1_000);
+  const waiting = sessions.withSession(UPLOAD, async (upload) => upload);
+  await until(() => lock.waiting.length === 1);
   await delay(QUERY_MS + 200);
-  free = true;
+  lock.waiting.shift()();
   assert.equal(await waiting, null);
   assert.equal(server.statements().filter((sql) => sql.includes("advisory_unlock")).length, 1);
   await pool.query("SELECT 1");
   assert.equal(server.connections.length, 1, "a released lock keeps its connection");
 
-  free = false;
   let ran = false;
-  const interrupted = sessions.withSession(id, async () => {
-    ran = true;
-  });
-  await delay(100);
+  const interrupted = new PostgresUploadSessionRepository(pool, 500).withSession(
+    UPLOAD,
+    async () => {
+      ran = true;
+    },
+  );
+  await until(() => lock.waiting.length === 1);
   server.pause();
-  within(await unavailable(() => interrupted), QUERY_MS);
+  // The turn, the margin for lock_timeout, and the client's own grace.
+  within(await unavailable(() => interrupted), 500 + 500 + 500);
   assert.equal(ran, false);
   assert.equal(pool.totalCount, 0);
+});
+
+test("a full upload gate refuses a waiter at its deadline and stays usable", async () => {
+  const { pool } = await startPool();
+  const sessions = new PostgresUploadSessionRepository(pool, 400);
+  let finish;
+  const work = new Promise((resolve) => {
+    finish = resolve;
+  });
+  let started = 0;
+  const holders = Array.from({ length: 4 }, () =>
+    sessions.withSession(UPLOAD, async () => {
+      started++;
+      await work;
+    }),
+  );
+  await until(() => started === 4);
+  const order = [];
+  const began = performance.now();
+  const late = sessions.withSession(UPLOAD, async () => order.push("late"));
+  await assert.rejects(late, UploadSessionBusy);
+  within(performance.now() - began, 400);
+
+  const gone = new AbortController();
+  const left = sessions.withSession(UPLOAD, async () => order.push("left"), gone.signal);
+  const first = sessions.withSession(UPLOAD, async () => order.push("first"));
+  const second = sessions.withSession(UPLOAD, async () => order.push("second"));
+  gone.abort();
+  await assert.rejects(left, UploadSessionBusy);
+  finish();
+  await Promise.all([...holders, first, second]);
+  assert.deepEqual(order, ["first", "second"]);
+  await assert.rejects(
+    () => sessions.withSession(UPLOAD, async () => order.push("aborted"), AbortSignal.abort()),
+    UploadSessionBusy,
+  );
+  assert.equal(order.length, 2);
+});
+
+test("HTTP: a busy upload is a retryable 503, and a caller that leaves stops waiting", async () => {
+  const lock = heldLock();
+  const { server, pool } = await startPool((sql) =>
+    sql.includes("pg_advisory_lock") && lock.busy ? { error: "55P03" } : lock.reply(sql),
+  );
+  const projects = new InMemoryProjectRepository();
+  await projects.save(Project.create(PROJECT, "Upload", ACTOR, instant(0n)), null);
+  const app = await createApiApplication(
+    {
+      projects,
+      media: new InMemoryMediaAssetRepository(),
+      objects: new MemoryObjectStorage(),
+      uploadSessions: new PostgresUploadSessionRepository(pool),
+      clock: { now: () => instant(0n) },
+      ids: { next: () => PROJECT },
+      mediaIds: { next: () => MEDIA },
+      presignTtlSeconds: 900,
+    },
+    (use) =>
+      use((request, _response, next) => {
+        bindActor(request, ACTOR);
+        next();
+      }),
+  );
+  cleanup.push(() => app.close());
+  await app.listen(0, "127.0.0.1");
+  const url = `http://127.0.0.1:${app.getHttpServer().address().port}/projects/${PROJECT}/uploads/multipart/${UPLOAD}`;
+  lock.busy = true;
+  const refused = await fetch(url);
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), {
+    statusCode: 503,
+    message: "Another request is using this upload. Try again shortly.",
+  });
+
+  lock.busy = false;
+  const caller = new AbortController();
+  const reading = fetch(url, { signal: caller.signal });
+  await until(() => lock.waiting.length === 1);
+  const waiter = server.connections.findLast((connection) => !connection.closed);
+  caller.abort();
+  await assert.rejects(reading, { name: "AbortError" });
+  await until(() => waiter.closed);
+  await until(() => pool.totalCount === 0);
+
+  // Discarding is not abandoned with the connection.
+  const discarding = new AbortController();
+  const discard = fetch(url, { method: "DELETE", signal: discarding.signal });
+  await until(() => lock.waiting.length === 2);
+  discarding.abort();
+  await assert.rejects(discard, { name: "AbortError" });
+  await delay(100);
+  lock.waiting[1]();
+  await until(() => server.statements().some((sql) => sql.includes("advisory_unlock")));
 });
 
 test("an outage is not reported as a missing Project or a refused retry", async () => {

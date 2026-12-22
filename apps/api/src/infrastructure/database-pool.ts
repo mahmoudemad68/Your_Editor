@@ -17,13 +17,17 @@ const QUERY_TIMEOUT_GRACE_MS = 500;
 /**
  * The only way apps/api opens a pool for requests. Waiting for a connection and
  * waiting for a statement are both bounded, and either failure is reported as
- * DatabaseUnavailable.
+ * DatabaseUnavailable. DATABASE_URL cannot change these limits.
+ *
+ * One other pool exists: RedisJobEventPublisher in packages/job-queue, which the
+ * workers share, opens its own. In the API it copies this pool's options, so it gets
+ * the same client and cleaned URL, and it sets its own shorter limits (250 ms).
  */
 export function createDatabasePool(config: DatabasePoolConfig): Pool {
   return open(
     new BoundedPool({
       Client: BoundedClient,
-      connectionString: config.databaseUrl,
+      connectionString: withoutTimeouts(config.databaseUrl),
       connectionTimeoutMillis: config.databaseConnectTimeoutMs,
       statement_timeout: config.databaseStatementTimeoutMs,
       query_timeout: config.databaseStatementTimeoutMs + QUERY_TIMEOUT_GRACE_MS,
@@ -34,13 +38,15 @@ export function createDatabasePool(config: DatabasePoolConfig): Pool {
 /**
  * Applies startup migrations on their own connection. A migration may rebuild a
  * table or wait for a lock longer than any request should, so its statements have
- * no timeout. Connecting is still bounded.
+ * no timeout, whatever the URL or the database role sets. Connecting is still bounded.
  */
 export async function migrateDatabase(config: DatabasePoolConfig): Promise<void> {
+  const unlimited = { text: NO_SERVER_TIMEOUTS, query_timeout: config.databaseConnectTimeoutMs };
   const pool = open(
     new Pool({
-      connectionString: config.databaseUrl,
+      connectionString: withoutTimeouts(config.databaseUrl),
       connectionTimeoutMillis: config.databaseConnectTimeoutMs,
+      onConnect: (client) => client.query(unlimited),
       max: 1,
     }),
   );
@@ -49,6 +55,60 @@ export async function migrateDatabase(config: DatabasePoolConfig): Promise<void>
   } finally {
     await pool.end();
   }
+}
+
+const NO_SERVER_TIMEOUTS =
+  "SET statement_timeout = 0; SET lock_timeout = 0; SET idle_in_transaction_session_timeout = 0";
+
+/**
+ * node-postgres lets a URL parameter replace the option of the same name. Remove the
+ * two that would replace a limit set here. A limit inside the URL's `options` needs no
+ * removal: PostgreSQL applies the startup parameter, or a later SET, over it.
+ */
+function withoutTimeouts(databaseUrl: string): string {
+  const url = new URL(databaseUrl);
+  const names = ["statement_timeout", "query_timeout"].filter((name) => url.searchParams.has(name));
+  // Serializing can change how other parts are escaped, so leave a clean URL as it is.
+  if (names.length === 0) return databaseUrl;
+  for (const name of names) url.searchParams.delete(name);
+  return url.toString();
+}
+
+/** The same ceiling as DATABASE_STATEMENT_TIMEOUT_MS. */
+const MAX_BUDGET_MS = 60_000;
+
+export interface TransactionBudget {
+  /** Longest one statement may run, including any wait for a lock. */
+  readonly statementTimeoutMs: number;
+  /** Longest wait for one lock. It must be the shorter limit; PostgreSQL then reports 55P03. */
+  readonly lockTimeoutMs?: number;
+}
+
+/**
+ * Starts a transaction whose statements get their own limits instead of the pool's.
+ * Both sides change together: raising only the server's limit would leave the client
+ * to give up first. The limits end with the transaction. Use it for an operation that
+ * has a reason to wait longer than DATABASE_STATEMENT_TIMEOUT_MS.
+ */
+export async function beginWithBudget(
+  client: PoolClient,
+  { statementTimeoutMs, lockTimeoutMs }: TransactionBudget,
+): Promise<void> {
+  const limits = [statementTimeoutMs, ...(lockTimeoutMs === undefined ? [] : [lockTimeoutMs])];
+  if (limits.some((ms) => !Number.isInteger(ms) || ms < 1 || ms > MAX_BUDGET_MS))
+    throw new RangeError(`A transaction budget must be 1 through ${MAX_BUDGET_MS} whole ms.`);
+  if (lockTimeoutMs !== undefined && lockTimeoutMs >= statementTimeoutMs)
+    throw new RangeError("The lock timeout must be shorter than the statement timeout.");
+  await client.query(
+    [
+      "BEGIN",
+      `SET LOCAL statement_timeout = ${statementTimeoutMs}`,
+      ...(lockTimeoutMs === undefined ? [] : [`SET LOCAL lock_timeout = ${lockTimeoutMs}`]),
+    ].join("; "),
+  );
+  // Only pools from createDatabasePool have a client-side limit to change.
+  if (client instanceof BoundedClient)
+    client.transactionQueryTimeoutMs = statementTimeoutMs + QUERY_TIMEOUT_GRACE_MS;
 }
 
 /** An idle connection that drops emits `error`; unhandled, that ends the process. */
@@ -76,6 +136,9 @@ class BoundedPool extends Pool {
 }
 
 class BoundedClient extends Client {
+  /** Set by beginWithBudget. Dropped, like SET LOCAL, once the transaction has ended. */
+  transactionQueryTimeoutMs: number | undefined;
+
   constructor(config?: ConstructorParameters<typeof Client>[0]) {
     super(config);
     // The pool listens only while a client is idle. Without this, a connection
@@ -85,7 +148,7 @@ class BoundedClient extends Client {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- pg's overload set
   override query(...args: any[]): any {
-    const result: unknown = Reflect.apply(super.query, this, args);
+    const result: unknown = Reflect.apply(super.query, this, this.withinBudget(args));
     if (!(result instanceof Promise)) return result;
     return result.catch((error: unknown) => {
       // After a client-side timeout the statement is still running. Reusing the
@@ -94,6 +157,14 @@ class BoundedClient extends Client {
       if (isConnectionFailure(error)) void this.end();
       return rethrow(error);
     });
+  }
+
+  private withinBudget([query, ...rest]: unknown[]): unknown[] {
+    if (this.getTransactionStatus() === "I") this.transactionQueryTimeoutMs = undefined;
+    const limit = this.transactionQueryTimeoutMs;
+    if (limit === undefined) return [query, ...rest];
+    if (typeof query === "string") return [{ text: query, query_timeout: limit }, ...rest];
+    return [{ query_timeout: limit, ...(query as object) }, ...rest];
   }
 }
 

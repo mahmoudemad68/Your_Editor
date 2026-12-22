@@ -12,6 +12,7 @@ import {
   UploadObjectMismatch,
   UploadObjectMissing,
   UploadPolicyError,
+  UploadSessionBusy,
 } from "../application/upload-errors.js";
 
 interface HttpReply {
@@ -101,6 +102,12 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     }
     if (exception instanceof UploadObjectMissing || exception instanceof UploadObjectMismatch) {
       response.status(409).json({ statusCode: 409, message: exception.message });
+      return;
+    }
+    // Not 409: here that means the upload cannot succeed as declared, and the browser
+    // stops. It retries a 503.
+    if (exception instanceof UploadSessionBusy) {
+      response.status(503).json({ statusCode: 503, message: exception.message });
       return;
     }
     if (exception instanceof ObjectStorageUnavailable) {

@@ -3664,6 +3664,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   MultipartController_get: {
@@ -3723,6 +3730,13 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -3790,6 +3804,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   MultipartController_sign: {
@@ -3850,6 +3871,13 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -3924,6 +3952,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   MultipartController_complete: {
@@ -3983,6 +4018,13 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
