@@ -56,6 +56,8 @@ The run keeps the wheel, the JSON reports and the SBOM for 7 days.
 
 `builder-findings.json` records five findings in setuptools 59.2.0: three High, one Medium, one Low. None is Critical. The affected code (package index downloads, macOS sdists, Windows installs) is not used here, and the compile step has no network. That is not a fix. They stay open and block promotion of the wheel until they are resolved or the Owner decides.
 
+A trial with setuptools 84.1.0, which has none of these findings, compiled and passed every check on the binary. It moves the licence files inside the wheel and changes the spelling of the package name in the metadata, so two checks need small updates. That is the suggested fix for PR-B.
+
 ## Local trial build
 
 ```sh

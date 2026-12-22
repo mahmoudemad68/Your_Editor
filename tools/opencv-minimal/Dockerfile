@@ -34,7 +34,7 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
 
-# The last step with a network.
+# The compile path uses no network after this stage.
 FROM toolchain AS inputs
 WORKDIR /recipe
 COPY recipe.json build-requirements.txt fetch.py ./
