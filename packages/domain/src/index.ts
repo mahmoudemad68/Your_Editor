@@ -197,6 +197,7 @@ export type {
 
 export * from "./modules/media/media-validation.js";
 export * from "./modules/editing/captions.js";
+export * from "./modules/rendering/render-profile.js";
 
 export * from "./modules/jobs/job-events.js";
 

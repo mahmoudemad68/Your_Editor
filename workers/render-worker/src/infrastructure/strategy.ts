@@ -8,6 +8,8 @@ import type {
   RenderInput,
   RenderProgress,
   IRenderAssetResolver,
+  ResolvedAsset,
+  VerifiedAsset,
 } from "../application/ports.js";
 import { parseRenderInput, outputKey, canonicalJson } from "./contract.js";
 import { remoteRender } from "./remote-render.js";
@@ -16,6 +18,8 @@ import { validateOutput } from "./probe-output.js";
 import { compositionTiming } from "../application/timeline-mapping.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { expectedTimelineAudio } from "./audio-contract.js";
+import { timelineSourcesAudible } from "./output-loudness.js";
+import { RenderOutputError } from "../application/render-output-error.js";
 import { contentHash } from "@editagent/tool-sdk";
 import { RenderValidationV1Schema } from "@editagent/schemas";
 class StoredRenderStrategy implements IRenderStrategy {
@@ -46,7 +50,7 @@ class StoredRenderStrategy implements IRenderStrategy {
       throw new PermanentJobError("Timeline project does not match subject.");
     const resolved =
       input.compositionId === "TimelineV1"
-        ? await this.assets?.resolve(projectId, input.props.timeline.sources, signal)
+        ? await this.assets?.resolve(projectId, input.props.timeline.sources, signal, input.profile)
         : [];
     if (!resolved) throw new PermanentJobError("Asset resolver unavailable.");
     if (
@@ -62,7 +66,8 @@ class StoredRenderStrategy implements IRenderStrategy {
       )
     )
       throw new PermanentJobError("Caption source provenance differs from verified media.");
-    const audioPresent = expectedTimelineAudio(input, resolved);
+    const audioSources = new Set(resolved.filter((a) => a.audioPresent).map((a) => a.sourceId));
+    const audioPresent = expectedTimelineAudio(input, audioSources);
     const signature = createHash("sha256")
       .update(canonicalJson({ input, assets: resolved }))
       .digest("hex");
@@ -72,10 +77,19 @@ class StoredRenderStrategy implements IRenderStrategy {
       const output = path.join(stage.work, "output.mp4");
       if (existing) {
         await this.objects.stage(key, output, existing, signal);
-        const measured = await validateOutput(output, input, signal, audioPresent);
+        // These exact bytes passed the source comparison before they were uploaded.
+        const measured = await validateOutput(
+          output,
+          input,
+          signal,
+          audioPresent,
+          undefined,
+          async () => false,
+        );
         return {
           objectKey: key,
           ...existing,
+          loudness: measured.loudness ?? null,
           renderVersion: input.renderVersion,
           inputSha256: signature,
           ...(input.compositionId === "TimelineV1"
@@ -93,7 +107,7 @@ class StoredRenderStrategy implements IRenderStrategy {
         };
       }
       const staged = new Set<string>();
-      for (const asset of resolved) {
+      for (const asset of resolved.flatMap((a) => (a.proxy ? [a, a.proxy] : [a]))) {
         if (!staged.has(asset.name))
           await this.objects.stage(
             asset.objectKey,
@@ -108,13 +122,14 @@ class StoredRenderStrategy implements IRenderStrategy {
       if (engine === "ffmpeg") {
         const probe = new FFprobeMediaProbe({ timeoutMs: 10000 });
         for (const asset of resolved) {
+          // A proxy always runs at 30 fps and is converted; an original must match exactly.
           if (
             !(await probe.supportsCutRendering(
               {
-                filePath: path.join(stage.work, asset.name),
+                filePath: path.join(stage.work, asset.proxy?.name ?? asset.name),
                 signal,
               },
-              compositionTiming(input).frameRate,
+              asset.proxy ? undefined : compositionTiming(input).frameRate,
             ))
           ) {
             engine = "remotion";
@@ -128,15 +143,18 @@ class StoredRenderStrategy implements IRenderStrategy {
         this.timeoutMs,
         signal,
         progress,
-        resolved.map(({ objectKey: _key, audioPresent: _audio, ...asset }) => asset),
+        resolved.map(stagedIdentity),
         engine,
       );
-      const measured = await validateOutput(output, input, signal, audioPresent);
+      const measured = await validateOutput(output, input, signal, audioPresent, undefined, () =>
+        timelineSourcesAudible(input, resolved, audioSources, stage.work, signal),
+      );
       const saved = await this.objects.put(key, signature, output, signal);
       signal.throwIfAborted();
       return {
         objectKey: key,
         ...saved,
+        loudness: measured.loudness ?? null,
         renderVersion: input.renderVersion,
         inputSha256: signature,
         ...(input.compositionId === "TimelineV1"
@@ -152,6 +170,11 @@ class StoredRenderStrategy implements IRenderStrategy {
             }
           : {}),
       };
+    } catch (error) {
+      // The same input renders to the same file, so another attempt cannot repair it.
+      if (error instanceof RenderOutputError && !signal.aborted)
+        throw new PermanentJobError(error.code);
+      throw error;
     } finally {
       if (signal.aborted)
         try {
@@ -162,6 +185,17 @@ class StoredRenderStrategy implements IRenderStrategy {
       else await stage.close();
     }
   }
+}
+/** Only the content identity crosses into the executor, never storage keys. */
+function stagedIdentity({
+  objectKey: _key,
+  audioPresent: _audio,
+  proxy,
+  ...asset
+}: ResolvedAsset): VerifiedAsset {
+  if (!proxy) return asset;
+  const { sha256, byteSize, name } = proxy;
+  return { ...asset, proxy: { sha256, byteSize, name } };
 }
 function renderProof(
   measured: Awaited<ReturnType<typeof validateOutput>>,

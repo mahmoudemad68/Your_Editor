@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
-import { uuidV7, type SourceSnapshot } from "@editagent/domain";
+import { uuidV7, type RenderProfile, type SourceSnapshot } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
 import type { IRenderAssetResolver, ResolvedAsset } from "../application/ports.js";
+import { MAX_STAGED_BYTES } from "./verified-assets.js";
 interface SourceRow {
   id: string;
   kind: string;
@@ -16,6 +17,13 @@ interface SourceRow {
   root_media_id?: string;
   parameter_signature?: string;
   producer?: string;
+}
+interface ProxyRow {
+  media_asset_id: string;
+  storage_key: string;
+  parameter_signature: string;
+  content_sha256: string;
+  byte_size: string;
 }
 /** Authorization is the durable Job project subject, never a URL or payload routing hint. */
 export class PostgresRenderAssetResolver implements IRenderAssetResolver {
@@ -72,6 +80,7 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
     project: string,
     sources: readonly SourceSnapshot[],
     signal: AbortSignal,
+    profile?: RenderProfile,
   ): Promise<ResolvedAsset[]> {
     uuidV7(project);
     if (sources.length > 128) throw new PermanentJobError("Too many render assets.");
@@ -86,7 +95,7 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
     const rows = new Map(result.rows.map((r) => [r.id, r]));
     if (rows.size !== result.rows.length) throw new PermanentJobError("Ambiguous render source.");
     let total = 0;
-    return sources.map((source) => {
+    const originals = sources.map((source) => {
       const row = rows.get(source.id);
       const sha = row?.content_sha256 ?? "";
       const byteSize = Number(row?.byte_size);
@@ -121,7 +130,7 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
         row.storage_key !== expectedKey ||
         !Number.isSafeInteger(byteSize) ||
         byteSize < 1 ||
-        total > 536870912
+        total > MAX_STAGED_BYTES
       )
         throw new PermanentJobError("Render asset is unavailable or untrusted.");
       return {
@@ -134,6 +143,53 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
         objectKey: expectedKey,
         audioPresent: row.audio_present,
       };
+    });
+    return profile === "preview" ? this.withProxies(project, originals, total, signal) : originals;
+  }
+  /**
+   * Adds the US-128 picture proxy made from exactly these source bytes. A source without one, an
+   * edited derivative, or a proxy that no longer fits the staging budget keeps its original: the
+   * preview is then slower, not wrong.
+   */
+  private async withProxies(
+    project: string,
+    originals: ResolvedAsset[],
+    staged: number,
+    signal: AbortSignal,
+  ): Promise<ResolvedAsset[]> {
+    const videos = originals.filter((a) => a.kind === "video");
+    if (videos.length === 0) return originals;
+    const { rows } = await this.pool.query<ProxyRow>(
+      `SELECT DISTINCT ON (d.media_asset_id) d.media_asset_id::text,d.storage_key,
+        d.parameter_signature,d.content_sha256,d.byte_size::text
+      FROM derived_assets d
+      JOIN unnest($2::uuid[],$3::text[]) AS source(id,sha256) ON source.id=d.media_asset_id
+      WHERE d.project_id=$1 AND d.kind='proxy' AND d.mime_type='video/mp4'
+        AND d.metadata->'parameters'->>'version'='us128-v1'
+        AND d.metadata->'parameters'->>'sourceSha256'=source.sha256
+      ORDER BY d.media_asset_id,d.parameter_signature`,
+      [project, videos.map((a) => a.sourceId), videos.map((a) => a.sha256)],
+    );
+    signal.throwIfAborted();
+    const proxies = new Map(rows.map((r) => [r.media_asset_id, r]));
+    let total = staged;
+    return originals.map((asset) => {
+      const row = asset.kind === "video" ? proxies.get(asset.sourceId) : undefined;
+      if (!row) return asset;
+      const sha256 = row.content_sha256,
+        byteSize = Number(row.byte_size);
+      const objectKey = `projects/${project}/derived/${asset.sourceId}/proxy/${row.parameter_signature}/proxy.mp4`;
+      if (
+        !/^[a-f0-9]{64}$/.test(sha256) ||
+        !/^[a-f0-9]{64}$/.test(row.parameter_signature) ||
+        row.storage_key !== objectKey ||
+        !Number.isSafeInteger(byteSize) ||
+        byteSize < 1
+      )
+        throw new PermanentJobError("Render asset is unavailable or untrusted.");
+      if (total + byteSize > MAX_STAGED_BYTES) return asset;
+      total += byteSize;
+      return { ...asset, proxy: { sha256, byteSize, name: `${sha256}.mp4`, objectKey } };
     });
   }
 }

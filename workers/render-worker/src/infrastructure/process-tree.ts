@@ -4,6 +4,8 @@ import path from "node:path";
 import { JobExecutionUnconfirmedError } from "@editagent/job-queue";
 import type { RendererWorkInput, RenderProgress, VerifiedAsset } from "../application/ports.js";
 import { loadRendererProcessConfig } from "./config.js";
+import { isRenderOutputFailure } from "@editagent/domain";
+import { RenderOutputError } from "../application/render-output-error.js";
 import { MediaEditInputError } from "./media-edit-error.js";
 interface ProcessIdentity {
   pid: number;
@@ -212,7 +214,9 @@ export async function runRenderChild(
       finish(
         engine === "media-edit" && m.code === "invalid_input"
           ? new MediaEditInputError()
-          : new Error("Render execution failed."),
+          : engine !== "media-edit" && isRenderOutputFailure(m.code)
+            ? new RenderOutputError(m.code)
+            : new Error("Render execution failed."),
       );
     }
   });

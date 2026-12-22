@@ -8,6 +8,7 @@ import { runRenderChild } from "./process-tree.js";
 import { verifyStagedAssets } from "./verified-assets.js";
 import { parseMediaEdit } from "./media-edit.js";
 import { MediaEditInputError } from "./media-edit-error.js";
+import { RenderOutputError } from "../application/render-output-error.js";
 const ROOT = "/render-work",
   SOCKET = "/run/render/control.sock";
 export async function startExecutor() {
@@ -116,7 +117,12 @@ export async function startExecutor() {
             res.end(
               JSON.stringify({
                 type: "failed",
-                code: e instanceof MediaEditInputError ? "invalid_input" : undefined,
+                code:
+                  e instanceof MediaEditInputError
+                    ? "invalid_input"
+                    : e instanceof RenderOutputError
+                      ? e.code
+                      : undefined,
               }) + "\n",
             );
           await rm(work, { recursive: true, force: true });
