@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { MediaProbeError } from "@editagent/domain";
-import { buildFfprobeArgs, FFprobeMediaProbe } from "./ffprobe-adapter.js";
+import { buildFfprobeArgs, FFprobeExitError, FFprobeMediaProbe } from "./ffprobe-adapter.js";
 
 const media = path.resolve(__dirname, "../fixtures/media");
 const bin = path.resolve(__dirname, "../fixtures/bin");
@@ -30,6 +30,22 @@ test("ffprobe arguments are an array and keep the local path intact", () => {
     false,
   );
   assert.equal(args.join("\0").includes("shell"), false);
+});
+
+test("a killed ffprobe is told apart from one that rejected the file", async () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "editagent-probe-exit-"));
+  for (const [body, exitCode] of [
+    ["exit 3", 3],
+    ["kill -9 $$", null],
+  ] as const) {
+    const executable = path.join(directory, `probe-${String(exitCode)}`);
+    writeFileSync(executable, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    await assert.rejects(
+      new FFprobeMediaProbe({ executable }).inspect({ filePath: normal }),
+      (error: unknown) =>
+        code(error) === "exit" && error instanceof FFprobeExitError && error.exitCode === exitCode,
+    );
+  }
 });
 
 test("a filename with shell metacharacters is passed as one argument", async () => {

@@ -13,6 +13,7 @@ import {
   decimalSecondsUs,
   parseSilence,
   parseLoudness,
+  parseLoudnessSummary,
   PcmBuckets,
 } from "./audio-analysis-parsers.js";
 import { MediaAnalysisV1_1Schema as MediaAnalysisSchema } from "@editagent/schemas";
@@ -85,6 +86,14 @@ test("silence boundaries, trailing closure and malformed diagnostics", () => {
     "Summary:\n I: -23 LUFS\nLRA: Infinity LU\nPeak: 0 dBFS",
   ])
     assert.throws(() => parseLoudness(text, 3000000n));
+  // Below 100 ms FFmpeg prints a summary and no time series.
+  const short = "Summary:\n I: -70.0 LUFS\nLRA: 0.0 LU\nPeak: -21.1 dBFS";
+  assert.throws(() => parseLoudness(short, 100000n), /short-term/);
+  assert.deepEqual(parseLoudnessSummary(short), {
+    integratedLufs: -70,
+    loudnessRangeLu: 0,
+    truePeakDbtp: -21.1,
+  });
 });
 test("PCM chunk boundaries, exact buckets, dBFS energy and normalized peaks", () => {
   const bytes = Buffer.alloc(8000 * 4);
