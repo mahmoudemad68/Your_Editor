@@ -91,12 +91,12 @@ Last checked 2026-12-10 with `orchestrator_capabilities`: `codex` and `claudeAge
 
 ## Figma plugin (Codex)
 
-| Field             | Value                                                                                                                                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Purpose           | Editable Figma design: files, pages, variables, components and variants, Auto Layout, prototypes, design-to-code context and screenshots                                |
-| Trusted source    | Official Figma plugin from OpenAI's curated Codex plugin catalog (`Figma, Inc.`), remote MCP `https://mcp.figma.com/mcp`                                                |
-| Version           | Plugin 26.0.0 (`~/.codex/plugins/cache/openai-curated-remote/figma/26.0.0`)                                                                                             |
-| Skills            | figma-use, figma-create-new-file, figma-generate-library, figma-generate-design, figma-design-to-code, figma-add-prototyping, figma-code-connect, figma-spec and others |
-| Responsible agent | Implementation Engineer (Codex). Not available to Claude-side agents.                                                                                                   |
-| Installer note    | Installed with the Codex runtime; not through `npx skills`. `npx skills add` with `-a '*'` also links skills into ~55 other agent folders.                              |
-| Last verified     | See ledger task UI-00                                                                                                                                                   |
+| Field             | Value                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Purpose           | Editable Figma design: files, pages, variables, components and variants, Auto Layout, prototypes, design-to-code context and screenshots                                                               |
+| Trusted source    | Official Figma plugin from OpenAI's curated Codex plugin catalog (`Figma, Inc.`), remote MCP `https://mcp.figma.com/mcp`                                                                               |
+| Version           | Plugin 26.0.0 (`~/.codex/plugins/cache/openai-curated-remote/figma/26.0.0`)                                                                                                                            |
+| Skills            | figma-use, figma-create-new-file, figma-generate-library, figma-generate-design, figma-design-to-code, figma-add-prototyping, figma-code-connect, figma-spec and others                                |
+| Responsible agent | Figma design tasks on `codex` / `gpt-6.2-sol` (Owner, 2026-12-22: Figma design stays on Codex after the role swap; the Implementation Engineer role is now Opus). Not available to Claude-side agents. |
+| Installer note    | Installed with the Codex runtime; not through `npx skills`. `npx skills add` with `-a '*'` also links skills into ~55 other agent folders.                                                             |
+| Last verified     | See ledger task UI-00                                                                                                                                                                                  |
