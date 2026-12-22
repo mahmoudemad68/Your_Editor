@@ -1,0 +1,24 @@
+{
+  "package": "opencv-python-headless",
+  "version": "5.1.0.95",
+  "upstreamVersion": "5.1.0",
+  "target": { "os": "linux", "architecture": "x86_64", "maxGlibc": "2.41" },
+  "sdist": {
+    "url": "https://files.pythonhosted.org/packages/6b/51/33b8c7255f3bdd920d6238aa478faf1e2136d5a51f17d826c13902ca7195/opencv_python_headless-5.1.0.95.tar.gz",
+    "sha256": "9002add14b121b9a0d64dcaff48e5cac69a7987efcf2847f7db075c2d3b9633b",
+    "size": 83423991
+  },
+  "sourceDateEpoch": 1794939554,
+  "toolchain": {
+    "python": "3.11.17",
+    "uv": "0.12.20",
+    "gcc": "14.2.0",
+    "binutils": "2.44",
+    "glibc": "2.41",
+    "zlib": "1.3.1",
+    "cmake": "4.5.1",
+    "ninja": "1.13.2",
+    "setuptools": "59.2.0"
+  },
+  "limits": { "wheelBytes": 15000000, "installedBytes": 40000000 }
+}
