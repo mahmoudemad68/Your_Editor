@@ -105,8 +105,15 @@ reject a conflicting event for an applied sequence. There is no claim of Redis
 replay. API/worker restarts retain PG history.
 
 The access token's signature and expiry, its session's sign-out state and project
-membership are reverified while subscribed, including before every event write. A
-signed-out, revoked or expired stream is reset, within one 250 ms poll when idle.
+membership are reverified while subscribed, including before every event write.
+Once a sign-out has reported success, on any API instance, no event is written to a
+stream of that session; [Sign-out and open streams](../architecture/data-model.md#sign-out-and-open-streams)
+gives the mechanism and its limits. Membership and token expiry have no such order:
+an event whose check has already passed can be written just after the change.
+A signed-out, revoked or expired stream is reset at its next check. An idle stream
+checks after each poll, about every 250 ms. A session check that takes longer than
+2 seconds also resets the stream. A slow run lookup delays the reset, and nothing is
+written meanwhile. Before the stream opens, a session that cannot be looked up is 503.
 Refresh rotation does not end a stream. Reconnect performs fresh authentication. One write is in flight, with a
 five-second completion deadline. Each stream ends after 120 seconds or 256 events;
 clients reconnect from the last applied id. Limits are four streams per actor and

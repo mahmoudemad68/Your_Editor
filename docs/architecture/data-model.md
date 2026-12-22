@@ -200,11 +200,28 @@ An access JWT lives for at most 15 minutes and names the refresh session it was 
 - **Rotation** keeps earlier access tokens usable until they expire. The check follows `rotatedFromId` from the named session to its current replacement, for at most 64 rotations. `0026_refresh_session_lineage.sql` indexes that link.
 - **Sign-out** revokes the session and its replacements, so every access token issued for them is refused with 401 from the next request. Other sessions of the account stay signed in. The verified access token or the refresh token is enough to end the session. If the store cannot record the revocation, sign-out fails and keeps the cookies, so the client can retry.
 - **Refresh reuse** revokes every session of the account, and so also ends its access tokens.
-- **Open SSE streams** repeat the same check before each event. See [AgentRun](../contracts/agent-runs.md) and [JobEvent](../contracts/job-events.md).
+- **Open SSE streams** repeat the same check before each event, ordered against sign-out as described below. See [AgentRun](../contracts/agent-runs.md) and [JobEvent](../contracts/job-events.md).
 - **Tokens without `sid`**, issued before this rule, are refused with 401. The client refreshes once with its refresh cookie and continues. During a rolling deployment, older instances still issue such tokens and do not apply the check, so sign-out is immediate only when no older instance is left.
 - **Store failure** answers 503 on routes that need a signed-in user. It is not reported as signed out.
 
 Already issued presigned object-storage URLs are separate, short-lived grants. Sign-out does not revoke them.
+
+### Sign-out and open streams
+
+**Guarantee:** after a revocation commits, no API instance passes a protected SSE event of that session to its response. Sign-out reports success only after that commit.
+
+A plain check cannot give this, because its answer describes the database as it was when the query started. `writeWhileLive` therefore uses a PostgreSQL advisory lock per account:
+
+1. A stream takes the lock shared, checks the session in a second statement, passes the event to the response in the same event-loop turn, and commits.
+2. Every revocation (sign-out, refresh reuse, revoke all) takes the lock exclusively before it changes a row. It waits for writes that passed their check. Later writes wait for its commit and then see it.
+
+The lock is held for the check and the call to `write`, not while a slow client drains. Rotation does not take it. The waits are bounded:
+
+- PostgreSQL allows a stream 1.5 seconds for the lock and 1.5 seconds for the check. The stream itself gives up after 2 seconds in total and closes without writing.
+- PostgreSQL drops the lock of a stream that goes silent after 2.5 seconds. That stream refuses to write once 1.5 seconds have passed since it got the lock.
+- Sign-out waits at most 5 seconds for the lock. If that runs out it fails, no session changes and the client can retry.
+
+Limits: if PostgreSQL restarts or an operator ends the stream's connection between its check and its write, that one event can still be written. The same applies if the API process is suspended in the instant between its last clock check and the write. An older API instance that does not take the lock is not ordered, so the guarantee starts when the last one stops.
 
 `UploadSession` stores the overall multipart upload for US-123: who started it, the server storage key, the provider upload id, status, and expiry. `UploadPart` stores each successful part. The key is `(uploadSessionId, partNumber)`. `etag` is what completion must send back, in part-number order. A failed part is simply absent, so parts 1, 2, and 4 can be stored while part 3 is not. A reload reads those rows and does not resend them. `completedPartCount` may be cached for display. It is not the source of truth. US-123 implements the multipart API with immutable source metadata, 16 MiB parts, a 24-hour expiry and streamed whole-file SHA-256 verification. See `docs/operations/seaweedfs-object-storage.md` for cleanup scheduling.
 

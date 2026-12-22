@@ -137,14 +137,29 @@ membership (Owner, Editor or Viewer). Missing, deleted and non-member Projects
 all use the existing identical 404 response. Unauthorized requests get 401;
 invalid identifiers get 400; unavailable subscriptions get 503. Authorization is
 checked again before each event and heartbeat, so revocation/deletion closes an
-active stream before subsequent delivery. The same check covers the session: once
-it signs out or is revoked, or the access token expires, the stream closes before
-the next event, and at the next heartbeat when idle. Refresh rotation does not
-close it. A session that ends during subscription gets 401 before any stream byte. No browser filtering is needed.
+active stream before subsequent delivery. Refresh rotation does not close a stream.
+No browser filtering is needed.
+
+The session is checked too, and sign-out has a stricter order than membership:
+
+- **Events.** Once a sign-out has reported success, on any API instance, no job
+  event is written to a stream of that session. The same holds for a session ended
+  by refresh reuse. [Sign-out and open streams](../architecture/data-model.md#sign-out-and-open-streams)
+  gives the mechanism and its limits. "Written" means passed to the response. An
+  event written before the sign-out may still reach the client after it.
+- **Idle streams.** The stream closes within 15 seconds of the sign-out, also when
+  the database stalls. Every heartbeat (10 seconds) checks membership and session,
+  and a check that takes longer than 2 seconds closes the stream. A stalled check
+  for an event closes it as well. The bound assumes a running API process.
+- **Membership and token expiry** are checked before each event without that order.
+  An event whose check has already passed can be written just after the change.
+- **Admission.** A session that ends during subscription gets 401. A session that
+  cannot be looked up, or a check over 2 seconds, gets 503. Both come before any
+  stream byte.
 
 Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache, no-store`,
 `Connection: keep-alive`, `X-Accel-Buffering: no`. Events use `event: job`, `id:
-<eventId>` and JSON `data`. Comments `: connected` and `: heartbeat` (15 seconds)
+<eventId>` and JSON `data`. Comments `: connected` and `: heartbeat` (10 seconds)
 are connection liveness, never domain events. The HTTP response close event
 releases subscription, heartbeat, drain listener and any pending buffer.
 
