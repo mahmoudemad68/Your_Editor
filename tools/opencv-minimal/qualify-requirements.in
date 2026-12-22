@@ -1,0 +1,7 @@
+# Runtime side of the qualification. numpy, click and tqdm match
+# workers/ai-worker/uv.lock.
+click==8.5.0
+numpy==2.4.6
+platformdirs==4.16.0
+scenedetect-headless==0.7.4
+tqdm==4.70.1

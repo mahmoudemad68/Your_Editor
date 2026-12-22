@@ -1,0 +1,41 @@
+{
+  "status": "Open. Promotion of the wheel (US-206 PR-B) needs a fix or an Owner decision.",
+  "accepted": false,
+  "findings": [
+    {
+      "package": "setuptools==59.2.0",
+      "id": "CVE-2025-47273",
+      "severity": "HIGH",
+      "fixedIn": "78.1.1",
+      "buildUse": "PackageIndex.download is not called; the compile step has no network"
+    },
+    {
+      "package": "setuptools==59.2.0",
+      "id": "CVE-2024-6345",
+      "severity": "HIGH",
+      "fixedIn": "70.0.0",
+      "buildUse": "package_index downloads are not called; the compile step has no network"
+    },
+    {
+      "package": "setuptools==59.2.0",
+      "id": "CVE-2022-40897",
+      "severity": "HIGH",
+      "fixedIn": "65.5.1",
+      "buildUse": "package_index does not parse any remote page; the compile step has no network"
+    },
+    {
+      "package": "setuptools==59.2.0",
+      "id": "CVE-2026-59890",
+      "severity": "MEDIUM",
+      "fixedIn": "83.0.0",
+      "buildUse": "affects making an sdist on macOS; the recipe builds a wheel on Linux"
+    },
+    {
+      "package": "setuptools==59.2.0",
+      "id": "GHSA-xmj3-9gf7-h52w",
+      "severity": "LOW",
+      "fixedIn": "84.1.0",
+      "buildUse": "affects legacy wheel installs on Windows; uv installs the packages"
+    }
+  ]
+}
