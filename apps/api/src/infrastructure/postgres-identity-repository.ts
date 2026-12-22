@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import {
   AccountEmailConflict,
   type ClearAttemptsResult,
@@ -177,33 +178,59 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   }
 
   async revokeAllForUser(userId: UserId, revokedAt: bigint): Promise<void> {
-    await this.pool.query(
-      `UPDATE refresh_sessions
-       SET revoked_at = GREATEST($2::bigint, created_at)
-       WHERE user_id = $1 AND revoked_at IS NULL`,
-      [userId, instantText(revokedAt)],
-    );
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      await revokeActive(client, userId, revokedAt);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean> {
-    // An active session ends the walk at once, so the usual check reads one row by key.
-    const result = await this.pool.query<{ live: boolean }>(
-      `WITH RECURSIVE lineage AS (
-         SELECT id, revoked_at, expires_at, 0 AS rotations
-         FROM refresh_sessions WHERE id = $1 AND user_id = $2
-         UNION ALL
-         SELECT child.id, child.revoked_at, child.expires_at, lineage.rotations + 1
-         FROM lineage
-         JOIN refresh_sessions AS child
-           ON child.rotated_from_id = lineage.id AND child.user_id = $2
-         WHERE lineage.revoked_at IS NOT NULL AND lineage.rotations < $4::integer
-       )
-       SELECT EXISTS (
-         SELECT 1 FROM lineage WHERE revoked_at IS NULL AND expires_at > $3::bigint
-       ) AS live`,
-      [sessionId, userId, now.toString(), MAX_ACCESS_ROTATIONS],
-    );
-    return result.rows[0]?.live === true;
+    return sessionLive(this.pool, sessionId, userId, now);
+  }
+
+  async writeWhileLive(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    write: () => void,
+  ): Promise<boolean> {
+    const client = await this.pool.connect();
+    // The server ends this connection if we hold the fence too long. With no query
+    // in flight that arrives as an event, which would otherwise be uncaught.
+    client.on("error", ignoreLostConnection);
+    let lost = false;
+    try {
+      await client.query(BEGIN_FENCED_WRITE);
+      await client.query(`SELECT pg_advisory_xact_lock_shared(${WRITE_FENCE})`, [userId]);
+      const fencedAt = performance.now();
+      // A separate statement: its snapshot is taken after the lock is granted, so it
+      // sees the revocation the lock waited for.
+      const live = await sessionLive(client, sessionId, userId, now);
+      if (live) {
+        if (performance.now() - fencedAt >= FENCE_USABLE_MS) {
+          throw new Error("The session check took too long to write under.");
+        }
+        write();
+      }
+      await client.query("COMMIT");
+      return live;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {
+        lost = true;
+      });
+      throw error;
+    } finally {
+      client.removeListener("error", ignoreLostConnection);
+      client.release(lost);
+    }
   }
 
   async endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void> {
@@ -318,7 +345,69 @@ const SESSION_SELECT = `SELECT id::text AS id, user_id::text AS user_id, secret_
   revoked_at::text AS revoked_at, created_at::text AS created_at
   FROM refresh_sessions`;
 
+/**
+ * Orders stream writes against revocation on all API instances. A write holds the
+ * account's fence shared from before its session check until after the write. A
+ * revocation takes it exclusively and keeps it until its commit is visible.
+ * An advisory lock writes no row, so a check per event leaves no dead tuples.
+ */
+const WRITE_FENCE = "hashtextextended($1::text, 79)";
+
+/**
+ * PostgreSQL drops the fence of a writer that goes silent (a stopped process or a
+ * lost network) after the idle limit, so it cannot block sign-out for ever. The
+ * writer itself stops using the fence earlier, measured from before the idle limit
+ * starts, so it never writes under a fence that the idle limit has dropped.
+ */
+const FENCE_USABLE_MS = 1500;
+const BEGIN_FENCED_WRITE = `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY;
+  SET LOCAL statement_timeout = '1500ms';
+  SET LOCAL idle_in_transaction_session_timeout = '2500ms'`;
+/** Longer than a silent writer can hold the fence: one statement and one idle limit. */
+const REVOCATION_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '5s'";
+
+function ignoreLostConnection(): void {
+  // The next query on the client reports it.
+}
+
+async function sessionLive(
+  db: Pick<Pool | PoolClient, "query">,
+  sessionId: string,
+  userId: UserId,
+  now: bigint,
+): Promise<boolean> {
+  // An active session ends the walk at once, so the usual check reads one row by key.
+  const result = await db.query<{ live: boolean }>(
+    `WITH RECURSIVE lineage AS (
+       SELECT id, revoked_at, expires_at, 0 AS rotations
+       FROM refresh_sessions WHERE id = $1 AND user_id = $2
+       UNION ALL
+       SELECT child.id, child.revoked_at, child.expires_at, lineage.rotations + 1
+       FROM lineage
+       JOIN refresh_sessions AS child
+         ON child.rotated_from_id = lineage.id AND child.user_id = $2
+       WHERE lineage.revoked_at IS NOT NULL AND lineage.rotations < $4::integer
+     )
+     SELECT EXISTS (
+       SELECT 1 FROM lineage WHERE revoked_at IS NULL AND expires_at > $3::bigint
+     ) AS live`,
+    [sessionId, userId, now.toString(), MAX_ACCESS_ROTATIONS],
+  );
+  return result.rows[0]?.live === true;
+}
+
+/**
+ * Waits for writes that already passed their check and holds back new ones until
+ * this transaction ends. Every revocation calls it after the account row lock and
+ * before it changes a session.
+ */
+async function fenceWrites(client: PoolClient, owner: string): Promise<void> {
+  await client.query(REVOCATION_LOCK_TIMEOUT);
+  await client.query(`SELECT pg_advisory_xact_lock(${WRITE_FENCE})`, [owner]);
+}
+
 async function revokeActive(client: PoolClient, userId: UserId, revokedAt: bigint): Promise<void> {
+  await fenceWrites(client, userId);
   await client.query(
     `UPDATE refresh_sessions
      SET revoked_at = GREATEST($2::bigint, created_at)
@@ -334,6 +423,7 @@ async function revokeLineage(
   owner: string,
   now: bigint,
 ): Promise<void> {
+  await fenceWrites(client, owner);
   await client.query(
     `WITH RECURSIVE chain AS (
        SELECT id FROM refresh_sessions WHERE id = $1 AND user_id = $2

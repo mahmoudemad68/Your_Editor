@@ -242,6 +242,8 @@ export class RefreshAccess {
   }
 }
 
+export type LiveSessions = Pick<RefreshSessionRepository, "isSessionLive" | "writeWhileLive">;
+
 /**
  * Accepts an access token only while the session it was issued for is live, so
  * sign-out ends it before the JWT expires. A failed session lookup throws; the
@@ -250,7 +252,7 @@ export class RefreshAccess {
 export class VerifyAccess {
   constructor(
     private readonly tokens: SessionTokens,
-    private readonly sessions: Pick<RefreshSessionRepository, "isSessionLive">,
+    private readonly sessions: LiveSessions,
     private readonly now: () => bigint,
   ) {}
 
@@ -261,6 +263,16 @@ export class VerifyAccess {
       return null;
     }
     return (await this.sessions.isSessionLive(grant.sessionId, grant.userId, now)) ? grant : null;
+  }
+
+  /** Writes only if the token is accepted, and never after its sign-out has completed. */
+  async write(token: string, write: () => void): Promise<boolean> {
+    const now = this.now();
+    const grant = await this.tokens.verifyAccess(token, now);
+    return (
+      grant !== null &&
+      (await this.sessions.writeWhileLive(grant.sessionId, grant.userId, now, write))
+    );
   }
 }
 

@@ -23,7 +23,6 @@ import {
   type IObjectStorage,
   type MediaAssetRepository,
   type ProjectRepository,
-  type RefreshSessionRepository,
 } from "@editagent/domain";
 import {
   type Clock,
@@ -62,6 +61,7 @@ import {
 } from "./presentation/auth.controller.js";
 import { AUTH_TRUSTED_ORIGINS, LoginOriginGuard } from "./presentation/login-origin.js";
 import {
+  type LiveSessions,
   LoginUser,
   LogoutUser,
   RefreshAccess,
@@ -96,7 +96,7 @@ export interface ApiComposition {
     readonly refresh: RefreshAccess;
     readonly logout: LogoutUser;
     readonly tokens: SessionTokens;
-    readonly sessions: Pick<RefreshSessionRepository, "isSessionLive">;
+    readonly sessions: LiveSessions;
     readonly now: () => bigint;
     readonly cookieSecure: boolean;
     readonly trustedOrigins: readonly string[];

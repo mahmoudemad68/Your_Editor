@@ -5,7 +5,9 @@ import { EventEmitter } from "node:events";
 import { userId } from "@editagent/domain";
 import type { AgentApi } from "@editagent/agent-core";
 import { AgentRunsController } from "./agent-runs.controller.js";
-import { bindActor, bindSessionCheck } from "./actor.js";
+import { sessionGuard } from "../fixtures/session-guard.js";
+import { bindActor, bindSessionGuard } from "./actor.js";
+import { SSE_AUTHORIZATION_TIMEOUT_MS } from "./stream-deadline.js";
 
 const id = "018fe277-6ec0-7000-8000-218222000000";
 test("AgentRun SSE never trusts a bound identity without live session verification", async () => {
@@ -23,7 +25,10 @@ test(
   async () => {
     const req = { headers: {} };
     bindActor(req, userId(id));
-    bindSessionCheck(req, async () => true);
+    bindSessionGuard(
+      req,
+      sessionGuard(() => true),
+    );
     const reply = Object.assign(new EventEmitter(), {
       setHeader() {},
       flushHeaders() {},
@@ -60,7 +65,10 @@ test("invalid audit limits and cancellation payloads fail before the repository"
 test("a disconnect during SSE headers cannot exhaust the actor stream quota", async () => {
   const req = { headers: {} };
   bindActor(req, userId(id));
-  bindSessionCheck(req, async () => true);
+  bindSessionGuard(
+    req,
+    sessionGuard(() => true),
+  );
   const controller = new AgentRunsController({ events: async () => [] } as unknown as AgentApi);
   const broken = Object.assign(new EventEmitter(), {
     setHeader() {},
@@ -100,7 +108,7 @@ test("AgentRun SSE resets before the next event once its session is revoked", as
   const open = async (events: () => Promise<unknown[]>, live: () => boolean) => {
     const req = { headers: {} };
     bindActor(req, userId(id));
-    bindSessionCheck(req, async () => live());
+    bindSessionGuard(req, sessionGuard(live));
     const written: string[] = [];
     let reset = 0,
       ended = 0;
@@ -152,4 +160,85 @@ test("AgentRun SSE resets before the next event once its session is revoked", as
   );
   assert.equal(midPage.written.length, 1);
   assert.deepEqual([midPage.reset, midPage.ended], [1, 0]);
+});
+
+test("AgentRun SSE writes nothing when the session ends during the run lookup before the write", async () => {
+  const req = { headers: {} };
+  bindActor(req, userId(id));
+  let live = true;
+  bindSessionGuard(
+    req,
+    sessionGuard(() => live),
+  );
+  const written: string[] = [];
+  let reset = 0;
+  const reply = Object.assign(new EventEmitter(), {
+    setHeader() {},
+    flushHeaders() {},
+    write(chunk: string, callback: () => void) {
+      written.push(chunk);
+      callback();
+      return true;
+    },
+    end() {},
+    destroy() {
+      reset++;
+    },
+  });
+  const controller = new AgentRunsController({
+    events: async () => [{ id, sequence: 1 }],
+    get: async () => {
+      live = false;
+      return {};
+    },
+  } as unknown as AgentApi);
+  await controller.events(id, id, req, reply);
+  assert.deepEqual(written, []);
+  assert.equal(reset, 1);
+});
+
+test("AgentRun SSE resets on a stalled session check, and its late answer writes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const req = { headers: {} };
+  bindActor(req, userId(id));
+  let entered!: () => void, answer!: (live: boolean) => void;
+  const stalled = new Promise<void>((resolve) => (entered = resolve));
+  const lookup = new Promise<boolean>((resolve) => (answer = resolve));
+  const guard = sessionGuard(() => lookup);
+  let late: Promise<boolean> | undefined;
+  bindSessionGuard(req, {
+    isLive: async () => true,
+    writeWhileLive(write) {
+      late = guard.writeWhileLive(write);
+      entered();
+      return late;
+    },
+  });
+  const written: string[] = [];
+  let reset = 0;
+  const reply = Object.assign(new EventEmitter(), {
+    setHeader() {},
+    flushHeaders() {},
+    write(chunk: string, callback: () => void) {
+      written.push(chunk);
+      callback();
+      return true;
+    },
+    end() {},
+    destroy() {
+      reset++;
+    },
+  });
+  const controller = new AgentRunsController({
+    events: async () => [{ id, sequence: 1 }],
+    get: async () => ({}),
+  } as unknown as AgentApi);
+  const streaming = controller.events(id, id, req, reply);
+  await stalled;
+  t.mock.timers.tick(SSE_AUTHORIZATION_TIMEOUT_MS);
+  await streaming;
+  assert.equal(reset, 1);
+  answer(true);
+  await late;
+  assert.deepEqual(written, []);
 });

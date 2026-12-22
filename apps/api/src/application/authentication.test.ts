@@ -386,3 +386,24 @@ test("a session is live only for its owner, before expiry, and within the rotati
   assert.equal(await sessions.isSessionLive(ids[1]!, owner, now), true);
   assert.equal(await sessions.isSessionLive(ids[0]!, owner, now), false);
 });
+
+test("in memory, a stream write is ordered before or after a sign-out, never past it", async () => {
+  const { sessions } = harness();
+  const now = 1_700_000_000_000n;
+  const newId = () => createUuidV7(Number(now), randomBytes(10));
+  const owner = userId(newId());
+  for (const signOutFirst of [true, false]) {
+    const id = newId();
+    await sessions.save(RefreshSession.issue(id, owner, "a".repeat(64), now, now + 100n));
+    const order: string[] = [];
+    const signOut = () =>
+      sessions.endOwnedSession(id, owner, now).then(() => order.push("signed out"));
+    const write = () => sessions.writeWhileLive(id, owner, now, () => order.push("write"));
+    if (signOutFirst) await signOut();
+    const [, written] = await Promise.all([signOutFirst ? undefined : signOut(), write()]);
+    assert.equal(written, !signOutFirst);
+    assert.deepEqual(order, signOutFirst ? ["signed out"] : ["write", "signed out"]);
+    assert.equal(await write(), false);
+    assert.equal(order.at(-1), "signed out");
+  }
+});

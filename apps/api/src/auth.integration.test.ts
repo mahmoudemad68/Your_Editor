@@ -30,6 +30,7 @@ import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repo
 import { InMemoryProjectRepository } from "./application/in-memory-project-repository.js";
 import { LoginRateLimit } from "./application/login-rate-limit.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
+import { type ApiComposition } from "./app.module.js";
 import { createApiApplication } from "./create-api-application.js";
 import { Argon2idHasher } from "./infrastructure/argon2id-hasher.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
@@ -70,6 +71,7 @@ interface RunningApi {
 async function startApi(
   limit: number,
   trustedProxies: readonly string[] = [],
+  streams: Pick<ApiComposition, "jobEvents" | "agentRuns"> = {},
 ): Promise<RunningApi> {
   const users = new InMemoryUserRepository();
   const sessions = new InMemoryRefreshSessionRepository();
@@ -80,6 +82,7 @@ async function startApi(
   const tokens = new JwtSessionTokens(SECRET);
   const rateLimit = new LoginRateLimit(limit, 60_000);
   const app = await createApiApplication({
+    ...streams,
     projects,
     clock,
     ids: new NodeProjectIdGenerator(),
@@ -646,6 +649,69 @@ test("an access token issued before the session claim existed is refused", async
       headers: { authorization: `Bearer ${legacy}` },
     });
     assert.equal(read.status, 401);
+  } finally {
+    await api.app.close();
+  }
+});
+
+test("a session store failure at any SSE admission check is a sanitized 503, and closes an open stream", async () => {
+  let subscriptions = 0;
+  const api = await startApi(40, [], {
+    jobEvents: {
+      async subscribe() {
+        subscriptions++;
+        return {
+          async close() {
+            subscriptions--;
+          },
+        };
+      },
+      async close() {},
+    },
+    agentRuns: { events: async () => [], get: async () => ({}) } as unknown as NonNullable<
+      ApiComposition["agentRuns"]
+    >,
+  });
+  try {
+    const jar = await register(api, "owner@example.test");
+    const created = await fetch(`${api.base}/projects`, {
+      method: "POST",
+      headers: jsonHeaders(jar),
+      body: JSON.stringify({ name: "Launch" }),
+    });
+    assert.equal(created.status, 201);
+    const { id } = (await created.json()) as { id: string };
+    const isSessionLive = api.sessions.isSessionLive.bind(api.sessions);
+    let lookups = 0,
+      failAt = 0;
+    api.sessions.isSessionLive = async (...args) => {
+      if (++lookups === failAt) throw new Error("connection refused at internal-host:5432");
+      return isSessionLive(...args);
+    };
+    for (const route of [
+      `/projects/${id}/jobs/events`,
+      `/projects/${id}/agent-runs/${id}/events`,
+    ]) {
+      // Request authentication, then the two checks the stream itself makes.
+      for (failAt = 1; failAt <= 3; failAt++) {
+        lookups = 0;
+        const refused = await fetch(`${api.base}${route}`, { headers: jsonHeaders(jar) });
+        assert.equal(refused.status, 503, `${route} lookup ${failAt}`);
+        assert.match(refused.headers.get("content-type") ?? "", /application\/problem\+json/);
+        const body = await refused.text();
+        assert.equal(body.includes("internal-host"), false);
+        assert.equal((JSON.parse(body) as { title: string }).title, "Service Unavailable");
+        assert.equal(lookups, failAt);
+        assert.equal(subscriptions, 0);
+      }
+    }
+    lookups = 0;
+    failAt = 5;
+    const open = await fetch(`${api.base}/projects/${id}/agent-runs/${id}/events`, {
+      headers: jsonHeaders(jar),
+    });
+    assert.equal(open.status, 200);
+    await assert.rejects(open.text(), "an established stream is reset");
   } finally {
     await api.app.close();
   }

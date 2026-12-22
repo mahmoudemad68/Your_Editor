@@ -25,7 +25,8 @@ import {
   type JobEventSubscription,
 } from "@editagent/domain";
 import { ProjectJobEvents } from "../application/job-events.js";
-import { requireActor, sessionStillValid } from "./actor.js";
+import { requireActor, sessionStillValid, writeWhileSignedIn } from "./actor.js";
+import { withinAuthorizationDeadline } from "./stream-deadline.js";
 
 interface StreamResponse {
   setHeader(name: string, value: string): void;
@@ -39,7 +40,12 @@ interface StreamResponse {
   removeListener(event: string, callback: () => void): void;
 }
 export const SSE_MAX_PENDING_EVENTS = 64;
-export const SSE_HEARTBEAT_MS = 15000;
+/**
+ * A stream closes within 15 s of its sign-out even when it is idle. The last check
+ * that still saw the session and the next one are at most this interval plus one
+ * authorization timeout apart, and the next one takes at most another timeout.
+ */
+export const SSE_HEARTBEAT_MS = 10000;
 export const SSE_SLOW_CLIENT_TIMEOUT_MS = 5000;
 
 @ApiTags("jobs")
@@ -73,11 +79,14 @@ export class JobEventsController {
       throw error;
     }
     // Membership and sign-in are both live state. Neither is trusted from admission.
-    const authorize = async () => {
-      await this.events.authorize(actor, id);
-      if (!(await sessionStillValid(request)))
-        throw new UnauthorizedException("Sign in is required.");
-    };
+    const authorized = (signedIn: () => Promise<boolean>) =>
+      withinAuthorizationDeadline(
+        (async () => {
+          await this.events.authorize(actor, id);
+          if (!(await signedIn())) throw new UnauthorizedException("Sign in is required.");
+        })(),
+      );
+    const authorize = () => authorized(() => sessionStillValid(request));
     await authorize();
     let closed = false;
     let ready = false;
@@ -110,6 +119,7 @@ export class JobEventsController {
     };
     const close = () => cleanup(false);
     const abortSlowClient = () => cleanup(true);
+    const refuse = () => cleanup(blocked);
     const enforceBlockedDeadline = () => {
       slowTimer = undefined;
       if (closed || !blocked) return;
@@ -138,15 +148,17 @@ export class JobEventsController {
       try {
         while (pending.length && !closed && !blocked) {
           const event = pending[0]!;
-          await authorize();
-          if (closed || blocked) break;
-          // Coalescing can replace the head with an event newer than this check.
-          if (pending[0] !== event) continue;
-          pending.shift();
-          write(`id: ${event.eventId}\nevent: job\ndata: ${JSON.stringify(event)}\n\n`);
+          await authorized(() =>
+            writeWhileSignedIn(request, () => {
+              // Coalescing can replace the head with an event newer than the membership check.
+              if (closed || blocked || pending[0] !== event) return;
+              pending.shift();
+              write(`id: ${event.eventId}\nevent: job\ndata: ${JSON.stringify(event)}\n\n`);
+            }),
+          );
         }
       } catch {
-        close();
+        refuse();
       } finally {
         pumping = false;
       }
@@ -184,10 +196,7 @@ export class JobEventsController {
           pending.push(event);
           void pump();
         },
-        () => {
-          if (blocked) abortSlowClient();
-          else close();
-        },
+        refuse,
       );
       if (closed) {
         await subscription.close();
@@ -218,12 +227,12 @@ export class JobEventsController {
     write(": connected; live delivery only\n\n");
     void pump();
     timers.heartbeat = setInterval(() => {
-      if (closed || blocked || pumping) return;
+      // Checked even while a write or an event check is stuck, so the bound covers those too.
       void authorize()
         .then(() => {
           if (!closed && !blocked && !pumping) write(": heartbeat\n\n");
         })
-        .catch(close);
+        .catch(refuse);
     }, SSE_HEARTBEAT_MS);
     timers.heartbeat.unref();
   }

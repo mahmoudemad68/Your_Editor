@@ -64,8 +64,14 @@ export interface UserRepository {
  */
 export const MAX_ACCESS_ROTATIONS = 64;
 
+/**
+ * Every method that ends a session waits for the `writeWhileLive` calls of that
+ * account that are already past their check. The wait is bounded. When it runs
+ * out the method throws and no session has changed.
+ */
 export interface RefreshSessionRepository {
   findById(id: string): Promise<RefreshSession | null>;
+  /** Stores a new session. End one with the methods below, which order the change. */
   save(session: RefreshSession): Promise<void>;
   revokeAllForUser(userId: UserId, revokedAt: bigint): Promise<void>;
   /**
@@ -75,6 +81,23 @@ export interface RefreshSessionRepository {
    * end them. Unknown sessions and sessions of another account are not live.
    */
   isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean>;
+  /**
+   * Calls `write` once if the session is live, ordered against revocation on
+   * every instance that shares the store. A revocation that has completed is
+   * seen, and one that has not completed cannot complete until `write` returned.
+   * So nothing is written after a sign-out reports success.
+   *
+   * `write` runs in the same turn as the check and must not wait for a client.
+   * False means not live and not written. Waiting is bounded: past the bound this
+   * throws. A throw does not prove that `write` was not called, because the store
+   * can also fail after it.
+   */
+  writeWhileLive(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    write: () => void,
+  ): Promise<boolean>;
   /**
    * Revokes an account's session and every replacement rotated from it, for a
    * caller that proved the session with a verified access token. It takes the

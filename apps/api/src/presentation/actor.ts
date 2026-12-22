@@ -4,21 +4,43 @@ import { type AccessGrant } from "../application/session-tokens.js";
 
 const ACTOR_USER_ID = Symbol("editagent.actorUserId");
 const ACCESS_GRANT = Symbol("editagent.accessGrant");
-const SESSION_CHECK = Symbol("editagent.sessionCheck");
+const SESSION_GUARD = Symbol("editagent.sessionGuard");
 const AUTHENTICATION_UNAVAILABLE = Symbol("editagent.authenticationUnavailable");
 
-export function bindSessionCheck(request: object, check: () => Promise<boolean>): void {
-  Object.defineProperty(request, SESSION_CHECK, { value: check });
+/** Repeats request authentication against current state, for responses that stay open. */
+export interface SessionGuard {
+  isLive(): Promise<boolean>;
+  writeWhileLive(write: () => void): Promise<boolean>;
+}
+
+export function bindSessionGuard(request: object, guard: SessionGuard): void {
+  Object.defineProperty(request, SESSION_GUARD, { value: guard });
+}
+
+function sessionGuard(request: object): SessionGuard | undefined {
+  return (request as { [SESSION_GUARD]?: SessionGuard })[SESSION_GUARD];
 }
 
 /**
- * Repeats request authentication against current state: the token has not
- * expired and its session was not signed out or revoked. Streams call it before
- * they write. It is false when nothing was bound.
+ * True while the token has not expired and its session was not signed out or
+ * revoked. It is false when nothing was bound. A session that cannot be looked
+ * up is 503, as for any other request. The answer can be out of date once it
+ * arrives, so protected bytes go through writeWhileSignedIn instead.
  */
 export async function sessionStillValid(request: object): Promise<boolean> {
-  const check = (request as { [SESSION_CHECK]?: () => Promise<boolean> })[SESSION_CHECK];
-  return check === undefined ? false : check();
+  try {
+    return (await sessionGuard(request)?.isLive()) ?? false;
+  } catch {
+    throw authenticationUnavailable();
+  }
+}
+
+/**
+ * Calls `write` only while the caller is signed in. Once a sign-out has reported
+ * success, on any API instance, `write` is not called.
+ */
+export async function writeWhileSignedIn(request: object, write: () => void): Promise<boolean> {
+  return (await sessionGuard(request)?.writeWhileLive(write)) ?? false;
 }
 
 /**
@@ -58,6 +80,10 @@ export function presentedAccess(request: object): AccessGrant | undefined {
 /** A 401 would tell the client it is signed out, which nobody established. */
 function refuseUnavailable(request: object): void {
   if ((request as { [AUTHENTICATION_UNAVAILABLE]?: true })[AUTHENTICATION_UNAVAILABLE] === true) {
-    throw new ServiceUnavailableException("Authentication is unavailable.");
+    throw authenticationUnavailable();
   }
+}
+
+function authenticationUnavailable(): ServiceUnavailableException {
+  return new ServiceUnavailableException("Authentication is unavailable.");
 }

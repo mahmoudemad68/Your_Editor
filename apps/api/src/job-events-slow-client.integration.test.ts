@@ -28,6 +28,7 @@ import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-iden
 import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { SSE_HEARTBEAT_MS } from "./presentation/job-events.controller.js";
+import { SSE_AUTHORIZATION_TIMEOUT_MS } from "./presentation/stream-deadline.js";
 
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -178,7 +179,8 @@ test(
     const interval = globalThis.setInterval,
       clearIntervalOriginal = globalThis.clearInterval;
     t.mock.method(globalThis, "setTimeout", (...args: Parameters<typeof setTimeout>) => {
-      if (!owned()) return timeout(...args);
+      // Authorization deadlines are not slow-client watchdogs.
+      if (args[1] === SSE_AUTHORIZATION_TIMEOUT_MS || !owned()) return timeout(...args);
       const [callback, ms, ...params] = args;
       const timer = timeout(() => {
         watchdogs.delete(timer);

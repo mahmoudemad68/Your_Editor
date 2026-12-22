@@ -1,7 +1,6 @@
-import { type RefreshSessionRepository } from "@editagent/domain";
-import { VerifyAccess } from "../application/authentication.js";
+import { type LiveSessions, VerifyAccess } from "../application/authentication.js";
 import { type SessionTokens } from "../application/session-tokens.js";
-import { bindAccess, bindAuthenticationUnavailable, bindSessionCheck } from "./actor.js";
+import { bindAccess, bindAuthenticationUnavailable, bindSessionGuard } from "./actor.js";
 import { ACCESS_COOKIE, readCookie } from "./auth-cookies.js";
 
 interface HeaderRequest {
@@ -16,7 +15,7 @@ interface HeaderRequest {
  */
 export function authenticateRequest(
   tokens: SessionTokens,
-  sessions: Pick<RefreshSessionRepository, "isSessionLive">,
+  sessions: LiveSessions,
   now: () => bigint,
 ): (request: object, response: unknown, next: () => void) => void {
   const access = new VerifyAccess(tokens, sessions, now);
@@ -30,7 +29,10 @@ export function authenticateRequest(
       (grant) => {
         if (grant !== null) {
           bindAccess(request, grant);
-          bindSessionCheck(request, async () => (await access.execute(token)) !== null);
+          bindSessionGuard(request, {
+            isLive: async () => (await access.execute(token)) !== null,
+            writeWhileLive: (write) => access.write(token, write),
+          });
         }
         next();
       },

@@ -18,7 +18,8 @@ const {
 const { ProjectJobEvents } = require("./dist/application/job-events.js");
 const { JobEventsController } = require("./dist/presentation/job-events.controller.js");
 const { ProjectNotFoundError } = require("./dist/application/project-access.js");
-const { bindActor, bindSessionCheck } = require("./dist/presentation/actor.js");
+const { bindActor, bindSessionGuard } = require("./dist/presentation/actor.js");
+const { sessionGuard } = require("./dist/fixtures/session-guard.js");
 
 test(
   "real PostgreSQL/Redis SSE admission rechecks revocation after a delayed SUBSCRIBE acknowledgement",
@@ -78,7 +79,10 @@ test(
       const controller = new JobEventsController(events);
       server = createServer((request, response) => {
         bindActor(request, userId(actor));
-        bindSessionCheck(request, async () => true);
+        bindSessionGuard(
+          request,
+          sessionGuard(() => true),
+        );
         void controller.stream(projectId(project), request, response).catch((error) => {
           assert.equal(error instanceof ProjectNotFoundError, true);
           assert.equal(response.headersSent, false, "Revoked admission must not first emit 200");

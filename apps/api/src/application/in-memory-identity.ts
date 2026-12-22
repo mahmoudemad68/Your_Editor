@@ -85,6 +85,24 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
   }
 
   async isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean> {
+    return this.live(sessionId, userId, now);
+  }
+
+  /** Check and write share one synchronous turn, so no revocation can fall between them. */
+  async writeWhileLive(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    write: () => void,
+  ): Promise<boolean> {
+    if (!this.live(sessionId, userId, now)) {
+      return false;
+    }
+    write();
+    return true;
+  }
+
+  private live(sessionId: string, userId: UserId, now: bigint): boolean {
     let current = this.byId.get(sessionId);
     for (let rotations = 0; current?.userId === userId; rotations += 1) {
       if (current.isActive(now)) {

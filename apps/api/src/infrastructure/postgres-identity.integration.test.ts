@@ -8,9 +8,11 @@ import {
   RefreshSession,
   User,
   userId,
+  type UserId,
 } from "@editagent/domain";
 import { Pool } from "pg";
 import { Argon2idHasher } from "./argon2id-hasher.js";
+import { advisoryWaiters, holdStatement } from "../fixtures/held-pool.js";
 import { applyMigrations } from "./migrate.js";
 import {
   PostgresRefreshSessionRepository,
@@ -169,6 +171,140 @@ describe("Postgres identity", { concurrency: 1 }, () => {
     await sessions.revokeAllForUser(owner.id, 800n);
     assert.equal(await live(bystander, 800n), false);
     assert.equal(await live(last, 800n), false);
+  });
+
+  // Each repository below has its own pool, as two API instances do.
+  const withOtherInstance = async (
+    run: (other: Pool, session: () => Promise<{ id: string; owner: UserId }>) => Promise<void>,
+  ): Promise<void> => {
+    const owner = await users.findByEmail("owner@example.test");
+    assert.ok(owner);
+    const other = new Pool({ connectionString: withDatabase(adminUrl(), TEST_DATABASE) });
+    // One test has the server end a connection of this pool.
+    other.on("error", () => undefined);
+    try {
+      await run(other, async () => {
+        const session = RefreshSession.issue(newId(), owner.id, "c".repeat(64), 1_000n, 2_000n);
+        await sessions.save(session);
+        return { id: session.id, owner: owner.id };
+      });
+    } finally {
+      await other.end();
+    }
+  };
+  const revocations: Record<
+    string,
+    (repository: PostgresRefreshSessionRepository, id: string, owner: UserId) => Promise<unknown>
+  > = {
+    endOwnedSession: (repository, id, owner) => repository.endOwnedSession(id, owner, 1_100n),
+    endSession: (repository, id) => repository.endSession(id, 1_100n, "c".repeat(64)),
+    revokeAllForUser: (repository, _id, owner) => repository.revokeAllForUser(owner, 1_100n),
+    "refresh reuse": (repository, id) => repository.rotate(id, 1_100n, () => ({ action: "reuse" })),
+  };
+
+  test("a revocation cannot commit between another instance's session check and its write", async () => {
+    await withOtherInstance(async (other, issue) => {
+      for (const [name, revoke] of Object.entries(revocations)) {
+        const { id, owner } = await issue();
+        const held = holdStatement(other, "AS live", "after");
+        const writer = new PostgresRefreshSessionRepository(held.pool);
+        const order: string[] = [];
+        const writing = writer.writeWhileLive(id, owner, 1_100n, () => order.push("write"));
+        await held.reached();
+        const revoking = revoke(sessions, id, owner).then(() => order.push("revoked"));
+        try {
+          await advisoryWaiters(pool, 1);
+          assert.equal((await sessions.findById(id))?.revokedAt, null, name);
+          assert.deepEqual(order, [], name);
+        } finally {
+          held.release();
+        }
+        assert.equal(await writing, true, name);
+        await revoking;
+        assert.deepEqual(order, ["write", "revoked"], name);
+        assert.equal(
+          await writer.writeWhileLive(id, owner, 1_100n, () => assert.fail(name)),
+          false,
+        );
+      }
+    });
+  });
+
+  test("a write that starts while a revocation commits waits for it and is refused", async () => {
+    await withOtherInstance(async (other, issue) => {
+      for (const [name, revoke] of Object.entries(revocations)) {
+        const { id, owner } = await issue();
+        const held = holdStatement(other, "COMMIT", "before");
+        const revoking = revoke(new PostgresRefreshSessionRepository(held.pool), id, owner);
+        await held.reached();
+        // A plain lookup still answers from before the commit, so it cannot order a write.
+        assert.equal(await sessions.isSessionLive(id, owner, 1_100n), true, name);
+        const writing = sessions.writeWhileLive(id, owner, 1_100n, () => assert.fail(name));
+        try {
+          await advisoryWaiters(pool, 1);
+        } finally {
+          held.release();
+        }
+        assert.equal(await writing, false, name);
+        await revoking;
+      }
+    });
+  });
+
+  test("rotation does not wait for a write, and the write still sees a live session", async () => {
+    await withOtherInstance(async (other, issue) => {
+      const { id, owner } = await issue();
+      const held = holdStatement(other, "AS live", "after");
+      let writes = 0;
+      const writing = new PostgresRefreshSessionRepository(held.pool).writeWhileLive(
+        id,
+        owner,
+        1_100n,
+        () => writes++,
+      );
+      await held.reached();
+      try {
+        const replacement = RefreshSession.issue(
+          newId(),
+          owner,
+          "c".repeat(64),
+          1_100n,
+          2_000n,
+          id,
+        );
+        const rotation = await sessions.rotate(id, 1_100n, () => ({
+          action: "replace",
+          replacement,
+        }));
+        assert.equal(rotation.outcome, "consumed");
+      } finally {
+        held.release();
+      }
+      assert.equal(await writing, true);
+      assert.equal(await sessions.writeWhileLive(id, owner, 1_100n, () => writes++), true);
+      assert.equal(writes, 2);
+    });
+  });
+
+  test("a silent writer neither blocks sign-out for ever nor writes after it", async () => {
+    await withOtherInstance(async (other, issue) => {
+      const { id, owner } = await issue();
+      const held = holdStatement(other, "AS live", "after");
+      const writing = new PostgresRefreshSessionRepository(held.pool).writeWhileLive(
+        id,
+        owner,
+        1_100n,
+        () => assert.fail("wrote under a fence PostgreSQL had dropped"),
+      );
+      // Attached now: the rejection can arrive before the assertion below.
+      const refused = assert.rejects(writing, /took too long/);
+      await held.reached();
+      await sessions.endOwnedSession(id, owner, 1_100n);
+      assert.equal(await sessions.isSessionLive(id, owner, 1_100n), false);
+      held.release();
+      await refused;
+      assert.equal(other.totalCount, 0, "the dead connection is not reused");
+    });
   });
 
   test("the lineage walk has an index to follow", async () => {
