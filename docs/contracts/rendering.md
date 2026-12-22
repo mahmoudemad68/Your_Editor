@@ -12,6 +12,25 @@ Both services use UID/GID 10001, a read-only root, Docker's default seccomp filt
 
 A compromised browser still shares the container kernel and can access its own staged job assets. Container isolation cannot eliminate kernel/runtime vulnerabilities. Deploy one coordinator/executor pair per isolation boundary; do not share a scratch/control pair among independently scaling coordinators. Production network/firewall policy must preserve the internal coordinator network and the executor's absence of egress. Do not weaken these settings to make a runtime start.
 
+### Executor syscall profile
+
+The executor image's entrypoint, `editagent-render-seccomp` (`packages/media-core/native/render-seccomp.c`), adds one seccomp filter on top of the container runtime's default and then starts the executor. The filter is inherited by the render child, Chromium, the Remotion compositor and FFmpeg, and no process can remove it. Issue [#50](https://github.com/mahmoudemad68/Your_Editor/issues/50) records why. It does not change the Owner's Chromium-sandbox exception.
+
+| Syscall                                                          | Decision | Reason                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ptrace`, `process_vm_readv`, `process_vm_writev`, `pidfd_getfd` | `EPERM`  | No render path calls them. They let one process take over or read a sibling with the same UID.                                                                                                                         |
+| `memfd_create`                                                   | `EPERM`  | Chromium calls it but does not need it: when refused, it uses unlinked files in the job's `TMPDIR`. Allowing it would let a compromised browser execute a file from memory, although every writable mount is `noexec`. |
+| Any i386 or x32 syscall                                          | Refused  | These ABIs use other syscall numbers and would bypass the filter. An i386 call kills the process; an x32 call gets `EPERM`.                                                                                            |
+
+The cost of refusing `memfd_create` is that Chromium's shared memory counts against the 2 GiB `/tmp` limit as well as the memory limit. At the largest admitted frame (3840 × 2160) total `/tmp` use peaked at 133 MiB in a local run, against 66 MiB with `memfd_create` allowed. A Chromium upgrade must repeat the render proof, because the fallback is Chromium's behaviour and not a documented guarantee.
+
+The launcher refuses to run if the runtime did not set `no-new-privileges` and its own seccomp filter, so it cannot hide a missing control. The executor refuses to start if these syscalls are reachable, for example because a deployment overrode the entrypoint. `docker exec` sessions, including the health check, start outside the entrypoint and have only the runtime's profile; do not run untrusted input through them.
+
+Two limits remain:
+
+- Opening `/proc/<pid>/mem` for writing has the same effect as `ptrace` and is an ordinary file open, which this filter cannot distinguish. Yama refuses it between siblings when the host sets `kernel.yama.ptrace_scope` to 1 or higher. The container cannot set or enforce that host value.
+- The staging and production hosts have not been inspected. Their Yama setting, kernel, container runtime version and default seccomp profile are **unverified**, and the container tests do not prove them.
+
 ## Bundle and output identity
 
 The image build bundles the compiled, registered compositions exactly once. A deterministic sorted file/content digest identifies that bundle as `renderVersion`; the catalog records the invocation count. Jobs reuse the immutable bundle, and runtime bundling/download is absent. A failed bundle fails the image build. A new bundle produces a new version. A worker admits only its installed version; deployments must drain or route outstanding old-version jobs to their matching pair rather than silently reinterpret them. The browser archive is acquired at image build from the exact official Remotion URL and verified with a pinned SHA-256.
