@@ -29,6 +29,8 @@ import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generat
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
@@ -62,6 +64,7 @@ test(
       media = mediaAssetId(newId()),
       otherMedia = mediaAssetId(newId());
     const tokens = new JwtSessionTokens("us131-integration-signing-key-32chars");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const mediaRepo = new PostgresMediaAssetRepository(pool);
     const adapter = new PostgresInspectionJobs(pool, deps, {
       queueName,
@@ -99,7 +102,7 @@ test(
         presignTtlSeconds: 900,
       },
       (use) => {
-        use(authenticateRequest(tokens, now));
+        use(authenticateRequest(tokens, sessions, now));
         const csrf = requireCookieCsrf();
         use((req, res, next) => csrf(req, res as Parameters<typeof csrf>[1], next));
       },
@@ -155,7 +158,7 @@ test(
       const route = (p: string = project, m = media as string, retry = false) =>
         `${base}/projects/${p}/media/${m}/${retry ? "inspection/retry" : "inspection-job"}`;
       const headers = async (actor = owner) => ({
-        cookie: `editagent_access=${(await tokens.issueAccess(actor, now())).token}; editagent_csrf=fixture-csrf`,
+        cookie: `editagent_access=${(await issueSessionAccess(tokens, sessions, actor, now())).token}; editagent_csrf=fixture-csrf`,
         "x-editagent-csrf": "fixture-csrf",
       });
       const get = async (actor = owner, p: string = project, m = media as string) =>

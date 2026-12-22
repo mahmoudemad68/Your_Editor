@@ -2,7 +2,7 @@
 ' Sources: docs/architecture/c4-container.md:50, compose.yaml:3, compose.yaml:205, compose.yaml:247, compose.yaml:289,
 ' compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388, compose.yaml:411, compose.yaml:432,
 ' compose.yaml:465, compose.yaml:509, compose.yaml:560,
-' apps/web/src/composition/job-proxy.ts:15, apps/api/src/presentation/job-events.controller.ts:48,
+' apps/web/src/composition/job-proxy.ts:15, apps/api/src/presentation/job-events.controller.ts:49,
 ' workers/media-worker/src/consume-analysis.ts:40, workers/agent-worker/src/index.ts:24,
 ' workers/render-worker/src/index.ts:38, workers/render-worker/src/infrastructure/remote-render.ts:40,
 ' workers/ai-worker/src/editagent_ai_worker/composition/analysis_jobs.py:10,

@@ -5,7 +5,7 @@
 ' apps/api/src/infrastructure/postgres-upload-publication.ts:130, apps/api/src/infrastructure/postgres-upload-publication.ts:240,
 ' packages/job-queue/src/application/publish-media-inspect.ts:35, workers/media-worker/src/handlers/media-jobs.ts:79,
 ' workers/media-worker/src/application/validate-media.ts:28, packages/job-queue/src/infrastructure/redis-job-events.ts:27,
-' apps/api/src/presentation/job-events.controller.ts:48, apps/web/src/composition/job-proxy.ts:15,
+' apps/api/src/presentation/job-events.controller.ts:49, apps/web/src/composition/job-proxy.ts:15,
 ' apps/api/src/presentation/multipart.controller.ts:82, docs/contracts/job-events.md:57,
 ' docs/contracts/media-inspection-jobs.md:48
 title Single-object upload, inspection and progress

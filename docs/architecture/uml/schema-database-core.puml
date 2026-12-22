@@ -1,5 +1,6 @@
 @startuml schema_database_core
-' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 1 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql and
+' apps/api/migrations/0026_refresh_session_lineage.sql, part 1 of 4:
 ' identity, projects, media and the migration ledger.
 ' Sources: apps/api/migrations/0001_projects.sql:7, apps/api/migrations/0001_projects.sql:20,
 ' apps/api/migrations/0002_media_assets.sql:4, apps/api/migrations/0003_media_probe_metadata.sql:4,
@@ -8,7 +9,8 @@
 ' apps/api/migrations/0008_refresh_revocation_audit.sql:8, apps/api/migrations/0009_upload_sessions.sql:2,
 ' apps/api/migrations/0009_upload_sessions.sql:25, apps/api/migrations/0009_upload_sessions.sql:68,
 ' apps/api/migrations/0010_derived_assets.sql:2, apps/api/migrations/0011_media_validation.sql:2,
-' apps/api/migrations/0018_editing_media.sql:2, apps/api/src/infrastructure/migrate.ts:15
+' apps/api/migrations/0018_editing_media.sql:2, apps/api/migrations/0026_refresh_session_lineage.sql:6,
+' apps/api/src/infrastructure/migrate.ts:15
 ' The 29 tables are split over four files by context because one diagram with all 290 columns and
 ' their constraint compartments was unreadable, and a three-file split still exceeded PlantUML's
 ' 4096 px PNG limit. Tables in other files are not repeated here.
@@ -49,9 +51,12 @@ package "Identity" {
     revoked_at IS NULL OR created_at <= revoked_at (0008)
     .. indexes ..
     refresh_sessions_pkey (id); refresh_sessions_user_id (user_id)
+    refresh_sessions_rotated_from_id (rotated_from_id)
+      WHERE rotated_from_id IS NOT NULL (0026)
     .. migrations ..
     apps/api/migrations/0007_identity.sql:22
     apps/api/migrations/0008_refresh_revocation_audit.sql:8
+    apps/api/migrations/0026_refresh_session_lineage.sql:6
   }
 }
 
