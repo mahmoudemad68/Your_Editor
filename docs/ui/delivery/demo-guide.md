@@ -19,7 +19,7 @@ Before the presentation, register or sign in locally and prepare an authorized p
 
 ### Demo on a separate loopback port
 
-Use Node.js 22.23.2 and pnpm 10.33.3 with the repository's pinned tooling. Install dependencies and build the workspace dependencies before starting Next.js. Allow network access for the initial dependency and font downloads. The demo session needs no live API, object store, account, AI credential or worker. [Toolchain prerequisites](../../../README.md#prerequisites)
+Use Node.js 22.24.0 and pnpm 10.33.3 with the repository's pinned tooling. Install dependencies and build the workspace dependencies before starting Next.js. Allow network access for the initial dependency and font downloads. The demo session needs no live API, object store, account, AI credential or worker. [Toolchain prerequisites](../../../README.md#prerequisites)
 
 ```sh
 corepack enable
