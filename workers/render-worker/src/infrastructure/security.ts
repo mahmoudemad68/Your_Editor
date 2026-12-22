@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { loadRendererProcessConfig } from "./config.js";
+import { syscallRestrictionsActive } from "./process-tree.js";
 /** Fail closed in the credential-free browser container. Never enabled by user props. */
 export function assertRenderIsolation(): void {
   loadRendererProcessConfig();
@@ -61,4 +62,6 @@ export function assertRenderIsolation(): void {
     .split(/\s+/);
   if (!fileLimit || Number(fileLimit[3]) > 1073741824 || !Number.isFinite(Number(fileLimit[3])))
     throw new Error("Render file-size limit is absent.");
+  // Fails when a deployment overrides the image entrypoint.
+  if (!syscallRestrictionsActive()) throw new Error("Render syscall restrictions are absent.");
 }
