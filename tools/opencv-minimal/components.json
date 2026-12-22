@@ -1,0 +1,321 @@
+{
+  "opencvHolders": [
+    "Intel Corporation",
+    "Willow Garage",
+    "Itseez",
+    "OpenCV Foundation",
+    "Advanced Micro Devices",
+    "NVIDIA Corporation",
+    "BigVision LLC",
+    "Huawei Technologies",
+    "SpaceMIT Inc",
+    "Multicoreware",
+    "Yechun Ruan",
+    "Wanli Zhong",
+    "Evgeny Toropov",
+    "Ovidiu Parvu",
+    "Samson Yilma",
+    "Jostein Austvik Jacobsen",
+    "Nils Hasler",
+    "Jay Stavinzky"
+  ],
+  "components": [
+    {
+      "id": "opencv",
+      "name": "OpenCV",
+      "version": "5.1.0",
+      "license": "Apache-2.0",
+      "files": ["modules/core/src/matrix.cpp"],
+      "holders": [],
+      "text": [{ "file": "COPYRIGHT" }, { "file": "LICENSE" }]
+    },
+    {
+      "id": "opencv-legacy-bsd",
+      "name": "OpenCV contributions made under its earlier 3-clause BSD terms",
+      "version": "5.1.0",
+      "license": "BSD-3-Clause",
+      "files": ["modules/core/src/mathfuncs.cpp"],
+      "holders": [],
+      "listHolders": true,
+      "text": [{ "file": "modules/core/src/mathfuncs.cpp", "lines": [9, 40] }]
+    },
+    {
+      "id": "opencv-python",
+      "name": "opencv-python packaging",
+      "version": "5.1.0.95",
+      "license": "MIT",
+      "files": [],
+      "holders": [],
+      "text": [{ "root": "sdist", "file": "LICENSE.txt" }]
+    },
+    {
+      "id": "numpy-headers",
+      "name": "NumPy C API headers",
+      "version": "2.0.2",
+      "license": "BSD-3-Clause",
+      "files": [],
+      "holders": [],
+      "text": [{ "root": "numpy", "file": "LICENSE.txt", "lines": [1, 30] }]
+    },
+    {
+      "id": "dlpack",
+      "name": "DLPack header",
+      "license": "Apache-2.0",
+      "files": ["3rdparty/dlpack/include/dlpack/dlpack.h"],
+      "holders": ["by Contributors"],
+      "note": "The Apache License 2.0 text is in the OpenCV section.",
+      "text": [{ "file": "3rdparty/dlpack/include/dlpack/dlpack.h", "lines": [2, 4] }]
+    },
+    {
+      "id": "softfloat",
+      "name": "Berkeley SoftFloat",
+      "version": "3c",
+      "license": "BSD-3-Clause",
+      "files": [
+        "modules/core/src/softfloat.cpp",
+        "modules/core/include/opencv2/core/softfloat.hpp"
+      ],
+      "holders": ["The Regents of the"],
+      "text": [{ "file": "modules/core/src/softfloat.cpp", "lines": [10, 40] }]
+    },
+    {
+      "id": "fdlibm",
+      "name": "FDLIBM",
+      "license": "LicenseRef-FDLIBM",
+      "files": ["modules/core/src/softfloat.cpp"],
+      "holders": ["Sun Microsystems"],
+      "text": [{ "file": "modules/core/src/softfloat.cpp", "lines": [45, 64] }]
+    },
+    {
+      "id": "sse-mathfun",
+      "name": "sse_mathfun and extensions",
+      "license": "Zlib",
+      "files": ["modules/core/include/opencv2/core/hal/intrin_math.hpp"],
+      "holders": ["Julien Pommier", "RJVB"],
+      "text": [
+        { "file": "modules/core/include/opencv2/core/hal/intrin_math.hpp", "lines": [6, 32] }
+      ]
+    },
+    {
+      "id": "lda",
+      "name": "libfacerec LDA and colormaps",
+      "license": "BSD-3-Clause",
+      "files": ["modules/core/src/lda.cpp", "modules/imgproc/src/colormap.cpp"],
+      "holders": ["Philipp Wagner"],
+      "text": [{ "file": "modules/core/src/lda.cpp", "lines": [1, 17] }]
+    },
+    {
+      "id": "turkowski-cubic",
+      "name": "Cubic equation solver by Ken Turkowski",
+      "license": "LicenseRef-Turkowski",
+      "files": ["modules/core/src/mathfuncs.cpp"],
+      "holders": ["Ken Turkowski"],
+      "text": [{ "file": "modules/core/src/mathfuncs.cpp", "lines": [1377, 1399] }]
+    },
+    {
+      "id": "mt19937",
+      "name": "Mersenne Twister MT19937",
+      "license": "BSD-3-Clause",
+      "files": ["modules/core/src/rand.cpp"],
+      "holders": ["Makoto Matsumoto"],
+      "text": [{ "file": "modules/core/src/rand.cpp", "lines": [855, 896] }]
+    },
+    {
+      "id": "flann",
+      "name": "FLANN",
+      "license": "BSD-2-Clause",
+      "files": [
+        "modules/flann/include/opencv2/flann/*.h",
+        "modules/flann/include/opencv2/flann/*.hpp",
+        "modules/flann/src/*.cpp"
+      ],
+      "holders": ["Marius Muja", "David G. Lowe"],
+      "text": [{ "file": "modules/flann/include/opencv2/flann/kdtree_index.h", "lines": [1, 29] }]
+    },
+    {
+      "id": "boost-any",
+      "name": "Boost any (through FLANN)",
+      "license": "BSL-1.0",
+      "files": ["modules/flann/include/opencv2/flann/any.h"],
+      "holders": ["Christopher Diggins", "Pablo Aguilar", "Kevlin Henney"],
+      "text": [
+        { "file": "modules/flann/include/opencv2/flann/any.h", "lines": [3, 13] },
+        { "root": "recipe", "file": "licenses/BSL-1.0.txt" }
+      ]
+    },
+    {
+      "id": "annoy",
+      "name": "Annoy",
+      "license": "Apache-2.0",
+      "files": ["modules/features/3rdparty/annoy/annoylib.h"],
+      "holders": ["Spotify AB"],
+      "note": "The Apache License 2.0 text is in the OpenCV section.",
+      "text": [{ "file": "modules/features/3rdparty/annoy/LICENSE" }]
+    },
+    {
+      "id": "mscr-chi-table",
+      "name": "MSCR chi table",
+      "license": "BSD-3-Clause",
+      "files": ["modules/features/3rdparty/mscr/chi_table.h"],
+      "holders": ["Per-Erik Forssen"],
+      "text": [{ "file": "modules/features/3rdparty/mscr/chi_table_LICENSE.txt" }]
+    },
+    {
+      "id": "mser",
+      "name": "MSER extraction by Liu Liu",
+      "license": "BSD-3-Clause",
+      "files": ["modules/features/src/mser.cpp"],
+      "holders": ["Liu Liu"],
+      "text": [{ "file": "modules/features/src/mser.cpp", "lines": [1, 28] }]
+    },
+    {
+      "id": "fast",
+      "name": "FAST corner detector",
+      "license": "BSD-3-Clause",
+      "files": [
+        "modules/features/src/fast.avx2.cpp",
+        "modules/features/src/fast.cpp",
+        "modules/features/src/fast.hpp",
+        "modules/features/src/fast_score.cpp",
+        "modules/features/src/fast_score.hpp"
+      ],
+      "holders": ["Edward Rosten"],
+      "text": [{ "file": "modules/features/src/fast.cpp", "lines": [4, 34] }]
+    },
+    {
+      "id": "sift",
+      "name": "SIFT by Rob Hess",
+      "license": "BSD-3-Clause",
+      "files": ["modules/features/src/sift.dispatch.cpp", "modules/features/src/sift.simd.hpp"],
+      "holders": ["Rob Hess"],
+      "text": [{ "file": "modules/features/src/sift.dispatch.cpp", "lines": [9, 68] }]
+    },
+    {
+      "id": "five-point",
+      "name": "Five-point algorithm by Bo Li",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/five-point.cpp"],
+      "holders": ["Bo Li"],
+      "text": [{ "file": "modules/geometry/src/five-point.cpp", "lines": [6, 30] }]
+    },
+    {
+      "id": "orourke-convex",
+      "name": "Convex polygon intersection by Joseph O'Rourke",
+      "license": "LicenseRef-ORourke",
+      "files": ["modules/geometry/src/geometry.cpp"],
+      "holders": ["Joseph O'Rourke"],
+      "text": [{ "file": "modules/geometry/src/geometry.cpp", "lines": [198, 211] }]
+    },
+    {
+      "id": "ippe",
+      "name": "IPPE pose estimation",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/ippe.cpp", "modules/geometry/src/ippe.hpp"],
+      "holders": ["Toby Collins"],
+      "text": [{ "file": "modules/geometry/src/ippe.cpp", "lines": [9, 33] }]
+    },
+    {
+      "id": "poselib",
+      "name": "PoseLib",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/p3p.cpp", "modules/geometry/src/usac/bundle.cpp"],
+      "holders": ["Viktor Larsson"],
+      "text": [{ "file": "modules/geometry/src/p3p.cpp", "lines": [14, 45] }]
+    },
+    {
+      "id": "rho",
+      "name": "RHO homography estimator",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/rho.cpp", "modules/geometry/src/rho.h"],
+      "holders": ["Olexa Bilaniuk"],
+      "text": [{ "file": "modules/geometry/src/rho.cpp", "lines": [1, 36] }]
+    },
+    {
+      "id": "sqpnp",
+      "name": "SQPnP",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/sqpnp.cpp", "modules/geometry/src/sqpnp.hpp"],
+      "holders": ["George Terzakis", "Manolis Lourakis"],
+      "text": [
+        { "file": "modules/geometry/src/sqpnp.cpp", "lines": [12, 42] },
+        { "file": "modules/geometry/src/sqpnp.cpp", "lines": [735, 738] }
+      ]
+    },
+    {
+      "id": "usac-dls",
+      "name": "Graph-Cut RANSAC DLS solver",
+      "license": "BSD-3-Clause",
+      "files": ["modules/geometry/src/usac/dls_solver.cpp"],
+      "holders": ["Czech Technical University"],
+      "text": [{ "file": "modules/geometry/src/usac/dls_solver.cpp", "lines": [5, 38] }]
+    },
+    {
+      "id": "bayer-md",
+      "name": "Bayer conversion by MD-Mathematische Dienste GmbH",
+      "license": "BSD-3-Clause",
+      "files": ["modules/imgproc/src/demosaicing.cpp"],
+      "holders": ["Copyright \\(c\\) 2002,$"],
+      "text": [{ "file": "modules/imgproc/src/demosaicing.cpp", "lines": [44, 85] }]
+    },
+    {
+      "id": "emd",
+      "name": "Earth Mover's Distance by Yossi Rubner",
+      "license": "LicenseRef-Contributed-To-OpenCV",
+      "files": ["modules/imgproc/src/emd_new.cpp"],
+      "holders": ["Yossi Rubner"],
+      "note": "The source states no terms of its own. OpenCV distributes the file under Apache-2.0.",
+      "text": [{ "file": "modules/imgproc/src/emd_new.cpp", "lines": [1, 21] }]
+    },
+    {
+      "id": "ctmf",
+      "name": "Constant-time median filter by Simon Perreault",
+      "license": "LicenseRef-Contributed-To-OpenCV",
+      "files": ["modules/imgproc/src/median_blur.simd.hpp"],
+      "holders": ["Simon Perreault"],
+      "note": "OpenCV records this as code contributed by its author and distributes the file under the OpenCV terms.",
+      "text": [{ "file": "modules/imgproc/src/median_blur.simd.hpp", "lines": [56, 70] }]
+    },
+    {
+      "id": "phasecorr",
+      "name": "Phase correlation by William Lucas",
+      "license": "BSD-3-Clause",
+      "files": ["modules/imgproc/src/phasecorr.cpp"],
+      "holders": ["William Lucas"],
+      "text": [{ "file": "modules/imgproc/src/phasecorr.cpp", "lines": [5, 36] }]
+    },
+    {
+      "id": "stackblur",
+      "name": "StackBlur",
+      "license": "MIT",
+      "files": ["modules/imgproc/src/stackblur.cpp"],
+      "holders": ["Mario Klingemann"],
+      "text": [{ "file": "modules/imgproc/src/stackblur.cpp", "lines": [5, 37] }]
+    }
+  ],
+  "inactive": [
+    {
+      "reason": "Intel GPU GEMM: the body needs OpenCL",
+      "file": "modules/core/src/intel_gpu_gemm.inl.hpp",
+      "macro": "HAVE_OPENCL",
+      "holders": ["Philippe Tillet"]
+    },
+    {
+      "reason": "JPEG 2000 codec: the body needs OpenJPEG",
+      "file": "modules/imgcodecs/src/grfmt_jpeg2000_openjpeg.cpp",
+      "macro": "HAVE_OPENJPEG",
+      "holders": ["Stefan Br"]
+    },
+    {
+      "reason": "JPEG 2000 codec: the body needs OpenJPEG",
+      "file": "modules/imgcodecs/src/grfmt_jpeg2000_openjpeg.hpp",
+      "macro": "HAVE_OPENJPEG",
+      "holders": ["Stefan Br"]
+    },
+    {
+      "reason": "APNG and libpng sample code: the body needs libpng",
+      "file": "modules/imgcodecs/src/grfmt_png.cpp",
+      "macro": "HAVE_PNG",
+      "holders": ["Max Stepin", "MIYASAKA Masaru"]
+    }
+  ]
+}
