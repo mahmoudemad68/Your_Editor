@@ -1,4 +1,4 @@
-# Rendering: US-216 and US-217
+# Rendering: US-216, US-217 and US-315
 
 The render queue is `render-remotion-v1`; jobs have type `render.remotion` and a canonical project subject. `publishRenderJob` validates the typed payload, checks the actor's owner/editor membership in an active project, and uses the existing US-129 durable job and BullMQ lifecycle. The payload cannot supply an output key, URL, source code, module path, or executable. The versioned JSON Schema belongs to `packages/schemas`.
 
@@ -41,13 +41,55 @@ Outputs are H.264/yuv420p MP4 at `renders/<renderVersion>/<project UUID>/<job UU
 
 Remotion's frame callbacks report rendered/encoded/total frames on the private control socket. The supervisor maps bounded monotonic render progress to the existing US-130 `mix` stage, reserving 100% for validated, uploaded output. US-130 coalesces intermediate updates; the worker does not create another event protocol or Redis channel. Attempt identity is preserved by the existing event contract.
 
-The default worker concurrency is one and internal Remotion concurrency is two (validated range 1–4). Their product bounds concurrent frame work; the composition is bounded to 30 minutes, 1–60 fps, at most 108,000 frames and the admitted pixel budget. The job envelope controls cancellation/timeout. A separate executor watchdog limits work if the coordinator disappears. Remotion's per-frame `delayRender` timeout is 30 seconds. Worker job timeout defaults to 300 seconds and is configurable up to 600 seconds; this is an execution bound, not a promise that every 30-minute input finishes in it.
+The default worker concurrency is one and internal Remotion concurrency is two (validated range 1–4). Their product bounds concurrent frame work; the composition is bounded to 30 minutes, 1–60 fps, at most 108,000 frames and the admitted pixel budget. The job envelope controls cancellation/timeout. A separate executor watchdog limits work if the coordinator disappears. Remotion's per-frame `delayRender` timeout is 30 seconds. Worker job timeout (`EDITAGENT_RENDER_TIMEOUT_MS`) defaults to 600 seconds, which is also its maximum. The job envelope sets the shorter limit for each job: the API asks for 300 seconds for a preview and 600 for a final. These are execution bounds, not a promise that every 30-minute input finishes in them.
 
 Each job gets an internal random scratch directory and a fixed compiled child module. Cancellation closes the control request and propagates to Remotion. The parent tracks descendant PID/start-time identities, including detached Chromium processes, and escalates termination only within that owned tree. Cancellation is not acknowledged until the executor confirms cleanup. Unconfirmed cleanup makes the executor unready and fails closed. Abort during upload removes the matching owned output. Scratch is removed after success, failure and abort; stale scratch from crashes is reclaimed at startup and after a bounded idle age. SIGTERM/SIGINT stop consumption and abort active work before closing queue, database and health resources.
 
+## Render profiles (US-315)
+
+A `TimelineV1` payload may name a `profile`: `preview` or `final`. It is a closed enum in `render-job/1`. The payload carries no encoder value, and the worker takes every setting below from fixed tables (`renderDimensions` in the domain, `profileEncoder` in the worker).
+
+| Setting               | `preview`                         | `final`                                             | No profile           |
+| --------------------- | --------------------------------- | --------------------------------------------------- | -------------------- |
+| Output size, never up | Short side ≤ 540, long side ≤ 960 | Short side ≤ 1080, long side ≤ 1920 (SRS 6.2)       | Composition size     |
+| x264                  | `superfast`, CRF 28               | `fast`, CRF 18, ceiling 12 Mbps, buffer two seconds | `veryfast`, CRF 23   |
+| Picture source        | US-128 proxy when one exists      | Original                                            | Original             |
+| Sound source          | Original                          | Original                                            | Original             |
+| API job limit         | 300 s                             | 600 s                                               | Set by the publisher |
+
+- **Compatibility.** `profile` is an optional addition, so payloads without it keep their earlier output. The API always sends one and defaults to `final`. A worker built before this field refuses the payload, and `renderVersion` already prevents that pairing. `FixtureV1` has no profile.
+- **Size.** Both renderers lay out in composition pixels and scale the finished picture, so captions keep their proportions. Each side is rounded to an even size. The frame clock does not change with the profile.
+- **Bitrate ceiling.** For exports longer than about ten minutes the final ceiling falls with duration, so the file stays inside the 1 GiB output limit instead of being cut short by it.
+- **Proxy.** The coordinator selects the `us128-v1` proxy whose recorded `sourceSha256` equals the verified original, checks its storage key and stages it beside the original. Originals and proxies share the 512 MiB staging limit. The executor accepts a proxy only for a video source of a preview job, and verifies its name, size and hash again.
+- **No proxy.** Edited derivatives, sources whose proxy is not ready and proxies over the staging limit use the original picture. The preview is then slower, not wrong.
+
+A US-128 proxy is at most 540 pixels high, so a portrait 1080 × 1920 source has a 302 × 540 proxy and its 540 × 960 preview looks soft. Proxies run at 30 fps, so a 60 fps preview repeats frames.
+
+## Output validation
+
+The executor validates its own file, and the coordinator validates the same file again before upload. An output that fails is never uploaded, gets no validation receipt and cannot complete the job. Rendering the same input again gives the same file, so the job fails without a retry. Its durable failure reason is one of these codes:
+
+| Code                               | Refused when                                                                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `render_output_size_invalid`       | The file is empty or larger than 1 GiB                                                                                          |
+| `render_output_container_invalid`  | It cannot be probed, or is not MP4                                                                                              |
+| `render_output_resolution_invalid` | Width or height differs from the profile's output size                                                                          |
+| `render_output_frame_rate_invalid` | The rate is not exactly the composition's rational rate                                                                         |
+| `render_output_duration_invalid`   | Video ticks, decoded frame count, audio samples or container duration differ from the composition                               |
+| `render_output_streams_invalid`    | There is not exactly one H.264 stream, or not exactly one 48 kHz stereo AAC stream when a used source has sound (none when not) |
+| `render_output_loudness_invalid`   | Loudness cannot be measured, exceeds 0 LUFS integrated, or the output is silent although a used source range is audible         |
+
+Timeouts, killed processes and storage failures say nothing about the file. They keep their own errors and the normal retry policy.
+
+**Duration.** Video has no tolerance: exact ticks and exact decoded frames. Audio may be one sample short, from integer rounding, or up to 1,023 samples long, because the last AAC packet holds 1,024 samples. [Issue #54](https://github.com/mahmoudemad68/Your_Editor/issues/54) records that Remotion's audio outlasts the video by about 880 samples at 50 frames and 816 at 75 frames. Both are an unfinished last packet and stay inside this limit, so the limit is unchanged. The slow-`atempo` transient shift in the same issue belongs to the change-speed edit tool: it moves sound inside a clip without changing any duration, and this validation does not detect it.
+
+**Loudness.** FFmpeg `ebur128` measures integrated loudness, range and true peak during the existing audio decode. The worker logs the values with `render.finished`. An output with a true peak at or below -70 dBTP counts as silent; a source range counts as audible when its true peak plus clip gain is above -50 dBTP. Silent sources and muted clips therefore still render. The platform target in SRS section 9 (-14 LUFS ± 1, true peak ≤ -1.5 dBTP) applies to a platform preset. No preset exists yet, so it is not enforced here.
+
+`RenderValidationV1` keeps schema version 1.0.0. Its `width` and `height` are those of the encoded file.
+
 ## Tests
 
-`pnpm render:test` builds the actual production targets and runs real Postgres, Redis, S3, Chromium, Remotion and FFprobe. It writes MP4/evidence under ignored `.local/render-batch`, and tears down its containers, network and tmpfs volumes. A sufficiently long render is cancelled after observing actual Chromium processes; PID/start-time identities are checked independently afterwards. Fast package tests cover admission, configuration, identifiers and progress. Rendering artifacts never enter git.
+`pnpm render:test` builds the actual production targets and runs real Postgres, Redis, S3, Chromium, Remotion and FFprobe. `profile-proof.cjs` renders one 1080 × 1920 reel in both profiles through both renderers and refuses a mislabelled source. The run writes MP4/evidence under ignored `.local/render-batch`, and tears down its containers, network and tmpfs volumes. A sufficiently long render is cancelled after observing actual Chromium processes; PID/start-time identities are checked independently afterwards. Fast package tests cover admission, configuration, identifiers and progress. Rendering artifacts never enter git.
 
 US-110 render-success rate counts admitted logical jobs, not queue retries. Cancellation and intentional timeout/error probes are reported separately from the five-second acceptance render. The generated evaluation baseline, independent human accuracy limitation and CP2 status are unchanged by this batch.
 
