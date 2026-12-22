@@ -21,10 +21,10 @@ Counts are Trivy instances, not distinct CVE IDs. The after column is a local re
 
 Shared Debian 12 findings on the Node and Python images came from `node:22.23.2-bookworm-slim` and `python:3.11-slim-bookworm`. The runtime images now use digest-pinned Debian 13 bases:
 
-- `node:22.23.3-trixie-slim@sha256:b26b04c123d9ff8ab646ceb18b9d75a1173acf64b9a401094b906d27b29338d4`
+- `node:22.24.0-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c750402cbff7b508b4e42298`
 - `python:3.11-slim-trixie@sha256:45037981b62b34b44602584fccbc4d884d5f7dc92c7ee86bb38a698a79fe1e51`
 
-That removes CVE-2023-45853 (`zlib1g`), CVE-2026-13221, CVE-2026-42496, and CVE-2026-8376 (`perl-base`), CVE-2026-59873 (`tar` 7.5.11 inside the Node image's npm), and CVE-2025-7458 (`libsqlite3-0` on the AI worker). Local scans of api, web, render-worker, agent-worker, and ai-worker reported zero critical findings.
+That removes CVE-2023-45853 (`zlib1g`), CVE-2026-13221, CVE-2026-42496, and CVE-2026-8376 (`perl-base`), CVE-2026-59873 (`tar` 7.5.11 inside the Node image's npm), and CVE-2025-7458 (`libsqlite3-0` on the AI worker). Local scans of api, web, render-worker, agent-worker, and ai-worker reported zero critical findings. Those scans used the earlier `node:22.23.3-trixie-slim` base. The 22.24.0 refresh is scanned only by the supply-chain workflow.
 
 Media-worker FFmpeg is built from the upstream 7.1.5 tarball, SHA-256 `de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f`. That checksum is the one Debian records for `ffmpeg_7.1.5.orig.tar.xz` in `ffmpeg_7.1.5-0+deb13u1.dsc`. The build passes `--disable-libxml2` and does not enable the MPEG-DASH demuxer. `ffprobe version 7.1.5-editagent1` is linked to `libx264`, `libvpx`, and `libopus` only. The runtime image does not install the `libxml2` package. A local HIGH,CRITICAL scan reported zero critical findings and 59 high findings. The process still runs as uid 10001.
 
@@ -34,7 +34,7 @@ The SRS accepted containers are MP4, MOV, MKV, and WebM. Probes of those four su
 
 Postgres is now built from `infra/postgres/Dockerfile`. The base is `postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea` (PostgreSQL 16.15, Alpine 3.24), which no longer contains CVE-2026-31789. `gosu` 1.19 is recompiled with Go 1.25.14 from `github.com/tianon/gosu@v0.0.0-20260606051551-40506998e34a`, the same approach as the US-113 image, so CVE-2025-68121 is absent. The local scan reported zero critical and zero high findings. `postgres --version` prints 16.15 and `gosu --version` prints `1.19 (go1.25.14)`.
 
-Redis stays on 7.4.11. `infra/redis/Dockerfile` upgrades `libcrypto3` and `libssl3` through the signed Alpine index and rejects any revision older than `3.3.7-r2`, which is the fix for HIGH CVE-2026-75804 and CVE-2026-84782. A newer revision still builds. The local HIGH,CRITICAL scan reported zero findings. `redis-server --version` prints `v=7.4.11`.
+Redis stays on the 7.4 line, now `redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` (Alpine 3.22, OpenSSL 3.5.9-r0). `infra/redis/Dockerfile` upgrades `libcrypto3` and `libssl3` through the signed Alpine index and rejects any OpenSSL revision older than `3.5.9-r0`, because HIGH CVE-2026-75804 and CVE-2026-84782 affect OpenSSL 3.5.0 to 3.5.8. A newer revision still builds. It also upgrades `busybox`, `busybox-binsh`, and `ssl_client`, because the base's BusyBox 1.37.0-r20 is affected by CVE-2026-140044, CVE-2026-38754, and CVE-2026-124747, which Alpine 3.22 fixes by 1.37.0-r24. The local HIGH,CRITICAL scan of the earlier 7.4.11 image reported zero findings. The 7.4.12 refresh is scanned only by the supply-chain workflow.
 
 MinIO is not started by Compose or CI. The active object store is SeaweedFS at `chrislusf/seaweedfs@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d`. That digest's HIGH,CRITICAL scan reported zero findings. `S3ObjectStorage` is unchanged. The historical `minio-data` volume stays declared and unmounted. Object copy is `infra/scripts/migrate-minio-objects.py`, which does not delete volumes.
 

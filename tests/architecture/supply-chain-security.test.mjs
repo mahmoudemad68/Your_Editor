@@ -583,7 +583,10 @@ test("redis rejects OpenSSL older than the patched revision", () => {
   assert.equal(dockerfile.includes("libcrypto3="), false);
   assert.equal(dockerfile.includes("libssl3="), false);
   assert.match(dockerfile, /apk add --no-cache --upgrade libcrypto3 libssl3/);
-  assert.match(dockerfile, /require-openssl\.sh 3\.3\.7-r2/);
+  for (const name of ["busybox", "busybox-binsh", "ssl_client"]) {
+    assert.match(dockerfile, new RegExp(`apk add --no-cache --upgrade [^\\n]*(?<= )${name}(?= )`));
+  }
+  assert.match(dockerfile, /require-openssl\.sh 3\.5\.9-r0/);
   assert.match(script, /apk version -t/);
 
   const directory = mkdtempSync(path.join(tmpdir(), "editagent-openssl-"));
