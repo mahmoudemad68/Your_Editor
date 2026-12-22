@@ -56,11 +56,11 @@ test("the security check reports high and critical findings and does not publish
   assert.match(workflow, /supply-chain-security:\n {4}name: supply-chain-security/);
   assert.match(workflow, /actions\/checkout@v7/);
   assert.match(workflow, /actions\/upload-artifact@v7/);
-  assert.match(workflow, /actions\/download-artifact@v7/);
+  assert.match(workflow, /actions\/download-artifact@v8/);
   assert.match(workflow, /pnpm\/action-setup@v6/);
   assert.match(workflow, /actions\/setup-node@v7/);
   assert.match(workflow, /actions\/setup-python@v7/);
-  assert.match(workflow, /astral-sh\/setup-uv@v10\.2\.0/);
+  assert.match(workflow, /astral-sh\/setup-uv@v10\.4\.2/);
   assert.match(workflow, /gitleaks detect/);
   assert.match(workflow, /pnpm audit --json/);
   assert.match(workflow, /supply-chain-findings\.py/);
