@@ -49,6 +49,7 @@ export * from "./modules/editing/index.js";
 export * from "./project-document.js";
 export {
   AccountEmailConflict,
+  MAX_ACCESS_ROTATIONS,
   normalizeEmail,
   operatorRole,
   RefreshSession,

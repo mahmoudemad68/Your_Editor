@@ -76,6 +76,7 @@ export async function bootstrap(): Promise<void> {
     refresh: new RefreshAccess(users, sessions, tokens, clock),
     logout: new LogoutUser(sessions, clock),
     tokens,
+    sessions,
     now: () => clock.now(),
     cookieSecure: config.authCookieSecure,
     trustedOrigins: config.authTrustedOrigins,
