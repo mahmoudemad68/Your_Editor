@@ -7,6 +7,7 @@ import {
   Req,
   Res,
   ServiceUnavailableException,
+  UnauthorizedException,
 } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
@@ -24,7 +25,7 @@ import {
   type JobEventSubscription,
 } from "@editagent/domain";
 import { ProjectJobEvents } from "../application/job-events.js";
-import { requireActor } from "./actor.js";
+import { requireActor, sessionStillValid } from "./actor.js";
 
 interface StreamResponse {
   setHeader(name: string, value: string): void;
@@ -71,7 +72,13 @@ export class JobEventsController {
         throw new BadRequestException("projectId must be a UUIDv7.");
       throw error;
     }
-    await this.events.authorize(actor, id);
+    // Membership and sign-in are both live state. Neither is trusted from admission.
+    const authorize = async () => {
+      await this.events.authorize(actor, id);
+      if (!(await sessionStillValid(request)))
+        throw new UnauthorizedException("Sign in is required.");
+    };
+    await authorize();
     let closed = false;
     let ready = false;
     let blocked = false;
@@ -130,9 +137,12 @@ export class JobEventsController {
       pumping = true;
       try {
         while (pending.length && !closed && !blocked) {
-          await this.events.authorize(actor, id);
+          const event = pending[0]!;
+          await authorize();
           if (closed || blocked) break;
-          const event = pending.shift()!;
+          // Coalescing can replace the head with an event newer than this check.
+          if (pending[0] !== event) continue;
+          pending.shift();
           write(`id: ${event.eventId}\nevent: job\ndata: ${JSON.stringify(event)}\n\n`);
         }
       } catch {
@@ -190,10 +200,10 @@ export class JobEventsController {
       untrack();
       throw new ServiceUnavailableException("Job events unavailable.");
     }
-    // Redis admission can span an outage. Membership may have been revoked
+    // Redis admission can span an outage. Membership or the session may have been revoked
     // while SUBSCRIBE was pending; revalidate before 200 or protected bytes.
     try {
-      await this.events.authorize(actor, id);
+      await authorize();
     } catch (error) {
       cleanup(false, false);
       throw error;
@@ -209,8 +219,7 @@ export class JobEventsController {
     void pump();
     timers.heartbeat = setInterval(() => {
       if (closed || blocked || pumping) return;
-      void this.events
-        .authorize(actor, id)
+      void authorize()
         .then(() => {
           if (!closed && !blocked && !pumping) write(": heartbeat\n\n");
         })

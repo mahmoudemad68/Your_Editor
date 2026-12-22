@@ -24,6 +24,8 @@ import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { SSE_HEARTBEAT_MS } from "./presentation/job-events.controller.js";
 
@@ -222,8 +224,8 @@ test(
       actor = userId(newId()),
       syntheticId = newId();
     const tokens = new JwtSessionTokens("us130-f2-test-signing-secret-at-least-32");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const now = () => instant(BigInt(Date.now()));
-    const issued = await tokens.issueAccess(actor, now());
     const traces = new Map<string, Trace>();
     const clients: Socket[] = [];
     const healthyEvents: JobEvent[] = [];
@@ -241,7 +243,7 @@ test(
         jobEvents: subscriber,
       },
       (use) => {
-        use(authenticateRequest(tokens, now));
+        use(authenticateRequest(tokens, sessions, now));
         use((rawRequest, rawResponse, next) => {
           const label = (rawRequest as IncomingMessage).headers["x-f2-client"];
           if (typeof label === "string") traces.set(label, observe(rawResponse as ServerResponse));
@@ -256,6 +258,7 @@ test(
         "INSERT INTO users (id,email,password_hash,created_at,updated_at) VALUES ($1,$2,$3,1,1)",
         [actor, `${actor}@example.test`, "$argon2id$test-fixture"],
       );
+      const issued = await issueSessionAccess(tokens, sessions, actor, now());
       await pool.query(
         "INSERT INTO projects (id,name,created_at,updated_at) VALUES ($1,'F2 test',1,1)",
         [project],

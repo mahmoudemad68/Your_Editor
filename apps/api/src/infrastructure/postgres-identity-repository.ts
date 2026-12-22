@@ -3,6 +3,7 @@ import {
   AccountEmailConflict,
   type ClearAttemptsResult,
   type FailedAttemptResult,
+  MAX_ACCESS_ROTATIONS,
   RefreshSession,
   type RefreshRotation,
   type RefreshSessionRepository,
@@ -184,6 +185,42 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
     );
   }
 
+  async isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean> {
+    // An active session ends the walk at once, so the usual check reads one row by key.
+    const result = await this.pool.query<{ live: boolean }>(
+      `WITH RECURSIVE lineage AS (
+         SELECT id, revoked_at, expires_at, 0 AS rotations
+         FROM refresh_sessions WHERE id = $1 AND user_id = $2
+         UNION ALL
+         SELECT child.id, child.revoked_at, child.expires_at, lineage.rotations + 1
+         FROM lineage
+         JOIN refresh_sessions AS child
+           ON child.rotated_from_id = lineage.id AND child.user_id = $2
+         WHERE lineage.revoked_at IS NOT NULL AND lineage.rotations < $4::integer
+       )
+       SELECT EXISTS (
+         SELECT 1 FROM lineage WHERE revoked_at IS NULL AND expires_at > $3::bigint
+       ) AS live`,
+      [sessionId, userId, now.toString(), MAX_ACCESS_ROTATIONS],
+    );
+    return result.rows[0]?.live === true;
+  }
+
+  async endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      await revokeLineage(client, sessionId, userId, now);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async rotate(
     sessionId: string,
     now: bigint,
@@ -264,19 +301,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
         await client.query("COMMIT");
         return "rejected";
       }
-      await client.query(
-        `WITH RECURSIVE chain AS (
-           SELECT id FROM refresh_sessions WHERE id = $1 AND user_id = $2
-           UNION
-           SELECT child.id
-           FROM refresh_sessions AS child
-           JOIN chain ON child.rotated_from_id = chain.id
-         )
-         UPDATE refresh_sessions
-         SET revoked_at = GREATEST($3::bigint, created_at)
-         WHERE id IN (SELECT id FROM chain) AND revoked_at IS NULL`,
-        [current.id, current.user_id, now.toString()],
-      );
+      await revokeLineage(client, current.id, current.user_id, now);
       await client.query("COMMIT");
       return "ended";
     } catch (error) {
@@ -299,6 +324,28 @@ async function revokeActive(client: PoolClient, userId: UserId, revokedAt: bigin
      SET revoked_at = GREATEST($2::bigint, created_at)
      WHERE user_id = $1 AND revoked_at IS NULL`,
     [userId, revokedAt.toString()],
+  );
+}
+
+/** Revokes a session and every replacement rotated from it. The caller holds the account lock. */
+async function revokeLineage(
+  client: PoolClient,
+  sessionId: string,
+  owner: string,
+  now: bigint,
+): Promise<void> {
+  await client.query(
+    `WITH RECURSIVE chain AS (
+       SELECT id FROM refresh_sessions WHERE id = $1 AND user_id = $2
+       UNION
+       SELECT child.id
+       FROM refresh_sessions AS child
+       JOIN chain ON child.rotated_from_id = chain.id
+     )
+     UPDATE refresh_sessions
+     SET revoked_at = GREATEST($3::bigint, created_at)
+     WHERE id IN (SELECT id FROM chain) AND revoked_at IS NULL`,
+    [sessionId, owner, now.toString()],
   );
 }
 

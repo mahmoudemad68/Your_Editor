@@ -36,6 +36,7 @@ import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { CSRF_HEADER } from "./presentation/auth-cookies.js";
+import { SignJWT } from "jose";
 
 const SECRET = "local-development-jwt-secret-32chars";
 const PASSWORD = "correct-horse-battery";
@@ -59,6 +60,7 @@ interface RunningApi {
   readonly app: INestApplication;
   readonly base: string;
   readonly users: InMemoryUserRepository;
+  readonly sessions: InMemoryRefreshSessionRepository;
   readonly projects: InMemoryProjectRepository;
   readonly media: InMemoryMediaAssetRepository;
   readonly clock: MutableClock;
@@ -92,6 +94,7 @@ async function startApi(
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: [],
@@ -107,6 +110,7 @@ async function startApi(
     app,
     base: `http://127.0.0.1:${address.port}`,
     users,
+    sessions,
     projects,
     media,
     clock,
@@ -527,6 +531,149 @@ test("current user requires a verified access token and returns only id/email wi
       (await fetch(`${api.base}/auth/me`, { headers: { cookie: cookieHeader(jar) } })).status,
       401,
     );
+  } finally {
+    await api.app.close();
+  }
+});
+
+function signOut(api: RunningApi, jar: Map<string, string>): Promise<Response> {
+  return fetch(`${api.base}/auth/logout`, { method: "POST", headers: jsonHeaders(jar) });
+}
+
+test("sign-out refuses the pre-logout access token on every authenticated route", async () => {
+  const api = await startApi(40);
+  try {
+    const jar = await register(api, "owner@example.test");
+    const other = await register(api, "other@example.test");
+    const access = jar.get("editagent_access") ?? "";
+    const created = await fetch(`${api.base}/projects`, {
+      method: "POST",
+      headers: jsonHeaders(jar),
+      body: JSON.stringify({ name: "Launch" }),
+    });
+    assert.equal(created.status, 201);
+    const project = (await created.json()) as { id: string };
+    const attempts = [
+      ["GET", "/auth/me"],
+      ["GET", "/projects"],
+      ["GET", `/projects/${project.id}/media/${MEDIA_ID}`],
+      ["POST", "/projects"],
+      ["PATCH", `/projects/${project.id}`],
+      ["DELETE", `/projects/${project.id}`],
+    ] as const;
+    const status = async (method: string, route: string, headers: Record<string, string>) => {
+      const body = method === "POST" || method === "PATCH" ? { name: "After" } : undefined;
+      const response = await fetch(api.base + route, {
+        method,
+        headers: { "content-type": "application/json", ...headers },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      await response.arrayBuffer();
+      return response.status;
+    };
+    assert.equal(await status("GET", "/projects", jsonHeaders(jar)), 200);
+    assert.equal((await signOut(api, jar)).status, 204);
+    for (const [method, route] of attempts) {
+      assert.equal(await status(method, route, jsonHeaders(jar)), 401, `cookie ${method} ${route}`);
+      assert.equal(
+        await status(method, route, { authorization: `Bearer ${access}` }),
+        401,
+        `bearer ${method} ${route}`,
+      );
+    }
+    assert.equal(await status("GET", "/projects", jsonHeaders(other)), 200);
+    assert.equal(await status("GET", "/health", jsonHeaders(jar)), 200);
+  } finally {
+    await api.app.close();
+  }
+});
+
+test("an access token survives rotation and ends when the rotated session signs out", async () => {
+  const api = await startApi(40);
+  try {
+    const first = await register(api, "owner@example.test");
+    const refreshed = await fetch(`${api.base}/auth/refresh`, {
+      method: "POST",
+      headers: jsonHeaders(first),
+    });
+    assert.equal(refreshed.status, 200);
+    const second = cookieJar(refreshed);
+    const read = async (jar: Map<string, string>) =>
+      (await fetch(`${api.base}/projects`, { headers: jsonHeaders(jar) })).status;
+    assert.equal(await read(first), 200);
+    assert.equal(await read(second), 200);
+    assert.equal((await signOut(api, second)).status, 204);
+    assert.equal(await read(first), 401);
+    assert.equal(await read(second), 401);
+  } finally {
+    await api.app.close();
+  }
+});
+
+test("sign-out without the refresh cookie still ends the session", async () => {
+  const api = await startApi(40);
+  try {
+    const jar = await register(api, "owner@example.test");
+    const withoutRefresh = new Map(jar);
+    withoutRefresh.delete("editagent_refresh");
+    assert.equal((await signOut(api, withoutRefresh)).status, 204);
+    const read = await fetch(`${api.base}/projects`, { headers: jsonHeaders(jar) });
+    assert.equal(read.status, 401);
+    const refresh = await fetch(`${api.base}/auth/refresh`, {
+      method: "POST",
+      headers: jsonHeaders(jar),
+    });
+    assert.equal(refresh.status, 401);
+  } finally {
+    await api.app.close();
+  }
+});
+
+test("an access token issued before the session claim existed is refused", async () => {
+  const api = await startApi(40);
+  try {
+    await register(api, "owner@example.test");
+    const owner = await api.users.findByEmail("owner@example.test");
+    assert.ok(owner);
+    const issuedAt = Math.floor(Number(api.clock.now()) / 1000);
+    const legacy = await new SignJWT({})
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(owner.id)
+      .setIssuedAt(issuedAt)
+      .setExpirationTime(issuedAt + 900)
+      .sign(new TextEncoder().encode(SECRET));
+    const read = await fetch(`${api.base}/projects`, {
+      headers: { authorization: `Bearer ${legacy}` },
+    });
+    assert.equal(read.status, 401);
+  } finally {
+    await api.app.close();
+  }
+});
+
+test("a session store failure is neither signed in nor signed out", async () => {
+  const api = await startApi(40);
+  try {
+    const jar = await register(api, "owner@example.test");
+    const isSessionLive = api.sessions.isSessionLive.bind(api.sessions);
+    const endOwnedSession = api.sessions.endOwnedSession.bind(api.sessions);
+    const down = async (): Promise<never> => {
+      throw new Error("connection refused at internal-host:5432");
+    };
+    api.sessions.isSessionLive = down;
+    const read = await fetch(`${api.base}/projects`, { headers: jsonHeaders(jar) });
+    assert.equal(read.status, 503);
+    assert.equal((await read.text()).includes("internal-host"), false);
+    assert.equal((await signOut(api, jar)).status, 503);
+    assert.equal((await fetch(`${api.base}/health`, { headers: jsonHeaders(jar) })).status, 200);
+    api.sessions.isSessionLive = isSessionLive;
+    api.sessions.endOwnedSession = down;
+    const failed = await signOut(api, jar);
+    assert.equal(failed.status, 500);
+    assert.deepEqual(failed.headers.getSetCookie(), [], "the client keeps what it needs to retry");
+    api.sessions.endOwnedSession = endOwnedSession;
+    assert.equal((await signOut(api, jar)).status, 204);
+    assert.equal((await fetch(`${api.base}/projects`, { headers: jsonHeaders(jar) })).status, 401);
   } finally {
     await api.app.close();
   }

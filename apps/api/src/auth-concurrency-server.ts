@@ -70,6 +70,7 @@ async function main(): Promise<void> {
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: config.authCookieSecure,
       trustedOrigins: config.authTrustedOrigins,
@@ -95,6 +96,8 @@ function withPostCommitDelay(
     findById: (id) => inner.findById(id),
     save: (session) => inner.save(session),
     revokeAllForUser: (userId, revokedAt) => inner.revokeAllForUser(userId, revokedAt),
+    isSessionLive: (sessionId, userId, now) => inner.isSessionLive(sessionId, userId, now),
+    endOwnedSession: (sessionId, userId, now) => inner.endOwnedSession(sessionId, userId, now),
     endSession: (sessionId, now, presentedSecretHash) =>
       inner.endSession(sessionId, now, presentedSecretHash),
     rotate: async (

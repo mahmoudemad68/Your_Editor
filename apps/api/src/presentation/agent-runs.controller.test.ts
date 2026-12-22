@@ -94,3 +94,62 @@ test("a disconnect during SSE headers cannot exhaust the actor stream quota", as
   await controller.events(id, id, req, healthy);
   assert.equal(written, true);
 });
+
+test("AgentRun SSE resets before the next event once its session is revoked", async () => {
+  const event = (sequence: number) => ({ id, sequence });
+  const open = async (events: () => Promise<unknown[]>, live: () => boolean) => {
+    const req = { headers: {} };
+    bindActor(req, userId(id));
+    bindSessionCheck(req, async () => live());
+    const written: string[] = [];
+    let reset = 0,
+      ended = 0;
+    const reply = Object.assign(new EventEmitter(), {
+      setHeader() {},
+      flushHeaders() {},
+      write(chunk: string, callback: () => void) {
+        written.push(chunk);
+        callback();
+        return true;
+      },
+      end() {
+        ended++;
+      },
+      destroy() {},
+      socket: {
+        resetAndDestroy() {
+          reset++;
+        },
+      },
+    });
+    const controller = new AgentRunsController({
+      events,
+      get: async () => ({}),
+    } as unknown as AgentApi);
+    await controller.events(id, id, req, reply);
+    return { written: written.filter((chunk) => chunk.includes("agent-step")), reset, ended };
+  };
+
+  // Signed out while a new event was being read: the event is already in hand.
+  let live = true,
+    reads = 0;
+  const between = await open(
+    async () => {
+      if (++reads === 2) live = false;
+      return [event(reads)];
+    },
+    () => live,
+  );
+  assert.equal(between.written.length, 1);
+  assert.ok(between.written[0]!.includes(`id: 1.${id}`));
+  assert.deepEqual([between.reset, between.ended], [1, 0]);
+
+  // Signed out while a catch-up page is only partly written.
+  let checks = 0;
+  const midPage = await open(
+    async () => [event(1), event(2), event(3)],
+    () => ++checks <= 4,
+  );
+  assert.equal(midPage.written.length, 1);
+  assert.deepEqual([midPage.reset, midPage.ended], [1, 0]);
+});

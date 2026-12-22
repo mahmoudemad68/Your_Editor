@@ -1,6 +1,7 @@
-import { type UserId } from "@editagent/domain";
+import { type RefreshSessionRepository } from "@editagent/domain";
+import { VerifyAccess } from "../application/authentication.js";
 import { type SessionTokens } from "../application/session-tokens.js";
-import { bindActor, bindSessionCheck } from "./actor.js";
+import { bindAccess, bindAuthenticationUnavailable, bindSessionCheck } from "./actor.js";
 import { ACCESS_COOKIE, readCookie } from "./auth-cookies.js";
 
 interface HeaderRequest {
@@ -8,44 +9,51 @@ interface HeaderRequest {
 }
 
 /**
- * Binds the caller only after an access token verifies.
+ * Binds the caller only after an access token verifies and its session is live.
  * It does not accept a caller-supplied user id from a header or the body.
+ * If the session cannot be looked up, routes that need an actor answer 503 and
+ * public routes still work.
  */
 export function authenticateRequest(
   tokens: SessionTokens,
+  sessions: Pick<RefreshSessionRepository, "isSessionLive">,
   now: () => bigint,
 ): (request: object, response: unknown, next: () => void) => void {
+  const access = new VerifyAccess(tokens, sessions, now);
   return (request, _response, next) => {
-    void verify(request, tokens, now).then(
-      (actor) => {
-        if (actor !== null) {
-          bindActor(request, actor);
-          bindSessionCheck(request, async () => (await verify(request, tokens, now)) === actor);
+    const token = presentedToken(request);
+    if (token === undefined) {
+      next();
+      return;
+    }
+    void access.execute(token).then(
+      (grant) => {
+        if (grant !== null) {
+          bindAccess(request, grant);
+          bindSessionCheck(request, async () => (await access.execute(token)) !== null);
         }
         next();
       },
       () => {
+        bindAuthenticationUnavailable(request);
         next();
       },
     );
   };
 }
 
-async function verify(
-  request: object,
-  tokens: SessionTokens,
-  now: () => bigint,
-): Promise<UserId | null> {
+function presentedToken(request: object): string | undefined {
   const headers = (request as HeaderRequest).headers;
   const authorization = headerValue(headers?.authorization);
   if (authorization?.startsWith("Bearer ")) {
-    return tokens.verifyAccess(authorization.slice("Bearer ".length).trim(), now());
+    return authorization.slice("Bearer ".length).trim();
   }
-  const cookie = readCookie(headerValue(headers?.cookie), ACCESS_COOKIE);
-  if (cookie === undefined) {
-    return null;
+  try {
+    return readCookie(headerValue(headers?.cookie), ACCESS_COOKIE);
+  } catch {
+    // A cookie that is not valid percent-encoding is no credential.
+    return undefined;
   }
-  return tokens.verifyAccess(cookie, now());
 }
 
 function headerValue(value: string | string[] | undefined): string | undefined {

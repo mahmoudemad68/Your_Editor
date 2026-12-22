@@ -23,6 +23,7 @@ import {
   type IObjectStorage,
   type MediaAssetRepository,
   type ProjectRepository,
+  type RefreshSessionRepository,
 } from "@editagent/domain";
 import {
   type Clock,
@@ -95,6 +96,7 @@ export interface ApiComposition {
     readonly refresh: RefreshAccess;
     readonly logout: LogoutUser;
     readonly tokens: SessionTokens;
+    readonly sessions: Pick<RefreshSessionRepository, "isSessionLive">;
     readonly now: () => bigint;
     readonly cookieSecure: boolean;
     readonly trustedOrigins: readonly string[];

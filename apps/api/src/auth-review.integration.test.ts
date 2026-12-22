@@ -74,6 +74,7 @@ async function start(
         refresh: new RefreshAccess(users, sessions, tokens, clock),
         logout: new LogoutUser(sessions, clock),
         tokens,
+        sessions,
         now: () => clock.now(),
         cookieSecure: false,
         trustedOrigins,
@@ -138,8 +139,9 @@ test("an invalid registration email is HTTP 400 and a bad refresh id is HTTP 401
   }
 });
 
-test("concurrent registration of one email is HTTP 409", async () => {
-  const database = "editagent_us118_register_race";
+async function startPostgres(
+  database: string,
+): Promise<{ base: string; close: () => Promise<void> }> {
   const adminUrl =
     process.env["DATABASE_URL"] ??
     "postgresql://editagent:editagent-dev-password@127.0.0.1:5432/editagent";
@@ -172,6 +174,7 @@ test("concurrent registration of one email is HTTP 409", async () => {
       refresh: new RefreshAccess(users, sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: [],
@@ -183,7 +186,17 @@ test("concurrent registration of one email is HTTP 409", async () => {
   if (address === null || typeof address === "string") {
     throw new Error("expected a port");
   }
-  const base = `http://127.0.0.1:${address.port}`;
+  return {
+    base: `http://127.0.0.1:${address.port}`,
+    close: async () => {
+      await app.close();
+      await pool.end();
+    },
+  };
+}
+
+test("concurrent registration of one email is HTTP 409", async () => {
+  const { base, close } = await startPostgres("editagent_us118_register_race");
   try {
     const responses = await Promise.all(
       [0, 1].map(() =>
@@ -199,10 +212,53 @@ test("concurrent registration of one email is HTTP 409", async () => {
       .sort((left, right) => left - right);
     assert.deepEqual(statuses, [201, 409]);
   } finally {
-    await app.close();
-    await pool.end();
+    await close();
   }
 });
+
+test("PostgreSQL sign-out refuses every access token of the session and no other", async () => {
+  const { base, close } = await startPostgres("editagent_issue79_sign_out");
+  try {
+    const authenticate = async (action: string, email: string) => {
+      const response = await fetch(`${base}/auth/${action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, password: PASSWORD }),
+      });
+      assert.ok(response.ok, await response.clone().text());
+      return sessionOf(response);
+    };
+    const post = (action: string, session: ReturnType<typeof sessionOf>) =>
+      fetch(`${base}/auth/${action}`, {
+        method: "POST",
+        headers: { cookie: session.cookie, "x-editagent-csrf": session.csrf },
+      });
+    const read = async (session: ReturnType<typeof sessionOf>) =>
+      (await fetch(`${base}/projects`, { headers: { cookie: session.cookie } })).status;
+    const first = await authenticate("register", "owner@example.test");
+    const elsewhere = await authenticate("login", "owner@example.test");
+    const refreshed = await post("refresh", first);
+    assert.equal(refreshed.status, 200);
+    const second = sessionOf(refreshed);
+    for (const session of [first, second, elsewhere]) assert.equal(await read(session), 200);
+    assert.equal((await post("logout", second)).status, 204);
+    assert.equal(await read(first), 401);
+    assert.equal(await read(second), 401);
+    assert.equal(await read(elsewhere), 200);
+  } finally {
+    await close();
+  }
+});
+
+function sessionOf(response: Response): { cookie: string; csrf: string } {
+  const names = ["editagent_access", "editagent_refresh", "editagent_csrf"];
+  return {
+    cookie: names
+      .map((name) => `${name}=${encodeURIComponent(cookieValue(response, name))}`)
+      .join("; "),
+    csrf: cookieValue(response, "editagent_csrf"),
+  };
+}
 
 function cookieValue(response: Response, name: string): string {
   const header = response.headers.getSetCookie?.().join("\n") ?? "";

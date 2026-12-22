@@ -28,7 +28,8 @@ export async function createApiApplication(
     adapter.use(handler);
   });
   if (composition.auth !== undefined) {
-    adapter.use(authenticateRequest(composition.auth.tokens, composition.auth.now));
+    const { tokens, sessions, now } = composition.auth;
+    adapter.use(authenticateRequest(tokens, sessions, now));
     adapter.use(requireCookieCsrf());
   }
   const app = await NestFactory.create(AppModule.register({ ...composition, logger }), adapter, {

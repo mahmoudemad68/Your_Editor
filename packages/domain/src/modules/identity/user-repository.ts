@@ -56,10 +56,31 @@ export interface UserRepository {
   clearFailedAttempts(id: UserId, now: bigint): Promise<ClearAttemptsResult>;
 }
 
+/**
+ * Rotations followed from the session an access token names. An access token
+ * outlives only a few rotations, so a longer walk is treated as not live. The
+ * client then refreshes. The bound also stops a caller who rotates in a loop
+ * from making each later check expensive.
+ */
+export const MAX_ACCESS_ROTATIONS = 64;
+
 export interface RefreshSessionRepository {
   findById(id: string): Promise<RefreshSession | null>;
   save(session: RefreshSession): Promise<void>;
   revokeAllForUser(userId: UserId, revokedAt: bigint): Promise<void>;
+  /**
+   * True while the session an access token was issued for is active, or a
+   * replacement rotated from it within MAX_ACCESS_ROTATIONS is. Rotation alone
+   * therefore keeps earlier access tokens usable; sign-out and reuse detection
+   * end them. Unknown sessions and sessions of another account are not live.
+   */
+  isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean>;
+  /**
+   * Revokes an account's session and every replacement rotated from it, for a
+   * caller that proved the session with a verified access token. It takes the
+   * same account lock as rotation, so a concurrent replacement is not missed.
+   */
+  endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void>;
   /**
    * Revokes the presented session and every replacement rotated from it.
    * The account row is locked before the session rows, matching rotation.
