@@ -283,15 +283,28 @@ test("media edits declare a nonzero validation charge; proposals and free tools 
   const charges = (cost: number) => editingToolManifests(cost).map((m) => m.validationCostMicros);
   assert.deepEqual(charges(1000).slice(0, 2), [undefined, undefined]);
   assert.ok(charges(1000).slice(2).length > 0);
-  assert.ok(
-    charges(1000)
-      .slice(2)
-      .every((c) => c === 100),
-  );
-  assert.ok(
-    charges(1)
-      .slice(2)
-      .every((c) => c === 1),
-  );
+  // ceil(F/10): a positive cost never rounds to a free rejection and never exceeds itself.
+  for (const [cost, charge] of [
+    [1, 1],
+    [9, 1],
+    [10, 1],
+    [11, 2],
+    [1000, 100],
+    [1000000, 100000],
+  ] as const)
+    assert.deepEqual([cost, new Set(charges(cost).slice(2))], [cost, new Set([charge])]);
   assert.ok(charges(0).every((c) => c === undefined));
+});
+test("the fingerprint binds the validation charge, so another default is another binding", () => {
+  const remote = { mode: "remote", target: "media" } as const;
+  const fingerprint = (change: Parameters<typeof manifest>[0]) => {
+    const r = new ToolRegistry();
+    r.register(manifest(change), remote);
+    return r.lookup("test.echo", "1.0.0").fingerprint;
+  };
+  const fingerprints = [{}, { validationCostMicros: 1 }, { validationCostMicros: 2 }].map(
+    fingerprint,
+  );
+  assert.equal(new Set(fingerprints).size, 3);
+  assert.equal(fingerprint({ validationCostMicros: 1 }), fingerprints[1]);
 });

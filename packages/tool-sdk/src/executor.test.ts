@@ -481,3 +481,21 @@ test("a fenced or stalled start marker never reaches the implementation", async 
     assert.equal(row!.cleanupStatus, "not_required");
   }
 });
+test("a success that settlement closes at the deadline is reported as timed out, not exposed", async () => {
+  // PostgresToolAuditRepository.finish decides this under the audit lock; see tests/integration.
+  class Closed extends MemoryAudit {
+    override async finish(
+      ...[id, outcome, code, cost, settlement]: Parameters<MemoryAudit["finish"]>
+    ): ReturnType<MemoryAudit["finish"]> {
+      return outcome === "succeeded"
+        ? super.finish(id, "timed_out", "timed_out", 10, { ...settlement, costBasis: "reserved" })
+        : super.finish(id, outcome, code, cost, settlement);
+    }
+  }
+  const { executor, audit } = setup(undefined, {}, new Closed());
+  await assert.rejects(executor.execute(call), { code: "timed_out" });
+  const [row] = [...audit.rows.values()];
+  assert.equal(row!.outcome, "timed_out");
+  assert.equal(row!.costMicros, 10);
+  assert.equal(row!.costBasis, "reserved");
+});

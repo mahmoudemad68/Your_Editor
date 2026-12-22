@@ -40,6 +40,9 @@ export interface RemoteCall {
   readonly fingerprint: string;
   readonly input: unknown;
   readonly inputHash: string;
+  /** The manifest's validation charge at admission. It is hash-bound with the call, so a later
+   * default can never reprice this execution. Absent when the tool declares none. */
+  readonly validationCostMicros?: number;
 }
 /** The implementation refused its input after acknowledged cleanup and before publishing. */
 export interface RemoteRejection {
@@ -53,14 +56,16 @@ export interface RemoteCallStore {
   /** Private acknowledgment is independent of audit-note persistence. Missing acknowledgment is unconfirmed. */
   cleanup(executionId: string): Promise<CleanupStatus>;
   /** `unconfirmed` is the start marker: it MUST commit before the implementation is called and
-   * MUST reject once the audit is settled or stopped, or the Job is no longer Running. */
+   * MUST reject once the audit is settled or stopped, the Job is no longer Running, or a
+   * rejection receipt exists. */
   noteCleanup(executionId: string, status: CleanupStatus): Promise<void>;
   fence(executionId: string): Promise<void>;
   claimPublications(limit: number, executionId?: string): Promise<readonly EnqueueJobCommand[]>;
   acknowledgePublication(executionId: string): Promise<void>;
   complete(executionId: string, result: ToolResult): Promise<void>;
   rejection(executionId: string): Promise<RemoteRejection | null>;
-  /** Records nothing unless this was the only start, so settlement keeps the reservation. */
+  /** Records nothing unless this was the only start and the cost is the one bound at admission,
+   * so settlement keeps the reservation. */
   reject(executionId: string, rejection: RemoteRejection): Promise<void>;
 }
 /** The composition root injects US-129 enqueueJob/cancelJob; this is not a second job state machine. */
@@ -97,6 +102,9 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
       fingerprint: tool.fingerprint,
       input: jsonValue(input),
       inputHash: contentHash(input),
+      ...(tool.manifest.validationCostMicros === undefined
+        ? {}
+        : { validationCostMicros: tool.manifest.validationCostMicros }),
     };
     // Return owned work BEFORE I/O: admission, Redis publication and queue wait share the deadline.
     let stop: Promise<void> | undefined;
@@ -199,6 +207,7 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
           tool.binding.mode !== "remote" ||
           toolQueueName(tool.binding.target) !== job.queueName ||
           tool.fingerprint !== call.fingerprint ||
+          tool.manifest.validationCostMicros !== call.validationCostMicros ||
           job.timeoutMs !== tool.manifest.timeoutMs ||
           job.idempotencyKey !== `tool:${record.id}:${tool.fingerprint}`
         )
@@ -377,6 +386,7 @@ export class RemoteToolConsumer {
     const tool = this.registry.lookup(call.name, call.version);
     if (
       tool.fingerprint !== call.fingerprint ||
+      tool.manifest.validationCostMicros !== call.validationCostMicros ||
       tool.binding.mode !== "remote" ||
       tool.binding.target !== this.target ||
       envelope.timeoutMs !== tool.manifest.timeoutMs
@@ -425,7 +435,14 @@ export class RemoteToolConsumer {
           );
       },
     };
-    await this.calls.noteCleanup(call.executionId, "unconfirmed");
+    try {
+      await this.calls.noteCleanup(call.executionId, "unconfirmed");
+    } catch (error) {
+      // An overlapping delivery may have committed its receipt after the lookup above. Its
+      // rejection is the outcome of this execution; nothing may start after it.
+      const committed = await this.calls.rejection(call.executionId);
+      throw committed ? new ToolError(committed.code) : error;
+    }
     if (signal.aborted) throw signal.reason;
     const run = impl.start(input, context);
     let result: ToolResult | undefined;
@@ -471,7 +488,7 @@ export class RemoteToolConsumer {
       }
       if (!failure) failure = new ToolError("cleanup_unconfirmed");
     }
-    const charge = tool.manifest.validationCostMicros;
+    const charge = call.validationCostMicros;
     if (rejectedInput && cleanup === "succeeded" && acknowledged && charge !== undefined) {
       try {
         await this.calls.reject(call.executionId, { code: "invalid_input", costMicros: charge });

@@ -33,18 +33,22 @@ ALTER TABLE tool_remote_calls ADD COLUMN start_count integer
   CONSTRAINT tool_remote_calls_start_count_check CHECK (start_count >= 0);
 ALTER TABLE tool_remote_calls ALTER COLUMN start_count SET DEFAULT 0;
 -- A rejection receipt says that the implementation refused its input after acknowledged
--- cleanup. It carries the manifest's declared charge and excludes a result.
+-- cleanup. It carries the charge that the hash-bound call declared at admission, never a
+-- later default, and excludes a result.
 ALTER TABLE tool_remote_calls ADD COLUMN rejection_code text
   CONSTRAINT tool_remote_calls_rejection_code_check CHECK (rejection_code='invalid_input');
 ALTER TABLE tool_remote_calls ADD COLUMN rejection_cost_micros bigint
   CONSTRAINT tool_remote_calls_rejection_cost_check CHECK (rejection_cost_micros > 0);
 ALTER TABLE tool_remote_calls ADD CONSTRAINT tool_remote_calls_rejection_complete CHECK (
   (rejection_code IS NULL)=(rejection_cost_micros IS NULL)
-  AND (rejection_code IS NULL OR result IS NULL));
+  AND (rejection_code IS NULL OR (result IS NULL
+    AND COALESCE(rejection_cost_micros=(call->>'validationCostMicros')::bigint,false))));
 
 -- 'unconfirmed' is committed before every remote start. Take the audit lock used by
 -- settlement, so a start and a release cannot both win. A rejected start is rowCount=0,
 -- which existing workers already treat as a failure before calling the implementation.
+-- A receipt closes starts for good. It is written to this same row, so a concurrent start
+-- either commits first (and the receipt is refused) or sees the receipt here.
 CREATE FUNCTION tool_remote_start_fence() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE execution tool_executions%ROWTYPE;
 BEGIN
@@ -52,6 +56,7 @@ BEGIN
     RAISE EXCEPTION 'remote_start_evidence_immutable';
   END IF;
   IF NEW.cleanup_status<>'unconfirmed' THEN RETURN NEW; END IF;
+  IF OLD.rejection_code IS NOT NULL THEN RETURN NULL; END IF;
   SELECT * INTO execution FROM tool_executions WHERE id=NEW.execution_id FOR UPDATE;
   IF NOT FOUND OR execution.outcome<>'running' OR execution.stop_code IS NOT NULL
     OR NOT EXISTS (SELECT 1 FROM jobs WHERE id=execution.job_id AND status='Running') THEN

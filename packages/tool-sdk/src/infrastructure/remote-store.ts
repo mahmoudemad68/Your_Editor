@@ -38,7 +38,8 @@ export class PostgresRemoteCallStore implements RemoteCallStore {
       [id, status],
     );
     if (r.rowCount === 1) return;
-    // The start marker is fenced by a terminal/stopped audit or a Job that is no longer Running.
+    // The start marker is fenced by a terminal/stopped audit, a Job that is no longer Running or
+    // a rejection receipt.
     throw new ToolError(status === "unconfirmed" ? "cancelled" : "cleanup_unconfirmed");
   }
   async rejection(id: string): Promise<RemoteRejection | null> {
@@ -52,11 +53,13 @@ export class PostgresRemoteCallStore implements RemoteCallStore {
   }
   async reject(id: string, rejection: RemoteRejection): Promise<void> {
     // start_count=1: an earlier attempt may have had effects that this rejection cannot describe.
+    // A concurrent start marker updates the same row, so exactly one of the two can commit.
     await this.pool.query(
       `UPDATE tool_remote_calls r SET rejection_code=$2,rejection_cost_micros=$3
       FROM tool_executions e,jobs j WHERE r.execution_id=$1 AND e.id=r.execution_id AND j.id=e.job_id
       AND e.outcome='running' AND e.stop_code IS NULL AND j.status='Running'
-      AND r.cleanup_status='succeeded' AND r.start_count=1 AND r.result IS NULL AND r.rejection_code IS NULL`,
+      AND r.cleanup_status='succeeded' AND r.start_count=1 AND r.result IS NULL AND r.rejection_code IS NULL
+      AND $3::bigint=(r.call->>'validationCostMicros')::bigint`,
       [id, rejection.code, rejection.costMicros],
     );
   }

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type JobEnvelope, type JobQueue } from "@editagent/domain";
+import { type JobEnvelope, type JobQueue, type JobRepository } from "@editagent/domain";
 import { type ITool, ToolRegistry, type ToolResult } from "./registry.js";
 import {
+  QueueToolDispatcher,
   RemoteToolConsumer,
   type RemoteCall,
   type RemoteCallStore,
   type RemoteRejection,
 } from "./remote.js";
-import { type CleanupStatus } from "./executor.js";
+import { type CleanupStatus, type ExecutionRecord } from "./executor.js";
 import { MemoryAudit, authority, call, ids, manifest } from "./test-support.js";
 import { ToolError, contentHash } from "./validation.js";
 
@@ -20,8 +21,12 @@ class MemoryCalls implements RemoteCallStore {
   readonly log: string[] = [];
   fenced = false;
   failReject = false;
-  constructor(private readonly value: RemoteCall) {}
-  async put(): Promise<void> {}
+  /** Committed by another delivery between this delivery's receipt lookup and its start marker. */
+  overlapping: RemoteRejection | null = null;
+  constructor(private value: RemoteCall) {}
+  async put(value: RemoteCall): Promise<void> {
+    this.value = value;
+  }
   async get(): Promise<RemoteCall> {
     return this.value;
   }
@@ -32,7 +37,10 @@ class MemoryCalls implements RemoteCallStore {
     return this.status;
   }
   async noteCleanup(_id: string, status: CleanupStatus): Promise<void> {
-    if (status === "unconfirmed" && this.fenced) throw new ToolError("cancelled");
+    if (status === "unconfirmed") {
+      this.receipt ??= this.overlapping;
+      if (this.fenced || this.receipt) throw new ToolError("cancelled");
+    }
     this.status = status;
     this.log.push(status);
   }
@@ -56,7 +64,12 @@ class MemoryCalls implements RemoteCallStore {
 const executionId = ids.command;
 async function setup(
   run: () => Promise<ToolResult>,
-  options: { charge?: number; cancel?: () => Promise<void>; denied?: boolean } = {},
+  options: {
+    charge?: number;
+    cancel?: () => Promise<void>;
+    denied?: boolean;
+    bound?: Partial<RemoteCall>;
+  } = {},
 ) {
   const m = manifest(options.charge === undefined ? {} : { validationCostMicros: options.charge });
   const registry = new ToolRegistry();
@@ -72,6 +85,8 @@ async function setup(
     fingerprint,
     input: call.input,
     inputHash: contentHash(call.input),
+    ...(options.charge === undefined ? {} : { validationCostMicros: options.charge }),
+    ...options.bound,
   });
   const audit = new MemoryAudit();
   await audit.begin({
@@ -135,6 +150,9 @@ async function setup(
   } as unknown as JobEnvelope;
   return {
     calls,
+    audit,
+    registry,
+    tool: registry.lookup(m.name, m.version),
     effects: () => effects,
     handle: () => consumer.handle(envelope, new AbortController().signal),
   };
@@ -182,4 +200,90 @@ test("a failed receipt write does not replace the primary rejection", async () =
   s.calls.failReject = true;
   await assert.rejects(s.handle(), { code: "invalid_input" });
   assert.equal(s.calls.receipt, null);
+});
+test("a receipt committed after the lookup is returned instead of a second start", async () => {
+  const s = await setup(async () => ({ output: call.input, costMicros: 1 }), { charge: 3 });
+  s.calls.overlapping = { code: "invalid_input", costMicros: 3 };
+  await assert.rejects(s.handle(), { code: "invalid_input" });
+  assert.equal(s.effects(), 0);
+  assert.equal(s.calls.stored, null);
+  assert.deepEqual(s.calls.log, []);
+  assert.deepEqual(s.calls.receipt, { code: "invalid_input", costMicros: 3 });
+});
+test("admission binds the declared validation charge and the manifest fingerprint", async () => {
+  for (const charge of [undefined, 3]) {
+    const s = await setup(refuse, charge === undefined ? {} : { charge });
+    const queued: { payload: unknown }[] = [];
+    const dispatcher = new QueueToolDispatcher(
+      { findById: async () => null } as unknown as JobRepository,
+      {
+        enqueue: async (input) => void queued.push(input),
+        cancel: async () => undefined,
+      },
+      s.calls,
+      s.audit,
+    );
+    const run = await dispatcher.start(s.tool, call.input, {
+      executionId,
+      callerId: call.callerId,
+      projectId: call.projectId,
+      resource: call.resource,
+      signal: new AbortController().signal,
+      progress: async () => undefined,
+    });
+    await assert.rejects(run.result, { code: "remote_missing" });
+    const bound = await s.calls.get();
+    assert.equal(bound.validationCostMicros, charge);
+    assert.equal("validationCostMicros" in bound, charge !== undefined);
+    assert.equal(bound.fingerprint, s.tool.fingerprint);
+    // The charge is not queue input: only the hash-bound private call carries it.
+    assert.deepEqual(queued[0]!.payload, { schemaVersion: 1, executionId });
+  }
+});
+test("a policy change after admission cannot start, reprice or reuse the old execution", async () => {
+  const admitted = await setup(refuse, { charge: 3 });
+  for (const bound of [
+    // The deployed manifest declares 5; the call was admitted at 3.
+    { validationCostMicros: 3, fingerprint: admitted.tool.fingerprint },
+    // A matching fingerprint cannot hide a different bound amount.
+    { validationCostMicros: 3 },
+  ]) {
+    const s = await setup(refuse, { charge: 5, bound });
+    s.calls.receipt = { code: "invalid_input", costMicros: 3 };
+    await assert.rejects(s.handle(), { code: "remote_binding_mismatch" });
+    assert.equal(s.effects(), 0);
+    assert.deepEqual(s.calls.receipt, { code: "invalid_input", costMicros: 3 });
+
+    // Reconciliation reports the mismatch too, so settlement keeps the reservation.
+    const record = (await s.audit.get(executionId))!;
+    class Pending extends MemoryAudit {
+      override async pendingRemote(): Promise<readonly ExecutionRecord[]> {
+        return [record];
+      }
+    }
+    const audit = new Pending();
+    await audit.begin(record);
+    const job = {
+      id: executionId,
+      status: "Failed",
+      failureReason: "invalid_input",
+      jobType: "tool.execute.v1",
+      queueName: "tools-media-v1",
+      idempotencyKey: `tool:${executionId}:${s.tool.fingerprint}`,
+      payload: { schemaVersion: 1, executionId },
+      subject: { kind: "project", projectId: call.projectId },
+      timeoutMs: s.tool.manifest.timeoutMs,
+      updatedAt: 1n,
+    };
+    const [settled] = await new QueueToolDispatcher(
+      { findById: async () => job } as unknown as JobRepository,
+      { enqueue: async (_: unknown) => undefined, cancel: async () => undefined },
+      s.calls,
+      audit,
+    ).reconcile(s.registry, 1);
+    assert.equal(settled!.outcome, "failed");
+    assert.equal(settled!.code, "remote_binding_mismatch");
+    assert.equal(settled!.costMicros, 10);
+    assert.equal(settled!.costBasis, "reserved");
+  }
 });

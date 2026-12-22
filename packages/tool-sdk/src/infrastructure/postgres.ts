@@ -167,6 +167,13 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       // it therefore stays true once this transaction makes the audit terminal.
       await c.query("SELECT id FROM tool_executions WHERE id=$1 FOR UPDATE", [id]);
       const found = await this.settlementEvidence(c, id);
+      if (outcome === "succeeded" && found?.closed) {
+        // This write waited past the admission deadline, or behind a stop. Recovery could have
+        // settled the same row, so the outcome must not depend on which of them got here first.
+        outcome = code = found.closed;
+        cost = 0;
+        basis = "none";
+      }
       let evidence: SettlementEvidence =
         basis === "actual" ? "cost_receipt" : "effects_unconfirmed";
       if (found?.evidence && found.evidence !== "validation_receipt") {
@@ -178,10 +185,16 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
         cost = 0;
         basis = "none";
       } else if (basis !== "actual" && found && found.held > 0) {
-        const charge = found.evidence === "validation_receipt" ? found.rejectionCost : null;
-        if (charge !== null && charge <= found.held) {
+        // The receipt explains one outcome only. A timeout, cancellation, denial or binding
+        // failure that ends the same execution keeps the reservation.
+        if (
+          found.evidence === "validation_receipt" &&
+          found.rejectionCost !== null &&
+          outcome === "failed" &&
+          code === "invalid_input"
+        ) {
           evidence = "validation_receipt";
-          cost = charge;
+          cost = found.rejectionCost;
           basis = "validation";
         } else {
           // Never accept a smaller failure cost on the caller's word.
@@ -209,27 +222,38 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
   }
   /** Caller MUST hold the audit row lock. Null when the audit is missing or already terminal.
    * `evidence` is null whenever effects cannot be disproved, including every pre-0025
-   * in-process row, a missing private call and a Completed Job without a start marker. */
+   * in-process row, a missing private call and a Completed Job without a start marker.
+   * `validation_receipt` needs a Job that permanently failed as invalid_input and a receipt for
+   * exactly the charge bound at admission. `closed` is set for an in-process execution whose
+   * admission deadline or stop has already passed. */
   private async settlementEvidence(
     c: PoolClient,
     id: string,
   ): Promise<{
     held: number;
     rejectionCost: number | null;
+    closed: "cancelled" | "timed_out" | null;
     evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
   } | null> {
     const r = await c.query<{
       held: string | null;
       rejection_cost: string | null;
+      closed: "cancelled" | "timed_out" | null;
       evidence: Exclude<SettlementEvidence, "cost_receipt" | "effects_unconfirmed"> | null;
     }>(
-      `SELECT b.cost_micros::text AS held,r.rejection_cost_micros::text AS rejection_cost,CASE
+      `SELECT b.cost_micros::text AS held,r.rejection_cost_micros::text AS rejection_cost,
+        CASE WHEN e.execution_mode='in-process' THEN COALESCE(e.stop_code,
+          CASE WHEN e.admission_deadline_at_ms <= (extract(epoch FROM clock_timestamp())*1000)::bigint
+            THEN 'timed_out' END) END AS closed,
+        CASE
         WHEN e.execution_mode='remote' AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id=e.id OR x.id=e.job_id)
           THEN 'remote_not_admitted'
         WHEN e.execution_mode='remote' AND j.status<>'Completed' AND r.result IS NULL
           AND r.cleanup_status='not_required' THEN 'remote_not_started'
-        WHEN e.execution_mode='remote' AND j.status<>'Completed' AND r.result IS NULL
-          AND r.cleanup_status='succeeded' AND r.start_count=1 AND r.rejection_code='invalid_input'
+        WHEN e.execution_mode='remote' AND j.status='Failed' AND j.failure_reason='invalid_input'
+          AND r.result IS NULL AND r.cleanup_status='succeeded' AND r.start_count=1
+          AND r.rejection_code='invalid_input' AND r.rejection_cost_micros<=b.cost_micros
+          AND r.rejection_cost_micros=(r.call->>'validationCostMicros')::bigint
           THEN 'validation_receipt'
         WHEN e.execution_mode='in-process' AND e.execution_start='not_started'
           AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.id=e.id OR x.id=e.job_id)
@@ -247,6 +271,7 @@ export class PostgresToolAuditRepository implements ToolAuditRepository {
       ? {
           held: Number(row.held ?? 0),
           rejectionCost: row.rejection_cost === null ? null : Number(row.rejection_cost),
+          closed: row.closed,
           evidence: row.evidence,
         }
       : null;
