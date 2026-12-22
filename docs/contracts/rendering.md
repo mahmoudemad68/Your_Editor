@@ -57,11 +57,11 @@ A `TimelineV1` payload may name a `profile`: `preview` or `final`. It is a close
 | Sound source          | Original                          | Original                                            | Original             |
 | API job limit         | 300 s                             | 600 s                                               | Set by the publisher |
 
-- **Compatibility.** `profile` is an optional addition, so payloads without it keep their earlier output. The API always sends one and defaults to `final`. A worker built before this field refuses the payload, and `renderVersion` already prevents that pairing. `FixtureV1` has no profile.
+- **Compatibility.** `profile` is an optional addition, so payloads without it keep their earlier output and are not subject to the loudness rules below. The API always sends one and defaults to `final`. A worker built before this field refuses the payload, and `renderVersion` already prevents that pairing. `FixtureV1` has no profile.
 - **Size.** Both renderers lay out in composition pixels and scale the finished picture, so captions keep their proportions. Each side is rounded to an even size. The frame clock does not change with the profile.
 - **Bitrate ceiling.** For exports longer than about ten minutes the final ceiling falls with duration, so the file stays inside the 1 GiB output limit instead of being cut short by it.
 - **Proxy.** The coordinator selects the `us128-v1` proxy whose recorded `sourceSha256` equals the verified original, checks its storage key and stages it beside the original. Originals and proxies share the 512 MiB staging limit. The executor accepts a proxy only for a video source of a preview job, and verifies its name, size and hash again.
-- **No proxy.** Edited derivatives, sources whose proxy is not ready and proxies over the staging limit use the original picture. The preview is then slower, not wrong.
+- **No proxy.** Edited derivatives, sources whose proxy is not ready, proxies over the staging limit and proxies that cannot be fetched from storage use the original picture. The preview is then slower, not wrong. The worker logs `render.proxy.skipped` when a fetch fails. The proxy is not part of the output identity, so one that becomes ready between two attempts does not cause a conflict.
 
 A US-128 proxy is at most 540 pixels high, so a portrait 1080 × 1920 source has a 302 × 540 proxy and its 540 × 960 preview looks soft. Proxies run at 30 fps, so a 60 fps preview repeats frames.
 
@@ -69,21 +69,21 @@ A US-128 proxy is at most 540 pixels high, so a portrait 1080 × 1920 source has
 
 The executor validates its own file, and the coordinator validates the same file again before upload. An output that fails is never uploaded, gets no validation receipt and cannot complete the job. Rendering the same input again gives the same file, so the job fails without a retry. Its durable failure reason is one of these codes:
 
-| Code                               | Refused when                                                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `render_output_size_invalid`       | The file is empty or larger than 1 GiB                                                                                          |
-| `render_output_container_invalid`  | It cannot be probed, or is not MP4                                                                                              |
-| `render_output_resolution_invalid` | Width or height differs from the profile's output size                                                                          |
-| `render_output_frame_rate_invalid` | The rate is not exactly the composition's rational rate                                                                         |
-| `render_output_duration_invalid`   | Video ticks, decoded frame count, audio samples or container duration differ from the composition                               |
-| `render_output_streams_invalid`    | There is not exactly one H.264 stream, or not exactly one 48 kHz stereo AAC stream when a used source has sound (none when not) |
-| `render_output_loudness_invalid`   | Loudness cannot be measured, exceeds 0 LUFS integrated, or the output is silent although a used source range is audible         |
+| Code                               | Refused when                                                                                                                                          |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `render_output_size_invalid`       | The file is empty or larger than 1 GiB                                                                                                                |
+| `render_output_container_invalid`  | It cannot be probed, or is not MP4                                                                                                                    |
+| `render_output_resolution_invalid` | Width or height differs from the profile's output size                                                                                                |
+| `render_output_frame_rate_invalid` | The rate is not exactly the composition's rational rate                                                                                               |
+| `render_output_duration_invalid`   | Video ticks, decoded frame count, audio samples or container duration differ from the composition                                                     |
+| `render_output_streams_invalid`    | There is not exactly one H.264 stream, or not exactly one 48 kHz stereo AAC stream when a used source has sound (none when not)                       |
+| `render_output_loudness_invalid`   | Named profiles only: the measurement is missing, integrated loudness exceeds 12 LUFS, or the output is silent although a used source range is audible |
 
 Timeouts, killed processes and storage failures say nothing about the file. They keep their own errors and the normal retry policy.
 
 **Duration.** Video has no tolerance: exact ticks and exact decoded frames. Audio may be one sample short, from integer rounding, or up to 1,023 samples long, because the last AAC packet holds 1,024 samples. [Issue #54](https://github.com/mahmoudemad68/Your_Editor/issues/54) records that Remotion's audio outlasts the video by about 880 samples at 50 frames and 816 at 75 frames. Both are an unfinished last packet and stay inside this limit, so the limit is unchanged. The slow-`atempo` transient shift in the same issue belongs to the change-speed edit tool: it moves sound inside a clip without changing any duration, and this validation does not detect it.
 
-**Loudness.** FFmpeg `ebur128` measures integrated loudness, range and true peak during the existing audio decode. The worker logs the values with `render.finished`. An output with a true peak at or below -70 dBTP counts as silent; a source range counts as audible when its true peak plus clip gain is above -50 dBTP. Silent sources and muted clips therefore still render. The platform target in SRS section 9 (-14 LUFS ± 1, true peak ≤ -1.5 dBTP) applies to a platform preset. No preset exists yet, so it is not enforced here.
+**Loudness.** FFmpeg `ebur128` measures integrated loudness, range and true peak during the existing audio decode. The worker logs the values with `render.finished`. Integrated loudness needs one whole 400 ms block, so for less sound it is recorded as unknown and only the true peak is checked. The 12 LUFS limit catches a broken mix, not loud material: the loudest signal that fits in full scale measures about 6 LUFS. An output with a true peak at or below -70 dBTP counts as silent; a source range counts as audible when its true peak plus clip gain is above -50 dBTP. Silent sources and muted clips therefore still render. The platform target in SRS section 9 (-14 LUFS ± 1, true peak ≤ -1.5 dBTP) applies to a platform preset. No preset exists yet, so it is not enforced here.
 
 `RenderValidationV1` keeps schema version 1.0.0. Its `width` and `height` are those of the encoded file.
 
