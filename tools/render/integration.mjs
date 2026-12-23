@@ -640,6 +640,7 @@ try {
     });
     const profileReport = parseEvidence(
       await runProof(
+        "profiles",
         `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_PROFILE_FIXTURES=${JSON.stringify(JSON.stringify(profileFixtures))};\n` +
           (await readFile(new URL("./profile-proof.cjs", import.meta.url), "utf8")),
       ),
