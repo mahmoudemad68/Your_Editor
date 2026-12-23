@@ -26,6 +26,7 @@ import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
+import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
 import {
   solidHash,
@@ -109,8 +110,9 @@ function launch(bin, args, options) {
 /** Only kernel messages from this run are searched for OOM victims. */
 const journalSince = "@" + Math.floor(Date.now() / 1000);
 /**
- * Diagnosis only: cgroup counters of one container, cumulative since it started.
- * Each source fails independently into `unavailable`; nothing here asserts or throws.
+ * Cgroup counters of one container, cumulative since it started. Each source fails
+ * independently into `unavailable`; nothing here asserts or throws. The coordinator's
+ * counters are judged once, after the last step, by assertCoordinatorMemory.
  */
 function containerMemory(name) {
   const evidence = {},
@@ -188,16 +190,22 @@ function containerMemory(name) {
   });
   return unavailable.length ? { ...evidence, unavailable } : evidence;
 }
-/** Prints one greppable line per container; must never change a proof's outcome. */
+/** Coordinator telemetry of every recorded step; null evidence means it could not be read. */
+const coordinatorMemory = [];
+/** Prints one greppable line per container; never throws, so a step's own error always wins. */
 function recordMemory(step, result) {
+  const record = { step, evidence: null };
+  coordinatorMemory.push(record);
   for (const [marker, name] of [
     ["COORDINATOR_MEMORY", coordinator],
     ["EXECUTOR_MEMORY", executor],
   ])
     try {
-      console.log(marker + " " + JSON.stringify({ step, ...result, ...containerMemory(name) }));
+      const evidence = containerMemory(name);
+      if (name === coordinator) record.evidence = evidence;
+      console.log(marker + " " + JSON.stringify({ step, ...result, ...evidence }));
     } catch {
-      /* telemetry is best effort; the proof result stands on its own */
+      /* missing coordinator evidence fails the proof at the end, not here */
     }
 }
 const nonce = randomBytes(6).toString("hex"),
@@ -937,6 +945,7 @@ try {
       recordMemory("wrong-container", wrongContainerResult);
     }
     report.wrongContainerRejected = true;
+    assertCoordinatorMemory(coordinatorMemory);
     report.ffprobe = {
       duration: probe.format.duration,
       width: video.width,
@@ -959,7 +968,10 @@ try {
     };
     await writeFile(dir + "/report.json", JSON.stringify(report, null, 2) + "\n");
     console.log("Render integration PASS. Evidence: .local/render-batch/report.json");
-  } else console.log("Editing integration PASS. Evidence: .local/render-batch/editing-report.json");
+  } else {
+    assertCoordinatorMemory(coordinatorMemory);
+    console.log("Editing integration PASS. Evidence: .local/render-batch/editing-report.json");
+  }
   if (process.argv.includes("--graduation-demo")) {
     const renderVersion = docker([
       "exec",
