@@ -87,8 +87,11 @@ FFmpeg is known only by the version it prints. A build change in
   its late receipt is refused.
 - While a new generation is pending or after it fails, the section says so. The
   older success is not shown as current.
-- A failure of the current identity is not rerun by a duplicate upload. That needs the
-  explicit retry below, which keeps the failed Job's stored configuration.
+- A failure of the current identity is not rerun by a duplicate upload if the input or
+  settings cause it (`invalid_input`, `untrustworthy_alignment`). That needs the explicit
+  retry, which keeps the failed Job's stored configuration. Any other failure, such as a
+  revoked requester, a timeout, a cancellation or an unavailable analyzer, is rerun once
+  per answered request.
 - The audio section is rebuilt from the newest acoustic and speech receipts, so an
   unchanged sibling is reused without running.
 

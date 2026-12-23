@@ -30,7 +30,9 @@ import {
 import {
   AnalysisAdmissionError,
   failureDetail,
+  isReproducibleFailure,
   legacyAnalysisFailure,
+  terminalFailureCategory,
   type AnalysisFailureCategory,
 } from "../failures.js";
 
@@ -567,7 +569,7 @@ export class PostgresAnalysis implements AnalysisReader {
     if (allowed.rowCount && analysis.has_audio) {
       const inputs = await this.analysisInputs(c, id);
       const latest = await c.query<StoredTask>(
-        `SELECT DISTINCT ON(t.analyzer) t.*,j.status
+        `SELECT DISTINCT ON(t.analyzer) t.*,j.status,j.failure_reason
         FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.media_asset_id=$1
         ORDER BY t.analyzer,t.generation DESC`,
         [id],
@@ -627,8 +629,8 @@ export class PostgresAnalysis implements AnalysisReader {
           task.input_artifact_id === input.artifactId)
       );
     if (!same) return false;
-    // A failure of the current identity is current: rerunning it is an explicit retry.
-    if (task.status !== "Completed") return true;
+    // Rerunning a failure that this identity determines is left to an explicit retry.
+    if (task.status !== "Completed") return isReproducibleFailure(terminalFailureCategory(task));
     return receiptMatches(task.analyzer, configuration, input, acoustic, {
       result: task.result,
       inferenceParameters: task.inference_parameters,
@@ -791,16 +793,8 @@ export class PostgresAnalysis implements AnalysisReader {
         "SELECT 1 FROM analysis_tasks WHERE media_asset_id=$1 AND analyzer=$2 AND generation>$3",
         [t.media_asset_id, t.analyzer, t.generation],
       );
-      // A cancelled/expired attempt must not inherit an earlier retry's failure.
-      const category =
-        t.status === "Cancelled"
-          ? t.failure_category === "timeout"
-            ? "timeout"
-            : "cancelled"
-          : t.failure_reason === "timed out"
-            ? "timeout"
-            : (t.failure_category ?? "internal");
       if (t.status !== "Completed") {
+        const category = terminalFailureCategory(t);
         t.failure_category = category;
         const previousRetryable =
           typeof t.failure === "object" &&
