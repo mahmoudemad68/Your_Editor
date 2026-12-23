@@ -68,6 +68,8 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
   private readonly byId = new Map<string, RefreshSession>();
   private tail: Promise<void> = Promise.resolve();
 
+  constructor(private readonly users: Pick<UserRepository, "findById">) {}
+
   async findById(id: string): Promise<RefreshSession | null> {
     return this.byId.get(id) ?? null;
   }
@@ -148,8 +150,9 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
   ): Promise<RefreshRotation> {
     return this.exclusive(async () => {
       const current = this.byId.get(sessionId) ?? null;
+      const account = current === null ? null : await this.users.findById(current.userId);
       const decision = await decide(current);
-      if (decision.action === "reject" || current === null) {
+      if (decision.action === "reject" || current === null || account === null) {
         return { outcome: "rejected" };
       }
       if (decision.action === "reuse" || !current.isActive(now)) {
@@ -177,6 +180,7 @@ export class InMemoryRefreshSessionRepository implements RefreshSessionRepositor
       return {
         outcome: "consumed",
         userId: current.userId,
+        email: account.email,
         replacement: decision.replacement,
       };
     });

@@ -26,6 +26,8 @@ export interface ApiObjectStorageConfig {
 
 export interface ApiConfig {
   readonly databaseUrl: string;
+  readonly databaseConnectTimeoutMs: number;
+  readonly databaseStatementTimeoutMs: number;
   readonly redisUrl: string;
   readonly port: number;
   readonly host: string;
@@ -166,6 +168,20 @@ function optionalProviderName(name: string) {
   );
 }
 
+/** Zero would mean "wait forever" to PostgreSQL and node-postgres, so it is refused. */
+function databaseTimeoutMs(name: string, defaultMs: number) {
+  return z
+    .string()
+    .optional()
+    .refine(
+      (value) =>
+        value === undefined ||
+        (/^[1-9][0-9]*$/.test(value) && Number(value) >= 100 && Number(value) <= 60_000),
+      { error: `${name} must be a whole number of milliseconds from 100 through 60000.` },
+    )
+    .transform((value) => (value === undefined ? defaultMs : Number(value)));
+}
+
 function presignTtlSeconds() {
   return z
     .string()
@@ -189,6 +205,8 @@ function presignTtlSeconds() {
 const apiSchema = z
   .object({
     DATABASE_URL: databaseUrl(),
+    DATABASE_CONNECT_TIMEOUT_MS: databaseTimeoutMs("DATABASE_CONNECT_TIMEOUT_MS", 2_000),
+    DATABASE_STATEMENT_TIMEOUT_MS: databaseTimeoutMs("DATABASE_STATEMENT_TIMEOUT_MS", 4_000),
     REDIS_URL: redisUrl(),
     PORT: portField(3001),
     HOST: hostField(),
@@ -302,6 +320,8 @@ const apiSchema = z
   })
   .transform((env): ApiConfig => ({
     databaseUrl: env.DATABASE_URL,
+    databaseConnectTimeoutMs: env.DATABASE_CONNECT_TIMEOUT_MS,
+    databaseStatementTimeoutMs: env.DATABASE_STATEMENT_TIMEOUT_MS,
     redisUrl: env.REDIS_URL,
     port: env.PORT,
     host: env.HOST,

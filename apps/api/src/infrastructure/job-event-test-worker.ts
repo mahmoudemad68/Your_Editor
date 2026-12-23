@@ -1,5 +1,4 @@
 /** Integration fixture: real queue reservation + durable lifecycle in a separate worker process. */
-import { Pool } from "pg";
 import { instant, createUuidV7 } from "@editagent/domain";
 import { randomBytes } from "node:crypto";
 import {
@@ -10,6 +9,7 @@ import {
   PermanentJobError,
   JobCancelledError,
 } from "@editagent/job-queue";
+import { createDatabasePool } from "./database-pool.js";
 
 interface FixtureConfig {
   databaseUrl: string;
@@ -19,7 +19,11 @@ interface FixtureConfig {
   mode: string;
 }
 async function main(config: FixtureConfig): Promise<void> {
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = createDatabasePool({
+    databaseUrl: config.databaseUrl,
+    databaseConnectTimeoutMs: 2_000,
+    databaseStatementTimeoutMs: 4_000,
+  });
   const publisher = new RedisJobEventPublisher(pool, config.transportUrl);
   const queue = new BullMqJobQueue(config.redisUrl, { events: publisher });
   const mode = config.mode;

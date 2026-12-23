@@ -6,6 +6,7 @@ import {
   type UserId,
 } from "@editagent/domain";
 import { GetMediaDetails } from "./media-details.js";
+import { DatabaseUnavailable } from "./database-unavailable.js";
 import { ProjectNotFoundError } from "./project-access.js";
 import { ProjectForbiddenError } from "./project-access.js";
 import { type Analyzer } from "@editagent/analysis-core";
@@ -40,7 +41,8 @@ export class GetMediaAnalysis {
     let jobId: string;
     try {
       jobId = await this.analysis.retry(id, source.projectId, analyzer, previousJobId, actor);
-    } catch {
+    } catch (error) {
+      if (error instanceof DatabaseUnavailable) throw error;
       throw new ProjectForbiddenError("Analysis retry is unavailable or not permitted.");
     }
     return { jobId };

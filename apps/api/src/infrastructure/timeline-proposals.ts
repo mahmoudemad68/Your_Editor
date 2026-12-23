@@ -8,8 +8,17 @@ import {
   registerEditingTools,
 } from "@editagent/tool-sdk";
 import type { Pool } from "pg";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import type { TimelineProposals, TimelineStore } from "../application/timeline-editor.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
+
+/**
+ * ToolExecutor hides database errors behind this one code, used only when its
+ * audit store fails. Tool, permission and input failures have other codes.
+ */
+export function isAuditStoreFailure(error: unknown): boolean {
+  return error instanceof ToolError && error.code === "audit_recovery_failed";
+}
 
 /** The existing audited, in-process trim/split tools; API never runs media binaries. */
 export function timelineProposals(pool: Pool, store: TimelineStore): TimelineProposals {
@@ -37,6 +46,7 @@ export function timelineProposals(pool: Pool, store: TimelineStore): TimelinePro
         const output = result.output as { basisSha256: string };
         return { basisSha256: output.basisSha256, commands: result.commands };
       } catch (error) {
+        if (isAuditStoreFailure(error)) throw new DatabaseUnavailable(error);
         if (error instanceof ToolError && error.code === "denied") throw new ProjectNotFoundError();
         if (
           error instanceof ToolError &&
