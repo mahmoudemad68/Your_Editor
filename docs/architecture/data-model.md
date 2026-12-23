@@ -235,7 +235,7 @@ Sign-out and refresh fail closed. A revocation is one transaction over the whole
 
 Two cases can end a session and still answer `503`. Repeating the sign-out is safe in both:
 
-- A sign-out ends the access token's session and then the refresh token's, in two transactions. They are normally the same session. If only the second one times out, the first has already taken effect.
+- A sign-out ends the access token's session and then the refresh token's, in two transactions. They are normally the same session. If only the second one times out, the first has already taken effect. Both share one time limit, so a slow first one leaves the second less time. The repeated sign-out has the whole limit again for the session that is left.
 - If the connection is lost, or the database stops answering, during a commit, the change may be stored. A refresh token whose rotation was stored that way counts as reused when it is presented again. Once the commit is confirmed, the answer needs no further query, so a busy database cannot turn a stored rotation into a `503`.
 
 The body is the same as for any database timeout and names neither the lock nor the session. The limits do not follow `DATABASE_STATEMENT_TIMEOUT_MS`; see [API behaviour while PostgreSQL is unavailable](../release/README.md#api-behaviour-while-postgresql-is-unavailable).

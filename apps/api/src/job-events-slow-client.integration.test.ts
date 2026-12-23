@@ -37,6 +37,21 @@ async function until(predicate: () => boolean, timeout = 7000): Promise<void> {
   while (!predicate() && Date.now() < deadline) await delay(1);
   assert.ok(predicate(), "condition did not arrive");
 }
+/**
+ * Resolves once PostgreSQL has ended every connection to `database`. `pool.end()` resolves
+ * before that, and a forced drop would then kill a connection nobody listens to any more,
+ * which is an uncaught error. After the bound it returns anyway: the forced drop reports
+ * the connection that was never closed.
+ */
+async function disconnected(admin: Pool, database: string, timeout = 10_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  const open = () =>
+    admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend' LIMIT 1",
+      [database],
+    );
+  while ((await open()).rowCount !== 0 && Date.now() < deadline) await delay(10);
+}
 interface Trace {
   response: ServerResponse;
   socket: Socket;
@@ -508,6 +523,7 @@ test(
       await subscriber.close();
       redis.disconnect();
       await pool.end();
+      await disconnected(admin, db);
       await admin.query(`DROP DATABASE ${db} WITH (FORCE)`);
       await admin.end();
       assert.equal(
