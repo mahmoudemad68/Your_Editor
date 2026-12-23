@@ -56,9 +56,14 @@ const widest: RunToolGrant = {
 };
 class CountingAudit extends MemoryAudit {
   begins = 0;
+  reserves = 0;
   override async begin(record: ExecutionRecord): Promise<void> {
     this.begins++;
     await super.begin(record);
+  }
+  override async reserve(...args: Parameters<MemoryAudit["reserve"]>): Promise<void> {
+    this.reserves++;
+    await super.reserve(...args);
   }
 }
 /** Compiling the schemas is slow, so all cases share one registry. Its tools reach the ports of
@@ -133,12 +138,14 @@ function world(grant: Partial<RunToolGrant> = {}) {
     [otherOwnAsset, project],
     [foreignAsset, otherProject],
   ]);
+  let role = "owner";
   const authority: ToolAuthority = {
-    async authorize(call) {
+    async authorize(call, permissions) {
       const { kind, id: resource } = call.resource;
       if (
         call.callerId !== owner ||
         call.projectId !== project ||
+        (role === "viewer" && permissions.some((p) => !p.endsWith(".read"))) ||
         (kind === "project" && resource !== project) ||
         (kind === "timeline" && resource !== timelineId) ||
         (kind === "asset" && assetProject.get(resource) !== project)
@@ -171,9 +178,12 @@ function world(grant: Partial<RunToolGrant> = {}) {
     },
     current: () => timeline,
     move: (asset: string, to: string) => assetProject.set(asset, to),
+    demote: () => {
+      role = "viewer";
+    },
     effects: () => ({
       auditRows: audit.begins,
-      reservations: audit.reserved.size,
+      reservations: audit.reserves,
       jobs: ports.jobs,
       evidenceReads: ports.evidenceReads,
       timeline: contentHash(timeline.toSnapshot()),
@@ -440,6 +450,75 @@ test("AC2: an asset that leaves the project between two calls is refused", async
   assert.deepEqual(w.effects(), before);
 });
 
+test("a user who becomes a viewer during the run can no longer propose edits (TM-028)", async () => {
+  const w = world();
+  await w.guard.authorize(trim);
+  w.demote();
+  const before = w.effects();
+  await assert.rejects(w.guard.authorize(trim), /denied/);
+  await assert.rejects(w.guard.executeWithIdentity(execution, trim), /denied/);
+  assert.deepEqual(w.effects(), before);
+  assert.deepEqual(
+    w.rejections.map((r) => r.code),
+    ["denied", "denied"],
+  );
+});
+
+test("the executor alone refuses a foreign asset before it reserves or queues", async (t) => {
+  const withAsset = (name: string, input: Record<string, unknown>): ToolCall => ({
+    ...concat(ownAsset),
+    name,
+    input: { assetId: foreignAsset, ...input },
+  });
+  const calls: readonly (readonly [string, ToolCall])[] = [
+    ["concat, one foreign asset among allowed ones", concat(ownAsset, foreignAsset)],
+    [
+      "crop behind an allowed resource",
+      { ...crop, input: { ...(crop.input as object), assetId: foreignAsset } },
+    ],
+    ["resize", withAsset("editing.resize-video", { width: 64, height: 64 })],
+    ["speed", withAsset("editing.change-speed", { numerator: 2, denominator: 1 })],
+    [
+      "loudness",
+      withAsset("editing.normalize-audio", { targetLufs: -16, truePeakDb: -1, loudnessRange: 11 }),
+    ],
+    ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
+  ];
+  // Every reviewed tool that takes an asset has a case.
+  assert.deepEqual(
+    calls.map(([, c]) => `${c.name}@${c.version}`).sort(),
+    [...REVIEWED_TOOLS]
+      .filter(([, tool]) => Object.values(tool.arguments).includes("asset"))
+      .map(([key]) => key)
+      .sort(),
+  );
+  for (const [name, call] of calls)
+    await t.test(name, async () => {
+      const w = world(),
+        before = w.effects();
+      await assert.rejects(
+        w.executor.executeWithIdentity(execution, call),
+        (error: unknown) => error instanceof ToolError && error.code === "denied",
+      );
+      // The refusal itself is audited, without a cost.
+      assert.deepEqual(w.effects(), { ...before, auditRows: 1 });
+      const record = (await w.audit.get(execution))!;
+      assert.deepEqual(
+        [record.outcome, record.code, record.costMicros, record.costBasis, record.jobId],
+        ["rejected", "denied", 0, "none", null],
+      );
+    });
+  await t.test("control: assets of the project are reserved and queued", async () => {
+    const w = world();
+    await assert.rejects(
+      w.executor.executeWithIdentity(execution, concat(ownAsset, otherOwnAsset)),
+      /remote_unavailable/,
+    );
+    const { reservations, jobs } = w.effects();
+    assert.deepEqual([reservations, jobs], [1, 1]);
+  });
+});
+
 test("malicious filenames and traversal in arguments are refused (TM-017, TM-018, TM-035)", async (t) => {
   for (const [name, value] of [
     ["traversal", "../../etc/passwd"],
@@ -630,6 +709,20 @@ test("a caption style change is limited to captions and sources of the run", asy
   const other = world();
   other.commit(applyCommand(other.current(), theirs).timeline);
   await assert.rejects(other.guard.authorize(restyle(id(51))), /denied/);
+  // The caller's own caption: only the source asset behind it can refuse these calls.
+  const own = restyle(command.payload.caption.id);
+  const refused = async (guard: RunToolGuard) => {
+    const before = w.effects();
+    await assert.rejects(guard.authorize(own), /denied/);
+    await assert.rejects(guard.executeWithIdentity(id(42), own), /denied/);
+    assert.deepEqual(w.effects(), before);
+  };
+  await refused(
+    new RunToolGuard({ ...widest, assetIds: [otherOwnAsset] }, registry, w.authority, w.executor),
+  );
+  await w.guard.authorize(own);
+  w.move(ownAsset, otherProject);
+  await refused(w.guard);
 });
 
 test("AC2: the production authority binds every asset lookup to the project of the call", async () => {
