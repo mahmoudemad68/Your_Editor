@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "nightly-dataset",
+  "version": "1.0.0",
+  "description": "Six licensed dataset videos that a runner can download from Wikimedia Commons without credentials. Two of them have Owner-approved silence and word references for the edited window.",
+  "datasetVersion": "evaluation-dataset-v1",
+  "prompt": {
+    "id": "agent-plan",
+    "version": "1.0.0"
+  },
+  "composition": {
+    "width": 640,
+    "height": 360,
+    "frameRate": {
+      "numerator": "30",
+      "denominator": "1"
+    }
+  },
+  "scenarios": {
+    "tighten": {
+      "request": "Tighten this recording: drop the first and the last second, and cut one second out just before the middle.",
+      "preferences": "Keep the original order.",
+      "creativity": "conservative",
+      "requiredCapabilities": ["trim", "split", "render"]
+    }
+  },
+  "fixturePlans": {
+    "tighten-60s": {
+      "goals": ["Drop the start and the end", "Cut a short piece out of the middle"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "1000000",
+          "endUs": "59000000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "30000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "1000000",
+          "endUs": "29000000"
+        }
+      ]
+    },
+    "tighten-30s": {
+      "goals": ["Drop the start and the end", "Cut a short piece out of the middle"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "1000000",
+          "endUs": "29000000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "15000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "1000000",
+          "endUs": "14000000"
+        }
+      ]
+    }
+  },
+  "items": [
+    {
+      "id": "commons-148215183",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-148215183"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "30000000"
+      },
+      "targetDurationUs": "30000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-30s"
+    },
+    {
+      "id": "commons-161311468",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-161311468"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "30000000"
+      },
+      "targetDurationUs": "30000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-30s"
+    },
+    {
+      "id": "commons-165959826",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-165959826"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "30000000"
+      },
+      "targetDurationUs": "30000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-30s"
+    },
+    {
+      "id": "commons-28956463",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-28956463"
+      },
+      "window": {
+        "startUs": "30000000",
+        "endUs": "90000000"
+      },
+      "targetDurationUs": "60000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-60s"
+    },
+    {
+      "id": "commons-7740925",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-7740925"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "30000000"
+      },
+      "targetDurationUs": "30000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-30s"
+    },
+    {
+      "id": "commons-82236797",
+      "source": {
+        "kind": "dataset",
+        "id": "commons-82236797"
+      },
+      "window": {
+        "startUs": "30000000",
+        "endUs": "90000000"
+      },
+      "targetDurationUs": "60000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-60s"
+    }
+  ]
+}

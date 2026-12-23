@@ -172,3 +172,50 @@ test("EOF reconnect uses bounded backoff and requests authoritative reconciliati
     stop();
   }
 });
+
+test("listeners learn when no connection is open: before the first open, on loss and on joining late", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const settled = async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+  };
+  let status = 200,
+    controller!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ProjectJobEventStream({
+    getSnapshot: () => ({ status: "checking" }),
+    subscribe: () => () => {},
+    authenticatedFetch: async () =>
+      status === 200
+        ? new Response(new ReadableStream({ start: (opened) => void (controller = opened) }), {
+            headers: { "content-type": "text/event-stream" },
+          })
+        : new Response(null, { status }),
+  });
+  const log: string[] = [];
+  const join = (name: string) =>
+    stream.subscribe(PROJECT, {
+      event() {},
+      reconcile: () => log.push(`${name} open`),
+      interrupted: () => log.push(`${name} interrupted`),
+    });
+  const taken = () => log.splice(0);
+  const stops = [join("a")];
+  assert.deepEqual(taken(), ["a interrupted"]);
+  await settled();
+  assert.deepEqual(taken(), ["a open"]);
+  stops.push(join("b"));
+  assert.deepEqual(taken(), [], "the connection is already open");
+  status = 503;
+  controller.close();
+  await settled();
+  assert.deepEqual(taken(), ["a interrupted", "b interrupted"]);
+  t.mock.timers.tick(250);
+  await settled();
+  assert.deepEqual(taken(), [], "a refused attempt changes nothing");
+  stops.push(join("c"));
+  assert.deepEqual(taken(), ["c interrupted"]);
+  status = 200;
+  t.mock.timers.tick(500);
+  await settled();
+  assert.deepEqual(taken(), ["a open", "b open", "c open"]);
+  for (const stop of stops) stop();
+});
