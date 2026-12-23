@@ -65,6 +65,11 @@ export class MemoryAudit implements ToolAuditRepository {
     this.reserved.set(id, cost);
     this.rows.set(id, { ...this.rows.get(id)!, costMicros: cost, costBasis: "reserved" });
   }
+  readonly started = new Set<string>();
+  async markStarted(id: string): Promise<void> {
+    if (this.rows.get(id)?.outcome !== "running") throw new ToolError("timed_out");
+    this.started.add(id);
+  }
   async finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,
@@ -102,7 +107,7 @@ export class MemoryAudit implements ToolAuditRepository {
   }
   async requestStop(id: string, code: "cancelled" | "timed_out"): Promise<void> {
     const r = this.rows.get(id)!;
-    if (r.outcome === "running") this.rows.set(id, { ...r, stopCode: code });
+    if (r.outcome === "running") this.rows.set(id, { ...r, stopCode: r.stopCode ?? code });
   }
   async confirmCleanup(): Promise<void> {}
   async recoverAdmissions(): Promise<readonly ExecutionRecord[]> {

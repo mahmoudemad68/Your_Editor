@@ -84,6 +84,8 @@ with `cost_basis=reserved`. This extends the documented conservative consumer
 failure policy in [Issue51](https://github.com/mahmoudemad68/Your_Editor/issues/51).
 It remains a nonblocking budget-exhaustion risk. Inspection work did occur; no
 unproven zero-cost refund or accounting reset is introduced here.
+Issue51 later settled this case at a declared, nonzero validation charge; see
+[budget settlement evidence](../tool-sdk/adding-a-tool.md#budget-settlement-evidence).
 
 L4: a real committed audit-attachment / pre-enqueue cancellation is independently
 reproduced five times using the exact merged-base SDK and five times using the

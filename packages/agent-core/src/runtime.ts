@@ -1,6 +1,6 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
-import { ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
+import { type ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
 import { AgentError, AGENT_QUEUE, AGENT_JOB_TYPE, AGENT_DEADLINE_MS } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
@@ -34,12 +34,13 @@ export async function runInfrastructure(
   else await runs.move(lease, "Failed", "EXECUTION_UNCONFIRMED");
 }
 /** Shared guarded primitive for controlled ToolExecutor conformance harnesses.
+ * The agent loop passes a RunToolGuard, never a bare ToolExecutor.
  * Only registered trim/split proposals are supported; no arbitrary external effects.
  * A started intent without an atomic checkpoint is never executed a second time. */
 export async function executeAgentTool(
   runs: PostgresAgentRuns,
   lease: RunLease,
-  executor: ToolExecutor,
+  executor: Pick<ToolExecutor, "executeWithIdentity">,
   call: ToolCall,
   signal: AbortSignal,
   recoverConfirmedRejection = false,
