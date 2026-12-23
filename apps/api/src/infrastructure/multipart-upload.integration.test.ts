@@ -51,7 +51,8 @@ let pool: Pool,
   service: MultipartUploads,
   now = instant(BigInt(Date.now()));
 let app: Awaited<ReturnType<typeof createApiApplication>>, base: string, tokens: JwtSessionTokens;
-const sessions = new InMemoryRefreshSessionRepository();
+const users = new InMemoryUserRepository();
+const sessions = new InMemoryRefreshSessionRepository(users);
 const keys = new Set<string>();
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 before(async () => {
@@ -110,8 +111,7 @@ before(async () => {
     publication,
   );
   tokens = new JwtSessionTokens("us123-integration-signing-key-at-least-32chars");
-  const users = new InMemoryUserRepository(),
-    passwords = new Argon2idHasher(),
+  const passwords = new Argon2idHasher(),
     rate = new LoginRateLimit(30, 60000);
   app = await createApiApplication({
     projects,
@@ -127,7 +127,7 @@ before(async () => {
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rate),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rate),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
       sessions,

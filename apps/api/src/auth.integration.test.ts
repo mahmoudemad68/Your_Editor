@@ -74,7 +74,7 @@ async function startApi(
   streams: Pick<ApiComposition, "jobEvents" | "agentRuns"> = {},
 ): Promise<RunningApi> {
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const projects = new InMemoryProjectRepository();
   const media = new InMemoryMediaAssetRepository();
   const clock = new MutableClock(instant(1_700_000_000_000n));
@@ -94,7 +94,7 @@ async function startApi(
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
       sessions,

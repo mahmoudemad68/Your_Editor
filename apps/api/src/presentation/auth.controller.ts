@@ -24,6 +24,7 @@ import {
   ApiOperation,
   ApiTags,
   ApiProperty,
+  ApiServiceUnavailableResponse,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -180,6 +181,9 @@ export class AuthController {
     description: "The refresh token is missing, expired, or already used.",
   })
   @ApiForbiddenResponse({ description: "The CSRF token does not match the cookie." })
+  @ApiServiceUnavailableResponse({
+    description: "The database did not answer in time. No new cookies were set. Try again shortly.",
+  })
   async refresh(
     @Req() request: HeaderRequest,
     @Res({ passthrough: true }) response: CookieReply,
@@ -206,6 +210,10 @@ export class AuthController {
   })
   @ApiUnauthorizedResponse({ description: "The CSRF token does not match the cookie." })
   @ApiForbiddenResponse({ description: "The CSRF token does not match the cookie." })
+  @ApiServiceUnavailableResponse({
+    description:
+      "Sign-out could not be confirmed in time. The cookies were kept. Try again shortly.",
+  })
   async logout(
     @Req() request: HeaderRequest,
     @Res({ passthrough: true }) response: CookieReply,

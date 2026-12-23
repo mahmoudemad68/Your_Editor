@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { ConfigurationError, loadApiConfig } from "./config.js";
+import { createDatabasePool } from "./database-pool.js";
 
 const databaseUrl = "postgresql://editagent:editagent-dev-password@postgres:5432/editagent";
 
@@ -68,6 +69,40 @@ test("a present database URL is returned unchanged", () => {
   assert.equal(config.objectStorage.presignTtlSeconds, 900);
   assert.equal(config.authJwtSecret, "local-development-jwt-secret-32chars");
   assert.equal(config.authCookieSecure, true);
+});
+
+test("the API pool is always bounded, and an unbounded setting stops startup", () => {
+  const config = loadApiConfig(apiEnv);
+  assert.equal(config.databaseConnectTimeoutMs, 2_000);
+  assert.equal(config.databaseStatementTimeoutMs, 4_000);
+  const { options } = createDatabasePool(config);
+  assert.equal(options.connectionTimeoutMillis, 2_000);
+  assert.equal(options.statement_timeout, 4_000);
+  assert.equal(options.query_timeout, 4_500);
+  assert.throws(
+    () => loadApiConfig({ ...apiEnv, DATABASE_STATEMENT_TIMEOUT_MS: "0" }),
+    /DATABASE_STATEMENT_TIMEOUT_MS must be a whole number of milliseconds from 100 through 60000/,
+  );
+});
+
+test("a DATABASE_URL loses only the parameters that would replace a validated limit", () => {
+  const connection = (url: string) =>
+    createDatabasePool(loadApiConfig({ ...apiEnv, DATABASE_URL: url })).options;
+  const kept =
+    "sslmode=verify-full&application_name=a%2Bb&options=-c+search_path%3Dapp&lock_timeout=900";
+  const mixed = connection(
+    `postgresql://us%40er:p%2Fw%3Fd@db.example:6432/edit%20agent?statement_timeout=0&${kept}&query_timeout=0&query_timeout=9`,
+  );
+  assert.equal(
+    mixed.connectionString,
+    `postgresql://us%40er:p%2Fw%3Fd@db.example:6432/edit%20agent?${kept}`,
+  );
+  assert.equal(mixed.statement_timeout, 4_000);
+  assert.equal(mixed.query_timeout, 4_500);
+  assert.equal(mixed.connectionTimeoutMillis, 2_000);
+  // Without such a parameter the URL is not rewritten, not even its escaping.
+  const untouched = `${databaseUrl}?application_name=a%20b&sslmode=no-verify`;
+  assert.equal(connection(untouched).connectionString, untouched);
 });
 
 test("render catalog identity is optional and strictly operator configured", () => {
