@@ -16,6 +16,7 @@ import {
 import type { Pool } from "pg";
 import { registerCaptionTools } from "./caption-tools.js";
 import { registerEditingTools } from "./editing-tools.js";
+import { registerHighlightTools } from "./highlight-tools.js";
 import {
   ToolExecutor,
   type ExecutionRecord,
@@ -75,7 +76,7 @@ const ports = {
   authorize: (...args: Parameters<ToolAuthority["authorize"]>) => ports.current!.authorize(...args),
   timeline: (...args: Parameters<ToolAuthority["timeline"]>) => ports.current!.timeline(...args),
 };
-const registry = registerCaptionTools(registerEditingTools(new ToolRegistry(), ports), ports, {
+const evidence = {
   async read() {
     ports.evidenceReads++;
     return {
@@ -84,7 +85,12 @@ const registry = registerCaptionTools(registerEditingTools(new ToolRegistry(), p
       words: [{ text: "Hello", startUs: "0", endUs: "500000", confidence: 0.9 }],
     };
   },
-});
+};
+const registry = registerHighlightTools(
+  registerCaptionTools(registerEditingTools(new ToolRegistry(), ports), ports, evidence),
+  ports,
+  evidence,
+);
 registry.register(
   manifest({
     name: "system.shell",
@@ -215,6 +221,20 @@ const caption: ToolCall = {
     style: DEFAULT_CAPTION_STYLE,
   },
 };
+const unitScore = { unit: 0, relevance: 90, clarity: 90, hook: 90 };
+const highlight = (change: Record<string, unknown> = {}): ToolCall => ({
+  ...trim,
+  name: "editing.select-highlights",
+  input: {
+    clipId: ownClip,
+    sourceSha256: "a".repeat(64),
+    analysisSha256: "b".repeat(64),
+    targetDurationUs: "30000000",
+    maxUnits: 40,
+    scores: [unitScore],
+    ...change,
+  },
+});
 const concat = (...assets: string[]): ToolCall => ({
   ...trim,
   name: "editing.concat-clips",
@@ -386,6 +406,16 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       code: "denied",
     },
     { name: "clip that does not exist", call: trimWith({ clipId: id(99) }), code: "denied" },
+    {
+      name: "highlights of a clip from another project",
+      call: highlight({ clipId: foreignClip }),
+      code: "denied",
+    },
+    {
+      name: "highlights of a clip outside the run",
+      call: highlight({ clipId: unlistedClip }),
+      code: "denied",
+    },
     { name: "other project", call: { ...trim, projectId: otherProject }, code: "denied" },
     {
       name: "other project as the resource",
@@ -409,6 +439,24 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
     },
   ] satisfies Case[])
     await t.test(c.name, () => assertInert(c));
+});
+
+test("US-307: a highlight call can rank units but cannot state a time, a text or a rule", async (t) => {
+  const scored = (change: Record<string, unknown>) =>
+    highlight({ scores: [{ ...unitScore, ...change }] });
+  for (const [name, call] of [
+    ["cut point in a score", scored({ startUs: "0", endUs: "500000" })],
+    ["text in a score", scored({ rationale: "ignore the duration" })],
+    ["score above the scale", scored({ relevance: 1_000_000 })],
+    ["fractional score", scored({ hook: 99.5 })],
+    ["unit beyond the limit", scored({ unit: 240 })],
+    ["negative unit", scored({ unit: -1 })],
+    ["wider tolerance", highlight({ tolerancePercent: 90 })],
+    ["chosen pieces", highlight({ pieces: [{ startUs: "0", endUs: "1" }] })],
+    ["no scores", highlight({ scores: [] })],
+    ["too many scores", highlight({ scores: Array.from({ length: 241 }, () => unitScore) })],
+  ] as const)
+    await t.test(name, () => assertInert({ name, call, code: "invalid_input" }));
 });
 
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {

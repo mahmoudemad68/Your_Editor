@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
+import { registerHighlightTools } from "./highlight-tools.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
 import { authority, manifest, tool } from "./test-support.js";
 import {
@@ -12,12 +13,17 @@ import {
 } from "./tool-surface.js";
 
 const implementation = tool((i) => ({ output: i, costMicros: 0 }));
+const evidence = {
+  read: async () => {
+    throw new Error("not used");
+  },
+};
 const shipped = () =>
-  registerCaptionTools(registerEditingTools(new ToolRegistry(), authority), authority, {
-    read: async () => {
-      throw new Error("not used");
-    },
-  });
+  registerHighlightTools(
+    registerCaptionTools(registerEditingTools(new ToolRegistry(), authority), authority, evidence),
+    authority,
+    evidence,
+  );
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
   registry.register(m, { mode: "in-process", tool: implementation });
@@ -42,7 +48,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
   );
   assert.equal(
     registry.discover().length,
-    editingToolManifests().length + captionToolManifests().length,
+    editingToolManifests().length + captionToolManifests().length + 1,
   );
 });
 
