@@ -6,15 +6,16 @@ never values.
 
 Each location names a published file by its SHA-256, the SHA-256 of its path (or
 archive entry name) and a byte offset in that file. The offset of a match in decoded
-JSON or in a compressed PNG chunk is that of the enclosing JSON text or chunk, and it
-is null for a match in the name itself.
+JSON or in a compressed PNG chunk is that of the enclosing JSON text or chunk, also
+for an archive inside that decoded content. It is null for a match in the name itself.
 
 Known limit: the ASCII projection joins bytes that were not adjacent, so compressed
 media can form "scheme://user@" by chance (about 5% per MB of random data). Only the
-image data of a fully valid PNG is exempt. JPEG, MP4, WebM and fonts keep that risk,
-and the decoded scan of any binary keeps a smaller one (about 0.2% per MB).
-Do not remove it by skipping extensions, dropping the pattern for binaries or matching
-adjacent bytes only: each would hide credentials that the audit finds today.
+image data of a fully valid PNG that is not interlaced is exempt. JPEG, MP4, WebM and
+fonts keep that risk, and the decoded scan of any binary keeps a smaller one (about
+0.2% per MB). Do not remove it by skipping extensions, dropping the pattern for
+binaries or matching adjacent bytes only: each would hide credentials that the audit
+finds today.
 """
 
 import argparse
@@ -44,6 +45,16 @@ PNG_COMPRESSED_CHUNKS = {b"zTXt", b"iTXt", b"iCCP"}
 MAX_PNG_CHUNK_BYTES = 4 * 1024 * 1024
 MAX_PNG_CHUNK_RATIO = 100
 MIN_PNG_CHUNK_ALLOWANCE = 64 * 1024
+MAX_PNG_DIMENSION = 2**31 - 1
+# Samples per pixel and legal bit depths of each PNG color type.
+PNG_COLOR_TYPES = {
+    0: (1, (1, 2, 4, 8, 16)),
+    2: (3, (8, 16)),
+    3: (1, (1, 2, 4, 8)),
+    4: (2, (8, 16)),
+    6: (4, (8, 16)),
+}
+MAX_PNG_ROW_FILTER = 4
 # Pixels are inflated only to validate them, across all PNGs of one audit. Past this
 # limit an image is no longer exempt from any check.
 MAX_PNG_PIXEL_BYTES = 512 * 1024 * 1024
@@ -210,28 +221,63 @@ def png_chunks(raw):
     return chunks, False
 
 
-def is_complete_image_stream(raw, spans, budget):
-    """Check that the IDAT payloads are exactly one whole zlib stream."""
+def png_image_layout(header):
+    """Return the bytes per row and the rows of the pixels that an IHDR declares.
+
+    None means that the header is illegal, or that the image is interlaced. Browsers
+    and FFmpeg do not write interlaced screenshots, so those simply keep every check.
+    """
+    width, height, depth, color, compression, filtering, interlace = struct.unpack(
+        ">IIBBBBB", header
+    )
+    samples, depths = PNG_COLOR_TYPES.get(color, (0, ()))
+    if (
+        not 0 < width <= MAX_PNG_DIMENSION
+        or not 0 < height <= MAX_PNG_DIMENSION
+        or depth not in depths
+        or compression
+        or filtering
+        or interlace
+    ):
+        return None
+    # Each row starts with its filter type.
+    return 1 + (width * samples * depth + 7) // 8, height
+
+
+def is_complete_image(raw, header, spans, budget):
+    """Check that the IDAT payloads are one whole zlib stream of the declared pixels."""
+    layout = png_image_layout(header)
+    if layout is None:
+        return False
+    row_bytes, rows = layout
+    expected = row_bytes * rows
+    if expected > budget[0]:
+        return False
     stream = zlib.decompressobj()
     step = 1024 * 1024
+    inflated = 0
+
+    def accept(pixels):
+        nonlocal inflated
+        filters = pixels[-inflated % row_bytes :: row_bytes]
+        inflated += len(pixels)
+        budget[0] -= len(pixels)
+        return inflated <= expected and max(filters, default=0) <= MAX_PNG_ROW_FILTER
+
     try:
         for start, end in spans:
             pending = raw[start:end]
             while pending:
-                if stream.eof:
-                    return False
-                budget[0] -= len(stream.decompress(pending, step))
-                if budget[0] < 0:
+                if stream.eof or not accept(stream.decompress(pending, step)):
                     return False
                 pending = stream.unconsumed_tail or stream.unused_data
         while not stream.eof:
-            rest = len(stream.decompress(b"", step))
-            budget[0] -= rest
-            if not rest or budget[0] < 0:
+            rest = stream.decompress(b"", step)
+            if not rest or not accept(rest):
                 return False
     except zlib.error:
         return False
-    return True
+    return inflated == expected
 
 
 def without_image_data(raw, spans):
@@ -470,7 +516,7 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
                         )
                     entry_kind = artifact_class(entry.filename)
                     member = z.read(entry)
-                    audit_name(entry.filename, member, entry_kind, origin)
+                    audit_name(entry.filename, member, entry_kind, origin, enclosing)
                     content(
                         member,
                         archive_depth + 1,
@@ -478,6 +524,7 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
                         entry.filename,
                         entry_kind,
                         origin,
+                        enclosing,
                     )
             return
 
@@ -497,10 +544,12 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
             inspect_text(stripped.decode("ascii"), depth, scan)
 
         image_data = [(start, end) for kind_, start, end in chunks if kind_ == b"IDAT"]
-        if valid_png and is_complete_image_stream(raw, image_data, pixel_budget):
+        if valid_png and is_complete_image(
+            raw, raw[slice(*chunks[0][1:])], image_data, pixel_budget
+        ):
             # Dropping bytes from image data makes "scheme://user@" by chance. Skip
             # only that detector, on only the IDAT payloads, in only this projection.
-            # The decoded scan below still finds a URL written into image data.
+            # The decoded scan below still finds a contiguous URL in image data.
             inspect_projection(raw, "ascii_projection", userinfo=False)
             inspect_projection(
                 without_image_data(raw, image_data), "png_metadata_projection"
@@ -524,9 +573,11 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
         )
         inspect_text(normalized(decoded), depth, scan)
 
-    def audit_name(name, raw, kind, origin=""):
-        scan = Scan(origin + "artifact_name", kind, lambda _: location(raw, name, None))
-        text(name, scan)
+    def audit_name(name, raw, kind, origin="", enclosing=None):
+        def locate(_):
+            return enclosing(0) if enclosing else location(raw, name, None)
+
+        text(name, Scan(origin + "artifact_name", kind, locate))
 
     def inspect_text(decoded, depth, scan):
         try:

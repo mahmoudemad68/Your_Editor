@@ -39,8 +39,16 @@ def png_chunk(chunk_type, payload):
     )
 
 
-def png(*extra_chunks, image_data=None, trailing=b"", size=(1, 1)):
-    header = struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0)
+def png(
+    *extra_chunks,
+    image_data=None,
+    trailing=b"",
+    size=(1, 1),
+    depth=8,
+    color=2,
+    methods=(0, 0, 0),
+):
+    header = struct.pack(">IIBBBBB", *size, depth, color, *methods)
     if image_data is None:
         image_data = zlib.compress(b"\0\0\0\0")
     return (
@@ -51,6 +59,11 @@ def png(*extra_chunks, image_data=None, trailing=b"", size=(1, 1)):
         + png_chunk(b"IEND", b"")
         + trailing
     )
+
+
+def stored_png(row, **header):
+    """A PNG whose rows appear in the file as written, because they are not deflated."""
+    return png(image_data=zlib.compress(row, 0), **header)
 
 
 def noisy_png(seed=NOISY_PIXEL_SEED, trailing=b""):
@@ -126,6 +139,13 @@ def report_from(result):
         if sep:
             return json.loads(report)
     raise AssertionError("Missing redacted audit report")
+
+
+def load_audit():
+    spec = importlib.util.spec_from_file_location("artifact_audit", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class ArtifactAuditRegression(unittest.TestCase):
@@ -433,7 +453,7 @@ class ArtifactAuditRegression(unittest.TestCase):
             ("split assignment", b"pass\xffword=\xfefake-audit-value", ()),
         ):
             with self.subTest(pixels=label):
-                payload = png(image_data=zlib.compress(b"\0" + pixels, 0))
+                payload = stored_png(b"\0" + pixels, size=(len(pixels), 1), color=0)
                 self.assert_blocked(
                     "capture.png", payload, known, (URI, USERINFO, "fake-audit-value")
                 )
@@ -481,6 +501,91 @@ class ArtifactAuditRegression(unittest.TestCase):
                     [("url_userinfo", "ascii_projection")],
                 )
 
+    def test_every_legal_png_pixel_format_is_exempt(self):
+        # 48 bytes a row, which the projection turns into "scheme://user@".
+        row = b"\0" + PROJECTION_ONLY.ljust(48, b"\0")
+        channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+        depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16)}
+        for color, samples in channels.items():
+            for depth in depths.get(color, (8, 16)):
+                with self.subTest(color=color, depth=depth):
+                    width = 48 * 8 // (samples * depth)
+                    self.assert_passes(
+                        "capture.png",
+                        stored_png(row, size=(width, 1), color=color, depth=depth),
+                    )
+        # A row of 377 single bits also takes 48 bytes.
+        self.assert_passes(
+            "capture.png", stored_png(row, size=(377, 1), color=0, depth=1)
+        )
+
+    def test_png_header_must_describe_its_pixels(self):
+        # Correct CRCs and one whole zlib stream, so only the header or rows are wrong.
+        row = b"\0" + PROJECTION_ONLY.ljust(48, b"\0")
+        valid = {"size": (48, 1), "color": 0}
+        self.assert_passes("capture.png", stored_png(row, **valid))
+        cases = {
+            "zero width": {"size": (0, 1)},
+            "zero height": {"size": (48, 0)},
+            "width above limit": {"size": (2**31, 1)},
+            "height above limit": {"size": (48, 2**31)},
+            "too few pixels": {"size": (48, 2)},
+            "too many pixels": {"size": (47, 1)},
+            "largest size": {"size": (2**31 - 1, 2**31 - 1)},
+            "unknown depth": {"size": (128, 1), "depth": 3},
+            "zero depth": {"depth": 0},
+            "unknown color type": {"color": 5},
+            "depth not allowed for color": {"size": (32, 1), "color": 2, "depth": 4},
+            "palette depth": {"size": (24, 1), "color": 3, "depth": 16},
+            "compression method": {"methods": (1, 0, 0)},
+            "filter method": {"methods": (0, 1, 0)},
+            "interlaced": {"methods": (0, 0, 1)},
+            "interlace method": {"methods": (0, 0, 2)},
+        }
+        payloads = {
+            label: stored_png(row, **{**valid, **change})
+            for label, change in cases.items()
+        }
+        payloads["row filter"] = stored_png(b"\5" + row[1:], **valid)
+        for label, payload in payloads.items():
+            with self.subTest(damage=label):
+                report = self.assert_blocked(
+                    "capture.png", payload, redacted=("recording@frame",)
+                )
+                self.assertEqual(
+                    [(f["detector"], f["scanPath"]) for f in report["findings"]],
+                    [("url_userinfo", "ascii_projection")],
+                )
+
+    def test_png_rows_are_checked_across_inflation_steps(self):
+        module = load_audit()
+        width, height = 1000, 1100
+        header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        rows = bytearray((1 + 3 * width) * height)
+
+        def accepted(pixels, budget):
+            stream = zlib.compress(bytes(pixels))
+            return module.is_complete_image(
+                stream, header, [(0, 100), (100, len(stream))], budget
+            )
+
+        budget = [len(rows)]
+        self.assertTrue(accepted(rows, budget))
+        self.assertEqual(budget, [0])
+        self.assertFalse(accepted(rows, [len(rows) - 1]))
+        for row in (0, 700, height - 1):
+            damaged = bytearray(rows)
+            damaged[row * (1 + 3 * width)] = 5
+            self.assertFalse(accepted(damaged, [len(rows)]))
+        # The size check alone would accept an empty stream for an image without rows.
+        for size in ((0, 1), (1, 0), (2**31, 1), (1, 2**31)):
+            illegal = struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0)
+            self.assertIsNone(module.png_image_layout(illegal))
+        # A bomb stops at its first step past the declared size.
+        budget = [module.MAX_PNG_PIXEL_BYTES]
+        self.assertFalse(accepted(bytes(40 * 1024 * 1024), budget))
+        self.assertLess(module.MAX_PNG_PIXEL_BYTES - budget[0], 5 * 1024 * 1024)
+
     def test_unreadable_png_compressed_chunks_fail_closed(self):
         packed = zlib.compress(b"synthetic comment")
         cases = {
@@ -524,9 +629,7 @@ class ArtifactAuditRegression(unittest.TestCase):
 
     def audit_with_limit(self, limit, value, payload):
         # Reaching the real totals would take a test many seconds.
-        spec = importlib.util.spec_from_file_location("artifact_audit", SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = load_audit()
         self.assertGreater(getattr(module, limit), value)
         setattr(module, limit, value)
         with tempfile.TemporaryDirectory() as tmp:
@@ -581,6 +684,47 @@ class ArtifactAuditRegression(unittest.TestCase):
         report = self.assert_blocked("many.log", payload, redacted=(URI, USERINFO))
         self.assertEqual(len(report["locations"]), 20)
         self.assertEqual(report["locationsOmitted"], report["secret"] - 20)
+
+    def test_archive_in_decoded_content_is_reported_as_its_file(self):
+        # The member or its name may be only the credential, so neither is digested.
+        assignment = "password=fake-audit-value"
+        for label, member, content, known in (
+            ("url", "a.txt", URI, ()),
+            ("known secret", "a.txt", KNOWN, (KNOWN,)),
+            ("member name", assignment, "clean", ()),
+        ):
+            packed = archive(member, content.encode())
+            body = json.dumps({"body": base64.b64encode(packed).decode()}).encode()
+            text_chunk = (b"zTXt", b"Comment\0\0" + zlib.compress(packed))
+            image = png(text_chunk)
+            nested = archive("inner.zip", packed)
+            digests = {
+                hashlib.sha256(value).hexdigest()
+                for value in (content.encode(), member.encode(), packed)
+            }
+            for name, payload, offset in (
+                ("body.json", body, 0),
+                ("capture.png", image, image.index(b"zTXt") - 4),
+                (
+                    "nested.json",
+                    json.dumps({"body": base64.b64encode(nested).decode()}).encode(),
+                    0,
+                ),
+            ):
+                with self.subTest(credential=label, carrier=name):
+                    report = self.assert_blocked(
+                        name, payload, known, (URI, USERINFO, assignment, *digests)
+                    )
+                    self.assert_located(report, payload, offset, name)
+                    self.assertEqual(
+                        {place["offset"] for place in report["locations"]}, {offset}
+                    )
+
+            # The members of a published archive are still reported as themselves.
+            with self.subTest(credential=label, carrier="published archive"):
+                outer = archive("resource.json", body)
+                report = self.assert_blocked("trace.zip", outer, known)
+                self.assert_located(report, body, 0, "resource.json")
 
     def test_credential_in_a_name_is_reported_without_an_offset(self):
         name = "password=fake-audit-name.log"
