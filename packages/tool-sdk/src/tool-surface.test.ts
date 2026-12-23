@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
+import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
+import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
+import { authority, manifest, tool } from "./test-support.js";
+import {
+  REVIEWED_TOOLS,
+  argumentReferences,
+  assertReviewedToolSurface,
+  reviewToolSurface,
+} from "./tool-surface.js";
+
+const implementation = tool((i) => ({ output: i, costMicros: 0 }));
+const shipped = () =>
+  registerCaptionTools(registerEditingTools(new ToolRegistry(), authority), authority, {
+    read: async () => {
+      throw new Error("not used");
+    },
+  });
+const withTool = (m: ToolManifest) => {
+  const registry = shipped();
+  registry.register(m, { mode: "in-process", tool: implementation });
+  return registry;
+};
+const object = (properties: Record<string, unknown>) => ({
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+});
+
+test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
+  const registry = shipped();
+  assert.deepEqual(reviewToolSurface(registry), []);
+  assert.deepEqual(
+    registry
+      .discover()
+      .map((m) => `${m.name}@${m.version}`)
+      .sort(),
+    [...REVIEWED_TOOLS.keys()].sort(),
+  );
+  assert.equal(
+    registry.discover().length,
+    editingToolManifests().length + captionToolManifests().length,
+  );
+});
+
+test("US-319 T2: adding a shell, file or network tool fails the surface review", () => {
+  const text = { type: "string", minLength: 1, maxLength: 4096 };
+  for (const [name, properties] of [
+    ["system.shell", { command: text }],
+    ["files.read", { path: text }],
+    ["files.write", { path: text, content: text }],
+    ["network.fetch", { url: text }],
+    ["project.delete", { projectId: text }],
+    // No string argument at all: the name still has to be reviewed.
+    ["system.reboot", { delay: { type: "integer", minimum: 0, maximum: 1 } }],
+  ] as const) {
+    const registry = withTool(manifest({ name, inputSchema: object(properties) }));
+    assert.deepEqual(reviewToolSurface(registry), [`${name}@1.0.0: not a reviewed tool`]);
+    assert.throws(() => assertReviewedToolSurface(registry), /not a reviewed tool/);
+  }
+});
+
+test("US-319 T2: the manifest vocabulary has no shell, file, network or delete permission", () => {
+  for (const permission of [
+    "shell",
+    "process.spawn",
+    "filesystem.read",
+    "filesystem.write",
+    "network",
+    "asset.write",
+    "asset.delete",
+    "project.delete",
+  ])
+    assert.throws(
+      () =>
+        new ToolRegistry().register(
+          manifest({ permissions: ["project.read", permission as ToolPermission] }),
+          { mode: "in-process", tool: implementation },
+        ),
+      /invalid_manifest|Manifest field/,
+    );
+});
+
+test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect or binding", () => {
+  // Cost 0: a pending change adds a validation charge that only a remote binding may declare.
+  const crop = editingToolManifests(0).find((m) => m.name === "editing.crop-video")!;
+  const properties = crop.inputSchema.properties as Record<string, unknown>;
+  const remote = { mode: "remote", target: "render" } as const;
+  const review = (m: ToolManifest, local = false) => {
+    const registry = new ToolRegistry();
+    registry.register(m, local ? { mode: "in-process", tool: implementation } : remote);
+    return reviewToolSurface(registry).join("; ");
+  };
+  assert.equal(review(crop), "");
+  const path = { type: "string", maxLength: 256 };
+  assert.match(
+    review({ ...crop, inputSchema: object({ ...properties, outputPath: path }) }),
+    /\/outputPath is an unreviewed string argument/,
+  );
+  assert.match(
+    review({ ...crop, inputSchema: object({ ...properties, assetId: path }) }),
+    /\/assetId is not a closed asset/,
+  );
+  assert.match(
+    review({ ...crop, inputSchema: object({ x: properties.x }) }),
+    /\/assetId is missing/,
+  );
+  assert.match(
+    review({ ...crop, permissions: [...crop.permissions, "analysis.read"] }),
+    /permissions differ/,
+  );
+  assert.match(review(crop, true), /binding differs/);
+  assert.match(review({ ...crop, version: "1.0.1" }), /not a reviewed tool/);
+});
+
+test("argument references are found by reviewed path, including inside arrays", () => {
+  const registry = shipped(),
+    id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
+  assert.deepEqual(
+    argumentReferences(registry.lookup("editing.concat-clips", "1.0.0"), {
+      clips: [
+        { assetId: id(1), startUs: "0", endUs: "1" },
+        { assetId: id(2), startUs: "0", endUs: "1" },
+        { assetId: id(1), startUs: "1", endUs: "2" },
+      ],
+    }),
+    { asset: [id(1), id(2)], clip: [], caption: [] },
+  );
+  assert.throws(
+    () => argumentReferences(registry.lookup("editing.concat-clips", "1.0.0"), { clips: "x" }),
+    /denied/,
+  );
+});

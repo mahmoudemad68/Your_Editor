@@ -3,6 +3,8 @@ export const toolSdkPackageName = "@editagent/tool-sdk" as const;
 export * from "./registry.js";
 export * from "./executor.js";
 export * from "./remote.js";
+export * from "./tool-surface.js";
+export * from "./run-permissions.js";
 export { ToolError, contentHash, canonicalJson, jsonValue } from "./validation.js";
 export { PostgresToolAuditRepository, PostgresToolAuthority } from "./infrastructure/postgres.js";
 export { PostgresRemoteCallStore } from "./infrastructure/remote-store.js";
