@@ -13,7 +13,8 @@ type ReadMode = "unsampled" | "unbound" | "silent" | "all";
 type InspectionWindow = {
   key: string;
   controller: AbortController;
-  inFlight: Map<string, Promise<void>>;
+  /** Each read, with the connection it started under. */
+  inFlight: Map<string, { read: Promise<void>; connection: AbortSignal }>;
   discoveryPending: Set<string>;
   backoff: Map<string, { delay: number; nextReadAt: number }>;
   silence: Map<string, SilenceTimer>;
@@ -32,12 +33,16 @@ function supersedes(next: InspectionJob, known: InspectionJob) {
   return isTerminal(next) || BigInt(next.updatedAt) > BigInt(known.updatedAt);
 }
 
-/** Keeps at most one silence timer per source, and only while its known job is active. */
+/**
+ * Keeps at most one silence timer per source, and only while its known job is active.
+ * The timer is paused while the connection is interrupted.
+ */
 function watchSilence(
   current: InspectionWindow | null,
   id: string,
   job: InspectionJob | undefined,
   news: boolean,
+  interrupted: boolean,
 ) {
   if (!current || current.controller.signal.aborted) return;
   if (!job || isTerminal(job)) {
@@ -47,15 +52,19 @@ function watchSilence(
   }
   if (!current.key.split(",").some((entry) => entry.split(":")[0] === id)) return;
   let timer = current.silence.get(id);
-  if (!timer) current.silence.set(id, (timer = new SilenceTimer(() => current.readSilent(id))));
+  if (!timer) {
+    timer = new SilenceTimer(() => current.readSilent(id), interrupted);
+    current.silence.set(id, timer);
+  }
   timer.restart(news);
 }
 
 /**
  * The stream identifies jobs, not sources, so obtain that mapping only for the current window.
  * Known jobs update in place. Unmatched events trigger a bounded, debounced discovery pass
- * for sources without a job in the current window. An active job that stays silent is read
- * again, and `onRecovered` runs when that read finds the job already ended.
+ * for sources without a job in the current window. An active job that stays silent on an open
+ * stream is read again, and `onRecovered` runs when that read finds the job already ended.
+ * After an interruption, the reconnect reads each source in the window once.
  */
 export function useLibraryInspection(
   projectId: string,
@@ -71,6 +80,8 @@ export function useLibraryInspection(
   const [queue] = useState(() => new MediaRequestQueue(4));
   const action = useRef<AbortController | null>(null);
   const observed = useRef<InspectionWindow | null>(null);
+  // Aborted while the stream is interrupted. A listener that joins an open stream hears nothing.
+  const connection = useRef(new AbortController());
   const sampled = useRef(new Set<string>());
   const known = useRef<Readonly<Record<string, InspectionJob>>>({});
   const sourceByJob = useRef(new Map<string, string>());
@@ -93,10 +104,16 @@ export function useLibraryInspection(
       const current = observed.current;
       if (!api || !current?.key) return;
       const { signal } = current.controller;
+      const { signal: connected } = connection.current;
       if (mode === "all") current.backoff.clear();
       const snapshot = (entry: string, id: string) =>
         queue
-          .run(signal, () => api.snapshot(projectId, id, readSignal(signal)))
+          .run(signal, async () =>
+            // A silent read that was still queued when the stream closed is left to the reconnect.
+            mode === "silent" && connected.aborted
+              ? known.current[id]!
+              : api.snapshot(projectId, id, readSignal(signal)),
+          )
           .then((job) => {
             if (signal.aborted) return;
             sampled.current.add(entry);
@@ -131,27 +148,38 @@ export function useLibraryInspection(
         )
           continue;
         const inFlight = current.inFlight.get(entry);
-        if (inFlight && (mode !== "unbound" || current.discoveryPending.has(entry))) continue;
+        // A read from before a reconnect may have missed what the interruption hid.
+        const outdated = mode === "all" && inFlight?.connection !== connected;
+        if (inFlight && ((mode !== "unbound" && !outdated) || current.discoveryPending.has(entry)))
+          continue;
 
         // An earlier read may have started before job creation. Wait for it and check once
-        // more if it found no job. Only an event batch can schedule this follow-up.
+        // more if it found no job or is outdated. Only an event batch or a reconnect can
+        // schedule this follow-up.
         const before = known.current[id];
         let request: Promise<void>;
         if (inFlight) {
           current.discoveryPending.add(entry);
-          request = inFlight.then(async () => {
-            if (!signal.aborted && !Object.hasOwn(known.current, id)) await snapshot(entry, id);
+          request = inFlight.read.then(async () => {
+            if (!signal.aborted && (outdated || !Object.hasOwn(known.current, id)))
+              await snapshot(entry, id);
           });
         } else {
           request = snapshot(entry, id);
         }
         const tracked = request.finally(() => {
-          if (current.inFlight.get(entry) !== tracked) return;
+          if (current.inFlight.get(entry)?.read !== tracked) return;
           current.inFlight.delete(entry);
           current.discoveryPending.delete(entry);
-          watchSilence(current, id, known.current[id], known.current[id] !== before);
+          watchSilence(
+            current,
+            id,
+            known.current[id],
+            known.current[id] !== before,
+            connection.current.signal.aborted,
+          );
         });
-        current.inFlight.set(entry, tracked);
+        current.inFlight.set(entry, { read: tracked, connection: connected });
       }
     },
     [api, projectId, queue, record],
@@ -173,13 +201,24 @@ export function useLibraryInspection(
       unmatched = undefined;
       readWindow("unbound");
     };
+    let joining = true;
+    if (connection.current.signal.aborted) connection.current = new AbortController();
     const stop = stream.subscribe(projectId, {
       reconcile() {
+        if (connection.current.signal.aborted) connection.current = new AbortController();
+        for (const timer of observed.current?.silence.values() ?? []) timer.resume();
         if (connected) {
           clearTimeout(reconnect);
           reconnect = setTimeout(() => readWindow("all"), 250);
         }
         connected = true;
+      },
+      interrupted() {
+        // Losing a connection that was open before this listener joined also needs a reconcile.
+        if (!joining) connected = true;
+        clearTimeout(reconnect);
+        connection.current.abort();
+        for (const timer of observed.current?.silence.values() ?? []) timer.pause();
       },
       event(event) {
         if (event.jobType !== "media.inspect") return;
@@ -197,9 +236,10 @@ export function useLibraryInspection(
             reason: event.reason ?? null,
             sequence: event.sequence,
           });
-        watchSilence(observed.current, id, known.current[id], true);
+        watchSilence(observed.current, id, known.current[id], true, false);
       },
     });
+    joining = false;
     return () => {
       clearTimeout(reconnect);
       clearTimeout(unmatched);
@@ -213,7 +253,7 @@ export function useLibraryInspection(
       const current: InspectionWindow = {
         key,
         controller: new AbortController(),
-        inFlight: new Map<string, Promise<void>>(),
+        inFlight: new Map(),
         discoveryPending: new Set<string>(),
         backoff: new Map(),
         silence: new Map(),
@@ -223,7 +263,7 @@ export function useLibraryInspection(
       readWindow();
       // Jobs known from an earlier window are not sampled again, so watch them from here.
       for (const id of Object.keys(known.current))
-        watchSilence(current, id, known.current[id], true);
+        watchSilence(current, id, known.current[id], true, connection.current.signal.aborted);
       return () => {
         current.controller.abort();
         for (const timer of current.silence.values()) timer.stop();
@@ -244,7 +284,13 @@ export function useLibraryInspection(
         const job = await api.retry(projectId, id, request.signal);
         if (request.signal.aborted) return false;
         record(id, job);
-        watchSilence(observed.current, id, known.current[id], true);
+        watchSilence(
+          observed.current,
+          id,
+          known.current[id],
+          true,
+          connection.current.signal.aborted,
+        );
         return true;
       } catch {
         if (!request.signal.aborted) setError(copyText("Inspection could not be retried."));

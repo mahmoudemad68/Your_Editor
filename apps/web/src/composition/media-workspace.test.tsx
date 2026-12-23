@@ -1,6 +1,6 @@
 import "../presentation/dom-setup";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
-import type { InspectionJob } from "../job-contract";
+import type { InspectionJob, JobEventStream } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
 import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "../presentation/media/silence";
@@ -381,6 +381,7 @@ test("source details recover a lost terminal event quietly and keep the page aft
   let offline = false;
   let held: Promise<void> | undefined;
   let reads = 0;
+  const listeners = new Set<Parameters<JobEventStream["subscribe"]>[1]>();
   let job: InspectionJob = {
     jobId: "job",
     jobType: "media.inspect",
@@ -394,7 +395,12 @@ test("source details recover a lost terminal event quietly and keep the page aft
   const workspace = {
     ...sample,
     mode: LIVE_WORKSPACE_MODE,
-    jobEvents: { subscribe: () => () => {} },
+    jobEvents: {
+      subscribe(_project: string, listener: Parameters<JobEventStream["subscribe"]>[1]) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
     projects: {
       ...sample.projects,
       getMediaDetails: async () => {
@@ -448,6 +454,13 @@ test("source details recover a lost terminal event quietly and keep the page aft
     await advance(0);
     assert.equal(mutations, 0, "missed and unchanged reads give a live region nothing to say");
     observer.disconnect();
+
+    act(() => listeners.forEach((listener) => listener.interrupted?.()));
+    await advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(reads, 3, "nothing is read while the stream is interrupted");
+    act(() => listeners.forEach((listener) => listener.reconcile()));
+    await advance(JOB_SILENCE_MS - 1);
+    assert.equal(reads, 4, "the reconnect reads once");
 
     job = { ...job, status: "Completed" };
     row = completed;

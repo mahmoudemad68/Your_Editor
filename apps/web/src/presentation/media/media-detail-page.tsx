@@ -140,7 +140,7 @@ export function MediaDetail({
 
   const item = details?.ok ? details.data.library : undefined;
   const refreshSilent = useCallback(() => refresh(true), [refresh]);
-  const reportNews = useSilenceFallback(
+  const silence = useSilenceFallback(
     !demo && !missing && item !== undefined && libraryStatus(item) === "Processing",
     refreshSilent,
   );
@@ -148,15 +148,34 @@ export function MediaDetail({
   useEffect(() => {
     void refresh();
     let timer: ReturnType<typeof setTimeout>;
+    let connection: object | null = {};
     const reconcile = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), 200);
+      const current = connection;
+      timer = setTimeout(
+        () =>
+          void refresh().then(() => {
+            // Silence counts again once the read that follows a reconnect has ended.
+            if (current && current === connection) silence.opened();
+          }),
+        200,
+      );
     };
+    silence.opened();
     const stop = workspace.jobEvents.subscribe(project.id, {
-      reconcile,
+      reconcile() {
+        connection = {};
+        reconcile();
+      },
+      interrupted() {
+        connection = null;
+        // The reconnect reads the rows, so a follow-up that was still waiting is not needed.
+        readAgain.current = false;
+        silence.interrupted();
+      },
       event(event) {
         if (event.kind !== "state" || !/^(media\.|analysis\.)/.test(event.jobType)) return;
-        reportNews();
+        silence.news();
         reconcile();
       },
     });
@@ -166,13 +185,14 @@ export function MediaDetail({
     });
     return () => {
       stopMedia?.();
+      connection = null;
       clearTimeout(timer);
       stop();
       active.current?.abort();
       mutation.current?.abort();
       pendingMediaRefresh.current = false;
     };
-  }, [workspace, project.id, refresh, reportNews]);
+  }, [workspace, project.id, refresh, silence]);
 
   const inspection = useLibraryInspection(
     project.id,

@@ -147,7 +147,7 @@ function ProjectMediaLibrary({
     [api, projectId, language, copyText],
   );
   const loadSilent = useCallback(() => load(true), [load]);
-  const reportNews = useSilenceFallback(
+  const silence = useSilenceFallback(
     !demo && Boolean(items?.some((item) => libraryStatus(item) === "Processing")),
     loadSilent,
   );
@@ -161,24 +161,44 @@ function ProjectMediaLibrary({
   }, [refreshToken, load]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let connection: object | null = {};
     const reconcile = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void load(), 200);
+      const current = connection;
+      timer = setTimeout(
+        () =>
+          void load().then(() => {
+            // Silence counts again once the read that follows a reconnect has ended.
+            if (current && current === connection) silence.opened();
+          }),
+        200,
+      );
     };
+    silence.opened();
     const stop = stream.subscribe(projectId, {
-      reconcile,
+      reconcile() {
+        connection = {};
+        reconcile();
+      },
+      interrupted() {
+        connection = null;
+        // The reconnect reads the rows, so a follow-up that was still waiting is not needed.
+        readAgain.current = false;
+        silence.interrupted();
+      },
       event: (event) => {
         if (event.kind !== "state" || !["media.inspect", "media.derive"].includes(event.jobType))
           return;
-        reportNews();
+        silence.news();
         if (["Completed", "Failed", "Cancelled"].includes(event.status)) reconcile();
       },
     });
     return () => {
+      connection = null;
       clearTimeout(timer);
       stop();
     };
-  }, [stream, projectId, load, reportNews]);
+  }, [stream, projectId, load, silence]);
   const {
     jobs,
     sampledIds,

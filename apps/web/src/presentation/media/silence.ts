@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** How long an active Job may stay silent before its durable state is read again. */
 export const JOB_SILENCE_MS = 5_000;
@@ -13,23 +13,39 @@ export const readSignal = (signal: AbortSignal) =>
 /**
  * Job events are best effort, and a lost terminal event has no successor to reveal the gap.
  * This holds one timer: each restart replaces the previous wait, news restores the shortest
- * wait, and every read without news doubles it up to the maximum.
+ * wait, and every read without news doubles it up to the maximum. Only silence on an open
+ * stream counts: while it is paused nothing is read, because the reconnect reads once itself.
  */
 export class SilenceTimer {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private delay = JOB_SILENCE_MS;
   private stopped = false;
 
-  constructor(private readonly read: () => void) {}
+  constructor(
+    private readonly read: () => void,
+    private paused = false,
+  ) {}
 
   restart(news: boolean) {
     clearTimeout(this.timer);
-    if (this.stopped) return;
+    if (this.stopped || this.paused) return;
     if (news) this.delay = JOB_SILENCE_MS;
     this.timer = setTimeout(() => {
       this.delay = Math.min(this.delay * 2, MAX_JOB_SILENCE_MS);
       this.read();
     }, this.delay);
+  }
+
+  /** The stream is closed. */
+  pause() {
+    this.paused = true;
+    clearTimeout(this.timer);
+  }
+
+  /** The stream is open. Starts the shortest wait. */
+  resume() {
+    this.paused = false;
+    this.restart(true);
   }
 
   stop() {
@@ -39,14 +55,20 @@ export class SilenceTimer {
 }
 
 /**
- * Reads durable media rows again while `active` and no Job event has reported news.
- * Returns the callback that reports news. `read` must not reject.
+ * Reads durable media rows again while `active`, the stream is open and no Job event has
+ * reported news. `read` must not reject. Report the stream through the returned callbacks: a
+ * new subscriber hears nothing about a stream that is already open, so call `opened` before
+ * subscribing as well.
  */
 export function useSilenceFallback(active: boolean, read: () => Promise<void>) {
   const current = useRef<SilenceTimer | null>(null);
+  const open = useRef(true);
   useEffect(() => {
     if (!active) return;
-    const timer = new SilenceTimer(() => void read().then(() => timer.restart(false)));
+    const timer = new SilenceTimer(
+      () => void read().then(() => timer.restart(false)),
+      !open.current,
+    );
     current.current = timer;
     timer.restart(true);
     return () => {
@@ -54,5 +76,16 @@ export function useSilenceFallback(active: boolean, read: () => Promise<void>) {
       current.current = null;
     };
   }, [active, read]);
-  return useCallback(() => current.current?.restart(true), []);
+  const [callbacks] = useState(() => ({
+    news: () => current.current?.restart(true),
+    opened: () => {
+      open.current = true;
+      current.current?.resume();
+    },
+    interrupted: () => {
+      open.current = false;
+      current.current?.pause();
+    },
+  }));
+  return callbacks;
 }

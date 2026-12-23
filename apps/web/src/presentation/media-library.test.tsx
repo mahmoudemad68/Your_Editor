@@ -12,6 +12,7 @@ import {
   MediaLibrary,
   spriteFrame,
 } from "./media-library";
+import { ProjectJobEventStream } from "./job-event-stream";
 import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "./media/silence";
 import { PreferencesProvider } from "./preferences-provider";
 
@@ -806,6 +807,7 @@ function silentLibrary(
     snapshot?: JobStatusApi["snapshot"];
     list?: MediaLibraryApi["listMedia"];
   } = {},
+  options: { stream?: JobEventStream; connecting?: boolean } = {},
 ) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const durable = { item: PENDING, job: RUNNING, ...state };
@@ -827,12 +829,15 @@ function silentLibrary(
         },
         retry: async () => durable.job,
       }}
-      stream={{
-        subscribe(_project, current) {
-          listeners.add(current);
-          return () => listeners.delete(current);
-        },
-      }}
+      stream={
+        options.stream ?? {
+          subscribe(_project, current) {
+            listeners.add(current);
+            if (options.connecting) current.interrupted?.();
+            return () => listeners.delete(current);
+          },
+        }
+      }
       dedicated
     />,
   );
@@ -848,6 +853,11 @@ function silentLibrary(
     async advance(ms: number) {
       await act(async () => t.mock.timers.tick(ms));
       await settle();
+    },
+    async connection(change: "interrupted" | "reconcile") {
+      await act(async () => {
+        for (const current of listeners) current[change]?.();
+      });
     },
     async publish(event: Partial<JobEvent>) {
       await act(async () => {
@@ -1059,6 +1069,210 @@ test("one failed background read is silent, repeated failures alert, and lost ac
     const { jobs, rows } = library.reads;
     await library.advance(MAX_JOB_SILENCE_MS * 4);
     assert.deepEqual(library.reads, { jobs, rows });
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("nothing is read again while the stream is interrupted, and the reconnect reads once", async (t) => {
+  // The library joined a stream that was already open, so it heard nothing on subscribing.
+  const library = silentLibrary(t);
+  try {
+    await library.settle();
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.deepEqual(library.reads, { jobs: 1, rows: 1 });
+    await library.connection("interrupted");
+    for (let wait = 0; wait < 4; wait++) await library.advance(MAX_JOB_SILENCE_MS);
+    assert.deepEqual(library.reads, { jobs: 1, rows: 1 }, "silence means nothing without a stream");
+
+    await library.connection("reconcile");
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.deepEqual(library.reads, { jobs: 2, rows: 2 }, "the reconnect reads each once");
+
+    // Completed while the stream is open, but its event never arrives.
+    library.durable.job = { ...RUNNING, status: "Completed" };
+    library.durable.item = ITEM;
+    await library.advance(JOB_SILENCE_MS);
+    assert.ok(within(screen.getByRole("article")).getByText("Ready"));
+    const { jobs, rows } = library.reads;
+    await library.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.deepEqual(library.reads, { jobs, rows });
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("silence counts from the first open, and a drop before the reconnect read defers it", async (t) => {
+  const library = silentLibrary(t, {}, { connecting: true });
+  try {
+    await library.settle();
+    await library.advance(MAX_JOB_SILENCE_MS);
+    assert.deepEqual(library.reads, { jobs: 1, rows: 1 });
+    await library.connection("reconcile");
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.equal(library.reads.jobs, 1, "the first open follows the initial read");
+    await library.advance(1);
+    assert.equal(library.reads.jobs, 2);
+
+    await library.connection("interrupted");
+    await library.connection("reconcile");
+    await library.advance(100);
+    await library.connection("interrupted");
+    await library.advance(MAX_JOB_SILENCE_MS);
+    assert.equal(library.reads.jobs, 2);
+    await library.connection("reconcile");
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.equal(library.reads.jobs, 3);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("reads slower than the outage never overlap, and the reconnect still reads once", async (t) => {
+  const library = silentLibrary(t);
+  try {
+    await library.settle();
+    const answers: (() => void)[] = [];
+    let active = 0;
+    let most = 0;
+    library.durable.snapshot = () => {
+      most = Math.max(most, ++active);
+      const job = library.durable.job;
+      return new Promise((resolve) =>
+        answers.push(() => {
+          active--;
+          resolve(job);
+        }),
+      );
+    };
+    await library.advance(JOB_SILENCE_MS);
+    assert.deepEqual(library.reads, { jobs: 2, rows: 2 });
+    await library.connection("interrupted");
+    library.durable.job = { ...RUNNING, status: "Failed", reason: "processing_failed" };
+    await library.connection("reconcile");
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.equal(library.reads.jobs, 2, "the read from before the outage is still under way");
+    answers.shift()!();
+    await library.settle();
+    assert.equal(library.reads.jobs, 3, "its answer predates the reconnect, so one read follows");
+    await library.advance(JOB_SILENCE_MS * 2);
+    assert.equal(library.reads.jobs, 3, "a slow reconciling read is not repeated");
+    answers.shift()!();
+    await library.settle();
+    assert.ok(within(screen.getByRole("article")).getByText("Failed"));
+    assert.equal(most, 1);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("a slow row read is followed neither by silence nor during an outage", async (t) => {
+  const library = silentLibrary(t);
+  try {
+    await library.settle();
+    let answer: (() => void) | undefined;
+    library.durable.list = () =>
+      new Promise((done) => (answer = () => done({ ok: true, data: [PENDING] })));
+    await library.connection("interrupted");
+    await library.connection("reconcile");
+    await library.advance(200);
+    await library.advance(JOB_SILENCE_MS * 2);
+    answer!();
+    await library.settle();
+    assert.equal(library.reads.rows, 2, "a slow reconciling read is not repeated");
+
+    // Silence asks for a follow-up to a read under way, then the stream closes.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await library.advance(JOB_SILENCE_MS);
+    await library.connection("interrupted");
+    answer!();
+    await library.settle();
+    await library.advance(MAX_JOB_SILENCE_MS);
+    assert.equal(library.reads.rows, 3);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("silent reads still queued when the stream closes are left to the reconnect", async (t) => {
+  const items = Array.from({ length: 6 }, (_, index) => ({ ...PENDING, id: `source-${index}` }));
+  const requested: string[] = [];
+  let answers: (() => void)[] | undefined;
+  const library = silentLibrary(t, {
+    list: async () => ({ ok: true, data: items }),
+    snapshot: async (_project, id) => {
+      requested.push(id);
+      if (answers) await new Promise<void>((resolve) => answers!.push(resolve));
+      return { ...RUNNING, jobId: `job-${id}` };
+    },
+  });
+  try {
+    await library.settle();
+    assert.equal(requested.length, 6);
+    answers = [];
+    await library.advance(JOB_SILENCE_MS);
+    assert.equal(requested.length, 10, "four at a time");
+    await library.connection("interrupted");
+    const release = answers;
+    answers = undefined;
+    for (const answer of release) answer();
+    await library.settle();
+    await library.advance(MAX_JOB_SILENCE_MS);
+    assert.equal(requested.length, 10);
+    requested.length = 0;
+    await library.connection("reconcile");
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.deepEqual(
+      requested.sort(),
+      items.map((item) => item.id),
+    );
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("the library waits out a real transport outage and recovers on the reopened stream", async (t) => {
+  let online = true;
+  let opens = 0;
+  let body: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const stream = new ProjectJobEventStream({
+    getSnapshot: () => ({ status: "checking" }),
+    subscribe: () => () => {},
+    authenticatedFetch: async (_url, init) => {
+      if (!online) return new Response(null, { status: 503 });
+      opens++;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(opened) {
+            body = opened;
+            init?.signal?.addEventListener("abort", () => opened.error(new Error("aborted")));
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  const library = silentLibrary(t, {}, { stream });
+  try {
+    await library.settle();
+    await library.advance(250);
+    assert.equal(opens, 1);
+    const before = { ...library.reads };
+    online = false;
+    body!.close();
+    await library.settle();
+    library.durable.job = { ...RUNNING, status: "Completed" };
+    library.durable.item = ITEM;
+    // Refused attempts back off past the silence window.
+    for (let elapsed = 0; elapsed < JOB_SILENCE_MS * 4; elapsed += 250) await library.advance(250);
+    assert.deepEqual(library.reads, before);
+    online = true;
+    for (let elapsed = 0; elapsed < JOB_SILENCE_MS + 500; elapsed += 250)
+      await library.advance(250);
+    assert.equal(opens, 2);
+    assert.ok(within(screen.getByRole("article")).getByText("Ready"));
+    assert.equal(library.reads.rows, before.rows + 1);
+    assert.ok(library.reads.jobs <= before.jobs + 1);
   } finally {
     library.view.unmount();
   }
