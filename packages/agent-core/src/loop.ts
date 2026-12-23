@@ -1,10 +1,12 @@
 import {
   contentHash,
+  RunToolGuard,
   ToolError,
   type ToolExecutor,
   type ToolRegistry,
   type ToolCall,
   type ToolAuthority,
+  type ToolRejection,
 } from "@editagent/tool-sdk";
 import {
   editPlanJsonSchema,
@@ -17,6 +19,7 @@ import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
 import { packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
 import { executeAgentTool } from "./runtime.js";
+import { runToolGrant } from "./run-grant.js";
 import {
   ProviderError,
   estimatePrice,
@@ -46,6 +49,8 @@ export interface ControlledLoopDependencies {
   model: IStructuredOutputModel & IToolCallingModel;
   render: AgentRenderPort;
   prompts?: PromptRegistry;
+  /** Receives identities and a code only, never arguments. */
+  onToolRejected?: (rejection: ToolRejection) => void;
 }
 /** Only the separate non-production composition may call this driver. The
  * production consumer still invokes runInfrastructure with no escape hatch. */
@@ -97,6 +102,23 @@ export async function runControlledAgentLoop(
     if (run.state === "Pending") await runs.move(lease, "Observing");
     const actor = await runs.workerActor(lease),
       original = await runs.originalTimeline(lease);
+    const guard = new RunToolGuard(
+      runToolGrant(
+        id,
+        actor,
+        { projectId: run.projectId, timelineId: run.source.timelineId },
+        config,
+        original,
+      ),
+      deps.registry,
+      deps.authority,
+      deps.executor,
+      deps.onToolRejected,
+    );
+    // Every plan of this loop ends in a render, so a run without that permission stops here,
+    // before any model call or edit.
+    if (!guard.grant.permissions.includes("render"))
+      throw new PlanningError("CAPABILITY_UNAVAILABLE");
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
@@ -349,11 +371,9 @@ export async function runControlledAgentLoop(
       };
       signal.throwIfAborted();
       await runs.renew(lease);
-      await deps.authority.authorize(
-        tool,
-        deps.registry.lookup(step.tool, step.version).manifest.permissions,
-      );
-      if (!(await executeAgentTool(runs, lease, deps.executor, tool, signal, true))) {
+      // Before the durable step intent, so a rejected call leaves no trace of having started.
+      await guard.authorize(tool, signal);
+      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true))) {
         const current = await runs.get(actor, run.projectId, id);
         if (current.state !== "Executing") return;
         feedback.push("tool_rejected_without_timeline_commit");
@@ -365,6 +385,7 @@ export async function runControlledAgentLoop(
     if (run.state === "Executing") await runs.move(lease, "Rendering");
     run = await runs.workerView(lease);
     if (run.state === "Rendering") {
+      guard.requirePermission("render");
       const admission = await runs.beginRender(lease);
       session = await runs.loopSession(lease);
       renderJob = session.render_job_id;

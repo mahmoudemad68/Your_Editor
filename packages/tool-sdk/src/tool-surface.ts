@@ -1,0 +1,182 @@
+import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
+import { ToolError, type JsonSchema } from "./validation.js";
+
+/** What a string argument is allowed to be. There is deliberately no kind for free text, a
+ * path, a URL, a storage key or a command: a tool that needs one cannot pass this review. */
+export type ArgumentKind =
+  "asset" | "clip" | "caption" | "time_us" | "sha256" | "color" | "literal";
+export interface ReviewedTool {
+  readonly permissions: readonly ToolPermission[];
+  readonly mutating: boolean;
+  readonly mode: "in-process" | "remote";
+  /** Every string argument, by path. `*` stands for an array index. */
+  readonly arguments: Readonly<Record<string, ArgumentKind>>;
+}
+const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
+const media: Pick<ReviewedTool, "permissions" | "mutating" | "mode"> = {
+  permissions: ["project.read", "asset.read", "render.create"],
+  mutating: false,
+  mode: "remote",
+};
+const style: Readonly<Record<string, ArgumentKind>> = {
+  "/style/color": "color",
+  "/style/background": "color",
+  "/style/highlight": "color",
+  "/style/outline": "color",
+  "/style/font": "literal",
+  "/style/direction": "literal",
+  "/style/preset": "literal",
+};
+/** The complete tool surface, by exact name and version. Registering a tool does not make it
+ * available to an agent run: it needs a security-reviewed entry here first. See
+ * docs/security/agent-security-model.md before adding one. */
+export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string, ReviewedTool>([
+  [
+    "editing.trim-video@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: { "/clipId": "clip", "/startUs": "time_us", "/endUs": "time_us" },
+    },
+  ],
+  [
+    "editing.split-video@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: { "/clipId": "clip", "/atUs": "time_us" },
+    },
+  ],
+  [
+    "editing.concat-clips@1.0.0",
+    {
+      ...media,
+      arguments: {
+        "/clips/*/assetId": "asset",
+        "/clips/*/startUs": "time_us",
+        "/clips/*/endUs": "time_us",
+      },
+    },
+  ],
+  ["editing.crop-video@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
+  ["editing.resize-video@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
+  ["editing.change-speed@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
+  ["editing.normalize-audio@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
+  [
+    "editing.add-caption@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/assetId": "asset",
+        "/sourceSha256": "sha256",
+        "/analysisSha256": "sha256",
+        ...style,
+      },
+    },
+  ],
+  [
+    "editing.update-caption-style@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: { "/captionId": "caption", ...style },
+    },
+  ],
+]);
+
+const END = "$(?![\\s\\S])";
+const hex = (n: number) => "[a-f0-9]".repeat(n);
+const UUID = `^${hex(8)}-${hex(4)}-7${hex(3)}-[89ab]${hex(3)}-${hex(12)}$`;
+const TIME = `^0${END}|^[1-9]${END}|^[1-9][0-9]+${END}`;
+const COLOR = `^#${hex(6)}${END}`;
+/** The declared kind has to be what the schema enforces, not only what the entry claims. */
+function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
+  const pattern =
+    typeof node.pattern === "string" ? node.pattern.replaceAll("[0-9a-f]", "[a-f0-9]") : null;
+  const exactly = (length: number) => node.minLength === length && node.maxLength === length;
+  switch (kind) {
+    case "asset":
+    case "clip":
+    case "caption":
+      return exactly(36) && pattern === UUID;
+    case "time_us":
+      return pattern === TIME && (node.maxLength as number) <= 16;
+    case "sha256":
+      return exactly(64) && pattern === `^[a-f0-9]+${END}`;
+    case "color":
+      return exactly(7) && pattern === COLOR;
+    case "literal":
+      return (
+        typeof node.const === "string" ||
+        (Array.isArray(node.enum) && node.enum.every((v) => typeof v === "string"))
+      );
+  }
+}
+function stringArguments(
+  node: JsonSchema,
+  path = "",
+  found = new Map<string, JsonSchema>(),
+): ReadonlyMap<string, JsonSchema> {
+  if (node.type === "string") found.set(path, node);
+  for (const [key, child] of Object.entries((node.properties ?? {}) as Record<string, JsonSchema>))
+    stringArguments(child, `${path}/${key}`, found);
+  if (node.items) stringArguments(node.items as JsonSchema, `${path}/*`, found);
+  return found;
+}
+/** Reasons why a registered tool is outside the reviewed surface. Empty means reviewed. */
+export function reviewTool(tool: RegisteredTool): readonly string[] {
+  const m = tool.manifest,
+    key = `${m.name}@${m.version}`,
+    reviewed = REVIEWED_TOOLS.get(key);
+  if (!reviewed) return [`${key}: not a reviewed tool`];
+  const problems: string[] = [];
+  if ([...m.permissions].sort().join() !== [...reviewed.permissions].sort().join())
+    problems.push(`${key}: permissions differ from the review`);
+  if (m.mutating !== reviewed.mutating || tool.binding.mode !== reviewed.mode)
+    problems.push(`${key}: effect or binding differs from the review`);
+  const actual = stringArguments(m.inputSchema);
+  for (const [path, node] of actual) {
+    const kind = Object.hasOwn(reviewed.arguments, path) ? reviewed.arguments[path] : undefined;
+    if (!kind) problems.push(`${key}: ${path} is an unreviewed string argument`);
+    else if (!matchesKind(node, kind)) problems.push(`${key}: ${path} is not a closed ${kind}`);
+  }
+  for (const path of Object.keys(reviewed.arguments))
+    if (!actual.has(path)) problems.push(`${key}: ${path} is missing from the schema`);
+  return problems;
+}
+export function reviewToolSurface(registry: ToolRegistry): readonly string[] {
+  return registry.discover().flatMap((m) => reviewTool(registry.lookup(m.name, m.version)));
+}
+/** Composition-root check. An agent process refuses to start with an unreviewed tool. */
+export function assertReviewedToolSurface(registry: ToolRegistry): void {
+  const problems = reviewToolSurface(registry);
+  if (problems.length) throw new ToolError("invalid_manifest", problems.join("; "));
+}
+/** Project resources named by a schema-validated input, found by reviewed path. */
+export function argumentReferences(
+  tool: RegisteredTool,
+  input: unknown,
+): Readonly<Record<"asset" | "clip" | "caption", readonly string[]>> {
+  const found = { asset: new Set<string>(), clip: new Set<string>(), caption: new Set<string>() };
+  const collect = (value: unknown, path: readonly string[], kind: keyof typeof found): void => {
+    const [head, ...rest] = path;
+    if (head === undefined) {
+      if (typeof value !== "string") throw new ToolError("denied");
+      found[kind].add(value);
+    } else if (head === "*") {
+      if (!Array.isArray(value)) throw new ToolError("denied");
+      for (const item of value) collect(item, rest, kind);
+    } else collect((value as Record<string, unknown>)[head], rest, kind);
+  };
+  const reviewed = REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`);
+  if (!reviewed) throw new ToolError("denied");
+  for (const [path, kind] of Object.entries(reviewed.arguments))
+    if (kind === "asset" || kind === "clip" || kind === "caption")
+      collect(input, path.split("/").slice(1), kind);
+  return { asset: [...found.asset], clip: [...found.clip], caption: [...found.caption] };
+}
