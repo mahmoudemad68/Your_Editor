@@ -1,9 +1,12 @@
 import {
+  isRenderOutputFailure,
   Timeline,
   type IObjectStorage,
   type JobStatus,
   type ProjectId,
   type ProjectRepository,
+  type RenderOutputFailure,
+  type RenderProfile,
   type UserId,
 } from "@editagent/domain";
 import { TimelineConflict, TimelineEditor } from "./timeline-editor.js";
@@ -15,9 +18,28 @@ export interface TimelineRenderSnapshot {
   readonly status: JobStatus;
   readonly attempt: number;
   readonly updatedAt: string;
+  /** Null for renders admitted before profiles existed. */
+  readonly profile: RenderProfile | null;
+  /** The timeline version this render was made from; compare with the editor's `stateSha256`. */
+  readonly stateSha256: string;
+  /** Set only on a failed render. Closed codes; worker messages are never exposed. */
+  readonly failureReason: RenderOutputFailure | "render_failed" | null;
+}
+/** The stored reason may be an internal message, and a retrying job already has one. */
+export function publicFailureReason(
+  status: JobStatus,
+  stored: string | null,
+): TimelineRenderSnapshot["failureReason"] {
+  if (status !== "Failed") return null;
+  return isRenderOutputFailure(stored) ? stored : "render_failed";
 }
 export interface TimelineRenderJobs {
-  enqueue(actor: UserId, timeline: Timeline, requestId: string): Promise<TimelineRenderSnapshot>;
+  enqueue(
+    actor: UserId,
+    timeline: Timeline,
+    requestId: string,
+    profile: RenderProfile,
+  ): Promise<TimelineRenderSnapshot>;
   read(
     project: ProjectId,
     id: string,
@@ -58,11 +80,12 @@ export class TimelineExports {
     timeline: string,
     expectedSha256: string,
     requestId: string,
+    profile: RenderProfile = "final",
   ) {
     await this.access(actor, project, true);
     const stored = await this.editor.read(actor, project, timeline);
     if (stored.stateSha256 !== expectedSha256) throw new TimelineConflict();
-    return this.jobs.enqueue(actor, Timeline.restore(stored.timeline), requestId);
+    return this.jobs.enqueue(actor, Timeline.restore(stored.timeline), requestId, profile);
   }
 
   async read(actor: UserId, project: ProjectId, id: string) {

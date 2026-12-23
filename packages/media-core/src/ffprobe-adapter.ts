@@ -21,6 +21,13 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576;
 const MAX_TIMEOUT_MS = 600_000;
 
+/** A failed ffprobe process. No exit code means that it was killed or could not be started. */
+export class FFprobeExitError extends MediaProbeError {
+  constructor(readonly exitCode: number | null) {
+    super("exit");
+  }
+}
+
 export interface FFprobeAdapterOptions {
   readonly executable?: string;
   readonly timeoutMs?: number;
@@ -421,11 +428,11 @@ function runFfprobe(
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch {
-      reject(new MediaProbeError("exit"));
+      reject(new FFprobeExitError(null));
       return;
     }
     if (child.stdout === null || child.stderr === null) {
-      reject(new MediaProbeError("exit"));
+      reject(new FFprobeExitError(null));
       return;
     }
     const stdoutStream = child.stdout;
@@ -479,7 +486,9 @@ function runFfprobe(
     stdoutStream.on("error", () => undefined);
     stderrStream.on("error", () => undefined);
     child.on("error", (error: NodeJS.ErrnoException) => {
-      finish(new MediaProbeError(error.code === "ENOENT" ? "not_found" : "exit"));
+      finish(
+        error.code === "ENOENT" ? new MediaProbeError("not_found") : new FFprobeExitError(null),
+      );
     });
     child.on("close", (code) => {
       if (signal?.aborted) {
@@ -495,7 +504,7 @@ function runFfprobe(
         return;
       }
       if (code !== 0) {
-        finish(new MediaProbeError("exit"));
+        finish(new FFprobeExitError(code));
         return;
       }
       finish(undefined, Buffer.concat(stdout));

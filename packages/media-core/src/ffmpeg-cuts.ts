@@ -7,6 +7,8 @@ import {
 
 export interface CutSegment {
   readonly path?: string;
+  /** Sound source when it differs from `path`, e.g. a silent proxy with the original's audio. */
+  readonly audioPath?: string;
   readonly fromFrame: number;
   readonly frames: number;
   readonly sourceStartUs?: bigint;
@@ -21,6 +23,13 @@ export interface CutRenderRecipe {
   readonly totalFrames: number;
   readonly background: string;
   readonly output: string;
+  readonly encoder?: CutEncoder;
+}
+/** Closed x264 settings chosen by the render worker's profile table. */
+export interface CutEncoder {
+  readonly preset: "superfast" | "veryfast" | "fast";
+  readonly crf: number;
+  readonly maxRateKbps?: number;
 }
 /** Fixed trusted recipe, not a public filter-string or filesystem capability. */
 export function buildCutRenderArgs(r: CutRenderRecipe): readonly string[] {
@@ -45,8 +54,27 @@ export function buildCutRenderArgs(r: CutRenderRecipe): readonly string[] {
   // Each media segment owns a demuxer/decoder, including repeated/backward
   // references. Multiple atrim branches on one input pad share consumption and
   // may reach EOF while another branch still needs earlier samples.
-  const inputs = r.segments.flatMap((s) => (s.path ? [localMediaPath(s.path)] : []));
-  if (inputs.length > 8) throw new Error("Cut input budget exceeded.");
+  const media = r.segments.filter((s) => s.path !== undefined);
+  if (media.length > 8) throw new Error("Cut input budget exceeded.");
+  if (r.segments.some((s) => s.audioPath !== undefined && (!s.path || !s.hasAudio)))
+    throw new Error("Invalid cut audio source.");
+  const inputs = media.flatMap((s) => [
+    localMediaPath(s.path!),
+    ...(s.audioPath === undefined ? [] : [localMediaPath(s.audioPath)]),
+  ]);
+  const encoder = r.encoder ?? { preset: "veryfast", crf: 23 };
+  if (!["superfast", "veryfast", "fast"].includes(encoder.preset))
+    throw new Error("Invalid cut encoder preset.");
+  const crf = boundedNumber(encoder.crf, 16, 32, true);
+  const rateLimit =
+    encoder.maxRateKbps === undefined
+      ? []
+      : [
+          "-maxrate",
+          `${boundedNumber(encoder.maxRateKbps, 500, 20000, true)}k`,
+          "-bufsize",
+          `${encoder.maxRateKbps * 2}k`,
+        ];
   const audio = r.segments.some((s) => s.hasAudio),
     color = `0x${r.background.slice(1)}`,
     fps = `${n}/${d}`;
@@ -94,6 +122,7 @@ export function buildCutRenderArgs(r: CutRenderRecipe): readonly string[] {
     const duration = secondsFromUs(durationUs),
       samples = sampleAt(cursor) - sampleAt(s.fromFrame);
     const input = s.path ? nextInput++ : -1;
+    const audioInput = s.audioPath === undefined ? input : nextInput++;
     let sourceStartSample = 0n,
       sourceEndSample = 0n;
     if (input >= 0) {
@@ -134,7 +163,7 @@ export function buildCutRenderArgs(r: CutRenderRecipe): readonly string[] {
       // duration-limited. A rounded duration can underfill cumulative boundaries.
       graph.push(
         input >= 0 && s.hasAudio
-          ? `[${input}:a:0]aresample=async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start_sample=${sourceStartSample}:end_sample=${sourceEndSample},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=end_sample=${samples},asetpts=N/SR/TB${fades}[a${index}]`
+          ? `[${audioInput}:a:0]aresample=async=1:first_pts=0,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=start_sample=${sourceStartSample}:end_sample=${sourceEndSample},asetpts=PTS-STARTPTS,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,atrim=end_sample=${samples},asetpts=N/SR/TB${fades}[a${index}]`
           : `anullsrc=r=48000:cl=stereo,atrim=end_sample=${samples},asetpts=N/SR/TB${fades}[a${index}]`,
       );
     }
@@ -167,9 +196,10 @@ export function buildCutRenderArgs(r: CutRenderRecipe): readonly string[] {
     "-pix_fmt",
     "yuv420p",
     "-preset",
-    "veryfast",
+    encoder.preset,
     "-crf",
-    "23",
+    String(crf),
+    ...rateLimit,
     "-threads",
     "2",
     "-r",

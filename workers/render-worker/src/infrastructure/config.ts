@@ -17,7 +17,7 @@ export function loadRenderWorkerConfig(env: EnvSource = process.env): StorageWor
   const base = parseRenderWorkerConfig(env);
   const timeout =
     env["EDITAGENT_RENDER_TIMEOUT_MS"] === undefined
-      ? 300000
+      ? 600000
       : Number(env["EDITAGENT_RENDER_TIMEOUT_MS"]);
   const renderQueue = env["EDITAGENT_RENDER_QUEUE"] ?? "render-remotion-v1";
   if (
