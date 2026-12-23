@@ -49,6 +49,7 @@ export class MultipartUploads {
     private readonly presignTtlSeconds: number,
     publication?: UploadPublication,
     analysis?: AnalysisReader,
+    reanalysisNotRequested?: (mediaAssetId: string) => void,
   ) {
     this.completeMedia = new CompleteMediaUpload(
       projects,
@@ -58,6 +59,7 @@ export class MultipartUploads {
       clock,
       publication,
       analysis,
+      reanalysisNotRequested,
     );
   }
   async start(

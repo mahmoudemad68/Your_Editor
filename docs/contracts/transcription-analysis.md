@@ -59,6 +59,11 @@ captions pin stay unchanged. Otherwise only the analyzers whose identity changed
 one new generation with the current settings. Changing a version does not reanalyse
 anything by itself; the next request does.
 
+The upload does not depend on that request. The asset is already stored when it is made,
+so if the database cannot record it in time, the API still returns the stored asset and
+logs `media.reanalysis.not_requested` with the asset ID. Existing results stay as they
+are, and the next duplicate upload asks again.
+
 Each task stores an immutable `identity_sha256`, computed before dispatch over:
 
 - the project, the asset's verified source SHA-256 and its duration;

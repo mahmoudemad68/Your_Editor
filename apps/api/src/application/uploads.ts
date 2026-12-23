@@ -15,6 +15,7 @@ import {
 } from "@editagent/domain";
 import { type AnalysisReader } from "@editagent/analysis-core";
 import { type Clock, type MediaAssetIdGenerator } from "./clock.js";
+import { DatabaseUnavailable } from "./database-unavailable.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
 import {
   ObjectStorageUnavailable,
@@ -156,6 +157,7 @@ export class CompleteMediaUpload {
     private readonly clock: Clock,
     private readonly publication?: UploadPublication,
     private readonly analysis?: AnalysisReader,
+    private readonly reanalysisNotRequested?: (mediaAssetId: string) => void,
   ) {}
 
   async execute(
@@ -213,8 +215,17 @@ export class CompleteMediaUpload {
     return asset;
   }
 
-  /** An accepted duplicate is a second analysis request. Current results are reused. */
+  /**
+   * An accepted duplicate is a second analysis request. Current results are reused.
+   * The upload is already stored, so a database that cannot record the request in time
+   * does not fail it. The stored analysis stays, and the next duplicate asks again.
+   */
   async requestReanalysis(asset: MediaAsset, actorUserId: UserId): Promise<void> {
-    await this.analysis?.requestReanalysis?.(asset.id, asset.projectId, actorUserId);
+    try {
+      await this.analysis?.requestReanalysis?.(asset.id, asset.projectId, actorUserId);
+    } catch (error) {
+      if (!(error instanceof DatabaseUnavailable)) throw error;
+      this.reanalysisNotRequested?.(asset.id);
+    }
   }
 }
