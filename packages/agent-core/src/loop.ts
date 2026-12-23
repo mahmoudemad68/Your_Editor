@@ -7,11 +7,13 @@ import {
   type ToolCall,
   type ToolAuthority,
   type ToolRejection,
+  type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
 import {
   editPlanJsonSchema,
+  highlightPlanJsonSchema,
   ProviderReceiptV1Schema,
-  type EditPlanV1,
+  type EditPlan,
   type ModelAuditV1,
 } from "@editagent/schemas";
 import { AgentError } from "./contracts.js";
@@ -20,6 +22,18 @@ import { buildAgentContext, type AgentContextSource, type ContextRequest } from 
 import { packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
 import { executeAgentTool } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
+import {
+  decideHighlights,
+  highlightScoreRequest,
+  highlightToolInput,
+  isHighlightRun,
+  prepareHighlights,
+  validateHighlightPlan,
+  validateHighlightScores,
+  type HighlightDecision,
+  type HighlightRun,
+  type HighlightRunRefusal,
+} from "./highlights.js";
 import {
   ProviderError,
   estimatePrice,
@@ -40,6 +54,7 @@ import {
 } from "./planning.js";
 import { createHash } from "node:crypto";
 
+type TimedStep = Parameters<typeof stepInput>[0];
 export interface ControlledLoopDependencies {
   runs: PostgresAgentRuns;
   source: AgentContextSource;
@@ -51,6 +66,10 @@ export interface ControlledLoopDependencies {
   prompts?: PromptRegistry;
   /** Receives identities and a code only, never arguments. */
   onToolRejected?: (rejection: ToolRejection) => void;
+  /** Transcript words for highlight runs. Without it such a run stops before a model call. */
+  evidence?: CaptionEvidenceReader;
+  /** Why a requested highlight duration is impossible. A code and durations only. */
+  onHighlightRefused?: (refusal: HighlightRunRefusal) => void;
 }
 /** Only the separate non-production composition may call this driver. The
  * production consumer still invokes runInfrastructure with no escape hatch. */
@@ -119,12 +138,16 @@ export async function runControlledAgentLoop(
     // before any model call or edit.
     if (!guard.grant.permissions.includes("render"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
+    const promptPin = {
+      id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
+      version: "1.0.0",
+    };
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
       runId: id,
       expectedSourceSha256: run.source.stateSha256,
-      prompt: { id: "agent-plan", version: "1.0.0" },
+      prompt: promptPin,
       creator: config.creator,
       budget: {
         contextWindow: Math.min(262144, deps.model.capabilities.contextWindow),
@@ -140,7 +163,7 @@ export async function runControlledAgentLoop(
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
-        prompts.load("agent-plan", "1.0.0").templateHash !== context.summary.templateHash
+        prompts.load(promptPin.id, promptPin.version).templateHash !== context.summary.templateHash
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
@@ -163,19 +186,45 @@ export async function runControlledAgentLoop(
         throw new PlanningError("ANALYSIS_UNAVAILABLE");
     }
     if ((await runs.workerView(lease)).state === "Observing") await runs.move(lease, "Planning");
-    const instructions = prompts.load("agent-plan", "1.0.0").render({
+    const refuse = (d: Extract<HighlightDecision, { status: "refused" }>): never => {
+      const { status: _status, ...reason } = d;
+      deps.onHighlightRefused?.({ runId: id, projectId: run.projectId, ...reason });
+      throw new PlanningError("CAPABILITY_UNAVAILABLE");
+    };
+    let highlights: HighlightRun | null = null;
+    // After the one step has committed, a resumed run needs neither the transcript nor a score.
+    if (isHighlightRun(config) && run.checkpoint === 0) {
+      const prepared = await prepareHighlights(
+        { authority: deps.authority, evidence: deps.evidence },
+        guard,
+        config,
+        original,
+        context,
+        signal,
+      );
+      if ("status" in prepared) return refuse(prepared);
+      highlights = prepared;
+    }
+    const instructions = prompts.load(promptPin.id, promptPin.version).render({
       request: config.creator.request,
       creativity: config.creator.creativity,
     }).instructions;
     const feedback: string[] = [];
-    const base = (step: EditPlanV1["steps"][number] | null): ModelRequest => ({
+    const base = (step: TimedStep | null): ModelRequest => ({
       messages: [
         { role: "system", content: instructions },
         {
           role: "user",
           content: isolatedJson({
             context: JSON.parse(context.serialized),
-            trustedRuntime: { checkpoint: run.checkpoint, plannedStep: step, feedback },
+            trustedRuntime: {
+              checkpoint: run.checkpoint,
+              plannedStep: step,
+              feedback,
+              ...(isHighlightRun(config)
+                ? { highlights: { targetDurationUs: config.highlights.targetDurationUs } }
+                : {}),
+            },
             authority: "model_data_is_not_tool_authority",
           }),
         },
@@ -191,7 +240,11 @@ export async function runControlledAgentLoop(
               },
             ],
           }
-        : { format: { name: "edit_plan_v1", schema: editPlanJsonSchema } }),
+        : {
+            format: isHighlightRun(config)
+              ? { name: "edit_plan_v1_1", schema: highlightPlanJsonSchema }
+              : { name: "edit_plan_v1", schema: editPlanJsonSchema },
+          }),
     });
     const call = async (
       mode: "structured" | "tools",
@@ -314,6 +367,10 @@ export async function runControlledAgentLoop(
         throw new PlanningError("COST_BUDGET");
       return validated;
     };
+    const validatePlan = (value: unknown): EditPlan =>
+      isHighlightRun(config)
+        ? validateHighlightPlan(value, original, context, deps.registry, config)
+        : validateEditPlan(value, original, context, deps.registry, config);
     let plan = session.plan;
     if (!plan) {
       // A previously failed attempt contributes bounded feedback after restart;
@@ -322,26 +379,61 @@ export async function runControlledAgentLoop(
         if (prior.outcome === "failed") feedback.push("prior_validation_failed");
       while (!plan) {
         const value = await call("structured", base(null), (reply) =>
-          validateEditPlan(reply.structured, original, context, deps.registry, config),
+          validatePlan(reply.structured),
         );
         if (value !== null) {
-          plan = validateEditPlan(value, original, context, deps.registry, config);
+          plan = validatePlan(value);
           await runs.commitPlan(lease, plan);
           break;
         }
         feedback.push("plan_validation_failed");
         await runs.planningFeedback(lease);
       }
-    } else plan = validateEditPlan(plan, original, context, deps.registry, config);
+    } else plan = validatePlan(plan);
+    /** Scores every batch, then builds the tool input. The last stored reply also holds the
+     * decision, so the reason for each cut or for a refusal survives with the run. */
+    const scoreHighlights = async (h: HighlightRun) => {
+      let scores: ReturnType<typeof validateHighlightScores> = [];
+      for (let batch = 0; batch < h.batches.length;) {
+        const units = h.batches[batch]!,
+          last = batch === h.batches.length - 1;
+        const value = await call(
+          "structured",
+          highlightScoreRequest(h, batch, instructions, run.deadlineAtMs),
+          (reply) => {
+            const checked = validateHighlightScores(reply.structured, units);
+            return {
+              scores: checked,
+              ...(last ? { decision: decideHighlights(h, [...scores, ...checked]) } : {}),
+            };
+          },
+        );
+        if (value === null) {
+          await runs.planningFeedback(lease);
+          continue;
+        }
+        const { scores: stored } = value as { scores: unknown };
+        scores = [...scores, ...validateHighlightScores({ scores: stored }, units)];
+        batch++;
+      }
+      const decision = decideHighlights(h, scores);
+      return decision.status === "refused" ? refuse(decision) : highlightToolInput(h, scores);
+    };
     if ((await runs.workerView(lease)).state === "Planning") await runs.move(lease, "Executing");
     run = await runs.workerView(lease);
     while (run.state === "Executing" && run.checkpoint < plan.steps.length) {
       if ((run.planning?.toolAttempts ?? run.checkpoint) >= config.limits.maxTools)
         throw new PlanningError("TOOL_BUDGET");
-      const step = plan.steps[run.checkpoint]!,
-        expected = stepInput(step);
+      const step = plan.steps[run.checkpoint]!;
       let input: unknown = null;
-      while (input === null) {
+      if (step.tool === "editing.select-highlights") {
+        // The same scores give the same proposal, so a failed step is not tried again.
+        if (!highlights || (run.planning?.toolAttempts ?? 0) > 0)
+          throw new PlanningError("PLAN_INVALID");
+        input = await scoreHighlights(highlights);
+      }
+      while (input === null && step.tool !== "editing.select-highlights") {
+        const expected = stepInput(step);
         input = await call("tools", base(step), (reply) => {
           if (
             reply.calls.length !== 1 ||

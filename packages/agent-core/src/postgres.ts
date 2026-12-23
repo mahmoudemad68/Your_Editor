@@ -20,11 +20,11 @@ import {
   AgentAuditPageSchema,
   type ModelAuditV1,
   type PlanningStop,
-  LoopConfigurationV1Schema,
-  EditPlanV1Schema,
+  LoopConfigurationSchema,
+  EditPlanSchema,
   ModelAuditV1Schema,
-  type LoopConfigurationV1,
-  type EditPlanV1,
+  type LoopConfiguration,
+  type EditPlan,
 } from "@editagent/schemas";
 import {
   AgentError,
@@ -38,6 +38,7 @@ import {
   type AuditPage,
   type AgentExport,
 } from "./contracts.js";
+import { checkedStepCommands } from "./step-commands.js";
 
 type Row = {
   id: string;
@@ -78,10 +79,10 @@ export interface StepIntent {
   inputSha256: string;
 }
 export interface LoopSession {
-  configuration: LoopConfigurationV1;
+  configuration: LoopConfiguration;
   profile_sha256: string;
   context_snapshot: Extract<ContextResult, { ok: true }> | null;
-  plan: EditPlanV1 | null;
+  plan: EditPlan | null;
   plan_sha256: string | null;
   render_receipt_id: string | null;
   render_job_id: string | null;
@@ -506,7 +507,7 @@ export class PostgresAgentRuns implements AgentApi {
   ): Promise<void> {
     this.requireControlledReplay();
     if (!/^[a-f0-9]{64}$/.test(profileSha256)) throw new AgentError("forbidden");
-    const configuration = LoopConfigurationV1Schema.parse(input);
+    const configuration = LoopConfigurationSchema.parse(input);
     await this.tx(async (db) => {
       await this.access(db, actor, project, true);
       const row = await this.locked(db, id);
@@ -542,8 +543,8 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<LoopSession>("SELECT * FROM agent_loop_sessions WHERE run_id=$1", [row.id])
       ).rows[0];
       if (!result) throw new AgentError("conflict");
-      LoopConfigurationV1Schema.parse(result.configuration);
-      if (result.plan !== null) EditPlanV1Schema.parse(result.plan);
+      LoopConfigurationSchema.parse(result.configuration);
+      if (result.plan !== null) EditPlanSchema.parse(result.plan);
       return result;
     });
   }
@@ -700,7 +701,7 @@ export class PostgresAgentRuns implements AgentApi {
     });
   }
   async commitPlan(lease: RunLease, input: unknown): Promise<void> {
-    const plan = EditPlanV1Schema.parse(input);
+    const plan = EditPlanSchema.parse(input);
     await this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       if (
@@ -819,7 +820,7 @@ export class PostgresAgentRuns implements AgentApi {
     version: string,
     input: unknown,
   ): Promise<StepIntent | null> {
-    if (!/^editing\.(trim-video|split-video)$/.test(name) || version !== "1.0.0")
+    if (!/^editing\.(trim-video|split-video|select-highlights)$/.test(name) || version !== "1.0.0")
       throw new AgentError("invalid_input");
     const inputSha256 = contentHash(input);
     return this.tx(async (db) => {
@@ -938,12 +939,7 @@ export class PostgresAgentRuns implements AgentApi {
       )
         throw new AgentError("conflict");
       const output = result.output as { basisSha256?: unknown };
-      if (
-        !row.source_timeline_id ||
-        !output ||
-        typeof output.basisSha256 !== "string" ||
-        result.commands.length !== 1
-      )
+      if (!row.source_timeline_id || !output || typeof output.basisSha256 !== "string")
         throw new AgentError("invalid_input");
       const stored = (
         await db.query<{ snapshot: unknown; state_sha256: string }>(
@@ -959,15 +955,9 @@ export class PostgresAgentRuns implements AgentApi {
       )
         throw new AgentError("conflict");
       let timeline = Timeline.restore(stored.snapshot);
-      const commands = result.commands.map(parseCommand);
+      const commands = checkedStepCommands(step.name, step.receiptId, result.commands);
       for (const command of commands) {
-        if (
-          command.timelineId !== row.source_timeline_id ||
-          (step.name === "editing.trim-video"
-            ? command.type !== "TrimClip"
-            : command.type !== "SplitClip")
-        )
-          throw new AgentError("invalid_input");
+        if (command.timelineId !== row.source_timeline_id) throw new AgentError("invalid_input");
         timeline = applyCommand(timeline, command).timeline;
       }
       const snapshot = timeline.toSnapshot(),
@@ -1098,7 +1088,7 @@ export class PostgresAgentRuns implements AgentApi {
       await this.transition(db, row, "Failed", "TOOL_FAILED");
     });
   }
-  /** Only confirmed failed/rejected, cleaned-up trim/split proposals may be
+  /** Only confirmed failed/rejected, cleaned-up timeline proposals may be
    * retried with a NEW receipt. Successful or uncertain effects never qualify. */
   async rejectToolAndContinue(lease: RunLease): Promise<boolean> {
     return this.tx(async (db) => {
