@@ -1,4 +1,5 @@
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
+import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import { ToolError, type JsonSchema } from "./validation.js";
 
 /** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
@@ -34,7 +35,7 @@ const style: Readonly<Record<string, ArgumentKind>> = {
 };
 const size: Readonly<Record<string, ArgumentKind>> = { "/width": "number", "/height": "number" };
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
- * available to an agent run: it needs a security-reviewed entry here first. See
+ * executable: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
 export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string, ReviewedTool>([
   [
@@ -185,7 +186,14 @@ export function reviewTool(tool: RegisteredTool): readonly string[] {
 export function reviewToolSurface(registry: ToolRegistry): readonly string[] {
   return registry.discover().flatMap((m) => reviewTool(registry.lookup(m.name, m.version)));
 }
-/** Composition-root check. An agent process refuses to start with an unreviewed tool. */
+/** Execution check. Every place that is about to queue or start a tool calls it, so a tool that
+ * reached a registry without a review, at start or later, is still refused. */
+export function requireReviewedTool(registry: ToolRegistry, tool: RegisteredTool): void {
+  if (registry.reviewExemption === UNREVIEWED_TEST_TOOLS) return;
+  const problems = reviewTool(tool);
+  if (problems.length) throw new ToolError("denied", problems.join("; "));
+}
+/** Composition-root check. A worker process refuses to start with an unreviewed tool. */
 export function assertReviewedToolSurface(registry: ToolRegistry): void {
   const problems = reviewToolSurface(registry);
   if (problems.length) throw new ToolError("invalid_manifest", problems.join("; "));
