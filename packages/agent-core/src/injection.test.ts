@@ -679,6 +679,22 @@ test("US-309: the loop proposes, commits and renders filler, repetition and expl
   );
 });
 
+test("the context names only the tools of the run, so trim and split runs keep theirs", async () => {
+  const tools = (w: ReturnType<typeof world>) =>
+    (
+      JSON.parse(w.requests[0]!.messages.at(-1)!.content) as {
+        context: { authorizedTools: { name: string }[] };
+      }
+    ).context.authorizedTools.map((t) => t.name);
+  const edits = world();
+  await edits.start();
+  assert.deepEqual(tools(edits), ["editing.split-video", "editing.trim-video"]);
+  const removal = await runRemoval(
+    removing([{ startUs: "200000", endUs: "400000", source: "filler" }]),
+  );
+  assert.deepEqual(tools(removal), ["editing.remove-ranges"]);
+});
+
 test("CP2 NOT_MET: a silence removal is refused with a typed, audited stop and no effect", async (t) => {
   const filler = { startUs: "200000", endUs: "400000", source: "filler" };
   for (const [name, ranges] of [

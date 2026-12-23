@@ -138,11 +138,23 @@ export async function runControlledAgentLoop(
         toolMargin: 4096,
       },
     };
+    // The model sees only the tools this run was granted, not every tool the worker pins.
+    const source: AgentContextSource = {
+      withSnapshot: (request, read) =>
+        deps.source.withSnapshot(request, (s) =>
+          read({
+            ...s,
+            tools: s.tools.filter((t) =>
+              guard.grant.tools.some((g) => g.name === t.name && g.version === t.version),
+            ),
+          }),
+        ),
+    };
     const prompts = deps.prompts ?? packagedPrompts();
     let context = session.context_snapshot;
     if (context) {
       // Freeze observations for reproducibility, but never cache authorization.
-      await deps.source.withSnapshot(contextRequest, () => undefined);
+      await source.withSnapshot(contextRequest, () => undefined);
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
@@ -150,7 +162,7 @@ export async function runControlledAgentLoop(
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
-      const built = await buildAgentContext(deps.source, prompts, contextRequest);
+      const built = await buildAgentContext(source, prompts, contextRequest);
       if (!built.ok)
         throw new PlanningError(
           built.error === "budget_exceeded" ? "TOKEN_BUDGET" : "ANALYSIS_UNAVAILABLE",
