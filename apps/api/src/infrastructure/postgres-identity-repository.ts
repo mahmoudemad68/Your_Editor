@@ -15,7 +15,7 @@ import {
 } from "@editagent/domain";
 import { type Pool, type PoolClient } from "pg";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
-import { beginWithBudget } from "./database-pool.js";
+import { beginWithBudget, changeBudget, type TransactionBudget } from "./database-pool.js";
 
 interface UserRow {
   id: string;
@@ -235,12 +235,17 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
     }
   }
 
-  async endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void> {
+  async endOwnedSession(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    remainingMs?: () => number,
+  ): Promise<void> {
     const client = await this.pool.connect();
     try {
-      await beginWithBudget(client, REVOCATION_BUDGET);
+      await beginWithBudget(client, revocationBudget(remainingMs));
       await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
-      await revokeLineage(client, sessionId, userId, now);
+      await revokeLineage(client, sessionId, userId, now, remainingMs);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -322,10 +327,11 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
     sessionId: string,
     now: bigint,
     presentedSecretHash: string,
+    remainingMs?: () => number,
   ): Promise<"ended" | "rejected"> {
     const client = await this.pool.connect();
     try {
-      await beginWithBudget(client, REVOCATION_BUDGET);
+      await beginWithBudget(client, revocationBudget(remainingMs));
       const preview = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [
         sessionId,
       ]);
@@ -341,7 +347,7 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
         await client.query("COMMIT");
         return "rejected";
       }
-      await revokeLineage(client, current.id, current.user_id, now);
+      await revokeLineage(client, current.id, current.user_id, now, remainingMs);
       await client.query("COMMIT");
       return "ended";
     } catch (error) {
@@ -383,6 +389,14 @@ const BEGIN_FENCED_WRITE = `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY;
  * statement limit is longer still, so the lock limit is the one that ends a wait.
  */
 const REVOCATION_BUDGET = { lockTimeoutMs: 5_000, statementTimeoutMs: 6_000 };
+
+/** The same limits, cut to the time the caller has left for waiting. */
+function revocationBudget(remainingMs?: () => number): TransactionBudget {
+  if (remainingMs === undefined) return REVOCATION_BUDGET;
+  const lockTimeoutMs = Math.min(REVOCATION_BUDGET.lockTimeoutMs, Math.floor(remainingMs()));
+  if (lockTimeoutMs < 1) throw new DatabaseUnavailable(new Error("No time left for a lock."));
+  return { lockTimeoutMs, statementTimeoutMs: lockTimeoutMs + 1_000 };
+}
 /** PostgreSQL's lock_not_available: lock_timeout ended the wait. */
 const LOCK_NOT_AVAILABLE = "55P03";
 
@@ -448,7 +462,10 @@ async function revokeLineage(
   sessionId: string,
   owner: string,
   now: bigint,
+  remainingMs?: () => number,
 ): Promise<void> {
+  // The wait for the account row used some of the time that the fence may take.
+  if (remainingMs !== undefined) await changeBudget(client, revocationBudget(remainingMs));
   await fenceWrites(client, owner);
   await client.query(
     `WITH RECURSIVE chain AS (
