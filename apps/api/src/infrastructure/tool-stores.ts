@@ -31,8 +31,8 @@ export function isToolStoreFailure(error: unknown): boolean {
 }
 
 /* The stores to give a ToolExecutor in the API. Code that calls a store directly uses
- * the base class, and gets DatabaseUnavailable itself. The audit methods that are not
- * overridden run outside the executor's own error handling and already end as
+ * the base class, and gets DatabaseUnavailable itself. The other audit methods that a
+ * proposal uses need no override: the executor already ends a store error in them as
  * STORE_FAILURE. */
 
 export class ExecutorAudit extends PostgresToolAuditRepository {
@@ -44,6 +44,11 @@ export class ExecutorAudit extends PostgresToolAuditRepository {
     ...args: Parameters<PostgresToolAuditRepository["markStarted"]>
   ): Promise<void> {
     return named(super.markStarted(...args));
+  }
+
+  /** A success is settled where a store error would count as a defect in the tool. */
+  override finish(...args: Parameters<PostgresToolAuditRepository["finish"]>) {
+    return named(super.finish(...args));
   }
 }
 
