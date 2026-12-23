@@ -242,3 +242,54 @@ test("CompleteMediaUpload persists a verified object and rejects mismatches", as
   assert.equal(objects.objects.get(mismatchKey)?.contentType, "video/webm");
   assert.equal((await media.listByProject(PROJECT)).length, 1);
 });
+
+test("only an accepted duplicate upload requests reanalysis, for its own project and actor", async () => {
+  for (const published of [true, false]) {
+    const { projects, media, objects, clock, createProject } = setup();
+    await createProject.execute(OWNER, "Launch");
+    await objects.put(
+      `projects/${PROJECT}/media/sha256/${HASH}`,
+      new Uint8Array(4),
+      "video/mp4",
+      HASH,
+    );
+    const requests: unknown[] = [];
+    const complete = new CompleteMediaUpload(
+      projects,
+      media,
+      objects,
+      new OneMediaId(),
+      clock,
+      published
+        ? {
+            async complete(asset) {
+              if ((await media.findById(asset.id)) === null) await media.save(asset);
+              return asset;
+            },
+          }
+        : undefined,
+      {
+        async read() {
+          return null;
+        },
+        async requestReanalysis(...request) {
+          requests.push(request);
+        },
+      },
+    );
+    await complete.execute(OWNER, PROJECT, declaration, "first");
+    assert.deepEqual(requests, []);
+    for (const changed of [{ filename: "other.mp4" }, { byteSize: 5 }])
+      await assert.rejects(
+        complete.execute(OWNER, PROJECT, { ...declaration, ...changed }, "conflict"),
+      );
+    for (const actor of [VIEWER, STRANGER])
+      await assert.rejects(
+        complete.execute(actor, PROJECT, declaration, "denied"),
+        ProjectNotFoundError,
+      );
+    assert.deepEqual(requests, []);
+    await complete.execute(OWNER, PROJECT, declaration, "second");
+    assert.deepEqual(requests, [[ASSET, PROJECT, OWNER]]);
+  }
+});

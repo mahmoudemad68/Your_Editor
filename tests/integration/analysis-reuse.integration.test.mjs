@@ -1,0 +1,697 @@
+/** US-423: project-local reuse of analysis results, on real PostgreSQL with a counted worker. */
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { Pool } from "pg";
+import {
+  ACOUSTIC_PARAMETERS,
+  PostgresAnalysis,
+  analysisConfiguration,
+} from "@editagent/analysis-core";
+import { createUuidV7, mediaAssetId, projectId, userId } from "../../packages/domain/dist/index.js";
+import { PostgresJobRepository } from "../../packages/job-queue/dist/index.js";
+import { contentHash } from "../../packages/tool-sdk/dist/validation.js";
+import { startPostgres } from "./support/containers.mjs";
+
+const root = path.resolve(import.meta.dirname, "../..");
+const api = createRequire(path.join(root, "apps/api/package.json"));
+const { CompleteMediaUpload } = api("./dist/application/uploads.js");
+const { MemoryObjectStorage } = api("./dist/application/memory-object-storage.js");
+const { ProjectForbiddenError, ProjectNotFoundError } = api("./dist/application/project-access.js");
+const { PostgresMediaAssetRepository } = api("./dist/infrastructure/postgres-media-repository.js");
+const { PostgresProjectRepository } = api("./dist/infrastructure/postgres-project-repository.js");
+const { PostgresUploadPublication } = api("./dist/infrastructure/postgres-upload-publication.js");
+const { consumeAnalysis } = createRequire(path.join(root, "workers/media-worker/package.json"))(
+  "./dist/consume-analysis.js",
+);
+
+const migrations = path.join(root, "apps/api/migrations");
+const MIGRATION = "0027_analysis_reuse_identity.sql";
+const id = () => createUuidV7(Date.now(), randomBytes(10));
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+const BASE = analysisConfiguration({});
+const FFMPEG = { ffmpegVersion: "7.1.1" };
+const STREAM = { width: null, height: null, sampleRate: null, channels: null };
+const STREAMS = [
+  { ...STREAM, codecType: "video", codecName: "h264", width: 160, height: 120 },
+  { ...STREAM, codecType: "audio", codecName: "aac", sampleRate: 48000, channels: 1 },
+];
+const ANALYZERS = ["audio", "speech", "transcript"];
+/** Each analyzer's own declared version, changed one at a time. */
+const NEW_VERSION = {
+  transcript: { asrAlgorithm: "ct2-contextual-v30" },
+  audio: { audioVersion: "us204-v2" },
+  speech: { vadVersion: "us202-v2" },
+};
+
+let service, pool, store, queue;
+const enqueued = [];
+const migrate = async (accept) => {
+  for (const file of (await readdir(migrations)).filter(accept).sort())
+    await pool.query(await readFile(path.join(migrations, file), "utf8"));
+};
+
+before(
+  async () => {
+    service = await startPostgres();
+    pool = new Pool({ connectionString: service.url });
+    store = new PostgresAnalysis(pool);
+    queue = {
+      enqueue: async (job) => void enqueued.push(job),
+      requestCancel: async () => undefined,
+    };
+    // The new migration must apply on top of every earlier one, with rows in place.
+    await migrate((file) => file.endsWith(".sql") && file < MIGRATION);
+  },
+  { timeout: 660000 },
+);
+after(async () => {
+  await pool?.end();
+  await service?.close();
+});
+
+async function user() {
+  const actor = id();
+  await pool.query(
+    "INSERT INTO users(id,email,password_hash,created_at,updated_at) VALUES($1,$2,'$argon2id$fixture',0,0)",
+    [actor, `${actor}@example.test`],
+  );
+  return actor;
+}
+const member = (project, actor, role) =>
+  pool.query("INSERT INTO project_memberships VALUES($1,$2,$3,0)", [project, actor, role]);
+
+/** One validated video whose audio derivatives exist, in a project owned by `owner`. */
+async function footage({ owner, bytes = randomBytes(32) } = {}) {
+  owner ??= await user();
+  const project = id();
+  await pool.query("INSERT INTO projects(id,name,created_at,updated_at) VALUES($1,'Reuse',0,0)", [
+    project,
+  ]);
+  await member(project, owner, "owner");
+  const sourceSha = sha(bytes);
+  const asset = id();
+  const key = `projects/${project}/media/sha256/${sourceSha}`;
+  await pool.query(
+    `INSERT INTO media_assets(id,project_id,kind,storage_key,display_filename,mime_type,byte_size,
+    content_sha256,upload_state,duration,created_at,updated_at,inspection_status,container,video_codec,width,height,
+    display_width,display_height,rotation,frame_rate_numerator,frame_rate_denominator,audio_codec,sample_rate,
+    audio_channels,frame_rate_mode,validation_status,validation_policy_signature,validation_source_sha256,validation_checked_at,streams)
+    VALUES($1,$2,'video',$3,'clip.mp4','video/mp4',$4,$5,'uploaded',8000000,0,0,'completed','mp4','h264',160,120,160,120,
+    0,30,1,'aac',48000,1,'constant','validated',$5,$5,0,$6)`,
+    [asset, project, key, bytes.length, sourceSha, JSON.stringify(STREAMS)],
+  );
+  const it = { owner, project, asset, bytes, sha: sourceSha, key };
+  await derive(it, "asr");
+  await derive(it, "mix");
+  const objects = new MemoryObjectStorage("http://localhost:9000");
+  await objects.put(key, bytes, "video/mp4", sourceSha);
+  const complete = new CompleteMediaUpload(
+    new PostgresProjectRepository(pool),
+    new PostgresMediaAssetRepository(pool),
+    objects,
+    { next: () => mediaAssetId(id()) },
+    { now: () => BigInt(Date.now()) },
+    new PostgresUploadPublication({
+      pool,
+      jobs: new PostgresJobRepository(pool),
+      queue,
+      now: () => BigInt(Date.now()),
+      newJobId: id,
+      newAttemptId: id,
+      queueName: "media",
+      publish: async () => undefined,
+    }),
+    store,
+  );
+  /** The real upload completion: object check, membership, outbox, then the request. */
+  it.upload = (actor = owner, change = {}) =>
+    complete.execute(
+      userId(actor),
+      projectId(project),
+      {
+        filename: "clip.mp4",
+        mimeType: "video/mp4",
+        byteSize: bytes.length,
+        sha256: sourceSha,
+        ...change,
+      },
+      "reuse-test",
+    );
+  return it;
+}
+async function derive(it, variant, content = `${it.sha}/${variant}`, createdAt = 1) {
+  const signature = sha(`${content}/${createdAt}`);
+  await pool.query(
+    `INSERT INTO derived_assets(id,media_asset_id,project_id,kind,storage_key,parameter_signature,mime_type,byte_size,
+    content_sha256,metadata,created_at,updated_at) VALUES($1,$2,$3,'extracted-audio',$4,$5,'audio/wav',1,$6,$7,$8,$8)`,
+    [
+      id(),
+      it.asset,
+      it.project,
+      `projects/${it.project}/derived/${it.asset}/extracted-audio/${signature}/${variant}.wav`,
+      signature,
+      sha(content),
+      { variant, parameters: {} },
+      createdAt,
+    ],
+  );
+}
+
+/** What the real workers write, built from the immutable intent on the task. */
+function receipt(task) {
+  const { configuration } = task;
+  const provenance = {
+    sourceSha256: task.source_sha256,
+    inputArtifactId: task.input_artifact_id,
+    inputSha256: task.input_sha256,
+    configurationSha256: sha("worker parameters"),
+  };
+  if (task.analyzer === "audio")
+    return {
+      result: {
+        status: "completed",
+        data: { silence: [{ startUs: "0", endUs: String(task.generation) }] },
+        provenance: {
+          ...provenance,
+          analyzer: "ffmpeg-audio",
+          analyzerVersion: configuration.audioVersion,
+          runtime: "ffmpeg",
+          runtimeVersion: FFMPEG.ffmpegVersion,
+          configurationSha256: sha(JSON.stringify(ACOUSTIC_PARAMETERS)),
+        },
+      },
+      parameters: null,
+    };
+  if (task.analyzer === "speech") {
+    const model = {
+      modelName: "silero-vad",
+      modelVersion: "v6-faster-whisper-1.2.1",
+      modelSha256: "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+    };
+    return {
+      result: {
+        status: "completed",
+        data: {
+          speech: {
+            schemaVersion: 1,
+            source: {
+              sourceId: task.media_asset_id,
+              sourceSha256: task.source_sha256,
+              artifactId: task.input_artifact_id,
+              audioSha256: task.input_sha256,
+              sourceDurationUs: "8000000",
+              scopeStartUs: "0",
+              scopeEndUs: "8000000",
+            },
+            speechRegions: [{ startUs: "1000000", endUs: "2000000", confidence: 0.9 }],
+            provenance: {
+              adapterVersion: "silero-onnx-stream-v1",
+              ...model,
+              runtime: "onnxruntime",
+              runtimeVersion: "1.31.0",
+              numpyVersion: "2.4.6",
+              normalizedPcmSha256: sha("pcm"),
+              configuration: {
+                speechThreshold: configuration.vad.speech_threshold,
+                negativeThreshold: configuration.vad.negative_threshold,
+                minSpeechUs: String(configuration.vad.min_speech_us),
+                minSilenceUs: String(configuration.vad.min_silence_us),
+                paddingUs: String(configuration.vad.padding_us),
+              },
+              sampleRate: 16000,
+              windowSamples: 512,
+              contextSamples: 64,
+              threads: 1,
+              device: "cpu",
+              confidenceAggregation: "sample_weighted_mean_in_padded_region",
+            },
+          },
+        },
+        provenance: {
+          ...provenance,
+          analyzer: "silero-vad",
+          analyzerVersion: "silero-onnx-stream-v1",
+          runtime: "onnxruntime",
+          runtimeVersion: "1.31.0",
+          model: { name: model.modelName, version: model.modelVersion, sha256: model.modelSha256 },
+        },
+      },
+      parameters: { deployment: configuration },
+    };
+  }
+  return {
+    result: {
+      status: "completed",
+      data: {
+        language: "en",
+        languageConfidence: 0.9,
+        segments: [
+          {
+            id: "segment-1",
+            text: "hello",
+            startUs: "1000000",
+            endUs: "2000000",
+            words: [{ text: "hello", startUs: "1000000", endUs: "2000000", confidence: 0.9 }],
+          },
+        ],
+      },
+      provenance: {
+        ...provenance,
+        analyzer: "faster-whisper",
+        analyzerVersion: "us201-v1",
+        runtime: "ctranslate2",
+        runtimeVersion: "4.8.2",
+        model: {
+          name: `faster-whisper-${configuration.asr.model}`,
+          version: configuration.modelRevision,
+          sha256: sha("bundle"),
+        },
+      },
+    },
+    parameters: {
+      deployment: configuration,
+      asr: {
+        ...configuration.asr,
+        effectiveDevice: configuration.asr.device,
+        effectiveComputeType: configuration.asr.compute_type,
+        alignmentAlgorithm: configuration.asrAlgorithm,
+        nativeCpuProfile: "onednn-avx2-strict-v4",
+        numpyCpuProfile: "numpy-avx2-log-v2",
+        numpyVersion: "2.4.6",
+      },
+    },
+  };
+}
+const start = (job) =>
+  pool.query("UPDATE jobs SET status='Running',attempt_count=1 WHERE id=$1", [job]);
+const settle = (job, status) =>
+  pool.query("UPDATE jobs SET status=$2,failure_reason=$3 WHERE id=$1", [
+    job,
+    status,
+    status === "Failed" ? "Analysis input is invalid." : null,
+  ]);
+const publish = (job, { result, parameters }) =>
+  pool.query(
+    "UPDATE analysis_tasks SET result=$2,inference_parameters=$3,result_attempt=1 WHERE job_id=$1",
+    [job, result, parameters],
+  );
+
+/** Delivers published jobs to a counted worker, as the queues do. Returns what ran. */
+async function work({ fail = [], alter = (value) => value } = {}) {
+  const ran = [];
+  for (let round = 0; round < 3; round++) {
+    await store.recover(queue, 100);
+    for (const job of enqueued.splice(0)) {
+      const task = await store.input(job.id);
+      if (!task) {
+        await start(job.id);
+        await settle(job.id, "Failed");
+        continue;
+      }
+      ran.push(task.analyzer);
+      await start(job.id);
+      if (fail.includes(task.analyzer)) await settle(job.id, "Failed");
+      else {
+        await publish(job.id, alter(receipt(task), task));
+        await settle(job.id, "Completed");
+      }
+    }
+  }
+  return ran.sort();
+}
+const reconcile = (change = {}, runtime = FFMPEG) =>
+  store.reconcile({ ...BASE, ...change }, runtime, 100);
+async function analysed(options) {
+  const it = await footage(options);
+  await store.discover(BASE, 100);
+  assert.deepEqual(await work(), ANALYZERS);
+  return it;
+}
+/** Everything a reader or a caption hash can observe, plus every task and job row. */
+async function state(it) {
+  const row = (
+    await pool.query(
+      "SELECT document::text AS text,document,revision,reanalysis_requested_by AS requested FROM media_analyses WHERE media_asset_id=$1",
+      [it.asset],
+    )
+  ).rows[0];
+  const tasks = (
+    await pool.query(
+      `SELECT t.job_id,t.analyzer,t.generation::int AS generation,t.identity_sha256,t.initiated_by,t.configuration,t.input_artifact_id,
+      t.result::text AS result,j.status FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
+      WHERE t.media_asset_id=$1 ORDER BY t.analyzer,t.generation`,
+      [it.asset],
+    )
+  ).rows;
+  return {
+    text: row.text,
+    captionSha256: contentHash(row.document),
+    sections: row.document.sections,
+    revision: row.revision,
+    requested: row.requested,
+    tasks,
+    generations: tasks.map((task) => `${task.analyzer}:${task.generation}`),
+  };
+}
+const FIRST = ["audio:1", "speech:1", "transcript:1"];
+
+test("0027 applies on 0026 with stored rows; an unproven identity is a miss", async () => {
+  const it = await footage();
+  // An analysis row and tasks written before the migration, as the previous release did.
+  await pool.query(
+    `INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4)`,
+    [
+      it.asset,
+      it.project,
+      it.sha,
+      {
+        schemaVersion: "1.2.0",
+        mediaAssetId: it.asset,
+        source: { sha256: it.sha, durationUs: "8000000" },
+        provenance: { producer: "media-analysis", producerVersion: "us210-v1" },
+        sections: Object.fromEntries(
+          ["metadata", "transcript", "audio", "scenes", "faces", "objects"].map((name) => [
+            name,
+            { status: "not_available" },
+          ]),
+        ),
+      },
+    ],
+  );
+  for (const analyzer of ANALYZERS) {
+    const job = id();
+    await pool.query(
+      `INSERT INTO jobs(id,queue_name,job_type,idempotency_key,status,subject_kind,subject_id,payload,timeout_ms,
+      max_attempts,attempt_count,created_at,updated_at) VALUES($1,$2,$3,$4,'Queued','media-asset',$5,'{}',600000,2,0,0,0)`,
+      [job, `media-analysis-v1-${analyzer}`, `analysis.${analyzer}.v1`, job, it.asset],
+    );
+    await pool.query(
+      `INSERT INTO analysis_tasks(job_id,media_asset_id,analyzer,configuration_sha256,generation,input_artifact_id,configuration)
+      SELECT $1,$2,$3,$4,1,d.id,$5 FROM derived_assets d WHERE d.media_asset_id=$2 AND d.metadata->>'variant'=$6`,
+      [job, it.asset, analyzer, sha("old"), BASE, analyzer === "audio" ? "mix" : "asr"],
+    );
+  }
+  await migrate((file) => file === MIGRATION);
+  await migrate((file) => file.endsWith(".sql") && file > MIGRATION);
+  assert.deepEqual(await work(), ANALYZERS);
+  const legacy = await state(it);
+  assert.ok(legacy.tasks.every((task) => task.identity_sha256 === null));
+  assert.equal(legacy.sections.transcript.status, "completed");
+
+  await it.upload();
+  assert.equal(await reconcile(), 3);
+  assert.deepEqual(await work(), ANALYZERS);
+  // The rerun recorded identities, so the next request is a full hit.
+  await it.upload();
+  assert.equal(await reconcile(), 0);
+  assert.deepEqual(await work(), []);
+});
+
+test("AC1: a second request after a duplicate upload runs nothing and changes nothing", async () => {
+  const it = await analysed();
+  const stored = await state(it);
+  assert.deepEqual(stored.generations, FIRST);
+  assert.equal(stored.sections.transcript.status, "completed");
+  assert.equal(stored.sections.audio.status, "completed");
+  assert.ok(stored.sections.audio.data.speech && stored.sections.audio.data.silence);
+
+  const editor = await user();
+  await member(it.project, editor, "editor");
+  for (const actor of [it.owner, editor]) {
+    assert.equal((await it.upload(actor)).id, it.asset);
+    assert.equal((await state(it)).requested, actor);
+    assert.equal(await reconcile(), 0);
+    assert.deepEqual(await work(), []);
+    // Document bytes, revision, caption hash, tasks, receipts and jobs are all identical.
+    assert.deepEqual(await state(it), stored);
+  }
+  // Without a request, a version change alone does not touch stored results.
+  assert.equal(await reconcile(NEW_VERSION.audio), 0);
+  assert.deepEqual(await state(it), stored);
+  // A conflicting duplicate is still refused and asks for nothing.
+  await assert.rejects(it.upload(it.owner, { filename: "other.mp4" }), {
+    name: "MediaAssetConflict",
+  });
+  assert.equal((await state(it)).requested, null);
+});
+
+for (const analyzer of ANALYZERS)
+  test(`AC2: a new ${analyzer} version reruns ${analyzer} once, under concurrent requests`, async () => {
+    const it = await analysed();
+    const before = await state(it);
+    const change = NEW_VERSION[analyzer];
+    await Promise.all([it.upload(), it.upload(), it.upload()]);
+    const counts = await Promise.all([reconcile(change), reconcile(change), reconcile(change)]);
+    assert.equal(
+      counts.reduce((a, b) => a + b),
+      1,
+    );
+    // A further request joins the work already in flight.
+    await it.upload();
+    assert.equal(await reconcile(change), 0);
+    const pending = await state(it);
+    assert.deepEqual(pending.generations, [...FIRST, `${analyzer}:2`].sort());
+    const next = pending.tasks.find((task) => task.generation === 2);
+    assert.deepEqual(next.configuration, { ...BASE, ...change });
+    assert.equal(next.initiated_by, it.owner);
+    // The older success is not shown as current while its replacement is pending.
+    const section = analyzer === "transcript" ? "transcript" : "audio";
+    const sibling = section === "audio" ? "transcript" : "audio";
+    assert.equal(pending.sections[section].status, "not_available");
+    assert.deepEqual(pending.sections[sibling], before.sections[sibling]);
+
+    assert.deepEqual(await work(), [analyzer]);
+    const done = await state(it);
+    assert.equal(done.sections[section].status, "completed");
+    assert.deepEqual(done.sections[sibling], before.sections[sibling]);
+    const first = (all) => all.tasks.filter((task) => task.generation === 1);
+    assert.deepEqual(first(done), first(before));
+    if (section === "audio") {
+      // The section combines the new receipt with the untouched sibling receipt.
+      const latest = (name) =>
+        JSON.parse(done.tasks.filter((task) => task.analyzer === name).at(-1).result);
+      assert.deepEqual(done.sections.audio, {
+        status: "completed",
+        data: { ...latest("audio").data, ...latest("speech").data },
+        provenance: latest("audio").provenance,
+      });
+    }
+    await it.upload();
+    assert.equal(await reconcile(change), 0);
+    assert.deepEqual(await work(), []);
+    assert.deepEqual(await state(it), done);
+  });
+
+test("parameters: only the affected analyzer misses, and key order is irrelevant", async () => {
+  const it = await analysed();
+  const reversed = Object.fromEntries(
+    Object.entries({
+      ...BASE,
+      asr: Object.fromEntries(Object.entries(BASE.asr).reverse()),
+    }).reverse(),
+  );
+  await it.upload();
+  assert.equal(await store.reconcile(reversed, FFMPEG), 0);
+  const vad = { vad: { ...BASE.vad, padding_us: 200000 } };
+  await it.upload();
+  assert.equal(await reconcile(vad), 1);
+  assert.deepEqual(await work(), ["speech"]);
+  const both = { ...vad, asr: { ...BASE.asr, beam_size: 4 } };
+  await it.upload();
+  assert.equal(await reconcile(both), 1);
+  assert.deepEqual(await work(), ["transcript"]);
+  // The coordinator's own FFmpeg changed: the acoustic receipt no longer describes it.
+  await it.upload();
+  assert.equal(await reconcile(both, { ffmpegVersion: "8.0" }), 1);
+  assert.deepEqual(await work(), ["audio"]);
+});
+
+test("inputs: identical derivative bytes hit; different bytes rerun only their readers", async () => {
+  const it = await analysed();
+  await derive(it, "mix", `${it.sha}/mix`, 2);
+  await it.upload();
+  assert.equal(await reconcile(), 0);
+  await derive(it, "asr", "different samples", 3);
+  await it.upload();
+  assert.equal(await reconcile(), 2);
+  assert.deepEqual(await work(), ["speech", "transcript"]);
+  const done = await state(it);
+  assert.equal(done.sections.audio.status, "completed");
+  assert.equal(done.sections.transcript.provenance.inputSha256, sha("different samples"));
+});
+
+test("a receipt from another runtime or device is never trusted", async () => {
+  const it = await footage();
+  await store.discover(BASE, 100);
+  await work({
+    alter: ({ result, parameters }, task) => {
+      if (task.analyzer === "transcript") parameters.asr.numpyVersion = "2.4.5";
+      if (task.analyzer === "speech") result.provenance.runtimeVersion = "1.30.0";
+      return { result, parameters };
+    },
+  });
+  await it.upload();
+  assert.equal(await reconcile(), 2);
+  assert.deepEqual(await work(), ["speech", "transcript"]);
+
+  // Whether CUDA fell back is known only to the worker, so it cannot be a hit...
+  const cuda = { asr: { ...BASE.asr, device: "cuda" } };
+  await it.upload();
+  assert.equal(await reconcile(cuda), 1);
+  // ...but identical work already in flight is still shared.
+  await it.upload();
+  assert.equal(await reconcile(cuda), 0);
+  assert.deepEqual(await work(), ["transcript"]);
+  await it.upload();
+  assert.equal(await reconcile(cuda), 1);
+  assert.deepEqual(await work(), ["transcript"]);
+});
+
+test("a superseded generation cannot publish, and a failure hides the older success", async () => {
+  const it = await analysed();
+  await it.upload();
+  assert.equal(await reconcile(NEW_VERSION.transcript), 1);
+  await store.recover(queue, 100);
+  const running = enqueued.splice(0)[0].id;
+  const intent = await store.input(running);
+  await start(running);
+  const newest = { asrAlgorithm: "ct2-contextual-v31" };
+  await it.upload();
+  assert.equal(await reconcile(newest), 1);
+  await assert.rejects(publish(running, receipt(intent)), { code: "23514" });
+  await settle(running, "Failed");
+  assert.deepEqual(await work({ fail: ["transcript"] }), ["transcript"]);
+  const failed = await state(it);
+  assert.equal(failed.sections.transcript.status, "failed");
+  assert.equal(failed.sections.audio.status, "completed");
+
+  // Re-uploading does not rerun a failure of the current settings. The explicit retry does.
+  await it.upload();
+  assert.equal(await reconcile(newest), 0);
+  assert.deepEqual(await state(it), failed);
+  const last = failed.tasks.at(-1);
+  await store.retry(it.asset, it.project, "transcript", last.job_id, it.owner);
+  assert.deepEqual(await work(), ["transcript"]);
+  const retried = await state(it);
+  assert.equal(retried.tasks.at(-1).identity_sha256, last.identity_sha256);
+  assert.equal(retried.sections.transcript.status, "completed");
+  await it.upload();
+  assert.equal(await reconcile(newest), 0);
+  assert.deepEqual(await state(it), retried);
+});
+
+test("the stored identity is immutable and well formed", async () => {
+  const it = await analysed();
+  const [task] = (await state(it)).tasks;
+  for (const value of [null, sha("forged")])
+    await assert.rejects(
+      pool.query("UPDATE analysis_tasks SET identity_sha256=$2 WHERE job_id=$1", [
+        task.job_id,
+        value,
+      ]),
+      { code: "23514", message: "Analysis intent is immutable" },
+    );
+});
+
+test("another project analyses the same bytes cold, even for the same owner", async () => {
+  const it = await analysed();
+  const stored = await state(it);
+  const other = await footage({ owner: it.owner, bytes: it.bytes });
+  assert.equal(other.sha, it.sha);
+  await store.discover(BASE, 100);
+  assert.deepEqual(await work(), ANALYZERS);
+  const copy = await state(other);
+  for (const { identity_sha256 } of copy.tasks)
+    assert.ok(stored.tasks.every((task) => task.identity_sha256 !== identity_sha256));
+  const foreign = [it.asset, it.project, ...stored.tasks.map((task) => task.input_artifact_id)];
+  for (const value of foreign) assert.ok(!JSON.stringify(copy).includes(value));
+  // Naming the asset through the wrong project requests nothing.
+  await store.requestReanalysis(it.asset, other.project, it.owner);
+  assert.deepEqual(await state(it), stored);
+});
+
+test("non-members, viewers and revoked members cannot cause reanalysis", async () => {
+  const it = await analysed();
+  const stored = await state(it);
+  const [stranger, viewer, editor] = [await user(), await user(), await user()];
+  await member(it.project, viewer, "viewer");
+  await member(it.project, editor, "editor");
+  await assert.rejects(it.upload(stranger), ProjectNotFoundError);
+  await assert.rejects(it.upload(viewer), ProjectForbiddenError);
+  for (const actor of [stranger, viewer])
+    await store.requestReanalysis(it.asset, it.project, actor);
+  assert.deepEqual(await state(it), stored);
+  // Membership is checked again when the request is answered.
+  await it.upload(editor);
+  await pool.query("DELETE FROM project_memberships WHERE project_id=$1 AND user_id=$2", [
+    it.project,
+    editor,
+  ]);
+  assert.equal(await reconcile(NEW_VERSION.audio), 0);
+  assert.deepEqual(await state(it), stored);
+});
+
+test("a soft-deleted project is neither reused nor reanalysed, nor can it publish", async () => {
+  const it = await analysed();
+  await it.upload();
+  assert.equal(await reconcile(NEW_VERSION.audio), 1);
+  await store.recover(queue, 100);
+  const job = enqueued.splice(0)[0].id;
+  const intent = await store.input(job);
+  await start(job);
+  await it.upload();
+  await pool.query("UPDATE projects SET deleted_at=1,updated_at=1 WHERE id=$1", [it.project]);
+  const stored = await state(it);
+  assert.equal(await reconcile(NEW_VERSION.speech), 0);
+  await store.requestReanalysis(it.asset, it.project, it.owner);
+  assert.deepEqual(await state(it), stored);
+  assert.equal(await store.input(job), null);
+  await assert.rejects(publish(job, receipt(intent)));
+  await assert.rejects(it.upload(), ProjectNotFoundError);
+});
+
+test("erasing dependent rows first leaves no identity behind and the next analysis is cold", async () => {
+  const it = await analysed();
+  const jobs = (await state(it)).tasks.map((task) => task.job_id);
+  await it.upload();
+  await pool.query("DELETE FROM analysis_tasks WHERE media_asset_id=$1", [it.asset]);
+  await pool.query("DELETE FROM jobs WHERE id=ANY($1)", [jobs]);
+  await pool.query("DELETE FROM media_analyses WHERE media_asset_id=$1", [it.asset]);
+  await store.discover(BASE, 100);
+  assert.deepEqual(await work(), ANALYZERS);
+  assert.deepEqual((await state(it)).generations, FIRST);
+});
+
+test("the media worker answers requests with its own settings and FFmpeg version", async () => {
+  const it = await footage();
+  await store.discover(BASE, 100);
+  await work({
+    alter: ({ result, parameters }, task) => {
+      if (task.analyzer === "audio") result.provenance.runtimeVersion = "0.0.0-other";
+      return { result, parameters };
+    },
+  });
+  await it.upload();
+  const stop = new globalThis.AbortController();
+  const consuming = consumeAnalysis(pool, queue, "media", stop.signal, BASE, "ffmpeg");
+  try {
+    const deadline = Date.now() + 30000;
+    while ((await state(it)).requested !== null) {
+      assert.ok(Date.now() < deadline, "The request was not answered");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  } finally {
+    stop.abort();
+    await consuming;
+  }
+  assert.deepEqual((await state(it)).generations, [
+    "audio:1",
+    "audio:2",
+    "speech:1",
+    "transcript:1",
+  ]);
+});
