@@ -35,6 +35,8 @@ import {
   ListProjects,
   RenameProject,
 } from "./application/projects.js";
+import { FontRegistry } from "./application/fonts.js";
+import { FontsController } from "./presentation/fonts.controller.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MediaLibrary, type DerivedAssetReader } from "./application/media-library.js";
 import { type ReadinessProbe } from "./application/health.js";
@@ -70,6 +72,7 @@ import {
 import { type SessionTokens } from "./application/session-tokens.js";
 
 export interface ApiComposition {
+  readonly fonts?: FontRegistry;
   readonly timelineCaptions?: TimelineCaptions;
   readonly agentRuns?: AgentRuns;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
@@ -120,6 +123,7 @@ export class AppModule {
         ProjectsController,
         UploadsController,
         MediaController,
+        ...(composition.fonts === undefined ? [] : [FontsController]),
         ...(composition.agentRuns === undefined ? [] : [AgentRunsController]),
         ...(composition.editor === undefined ? [] : [TimelineEditorController]),
         ...(composition.timelineCaptions === undefined ? [] : [TimelineCaptionsController]),
@@ -131,6 +135,9 @@ export class AppModule {
         ...(composition.auth === undefined ? [] : [AuthController]),
       ],
       providers: [
+        ...(composition.fonts === undefined
+          ? []
+          : [{ provide: FontRegistry, useValue: composition.fonts }]),
         ...(composition.timelineCaptions === undefined
           ? []
           : [{ provide: TimelineCaptions, useValue: composition.timelineCaptions }]),
