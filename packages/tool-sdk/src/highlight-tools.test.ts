@@ -22,6 +22,8 @@ import {
   highlightToolManifest,
   registerHighlightTools,
 } from "./highlight-tools.js";
+import type { CaptionEvidenceReader } from "./caption-tools.js";
+import { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
 import { ToolRegistry } from "./registry.js";
 import { MAX_RUN_ARGUMENT_BYTES } from "./run-permissions.js";
 import { MemoryAudit, ids } from "./test-support.js";
@@ -73,7 +75,7 @@ const input = {
   maxUnits: 40,
   scores,
 };
-function setup(timeline = timelineOf(), speech = words) {
+function setup(timeline = timelineOf(), speech = words, stored?: CaptionEvidenceReader) {
   let reads = 0,
     assetAllowed = true;
   const authority: ToolAuthority = {
@@ -88,8 +90,9 @@ function setup(timeline = timelineOf(), speech = words) {
     timeline: async () => timeline,
   };
   const registry = registerHighlightTools(new ToolRegistry(), authority, {
-    async read(_project, asset, source, document) {
+    async read(project, asset, source, document, signal) {
       reads++;
+      if (stored) return stored.read(project, asset, source, document, signal);
       if (asset !== ids.tool || source !== input.sourceSha256 || document !== input.analysisSha256)
         throw new ToolError("invalid_subject");
       return { version: "1.2.0", durationUs, words: speech };
@@ -250,6 +253,53 @@ test("a duration that cannot be reached is a typed refusal without a proposal", 
   await assert.rejects(setup(timelineOf(), []).run(), failsWith("highlight_no_transcript"));
   for (const targetDurationUs of ["2999999", "600000001"])
     await assert.rejects(setup().run({ targetDurationUs }), failsWith("highlight_invalid_target"));
+});
+
+test("a completed analysis without a recognized word is no_transcript from the real reader", async () => {
+  const absent = { status: "not_available" },
+    segment = { id: "s0", text: "[music]", startUs: "0", endUs: String(S), words: [] };
+  for (const segments of [[], [segment]]) {
+    const document = {
+      schemaVersion: "1.2.0",
+      mediaAssetId: ids.tool,
+      source: { sha256: input.sourceSha256, durationUs },
+      provenance: { producer: "constructed-fixture", producerVersion: "1" },
+      sections: {
+        metadata: absent,
+        transcript: {
+          status: "completed",
+          data: { language: "en", segments },
+          provenance: {
+            analyzer: "constructed-fixture",
+            analyzerVersion: "1",
+            sourceSha256: input.sourceSha256,
+            configurationSha256: "b".repeat(64),
+            model: { name: "faster-whisper-small", version: "1", sha256: "c".repeat(64) },
+          },
+        },
+        audio: absent,
+        scenes: absent,
+        faces: absent,
+        objects: absent,
+      },
+    };
+    const reader = new PostgresCaptionEvidence({
+        query: async () => ({ rows: [{ document, duration: durationUs }] }),
+      } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]),
+      analysisSha256 = contentHash(document);
+    const evidence = await reader.read(
+      ids.project,
+      ids.tool,
+      input.sourceSha256,
+      analysisSha256,
+      new AbortController().signal,
+    );
+    assert.deepEqual(evidence, { version: "1.2.0", durationUs, words: [] });
+    await assert.rejects(
+      setup(timelineOf(), words, reader).run({ analysisSha256 }),
+      failsWith("highlight_no_transcript"),
+    );
+  }
 });
 
 test("unknown units, duplicates and stale or foreign evidence are refused", async () => {
