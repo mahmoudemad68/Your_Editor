@@ -75,6 +75,21 @@ async function until(check: () => Promise<boolean>, ms = 8000): Promise<void> {
   }
   assert.fail("bounded condition did not arrive");
 }
+/**
+ * Resolves once PostgreSQL has ended every connection to `database`. `pool.end()` resolves
+ * before that, and a forced drop could then kill a closing connection. This test's pool has
+ * no error listener, so that is an uncaught error. After the bound it returns anyway: the
+ * forced drop reports the connection that was never closed.
+ */
+async function disconnected(admin: Pool, database: string, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  const open = () =>
+    admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend' LIMIT 1",
+      [database],
+    );
+  while ((await open()).rowCount !== 0 && Date.now() < end) await sleep(10);
+}
 test(
   "US303/306 real PostgreSQL, BullMQ, ToolExecutor, authenticated audit and crash recovery",
   { timeout: 180_000 },
@@ -2602,7 +2617,10 @@ test(
       await app.close();
       await queue.close(true);
       await pool.end();
-      if (created) await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      if (created) {
+        await disconnected(admin, name);
+        await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      }
       await admin.end();
     }
   },
