@@ -2471,7 +2471,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim/split command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split and select-highlights command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
