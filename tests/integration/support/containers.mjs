@@ -5,6 +5,7 @@ import { buildProductImages } from "../../../tools/test/compose-build.mjs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { lookup } from "node:dns/promises";
+import { retryImageBuild } from "./retry-image-build.mjs";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 function imageTag(service, files) {
@@ -51,11 +52,15 @@ export async function buildMinioImage() {
         args.push("--add-host", `${host}:${address}`);
       }
     }
-    execFileSync("docker", [...args, "."], {
-      cwd: root,
-      stdio: "inherit",
-      timeout: 600000,
-    });
+    // All attempts share the original ten-minute build budget.
+    const deadline = Date.now() + 600000;
+    await retryImageBuild(() =>
+      execFileSync("docker", [...args, "."], {
+        cwd: root,
+        stdio: "inherit",
+        timeout: Math.max(1, deadline - Date.now()),
+      }),
+    );
   }
 }
 export async function startPostgres() {
