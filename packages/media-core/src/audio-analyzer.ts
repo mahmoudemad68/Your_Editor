@@ -142,9 +142,10 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
     });
     signal.throwIfAborted();
     buckets.finish();
+    const silence = parseSilence(result.stderr, input.durationUs);
     const data = AudioAnalysisSchema.parse({
-      silence: parseSilence(result.stderr, input.durationUs),
-      ...parseLoudness(result.stderr, input.durationUs),
+      silence,
+      ...parseLoudness(result.stderr, input.durationUs, silence),
       energyCurve: buckets.energyCurve,
       waveformPeaks: buckets.waveformPeaks,
     });
