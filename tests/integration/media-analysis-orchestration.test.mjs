@@ -571,6 +571,27 @@ asyncio.run(run())`,
         document,
       ]);
       console.info("US210_PHASE isolated-analyzer-retry-complete");
+      // US-423: the receipts the real workers wrote are the ones reuse expects.
+      const { ffmpegVersion } = await import("../../packages/media-core/dist/index.js");
+      const acoustic = {
+        ffmpegVersion: await ffmpegVersion("ffmpeg", globalThis.AbortSignal.timeout(5000)),
+      };
+      const reusable = async () =>
+        (
+          await pool.query(
+            `SELECT a.document::text,a.revision,a.reanalysis_requested_by,(SELECT count(*) FROM analysis_tasks) AS tasks,
+            (SELECT count(*) FROM jobs) AS jobs FROM media_analyses a WHERE a.media_asset_id=$1`,
+            [asset],
+          )
+        ).rows[0];
+      const beforeReuse = await reusable();
+      await store.requestReanalysis(asset, project, owner);
+      assert.equal(
+        await store.reconcile(analysisConfiguration({ EDITAGENT_ASR_MODEL: "tiny" }), acoustic),
+        0,
+      );
+      assert.deepEqual(await reusable(), beforeReuse);
+      console.info("US423_PHASE real-receipts-reused");
       const media = new PostgresMediaAssetRepository(pool);
       const getter = new GetMediaAnalysis(
         new GetMediaDetails(new PostgresProjectRepository(pool), media),
