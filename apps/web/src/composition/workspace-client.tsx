@@ -7,6 +7,8 @@
  */
 
 import type { ReactNode } from "react";
+import { browserAgentRunApi } from "../presentation/agent-run-api";
+import { agentRunEvents } from "../presentation/agent-run-stream";
 import { browserProjectApi, request } from "../presentation/browser-project-api";
 import { browserEditorApi } from "../presentation/editor-api";
 import { projectJobEvents } from "../presentation/job-event-stream";
@@ -25,6 +27,8 @@ function getLiveWorkspace(): LiveWorkspace {
     editor: browserEditorApi,
     jobs: browserJobStatusApi,
     jobEvents: projectJobEvents,
+    agentRuns: browserAgentRunApi,
+    agentRunEvents,
     loadAnalysis: (projectId, mediaAssetId, signal) =>
       request<unknown>(
         `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaAssetId)}/analysis`,

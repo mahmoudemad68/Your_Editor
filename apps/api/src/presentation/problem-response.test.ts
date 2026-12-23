@@ -277,6 +277,7 @@ async function bodyLimitApi(
         audit: unreachable,
         export: unreachable,
         events: unreachable,
+        list: unreachable,
       },
       clock: { now: () => instant(0n) },
       ids: { next: () => projectId("018f6b6e-7c3a-7b2b-8d3e-9c0b1a2d3e4f") },
