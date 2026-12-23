@@ -69,6 +69,15 @@ composition root. SQL and Redis transport failures are not reported as successfu
 agent work. A completed Job means its infrastructure driver finished, not that its
 AgentRun succeeded; consumers must read AgentRun state and stopReason.
 
+## Project run history
+
+`GET /projects/{projectId}/agent-runs` returns
+`{ schemaVersion: "1.0.0", runs, hasMore }` (`AgentRunListV1Schema`): the project's
+runs, newest first by server admission time, in the same view as `GET .../{runId}`.
+`limit` defaults to 50, maximum 100. `hasMore` reports that older runs exist; there
+is no cursor yet. Any current member can read it. A foreign, deleted or unknown
+project produces the same 404. The page contains no events, prompts or snapshots.
+
 ## Audit, export and replay
 
 `GET .../{runId}`, `POST .../{runId}/cancel`, `GET .../{runId}/audit`, and

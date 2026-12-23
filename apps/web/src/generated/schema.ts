@@ -164,7 +164,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    get: operations["AgentRunsController_list"];
     put?: never;
     post: operations["AgentRunsController_start"];
     delete?: never;
@@ -1577,6 +1577,151 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+    };
+  };
+  AgentRunsController_list: {
+    parameters: {
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Newest-first run history of the project for current members. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            schemaVersion: "1.0.0";
+            runs: (
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.0.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "infrastructure-v1";
+                    /** @enum {string} */
+                    planner: "not_configured";
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.1.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "controlled-loop-v1";
+                    /** @enum {string} */
+                    planner: "replay_only";
+                  };
+                  planning: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    /** @enum {string|null} */
+                    stopReason:
+                      | "PROVIDER_INVALID_RESPONSE"
+                      | "PROVIDER_UNAVAILABLE"
+                      | "PROVIDER_OUTCOME_UNCONFIRMED"
+                      | "PROVIDER_REFUSED"
+                      | "PLAN_INVALID"
+                      | "CAPABILITY_UNAVAILABLE"
+                      | "ITERATION_BUDGET"
+                      | "TOOL_BUDGET"
+                      | "TOKEN_BUDGET"
+                      | "COST_BUDGET"
+                      | "RENDER_FAILED"
+                      | "RENDER_UNCONFIRMED"
+                      | "OUTPUT_INVALID"
+                      | "ANALYSIS_UNAVAILABLE"
+                      | null;
+                    renderJobId: string | null;
+                    toolAttempts: number;
+                  };
+                }
+            )[];
+            hasMore: boolean;
+          };
+        };
       };
     };
   };

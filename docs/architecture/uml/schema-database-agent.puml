@@ -55,9 +55,11 @@ package "Agent" {
     agent_runs_project_id_actor_id_admission_key_key
     agent_runs_pending (created_at_ms)
     WHERE state NOT IN ('Completed', 'Failed', 'Cancelled') (partial)
+    agent_runs_project_history (project_id, created_at_ms DESC, id DESC)
     .. migrations ..
     apps/api/migrations/0022_agent_runs.sql:2
     apps/api/migrations/0023_agent_planning.sql:3
+    apps/api/migrations/0028_agent_run_history.sql:3
   }
 
   entity "agent_steps" as agent_steps {

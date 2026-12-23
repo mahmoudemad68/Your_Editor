@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  AgentRunListV1Schema,
   AgentRunV1Schema,
   AgentStepEventV1Schema,
   AgentStepV1Schema,
   AgentExportV1Schema,
   ModelAuditV1Schema,
 } from "@editagent/schemas";
+import type { Pool } from "pg";
+import { PostgresAgentRuns } from "./postgres.js";
 import { AgentError, assertRun, checkedUuid, type AgentRunView } from "./contracts.js";
 
 const id = "018fe277-6ec0-7000-8000-218222000000";
@@ -171,4 +174,63 @@ test("events and steps carry explicit unknown usage and allowlisted summaries on
     }).success,
     true,
   );
+});
+
+test("run history checks membership before reading, bounds the page and reports older runs", async () => {
+  const queries: { text: string; values: unknown[] | undefined }[] = [];
+  let role: string | undefined = "viewer";
+  const row = {
+    id,
+    project_id: id,
+    state: "Failed",
+    revision: 4,
+    sequence: 4,
+    checkpoint: 0,
+    generation: 1,
+    stop_reason: "PLANNER_NOT_CONFIGURED",
+    source_timeline_id: null,
+    source_sha256: null,
+    created_at_ms: "1",
+    updated_at_ms: "2",
+    deadline_at_ms: "120001",
+    runtime_driver: "infrastructure-v1",
+    planning_stop_reason: null,
+    tool_attempts: 0,
+  };
+  // Stands in for a loaded snapshot: any attempt to use it fails the list.
+  Object.defineProperty(row, "source_snapshot", {
+    enumerable: true,
+    get() {
+      throw new Error("the run list read a snapshot");
+    },
+  });
+  const db = {
+    async query(text: string, values?: unknown[]) {
+      queries.push({ text, values });
+      if (text.includes("project_memberships")) return { rows: role ? [{ role }] : [] };
+      if (text.includes("FROM agent_runs")) return { rows: [row, row, row] };
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const runs = new PostgresAgentRuns({ connect: async () => db } as unknown as Pool);
+  const page = await runs.list(id, id, 2);
+  assert.ok(AgentRunListV1Schema.safeParse(page).success);
+  assert.equal(page.runs.length, 2);
+  assert.equal(page.hasMore, true);
+  assert.doesNotMatch(JSON.stringify(page), /snapshot|admission/);
+  const history = queries.find((query) => query.text.includes("FROM agent_runs"))!;
+  assert.match(history.text, /WHERE r\.project_id=\$1 ORDER BY r\.created_at_ms DESC/);
+  assert.deepEqual(history.values, [id, 3]);
+  // The driver parses every selected jsonb column, so the snapshot must not be selected at all.
+  assert.doesNotMatch(history.text, /\*|snapshot/);
+
+  queries.length = 0;
+  role = undefined;
+  await assert.rejects(runs.list(id, id), { code: "not_found" });
+  assert.ok(!queries.some((query) => query.text.includes("FROM agent_runs")));
+  queries.length = 0;
+  for (const limit of [0, 101, 1.5, Number.NaN])
+    await assert.rejects(runs.list(id, id, limit), { code: "invalid_input" });
+  assert.deepEqual(queries, []);
 });

@@ -2,12 +2,12 @@
 import { contentLanguage } from "../text/content-language";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentRunStatus, AgentRunView } from "../../contracts/agent-port";
+import type { AgentRunView } from "../../contracts/agent-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { RunHistoryEntry, SamplePromptSummary } from "../../contracts/history-port";
 import { useMessages } from "../i18n";
 import { displayText, displayTextOr, isolateText } from "../text/display-text";
-import { Badge, StatusBadge } from "../ui/badge";
+import { Badge } from "../ui/badge";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -15,6 +15,10 @@ import { SearchField, Select } from "../ui/fields";
 import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
 import { useWorkspace } from "../workspace/workspace-provider";
+import { LiveRunDetail } from "./live-run-detail";
+import { LiveRunList } from "./live-run-list";
+import { RunBadge } from "./run-badge";
+import { useRunRequest } from "./use-run-request";
 
 export function RunPanel({
   projectId,
@@ -25,20 +29,13 @@ export function RunPanel({
   runId?: string | undefined;
   prompts?: boolean | undefined;
 }) {
-  const { agent, mode } = useWorkspace();
-  const t = useMessages();
-  if (mode.kind === "live") {
-    const availability = agent.availability.startFromPrompt;
-    return (
-      <section className="grid gap-ui-12 pt-ui-8">
-        <h2 className="text-latin-heading-2 font-semibold tracking-tight">{t.project.runsTitle}</h2>
-        <Banner
-          title={t.project.runsBody}
-          description={!availability.available && <code dir="ltr">{availability.reason}</code>}
-        />
-      </section>
+  const { mode } = useWorkspace();
+  if (mode.kind === "live")
+    return runId ? (
+      <LiveRunDetail key={runId} projectId={projectId} runId={runId} />
+    ) : (
+      <LiveRunList projectId={projectId} />
     );
-  }
   const base = `/demo/projects/${encodeURIComponent(projectId)}/runs`;
   return runId ? (
     <RunDetail projectId={projectId} runId={runId} base={base} />
@@ -47,42 +44,6 @@ export function RunPanel({
   ) : (
     <RunList projectId={projectId} base={base} />
   );
-}
-
-function useRunRequest<T>(
-  load: (signal: AbortSignal) => Promise<CapabilityOutcome<T>>,
-  subscribe?: (listener: () => void) => () => void,
-  beforeRefresh?: () => void,
-) {
-  const [outcome, setOutcome] = useState<CapabilityOutcome<T>>();
-  const [revision, setRevision] = useState(0);
-  const reload = () => setRevision((value) => value + 1);
-  useEffect(() => {
-    let request: AbortController | undefined;
-    function refresh() {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
-      void load(controller.signal)
-        .then((result) => {
-          if (controller.signal.aborted) return;
-          beforeRefresh?.();
-          setOutcome(result);
-        })
-        .catch(() => {
-          if (controller.signal.aborted) return;
-          beforeRefresh?.();
-          setOutcome({ kind: "error", message: "", retryable: true });
-        });
-    }
-    refresh();
-    const unsubscribe = subscribe?.(refresh);
-    return () => {
-      request?.abort();
-      unsubscribe?.();
-    };
-  }, [beforeRefresh, load, revision, subscribe]);
-  return { outcome, reload };
 }
 
 function RequestState({
@@ -116,24 +77,6 @@ function RequestState({
         }
       />
     </div>
-  );
-}
-
-function RunBadge({ status }: { status: AgentRunStatus }) {
-  const { sampleRuns } = useMessages();
-  return (
-    <StatusBadge
-      status={
-        status === "completed"
-          ? "ready"
-          : status === "cancelled"
-            ? "cancelled"
-            : status === "failed" || status === "queued"
-              ? status
-              : "processing"
-      }
-      label={sampleRuns.status[status]}
-    />
   );
 }
 
@@ -224,7 +167,7 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
                     </p>
                   )}
                 </div>
-                <RunBadge status={run.status} />
+                <RunBadge status={run.status} label={copy.status[run.status]} />
               </li>
             ))}
           </ul>
@@ -372,7 +315,7 @@ function RunDetail({ projectId, runId, base }: { projectId: string; runId: strin
                 </bdi>
               </h2>
             </div>
-            <RunBadge status={run.status} />
+            <RunBadge status={run.status} label={copy.status[run.status]} />
           </header>
           {run.stopReason && (
             <Banner
