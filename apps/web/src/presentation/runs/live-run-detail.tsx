@@ -9,7 +9,14 @@ import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { ErrorState, Skeleton } from "../ui/surfaces";
 import { useWorkspace } from "../workspace/workspace-provider";
-import { runDate, runRequestError, stepLabel, stopReasonText } from "./live-run-copy";
+import {
+  isAccessDenied,
+  runDate,
+  runReadError,
+  runRequestError,
+  stepLabel,
+  stopReasonText,
+} from "./live-run-copy";
 import { RunBadge } from "./run-badge";
 import { RunResult } from "./run-result";
 import { applyRunEvent, type RunStep } from "./run-steps";
@@ -87,7 +94,17 @@ export function LiveRunDetail({
 
   const read = outcome?.kind === "success" ? outcome.data : undefined;
   const run = cancelled ?? read;
-  const execution = run?.execution;
+  const denied = isAccessDenied(outcome);
+  // A failed background refresh must not replace a run that is already on screen, unless it shows
+  // that the user may no longer see that run.
+  const lastRun = useRef<AgentRunView | undefined>(undefined);
+  if (denied) lastRun.current = undefined;
+  else if (run) lastRun.current = run;
+  const shown = denied ? undefined : (run ?? lastRun.current);
+  const failure =
+    outcome && outcome.kind !== "success" ? runReadError(outcome, t.language) : undefined;
+  // The run on screen always has a state, also when no step has arrived and the last read failed.
+  const execution = shown?.execution;
   // Either source can be ahead of the other; a terminal state is final in both.
   const state =
     execution && (isTerminal(execution.state) || !progress.state)
@@ -95,11 +112,14 @@ export function LiveRunDetail({
       : progress.state;
   const status = state ? agentRunStatus(state) : undefined;
   const finished = state !== null && state !== undefined && isTerminal(state);
-  // A failed background refresh must not replace a run that is already on screen.
-  const lastRun = useRef<AgentRunView | undefined>(undefined);
-  if (run) lastRun.current = run;
-  const shown = run ?? lastRun.current;
   const lastStep = progress.steps.at(-1);
+
+  /** Reads the run again and follows its steps from the first one. */
+  function reopen() {
+    if (denied) setCancelled(undefined);
+    reload();
+    setAttempt((value) => value + 1);
+  }
 
   async function cancel() {
     if (cancelRequest.current) return;
@@ -132,22 +152,27 @@ export function LiveRunDetail({
           <Skeleton kind="card" />
         </div>
       )}
-      {!shown && outcome && outcome.kind !== "success" && (
+      {!shown && failure && (
         <div role="alert">
           <ErrorState
             context="projects"
-            title={copy.loadOneFailed}
-            description={runRequestError(outcome, t.language)}
+            title={failure.title}
+            description={failure.description}
             action={
-              <Button
-                size="md"
-                onClick={() => {
-                  reload();
-                  setAttempt((value) => value + 1);
-                }}
-              >
-                {t.common.retry}
-              </Button>
+              <div className="flex flex-wrap justify-center gap-ui-8">
+                {outcome?.kind === "unauthenticated" && (
+                  <Button size="md" asChild variant="primary">
+                    <a
+                      href={`/sign-in?returnTo=${encodeURIComponent(`/projects/${projectId}/runs/${runId}`)}`}
+                    >
+                      {t.project.signInAgain}
+                    </a>
+                  </Button>
+                )}
+                <Button size="md" onClick={reopen}>
+                  {t.common.retry}
+                </Button>
+              </div>
             }
           />
         </div>
@@ -185,12 +210,12 @@ export function LiveRunDetail({
                 ? `${stepLabel(lastStep, copy)}: ${copy.stepStatus[lastStep.status]}`
                 : ""}
           </p>
-          {outcome && outcome.kind !== "success" && !cancelled && (
+          {failure && !cancelled && (
             <Banner
               role="alert"
               variant="warning"
-              title={copy.loadOneFailed}
-              description={runRequestError(outcome, t.language)}
+              title={failure.title}
+              description={failure.description}
             >
               <Button size="md" className="mt-ui-8" onClick={reload}>
                 {t.common.retry}
@@ -249,14 +274,7 @@ export function LiveRunDetail({
             )}
             {progress.connection === "closed" && (
               <Banner variant="warning" role="status" title={copy.updatesStopped}>
-                <Button
-                  size="md"
-                  className="mt-ui-8"
-                  onClick={() => {
-                    reload();
-                    setAttempt((value) => value + 1);
-                  }}
-                >
+                <Button size="md" className="mt-ui-8" onClick={reopen}>
                   {copy.refresh}
                 </Button>
               </Banner>

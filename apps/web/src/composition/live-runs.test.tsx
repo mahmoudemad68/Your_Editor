@@ -40,9 +40,17 @@ const mount = (transports: LiveTransports, children: ReactNode, language: "en" |
   );
 
 /** Opens one run whose record and events the test controls. */
-async function openRun(first: AgentRunRecord, change: Parameters<typeof liveTransports>[0] = {}) {
+async function openRun(
+  first: AgentRunRecord,
+  change: Parameters<typeof liveTransports>[0] = {},
+  language: "en" | "ar" = "en",
+) {
   const events = scriptedRunEvents();
-  const state = { record: first, reads: 0 };
+  const state: {
+    record: AgentRunRecord;
+    reads: number;
+    failure: ReturnType<typeof refused> | null;
+  } = { record: first, reads: 0, failure: null };
   const paths: string[] = [];
   mount(
     liveTransports({
@@ -51,14 +59,15 @@ async function openRun(first: AgentRunRecord, change: Parameters<typeof liveTran
       agentRuns: {
         read: async () => {
           state.reads += 1;
-          return ok(state.record);
+          return state.failure ?? ok(state.record);
         },
         ...change.agentRuns,
       },
     }),
     <LiveRunDetail projectId={RUN_PROJECT} runId={RUN_ID} navigate={(path) => paths.push(path)} />,
+    language,
   );
-  await screen.findByRole("heading", { name: en.run });
+  await screen.findByRole("heading", { name: messagesFor(language).liveRuns.run });
   return {
     state,
     paths,
@@ -184,12 +193,108 @@ test("a dropped stream is visible and a closed one can be opened again", async (
   assert.equal(stepTexts().length, 3);
 });
 
+for (const language of ["en", "ar"] as const) {
+  const { liveRuns: copy, common, project } = messagesFor(language);
+
+  test(`${language}: a failed re-read before the first step keeps the run and offers a retry`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    await run.connection("reconnecting");
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent!.includes(copy.loadOneFailed));
+    assert.equal(document.body.textContent!.includes("AGENT_RUN"), false);
+    assert.ok(screen.getByRole("heading", { name: copy.run }));
+    assert.ok(screen.getByText(copy.status.planning));
+    assert.ok(screen.getByRole("button", { name: copy.cancel }));
+    assert.ok(screen.getByText(copy.stepsWaiting));
+
+    run.state.failure = null;
+    run.state.record = agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED" });
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.reasons.PLANNER_NOT_CONFIGURED);
+    assert.equal(screen.queryByText(copy.loadOneFailed), null);
+  });
+
+  test(`${language}: a failed re-read keeps the stop reason of a finished run`, async () => {
+    const run = await openRun(
+      agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED" }),
+      {},
+      language,
+    );
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    await run.connection("reconnecting");
+    await screen.findByText(copy.loadOneFailed);
+    assert.ok(screen.getByRole("button", { name: common.retry }));
+    assert.ok(screen.getByText(copy.failedTitle));
+    assert.ok(screen.getByText(copy.reasons.PLANNER_NOT_CONFIGURED));
+  });
+
+  test(`${language}: Refresh after access was lost shows the no-access state, not a blank page`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    await run.send(UNPLANNED_STREAM.slice(0, 3));
+    await run.connection("closed");
+    await screen.findByText(copy.updatesStopped);
+    run.state.failure = refused(404, "AGENT_RUN_ACCESS");
+    fireEvent.click(screen.getByRole("button", { name: copy.refresh }));
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent!.includes(copy.noAccess));
+    assert.ok(alert.textContent!.includes(copy.notFound));
+    // Nothing of the run stays on screen, also when the new stream is refused.
+    await run.connection("closed");
+    assert.ok(screen.getByText(copy.noAccess));
+    assert.equal(screen.queryByRole("heading", { name: copy.run }), null);
+    assert.deepEqual(stepTexts(), []);
+
+    // A later outage must not bring the hidden run back.
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.loadOneFailed);
+    assert.equal(screen.queryByRole("heading", { name: copy.run }), null);
+    run.state.failure = null;
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByRole("heading", { name: copy.run });
+    assert.equal(screen.queryByRole("alert"), null);
+  });
+
+  test(`${language}: a refused read names the right reason for 401 and 403`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    run.state.failure = refused(403, "AGENT_RUN_ROLE");
+    await run.connection("closed");
+    await screen.findByText(copy.noAccess);
+    assert.ok(screen.getByText(copy.notFound));
+    assert.equal(screen.queryByRole("link", { name: project.signInAgain }), null);
+
+    run.state.failure = refused(401, "AGENT_RUN_ACCESS");
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.signIn);
+    assert.ok(screen.getByText(project.unauthorizedTitle));
+    assert.equal(
+      screen.getByRole("link", { name: project.signInAgain }).getAttribute("href"),
+      `/sign-in?returnTo=${encodeURIComponent(`/projects/${RUN_PROJECT}/runs/${RUN_ID}`)}`,
+    );
+  });
+}
+
+test("a cancelled run is hidden too when access is lost afterwards", async () => {
+  const run = await openRun(agentRun({ state: "Planning" }), {
+    agentRuns: {
+      cancel: async () => ok(agentRun({ state: "Cancelled", stopReason: "CANCELLED" })),
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+  await screen.findByText(en.cancelledTitle);
+  run.state.failure = refused(404, "AGENT_RUN_ACCESS");
+  await run.connection("closed");
+  await screen.findByText(en.noAccess);
+  assert.equal(screen.queryByText(en.cancelledTitle), null);
+});
+
 test("a missing run and a finished run without a render have their own states", async () => {
   mount(
     liveTransports({ agentRuns: { read: async () => refused(404, "AGENT_RUN_ACCESS") } }),
     <LiveRunDetail projectId={RUN_PROJECT} runId={RUN_ID} />,
   );
-  await screen.findByText(en.loadOneFailed);
+  await screen.findByText(en.noAccess);
   assert.ok(screen.getByText(en.notFound));
   cleanup();
   await openRun(plannedRun({ state: "Completed" }));

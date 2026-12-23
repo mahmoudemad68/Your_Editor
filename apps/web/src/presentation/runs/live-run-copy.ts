@@ -18,6 +18,21 @@ export function runRequestError(outcome: CapabilityOutcome<unknown>, language: L
   );
 }
 
+/** The read proves that the user may not see this run now: signed out, no access, or not found. */
+export const isAccessDenied = (outcome: CapabilityOutcome<unknown> | undefined): boolean =>
+  outcome?.kind === "unauthenticated" ||
+  outcome?.kind === "forbidden" ||
+  outcome?.kind === "not-found";
+
+/** Title and reason for a run that cannot be shown. A refused read is not a role problem. */
+export function runReadError(outcome: CapabilityOutcome<unknown>, language: Language) {
+  const { liveRuns: copy, project } = messagesFor(language);
+  if (outcome.kind === "unauthenticated")
+    return { title: project.unauthorizedTitle, description: copy.signIn };
+  if (isAccessDenied(outcome)) return { title: copy.noAccess, description: copy.notFound };
+  return { title: copy.loadOneFailed, description: runRequestError(outcome, language) };
+}
+
 /** Copy for a stop code. Codes that need the same user action share one sentence. */
 export function stopReasonText(reason: string, copy: LiveRunCopy): string {
   const key = reason.startsWith("PROVIDER_")
