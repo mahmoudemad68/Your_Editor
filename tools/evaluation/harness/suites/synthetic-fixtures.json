@@ -1,0 +1,208 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "synthetic-fixtures",
+  "version": "1.0.0",
+  "description": "The five valid synthetic clips committed under tests/fixtures/media. They need no download, so this suite checks the harness itself. They are not dataset videos.",
+  "datasetVersion": "evaluation-dataset-v1",
+  "prompt": {
+    "id": "agent-plan",
+    "version": "1.0.0"
+  },
+  "composition": {
+    "width": 320,
+    "height": 180,
+    "frameRate": {
+      "numerator": "25",
+      "denominator": "1"
+    }
+  },
+  "scenarios": {
+    "tighten": {
+      "request": "Drop the start and the end, and cut a short piece out of the middle.",
+      "preferences": "",
+      "creativity": "conservative",
+      "requiredCapabilities": ["trim", "split", "render"]
+    },
+    "cut-named-seconds": {
+      "request": "Cut the second and the fourth second.",
+      "preferences": "",
+      "creativity": "conservative",
+      "requiredCapabilities": ["trim", "split", "render"]
+    }
+  },
+  "fixturePlans": {
+    "tighten-2s": {
+      "goals": ["Drop the start and the end", "Cut a short piece out of the middle"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "1800000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "1000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "800000"
+        }
+      ]
+    },
+    "tighten-4s": {
+      "goals": ["Drop the start and the end", "Cut a short piece out of the middle"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "3800000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "2000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "1800000"
+        }
+      ]
+    },
+    "tighten-vfr": {
+      "goals": ["Drop the start and the end", "Cut a short piece out of the middle"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "1600000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "1000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "200000",
+          "endUs": "800000"
+        }
+      ]
+    },
+    "cut-second-and-fourth": {
+      "goals": ["Cut the second second", "Cut the fourth second"],
+      "steps": [
+        {
+          "id": "ends",
+          "tool": "editing.trim-video",
+          "startUs": "0",
+          "endUs": "3000000"
+        },
+        {
+          "id": "cut",
+          "tool": "editing.split-video",
+          "atUs": "2000000"
+        },
+        {
+          "id": "middle",
+          "tool": "editing.trim-video",
+          "startUs": "0",
+          "endUs": "1000000"
+        }
+      ]
+    }
+  },
+  "items": [
+    {
+      "id": "talking-head",
+      "source": {
+        "kind": "fixture",
+        "id": "talking-head"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "2000000"
+      },
+      "targetDurationUs": "2000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-2s"
+    },
+    {
+      "id": "silence-gaps",
+      "source": {
+        "kind": "fixture",
+        "id": "silence-gaps"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "4000000"
+      },
+      "targetDurationUs": "4000000",
+      "scenario": "cut-named-seconds",
+      "fixturePlan": "cut-second-and-fourth",
+      "constructedSilence": {
+        "basis": "Known by construction: generate.mjs makes a tone in even seconds and digital silence in odd seconds.",
+        "intervals": [
+          {
+            "startUs": "1000000",
+            "endUs": "2000000"
+          },
+          {
+            "startUs": "3000000",
+            "endUs": "4000000"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-speakers",
+      "source": {
+        "kind": "fixture",
+        "id": "two-speakers"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "4000000"
+      },
+      "targetDurationUs": "4000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-4s"
+    },
+    {
+      "id": "variable-frame-rate",
+      "source": {
+        "kind": "fixture",
+        "id": "variable-frame-rate"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "1800000"
+      },
+      "targetDurationUs": "1800000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-vfr"
+    },
+    {
+      "id": "rotated-phone",
+      "source": {
+        "kind": "fixture",
+        "id": "rotated-phone"
+      },
+      "window": {
+        "startUs": "0",
+        "endUs": "2000000"
+      },
+      "targetDurationUs": "2000000",
+      "scenario": "tighten",
+      "fixturePlan": "tighten-2s"
+    }
+  ]
+}
