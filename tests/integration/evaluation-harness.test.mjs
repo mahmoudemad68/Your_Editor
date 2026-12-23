@@ -1,6 +1,7 @@
 /** The evaluation harness (US-320): metrics, regressions, report, planner choice and the CLI. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -463,7 +464,10 @@ test("text from the dataset or a model cannot become markup", () => {
   // Escaped text may contain the words, but no tag may carry the attribute.
   assert.doesNotMatch(page, /<[^>]*\s(on\w+|src)=/i);
   for (const [, target] of page.matchAll(/href="([^"]*)"/g)) assert.match(target, /^#video-/);
-  assert.match(page, /default-src 'none'; style-src 'sha256-[A-Za-z0-9+/]{43}='/);
+  // A browser drops the style when its exact bytes do not match the policy.
+  const [, style] = /<style>([^]*)<\/style>/.exec(page),
+    hash = createHash("sha256").update(style).digest("base64");
+  assert.ok(page.includes(`default-src 'none'; style-src 'sha256-${hash}'`));
 });
 
 const committedSuites = readdirSync(resolve(harnessRoot, "suites")).map((name) =>

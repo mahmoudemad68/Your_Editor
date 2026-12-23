@@ -46,6 +46,8 @@ td.value{font-variant-numeric:tabular-nums;white-space:nowrap}
 @media (width < 40rem){dl{grid-template-columns:1fr}dt{margin-block-start:.4rem}}
 `;
 const styleHash = createHash("sha256").update(STYLE).digest("base64");
+// The policy hashes every byte between the tags, so no template may add whitespace there.
+const styleElement = new Markup(`<style>${STYLE}</style>`);
 
 export function formatValue(value, unit) {
   if (value === null || value === undefined) return "NOT_AVAILABLE";
@@ -249,9 +251,7 @@ export function renderReport(report) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="referrer" content="no-referrer" />
         <title>${name}</title>
-        <style>
-          ${new Markup(STYLE)}
-        </style>
+        ${styleElement}
       </head>
       <body>
         <main>
