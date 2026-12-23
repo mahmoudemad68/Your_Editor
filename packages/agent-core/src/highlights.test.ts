@@ -6,7 +6,6 @@ import { test } from "node:test";
 import {
   Timeline,
   applyCommand,
-  captionWords,
   serializeCommand,
   type EditCommand,
   type TimelineSnapshot,
@@ -16,12 +15,12 @@ import {
   EditPlanSchema,
   HighlightScoresV1Schema,
   LoopConfigurationSchema,
-  parseMediaAnalysis,
   type EditPlanV1_1,
   type LoopConfigurationV1_1,
   type ModelAuditV1,
 } from "@editagent/schemas";
 import {
+  PostgresCaptionEvidence,
   ToolError,
   ToolExecutor,
   ToolRegistry,
@@ -43,6 +42,7 @@ import type { AgentRenderPort } from "./planning.js";
 import type { PostgresAgentRuns } from "./postgres.js";
 import { ReplayProvider } from "./provider-replay.js";
 import {
+  estimateRequest,
   requestHash,
   type LanguageModel,
   type ModelRequest,
@@ -120,7 +120,7 @@ const configuration: LoopConfigurationV1_1 = {
     maxOutputTokens: 1024,
   },
 };
-const capabilities: ProviderCapabilities = {
+const profile: ProviderCapabilities = {
   schemaVersion: "1.0.0",
   provider: "replay",
   modelId: "highlight-fixture",
@@ -157,7 +157,9 @@ interface Options {
   readonly plan?: (honest: EditPlanV1_1) => unknown;
   readonly scores?: (honest: Score[], units: Unit[], call: number) => unknown;
   readonly evidence?: null | "stale";
-  readonly transcript?: "missing";
+  /** No section, no segment, or a segment without words. */
+  readonly transcript?: "missing" | "silent" | "unaligned";
+  readonly contextWindow?: number;
   readonly deniedAsset?: boolean;
   readonly toolFails?: boolean;
   readonly extraClip?: boolean;
@@ -173,7 +175,8 @@ const persisted = () => ({
 function world(options: Options = {}, saved = persisted()) {
   const script = options.script ?? lines,
     { segments, durationUs } = transcript(script),
-    config = { ...configuration, ...options.config };
+    config = { ...configuration, ...options.config },
+    capabilities = { ...profile, contextWindow: options.contextWindow ?? profile.contextWindow };
   const clipSnapshot = (key: string, start: string, end: string) => ({
     id: key,
     trackId: track,
@@ -225,13 +228,22 @@ function world(options: Options = {}, saved = persisted()) {
             ? { status: "not_available" }
             : {
                 status: "completed",
-                data: { language: "en", segments },
+                data: {
+                  language: "en",
+                  segments:
+                    options.transcript === "silent"
+                      ? []
+                      : options.transcript === "unaligned"
+                        ? segments.map((s) => ({ ...s, words: [] }))
+                        : segments,
+                },
                 provenance: {
                   analyzer: "fixture-asr",
                   analyzerVersion: "1.0.0",
                   sourceSha256: sha,
                   configurationSha256: "b".repeat(64),
-                  model: { name: "constructed-fixture", version: "1", sha256: "c".repeat(64) },
+                  // The evidence reader accepts this model name only. No inference made the words.
+                  model: { name: "faster-whisper-small", version: "1", sha256: "c".repeat(64) },
                 },
               },
         audio: { status: "not_available" },
@@ -359,27 +371,21 @@ function world(options: Options = {}, saved = persisted()) {
     },
     timeline: async () => timeline,
   };
+  // The production reader, over the one row that its query would find.
+  const stored = new PostgresCaptionEvidence({
+    query: async () => ({ rows: [{ document, duration: durationUs }] }),
+  } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]);
   const evidence: CaptionEvidenceReader = {
-    async read(projectId, assetId, source, documentSha) {
+    async read(projectId, assetId, source, documentSha, signal) {
       evidenceReads++;
       if (
         options.evidence === "stale" ||
         projectId !== project ||
         assetId !== asset ||
-        source !== sha ||
-        documentSha !== contentHash(document)
+        source !== sha
       )
         throw new ToolError("invalid_subject");
-      const section = parseMediaAnalysis(document).sections.transcript;
-      assert.equal(section.status, "completed");
-      return {
-        version: "1.2.0",
-        durationUs,
-        words: captionWords(
-          segments.flatMap((s) => s.words.map((w) => ({ ...w, confidence: null }))),
-          durationUs,
-        ),
-      };
+      return stored.read(projectId, assetId, source, documentSha, signal);
     },
   };
   const records = new Map<string, ExecutionRecord>();
@@ -428,8 +434,11 @@ function world(options: Options = {}, saved = persisted()) {
     if (message.task) {
       const { units } = message.untrustedData;
       const honest = units.map((u) => {
-        // The cassette is keyed by text. The injected entry holds more than one sentence.
-        const [, relevance, clarity, hook] = script.find(([text]) => text.includes(u.text))!;
+        // The cassette is keyed by text. The injected entry holds more than one sentence, and a
+        // merged unit holds more than one entry.
+        const [, relevance, clarity, hook] = script.find(
+          ([text]) => text.includes(u.text) || u.text.includes(text),
+        )!;
         return {
           unit: u.unit,
           relevance,
@@ -769,6 +778,106 @@ test("AC1: an impossible duration is refused with its reason before a model is c
     [run, "source_too_short", "300000000"],
   );
   assert.ok(Number(refusal!.availableDurationUs) < 270_000_000);
+});
+
+test("a completed analysis without words is refused as no_transcript, not as a failure", async (t) => {
+  for (const transcript of ["silent", "unaligned"] as const)
+    await t.test(transcript, async () => {
+      const w = world({ transcript });
+      await w.start();
+      assertUntouched(w, "CAPABILITY_UNAVAILABLE");
+      assert.deepEqual([w.requests.length, w.evidenceReads()], [0, 1]);
+      assert.deepEqual(w.refusals, [
+        {
+          runId: run,
+          projectId: project,
+          code: "no_transcript",
+          requestedDurationUs: String(target),
+          availableDurationUs: "0",
+        },
+      ]);
+    });
+});
+
+/** Ten-second sentences of 30 Arabic words. */
+const arabicTalk = (sentences: number): Line[] =>
+  Array.from({ length: sentences }, (_, n) => [
+    `${Array.from({ length: 29 }, () => "والاستثمارات").join(" ")} ${n}.`,
+    n % 7 ? 40 : 90,
+    70,
+    n % 11 ? 20 : 95,
+  ]);
+const talkTarget = 60_000_000;
+const talk = (sentences: number, contextWindow?: number): World =>
+  world({
+    script: arabicTalk(sentences),
+    config: {
+      highlights: { targetDurationUs: String(talkTarget), audience: "" },
+      limits: { ...configuration.limits, maxIterations: 8, maxOutputTokens: 4096 },
+    },
+    ...(contextWindow ? { contextWindow } : {}),
+  });
+const batchSizes = (w: World) =>
+  w.requests
+    .slice(1)
+    .map(
+      (r) =>
+        (JSON.parse(r.messages.at(-1)!.content) as { untrustedData: { units: Unit[] } })
+          .untrustedData.units.length,
+    );
+const requestSize = (r: ModelRequest) => estimateRequest(r) + r.maxOutputTokens;
+
+test("scoring batches stay inside the context window of the provider", async (t) => {
+  await t.test("50 minutes of Arabic need more calls than the run has", async () => {
+    // 300 sentences are 150 units. 25 of them do not fit in one request, so six calls are few.
+    const w = talk(300, 32_768);
+    await w.start();
+    assertUntouched(w, "CAPABILITY_UNAVAILABLE");
+    assert.equal(w.requests.length, 0);
+    assert.deepEqual(w.refusals, [
+      {
+        runId: run,
+        projectId: project,
+        code: "source_too_long",
+        requestedDurationUs: String(talkTarget),
+        availableDurationUs: null,
+      },
+    ]);
+  });
+  await t.test("a shorter talk is scored in smaller batches", async () => {
+    const w = talk(170, 32_768);
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    const sizes = batchSizes(w);
+    assert.equal(
+      sizes.reduce((a, b) => a + b, 0),
+      85,
+    );
+    assert.ok(sizes.length === 6 && Math.max(...sizes) < 25, sizes.join());
+    for (const r of w.requests) assert.ok(requestSize(r) <= 32_768, String(requestSize(r)));
+  });
+  await t.test("one unit that is larger than the window is refused as well", async () => {
+    const w = world({
+      script: Array.from({ length: 6 }, (_, n) => [
+        `${Array.from({ length: 28 }, () => "م".repeat(240)).join(" ")} ${n}.`,
+        50,
+        50,
+        50,
+      ]),
+      contextWindow: 16_384,
+    });
+    await w.start();
+    assertUntouched(w, "CAPABILITY_UNAVAILABLE");
+    assert.deepEqual([w.requests.length, w.refusals[0]?.code], [0, "source_too_long"]);
+  });
+  await t.test("a large window keeps the batches that the reply size allows", async () => {
+    const w = talk(300);
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    assert.deepEqual(batchSizes(w), [25, 25, 25, 25, 25, 25]);
+    // The request that a 32,768 token provider refused after the plan call was paid for.
+    assert.ok(requestSize(w.requests[1]!) > 32_768);
+  });
 });
 
 test("missing or stale evidence, revoked media and other timelines stop before a model call", async (t) => {

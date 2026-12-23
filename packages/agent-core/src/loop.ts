@@ -191,11 +191,20 @@ export async function runControlledAgentLoop(
       deps.onHighlightRefused?.({ runId: id, projectId: run.projectId, ...reason });
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
     };
+    const instructions = prompts.load(promptPin.id, promptPin.version).render({
+      request: config.creator.request,
+      creativity: config.creator.creativity,
+    }).instructions;
     let highlights: HighlightRun | null = null;
     // After the one step has committed, a resumed run needs neither the transcript nor a score.
     if (isHighlightRun(config) && run.checkpoint === 0) {
       const prepared = await prepareHighlights(
-        { authority: deps.authority, evidence: deps.evidence },
+        {
+          authority: deps.authority,
+          evidence: deps.evidence,
+          capabilities: deps.model.capabilities,
+          instructions,
+        },
         guard,
         config,
         original,
@@ -205,10 +214,6 @@ export async function runControlledAgentLoop(
       if ("status" in prepared) return refuse(prepared);
       highlights = prepared;
     }
-    const instructions = prompts.load(promptPin.id, promptPin.version).render({
-      request: config.creator.request,
-      creativity: config.creator.creativity,
-    }).instructions;
     const feedback: string[] = [];
     const base = (step: TimedStep | null): ModelRequest => ({
       messages: [
