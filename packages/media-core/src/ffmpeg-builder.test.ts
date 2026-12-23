@@ -56,6 +56,45 @@ test("argv snapshot and fluent builder are deterministic", () => {
     "-",
   ]);
 });
+test("decode verification reaches the null muxer without a video encode", () => {
+  const args = FfmpegBuilder.input({ path: "/tmp/output.mp4" })
+    .output({ format: "null", maps: ["0:v:0"], videoEncoder: "wrapped_avframe" })
+    .progress()
+    .build();
+  assert.deepEqual(args.slice(args.indexOf("-map")), [
+    "-map",
+    "0:v:0",
+    "-c:v",
+    "wrapped_avframe",
+    "-f",
+    "null",
+    "-",
+  ]);
+  assert.equal(args[args.indexOf("-threads") + 1], "2");
+  assert.equal(args.includes("libx264"), false);
+  // Frame references must never be written as if they were media.
+  for (const format of ["mp4", "wav", "s16le", "f32le"] as const)
+    assert.throws(
+      () =>
+        FfmpegBuilder.input({ path: "/tmp/output.mp4" })
+          .output({
+            path: "/tmp/copy",
+            format,
+            maps: ["0:v:0"],
+            videoEncoder: "wrapped_avframe",
+          })
+          .build(),
+      /requires null output/,
+    );
+  for (const videoEncoder of ["rawvideo", "copy", "", "libx264 -f mp4"])
+    assert.throws(
+      () =>
+        FfmpegBuilder.input({ path: "/tmp/output.mp4" })
+          .output({ format: "null", maps: ["0:v:0"], videoEncoder: videoEncoder as never })
+          .build(),
+      /Unsupported video encoder/,
+    );
+});
 test("hostile local names remain exactly one argv value", () => {
   for (const text of [
     ":",
