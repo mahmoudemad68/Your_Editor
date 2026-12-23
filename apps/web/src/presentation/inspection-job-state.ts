@@ -1,5 +1,15 @@
 import type { JobEvent, JobProgressStage } from "@editagent/schemas";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
+/**
+ * Job events are best effort: the publisher drops one when PostgreSQL or Redis misses a
+ * short deadline. A lost terminal event has no successor to reveal the gap, so an active
+ * Job that stays silent this long is read again from its durable snapshot. Only silence on
+ * an open stream counts: after an outage, the reconnect itself reads the snapshot once.
+ */
+export const JOB_SILENCE_MS = 5000;
+/** Bounds one read, so a response that never arrives cannot end the silence re-read. */
+const READ_TIMEOUT_MS = 15_000;
+const ACTIVE: readonly InspectionJob["status"][] = ["Queued", "Running", "Retrying"];
 export interface JobView {
   job: InspectionJob | null;
   progress: { stage: JobProgressStage; percentage: number } | null;
@@ -25,6 +35,11 @@ export class InspectionJobState {
   private request = 0;
   private revision = 0;
   private discovery?: ReturnType<typeof setTimeout>;
+  private silence?: ReturnType<typeof setTimeout>;
+  /** A stream that is already open when this panel joins it reports nothing, so assume open. */
+  private streamOpen = true;
+  /** The current read, if any, answers the question a silence re-read would ask. */
+  private reading = false;
   constructor(
     private readonly project: string,
     private readonly media: string,
@@ -42,36 +57,66 @@ export class InspectionJobState {
   private publish(update: Partial<JobView>) {
     if (this.abort.signal.aborted) return;
     this.state = { ...this.state, ...update };
+    this.watchSilence();
     for (const listener of this.listeners) listener();
+  }
+  /**
+   * Every accepted event, snapshot or failed read restarts the window. A terminal Job, a
+   * closed stream or a read under way ends it.
+   */
+  private watchSilence() {
+    clearTimeout(this.silence);
+    this.silence = undefined;
+    if (!this.streamOpen || this.reading) return;
+    const job = this.state.job;
+    if (job && ACTIVE.includes(job.status))
+      this.silence = setTimeout(() => void this.reconcile(), JOB_SILENCE_MS);
+  }
+  /** Makes any read under way stale. */
+  private supersedeRead() {
+    this.reading = false;
+    return ++this.request;
   }
   start() {
     if (this.abort.signal.aborted) this.abort = new AbortController();
+    this.streamOpen = true;
     this.stopStream = this.stream.subscribe(this.project, {
       event: (e) => this.event(e),
       reconcile: () => {
         // A reopened stream has no replay. Percentages from before the gap are
         // not authoritative; use indeterminate progress until a new report.
+        this.streamOpen = true;
         this.buffered.clear();
         this.publish({ progress: null });
         void this.reconcile();
+      },
+      interrupted: () => {
+        this.streamOpen = false;
+        this.watchSilence();
       },
     });
     void this.reconcile();
   }
   stop() {
-    ++this.request;
+    this.supersedeRead();
     this.abort.abort();
     this.stopStream?.();
     clearTimeout(this.discovery);
     this.discovery = undefined;
+    clearTimeout(this.silence);
+    this.silence = undefined;
     this.buffered.clear();
   }
   async reconcile() {
-    const request = ++this.request,
+    const request = this.supersedeRead(),
       revision = this.revision;
+    this.reading = true;
+    this.watchSilence();
     try {
-      const job = await this.api.snapshot(this.project, this.media, this.abort.signal);
+      const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
+      const job = await this.api.snapshot(this.project, this.media, signal);
       if (request !== this.request || this.abort.signal.aborted) return;
+      this.reading = false;
       // A snapshot started before an event/retry cannot regress that Job.
       if (revision !== this.revision && (!job || job.jobId === this.state.job?.jobId)) {
         this.publish({ loading: false });
@@ -80,11 +125,12 @@ export class InspectionJobState {
       this.acceptSnapshot(job);
       this.publish({ loading: false, error: null });
     } catch {
-      if (request === this.request)
-        this.publish({
-          loading: false,
-          error: "Job status could not be refreshed. Reconnecting will reconcile it.",
-        });
+      if (request !== this.request) return;
+      this.reading = false;
+      this.publish({
+        loading: false,
+        error: "Job status could not be refreshed. Reconnecting will reconcile it.",
+      });
     }
   }
   private acceptSnapshot(job: InspectionJob | null, successor = false) {
@@ -193,11 +239,11 @@ export class InspectionJobState {
     )
       return;
     this.publish({ retrying: true, error: null });
-    ++this.request; // invalidate older snapshots
+    this.supersedeRead(); // invalidate older snapshots
     try {
       const job = await this.api.retry(this.project, this.media, this.abort.signal);
       if (this.abort.signal.aborted) return;
-      ++this.request;
+      this.supersedeRead();
       this.revision++;
       this.acceptSnapshot(job, true);
     } catch {
