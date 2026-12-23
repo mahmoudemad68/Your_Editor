@@ -19,6 +19,7 @@ import {
   ToolError,
   contentHash,
 } from "../../packages/tool-sdk/dist/index.js";
+import { UNREVIEWED_TEST_TOOLS } from "../../packages/tool-sdk/dist/unreviewed-tools.js";
 import { createUuidV7, instant } from "../../packages/domain/dist/index.js";
 import {
   BullMqJobQueue,
@@ -101,7 +102,7 @@ test(
         lockDurationMs: 2000,
         stalledIntervalMs: 200,
       });
-      const registry = new ToolRegistry(),
+      const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS),
         toolId = newId();
       const base = {
         schemaVersion: 1,
