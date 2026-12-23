@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { instant, Project, projectId, userId } from "@editagent/domain";
-import { BUNDLED_FONTS, readBundledFont } from "@editagent/font-core";
+import { BUNDLED_FONTS, FontValidator, readBundledFont } from "@editagent/font-core";
 import {
   FontInspectionBusy,
   type FontInspector,
@@ -275,11 +275,11 @@ test("default fonts are published once and signed for any member", async () => {
 });
 
 test("declarations and stored objects that do not match are refused before validation", async () => {
-  let inspected = 0;
+  const inspected: string[] = [];
   const { objects, call, upload, close } = await setup({
     validator: "test",
-    async inspect(): Promise<InspectedFont> {
-      inspected++;
+    async inspect(_bytes, _format, account): Promise<InspectedFont> {
+      inspected.push(account);
       throw new FontInspectionBusy();
     },
   });
@@ -311,13 +311,30 @@ test("declarations and stored objects that do not match are refused before valid
     // The metadata matches but the bytes read back do not.
     await objects.put(key, Buffer.alloc(bytes.byteLength), "font/ttf", good.sha256);
     assert.equal((await complete()).status, 409);
-    assert.equal(inspected, 0);
+    assert.deepEqual(inspected, []);
 
     // A busy validator keeps the upload, so the same request can be repeated.
     await upload(bytes);
     assert.equal((await complete()).status, 503);
-    assert.equal(inspected, 1);
+    // Validation slots are shared fairly between accounts.
+    assert.deepEqual(inspected, [OWNER]);
     assert.ok(objects.objects.has(key));
+  } finally {
+    await close();
+  }
+});
+
+test("a validation that runs out of time keeps the upload and can be repeated", async () => {
+  const slow = new ThreadFontInspector(new FontValidator({ timeoutMs: 1 }));
+  const { objects, fonts, call, upload, close } = await setup(slow);
+  try {
+    const bytes = await cairo();
+    const key = await upload(bytes);
+    const refused = await call(OWNER, "POST", `${PROJECT}/fonts/uploads/complete`, declare(bytes));
+    assert.equal(refused.status, 503);
+    assert.equal(refused.body["code"], undefined);
+    assert.ok(objects.objects.has(key));
+    assert.equal(fonts.rows.size, 0);
   } finally {
     await close();
   }

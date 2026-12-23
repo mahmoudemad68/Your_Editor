@@ -67,8 +67,9 @@ interface HarfBuzzSubset {
 }
 
 /**
- * Writes a new font from HarfBuzz's bounds-checked reading of the old one. No input byte range
- * is copied through unparsed. The module imports nothing and its memory is fixed at 65 MiB, so
+ * Writes a new font from HarfBuzz's bounds-checked reading of the old one. HarfBuzz copies glyph
+ * outlines and variation deltas without a full check, so `glyf.ts` and `cff.ts` check every
+ * outline before and after this step. The module imports nothing and its memory is fixed at 65 MiB, so
  * a fault or an allocation failure ends here as a trap or a null result. The instance is
  * dropped with the call; nothing is freed one by one.
  */

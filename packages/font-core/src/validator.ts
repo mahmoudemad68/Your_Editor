@@ -11,13 +11,31 @@ export class FontValidatorBusy extends Error {
   }
 }
 
+/**
+ * The deadline passed without a verdict. Limits on the font bound the work well below it, so this
+ * says that the host is overloaded, not that the font is bad. The upload is unchanged.
+ */
+export class FontValidatorTimeout extends Error {
+  constructor() {
+    super("Font validation did not finish in time. Try again shortly.");
+    this.name = "FontValidatorTimeout";
+  }
+}
+
 export interface FontValidatorLimits {
   readonly timeoutMs: number;
   readonly concurrency: number;
   readonly waiting: number;
+  /** One account runs one validation at a time and can queue this many more. */
+  readonly waitingPerAccount: number;
 }
 
-const DEFAULTS: FontValidatorLimits = { timeoutMs: 10_000, concurrency: 2, waiting: 8 };
+const DEFAULTS: FontValidatorLimits = {
+  timeoutMs: 10_000,
+  concurrency: 2,
+  waiting: 8,
+  waitingPerAccount: 2,
+};
 
 type Verdict = { font: ValidatedFont } | { rejected: FontRejectionCode };
 
@@ -27,8 +45,9 @@ type Verdict = { font: ValidatedFont } | { rejected: FontRejectionCode };
  */
 export class FontValidator {
   private readonly limits: FontValidatorLimits;
-  private active = 0;
-  private readonly queue: (() => void)[] = [];
+  /** The account of each running validation. */
+  private readonly running = new Set<string>();
+  private readonly queue: { readonly account: string; readonly start: () => void }[] = [];
 
   constructor(
     limits: Partial<FontValidatorLimits> = {},
@@ -37,19 +56,38 @@ export class FontValidator {
     this.limits = { ...DEFAULTS, ...limits };
   }
 
-  async validate(bytes: Uint8Array, format: FontUploadFormat): Promise<ValidatedFont> {
-    if (this.active >= this.limits.concurrency) {
-      if (this.queue.length >= this.limits.waiting) throw new FontValidatorBusy();
-      // The finishing validation hands its slot over, so `active` does not change here.
-      await new Promise<void>((resolve) => this.queue.push(resolve));
-    } else this.active++;
+  async validate(
+    bytes: Uint8Array,
+    format: FontUploadFormat,
+    account: string,
+  ): Promise<ValidatedFont> {
+    await this.enter(account);
     try {
       return await this.run(bytes, format);
     } finally {
-      const next = this.queue.shift();
-      if (next) next();
-      else this.active--;
+      this.leave(account);
     }
+  }
+
+  private async enter(account: string): Promise<void> {
+    if (this.running.size < this.limits.concurrency && !this.running.has(account)) {
+      this.running.add(account);
+      return;
+    }
+    const own = this.queue.filter((waiting) => waiting.account === account).length;
+    if (this.queue.length >= this.limits.waiting || own >= this.limits.waitingPerAccount)
+      throw new FontValidatorBusy();
+    await new Promise<void>((start) => this.queue.push({ account, start }));
+  }
+
+  /** Hands the slot to the first waiting account that has no validation running. */
+  private leave(account: string): void {
+    this.running.delete(account);
+    const next = this.queue.findIndex((waiting) => !this.running.has(waiting.account));
+    if (next === -1) return;
+    const [waiting] = this.queue.splice(next, 1);
+    this.running.add(waiting!.account);
+    waiting!.start();
   }
 
   private async run(bytes: Uint8Array, format: FontUploadFormat): Promise<ValidatedFont> {
@@ -63,7 +101,7 @@ export class FontValidator {
     try {
       const verdict = await new Promise<Verdict>((resolve, reject) => {
         const exhausted = () => reject(new FontRejected("resource_limit_exceeded"));
-        timer = setTimeout(exhausted, this.limits.timeoutMs);
+        timer = setTimeout(() => reject(new FontValidatorTimeout()), this.limits.timeoutMs);
         worker.once("message", resolve);
         worker.once("error", (error: Error & { code?: string }) =>
           error.code === "ERR_WORKER_OUT_OF_MEMORY" ? exhausted() : reject(error),

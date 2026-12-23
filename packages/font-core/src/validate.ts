@@ -6,13 +6,15 @@ import {
   MAX_FONT_BYTES,
   MAX_FONT_UPLOAD_BYTES,
 } from "@editagent/domain";
+import { readCff } from "./cff.js";
+import { readGlyf } from "./glyf.js";
 import { readMetadata, REQUIRED_TABLES } from "./metadata.js";
 import { KEPT_TABLES, reserialize } from "./reserialize.js";
 import { dataView, OPENTYPE_CFF, parseSfnt, type Sfnt, tableView, TRUETYPE } from "./sfnt.js";
 import { decodeWoff2, WOFF2_SIGNATURE } from "./woff2.js";
 
 /** Changes whenever the accepted set or the written bytes change. */
-export const FONT_VALIDATOR = "font-core-1-hb-1-6-4";
+export const FONT_VALIDATOR = "font-core-2-hb-1-6-4";
 
 export interface ValidatedFont {
   readonly bytes: Uint8Array;
@@ -34,14 +36,8 @@ export async function validateFont(
     throw new FontRejected("unsupported_format");
   if (signature(input) !== declared) throw new FontRejected("format_mismatch");
 
-  let source: Sfnt;
-  let written: Uint8Array;
   try {
-    source = parseSfnt(declared === "woff2" ? await decodeWoff2(input) : input);
-    // The original must be usable by itself. HarfBuzz would otherwise repair some of it.
-    readMetadata(source);
-    checkGlyphLocations(source);
-    written = await reserialize(source);
+    return await rewrite(parseSfnt(declared === "woff2" ? await decodeWoff2(input) : input));
   } catch (error) {
     if (error instanceof FontRejected) throw error;
     // Out-of-range reads and WebAssembly traps are both caused by the input.
@@ -49,6 +45,13 @@ export async function validateFont(
       throw new FontRejected("malformed_font");
     throw error;
   }
+}
+
+async function rewrite(source: Sfnt): Promise<ValidatedFont> {
+  // The original must be usable by itself. HarfBuzz would otherwise repair some of it.
+  readMetadata(source);
+  const outlines = readOutlines(source);
+  const written = await reserialize(source);
   if (written.byteLength > MAX_FONT_BYTES) throw new FontRejected("resource_limit_exceeded");
   const result = parseSfnt(written);
   if (
@@ -58,8 +61,14 @@ export async function validateFont(
     [...REQUIRED_TABLES, "glyf", "loca", "CFF ", "CFF2", "fvar"].some(
       (tag) => source.tables.has(tag) && !result.tables.has(tag),
     ) ||
-    glyphCount(result) !== glyphCount(source) ||
     ["GSUB", "GPOS"].some((tag) => hasLookups(source, tag) && !result.tables.has(tag))
+  )
+    throw new FontRejected("malformed_font");
+  // HarfBuzz empties a glyph it cannot parse. Every glyph keeps its contours.
+  const kept = readOutlines(result);
+  if (
+    kept.length !== outlines.length ||
+    kept.some((contours, glyph) => contours !== outlines[glyph])
   )
     throw new FontRejected("malformed_font");
   return { bytes: written, format: result.format, metadata: readMetadata(result) };
@@ -78,22 +87,12 @@ function signature(bytes: Uint8Array): FontUploadFormat | null {
   }
 }
 
-function glyphCount(font: Sfnt): number {
-  return tableView(font, "maxp")!.getUint16(4);
-}
-
-/** TrueType glyph offsets never go backwards or leave `glyf`. */
-function checkGlyphLocations(font: Sfnt): void {
-  if (font.format !== "ttf") return;
-  const loca = tableView(font, "loca")!;
-  const long = tableView(font, "head")!.getUint16(50) === 1;
-  const limit = tableView(font, "glyf")!.byteLength;
-  let previous = 0;
-  for (let index = 0, count = glyphCount(font); index <= count; index++) {
-    const at = long ? loca.getUint32(index * 4) : loca.getUint16(index * 2) * 2;
-    if (at < previous || at > limit) throw new FontRejected("malformed_font");
-    previous = at;
-  }
+/** Checks every glyph and returns its contour count. One format only: no outline goes unread. */
+function readOutlines(font: Sfnt): Int32Array {
+  const has = (...tags: string[]) => tags.some((tag) => font.tables.has(tag));
+  if (font.format === "ttf" ? has("CFF ", "CFF2") : has("glyf", "loca"))
+    throw new FontRejected("malformed_font");
+  return font.format === "ttf" ? readGlyf(font) : readCff(font);
 }
 
 function hasLookups(font: Sfnt, tag: string): boolean {

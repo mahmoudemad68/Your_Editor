@@ -5,6 +5,7 @@ import {
   fontId,
   type FontUploadFormat,
   type Instant,
+  type UserId,
 } from "@editagent/domain";
 import {
   BUNDLED_FONTS,
@@ -12,6 +13,7 @@ import {
   FONT_VALIDATOR,
   FontValidator,
   FontValidatorBusy,
+  FontValidatorTimeout,
   readBundledFont,
 } from "@editagent/font-core";
 import {
@@ -26,11 +28,17 @@ export class ThreadFontInspector implements FontInspector {
   readonly validator = FONT_VALIDATOR;
   constructor(private readonly fonts = new FontValidator()) {}
 
-  async inspect(bytes: Uint8Array, format: FontUploadFormat): Promise<InspectedFont> {
+  async inspect(
+    bytes: Uint8Array,
+    format: FontUploadFormat,
+    account: UserId,
+  ): Promise<InspectedFont> {
     try {
-      return await this.fonts.validate(bytes, format);
+      return await this.fonts.validate(bytes, format, account);
     } catch (error) {
-      throw error instanceof FontValidatorBusy ? new FontInspectionBusy() : error;
+      if (error instanceof FontValidatorBusy || error instanceof FontValidatorTimeout)
+        throw new FontInspectionBusy();
+      throw error;
     }
   }
 }

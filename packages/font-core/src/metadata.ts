@@ -50,11 +50,21 @@ export function readMetadata(font: Sfnt): FontMetadata {
   }
 }
 
+/** Large real fonts have some hundreds of records and well under 1 MiB of text. */
+const MAX_NAME_RECORDS = 4096;
+const MAX_NAME_BYTES = 1024 * 1024;
+
 /** One value per name id: Windows English, then any other Unicode record, then Macintosh. */
 function readNames(font: Sfnt): Map<number, string> {
   const view = requiredTable(font, "name");
   const count = view.getUint16(2);
   const strings = view.getUint16(4);
+  // Records can share text, so a small table can ask for gigabytes. This bounds the decoding
+  // here and in HarfBuzz, which copies the text of every record.
+  if (count > MAX_NAME_RECORDS) throw new FontRejected("resource_limit_exceeded");
+  let total = 0;
+  for (let index = 0; index < count; index++) total += view.getUint16(6 + index * 12 + 8);
+  if (total > MAX_NAME_BYTES) throw new FontRejected("resource_limit_exceeded");
   const best = new Map<number, { rank: number; text: string }>();
   for (let index = 0; index < count; index++) {
     const at = 6 + index * 12;
@@ -201,9 +211,58 @@ function joinsArabic(font: Sfnt): boolean {
   return ["init", "medi", "fina"].every((tag) => features.has(tag));
 }
 
+/** Real fonts have fewer than ten encodings. */
+const MAX_ENCODINGS = 64;
+/** Two full Unicode ranges. Real fonts map each character once or twice. */
+const MAX_MAPPED_CHARACTERS = 2 * 0x110000;
+
+/**
+ * Segments and groups can overlap, and encodings can share a subtable, so a small table can name
+ * billions of characters. HarfBuzz visits each one. This adds them up without visiting them.
+ */
+function checkCmapSize(view: DataView): void {
+  const encodings = view.getUint16(2);
+  if (encodings > MAX_ENCODINGS) throw new FontRejected("resource_limit_exceeded");
+  let total = 0;
+  const add = (first: number, last: number) => {
+    if (last < first) throw new FontRejected("malformed_font");
+    total += last - first + 1;
+    if (total > MAX_MAPPED_CHARACTERS) throw new FontRejected("resource_limit_exceeded");
+  };
+  for (let index = 0; index < encodings; index++) {
+    const at = view.getUint32(4 + index * 8 + 4);
+    const format = view.getUint16(at);
+    if (format === 4) {
+      const doubled = view.getUint16(at + 6);
+      for (let i = 0; i < doubled; i += 2)
+        add(view.getUint16(at + 16 + doubled + i), view.getUint16(at + 14 + i));
+    } else if (format === 12 || format === 13) {
+      const groups = view.getUint32(at + 12);
+      for (let i = 0; i < groups; i++) {
+        const group = at + 16 + i * 12;
+        add(view.getUint32(group), view.getUint32(group + 4));
+      }
+    } else if (format === 14) {
+      const selectors = view.getUint32(at + 6);
+      for (let i = 0; i < selectors; i++) {
+        const record = at + 10 + i * 11;
+        const defaults = view.getUint32(record + 3);
+        const others = view.getUint32(record + 7);
+        // Both offsets are optional. A default range is one character and the number after it.
+        const ranges = defaults === 0 ? 0 : view.getUint32(at + defaults);
+        for (let range = 0; range < ranges; range++)
+          add(0, view.getUint8(at + defaults + 4 + range * 4 + 3));
+        const mappings = others === 0 ? 0 : view.getUint32(at + others);
+        if (mappings > 0) add(1, mappings);
+      }
+    }
+  }
+}
+
 /** Code point to glyph id, zero when the font does not draw it. */
 function readCmap(font: Sfnt): (code: number) => number {
   const view = requiredTable(font, "cmap");
+  checkCmapSize(view);
   const glyphs = requiredTable(font, "maxp").getUint16(4);
   let best = { rank: 0, at: 0 };
   for (let i = 0, count = view.getUint16(2); i < count; i++) {

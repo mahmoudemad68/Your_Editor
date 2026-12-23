@@ -41,7 +41,8 @@ export interface InspectedFont {
 /** Validates hostile bytes and rewrites them. Throws FontRejected for a font it does not accept. */
 export interface FontInspector {
   readonly validator: string;
-  inspect(bytes: Uint8Array, format: FontUploadFormat): Promise<InspectedFont>;
+  /** Inspections are shared between accounts, so one account cannot hold all of them. */
+  inspect(bytes: Uint8Array, format: FontUploadFormat, account: UserId): Promise<InspectedFont>;
 }
 
 /** A default font every Project can use. Its id is a fixed name, not a UUID. */
@@ -64,7 +65,10 @@ export interface FontIdGenerator {
   next(at: Instant): FontId;
 }
 
-/** No validation slot is free. The upload is unchanged and the same request can be repeated. */
+/**
+ * No validation slot was free, or the host was too slow for a verdict. The upload is unchanged
+ * and the same request can be repeated.
+ */
 export class FontInspectionBusy extends Error {
   constructor() {
     super("Font validation is busy. Try again shortly.");
@@ -150,7 +154,7 @@ export class FontRegistry {
     }
     let inspected: InspectedFont;
     try {
-      inspected = await this.inspector.inspect(bytes, checked.format);
+      inspected = await this.inspector.inspect(bytes, checked.format, actor);
     } catch (error) {
       if (error instanceof FontRejected) await this.discard(quarantined);
       throw error;

@@ -19,7 +19,7 @@ import { BUNDLED_FONTS, readBundledFont } from "./bundled.js";
 import { KEPT_TABLES } from "./reserialize.js";
 import { checksum, dataView, parseSfnt } from "./sfnt.js";
 import { validateFont } from "./validate.js";
-import { FontValidator, FontValidatorBusy } from "./validator.js";
+import { FontValidator, FontValidatorBusy, FontValidatorTimeout } from "./validator.js";
 import { checkWoff2 } from "./woff2.js";
 
 const bundled = (id: string) => BUNDLED_FONTS.find((font) => font.id === id)!;
@@ -146,58 +146,105 @@ test("WOFF2 is stored as the same TrueType font", async () => {
   assert.deepEqual(decoded.metadata, direct.metadata);
 });
 
-/** Cairo's tables with its outlines replaced by a CFF table of empty glyphs. */
-function openTypeCff(): Uint8Array {
+const u16 = (value: number) => [(value >> 8) & 0xff, value & 0xff];
+const u32 = (value: number) => [...u16(value >>> 16), ...u16(value & 0xffff)];
+/** A CFF number that is always five bytes, so offsets do not move the data they point to. */
+const integer = (value: number) => [29, ...u32(value)];
+const index = (items: readonly (readonly number[])[], wide = false) => {
+  const count = wide ? u32(items.length) : u16(items.length);
+  if (items.length === 0) return count;
+  let offset = 1;
+  const offsets = [offset, ...items.map((item) => (offset += item.length))];
+  return [...count, 4, ...offsets.flatMap(u32), ...items.flat()];
+};
+const cairoGlyphs = dataView(tablesOf(cairo).get("maxp")!).getUint16(4);
+
+interface Charstrings {
+  /** Glyph 1. Every other glyph is empty. */
+  readonly glyph?: readonly number[];
+  readonly local?: readonly (readonly number[])[];
+  readonly global?: readonly (readonly number[])[];
+}
+
+function withOutlines(tag: "CFF " | "CFF2", bytes: readonly number[], drop: readonly string[]) {
   const tables = tablesOf(cairo);
-  const glyphs = dataView(tables.get("maxp")!).getUint16(4);
-  for (const tag of [
-    "glyf",
-    "loca",
-    "gvar",
-    "fvar",
-    "avar",
-    "HVAR",
-    "MVAR",
-    "STAT",
-    "gasp",
-    "prep",
-  ])
-    tables.delete(tag);
-  tables.set("maxp", new Uint8Array([0, 0, 0x50, 0, glyphs >> 8, glyphs & 0xff]));
-  const integer = (value: number) => [
-    29,
-    ...[24, 16, 8, 0].map((shift) => (value >> shift) & 0xff),
-  ];
-  const u32 = (value: number) => integer(value).slice(1);
-  const nameIndex = [0, 1, 1, 1, 2, 0x41];
-  // Operators: charset (15), CharStrings (17), Private (18) with zero length.
-  const dict = (charset: number, strings: number) => [
-    ...integer(charset),
-    15,
-    ...integer(strings),
-    17,
-    ...integer(0),
-    ...integer(strings),
-    18,
-  ];
-  const dictBytes = dict(0, 0).length;
-  // Header, names, top dictionary index, then empty string and subroutine indexes.
-  const charset = 4 + nameIndex.length + 5 + dictBytes + 4;
-  const strings = charset + 5;
-  const last = glyphs - 2;
-  const bytes = [
-    ...[1, 0, 4, 4],
-    ...nameIndex,
-    ...[0, 1, 1, 1, dictBytes + 1],
-    ...dict(charset, strings),
-    ...[0, 0, 0, 0],
-    ...[2, 0, 1, last >> 8, last & 0xff],
-    ...[glyphs >> 8, glyphs & 0xff, 4],
-    ...span(1, glyphs + 1).flatMap(u32),
-    ...Array<number>(glyphs).fill(14),
-  ];
-  tables.set("CFF ", new Uint8Array(bytes));
+  for (const old of ["glyf", "loca", "gvar", "gasp", "prep", ...drop]) tables.delete(old);
+  tables.set("maxp", new Uint8Array([0, 0, 0x50, 0, ...u16(cairoGlyphs)]));
+  tables.set(tag, new Uint8Array(bytes));
   return build(tables, 0x4f54544f);
+}
+
+const glyphPrograms = (glyph: readonly number[], empty: readonly number[]) =>
+  Array.from({ length: cairoGlyphs }, (_, id) => (id === 1 ? glyph : empty));
+
+/** Cairo's tables with its outlines replaced by a static CFF table. */
+function openTypeCff({ glyph = [14], local = [], global = [] }: Charstrings = {}): Uint8Array {
+  const strings = index(glyphPrograms(glyph, [14]));
+  // Operators: charset (15), CharStrings (17), Private (18), and Subrs (19) in Private.
+  const dict = (charset: number, start: number, size: number) => [
+    ...[...integer(charset), 15],
+    ...[...integer(start), 17],
+    ...[...integer(size), ...integer(start + strings.length), 18],
+  ];
+  const before = (charset: number, start: number, size: number) => [
+    ...[1, 0, 4, 4],
+    ...index([[0x41]]),
+    ...index([dict(charset, start, size)]),
+    ...index([]),
+    ...index(global),
+  ];
+  const charset = before(0, 0, 0).length;
+  const privateDict = local.length === 0 ? [] : [...integer(6), 19];
+  return withOutlines(
+    "CFF ",
+    [
+      ...before(charset, charset + 5, privateDict.length),
+      ...[2, ...u16(1), ...u16(cairoGlyphs - 2)],
+      ...strings,
+      ...privateDict,
+      ...(local.length === 0 ? [] : index(local)),
+    ],
+    ["fvar", "avar", "HVAR", "MVAR", "STAT"],
+  );
+}
+
+/** The same with a variable CFF2 table: one block of two regions on Cairo's two axes. */
+function openTypeCff2({ glyph = [], local = [], global = [] }: Charstrings = {}): Uint8Array {
+  const strings = index(glyphPrograms(glyph, []), true);
+  const privateDict = local.length === 0 ? [] : [...integer(6), 19];
+  const region = [...u16(0), ...u16(0x4000), ...u16(0x4000)];
+  const regions = [...u16(2), ...u16(2), ...region, ...region, ...region, ...region];
+  const store = [
+    ...[...u16(1), ...u32(12), ...u16(1), ...u32(12 + regions.length)],
+    ...regions,
+    ...[...u16(0), ...u16(0), ...u16(2), ...u16(0), ...u16(1)],
+  ];
+  // Operators: CharStrings (17), FDArray (12 36), VariationStore (24).
+  const top = (at: number, fonts: number, variation: number) => [
+    ...[...integer(at), 17],
+    ...[...integer(fonts), 12, 36],
+    ...[...integer(variation), 24],
+  ];
+  const fontDict = (at: number) =>
+    index([[...integer(privateDict.length), ...integer(at), 18]], true);
+  const size = top(0, 0, 0).length;
+  const start = 5 + size + index(global, true).length;
+  const fonts = start + strings.length;
+  const variation = fonts + fontDict(0).length;
+  return withOutlines(
+    "CFF2",
+    [
+      ...[2, 0, 5, ...u16(size)],
+      ...top(start, fonts, variation),
+      ...index(global, true),
+      ...strings,
+      ...fontDict(variation + 2 + store.length),
+      ...[...u16(store.length), ...store],
+      ...privateDict,
+      ...(local.length === 0 ? [] : index(local, true)),
+    ],
+    [],
+  );
 }
 
 test("an OpenType font with CFF outlines is accepted and stays OTF", async () => {
@@ -419,6 +466,277 @@ test("glyph offsets that leave the glyph table are refused", async () => {
   );
 });
 
+const i16 = (...values: number[]) => new Uint8Array(values.flatMap((value) => u16(value & 0xffff)));
+const bytesOf = (...parts: Uint8Array[]) => new Uint8Array(Buffer.concat(parts));
+const BOX = [0, 0, 100, 100];
+/** A triangle: contour end, no instructions, three flags, then coordinates. */
+const triangle = bytesOf(i16(1, ...BOX, 2, 0), new Uint8Array([1, 1, 1]), new Uint8Array(12));
+/** Components placed at the origin. Flags: byte offsets, and more components follow. */
+const composite = (...children: number[]) =>
+  i16(-1, ...BOX, ...children.flatMap((id, i) => [i + 1 < children.length ? 0x22 : 0x02, id, 0]));
+
+/** A static Cairo whose first glyphs are these. Every other glyph is empty. */
+function withGlyphs(...glyphs: readonly Uint8Array[]): Uint8Array {
+  return edited(cairo, (tables) => {
+    for (const tag of ["gvar", "fvar", "avar", "HVAR", "MVAR", "STAT"]) tables.delete(tag);
+    const padded = glyphs.map((glyph) => bytesOf(glyph, new Uint8Array(-glyph.length & 3)));
+    let end = 0;
+    const ends = padded.map((glyph) => (end += glyph.length));
+    const offsets = [0, ...Array.from({ length: cairoGlyphs }, (_, id) => ends[id] ?? end)];
+    tables.set("glyf", bytesOf(...padded));
+    tables.set("loca", new Uint8Array(offsets.flatMap(u32)));
+    dataView(tables.get("head")!).setUint16(50, 1);
+  });
+}
+
+test("damaged glyphs of a real font are refused", async () => {
+  const tables = tablesOf(cairo);
+  const loca = dataView(tables.get("loca")!);
+  const long = dataView(tables.get("head")!).getUint16(50) === 1;
+  const at = (glyph: number) => (long ? loca.getUint32(glyph * 4) : loca.getUint16(glyph * 2) * 2);
+  // Glyph 1 has two contours. Glyph 2 is a composite, and its first component is at byte 12.
+  for (const damage of [
+    (glyf: Uint8Array) => dataView(glyf).setUint16(at(1) + 10, 0xfffe),
+    (glyf: Uint8Array) => dataView(glyf).setUint16(at(1) + 12, 0xfffe),
+    (glyf: Uint8Array) => glyf.fill(0xff, at(1) + 10, at(2)),
+    (glyf: Uint8Array) => dataView(glyf).setUint16(at(2) + 12, 2),
+    (glyf: Uint8Array) => dataView(glyf).setUint16(at(2) + 12, 65_000),
+  ]) {
+    await rejects(
+      edited(cairo, (t) => damage(t.get("glyf")!)),
+      "malformed_font",
+    );
+  }
+});
+
+test("a simple glyph must hold its contours, instructions, flags and coordinates", async () => {
+  await validateFont(withGlyphs(triangle), "ttf");
+  const flags = (...values: number[]) => new Uint8Array(values);
+  for (const [name, glyph] of Object.entries({
+    "no bounding box": i16(1, 0, 0, 100),
+    "unknown negative contour count": i16(-2, ...BOX, 0, 0),
+    "contour ends that repeat": bytesOf(
+      i16(2, ...BOX, 2, 2, 0),
+      flags(1, 1, 1),
+      flags(...BOX, ...BOX),
+    ),
+    "contour ends that fall": bytesOf(
+      i16(2, ...BOX, 2, 1, 0),
+      flags(1, 1, 1),
+      flags(...BOX, ...BOX),
+    ),
+    "more contours than bytes": i16(0x7fff, ...BOX, 0),
+    "instructions past the end": bytesOf(
+      i16(1, ...BOX, 2, 400),
+      flags(1, 1, 1),
+      new Uint8Array(12),
+    ),
+    "a flag that repeats past the last point": bytesOf(
+      i16(1, ...BOX, 2, 0),
+      flags(9, 3),
+      new Uint8Array(16),
+    ),
+    "missing coordinates": bytesOf(i16(1, ...BOX, 2, 0), flags(1, 1, 1), new Uint8Array(8)),
+  }))
+    await assert.rejects(validateFont(withGlyphs(glyph), "ttf"), { code: "malformed_font" }, name);
+});
+
+test("composite glyphs cannot loop, leave the font or multiply without limit", async () => {
+  const chain = (levels: number) =>
+    Array.from({ length: levels }, (_, id) => composite(id + 1)).concat(triangle);
+  await validateFont(withGlyphs(composite(1, 1), triangle), "ttf");
+  await validateFont(withGlyphs(...chain(16)), "ttf");
+  for (const [glyphs, code] of [
+    [[composite(0)], "malformed_font"],
+    [[composite(1), composite(2), composite(0)], "malformed_font"],
+    [[composite(cairoGlyphs)], "malformed_font"],
+    [[composite(1).slice(0, 12), triangle], "malformed_font"],
+    // Another component is announced but the glyph ends.
+    [[i16(-1, ...BOX, 0x22, 1, 0), triangle], "malformed_font"],
+    // Aligns with a point that the component does not have.
+    [[i16(-1, ...BOX, 0x01, 1, 0, 50), triangle], "malformed_font"],
+    // Instructions that the glyph does not hold.
+    [[i16(-1, ...BOX, 0x102, 1, 0, 900), triangle], "malformed_font"],
+    [chain(17), "resource_limit_exceeded"],
+    [
+      chain(17)
+        .reverse()
+        .map((_, id) => (id === 0 ? triangle : composite(id - 1))),
+      "resource_limit_exceeded",
+    ],
+    // Eleven doublings: 2,046 components from a few bytes.
+    [
+      Array.from({ length: 11 }, (_, id) => composite(id + 1, id + 1)).concat(triangle),
+      "resource_limit_exceeded",
+    ],
+  ] as const)
+    await rejects(withGlyphs(...glyphs), code);
+});
+
+/** Operands for small numbers. */
+const n = (...values: number[]) => values.map((value) => value + 139);
+const [RLINETO, CALLSUBR, RETURN, ENDCHAR, BLEND, HINTMASK, RMOVETO, HSTEM, CALLGSUBR, VSINDEX] = [
+  5, 10, 11, 14, 16, 19, 21, 1, 29, 15,
+];
+
+test("CFF charstrings must be complete, balanced and bounded", async () => {
+  const line = [...n(1, 1), RMOVETO, ...n(5, 5), RLINETO];
+  for (const valid of [
+    { glyph: [...line, ENDCHAR] },
+    { glyph: [...n(50, 1, 1), RMOVETO, ...n(5, 5), RLINETO, ENDCHAR] },
+    { glyph: [...n(1, 9), HSTEM, ...n(1, 9), HINTMASK, 0xc0, ...line, ENDCHAR] },
+    { glyph: [...n(1, 4, 2), 12, 12, RMOVETO, ENDCHAR] },
+    // The bias of a short subroutine list is 107.
+    { glyph: [...line, ...n(-107), CALLSUBR, ENDCHAR], local: [[...n(5, 5), RLINETO, RETURN]] },
+    { glyph: [...n(-107), CALLGSUBR], global: [[...line, ENDCHAR]] },
+  ])
+    await validateFont(openTypeCff(valid), "otf");
+
+  const refused: Record<string, Charstrings> = {
+    "no endchar": { glyph: line },
+    "a truncated number": { glyph: [28, 1] },
+    "an undefined operator": { glyph: [2, ENDCHAR] },
+    "a line without its operands": { glyph: [...n(1, 1), RMOVETO, ...n(5), RLINETO, ENDCHAR] },
+    "a line before any contour": { glyph: [...n(5, 5), RLINETO, ENDCHAR] },
+    "an empty stack": { glyph: [CALLSUBR, ENDCHAR], local: [[RETURN]] },
+    "a full stack": { glyph: [...n(...Array<number>(49).fill(1)), ENDCHAR] },
+    "a mask without stems": { glyph: [HINTMASK, ENDCHAR] },
+    "a mask past the end": { glyph: [...n(1, 9), HSTEM, HINTMASK] },
+    "too many stems": {
+      glyph: [
+        ...Array<number[]>(97)
+          .fill([...n(1, 9), HSTEM])
+          .flat(),
+        ENDCHAR,
+      ],
+    },
+    "a missing subroutine": { glyph: [...n(-106), CALLSUBR, ENDCHAR], local: [[RETURN]] },
+    "a subroutine that calls itself": {
+      glyph: [...n(-107), CALLSUBR, ENDCHAR],
+      local: [[...n(-107), CALLSUBR, RETURN]],
+    },
+    "a subroutine without a return": { glyph: [...n(-107), CALLSUBR, ENDCHAR], local: [n(1)] },
+    "a CFF2 operator": { glyph: [...n(0), VSINDEX, ENDCHAR] },
+  };
+  for (const [name, charstrings] of Object.entries(refused))
+    await assert.rejects(
+      validateFont(openTypeCff(charstrings), "otf"),
+      { code: "malformed_font" },
+      name,
+    );
+});
+
+test("CFF2 charstrings are checked with their variation data", async () => {
+  // Two regions, so each blended value has a default and two deltas.
+  const blended = [...n(1, 1, 0, 0, 0, 0, 2), BLEND, RMOVETO, ...n(5, 5), RLINETO];
+  const { metadata } = await validateFont(openTypeCff2({ glyph: blended }), "otf");
+  assert.equal(metadata.variable, true);
+  await validateFont(openTypeCff2({ glyph: [...n(0), VSINDEX, ...blended] }), "otf");
+  await validateFont(
+    openTypeCff2({
+      glyph: [...n(-107), CALLSUBR],
+      local: [[...n(-107), CALLGSUBR]],
+      global: [blended],
+    }),
+    "otf",
+  );
+  for (const [name, glyph] of Object.entries({
+    "missing deltas": [...n(1, 1, 0, 0, 2), BLEND, RMOVETO],
+    "a missing variation block": [...n(1), VSINDEX, ...blended],
+    "a CFF end operator": [...blended, ENDCHAR],
+    "operands left over": n(1),
+  }))
+    await assert.rejects(
+      validateFont(openTypeCff2({ glyph }), "otf"),
+      { code: "malformed_font" },
+      name,
+    );
+});
+
+test("a font has one outline format", async () => {
+  const cff = tablesOf(openTypeCff());
+  await rejects(
+    edited(cairo, (t) => t.set("CFF ", cff.get("CFF ")!)),
+    "malformed_font",
+  );
+  for (const tag of ["glyf", "loca"]) cff.set(tag, tablesOf(cairo).get(tag)!);
+  await rejects(build(cff, 0x4f54544f), "malformed_font", "otf");
+});
+
+/** The time to refuse a small font that asks for a lot of work. Unbounded, each takes seconds. */
+async function refusedQuickly(bytes: Uint8Array, format: FontUploadFormat): Promise<void> {
+  const start = performance.now();
+  await rejects(bytes, "resource_limit_exceeded", format);
+  assert.ok(performance.now() - start < 2000);
+}
+
+test("names that share one long text cannot buy unbounded decoding", async () => {
+  const shared = (records: number, length: number) => {
+    const header = 6 + records * 12;
+    const out = Buffer.alloc(header + length);
+    out.writeUInt16BE(records, 2);
+    out.writeUInt16BE(header & 0xffff, 4);
+    for (let index = 0; index < records; index++)
+      // Blank license text: no record satisfies the search, so each one would be decoded.
+      [3, 1, 0x409, 13, length, 0].forEach((v, i) => out.writeUInt16BE(v, 6 + index * 12 + i * 2));
+    return edited(cairo, (t) => t.set("name", new Uint8Array(out)));
+  };
+  await refusedQuickly(shared(65_535, 8192), "ttf");
+  await refusedQuickly(shared(4096, 8192), "ttf");
+});
+
+test("character maps that repeat characters cannot buy unbounded mapping", async () => {
+  const withCmap = (bytes: Uint8Array) => edited(cairo, (t) => t.set("cmap", bytes));
+  // Every group maps all of Unicode.
+  const groups = cmap(span(1, 3000).map((glyph) => [0, glyph]));
+  for (let index = 0; index < 3000; index++)
+    dataView(groups).setUint32(28 + index * 12 + 4, 0x10ffff);
+  await refusedQuickly(withCmap(groups), "ttf");
+  // Every encoding is the same subtable.
+  const subtable = cmap(LATIN.map((code) => [code, 3])).slice(12);
+  const encodings = 5000;
+  const records = Array.from({ length: encodings }, () => [
+    ...[...u16(3), ...u16(10)],
+    ...u32(4 + encodings * 8),
+  ]);
+  await refusedQuickly(
+    withCmap(new Uint8Array([...u16(0), ...u16(encodings), ...records.flat(), ...subtable])),
+    "ttf",
+  );
+  // Every variation selector lists the same default ranges.
+  const selectors = 2000;
+  const ranges = 2000;
+  const variations = [
+    ...[...u16(14), ...u32(14 + selectors * 11 + ranges * 4), ...u32(selectors)],
+    ...span(1, selectors).flatMap((id) => [0, ...u16(id), ...u32(10 + selectors * 11), ...u32(0)]),
+    ...u32(ranges),
+    ...Array<number>(ranges * 4).fill(0),
+  ];
+  const latin = [...u16(3), ...u16(10), ...u32(20)];
+  const selection = [...u16(0), ...u16(5), ...u32(20 + subtable.length)];
+  await refusedQuickly(
+    withCmap(
+      new Uint8Array([...u16(0), ...u16(2), ...selection, ...latin, ...subtable, ...variations]),
+    ),
+    "ttf",
+  );
+});
+
+test("charstring subroutines cannot buy unbounded execution", async () => {
+  // Each level calls the next 60 times: 60^9 calls from about 1 KB.
+  const local = Array.from({ length: 10 }, (_, level) =>
+    level === 9
+      ? [RETURN!]
+      : [
+          ...Array<number[]>(60)
+            .fill([...n(level + 1 - 107), CALLSUBR!])
+            .flat(),
+          RETURN!,
+        ],
+  );
+  await refusedQuickly(openTypeCff({ glyph: [...n(-107), CALLSUBR!, ENDCHAR!], local }), "otf");
+});
+
 /** A one-table WOFF2 whose directory declares `declared` bytes for the given stream. */
 function woff2With(declared: number, content: Uint8Array): Uint8Array {
   const compressed = brotliCompressSync(content, {
@@ -493,12 +811,14 @@ test("random damage behind valid checksums is a verdict, never a crash", async (
 
 test("the thread host returns the same verdicts", async () => {
   const validator = new FontValidator();
-  const accepted = await validator.validate(inter, "ttf");
+  const accepted = await validator.validate(inter, "ttf", "account");
   assert.deepEqual(accepted.metadata, bundled("inter").metadata);
-  await assert.rejects(validator.validate(inter.slice(0, 5000), "ttf"), { code: "malformed_font" });
+  await assert.rejects(validator.validate(inter.slice(0, 5000), "ttf", "account"), {
+    code: "malformed_font",
+  });
 });
 
-test("a validation that hangs or exhausts its heap ends as a rejection", async () => {
+test("only a verdict on the font is a rejection", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "font-core-"));
   try {
     const spin = path.join(directory, "spin.cjs");
@@ -510,22 +830,46 @@ test("a validation that hangs or exhausts its heap ends as a rejection", async (
       "const kept = []; for (;;) kept.push(new Array(1e5).fill(kept.length));",
     );
     await writeFile(crash, "throw new Error('defect');");
-    await assert.rejects(new FontValidator({ timeoutMs: 200 }, spin).validate(inter, "ttf"), {
-      code: "resource_limit_exceeded",
-    });
-    await assert.rejects(new FontValidator({}, hoard).validate(inter, "ttf"), {
-      code: "resource_limit_exceeded",
-    });
-    // A defect is not a verdict on the font.
-    await assert.rejects(new FontValidator({}, crash).validate(inter, "ttf"), /defect/);
+    const validate = (thread: string, timeoutMs = 10_000) =>
+      new FontValidator({ timeoutMs }, thread).validate(inter, "ttf", "account");
+    await assert.rejects(validate(hoard), { code: "resource_limit_exceeded" });
+    // An overloaded host and a defect say nothing about the font.
+    await assert.rejects(validate(spin, 200), FontValidatorTimeout);
+    await assert.rejects(validate(crash), /defect/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
-    const busy = new FontValidator({ timeoutMs: 300, concurrency: 1, waiting: 1 }, spin);
-    const first = assert.rejects(busy.validate(inter, "ttf"), FontRejected);
-    const second = assert.rejects(busy.validate(inter, "ttf"), FontRejected);
-    await assert.rejects(busy.validate(inter, "ttf"), FontValidatorBusy);
-    await Promise.all([first, second]);
-    // Both slots were returned.
-    await assert.rejects(busy.validate(inter, "ttf"), FontRejected);
+test("one account cannot hold every validation slot or waiting place", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "font-core-"));
+  try {
+    const slow = path.join(directory, "slow.cjs");
+    await writeFile(
+      slow,
+      `const { parentPort } = require("node:worker_threads");
+       setTimeout(() => parentPort.postMessage({ rejected: "malformed_font" }), 300);`,
+    );
+    const validator = new FontValidator({ concurrency: 2, waiting: 3, waitingPerAccount: 2 }, slow);
+    const order: string[] = [];
+    const validate = (account: string) =>
+      assert
+        .rejects(validator.validate(inter, "ttf", account), FontRejected)
+        .then(() => order.push(account));
+    const busy = (account: string) =>
+      assert.rejects(validator.validate(inter, "ttf", account), FontValidatorBusy);
+
+    const attacker = [validate("a"), validate("a"), validate("a")];
+    await busy("a");
+    // The second slot is still free for another account, and so is a waiting place.
+    const others = [validate("b"), validate("c")];
+    await busy("d");
+    await Promise.all([...attacker, ...others]);
+    assert.equal(order.filter((account) => account === "a").length, 3);
+    assert.equal(order.at(-1), "a");
+    assert.ok(order.indexOf("b") < 2 && order.indexOf("c") < 4);
+    // Every slot was returned.
+    await Promise.all([validate("a"), validate("b")]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

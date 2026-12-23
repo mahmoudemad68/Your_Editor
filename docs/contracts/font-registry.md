@@ -27,7 +27,8 @@ returns the font that is already registered, with its current tags. Failures:
 - 409: the stored object is missing or does not match the declaration.
 - 422: the font was refused. The body is `{statusCode, message, code}`; the codes and messages are
   `FONT_REJECTION_MESSAGES` in `packages/domain/src/modules/assets/font.ts`. The upload is deleted.
-- 503: every validation slot is taken. The upload is kept, so the request can be repeated.
+- 503: no validation slot is free for this account, or the validation passed its deadline. Neither is
+  a verdict on the font. The upload is kept, so the request can be repeated.
 
 If the signed PUT answers 412, the same file is already waiting. Call `complete`.
 
@@ -69,16 +70,29 @@ completed stays in quarantine, as an uncompleted single-PUT media upload does.
    declared size as a hard output limit and must fill it exactly. Only then does the decoder run.
 3. Container: at most 64 tables, in order, aligned, inside the file, listed once, not overlapping,
    each matching its checksum.
-4. Required tables, glyph offsets, names, axes and character map are read with bounds checks.
-5. HarfBuzz parses the tables and writes a new font. Only 28 known tables are kept. TrueType
-   bytecode, SVG, bitmaps, AAT tables, signatures and unknown tables are dropped. A required,
-   layout or variation table that HarfBuzz cannot parse refuses the font.
-6. The new font passes steps 3 and 4 again. The metadata is read from it.
+4. Required tables, names, axes and character map are read with bounds checks. Limits come before the
+   work: 4,096 name records with 1 MiB of text in total, 64 character map encodings, and 2,228,224
+   mapped characters over all of them.
+5. Every glyph outline is walked. The font has TrueType or CFF outlines, not both.
+   - TrueType: glyph offsets stay in order. Contour ends rise. Instructions, flags and coordinates
+     fit the glyph. Component glyphs exist and never form a loop. A composite is at most 16 levels
+     deep and expands to at most 1,024 components and 65,535 points.
+   - CFF and CFF2: every charstring is executed without drawing. Operand counts, the stack,
+     subroutine calls (10 deep), hint masks and variation blends must be valid. A font can execute
+     at most 16,777,216 operators and numbers. `div` is the only arithmetic operator accepted.
+6. HarfBuzz parses the tables and writes a new font. Only 28 known tables are kept. TrueType
+   bytecode, SVG, bitmaps, AAT tables, signatures and unknown tables are dropped. A required or
+   `fvar` table, or a layout table with lookups, that HarfBuzz cannot parse refuses the font.
+7. The new font passes steps 3 to 5 again, and each glyph has as many contours as before, so a glyph
+   that HarfBuzz emptied refuses the font. The metadata is read from the new font.
+
+HarfBuzz copies the deltas in `gvar` without checking each one, and an accented CFF glyph (`endchar`
+with four operands) can name a character that the font does not have.
 
 Each validation runs in its own thread with no environment, a 128 MiB JavaScript heap and a
 10-second deadline. HarfBuzz is a WebAssembly module with no imports and a fixed 65 MiB memory, so a
 fault in it cannot reach the process, files or the network. Two validations run at once and eight
-wait. Chromium's own OpenType Sanitizer still checks each font it loads.
+wait. One account runs one at a time and has at most two waiting. Chromium's own OpenType Sanitizer still checks each font it loads.
 
 ## Dependency decision
 
@@ -98,7 +112,7 @@ sandbox and the limits above contain that class of fault.
 
 `harfbuzzjs` is released by the HarfBuzz project, most recently in October 2026. `wawoff2` is stable
 but quiet: its last release is from January 2022. It is used widely, and its output is still treated
-as hostile and goes through steps 3 to 6. `woff2-encoder` wraps the same decoder and had a stable
+as hostile and goes through steps 3 to 7. `woff2-encoder` wraps the same decoder and had a stable
 release in 2025, but it is ESM only and the repository's dependency check cannot resolve it.
 `fontkit` and `opentype.js` do not write back a complete font with its layout and variation tables.
 
