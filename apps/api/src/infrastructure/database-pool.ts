@@ -90,9 +90,19 @@ export interface TransactionBudget {
  * to give up first. The limits end with the transaction. Use it for an operation that
  * has a reason to wait longer than DATABASE_STATEMENT_TIMEOUT_MS.
  */
-export async function beginWithBudget(
+export function beginWithBudget(client: PoolClient, budget: TransactionBudget): Promise<void> {
+  return applyBudget(client, budget, ["BEGIN"]);
+}
+
+/** Replaces the limits of a transaction that beginWithBudget started, from its next statement. */
+export function changeBudget(client: PoolClient, budget: TransactionBudget): Promise<void> {
+  return applyBudget(client, budget, []);
+}
+
+async function applyBudget(
   client: PoolClient,
   { statementTimeoutMs, lockTimeoutMs }: TransactionBudget,
+  before: readonly string[],
 ): Promise<void> {
   const limits = [statementTimeoutMs, ...(lockTimeoutMs === undefined ? [] : [lockTimeoutMs])];
   if (limits.some((ms) => !Number.isInteger(ms) || ms < 1 || ms > MAX_BUDGET_MS))
@@ -101,7 +111,7 @@ export async function beginWithBudget(
     throw new RangeError("The lock timeout must be shorter than the statement timeout.");
   await client.query(
     [
-      "BEGIN",
+      ...before,
       `SET LOCAL statement_timeout = ${statementTimeoutMs}`,
       ...(lockTimeoutMs === undefined ? [] : [`SET LOCAL lock_timeout = ${lockTimeoutMs}`]),
     ].join("; "),
