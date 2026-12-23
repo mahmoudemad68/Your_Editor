@@ -25,6 +25,10 @@ export const ANALYZER_RUNTIMES = Object.freeze({
     runtime: "ctranslate2",
     runtimeVersion: "4.8.2",
     numpyVersion: "2.4.6",
+    // Faster-Whisper splits regions with ONNX Runtime and builds words with tokenizers.
+    // Receipts do not record either. PyAV is left out: the worker never decodes with it.
+    onnxruntimeVersion: "1.31.0",
+    tokenizersVersion: "0.23.3",
     nativeCpuProfile: "onednn-avx2-strict-v4",
     numpyCpuProfile: "numpy-avx2-log-v2",
   }),

@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ANALYZER_RUNTIMES, ASR_MODEL_REVISIONS } from "../../packages/analysis-core/dist/index.js";
+import {
+  ANALYZER_RUNTIMES,
+  ASR_MODEL_REVISIONS,
+  analysisConfiguration,
+} from "../../packages/analysis-core/dist/index.js";
 
 const worker = new URL("../../workers/ai-worker/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, worker), "utf8");
@@ -19,12 +23,17 @@ const locked = (name) =>
 
 test("transcript identity names the worker's versions, profiles and models", () => {
   const { transcript } = ANALYZER_RUNTIMES;
+  const configuration = analysisConfiguration({});
   const adapter = infrastructure("faster_whisper.py");
   assert.equal(only(adapter, /"analyzer": "([^"]+)"/g), transcript.analyzer);
   assert.equal(only(adapter, /"analyzerVersion": "([^"]+)"/g), transcript.analyzerVersion);
   assert.equal(only(adapter, /"runtime": "([^"]+)"/g), transcript.runtime);
   assert.equal(locked("ctranslate2"), transcript.runtimeVersion);
   assert.equal(locked("numpy"), transcript.numpyVersion);
+  assert.equal(locked("onnxruntime"), transcript.onnxruntimeVersion);
+  assert.equal(locked("tokenizers"), transcript.tokenizersVersion);
+  assert.equal(locked("faster-whisper"), configuration.fasterWhisperVersion);
+  assert.equal(constant("faster_whisper.py", "ASR_ALGORITHM"), configuration.asrAlgorithm);
   assert.equal(constant("config.py", "ASR_NATIVE_PROFILE"), transcript.nativeCpuProfile);
   assert.equal(constant("asr_features.py", "NUMPY_CPU_PROFILE"), transcript.numpyCpuProfile);
   for (const [model, revision] of Object.entries(ASR_MODEL_REVISIONS))
@@ -35,6 +44,10 @@ test("transcript identity names the worker's versions, profiles and models", () 
       ),
       revision,
     );
+  // PyAV is locked but not part of the identity, because the adapter reads PCM itself.
+  assert.match(adapter, /\bwave\.open\(/);
+  for (const file of ["faster_whisper.py", "asr_features.py"])
+    assert.doesNotMatch(infrastructure(file), /\bdecode_audio\b|^\s*(?:import|from) av\b/m);
 });
 
 test("speech identity names the worker's adapter, runtime and model", () => {

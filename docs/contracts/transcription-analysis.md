@@ -74,8 +74,10 @@ also names the expected analyzer, runtime, model and input. Anything unproven is
 miss: a task from before migration 0027, a receipt from another runtime version, or a
 CUDA deployment with CPU fallback, where only the worker learns which device ran.
 `packages/analysis-core/src/identity.ts` declares the expected worker versions, and
-tests compare them with the Python sources, `uv.lock` and the acoustic analyzer. A
-change to analyzer output that alters none of these values needs a version bump.
+tests compare them with the Python sources, `uv.lock` and the acoustic analyzer. For
+transcripts that covers Faster-Whisper, CTranslate2, ONNX Runtime, tokenizers, NumPy and
+the ASR algorithm. A change to analyzer output that alters none of these values needs a
+version bump.
 
 - Requests are answered one at a time under the asset's row lock. Work already in
   flight for the same identity is shared; work for older settings is superseded and
