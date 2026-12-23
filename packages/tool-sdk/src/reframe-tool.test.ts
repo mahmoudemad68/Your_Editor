@@ -206,6 +206,80 @@ test("keeps a timeline of many clips inside the path budget", async () => {
   assert.ok(points <= MAX_TIMELINE_REFRAME_POINTS);
 });
 
+/** A subject that stands still in each of `count` ranges, with a gap of 1.1 s after each. The path
+ * needs one segment and one keyframe for each range, and one segment for each gap. */
+const stationary = (count: number, durationUs: number, startUs = 0) => ({
+  ...subjectTrack(),
+  sourceDurationUs: String(durationUs),
+  segments: Array.from({ length: count }, (_, i) => {
+    const from = startUs + i * 1600000;
+    return {
+      startUs: String(from),
+      endUs: String(from + 500000),
+      observations: [
+        { atUs: String(from), x: 300, y: 200, width: 220, height: 280, confidence: 0.9 },
+      ],
+    };
+  }),
+});
+/** Clips of the speaker, each over the whole source, then clips of the other source. */
+function lineup(tracked: number, durationUs: number, plain: number) {
+  let at = 0;
+  const clip = (n: number, sourceId: string, length: number) => {
+    const start = at;
+    at += length;
+    return new Clip(id(1000 + n), ids.track, "0", String(length), {
+      sourceId,
+      timelineStartUs: String(start),
+    });
+  };
+  const clips = [
+    ...Array.from({ length: tracked }, (_, i) => clip(i, speaker, durationUs)),
+    ...Array.from({ length: plain }, (_, i) => clip(tracked + i, screen, 40000)),
+  ];
+  return new Timeline(ids.timeline, ids.project, "0", {
+    composition: { width: 1920, height: 1080, frameRate: rate, durationUs: BigInt(at) },
+    sources: [
+      { id: speaker, kind: "video", durationUs: String(durationUs) },
+      { id: screen, kind: "video", durationUs: "40000" },
+    ],
+    tracks: [new Track(ids.track, ids.timeline, "video", clips)],
+  });
+}
+const points = async (timeline: Timeline, track: unknown) => {
+  const s = setup({ timeline, track }),
+    result = await s.executor.executeWithIdentity(id(100), call()),
+    command = reframing(result.commands[0]);
+  applyCommand(timeline, command);
+  return command.payload.clips.map((c) => reframePoints(c.reframe));
+};
+
+test("gives a busy clip the points that the other clips do not need", async () => {
+  // Seven ranges and the eight gaps around them.
+  const durationUs = 1100000 + 7 * 1600000,
+    used = await points(lineup(1, durationUs, 399), stationary(7, durationUs, 1100000));
+  assert.equal(used.length, 400);
+  assert.equal(used[0], 22);
+  assert.equal(
+    used.reduce((a, b) => a + b),
+    421,
+  );
+});
+
+test("refuses a timeline only when its clips need more points than the caps", async () => {
+  // 667 ranges and the 666 gaps between them: exactly the cap of one clip.
+  const durationUs = 666 * 1600000 + 500000,
+    track = stationary(667, durationUs);
+  assert.deepEqual(await points(lineup(4, durationUs, 0), track), [2000, 2000, 2000, 2000]);
+  await assert.rejects(points(lineup(4, durationUs, 1), track), refused("invalid_commands"));
+  // One gap more, at the end, is above the cap of one clip.
+  const longer = durationUs + 1100000;
+  await assert.rejects(
+    points(lineup(1, longer, 0), stationary(667, longer)),
+    refused("invalid_commands"),
+  );
+});
+
 test("refuses arguments outside the closed schema", async () => {
   for (const change of [
     { aspectRatio: "4:5" },

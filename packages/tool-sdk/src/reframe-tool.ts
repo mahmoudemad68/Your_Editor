@@ -1,12 +1,11 @@
 import {
   DomainError,
   MAX_CLIP_REFRAME_POINTS,
-  MAX_TIMELINE_REFRAME_POINTS,
   REFRAME_ASPECTS,
   ReframeTimeline,
   applyCommand,
   parseSubjectTrack,
-  planReframe,
+  planReframes,
   type ReframeAspect,
   type SubjectTrackV1,
 } from "@editagent/domain";
@@ -208,21 +207,22 @@ class ReframeTool implements ITool {
       );
       tracks.set(subject.assetId, boundTrack(evidence, subject, String(source.durationUs)));
     }
-    const maxPoints = Math.floor(MAX_TIMELINE_REFRAME_POINTS / clips.length),
+    const paths = planReframes(
+        clips.map((clip) => ({
+          track: tracks.get(clip.sourceId!) ?? null,
+          inPoint: clip.inPoint,
+          outPoint: clip.outPoint,
+          aspect: input.aspectRatio,
+          frameRate: timeline.composition.frameRate,
+          noSubject: input.noSubject === "center-crop" ? "center" : "blur",
+        })),
+      ),
       command = ReframeTimeline(context.executionId, timeline.id, {
         aspect: input.aspectRatio,
-        clips: clips.map((clip) => ({
+        clips: clips.map((clip, i) => ({
           clipId: clip.id,
           effectId: fragmentId(context.executionId, `reframe:${clip.id}`),
-          reframe: planReframe({
-            track: tracks.get(clip.sourceId!) ?? null,
-            inPoint: clip.inPoint,
-            outPoint: clip.outPoint,
-            aspect: input.aspectRatio,
-            frameRate: timeline.composition.frameRate,
-            noSubject: input.noSubject === "center-crop" ? "center" : "blur",
-            maxPoints,
-          }),
+          reframe: paths[i]!,
         })),
       });
     applyCommand(timeline, command);
