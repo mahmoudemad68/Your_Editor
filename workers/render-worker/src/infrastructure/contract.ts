@@ -3,7 +3,7 @@ import { renderJobSchema, projectSchema } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
 import type { RenderInput, RenderProgress } from "../application/ports.js";
-import { mapTimeline, compositionTiming } from "../application/timeline-mapping.js";
+import { mapTimeline, compositionTiming } from "@editagent/composition";
 import { outputTiming } from "../application/render-profile.js";
 let validator: ReturnType<Ajv["compile"]> | undefined;
 /** Public classification stays permanent and sanitized; the typed cause is internal only. */

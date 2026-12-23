@@ -24,26 +24,29 @@ The domain defines ports. Infrastructure implements them. The composition root i
 
 `packages/schemas` and `packages/shared` are not domain. Application, presentation, infrastructure, and composition may depend on them. Domain may not.
 
+`packages/composition` is the single `TimelineV1` Remotion implementation: timeline mapping, props and React components. The render worker bundles it for rendering and `apps/web` runs it in the Remotion Player (US-418). It reaches no network, storage or process; its host supplies media URLs. Its root entry point has no React or Remotion import, so worker code can map a timeline without either.
+
 `packages/tool-sdk` is the Tools plugin surface. It may depend on domain, schemas, and shared. Domain may not depend on it.
 
 ## Allowed direction
 
-| From                  | May depend on                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------------- |
-| Presentation          | Application, domain, `packages/schemas`, `packages/shared`, and the delivery framework for that process |
-| Application           | Domain, `packages/schemas`, `packages/shared`                                                           |
-| Domain module         | `packages/domain/src/kernel` and its own folder                                                         |
-| Domain kernel         | Nothing inside the repo and no npm packages                                                             |
-| Infrastructure        | Domain, `packages/schemas`, `packages/shared`, and adapter libraries                                    |
-| `packages/media-core` | Domain, schemas, shared, and adapter libraries                                                          |
-| `packages/tool-sdk`   | Domain, schemas, shared                                                                                 |
-| Composition root      | Presentation, application, infrastructure, and domain of the same process                               |
-| Web                   | Its own tree, schemas, shared, and npm packages required by Next.js                                     |
-| API                   | Its own tree, domain, schemas, shared, job-queue, and npm packages required by NestJS                   |
-| Agent worker          | Its own tree, domain, schemas, tool-sdk, shared, and npm                                                |
-| Media worker          | Its own tree, domain, schemas, tool-sdk, media-core, shared, job-queue, and npm                         |
-| `packages/job-queue`  | Itself, domain, schemas, shared, and the queue adapter libraries                                        |
-| Render worker         | Its own tree, domain, schemas, media-core, shared, and npm                                              |
+| From                   | May depend on                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------- |
+| Presentation           | Application, domain, `packages/schemas`, `packages/shared`, and the delivery framework for that process |
+| Application            | Domain, `packages/schemas`, `packages/shared`                                                           |
+| Domain module          | `packages/domain/src/kernel` and its own folder                                                         |
+| Domain kernel          | Nothing inside the repo and no npm packages                                                             |
+| Infrastructure         | Domain, `packages/schemas`, `packages/shared`, and adapter libraries                                    |
+| `packages/media-core`  | Domain, schemas, shared, and adapter libraries                                                          |
+| `packages/tool-sdk`    | Domain, schemas, shared                                                                                 |
+| Composition root       | Presentation, application, infrastructure, and domain of the same process                               |
+| Web                    | Its own tree, composition, schemas, shared, and npm packages required by Next.js                        |
+| API                    | Its own tree, domain, schemas, shared, job-queue, and npm packages required by NestJS                   |
+| Agent worker           | Its own tree, domain, schemas, tool-sdk, shared, and npm                                                |
+| Media worker           | Its own tree, domain, schemas, tool-sdk, media-core, shared, job-queue, and npm                         |
+| `packages/job-queue`   | Itself, domain, schemas, shared, and the queue adapter libraries                                        |
+| `packages/composition` | Itself, domain, React, and Remotion                                                                     |
+| Render worker          | Its own tree, domain, composition, schemas, media-core, shared, and npm                                 |
 
 Application code must not construct an adapter. The composition root binds a port to an adapter.
 
@@ -72,12 +75,14 @@ Paths are repository-relative. `*.test.ts` may import `node:test` and `node:asse
 | `tool-sdk-no-host-access`                 | `packages/tool-sdk/src`, not `infrastructure/` or tests   | every Node.js built-in module except `crypto`                                                                                                                                                    |
 | `tool-sdk-adapters-no-host-access`        | `packages/tool-sdk/src/infrastructure`, not tests         | every Node.js built-in module except `crypto`, `path`, and `worker_threads`                                                                                                                      |
 | `media-core-allow-list`                   | `packages/media-core`                                     | anything outside itself, domain, schemas, shared, and `node_modules`                                                                                                                             |
-| `web-allow-list`                          | `apps/web`                                                | anything outside itself, schemas, shared, and `node_modules`                                                                                                                                     |
+| `composition-allow-list`                  | `packages/composition`                                    | anything outside itself, domain, and `node_modules`                                                                                                                                              |
+| `composition-no-node-builtins`            | `packages/composition/src`, not tests                     | every Node.js built-in module                                                                                                                                                                    |
+| `web-allow-list`                          | `apps/web`                                                | anything outside itself, composition, schemas, shared, and `node_modules`                                                                                                                        |
 | `api-allow-list`                          | `apps/api`                                                | anything outside itself, domain, schemas, shared, job-queue, and `node_modules`                                                                                                                  |
 | `job-queue-allow-list`                    | `packages/job-queue`                                      | anything outside itself, domain, schemas, shared, and `node_modules`                                                                                                                             |
 | `agent-worker-allow-list`                 | `workers/agent-worker`                                    | anything outside itself, domain, schemas, tool-sdk, shared, and `node_modules`                                                                                                                   |
 | `media-worker-allow-list`                 | `workers/media-worker`                                    | anything outside itself, domain, schemas, tool-sdk, media-core, shared, job-queue, and `node_modules`                                                                                            |
-| `render-worker-allow-list`                | `workers/render-worker`                                   | anything outside itself, domain, schemas, media-core, shared, and `node_modules`                                                                                                                 |
+| `render-worker-allow-list`                | `workers/render-worker`                                   | anything outside itself, domain, composition, schemas, media-core, shared, and `node_modules`                                                                                                    |
 | `workers-no-apps`                         | `workers/`                                                | `apps/`                                                                                                                                                                                          |
 | `no-unresolved`                           | `apps/`, `packages/`, and `workers/`                      | any dependency the checker cannot resolve, including an external package that is not installed                                                                                                   |
 | `no-circular`                             | any production source                                     | a dependency cycle                                                                                                                                                                               |

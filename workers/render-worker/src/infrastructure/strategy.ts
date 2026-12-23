@@ -15,7 +15,7 @@ import { renderSignature, stageAssets } from "./asset-staging.js";
 import { remoteRender } from "./remote-render.js";
 import { RenderObjects, workspace } from "./storage.js";
 import { validateOutput } from "./probe-output.js";
-import { compositionTiming } from "../application/timeline-mapping.js";
+import { compositionTiming } from "@editagent/composition";
 import { renderEngine } from "../application/strategy-selection.js";
 import { expectedTimelineAudio } from "./audio-contract.js";
 import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";

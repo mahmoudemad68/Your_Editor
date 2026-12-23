@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import {
   createUuidV7,
+  editorPresentation,
   isRenderProfile,
   jobId,
   type RenderProfile,
@@ -60,9 +61,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
       correlationId: requestId,
       props: {
         timeline: snapshot,
-        background: "#000000",
-        components: [],
-        captionStyle: { color: "#ffffff", background: "#000000", fontSize: 48, direction: "auto" },
+        ...editorPresentation(),
       },
     };
     const client = await this.pool.connect();

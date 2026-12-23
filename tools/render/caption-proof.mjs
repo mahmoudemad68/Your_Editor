@@ -266,7 +266,7 @@ export async function runCaptionProof({
     phase = "map-persisted-caption-timeline";
     // Visible real English and Arabic source portions, selected by immutable
     // concatenation coordinates, not by guessing language from recognized text.
-    const mapping = renderRequire("./dist/application/timeline-mapping.js");
+    const mapping = renderRequire("@editagent/composition");
     const catalog = JSON.parse(
       await readFile(path.join(root, "workers/render-worker/dist/bundle/catalog.json"), "utf8"),
     );

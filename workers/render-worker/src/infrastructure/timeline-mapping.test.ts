@@ -6,11 +6,7 @@ import {
   DEFAULT_CAPTION_STYLE,
   CaptionReadabilityError,
 } from "@editagent/domain";
-import {
-  firstFrameAt,
-  mapTimeline,
-  TimelineMappingError,
-} from "../application/timeline-mapping.js";
+import { firstFrameAt, mapTimeline, TimelineMappingError } from "@editagent/composition";
 import type { TimelineInput } from "../application/ports.js";
 import { parseRenderInput, TimelineRenderContractError } from "./contract.js";
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;

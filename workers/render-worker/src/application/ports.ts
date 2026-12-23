@@ -1,16 +1,12 @@
 /** Rendering ports contain no browser, queue, SQL or object-storage SDK types. */
-import type { RenderProfile, TimelineSnapshot, SourceSnapshot } from "@editagent/domain";
-export interface FixtureInput {
-  readonly schemaVersion: 1;
-  readonly renderVersion: string;
-  readonly compositionId: "FixtureV1";
-  readonly width: number;
-  readonly height: number;
-  readonly frameRate: { numerator: number; denominator: number };
-  readonly durationInFrames: number;
-  readonly props: { title: string; background: string };
-  readonly correlationId: string;
-}
+import type { RenderProfile, SourceSnapshot } from "@editagent/domain";
+import type { RenderInput } from "@editagent/composition";
+export type {
+  ComponentBinding,
+  FixtureInput,
+  RenderInput,
+  TimelineInput,
+} from "@editagent/composition";
 export interface RenderProgress {
   readonly renderedFrames: number;
   readonly encodedFrames: number;
@@ -43,33 +39,6 @@ export interface IRenderStrategy {
   ): Promise<RenderArtifact>;
 }
 
-export type ComponentBinding =
-  | { readonly componentId: string; readonly type: "solid-v1"; readonly props: { color: string } }
-  | {
-      readonly componentId: string;
-      readonly type: "title-v1";
-      readonly props: { color: string; text: string; background: string; fontSize: number };
-    };
-export interface TimelineInput {
-  readonly schemaVersion: 1;
-  readonly renderVersion: string;
-  readonly compositionId: "TimelineV1";
-  /** Absent only on jobs admitted before US-315; those keep their original output settings. */
-  readonly profile?: RenderProfile;
-  readonly correlationId: string;
-  readonly props: {
-    timeline: TimelineSnapshot;
-    background: string;
-    captionStyle: {
-      color: string;
-      background: string;
-      fontSize: number;
-      direction: "auto" | "ltr" | "rtl";
-    };
-    components: ComponentBinding[];
-  };
-}
-export type RenderInput = FixtureInput | TimelineInput;
 /** Private fixed-operation recipe. Public callers never supply paths or executable filters. */
 export interface MediaEditInput {
   readonly schemaVersion: 1;
