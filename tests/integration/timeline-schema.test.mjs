@@ -15,6 +15,9 @@ import {
   serializeProject,
   deserializeProject,
   AddTimedCaption,
+  ReframeTimeline,
+  planReframe,
+  parseSubjectTrack,
   CommandBus,
   DEFAULT_CAPTION_STYLE,
   segmentCaptionWords,
@@ -101,6 +104,131 @@ test("caption project/command/history versions validate separately and retain le
     mutate(c);
     assert.equal(validCommand(c), false);
     assert.throws(() => parseCommand(c));
+  }
+});
+test("US-310 reframe documents validate as 1.2.0 and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}`, import.meta.url), "utf8"),
+    );
+  const [project11, project12, path, command1, command2, command3, history11, history12, subject] =
+    [
+      "project-v1_1",
+      "project-v1_2",
+      "reframe-v1",
+      "edit-command",
+      "edit-command-v2",
+      "edit-command-v3",
+      "edit-history-v1_1",
+      "edit-history-v1_2",
+      "subject-track-v1",
+    ].map((name) => load(`${name}.schema.json`));
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    project11,
+    project12,
+    path,
+    command1,
+    command2,
+    command3,
+    history11,
+    history12,
+    subject,
+  ]);
+  const accepts = (s, value) => ajv.validate(s.$id, value),
+    valid = (s, value) => assert.equal(accepts(s, value), true, ajv.errorsText());
+  const track = {
+    schemaVersion: "1.0.0",
+    assetId: id(4),
+    sourceSha256: "a".repeat(64),
+    sourceDurationUs: "8000000",
+    width: 1920,
+    height: 1080,
+    producer: { name: "synthetic", version: "1.0.0" },
+    segments: [
+      {
+        startUs: "0",
+        endUs: "4000000",
+        observations: [
+          { atUs: "0", x: 100, y: 100, width: 200, height: 200, confidence: 0.9 },
+          { atUs: "4000000", x: 1500.5, y: 100, width: 200, height: 200, confidence: 0.9 },
+        ],
+      },
+    ],
+  };
+  valid(subject, track);
+  const project = Project.create(projectId(id(1)), "Reframe project", userId(id(2)), 0n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: frameRate(25n, 1n), durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const reframe = planReframe({
+    track: parseSubjectTrack(track),
+    inPoint: 0n,
+    outPoint: 8000000n,
+    aspect: "9:16",
+    frameRate: frameRate(25n, 1n),
+    noSubject: "blur",
+  });
+  assert.deepEqual(
+    reframe.segments.map((s) => s.layout),
+    ["track", "blur"],
+  );
+  valid(path, reframe);
+  const command = ReframeTimeline(id(7), t.id, {
+    aspect: "9:16",
+    clips: [{ clipId: id(6), effectId: id(8), reframe }],
+  });
+  valid(command3, command);
+  assert.equal(accepts(command1, command), false);
+  assert.equal(accepts(command2, command), false);
+  const bus = new CommandBus(t);
+  bus.apply(command);
+  const json = JSON.parse(serializeProject(project, bus.timeline));
+  valid(project12, json);
+  for (const [older, schemaVersion] of [
+    [schema, 1],
+    [project11, "1.1.0"],
+  ])
+    assert.equal(accepts(older, { ...json, schemaVersion }), false);
+  // A timeline without a path has exactly one representation, the older one.
+  const plain = JSON.parse(serializeProject(project, t));
+  valid(schema, plain);
+  assert.equal(accepts(project12, { ...plain, schemaVersion: "1.2.0" }), false);
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    valid(history12, document);
+    assert.equal(accepts(history11, { ...document, schemaVersion: "1.1.0" }), false);
+  }
+  for (const mutate of [
+    (c) => (c.payload.clips[0].reframe.segments[0].keyframes = []),
+    (c) => (c.payload.clips[0].reframe.segments[1].keyframes = [{ atUs: "5000000", x: 0, y: 0 }]),
+    (c) => (c.payload.clips[0].reframe.segments[0].keyframes[0].x = -1),
+    (c) => (c.payload.clips[0].reframe.url = "https://example.com"),
+    (c) => (c.payload.clips = []),
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts(command3, c), false);
+    assert.throws(() => parseCommand(c));
+  }
+  for (const mutate of [
+    (d) => (d.segments[0].observations[0].width = 0),
+    (d) => (d.segments[0].observations[0].confidence = 2),
+    (d) => (d.segments[0].observations = []),
+    (d) => (d.sourceSha256 += "\n"),
+    (d) => (d.width = 1920.5),
+  ]) {
+    const d = structuredClone(track);
+    mutate(d);
+    assert.equal(accepts(subject, d), false);
+    assert.throws(() => parseSubjectTrack(d));
   }
 });
 function document(kind = "video") {

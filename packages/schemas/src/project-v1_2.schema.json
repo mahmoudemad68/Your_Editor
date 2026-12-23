@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_2.schema.json",
+  "title": "Canonical project.json 1.2.0",
+  "description": "Adds keyframed crop paths (US-310). A document without one keeps its earlier version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.2.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "effect": {
+      "oneOf": [
+        {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/effect"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "clipId", "kind", "value"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "clipId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "kind": {
+              "const": "reframe"
+            },
+            "value": {
+              "$ref": "https://editagent.local/schemas/reframe-v1.schema.json"
+            }
+          }
+        }
+      ]
+    },
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "trackId",
+        "kind",
+        "inPoint",
+        "outPoint",
+        "timelineStartUs",
+        "sourceId",
+        "text",
+        "componentId",
+        "opacity",
+        "volumeDb",
+        "effects"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "trackId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "kind": {
+          "enum": ["video", "overlay", "graphics", "caption", "audio"]
+        },
+        "inPoint": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "outPoint": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "timelineStartUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "sourceId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10000,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "componentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "volumeDb": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": 12
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "caption"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000,
+                "pattern": "\\S"
+              },
+              "sourceId": {
+                "type": "null"
+              },
+              "componentId": {
+                "type": "null"
+              },
+              "inPoint": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "text": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "graphics"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "componentId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "sourceId": {
+                "type": "null"
+              },
+              "inPoint": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "componentId": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": ["video", "overlay", "audio"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sourceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "timelineId", "kind", "clips", "transitions"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "timelineId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "kind": {
+          "enum": ["video", "overlay", "graphics", "caption", "audio"]
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clip"
+          }
+        },
+        "transitions": {
+          "description": "Structural validation only; Track construction enforces at most one transition per ordered fromClipId/toClipId join.",
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/transition"
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/composition"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/source"
+          }
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/track"
+          }
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/timeline/properties/captionsV1"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "required": ["tracks"],
+          "properties": {
+            "tracks": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "required": ["clips"],
+                "properties": {
+                  "clips": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": ["effects"],
+                      "properties": {
+                        "effects": {
+                          "type": "array",
+                          "contains": {
+                            "type": "object",
+                            "required": ["kind"],
+                            "properties": {
+                              "kind": {
+                                "const": "reframe"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,11 +1,17 @@
 /** Portable project.json. Authorization remains the canonical Project aggregate's responsibility. */
 import { Project, type ProjectSnapshot } from "./modules/projects/project.js";
-import { Timeline, type TimelineSnapshot } from "./modules/editing/timeline.js";
+import {
+  Timeline,
+  requireVersion,
+  timelineVersion,
+  type TimelineDocumentVersion,
+  type TimelineSnapshot,
+} from "./modules/editing/timeline.js";
 import { object, list, text } from "./modules/editing/validation.js";
 import { DomainError } from "./kernel/error.js";
 
 export interface ProjectJson {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   project: {
     id: string;
     name: string;
@@ -20,7 +26,7 @@ export function projectDocument(project: Project, timeline: Timeline): ProjectJs
   if (project.id !== timeline.projectId)
     throw new DomainError("Project/Timeline identity differs.");
   return {
-    schemaVersion: timeline.captionsV1.length ? "1.1.0" : 1,
+    schemaVersion: timelineVersion(timeline),
     project: {
       id: project.id,
       name: project.name,
@@ -45,8 +51,7 @@ export function deserializeProject(value: unknown): { project: Project; timeline
     "project",
     "timeline",
   ]);
-  if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-    throw new DomainError("Unsupported project schema version.");
+  requireVersion(d.schemaVersion, 1);
   const p = object(d.project, ["id", "name", "memberships", "createdAt", "updatedAt", "deletedAt"]);
   const snapshot: ProjectSnapshot = {
     id: text(p.id),
@@ -61,8 +66,7 @@ export function deserializeProject(value: unknown): { project: Project; timeline
   };
   const project = Project.restore(snapshot),
     timeline = Timeline.restore(d.timeline);
-  if (d.schemaVersion === 1 && timeline.captionsV1.length)
-    throw new DomainError("Timed captions require project 1.1.0.");
+  requireVersion(d.schemaVersion, timelineVersion(timeline));
   if (project.id !== timeline.projectId)
     throw new DomainError("Project/Timeline identity differs.");
   return { project, timeline };
