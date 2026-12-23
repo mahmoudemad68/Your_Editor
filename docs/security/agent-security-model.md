@@ -20,12 +20,13 @@ There is no permission for a shell, a process, a host path, the network, deletio
 
 `runToolGrant` (`packages/agent-core/src/run-grant.ts`) derives the grant from the durable run: the capabilities stored at admission, the run's actor, and the frozen source timeline. A resumed run gets the same grant. Model output is not an input.
 
-| Stored capability             | Permission sets               | Tool                                               |
-| ----------------------------- | ----------------------------- | -------------------------------------------------- |
-| `trim`                        | `media.read`, `project.write` | `editing.trim-video@1.0.0`                         |
-| `split`                       | `media.read`, `project.write` | `editing.split-video@1.0.0`                        |
-| `render`                      | `render`                      | None. See below.                                   |
-| `captions`, `remove_silences` | None                          | None. The run stops with `CAPABILITY_UNAVAILABLE`. |
+| Stored capability             | Permission sets                                        | Tool                                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trim`                        | `media.read`, `project.write`                          | `editing.trim-video@1.0.0`                                                                                                                                                        |
+| `split`                       | `media.read`, `project.write`                          | `editing.split-video@1.0.0`                                                                                                                                                       |
+| `render`                      | `render`                                               | None. See below.                                                                                                                                                                  |
+| `captions`, `remove_silences` | None                                                   | None. The run stops with `CAPABILITY_UNAVAILABLE`.                                                                                                                                |
+| No capability maps to it yet  | None. The tool needs `media.read` and `project.write`. | `editing.reframe-video@1.0.0` is reviewed but not granted to any run. It changes every picture clip, so the tool itself authorizes each shown asset, not only the named subjects. |
 
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
 

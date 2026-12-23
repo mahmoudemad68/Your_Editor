@@ -113,6 +113,21 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       arguments: { "/captionId": "caption", ...style },
     },
   ],
+  [
+    "editing.reframe-video@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/aspectRatio": "literal",
+        "/noSubject": "literal",
+        "/subjects/*/assetId": "asset",
+        "/subjects/*/sourceSha256": "sha256",
+        "/subjects/*/trackSha256": "sha256",
+      },
+    },
+  ],
 ]);
 
 const END = "$(?![\\s\\S])";
