@@ -301,6 +301,12 @@ to a bounded domain error; `TimelineEditor` rechecks current access and its
 expected hash. An advanced hash yields the existing `TimelineConflict` / HTTP 409. An unchanged basis retains genuine invalid-input semantics. Unexpected
 exceptions retain `execution_failed` / HTTP 500, even if a concurrent edit also
 advanced the hash. No classification searches private exception-message text.
+A database limit that ends one statement of a proposal, including the settlement
+of a successful one, is not one of these: the API gives it the code
+`audit_recovery_failed` and answers HTTP 503, for caption edits too. It is typed,
+is never reported as a conflict, and changes no Timeline. This does not cover
+statements that together use up the tool's own 10-second limit: that proposal ends
+as `timed_out`, which is still HTTP 500 for trim/split and 409 for caption edits.
 
 The existing PostgreSQL snapshot write remains one atomic conditional statement
 under READ COMMITTED: current membership/project share locks and the expected
