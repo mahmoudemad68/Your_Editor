@@ -58,16 +58,16 @@ function measurement(text: string | undefined, min: number, max: number): number
     throw new Error("Invalid EBU R128 measurement.");
   return number;
 }
-export function parseLoudness(
-  text: string,
-  durationUs: bigint,
-): {
-  loudness: { integratedLufs: number; loudnessRangeLu: number; truePeakDbtp: number };
-  shortTermLoudness: { atUs: string; lufs: number }[];
-} {
+export interface LoudnessSummary {
+  integratedLufs: number;
+  loudnessRangeLu: number;
+  truePeakDbtp: number;
+}
+/** FFmpeg prints this summary for any length of sound, with no time series below 100 ms. */
+export function parseLoudnessSummary(text: string): LoudnessSummary {
   const summary = text.slice(text.lastIndexOf("Summary:"));
   if (!text.includes("Summary:")) throw new Error("Missing EBU summary.");
-  const loudness = {
+  return {
     integratedLufs: measurement(/\bI:\s*(\S+)\s+LUFS/.exec(summary)?.[1], -200, 100),
     loudnessRangeLu: measurement(/\bLRA:\s*(\S+)\s+LU/.exec(summary)?.[1], 0, 200),
     // Digital silence has a mathematically -infinite true peak; canonical floor -200 dBTP.
@@ -75,6 +75,15 @@ export function parseLoudness(
       ? -200
       : measurement(/Peak:\s*(\S+)\s+dBFS/.exec(summary)?.[1], -200, 100),
   };
+}
+export function parseLoudness(
+  text: string,
+  durationUs: bigint,
+): {
+  loudness: LoudnessSummary;
+  shortTermLoudness: { atUs: string; lufs: number }[];
+} {
+  const loudness = parseLoudnessSummary(text);
   const shortTermLoudness: { atUs: string; lufs: number }[] = [];
   let lastBucket = -1n;
   for (const line of text.split("\n")) {

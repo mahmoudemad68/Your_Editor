@@ -14,12 +14,13 @@ import {
 import type { ComponentBinding, VerifiedAsset, TimelineInput } from "../application/ports.js";
 import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
 export interface TimelineCompositionProps extends Record<string, unknown> {
+  /** Pixel size of the encoded file; `plan.timing` holds the composition size. */
   width: number;
   height: number;
   fps: number;
   durationInFrames: number;
   plan: TimelinePlan;
-  assets: VerifiedAsset[];
+  assets: (VerifiedAsset & { readonly audioPresent: boolean })[];
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
@@ -82,14 +83,23 @@ function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
     return hold ? null : <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />;
   if (a.kind === "image")
     return <Img src={src} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
-  return (
+  const video = (
     <OffthreadVideo
-      src={src}
+      src={a.proxy ? staticFile(a.proxy.name) : src}
       trimBefore={m.sourceOffsetFrames}
-      muted={hold}
+      muted={hold || a.proxy !== undefined}
       volume={m.volume}
       style={{ width: "100%", height: "100%", objectFit: "contain" }}
     />
+  );
+  // A preview proxy has no sound; the original's audio keeps preview and final aligned.
+  return a.proxy && a.audioPresent && !hold ? (
+    <>
+      {video}
+      <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />
+    </>
+  ) : (
+    video
   );
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
@@ -105,7 +115,27 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
     </AbsoluteFill>
   );
 };
-export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => (
+/**
+ * Lays the timeline out in composition pixels and scales the whole picture to the output size, so
+ * text, margins and media keep their proportions in every profile.
+ */
+export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
+  const { width, height } = p.plan.timing;
+  if (width === p.width && height === p.height) return <Layers {...p} />;
+  return (
+    <AbsoluteFill
+      style={{
+        width,
+        height,
+        transform: `scale(${p.width / width}, ${p.height / height})`,
+        transformOrigin: "0 0",
+      }}
+    >
+      <Layers {...p} />
+    </AbsoluteFill>
+  );
+};
+const Layers: React.FC<TimelineCompositionProps> = (p) => (
   <AbsoluteFill style={{ backgroundColor: p.background }}>
     {p.plan.clips.map((m) => (
       <React.Fragment key={m.clip.id}>
@@ -124,8 +154,8 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => (
         key={`${caption.captionId}-${caption.sourceClipId}-${i}`}
         schemaVersion="1.0.0"
         caption={caption}
-        width={p.width}
-        height={p.height}
+        width={p.plan.timing.width}
+        height={p.plan.timing.height}
         frameRate={{
           numerator: String(p.plan.timing.frameRate.numerator),
           denominator: String(p.plan.timing.frameRate.denominator),

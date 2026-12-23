@@ -5,6 +5,7 @@ import {
   applyCommand,
   createUuidV7,
   frameRate,
+  renderDimensions,
   snapToFrame,
 } from "@editagent/domain";
 import { contentHash, type ToolRegistry } from "@editagent/tool-sdk";
@@ -226,6 +227,8 @@ export function validateRenderProof(
   const frames =
     (BigInt(s.composition.durationUs) * num + 1_000_000n * den - 1n) / (1_000_000n * den);
   const duration = (frames * 1_000_000n * den + num / 2n) / num;
+  // An agent run requests no profile, and the API renders those as final.
+  const output = renderDimensions(s.composition, "final");
   if (
     proof.schemaVersion !== "1.0.0" ||
     proof.jobId !== jobId ||
@@ -234,8 +237,8 @@ export function validateRenderProof(
     proof.validation !== "render_worker_ffprobe_v1" ||
     proof.videoCodec !== "h264" ||
     (proof.audioPresent ? proof.audioCodec !== "aac" : proof.audioCodec !== null) ||
-    proof.width !== s.composition.width ||
-    proof.height !== s.composition.height ||
+    proof.width !== output.width ||
+    proof.height !== output.height ||
     String(proof.videoFrames) !== String(frames) ||
     proof.durationUs !== String(duration) ||
     proof.frameRate.numerator !== String(num) ||

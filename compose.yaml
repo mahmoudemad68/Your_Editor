@@ -438,7 +438,7 @@ services:
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
-      EDITAGENT_RENDER_TIMEOUT_MS: "300000"
+      EDITAGENT_RENDER_TIMEOUT_MS: "600000"
       EDITAGENT_RENDER_QUEUE: render-remotion-v1
       <<: *object-storage
     depends_on:
