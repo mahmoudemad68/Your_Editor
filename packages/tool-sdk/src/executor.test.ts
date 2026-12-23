@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Timeline, parseCommand, replay } from "@editagent/domain";
-import { ToolRegistry, type ITool } from "./registry.js";
+import { editingToolManifests } from "./editing-tools.js";
+import { ToolRegistry, type ITool, type ToolManifest } from "./registry.js";
 import { ToolExecutor, type ExecutionRecord } from "./executor.js";
 import { manifest, tool, ids, call, authority, MemoryAudit } from "./test-support.js";
+import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import { ToolError } from "./validation.js";
 const setup = (
   impl: ITool = tool((i) => ({ output: i, costMicros: 1 })),
   change: Parameters<typeof manifest>[0] = {},
   audit = new MemoryAudit(),
 ) => {
-  const r = new ToolRegistry();
+  const r = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   r.register(manifest(change), { mode: "in-process", tool: impl });
   return { executor: new ToolExecutor(r, authority, audit), audit };
 };
@@ -189,7 +191,7 @@ test("mutation returns validated replayable commands; invalid subject/command le
     required: ["commands"],
     properties: { commands: { type: "array", maxItems: 100, items: commandSchema } },
   };
-  const r = new ToolRegistry();
+  const r = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   r.register(
     manifest({
       mutating: true,
@@ -232,7 +234,7 @@ test("malformed roots/accessors and call grants fail closed and receive audit ro
 });
 test("pre-cancelled input, instance capacity, cancellation at result exposure and observational events", async () => {
   let cleaned = 0;
-  const r = new ToolRegistry();
+  const r = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   let release: (value: { output: unknown; costMicros: number }) => void = () => undefined;
   const impl: ITool = {
     start() {
@@ -284,7 +286,7 @@ test("executor preserves safe input field/rule diagnostics", async () => {
 });
 
 test("timeout also bounds a stalled authority port, with no implementation side effect", async () => {
-  const r = new ToolRegistry();
+  const r = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   let effects = 0;
   r.register(manifest({ timeoutMs: 20 }), {
     mode: "in-process",
@@ -416,7 +418,7 @@ test("QA49 F3 independent owned escalation stops actual timer after graceful cle
 });
 
 test("QA49 F4 historical record ownership cannot bypass current authority or list scope", async () => {
-  const registry = new ToolRegistry();
+  const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   registry.register(manifest(), {
     mode: "in-process",
     tool: tool((i) => ({ output: i, costMicros: 1 })),
@@ -508,7 +510,7 @@ class DecidedAudit extends MemoryAudit {
   }
 }
 const observe = (audit: MemoryAudit, impl: ITool, change: Parameters<typeof manifest>[0] = {}) => {
-  const registry = new ToolRegistry();
+  const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   registry.register(manifest(change), { mode: "in-process", tool: impl });
   const emitted: ExecutionRecord[] = [];
   const executor = new ToolExecutor(registry, authority, audit, undefined, 4, (r) => {
@@ -586,4 +588,82 @@ test("a failure that another writer already settled reports that writer's code",
     assert.equal(row!.code, "timed_out");
     assert.deepEqual(emitted, [row]);
   }
+});
+
+test("US-319: a bare executor refuses an unreviewed tool before it reserves, starts or queues", async () => {
+  const [crop] = editingToolManifests(10).filter((m) => m.name === "editing.crop-video");
+  const input = { assetId: ids.command, x: 0, y: 0, width: 64, height: 64 };
+  const properties = crop!.inputSchema.properties as Record<string, unknown>;
+  const withLogo = {
+    ...crop!,
+    inputSchema: {
+      ...crop!.inputSchema,
+      required: [...(crop!.inputSchema.required as string[]), "logoAssetId"],
+      properties: { ...properties, logoAssetId: properties.assetId },
+    },
+  };
+  class AdmissionAudit extends MemoryAudit {
+    readonly admissions: string[] = [];
+    override async reserve(...args: Parameters<MemoryAudit["reserve"]>): Promise<void> {
+      this.admissions.push("reserve");
+      await super.reserve(...args);
+    }
+    override async markStarted(id: string): Promise<void> {
+      this.admissions.push("start");
+      await super.markStarted(id);
+    }
+  }
+  const run = async (m: ToolManifest, mode: "remote" | "in-process", value: unknown) => {
+    const registry = new ToolRegistry();
+    let effects = 0;
+    const start = () => {
+      effects++;
+      return { result: Promise.reject(new ToolError("remote_failed")), cancel: async () => {} };
+    };
+    registry.register(
+      m,
+      mode === "remote" ? { mode, target: "render" } : { mode, tool: { start } },
+    );
+    const audit = new AdmissionAudit();
+    const executor = new ToolExecutor(registry, authority, audit, {
+      start: async () => start(),
+      reconcile: async () => [],
+    });
+    const { name, version } = m;
+    const error = await executor.execute({ ...call, name, version, input: value }).then(
+      () => assert.fail("must reject"),
+      (e: unknown) => e as ToolError,
+    );
+    const [record] = [...audit.rows.values()];
+    return { error, record: record!, effects, admissions: audit.admissions };
+  };
+  // Cost 0 has no validation charge, which only a remote binding may declare.
+  const [local] = editingToolManifests(0).filter((m) => m.name === "editing.crop-video");
+  for (const [m, mode, value] of [
+    [manifest(), "in-process", call.input],
+    [manifest(), "remote", call.input],
+    [{ ...crop!, version: "1.1.0" }, "remote", input],
+    [withLogo, "remote", { ...input, logoAssetId: ids.track }],
+    [{ ...crop!, permissions: [...crop!.permissions, "analysis.read"] }, "remote", input],
+    [local!, "in-process", input],
+  ] as const) {
+    const { error, record, effects, admissions } = await run(m, mode, value);
+    // The caller learns the code and the execution, not what the review found.
+    assert.deepEqual(
+      [error.code, error.message],
+      ["denied", `Tool execution ${record.id}: denied`],
+    );
+    assert.deepEqual(
+      [record.toolName, record.outcome, record.code, record.costMicros, record.costBasis],
+      [m.name, "rejected", "denied", 0, "none"],
+    );
+    assert.deepEqual([effects, admissions], [0, []]);
+  }
+  // Control: the reviewed tool of a registry like that is reserved and queued.
+  const { error, effects, admissions, record } = await run(crop!, "remote", input);
+  assert.deepEqual(admissions, ["reserve"]);
+  assert.deepEqual(
+    [error.code, effects, record.outcome, record.costMicros],
+    ["remote_failed", 1, "failed", 10],
+  );
 });

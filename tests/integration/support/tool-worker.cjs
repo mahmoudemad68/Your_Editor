@@ -4,6 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
 const { Pool } = require("pg");
 const sdk = require("../../../packages/tool-sdk/dist/index.js");
+const { UNREVIEWED_TEST_TOOLS } = require("../../../packages/tool-sdk/dist/unreviewed-tools.js");
 const jobsSdk = require("../../../packages/job-queue/dist/index.js");
 const { instant, createUuidV7 } = require("../../../packages/domain/dist/index.js");
 process.once("message", async ({ manifest, rejectInput, pause }) => {
@@ -20,7 +21,7 @@ process.once("message", async ({ manifest, rejectInput, pause }) => {
     lockDurationMs: 2000,
     stalledIntervalMs: 200,
   });
-  const registry = new sdk.ToolRegistry();
+  const registry = new sdk.ToolRegistry(UNREVIEWED_TEST_TOOLS);
   registry.register(manifest, { mode: "remote", target: "media" });
   const calls = new sdk.PostgresRemoteCallStore(pool);
   const gate = async (stage) => {
