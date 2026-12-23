@@ -1,4 +1,10 @@
+import type {
+  AgentRunAdmission,
+  AgentRunEventListener,
+  AgentRunRecord,
+} from "../agent-run-contract";
 import type { CallOptions, CapabilityAvailability, CapabilityOutcome } from "./capability-outcome";
+import type { TargetPlatform } from "./project-settings-port";
 import type { Provenance } from "./workspace-mode";
 
 export type AgentRunStatus =
@@ -10,6 +16,22 @@ export type AgentRunStatus =
   | "completed"
   | "failed"
   | "cancelled";
+
+const STATUS_BY_STATE = {
+  Pending: "queued",
+  Observing: "planning",
+  Planning: "planning",
+  Executing: "applying",
+  Rendering: "applying",
+  Evaluating: "applying",
+  Completed: "completed",
+  Failed: "failed",
+  Cancelled: "cancelled",
+} as const satisfies Record<AgentRunRecord["state"], AgentRunStatus>;
+
+/** Status of a live run from its backend state. */
+export const agentRunStatus = (state: AgentRunRecord["state"]): AgentRunStatus =>
+  STATUS_BY_STATE[state];
 
 export type AgentStageStatus =
   | "pending"
@@ -36,6 +58,16 @@ export interface SampleRunAudit {
   }[];
 }
 
+/** Backend facts of a live run. Absent on demo runs. */
+export interface AgentRunExecution {
+  readonly state: AgentRunRecord["state"];
+  readonly source: { readonly timelineId: string; readonly stateSha256: string } | null;
+  /** Render job of the run's output, once the run has requested one. */
+  readonly renderJobId: string | null;
+  /** Server timestamp in integer milliseconds since the epoch, as a decimal string. */
+  readonly createdAt: string;
+}
+
 export interface AgentRunView {
   readonly runId: string;
   readonly projectId: string;
@@ -51,10 +83,19 @@ export interface AgentRunView {
   readonly stopReason: string | null;
   readonly provenance: Provenance;
   readonly sampleAudit?: SampleRunAudit;
+  readonly execution?: AgentRunExecution;
+}
+
+/** Output format chosen in the new-project wizard. */
+export interface AgentRunBrief {
+  readonly platform: TargetPlatform;
+  readonly aspectRatio: "9:16" | "1:1" | "16:9";
+  readonly durationSeconds: number;
 }
 
 export interface AgentPromptRequest {
   readonly prompt: string;
+  readonly brief?: AgentRunBrief;
   readonly timelineId: string;
   /** Saved timeline state the plan is based on (compare-and-swap identity). */
   readonly stateSha256: string;
@@ -68,6 +109,7 @@ export interface AgentPromptRequest {
 export interface AgentPort {
   readonly availability: {
     readonly startFromPrompt: CapabilityAvailability;
+    readonly startRun?: CapabilityAvailability;
     readonly readRun: CapabilityAvailability;
     readonly cancelRun: CapabilityAvailability;
     readonly approveRun: CapabilityAvailability;
@@ -94,4 +136,15 @@ export interface AgentPort {
     runId: string,
     options?: CallOptions,
   ): Promise<CapabilityOutcome<AgentRunView>>;
+  /**
+   * Starts a run without a prompt, bound to a saved timeline when `source` is given. Repeating
+   * an `idempotencyKey` returns the run it already admitted.
+   */
+  startRun?(
+    projectId: string,
+    admission: AgentRunAdmission,
+    options?: CallOptions,
+  ): Promise<CapabilityOutcome<AgentRunView>>;
+  /** Follows a run's recorded steps, from the first one. Returns the unsubscribe function. */
+  subscribeRun?(projectId: string, runId: string, listener: AgentRunEventListener): () => void;
 }

@@ -12,6 +12,8 @@ export interface RunHistoryEntry {
   readonly archived?: true;
   readonly approval?: SampleRunAudit["approval"];
   readonly appliedCount?: number;
+  /** Stop code of a failed or cancelled live run. */
+  readonly stopReason?: string | null;
 }
 
 export interface RenderHistoryEntry {
@@ -28,8 +30,8 @@ export interface SamplePromptSummary {
 }
 
 /**
- * Project activity and timeline history. Production has no list APIs for runs or renders and no
- * timeline undo/redo API yet.
+ * Project activity and timeline history. Production lists agent runs; it has no list API for
+ * renders and no timeline undo/redo API yet.
  */
 export interface HistoryPort {
   /** Demo history can invalidate archived run data after a committed change. */

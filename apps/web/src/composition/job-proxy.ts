@@ -3,7 +3,8 @@ import { jobStreamRegistry } from "../infrastructure/job-stream-lifecycle";
 import { correlationIdFromRequest } from "./project-actions";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function forwarded(request: Request) {
+/** The only browser headers any BFF route forwards. */
+export function forwarded(request: Request) {
   const headers = new Headers({ "x-request-id": correlationIdFromRequest(request) });
   for (const name of ["cookie", "x-editagent-csrf"]) {
     const value = request.headers.get(name);
@@ -11,14 +12,31 @@ function forwarded(request: Request) {
   }
   return headers;
 }
-/** Fixed upstream route and byte stream. Cancellation aborts fetch AND its reader. */
 export async function proxyJobEvents(
   request: Request,
   project: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
+  if (!UUID.test(project))
+    return new Response(null, { status: 400, headers: { "cache-control": "private, no-store" } });
+  return proxyEventStream(
+    request,
+    `/projects/${project}/jobs/events`,
+    forwarded(request),
+    fetchImpl,
+  );
+}
+/**
+ * Fixed upstream route and byte stream. Cancellation aborts fetch AND its reader. Callers build
+ * `path` from validated identifiers only and choose the forwarded headers.
+ */
+export async function proxyEventStream(
+  request: Request,
+  path: string,
+  forwardedHeaders: Headers,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
   const headers = { "cache-control": "private, no-store" };
-  if (!UUID.test(project)) return new Response(null, { status: 400, headers });
   const abort = new AbortController();
   const unregister = jobStreamRegistry.register(abort);
   if (!unregister) return new Response(null, { status: 503, headers });
@@ -50,10 +68,12 @@ export async function proxyJobEvents(
   abort.signal.addEventListener("abort", stop, { once: true });
   if (request.signal.aborted) stop();
   try {
-    const upstream = await fetchImpl(
-      `${loadWebConfig().apiBaseUrl}/projects/${project}/jobs/events`,
-      { headers: forwarded(request), cache: "no-store", redirect: "error", signal: abort.signal },
-    );
+    const upstream = await fetchImpl(`${loadWebConfig().apiBaseUrl}${path}`, {
+      headers: forwardedHeaders,
+      cache: "no-store",
+      redirect: "error",
+      signal: abort.signal,
+    });
     if (
       !upstream.ok ||
       !upstream.body ||

@@ -1,66 +1,138 @@
 "use client";
 
 import { CircleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { ProjectApi } from "../project-contract";
-import { autoDir, localizeWorkspaceMessage, useMessages } from "./i18n";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import type { ProjectRecord } from "../project-contract";
+import { autoDir, localizeWorkspaceMessage, projectName, useMessages } from "./i18n";
+import {
+  ASPECT_RATIOS,
+  DURATIONS,
+  EMPTY_DRAFT,
+  LAST_SETUP_STEP,
+  PLATFORMS,
+  PLATFORM_ASPECT,
+  PROMPT_LIMIT,
+  readDraft,
+  writeDraft,
+  type NewProjectDraft,
+} from "./new-project-draft";
+import { NewProjectFootage } from "./new-project-footage";
+import { sessionClient, type SessionClient } from "./session-client";
+import type { HashOptions } from "./sha256-file";
+import { contentLanguage } from "./text/content-language";
 import { displayText } from "./text/display-text";
-import { CreativeDefaults } from "./project-screen";
-import { Badge } from "./ui/badge";
+import { Banner } from "./ui/banner";
 import { Button } from "./ui/button";
+import { Select, TextField, Textarea } from "./ui/fields";
 import { Progress } from "./ui/progress";
-
-const inputClass =
-  "ui-body mt-ui-4 block min-h-ui-44 w-full min-w-0 rounded-6 border border-border-strong bg-surface-sunken px-ui-12 text-start text-text-primary aria-invalid:border-status-danger-text";
+import { Skeleton } from "./ui/surfaces";
+import { useWorkspace } from "./workspace/workspace-provider";
 
 /**
- * New project wizard (Figma B/19–B/23). Only the name is sent to the Project API; the creative
- * setup step is a labelled demo-only preview because the live API stores no creative settings.
+ * New project wizard: name, format, prompt, review, then footage and start. The API stores only
+ * the name, so the rest of the draft stays in this browser, per account, until a run starts.
  */
 export function NewProjectWizard({
-  api,
+  hashFile,
   navigate = (path) => window.location.assign(path),
-  projectHref = (id) => `/projects/${encodeURIComponent(id)}`,
-  cancelHref = "/",
+  session = sessionClient,
 }: {
-  api: ProjectApi;
+  hashFile?: (file: Blob, options?: HashOptions) => Promise<string>;
   navigate?: (path: string) => void;
-  projectHref?: (id: string) => string;
-  cancelHref?: string;
+  session?: Pick<SessionClient, "subscribe" | "getSnapshot" | "getServerSnapshot">;
 }) {
+  const { projects } = useWorkspace();
   const t = useMessages();
-  const [step, setStep] = useState(0);
-  const [name, setName] = useState("");
+  const copy = t.newProject;
+  const identity = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getServerSnapshot,
+  );
+  const userId = identity.status === "authenticated" ? identity.user.id : null;
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [restored, setRestored] = useState(false);
+  const [created, setCreated] = useState<ProjectRecord | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [promptError, setPromptError] = useState<string | null>(null);
   const [createError, setCreateError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  const first = useRef(true);
+  const focusStep = useRef(false);
 
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    if (userId === null || owner === userId) return;
+    const saved = readDraft(window.localStorage, userId);
+    setDraft(saved ?? EMPTY_DRAFT);
+    setRestored(saved !== null);
+    setCreated(null);
+    setOwner(userId);
+  }, [owner, userId]);
+  useEffect(() => {
+    if (owner !== null) writeDraft(window.localStorage, owner, draft);
+  }, [draft, owner]);
+
+  const footage = draft.projectId !== null;
+  const step = footage ? LAST_SETUP_STEP + 1 : draft.step;
+  useEffect(() => {
+    if (!focusStep.current) return;
+    focusStep.current = false;
     heading.current?.focus();
   }, [step]);
 
-  function next() {
-    if (step === 0) {
-      if (name.trim().length === 0) {
-        setNameError(t.dashboard.nameRequired);
-        document.getElementById("new-project-name")?.focus();
-        return;
-      }
-      setNameError(null);
+  const update = (change: Partial<NewProjectDraft>) =>
+    setDraft((current) => ({ ...current, ...change }));
+  function go(next: number) {
+    focusStep.current = true;
+    update({ step: next });
+  }
+  function discard() {
+    focusStep.current = step !== 0;
+    setDraft(EMPTY_DRAFT);
+    setRestored(false);
+    setCreated(null);
+    setNameError(null);
+    setPromptError(null);
+    setCreateError(null);
+  }
+
+  /** The first incomplete step, with its message shown, or null when the draft can be created. */
+  function firstProblem(until: number): number | null {
+    if (draft.name.trim().length === 0) {
+      setNameError(t.dashboard.nameRequired);
+      return 0;
     }
-    setStep((value) => Math.min(value + 1, 2));
+    const length = draft.prompt.trim().length;
+    if (until >= 2 && (length === 0 || length > PROMPT_LIMIT)) {
+      setPromptError(length === 0 ? copy.promptRequired : copy.promptTooLong);
+      return 2;
+    }
+    return null;
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (firstProblem(step) === null) return go(step + 1);
+    document.getElementById(step === 0 ? "new-project-name" : "new-project-prompt")?.focus();
   }
 
   async function create() {
+    if (pending) return;
+    // A restored draft can open on the review step with an earlier step incomplete.
+    const problem = firstProblem(LAST_SETUP_STEP);
+    if (problem !== null) return go(problem);
     setPending(true);
     setCreateError(null);
-    const result = await api.createProject(name.trim());
+    const result = await projects.createProject(draft.name.trim());
     setPending(false);
     if (!result.ok) {
       setCreateError(
@@ -70,28 +142,48 @@ export function NewProjectWizard({
       );
       return;
     }
-    navigate(projectHref(result.data.id));
+    focusStep.current = true;
+    setRestored(false);
+    setCreated(result.data);
+    update({ projectId: result.data.id });
   }
 
-  const titles = [t.newProject.steps[0], t.newProject.steps[1], t.newProject.steps[2]];
+  const started = useCallback(
+    (runId: string) => {
+      const { projectId } = draft;
+      if (owner !== null) writeDraft(window.localStorage, owner, null);
+      navigate(`/projects/${encodeURIComponent(projectId!)}/runs/${encodeURIComponent(runId)}`);
+    },
+    [draft, navigate, owner],
+  );
+
+  const titles = copy.steps;
+  const { brief } = draft;
 
   return (
     <main className="min-w-0 px-ui-16 py-ui-24 md:px-ui-32">
       <div className="mx-auto grid max-w-3xl gap-ui-24">
         <div>
-          <p className="text-sm text-text-secondary">{t.newProject.stepOf(step + 1, 3)}</p>
-          <h1 className="text-latin-heading-1 font-bold tracking-tight">{t.newProject.title}</h1>
+          <p className="text-sm text-text-secondary">{copy.stepOf(step + 1, titles.length)}</p>
+          <h1 className="text-latin-heading-1 font-bold tracking-tight">{copy.title}</h1>
         </div>
         <Progress
           kind="stepper"
-          label={t.newProject.title}
-          stages={titles.map((title) => title ?? "")}
+          label={copy.title}
+          stages={titles}
           currentStage={step}
           statusLabels={t.common.stepStatus}
         />
+        {restored && (
+          <Banner role="status" title={copy.draftRestored}>
+            <Button size="sm" className="mt-ui-8" onClick={discard}>
+              {footage ? copy.startAnother : copy.discardDraft}
+            </Button>
+          </Banner>
+        )}
         <section
           aria-labelledby="wizard-step"
-          className="grid gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20"
+          className="grid min-w-0 gap-ui-16 rounded-12 border border-border-default bg-surface p-ui-20"
         >
           <h2
             id="wizard-step"
@@ -101,78 +193,129 @@ export function NewProjectWizard({
           >
             {titles[step]}
           </h2>
-          {step === 0 ? (
-            <form
-              noValidate
-              onSubmit={(event) => {
-                event.preventDefault();
-                next();
-              }}
-              className="grid gap-ui-4"
-            >
-              <p className="text-text-secondary">{t.newProject.nameIntro}</p>
-              <label htmlFor="new-project-name" className="ui-label mt-ui-8 block">
-                {t.dashboard.nameLabel}
-              </label>
-              <input
+          {step === 0 && (
+            <form noValidate onSubmit={submit} className="grid gap-ui-12">
+              <p className="text-text-secondary">{copy.nameIntro}</p>
+              <TextField
                 id="new-project-name"
-                value={name}
-                dir={autoDir(name)}
-                onChange={(event) => setName(event.target.value)}
+                label={t.dashboard.nameLabel}
+                helper={copy.nameHelp}
+                error={nameError ?? undefined}
+                value={draft.name}
+                dir={autoDir(draft.name)}
+                onChange={(event) => {
+                  setNameError(null);
+                  update({ name: event.target.value });
+                }}
                 autoComplete="off"
                 required
                 enterKeyHint="next"
-                aria-invalid={nameError !== null}
-                aria-describedby={
-                  nameError ? "new-project-help new-project-error" : "new-project-help"
-                }
-                className={inputClass}
               />
-              <p id="new-project-help" className="ui-caption text-text-secondary">
-                {t.newProject.nameHelp}
-              </p>
-              {nameError ? (
-                <p
-                  id="new-project-error"
-                  role="alert"
-                  className="ui-caption text-status-danger-text"
-                >
-                  {nameError}
-                </p>
-              ) : null}
-              <WizardActions
-                cancelHref={cancelHref}
-                onBack={null}
-                nextLabel={t.common.next}
-                submit
-              />
+              <WizardActions onBack={null} nextLabel={t.common.next} submit />
             </form>
-          ) : null}
-          {step === 1 ? (
-            <div className="grid gap-ui-16">
-              <p className="text-text-secondary">{t.newProject.setupIntro}</p>
-              <CreativeDefaults live={false} />
-              <WizardActions
-                cancelHref={cancelHref}
-                onBack={() => setStep(0)}
-                nextLabel={t.common.next}
-                onNext={next}
+          )}
+          {step === 1 && (
+            <form noValidate onSubmit={submit} className="grid gap-ui-16">
+              <p className="text-text-secondary">{copy.setupIntro}</p>
+              <div className="grid gap-ui-12 md:grid-cols-2">
+                <Select
+                  label={copy.platform}
+                  value={brief.platform}
+                  onChange={(event) => {
+                    const platform = PLATFORMS.find((item) => item === event.target.value);
+                    if (platform)
+                      update({
+                        brief: { ...brief, platform, aspectRatio: PLATFORM_ASPECT[platform] },
+                      });
+                  }}
+                >
+                  {PLATFORMS.map((platform) => (
+                    <option key={platform} value={platform}>
+                      {copy.platforms[platform]}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label={copy.aspectRatio}
+                  helper={copy.aspectHelp}
+                  value={brief.aspectRatio}
+                  onChange={(event) => {
+                    const aspectRatio = ASPECT_RATIOS.find((item) => item === event.target.value);
+                    if (aspectRatio) update({ brief: { ...brief, aspectRatio } });
+                  }}
+                >
+                  {ASPECT_RATIOS.map((ratio) => (
+                    <option key={ratio} value={ratio}>
+                      {copy.aspectRatios[ratio]}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label={copy.duration}
+                  value={String(brief.durationSeconds)}
+                  onChange={(event) =>
+                    update({ brief: { ...brief, durationSeconds: Number(event.target.value) } })
+                  }
+                >
+                  {DURATIONS.map((seconds) => (
+                    <option key={seconds} value={String(seconds)}>
+                      {copy.durationValue(seconds)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <WizardActions onBack={() => go(0)} nextLabel={t.common.next} submit />
+            </form>
+          )}
+          {step === 2 && (
+            <form noValidate onSubmit={submit} className="grid gap-ui-12">
+              <p className="text-text-secondary">{copy.promptIntro}</p>
+              <Textarea
+                id="new-project-prompt"
+                label={copy.promptLabel}
+                helper={copy.promptHelp}
+                error={promptError ?? undefined}
+                placeholder={copy.promptPlaceholder}
+                value={draft.prompt}
+                dir={autoDir(draft.prompt)}
+                rows={5}
+                required
+                className="field-sizing-content max-h-80"
+                onChange={(event) => {
+                  setPromptError(null);
+                  update({ prompt: event.target.value });
+                }}
               />
-            </div>
-          ) : null}
-          {step === 2 ? (
+              <WizardActions onBack={() => go(1)} nextLabel={t.common.next} submit />
+            </form>
+          )}
+          {step === LAST_SETUP_STEP && (
             <div className="grid gap-ui-16">
-              <p className="text-text-secondary">{t.newProject.reviewIntro}</p>
+              <p className="text-text-secondary">{copy.reviewIntro}</p>
               <dl className="grid gap-ui-8 sm:grid-cols-[12rem_minmax(0,1fr)]">
-                <dt className="text-text-secondary">{t.newProject.nameRow}</dt>
-                <dd className="overflow-anywhere font-semibold">
-                  <bdi dir="auto">{displayText(name.trim())}</bdi>
-                </dd>
-                <dt className="text-text-secondary">{t.newProject.setupRow}</dt>
-                <dd>
-                  <Badge tone="warning">{t.newProject.setupNotSaved}</Badge>
-                </dd>
+                <ReviewRow label={copy.nameRow}>
+                  <bdi dir="auto" lang={contentLanguage(draft.name)}>
+                    {displayText(draft.name.trim())}
+                  </bdi>
+                </ReviewRow>
+                <ReviewRow label={copy.formatRow}>
+                  {[
+                    copy.platforms[brief.platform],
+                    copy.aspectRatios[brief.aspectRatio],
+                    copy.durationValue(brief.durationSeconds),
+                  ].join(" · ")}
+                </ReviewRow>
+                <ReviewRow label={copy.promptRow}>
+                  <p
+                    dir="auto"
+                    lang={contentLanguage(draft.prompt)}
+                    className="whitespace-pre-wrap font-normal"
+                  >
+                    {draft.prompt.trim()}
+                  </p>
+                </ReviewRow>
               </dl>
+              <p className="ui-caption text-text-secondary">{copy.deviceOnly}</p>
               {createError ? (
                 <div
                   role="alert"
@@ -185,35 +328,123 @@ export function NewProjectWizard({
                     className="mt-0.5 shrink-0"
                   />
                   <span className="overflow-anywhere min-w-0">
-                    <strong className="block">{t.newProject.createError}</strong>
+                    <strong className="block">{copy.createError}</strong>
                     {createError}
                   </span>
                 </div>
               ) : null}
               <WizardActions
-                cancelHref={cancelHref}
-                onBack={() => setStep(1)}
-                nextLabel={pending ? t.newProject.creating : t.newProject.create}
+                onBack={() => go(2)}
+                nextLabel={pending ? copy.creating : copy.create}
                 onNext={() => void create()}
                 loading={pending}
               />
             </div>
-          ) : null}
+          )}
+          {draft.projectId !== null && (
+            <CreatedProject
+              key={draft.projectId}
+              projectId={draft.projectId}
+              created={created}
+              onDiscard={discard}
+            >
+              {(project) => (
+                <NewProjectFootage
+                  project={project}
+                  draft={draft}
+                  onStarted={started}
+                  {...(hashFile ? { hashFile } : {})}
+                />
+              )}
+            </CreatedProject>
+          )}
         </section>
       </div>
     </main>
   );
 }
 
+function ReviewRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-text-secondary">{label}</dt>
+      <dd className="overflow-anywhere min-w-0 font-semibold">{children}</dd>
+    </>
+  );
+}
+
+/** Supplies the created project, or loads it again when the wizard continues a saved draft. */
+function CreatedProject({
+  projectId,
+  created,
+  onDiscard,
+  children,
+}: {
+  projectId: string;
+  created: ProjectRecord | null;
+  onDiscard: () => void;
+  children: (project: ProjectRecord) => ReactNode;
+}) {
+  const { projects } = useWorkspace();
+  const t = useMessages();
+  const copy = t.newProject;
+  const [project, setProject] = useState(created?.id === projectId ? created : null);
+  const [problem, setProblem] = useState<"missing" | "failed" | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const loaded = project !== null;
+  useEffect(() => {
+    if (loaded) return;
+    let current = true;
+    setProblem(null);
+    void projects.listProjects().then((result) => {
+      if (!current) return;
+      const found = result.ok ? result.data.find((item) => item.id === projectId) : undefined;
+      if (found) setProject(found);
+      else setProblem(result.ok ? "missing" : "failed");
+    });
+    return () => {
+      current = false;
+    };
+  }, [attempt, loaded, projectId, projects]);
+
+  if (project)
+    return (
+      <>
+        <p className="text-text-secondary">{copy.projectCreated(projectName(project.name, t))}</p>
+        {children(project)}
+      </>
+    );
+  if (problem === null)
+    return (
+      <div role="status">
+        <span className="sr-only">{copy.projectLoading}</span>
+        <Skeleton kind="text-block" />
+      </div>
+    );
+  return (
+    <Banner
+      role="alert"
+      variant="error"
+      title={problem === "missing" ? copy.projectMissing : copy.projectLoadFailed}
+    >
+      <Button
+        size="md"
+        className="mt-ui-8"
+        onClick={problem === "missing" ? onDiscard : () => setAttempt((value) => value + 1)}
+      >
+        {problem === "missing" ? copy.startAnother : t.common.retry}
+      </Button>
+    </Banner>
+  );
+}
+
 function WizardActions({
-  cancelHref,
   onBack,
   nextLabel,
   onNext,
   submit = false,
   loading = false,
 }: {
-  cancelHref: string;
   onBack: (() => void) | null;
   nextLabel: string;
   onNext?: () => void;
@@ -224,7 +455,7 @@ function WizardActions({
   return (
     <div className="mt-ui-12 flex flex-wrap items-center justify-between gap-ui-8">
       <Button asChild variant="ghost" size="md">
-        <a href={cancelHref}>{t.newProject.cancel}</a>
+        <a href="/">{t.newProject.cancel}</a>
       </Button>
       <div className="flex flex-wrap gap-ui-8">
         {onBack ? (
