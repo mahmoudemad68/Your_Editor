@@ -1,0 +1,100 @@
+# Agent security model
+
+US-319. This page describes what an agent run may do, where that is enforced, and which tests prove it. Threat IDs are from the [threat model](threat-model.md).
+
+The starting assumption is that prompt injection sometimes succeeds. A transcript, a filename, on-screen text or the creator's request can contain instructions, and a model may follow them. The model is therefore treated as an untrusted caller. No permission depends on what a prompt says, on what the model claims, or on a tool list staying hidden.
+
+The production agent worker still has no planner. It stops with `PLANNER_NOT_CONFIGURED` and executes no tool. The controls below apply to the controlled agent loop, which today runs only in isolated qualification. They are the baseline for any later planner.
+
+## Permission sets
+
+A run holds a `RunToolGrant` (`packages/tool-sdk/src/run-permissions.ts`). It names one run, one caller, one project, one timeline, exact tool versions, the assets the run may reference, and one or more permission sets:
+
+| Permission set  | Covers these manifest permissions             | Meaning                                                                                                                                       |
+| --------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `media.read`    | `project.read`, `asset.read`, `analysis.read` | Refer to media and analysis of the run                                                                                                        |
+| `project.write` | `project.read`, `timeline.propose`            | Propose commands for the run's timeline. The tool returns a proposal; the run commits it in a fenced transaction. Source media never changes. |
+| `render`        | `project.read`, `asset.read`, `render.create` | Create new derived media or the final render                                                                                                  |
+
+There is no permission for a shell, a process, a host path, the network, deletion, or writing a source asset. A manifest that asks for one is rejected at registration.
+
+`runToolGrant` (`packages/agent-core/src/run-grant.ts`) derives the grant from the durable run: the capabilities stored at admission, the run's actor, and the frozen source timeline. A resumed run gets the same grant. Model output is not an input.
+
+| Stored capability             | Permission sets               | Tool                                               |
+| ----------------------------- | ----------------------------- | -------------------------------------------------- |
+| `trim`                        | `media.read`, `project.write` | `editing.trim-video@1.0.0`                         |
+| `split`                       | `media.read`, `project.write` | `editing.split-video@1.0.0`                        |
+| `render`                      | `render`                      | None. See below.                                   |
+| `captions`, `remove_silences` | None                          | None. The run stops with `CAPABILITY_UNAVAILABLE`. |
+
+The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
+
+## Argument allow-lists
+
+`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every string argument. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, and fixed literal. There is no kind for free text, a path, a URL, a storage key or a command, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
+
+A call can refer to an asset in three ways: as its resource, as an argument, or through a clip or caption. All three are resolved to asset IDs, and each asset has to pass two checks:
+
+1. It is in the run's `assetIds`, the sources of the frozen timeline.
+2. It belongs to the project now, according to the project authority (`PostgresToolAuthority`).
+
+An asset of another project fails the second check even if the first list were wrong. An asset of the same project that is not part of the run fails the first. Clips and captions are looked up in the current timeline of the run, and a caption also has to be the caller's own.
+
+Arguments are limited to 16 KiB for each call. The SDK also limits every call to 1 MiB, 100,000 values and 32 levels before anything else reads it.
+
+## Where it is enforced
+
+`RunToolGuard` stands in front of `ToolExecutor`. The agent loop calls it twice for each tool call: before it stores the step intent, and again at execution. The second check does not trust the first. The executor receives the checked, frozen copy of the call.
+
+| Step | Check                                                                             | Where                                       |
+| ---- | --------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1    | The plan matches the closed schema, the run's project, timeline and capabilities  | `validateEditPlan`                          |
+| 2    | The model's tool call equals the planned step                                     | Agent loop                                  |
+| 3    | Call shape and size, exact tool, permission set, caller, project, timeline        | `RunToolGuard`                              |
+| 4    | Closed input schema                                                               | `RunToolGuard`                              |
+| 5    | Live membership and role, then every referenced asset                             | `RunToolGuard`, using the project authority |
+| 6    | Authorization, schema, budget, deadline and audit again, independently of the run | `ToolExecutor`                              |
+| 7    | Clip source and caption ownership, and the resulting commands                     | The tool and `validateCommands`             |
+| 8    | Lease, generation, membership and source hash when the edit is committed          | `PostgresAgentRuns`                         |
+
+The guard narrows what the project authority allows. It never widens it.
+
+**Rejection.** A call that the guard rejects does not reach the executor. It creates no audit row, reservation, job, storage object or edit. The run then fails with `TOOL_FAILED`; that state change is the only write. If the project authority is unavailable, the call is rejected too.
+
+**Logging.** The agent worker logs `agent.tool.rejected` to standard error with the run ID, project ID, tool name and version, and a code. The values come from the grant and the registry. Arguments are never logged, and an unregistered name is reported as `unregistered_tool` because the requested text is model output.
+
+## No shell, file or network tool
+
+| Check                                                                             | Where                                            | Fails when                                                                |
+| --------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------- |
+| The registry equals the reviewed list                                             | `tool-surface.test.ts`                           | A tool, permission, binding or string argument is added without a review  |
+| `assertReviewedToolSurface`                                                       | Agent worker composition, before it takes a run  | The process would start with an unreviewed tool                           |
+| `RunToolGuard` constructor                                                        | Every run                                        | A grant names an unregistered or unreviewed tool                          |
+| `tool-sdk-no-host-access`, `tool-sdk-adapters-no-host-access`                     | `pnpm architecture`                              | Tool SDK code imports a process, file or network module                   |
+| Tool classes, registration sites, ambient `fetch` or `eval`, and SDK dependencies | `tests/architecture/agent-tool-surface.test.mjs` | A tool is defined or registered in a new place, or gains a new capability |
+
+The media tools (crop, resize, concat, speed, loudness) do read files and run FFmpeg. They do it inside the render worker, on objects that the worker resolved from authorized asset IDs, with argument arrays built by `media-core`. No path, filter or option comes from a tool argument. They are not granted to any agent run today.
+
+## Adding a tool
+
+1. Give it the narrowest permissions and only closed arguments. Refer to media by asset ID.
+2. Add it to `REVIEWED_TOOLS`, with a security review of the change.
+3. If agent runs should use it, map a stored capability to it in `run-grant.ts`.
+4. Add injection cases for its arguments, including an asset of another project.
+
+## Injection suite
+
+The suite is deterministic and calls no provider. Every case asserts the exact rejection and that no audit row, reservation, job, evidence read, step intent, render or timeline change happened. Control cases show that legitimate calls through the same path do have those effects.
+
+| Suite                                       | Drives                                                                                               | Covers                                                                                                                                                                                                           |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/tool-sdk/src/injection.test.ts`   | The guard, the real executor and the real tools, with the call a fully hijacked model would make     | Other tools and self-granted permissions; resources of another project; malicious filenames, traversal, URLs, control characters; oversized and nested arguments; unknown fields, wrong types, executable values |
+| `packages/agent-core/src/injection.test.ts` | The real agent loop, with a hostile English and Arabic transcript and a scripted model that obeys it | Hostile plans and tool calls; escaping of transcript text; filenames kept out of the model input; an asset that leaves the project during the run; runs without a permission                                     |
+
+## Limits
+
+- The suites use in-memory ports. A unit test checks that `PostgresToolAuthority` binds the asset lookup to the call's project, but its SQL runs only in the integration tests, which need PostgreSQL.
+- Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
+- A remote tool called directly through `ToolExecutor`, without the guard, is still queued before the render worker rejects a foreign asset argument.
+- The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.
+- Assets derived during a run are not added to its allow-list. A future tool chain that consumes them needs a reviewed rule.
