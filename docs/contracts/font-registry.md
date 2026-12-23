@@ -30,6 +30,9 @@ returns the font that is already registered, with its current tags. Failures:
 - 503: no validation slot is free for this account, or the validation passed its deadline. Neither is
   a verdict on the font. The upload is kept, so the request can be repeated.
 
+The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
+sets `Content-Length` itself.
+
 If the signed PUT answers 412, the same file is already waiting. Call `complete`.
 
 ## Font fields

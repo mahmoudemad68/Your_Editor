@@ -123,6 +123,7 @@ export class FontRegistry {
       checksumSha256Hex: checked.sha256,
       expiresInSeconds: this.presignTtlSeconds,
       onlyIfAbsent: true,
+      byteSize: checked.byteSize,
     });
     return {
       uploadUrl: signed.url,

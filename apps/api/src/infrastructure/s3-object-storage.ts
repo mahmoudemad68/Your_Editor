@@ -93,10 +93,11 @@ export class S3ObjectStorage implements IObjectStorage {
       ContentType: request.contentType,
       ChecksumSHA256: checksum,
       ...(request.onlyIfAbsent ? { IfNoneMatch: "*" } : {}),
+      ...(request.byteSize === undefined ? {} : { ContentLength: request.byteSize }),
     });
     const url = await getSignedUrl(this.publicClient, command, {
       expiresIn: request.expiresInSeconds,
-      signableHeaders: new Set(["content-type", "if-none-match"]),
+      signableHeaders: new Set(["content-type", "if-none-match", "content-length"]),
       unhoistableHeaders: new Set(["x-amz-checksum-sha256"]),
     });
     const requiredHeaders: Record<string, string> = {

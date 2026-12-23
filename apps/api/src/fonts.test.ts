@@ -21,6 +21,7 @@ import {
   ThreadFontInspector,
 } from "./infrastructure/font-inspector.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
+import { S3ObjectStorage } from "./infrastructure/s3-object-storage.js";
 import { bindActor } from "./presentation/actor.js";
 import type { FontDto, FontFileDto } from "./presentation/font.dto.js";
 
@@ -335,6 +336,35 @@ test("a validation that runs out of time keeps the upload and can be repeated", 
     assert.equal(refused.body["code"], undefined);
     assert.ok(objects.objects.has(key));
     assert.equal(fonts.rows.size, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("the signed upload accepts only the declared number of bytes", async () => {
+  const { objects, call, close } = await setup();
+  try {
+    // Signing needs no server.
+    const s3 = new S3ObjectStorage({
+      endpoint: "http://127.0.0.1:9",
+      publicEndpoint: "http://127.0.0.1:9",
+      bucket: "fonts",
+      accessKeyId: "test",
+      secretAccessKey: "test-secret",
+      region: "us-east-1",
+    });
+    objects.presignPut = (request) => s3.presignPut(request);
+    const begun = await call<{ uploadUrl: string; requiredHeaders: Record<string, string> }>(
+      OWNER,
+      "POST",
+      `${PROJECT}/fonts/uploads`,
+      declare(await cairo()),
+    );
+    assert.equal(begun.status, 201);
+    const signed = new URL(begun.body.uploadUrl).searchParams.get("X-Amz-SignedHeaders");
+    assert.ok(signed?.split(";").includes("content-length"));
+    // A browser sets this header itself and refuses to let a page set it.
+    assert.equal("Content-Length" in begun.body.requiredHeaders, false);
   } finally {
     await close();
   }
