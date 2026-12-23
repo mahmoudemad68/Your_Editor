@@ -3,6 +3,7 @@
 import { localizeWorkspaceMessage, usePreferences } from "../i18n";
 import { contentLanguage } from "../text/content-language";
 import { useEditorCopy } from "./copy";
+import { CompositionPreview } from "./composition-preview";
 
 import {
   Clapperboard,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { DemoEffect } from "../../contracts/demo-panels-port";
-import type { CaptionStyle } from "../../editor-contract";
+import type { CaptionStyle, EditorTimeline } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
 import { Button, IconButton } from "../ui/button";
 import { SegmentedControl } from "../ui/tabs";
@@ -82,6 +83,7 @@ export function PreviewStage({
   muted: laneMuted,
   projectId,
   media,
+  saved,
   handle,
 }: {
   mode: "live" | "demo";
@@ -100,10 +102,12 @@ export function PreviewStage({
   muted: boolean;
   projectId: string;
   media: MediaLibraryApi | null;
+  /** The version the live composition shows: the newest saved one, even while a draft is kept. */
+  saved: EditorTimeline;
   handle?: Ref<PlaybackHandle>;
 }) {
   const copyText = useEditorCopy();
-  const [view, setView] = useState<PreviewView>(mode === "demo" ? "composition" : "source");
+  const [view, setView] = useState<PreviewView>("composition");
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
   const [guide, setGuide] = useState(true);
@@ -120,7 +124,9 @@ export function PreviewStage({
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
   const clipOut = clip ? BigInt(clip.outPoint) : 0n;
   const usingVideo = view === "source" && Boolean(source && clip && source.clipId === clip.id);
-  const canPlay = duration > 0n && (mode === "demo" || usingVideo);
+  const composed = mode === "live" && view === "composition";
+  const [composedReady, setComposedReady] = useState(false);
+  const canPlay = duration > 0n && (mode === "demo" || usingVideo || (composed && composedReady));
 
   // The loaded source belongs to one clip; selecting another clip unloads it.
   useEffect(() => {
@@ -132,7 +138,7 @@ export function PreviewStage({
 
   // Playback loop. Video time is source time; the playhead is timeline time.
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || composed) return; // The Player keeps the time of the live composition.
     let handle = 0;
     let last = performance.now();
     const element = video.current;
@@ -173,7 +179,7 @@ export function PreviewStage({
       cancelAnimationFrame(handle);
       element?.pause();
     };
-  }, [playing, usingVideo, loop, clock, clipFrom, clipIn, clipOut, duration, rate]);
+  }, [playing, composed, usingVideo, loop, clock, clipFrom, clipIn, clipOut, duration, rate]);
 
   // Seeking the timeline moves the source video when the playhead is inside the loaded clip.
   useEffect(
@@ -252,16 +258,17 @@ export function PreviewStage({
                 mode === "demo"
                   ? copyText("Composition preview (illustrative)")
                   : copyText("Composition preview"),
-              disabled: mode === "live",
             },
             { value: "source", label: copyText("Source") },
           ]}
         />
         {mode === "live" ? (
           <span className="ui-caption text-text-secondary">
-            {copyText(
-              "Live preview plays the source. Render the saved timeline to see the edited result.",
-            )}
+            {composed
+              ? copyText("Shows the saved timeline, without sound.")
+              : copyText(
+                  "Live preview plays the source. Render the saved timeline to see the edited result.",
+                )}
           </span>
         ) : null}
         <span className="ui-caption ms-auto text-text-secondary" dir="ltr">
@@ -281,7 +288,19 @@ export function PreviewStage({
           className="relative isolate max-h-full max-w-full overflow-hidden rounded-6 bg-black [container-type:inline-size]"
           style={{ aspectRatio: ratio, height: "100%" }}
         >
-          {usingVideo && source ? (
+          {composed ? (
+            <CompositionPreview
+              saved={saved}
+              projectId={projectId}
+              media={media}
+              clock={clock}
+              playing={playing}
+              loop={loop}
+              captionsHidden={captionsHidden}
+              onPlayingChange={setPlaying}
+              onReadyChange={setComposedReady}
+            />
+          ) : usingVideo && source ? (
             <video
               ref={video}
               aria-label={copyText("Source preview")}
@@ -373,14 +392,17 @@ export function PreviewStage({
               </span>
             </div>
           ) : null}
-          {/* D4 label: wraps instead of truncating, so the whole wording is always visible. */}
-          <span
-            data-preview-label
-            dir="auto"
-            className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-var(--spacing-ui-16))] rounded-4 bg-black/70 px-ui-4 text-[11px] leading-tight text-balance break-words text-white"
-          >
-            {illustrative ? copyText("Illustrative — not a render") : copyText("Source")}
-          </span>
+          {/* D4 label: wraps instead of truncating, so the whole wording is always visible. The live
+              composition is neither illustrative nor the source, so nothing covers its picture. */}
+          {composed ? null : (
+            <span
+              data-preview-label
+              dir="auto"
+              className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-var(--spacing-ui-16))] rounded-4 bg-black/70 px-ui-4 text-[11px] leading-tight text-balance break-words text-white"
+            >
+              {illustrative ? copyText("Illustrative — not a render") : copyText("Source")}
+            </span>
+          )}
         </div>
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
@@ -408,7 +430,13 @@ export function PreviewStage({
           aria-keyshortcuts="Space"
           icon={playing ? <Pause size={16} /> : <Play size={16} />}
           disabled={!canPlay}
-          title={canPlay ? undefined : copyText("Load the source preview to play it.")}
+          title={
+            canPlay
+              ? undefined
+              : composed
+                ? copyText("The composition preview is not ready.")
+                : copyText("Load the source preview to play it.")
+          }
           onClick={toggle}
         />
         <IconButton

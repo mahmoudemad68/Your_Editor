@@ -325,7 +325,7 @@ test("editor layout exposes its landmarks, toolbars, panels and track headers", 
   assert.ok(screen.getByRole("slider", { name: "Timeline scrubber" }));
   assert.equal(
     screen.getByRole("radio", { name: "Composition preview" }).hasAttribute("disabled"),
-    true,
+    false,
   );
 });
 

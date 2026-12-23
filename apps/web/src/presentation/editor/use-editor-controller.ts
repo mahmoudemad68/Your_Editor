@@ -14,6 +14,7 @@ import { changedClipIds, videoClips } from "./track-model";
 import { useEditorCopy, type EditorCopyKey } from "./copy";
 import { editBlockReason, GUARD_REASON, type EditIntent } from "./edit-guard";
 import { seconds, secondsToUs, type TimelineClipData } from "./time";
+import { useSavedVersion } from "./use-saved-version";
 
 /** "unloaded" is set by the workspace when a requested timeline could not be read. */
 export type SaveState =
@@ -57,6 +58,7 @@ export function useEditorController({
   access,
   onBlocked,
   onClearProtected,
+  onNewVersion,
 }: {
   projectId: string;
   mediaId?: string;
@@ -69,6 +71,11 @@ export function useEditorController({
   onBlocked?: (reason: string) => void;
   /** Lets the workspace measure the mounted layout before protected content is removed. */
   onClearProtected?: () => void;
+  /**
+   * Follows the saved timeline when set, and runs after a version saved elsewhere replaced the one
+   * on screen.
+   */
+  onNewVersion?: () => void;
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
@@ -396,6 +403,29 @@ export function useEditorController({
     ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
     : null;
   const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
+
+  useSavedVersion({
+    enabled: Boolean(onNewVersion) && online,
+    api,
+    projectId,
+    timelineId: stored?.timeline.id,
+    base: () =>
+      busy || mutating.current || captionSaving || renderState === "admitting" ? null : stored,
+    onVersion: (saved) => {
+      if (saved.stateSha256 === (review ?? stored)?.stateSha256) return;
+      // A draft is never overwritten: the preview shows `review` and the user decides.
+      if (draft || conflict) {
+        setConflict(true);
+        setReview(saved);
+        return;
+      }
+      setStored(saved);
+      setChanged(null);
+      setUndoDepth(0);
+      setRedoDepth(0);
+      onNewVersion?.();
+    },
+  });
 
   const saveState: SaveState = !stored
     ? loading
