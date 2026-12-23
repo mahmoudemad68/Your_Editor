@@ -136,6 +136,36 @@ test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect
   assert.match(review({ ...crop, version: "1.0.1" }), /not a reviewed tool/);
 });
 
+test("US-319: a property name cannot spell the path of a reviewed argument", () => {
+  const concat = editingToolManifests(0).find((m) => m.name === "editing.concat-clips")!;
+  const { clips } = concat.inputSchema.properties as {
+    clips: { items: ToolManifest["inputSchema"] };
+  };
+  const item = clips.items.properties as Record<string, unknown>;
+  const review = (properties: Record<string, unknown>) => {
+    const registry = new ToolRegistry();
+    registry.register(
+      { ...concat, inputSchema: object(properties) },
+      { mode: "remote", target: "render" },
+    );
+    return reviewToolSurface(registry);
+  };
+  const problem = (path: string) =>
+    `editing.concat-clips@1.0.0: ${path} has an ambiguous property name`;
+  assert.deepEqual(review({ clips }), []);
+  for (const [properties, path] of [
+    // Each of these has the same paths and kinds as the reviewed schema.
+    [{ clips, "clips/*/assetId": item.assetId }, "/clips/*/assetId"],
+    [{ clips: object({ "*": clips.items }) }, "/clips/*"],
+    [{ clips, "clips/*": clips.items }, "/clips/*"],
+  ] as const)
+    assert.deepEqual(review(properties), [problem(path)]);
+  // Also below the root, and where the name holds no value.
+  assert.deepEqual(review({ clips: { ...clips, items: object({ ...item, "a/b": object({}) }) } }), [
+    problem("/clips/*/a/b"),
+  ]);
+});
+
 test("argument references are found by reviewed path, including inside arrays", () => {
   const registry = shipped(),
     id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;

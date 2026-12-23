@@ -1,4 +1,5 @@
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
+import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import { ToolError, type JsonSchema } from "./validation.js";
 
 /** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
@@ -34,7 +35,7 @@ const style: Readonly<Record<string, ArgumentKind>> = {
 };
 const size: Readonly<Record<string, ArgumentKind>> = { "/width": "number", "/height": "number" };
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
- * available to an agent run: it needs a security-reviewed entry here first. See
+ * executable: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
 export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string, ReviewedTool>([
   [
@@ -168,17 +169,24 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
       );
   }
 }
-/** Every node that is not a closed object or an array, so no argument type is skipped. */
-function valueArguments(
-  node: JsonSchema,
-  path = "",
-  found = new Map<string, JsonSchema>(),
-): ReadonlyMap<string, JsonSchema> {
-  if (node.type !== "object" && node.type !== "array") found.set(path, node);
-  for (const [key, child] of Object.entries((node.properties ?? {}) as Record<string, JsonSchema>))
-    valueArguments(child, `${path}/${key}`, found);
-  if (node.items) valueArguments(node.items as JsonSchema, `${path}/*`, found);
-  return found;
+/** Every node that is not a closed object or an array, so no argument type is skipped. A path is
+ * unambiguous only while no property name holds `/` or is `*`. A name like that can spell the path
+ * of a reviewed argument and hide behind it, so it is collected and never reviewed. */
+function schemaArguments(schema: JsonSchema) {
+  const values = new Map<string, JsonSchema>();
+  const ambiguous: string[] = [];
+  const visit = (node: JsonSchema, path: string): void => {
+    if (node.type !== "object" && node.type !== "array") values.set(path, node);
+    for (const [name, child] of Object.entries(
+      (node.properties ?? {}) as Record<string, JsonSchema>,
+    )) {
+      if (name === "*" || name.includes("/")) ambiguous.push(`${path}/${name}`);
+      visit(child, `${path}/${name}`);
+    }
+    if (node.items) visit(node.items as JsonSchema, `${path}/*`);
+  };
+  visit(schema, "");
+  return { values, ambiguous };
 }
 /** Reasons why a registered tool is outside the reviewed surface. Empty means reviewed. */
 export function reviewTool(tool: RegisteredTool): readonly string[] {
@@ -191,7 +199,8 @@ export function reviewTool(tool: RegisteredTool): readonly string[] {
     problems.push(`${key}: permissions differ from the review`);
   if (m.mutating !== reviewed.mutating || tool.binding.mode !== reviewed.mode)
     problems.push(`${key}: effect or binding differs from the review`);
-  const actual = valueArguments(m.inputSchema);
+  const { values: actual, ambiguous } = schemaArguments(m.inputSchema);
+  for (const path of ambiguous) problems.push(`${key}: ${path} has an ambiguous property name`);
   for (const [path, node] of actual) {
     const kind = Object.hasOwn(reviewed.arguments, path) ? reviewed.arguments[path] : undefined;
     if (!kind) problems.push(`${key}: ${path} is an unreviewed argument`);
@@ -204,7 +213,14 @@ export function reviewTool(tool: RegisteredTool): readonly string[] {
 export function reviewToolSurface(registry: ToolRegistry): readonly string[] {
   return registry.discover().flatMap((m) => reviewTool(registry.lookup(m.name, m.version)));
 }
-/** Composition-root check. An agent process refuses to start with an unreviewed tool. */
+/** Execution check. Every place that is about to queue or start a tool calls it, so a tool that
+ * reached a registry without a review, at start or later, is still refused. */
+export function requireReviewedTool(registry: ToolRegistry, tool: RegisteredTool): void {
+  if (registry.reviewExemption === UNREVIEWED_TEST_TOOLS) return;
+  const problems = reviewTool(tool);
+  if (problems.length) throw new ToolError("denied", problems.join("; "));
+}
+/** Composition-root check. A worker process refuses to start with an unreviewed tool. */
 export function assertReviewedToolSurface(registry: ToolRegistry): void {
   const problems = reviewToolSurface(registry);
   if (problems.length) throw new ToolError("invalid_manifest", problems.join("; "));
