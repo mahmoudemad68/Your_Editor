@@ -1,15 +1,16 @@
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
 import { ToolError, type JsonSchema } from "./validation.js";
 
-/** What a string argument is allowed to be. There is deliberately no kind for free text, a
- * path, a URL, a storage key or a command: a tool that needs one cannot pass this review. */
+/** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
+ * URL, a storage key, a command or a list of bytes: a tool that needs one cannot pass this
+ * review. `number` is a bounded integer or decimal. */
 export type ArgumentKind =
-  "asset" | "clip" | "caption" | "time_us" | "sha256" | "color" | "literal";
+  "asset" | "clip" | "caption" | "time_us" | "sha256" | "color" | "literal" | "number";
 export interface ReviewedTool {
   readonly permissions: readonly ToolPermission[];
   readonly mutating: boolean;
   readonly mode: "in-process" | "remote";
-  /** Every string argument, by path. `*` stands for an array index. */
+  /** Every argument that holds a value, by path. `*` stands for an array index. */
   readonly arguments: Readonly<Record<string, ArgumentKind>>;
 }
 const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
@@ -26,7 +27,12 @@ const style: Readonly<Record<string, ArgumentKind>> = {
   "/style/font": "literal",
   "/style/direction": "literal",
   "/style/preset": "literal",
+  "/style/outlinePx": "number",
+  "/style/shadowPx": "number",
+  "/style/fontSize": "number",
+  "/style/marginPermille": "number",
 };
+const size: Readonly<Record<string, ArgumentKind>> = { "/width": "number", "/height": "number" };
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
  * available to an agent run: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
@@ -60,10 +66,30 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       },
     },
   ],
-  ["editing.crop-video@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
-  ["editing.resize-video@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
-  ["editing.change-speed@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
-  ["editing.normalize-audio@1.0.0", { ...media, arguments: { "/assetId": "asset" } }],
+  [
+    "editing.crop-video@1.0.0",
+    { ...media, arguments: { "/assetId": "asset", "/x": "number", "/y": "number", ...size } },
+  ],
+  ["editing.resize-video@1.0.0", { ...media, arguments: { "/assetId": "asset", ...size } }],
+  [
+    "editing.change-speed@1.0.0",
+    {
+      ...media,
+      arguments: { "/assetId": "asset", "/numerator": "number", "/denominator": "number" },
+    },
+  ],
+  [
+    "editing.normalize-audio@1.0.0",
+    {
+      ...media,
+      arguments: {
+        "/assetId": "asset",
+        "/targetLufs": "number",
+        "/truePeakDb": "number",
+        "/loudnessRange": "number",
+      },
+    },
+  ],
   [
     "editing.add-caption@1.0.0",
     {
@@ -115,17 +141,24 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
         typeof node.const === "string" ||
         (Array.isArray(node.enum) && node.enum.every((v) => typeof v === "string"))
       );
+    case "number":
+      return (
+        (node.type === "integer" || node.type === "number") &&
+        typeof node.minimum === "number" &&
+        typeof node.maximum === "number"
+      );
   }
 }
-function stringArguments(
+/** Every node that is not a closed object or an array, so no argument type is skipped. */
+function valueArguments(
   node: JsonSchema,
   path = "",
   found = new Map<string, JsonSchema>(),
 ): ReadonlyMap<string, JsonSchema> {
-  if (node.type === "string") found.set(path, node);
+  if (node.type !== "object" && node.type !== "array") found.set(path, node);
   for (const [key, child] of Object.entries((node.properties ?? {}) as Record<string, JsonSchema>))
-    stringArguments(child, `${path}/${key}`, found);
-  if (node.items) stringArguments(node.items as JsonSchema, `${path}/*`, found);
+    valueArguments(child, `${path}/${key}`, found);
+  if (node.items) valueArguments(node.items as JsonSchema, `${path}/*`, found);
   return found;
 }
 /** Reasons why a registered tool is outside the reviewed surface. Empty means reviewed. */
@@ -139,10 +172,10 @@ export function reviewTool(tool: RegisteredTool): readonly string[] {
     problems.push(`${key}: permissions differ from the review`);
   if (m.mutating !== reviewed.mutating || tool.binding.mode !== reviewed.mode)
     problems.push(`${key}: effect or binding differs from the review`);
-  const actual = stringArguments(m.inputSchema);
+  const actual = valueArguments(m.inputSchema);
   for (const [path, node] of actual) {
     const kind = Object.hasOwn(reviewed.arguments, path) ? reviewed.arguments[path] : undefined;
-    if (!kind) problems.push(`${key}: ${path} is an unreviewed string argument`);
+    if (!kind) problems.push(`${key}: ${path} is an unreviewed argument`);
     else if (!matchesKind(node, kind)) problems.push(`${key}: ${path} is not a closed ${kind}`);
   }
   for (const path of Object.keys(reviewed.arguments))
