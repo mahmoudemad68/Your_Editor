@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, mock, test } from "node:test";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -57,9 +58,9 @@ before(async () => {
     };
   });
 });
-let jobs = 0;
 beforeEach(() => {
-  work = path.join(root, String(++jobs).padStart(32, "0"));
+  // The name is the job token, and cleanup kills every process on the host that carries it.
+  work = path.join(root, randomUUID().replaceAll("-", ""));
 });
 after(async () => {
   mock.restoreAll();
