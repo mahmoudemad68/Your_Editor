@@ -28,6 +28,7 @@ import {
   RemoteToolSupervisor,
   IsolatedTool,
 } from "../../packages/tool-sdk/dist/index.js";
+import { UNREVIEWED_TEST_TOOLS } from "../../packages/tool-sdk/dist/unreviewed-tools.js";
 import { startPostgres, startRedis } from "./support/containers.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -262,7 +263,7 @@ test(
         mutating: false,
         validationRules: [],
       };
-      const registry = new ToolRegistry();
+      const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
       registry.register(manifest, { mode: "remote", target: "media" });
       const authority = new PostgresToolAuthority(pool, async () => {
         throw new ToolError("invalid_subject");
