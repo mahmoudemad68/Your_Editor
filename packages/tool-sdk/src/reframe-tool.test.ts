@@ -77,7 +77,9 @@ const subjectTrack = () => ({
     },
   ],
 });
-function setup(options: { track?: unknown; width?: number; timeline?: Timeline } = {}) {
+function setup(
+  options: { track?: unknown; width?: number; timeline?: Timeline; onRead?: () => void } = {},
+) {
   const timeline = options.timeline ?? fixture(),
     denied = new Set<string>(),
     asked: string[] = [];
@@ -97,6 +99,7 @@ function setup(options: { track?: unknown; width?: number; timeline?: Timeline }
   const tracks: SubjectTrackReader = {
     read: async (project, asset, sourceSha256, trackSha256) => {
       reads++;
+      options.onRead?.();
       assert.deepEqual(
         [project, asset, sourceSha256, trackSha256],
         [ids.project, speaker, "a".repeat(64), "b".repeat(64)],
@@ -238,6 +241,12 @@ test("authorizes every shown asset, also one that the call does not name", async
   s.denied.add(screen);
   await assert.rejects(s.executor.executeWithIdentity(id(100), call()), refused("denied"));
   assert.equal(s.reads(), 0);
+});
+
+test("the executor refuses the command when an unnamed asset loses access during the run", async () => {
+  const s = setup({ onRead: () => s.denied.add(screen) });
+  await assert.rejects(s.executor.executeWithIdentity(id(100), call()), refused("denied"));
+  assert.equal(s.reads(), 1);
 });
 
 test("refuses a track that is malformed or describes another source", async () => {
