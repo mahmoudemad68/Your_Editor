@@ -11,7 +11,8 @@ import { test } from "node:test";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "../..");
-const skipped = new Set(["node_modules", "dist", ".next", ".venv", "coverage"]);
+// Installed or generated. `pnpm test` builds the web tests into `dist-test` before it runs this file.
+const skipped = new Set(["node_modules", "dist", "dist-test", ".next", ".venv", "coverage"]);
 function readSources(directory) {
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
@@ -89,7 +90,8 @@ function toolClasses(source, file) {
   visit(ast);
   return sorted(found);
 }
-/** Every use of a member named `register`, whatever the receiver is and whether it is called. */
+/** Uses of a member named `register` in the usual spellings: `r.register`, `r["register"]`, and a
+ * declaration or parameter that destructures it. The security model lists the forms it misses. */
 function registrations(source, file) {
   const ast = parse(source, file);
   return sorted(
@@ -102,8 +104,14 @@ function registrations(source, file) {
         node.argumentExpression.text === "register"
       )
         return [node.getText(ast)];
-      if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText(ast) === "register")
-        return ["{ register }"];
+      if (ts.isBindingElement(node)) {
+        const name = node.propertyName ?? node.name;
+        const key = ts.isComputedPropertyName(name) ? name.expression : name;
+        if (
+          ts.isStringLiteralLike(key) ? key.text === "register" : name.getText(ast) === "register"
+        )
+          return ["{ register }"];
+      }
       return [];
     }),
   );
@@ -218,6 +226,9 @@ test("the definition scan sees a new tool class and a new registration", () => {
     ["const add = r.register;", "r.register"],
     ["const { register } = r;", "{ register }"],
     ["const { register: add } = r;", "{ register }"],
+    ["const { 'register': add } = r;", "{ register }"],
+    ["const { ['register']: add } = r;", "{ register }"],
+    ["function f({ 'register': add }) {}", "{ register }"],
   ])
     assert.deepEqual(registrations(source), [expected], source);
 });

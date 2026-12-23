@@ -85,13 +85,19 @@ An `unconfirmed` step normally means that the outcome of a tool is unknown. A st
 
 `assertReviewedToolSurface` and the guard limit what a run can do. The source scan is only a tripwire: it makes some changes fail CI until someone reviews them and updates the list in the test. It fails when:
 
-- a file under `apps`, `packages` or `workers` newly declares a class that implements a tool interface, or uses a member named `register`;
+- a file under `apps`, `packages` or `workers` newly declares a class that names a tool interface in its `implements` clause, or takes a member named `register` with `r.register`, `r["register"]` or a destructuring declaration or parameter;
 - a file newly names `ToolExecutor` or `IsolatedTool` in run-time code;
 - agent code outside `runtime.ts` names `execute` or `executeWithIdentity`, or the loop uses its executor for anything but the run guard;
 - Tool SDK code uses a global name that is not on the list, in any position, such as `fetch`, `process`, `globalThis` or `eval`;
 - Tool SDK code loads a module that is not on the list, including `pg` as a value, or a file of another package by relative path; or the SDK gets a new dependency.
 
-The scan reads names and does not follow values. It does not see a name that is built at run time, a global reached through an object (`(() => {}).constructor`), what an imported package does, or a new use inside a file that is already listed. It is not a sandbox, and it does not replace review of the change.
+The scan reads names and does not follow values. It does not see a name that is built at run time, a global reached through an object (`(() => {}).constructor`), what an imported package does, or a new use inside a file that is already listed. These gaps are also known, although the name is spelled out:
+
+- Files named `*.test.*` or `*.spec.*` are never scanned, and nothing fails when production code imports one. Generated folders such as `dist` and `dist-test` are not scanned either; their sources are.
+- `register` taken by an assignment (`({ register: f } = r)`), with a cast key (`r["register" as const]`) or by reflection (`Reflect.get(r, "register")`).
+- A class that implements a local interface or type alias of a tool interface (`interface T extends ITool {}`), and a tool that is a plain object. The registration of such a tool is still seen in the forms above.
+
+The scan is not a sandbox, and it does not replace review of the change.
 
 The media tools (crop, resize, concat, speed, loudness) do read files and run FFmpeg. They do it inside the render worker, on objects that the worker resolved from authorized asset IDs, with argument arrays built by `media-core`. No path, filter or option comes from a tool argument. They are not granted to any agent run today.
 
