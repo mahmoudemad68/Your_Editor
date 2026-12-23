@@ -1,5 +1,12 @@
 import type { JobEvent, JobProgressStage } from "@editagent/schemas";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
+/**
+ * Job events are best effort: the publisher drops one when PostgreSQL or Redis misses a
+ * short deadline. A lost terminal event has no successor to reveal the gap, so an active
+ * Job that stays silent this long is read again from its durable snapshot.
+ */
+export const JOB_SILENCE_MS = 5000;
+const ACTIVE: readonly InspectionJob["status"][] = ["Queued", "Running", "Retrying"];
 export interface JobView {
   job: InspectionJob | null;
   progress: { stage: JobProgressStage; percentage: number } | null;
@@ -25,6 +32,7 @@ export class InspectionJobState {
   private request = 0;
   private revision = 0;
   private discovery?: ReturnType<typeof setTimeout>;
+  private silence?: ReturnType<typeof setTimeout>;
   constructor(
     private readonly project: string,
     private readonly media: string,
@@ -42,7 +50,16 @@ export class InspectionJobState {
   private publish(update: Partial<JobView>) {
     if (this.abort.signal.aborted) return;
     this.state = { ...this.state, ...update };
+    this.watchSilence();
     for (const listener of this.listeners) listener();
+  }
+  /** Every accepted event, snapshot or failed read restarts the window; terminal Jobs end it. */
+  private watchSilence() {
+    clearTimeout(this.silence);
+    this.silence = undefined;
+    const job = this.state.job;
+    if (job && ACTIVE.includes(job.status))
+      this.silence = setTimeout(() => void this.reconcile(), JOB_SILENCE_MS);
   }
   start() {
     if (this.abort.signal.aborted) this.abort = new AbortController();
@@ -64,6 +81,8 @@ export class InspectionJobState {
     this.stopStream?.();
     clearTimeout(this.discovery);
     this.discovery = undefined;
+    clearTimeout(this.silence);
+    this.silence = undefined;
     this.buffered.clear();
   }
   async reconcile() {

@@ -101,6 +101,10 @@ State tokens suppress duplicate transition observations; they do not constitute
 replay of an observation lost during an outage. Consumers must not infer the
 ledger's current status solely from an incomplete live stream.
 
+A lost **terminal** event has no successor, so a sequence gap never reveals it. The
+inspection panel (`InspectionJobState`) therefore reads the durable Job again when an
+active Job has been silent for `JOB_SILENCE_MS` (5 seconds).
+
 Timers are cleared on terminal reporting and close. Pending latest progress is
 flushed before durable completion/retry/failure transitions without waiting for
 the throttle deadline. Media child publishers flush before normal exit. API

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { JobEvent } from "@editagent/schemas";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
 import { MediaJobProgress } from "./job-progress";
-import { InspectionJobState } from "./inspection-job-state";
+import { InspectionJobState, JOB_SILENCE_MS } from "./inspection-job-state";
 const PROJECT = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f",
   JOB = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f",
   NEXT = "018f6b6e-7c3a-7b2d-8d3e-9c0b1a2d3e4f";
@@ -255,4 +255,79 @@ test("trusted retry winner with equal creation time overrides UUID ties; stale p
   await model.reconcile();
   assert.equal(model.getSnapshot().job?.jobId, JOB);
   model.stop();
+});
+
+test("a lost terminal event is recovered from the snapshot, without reload or reconnect", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let current = snapshot(),
+    reads = 0,
+    terminals = 0;
+  const stream = new Stream();
+  const api: JobStatusApi = {
+    snapshot: async () => {
+      reads++;
+      return current;
+    },
+    retry: async () => current,
+  };
+  const model = new InspectionJobState(PROJECT, "media", api, stream, () => {
+    terminals++;
+  });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  model.start();
+  await settle();
+  assert.equal(reads, 1);
+  t.mock.timers.tick(JOB_SILENCE_MS - 1);
+  stream.listener!.event(progress(1, 100, "finalizing"));
+  // The publisher dropped the Completed event before it allocated a sequence number,
+  // so no later event reveals a gap and the durable sequence equals the last one seen.
+  current = { ...snapshot("Completed"), sequence: 1 };
+  t.mock.timers.tick(JOB_SILENCE_MS - 1);
+  await settle();
+  assert.equal(reads, 1, "every event restarts the silence window");
+  assert.equal(model.getSnapshot().job?.status, "Running");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(model.getSnapshot().job?.status, "Completed");
+  assert.equal(model.getSnapshot().progress, null);
+  assert.equal(terminals, 1);
+  t.mock.timers.tick(JOB_SILENCE_MS * 3);
+  await settle();
+  assert.equal(reads, 2, "a terminal Job is not read again");
+  model.stop();
+});
+test("silent active Job keeps its progress, survives a failed read, and stops reading on unmount", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reads = 0,
+    fail = false;
+  const stream = new Stream();
+  const api: JobStatusApi = {
+    snapshot: async () => {
+      reads++;
+      if (fail) throw new Error("offline");
+      return { ...snapshot("Running"), sequence: Math.min(reads, 2) };
+    },
+    retry: async () => snapshot(),
+  };
+  const model = new InspectionJobState(PROJECT, "media", api, stream, () => {});
+  const silence = async () => {
+    t.mock.timers.tick(JOB_SILENCE_MS);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  model.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  stream.listener!.event(progress(2, 80));
+  await silence();
+  assert.equal(reads, 2);
+  assert.equal(model.getSnapshot().progress?.percentage, 80);
+  fail = true;
+  await silence();
+  assert.ok(model.getSnapshot().error);
+  fail = false;
+  await silence();
+  assert.equal(reads, 4);
+  assert.equal(model.getSnapshot().error, null);
+  model.stop();
+  await silence();
+  assert.equal(reads, 4);
 });
