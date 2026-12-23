@@ -4,6 +4,8 @@ import {
   AgentStepEventV1Schema,
   AgentAuditPageV1Schema,
   AgentExportV1Schema,
+  agentReplayV1_1,
+  agentToolNameV1_1,
 } from "./agent-run.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -144,6 +146,7 @@ export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
     "RENDER_STARTED",
     "RENDER_FINISHED",
   ]),
+  tool: AgentStepEventV1Schema.shape.tool.unwrap().extend({ name: agentToolNameV1_1 }).nullable(),
   tokens: z.strictObject({ input: count.nullable(), output: count.nullable() }).nullable(),
   tokenMeasurement: z.enum([
     "not_applicable",
@@ -165,6 +168,7 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   run: AgentRunV1_1Schema,
   events: z.array(AgentStepEventSchema).max(100),
+  replay: agentReplayV1_1,
 });
 export const AgentAuditPageSchema = z.union([AgentAuditPageV1Schema, AgentAuditPageV1_1Schema]);
 export const AgentExportSchema = z.union([AgentExportV1Schema, AgentExportV1_1Schema]);
@@ -221,9 +225,42 @@ export const EditPlanV1Schema = z.strictObject({
   }),
 });
 export type EditPlanV1 = z.infer<typeof EditPlanV1Schema>;
+/** Ranges are source-media microseconds. Every source label parses, so a silence proposal gets
+ * its own refusal instead of a generic invalid plan. Hashes and padding are not the model's. */
+const removeRangesStep = z.strictObject({
+  id: planStep.shape.id,
+  tool: z.literal("editing.remove-ranges"),
+  version: z.literal("1.0.0"),
+  dependencies: planStep.shape.dependencies,
+  clipId: id,
+  ranges: z
+    .array(
+      z.strictObject({
+        startUs: us,
+        endUs: us,
+        source: z.enum(["silence", "filler", "repetition", "explicit"]),
+      }),
+    )
+    .min(1)
+    .max(100),
+  minimumClipUs: us,
+});
+/** Used only by runs with the remove_ranges capability; other runs keep 1.0.0. */
+export const EditPlanV1_1Schema = EditPlanV1Schema.extend({
+  schemaVersion: z.literal("1.1.0"),
+  steps: z
+    .array(z.union([planStep, removeRangesStep]))
+    .min(1)
+    .max(8),
+});
+export type EditPlanV1_1 = z.infer<typeof EditPlanV1_1Schema>;
+export const EditPlanSchema = z.union([EditPlanV1Schema, EditPlanV1_1Schema]);
+export type EditPlan = EditPlanV1 | EditPlanV1_1;
+export type EditPlanStep = EditPlan["steps"][number];
 // Provider JSON schema uses the same closed Zod schema; runtime parse remains
 // mandatory even for providers advertising constrained output.
 export const editPlanJsonSchema = z.toJSONSchema(EditPlanV1Schema);
+export const editPlanV1_1JsonSchema = z.toJSONSchema(EditPlanV1_1Schema);
 export const LoopConfigurationV1Schema = z.strictObject({
   schemaVersion: z.literal("1.0.0"),
   creator: z.strictObject({
@@ -232,9 +269,9 @@ export const LoopConfigurationV1Schema = z.strictObject({
     creativity: z.enum(["conservative", "balanced", "creative"]),
   }),
   requiredCapabilities: z
-    .array(z.enum(["trim", "split", "render", "captions", "remove_silences"]))
+    .array(z.enum(["trim", "split", "render", "captions", "remove_silences", "remove_ranges"]))
     .min(1)
-    .max(5),
+    .max(6),
   analysisRequirement: z.enum(["none", "transcript"]),
   limits: z.strictObject({
     maxIterations: z.number().int().min(1).max(8),

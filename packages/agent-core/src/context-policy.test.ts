@@ -26,9 +26,11 @@ const invalid = (e: unknown) =>
 test("QA84-F1: context v1 rejects every asset/render pin, including mixed valid pins", () => {
   const all = editingToolManifests(),
     r = registry(all),
-    timeline = all.slice(0, 2);
+    names = ["editing.trim-video", "editing.split-video", "editing.remove-ranges"],
+    timeline = all.filter((m) => names.includes(m.name));
+  assert.equal(timeline.length, 3);
   assert.doesNotThrow(() => new PostgresAgentContextSource(unusedPool, r, policy(timeline)));
-  for (const asset of all.slice(2)) {
+  for (const asset of all.filter((m) => !names.includes(m.name))) {
     assert.throws(() => new PostgresAgentContextSource(unusedPool, r, policy([asset])), invalid);
     assert.throws(
       () => new PostgresAgentContextSource(unusedPool, r, policy([...timeline, asset])),

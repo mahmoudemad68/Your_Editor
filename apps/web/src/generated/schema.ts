@@ -2332,7 +2332,8 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          "editing.trim-video" | "editing.split-video" | "editing.remove-ranges";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -2830,7 +2831,8 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          "editing.trim-video" | "editing.split-video" | "editing.remove-ranges";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -2984,6 +2986,38 @@ export interface operations {
                             atUs: string;
                             rightClipId: string;
                             rightEffectIds: string[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 3;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "RemoveRanges";
+                          payload: {
+                            clipId: string;
+                            removals: {
+                              startUs: string;
+                              endUs: string;
+                              fragments: {
+                                clipId: string;
+                                rightClipId: string;
+                                rightEffectIds: string[];
+                              }[];
+                              requested: {
+                                startUs: string;
+                                endUs: string;
+                                /** @enum {string} */
+                                source: "silence" | "filler" | "repetition" | "explicit";
+                              }[];
+                            }[];
+                            skipped: {
+                              startUs: string;
+                              endUs: string;
+                              /** @enum {string} */
+                              source: "silence" | "filler" | "repetition" | "explicit";
+                            }[];
                           };
                         }
                     )[];

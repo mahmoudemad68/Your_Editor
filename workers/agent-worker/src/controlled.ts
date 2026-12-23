@@ -61,6 +61,7 @@ export async function consumeControlledWorker(
     pins: [
       { name: "editing.trim-video", version: "1.0.0" },
       { name: "editing.split-video", version: "1.0.0" },
+      { name: "editing.remove-ranges", version: "1.0.0" },
     ],
     creativity: ["conservative", "balanced", "creative"],
   });

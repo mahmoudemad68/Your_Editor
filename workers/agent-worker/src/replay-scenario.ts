@@ -1,5 +1,5 @@
 import { contentHash } from "@editagent/tool-sdk";
-import { EditPlanV1Schema, type EditPlanV1 } from "@editagent/schemas";
+import { EditPlanSchema, type EditPlan, type EditPlanStep } from "@editagent/schemas";
 import {
   ReplayProvider,
   ProviderError,
@@ -19,7 +19,7 @@ import {
  * isolated runner supplies a fixed grounded plan, never a production request. */
 export class ControlledReplayScenario implements LanguageModel {
   readonly capabilities: ProviderCapabilities;
-  private readonly plan: EditPlanV1;
+  private readonly plan: EditPlan;
   constructor(capabilities: ProviderCapabilities, plan: unknown, permit: ControlledReplayPermit) {
     assertControlledReplayPermit(permit);
     this.capabilities = checkedCapabilities(capabilities);
@@ -28,7 +28,7 @@ export class ControlledReplayScenario implements LanguageModel {
       this.capabilities.evidence !== "synthetic_replay"
     )
       throw new ProviderError("invalid_request");
-    const parsed = EditPlanV1Schema.safeParse(plan);
+    const parsed = EditPlanSchema.safeParse(plan);
     if (!parsed.success) throw new ProviderError("invalid_request");
     this.plan = parsed.data;
   }
@@ -50,7 +50,7 @@ export class ControlledReplayScenario implements LanguageModel {
     s: AbortSignal,
   ): Promise<ModelReply> {
     const envelope = JSON.parse(r.messages.at(-1)!.content) as {
-      trustedRuntime: { plannedStep: EditPlanV1["steps"][number] | null };
+      trustedRuntime: { plannedStep: EditPlanStep | null };
     };
     const proposed = envelope.trustedRuntime.plannedStep;
     const step = mode === "tools" ? this.plan.steps.find((t) => t.id === proposed?.id) : null;

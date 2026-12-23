@@ -92,6 +92,16 @@ export const AgentStepV1Schema = z.strictObject({
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });
+/** Adds the range removal tool. Version 1.0.0 readers refuse it instead of misreading it. */
+export const agentToolNameV1_1 = z.enum([
+  "editing.trim-video",
+  "editing.split-video",
+  "editing.remove-ranges",
+]);
+export const AgentStepV1_1Schema = AgentStepV1Schema.extend({
+  schemaVersion: z.literal("1.1.0"),
+  name: agentToolNameV1_1,
+});
 export type AgentRunV1 = z.infer<typeof AgentRunV1Schema>;
 export type AgentStepEventV1 = z.infer<typeof AgentStepEventV1Schema>;
 export const agentRunOpenApiSchema = z.toJSONSchema(AgentRunV1Schema, { target: "openapi-3.0" });
@@ -107,7 +117,7 @@ export const AgentAuditPageV1Schema = z.strictObject({
 });
 const us = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
 const commandBase = { schemaVersion: z.literal(1), id, timelineId: id };
-const safeCommand = z.discriminatedUnion("type", [
+const trimOrSplit = [
   z.strictObject({
     ...commandBase,
     type: z.literal("TrimClip"),
@@ -123,9 +133,42 @@ const safeCommand = z.discriminatedUnion("type", [
       rightEffectIds: z.array(id).max(32),
     }),
   }),
-]);
-export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
-  replay: z.strictObject({
+] as const;
+const requestedRange = z.strictObject({
+  startUs: us,
+  endUs: us,
+  source: z.enum(["silence", "filler", "repetition", "explicit"]),
+});
+const removeRanges = z.strictObject({
+  ...commandBase,
+  schemaVersion: z.literal(3),
+  type: z.literal("RemoveRanges"),
+  payload: z.strictObject({
+    clipId: id,
+    removals: z
+      .array(
+        z.strictObject({
+          startUs: us,
+          endUs: us,
+          fragments: z
+            .array(
+              z.strictObject({
+                clipId: id,
+                rightClipId: id,
+                rightEffectIds: z.array(id).max(32),
+              }),
+            )
+            .max(1000),
+          requested: z.array(requestedRange).min(1).max(100),
+        }),
+      )
+      .min(1)
+      .max(100),
+    skipped: z.array(requestedRange).max(100),
+  }),
+});
+const replayOf = <T extends z.ZodType>(command: T) =>
+  z.strictObject({
     mode: z.literal("apply_commands_to_original_snapshot_only"),
     source: AgentRunV1Schema.shape.source,
     commands: z
@@ -135,13 +178,18 @@ export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
           receiptId: id,
           basisSha256: hash,
           resultSha256: hash,
-          commands: z.array(safeCommand).length(1),
+          commands: z.array(command).length(1),
         }),
       )
       .max(64),
     effects: z.literal("never_reexecute_tools"),
-  }),
+  });
+export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
+  replay: replayOf(z.discriminatedUnion("type", trimOrSplit)),
 });
+export const agentReplayV1_1 = replayOf(
+  z.discriminatedUnion("type", [...trimOrSplit, removeRanges]),
+);
 export const agentAuditPageOpenApiSchema = z.toJSONSchema(AgentAuditPageV1Schema, {
   target: "openapi-3.0",
 });

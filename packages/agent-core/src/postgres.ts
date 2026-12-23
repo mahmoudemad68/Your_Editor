@@ -5,6 +5,7 @@ import {
   createUuidV7,
   Timeline,
   parseCommand,
+  type EditCommand,
   applyCommand,
   type AgentState,
   type AgentStopReason,
@@ -16,15 +17,16 @@ import { assertControlledReplayPermit, type ControlledReplayPermit } from "./qua
 import {
   AgentStepEventSchema,
   AgentStepV1Schema,
+  AgentStepV1_1Schema,
   AgentExportSchema,
   AgentAuditPageSchema,
   type ModelAuditV1,
   type PlanningStop,
   LoopConfigurationV1Schema,
-  EditPlanV1Schema,
+  EditPlanSchema,
   ModelAuditV1Schema,
   type LoopConfigurationV1,
-  type EditPlanV1,
+  type EditPlan,
 } from "@editagent/schemas";
 import {
   AgentError,
@@ -81,7 +83,7 @@ export interface LoopSession {
   configuration: LoopConfigurationV1;
   profile_sha256: string;
   context_snapshot: Extract<ContextResult, { ok: true }> | null;
-  plan: EditPlanV1 | null;
+  plan: EditPlan | null;
   plan_sha256: string | null;
   render_receipt_id: string | null;
   render_job_id: string | null;
@@ -89,6 +91,12 @@ export interface LoopSession {
   render_output: unknown;
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
+/** The steps a run can commit, and the one command each of them may return. */
+const stepCommands: Readonly<Record<string, EditCommand["type"]>> = {
+  "editing.trim-video": "TrimClip",
+  "editing.split-video": "SplitClip",
+  "editing.remove-ranges": "RemoveRanges",
+};
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
 function view(row: Row): AgentRunView {
   return assertRun({
@@ -543,7 +551,7 @@ export class PostgresAgentRuns implements AgentApi {
       ).rows[0];
       if (!result) throw new AgentError("conflict");
       LoopConfigurationV1Schema.parse(result.configuration);
-      if (result.plan !== null) EditPlanV1Schema.parse(result.plan);
+      if (result.plan !== null) EditPlanSchema.parse(result.plan);
       return result;
     });
   }
@@ -700,7 +708,7 @@ export class PostgresAgentRuns implements AgentApi {
     });
   }
   async commitPlan(lease: RunLease, input: unknown): Promise<void> {
-    const plan = EditPlanV1Schema.parse(input);
+    const plan = EditPlanSchema.parse(input);
     await this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       if (
@@ -819,7 +827,7 @@ export class PostgresAgentRuns implements AgentApi {
     version: string,
     input: unknown,
   ): Promise<StepIntent | null> {
-    if (!/^editing\.(trim-video|split-video)$/.test(name) || version !== "1.0.0")
+    if (!Object.hasOwn(stepCommands, name) || version !== "1.0.0")
       throw new AgentError("invalid_input");
     const inputSha256 = contentHash(input);
     return this.tx(async (db) => {
@@ -861,7 +869,12 @@ export class PostgresAgentRuns implements AgentApi {
         version,
         inputSha256,
       };
-      if (!AgentStepV1Schema.safeParse({ schemaVersion: "1.0.0", ...step, runId: row.id }).success)
+      // Range removal is a 1.1.0 step, which only the controlled loop records.
+      const [schema, schemaVersion] =
+        row.runtime_driver === "controlled-loop-v1"
+          ? [AgentStepV1_1Schema, "1.1.0"]
+          : [AgentStepV1Schema, "1.0.0"];
+      if (!schema.safeParse({ schemaVersion, ...step, runId: row.id }).success)
         throw new AgentError("invalid_input");
       await db.query(
         `INSERT INTO agent_steps(id,run_id,ordinal,receipt_id,tool_name,tool_version,input_sha256,outcome,generation,created_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,'running',$8,${clockSql})`,
@@ -963,9 +976,7 @@ export class PostgresAgentRuns implements AgentApi {
       for (const command of commands) {
         if (
           command.timelineId !== row.source_timeline_id ||
-          (step.name === "editing.trim-video"
-            ? command.type !== "TrimClip"
-            : command.type !== "SplitClip")
+          command.type !== stepCommands[step.name]
         )
           throw new AgentError("invalid_input");
         timeline = applyCommand(timeline, command).timeline;

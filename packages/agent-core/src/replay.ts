@@ -51,7 +51,10 @@ export function replayAgentCommands(original: unknown, pages: readonly AgentExpo
         throw new AgentError("conflict");
       for (const raw of receipt.commands) {
         const command = parseCommand(raw);
-        if (command.id !== receipt.receiptId || !["TrimClip", "SplitClip"].includes(command.type))
+        if (
+          command.id !== receipt.receiptId ||
+          !["TrimClip", "SplitClip", "RemoveRanges"].includes(command.type)
+        )
           throw new AgentError("invalid_input");
         timeline = applyCommand(timeline, command).timeline;
       }

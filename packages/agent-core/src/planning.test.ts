@@ -19,6 +19,7 @@ import { buildAgentContext, type AgentContextSource } from "./context.js";
 import { packagedPrompts } from "./prompts.js";
 import {
   PlanningError,
+  SilenceRemovalRefused,
   validateEditPlan,
   validateRenderProof,
   type AgentRenderProof,
@@ -251,6 +252,56 @@ test("US305 unavailable requested capabilities and unsupported composition resiz
       }),
     (e: unknown) => e instanceof PlanningError && e.code === "TOOL_BUDGET",
   );
+});
+test("a removal past the silence evidence that fitted the context is refused, not assumed audible", async () => {
+  const f = await fixture(),
+    configuration = {
+      ...f.configuration,
+      requiredCapabilities: ["remove_ranges" as const, "render" as const],
+    },
+    plan = {
+      ...f.plan,
+      schemaVersion: "1.1.0",
+      targetDurationUs: "1600000",
+      steps: [
+        {
+          id: "remove",
+          tool: "editing.remove-ranges",
+          version: "1.0.0",
+          dependencies: [],
+          clipId: id(5),
+          ranges: [{ startUs: "1000000", endUs: "1400000", source: "filler" }],
+          minimumClipUs: "200000",
+        },
+      ],
+      stopCriteria: { ...f.plan.stopCriteria, afterSteps: 1 },
+    };
+  const validate = (knownUntil: string, omitted: number) => {
+    const facts = JSON.parse(f.context.serialized) as {
+      authorizedTools: unknown[];
+      untrustedData: { selection: { silence: unknown[] } };
+      truncation: { silence: { omitted: number } };
+    };
+    facts.authorizedTools.push({
+      name: "editing.remove-ranges",
+      version: "1.0.0",
+      manifestSha256: f.registry.lookup("editing.remove-ranges", "1.0.0").fingerprint,
+    });
+    facts.untrustedData.selection.silence = [{ assetId: id(3), startUs: "0", endUs: knownUntil }];
+    facts.truncation.silence.omitted = omitted;
+    return validateEditPlan(
+      plan,
+      f.timeline,
+      { ...f.context, serialized: JSON.stringify(facts) },
+      f.registry,
+      configuration,
+    );
+  };
+  assert.deepEqual(validate("200000", 0), plan);
+  assert.throws(() => validate("200000", 1), SilenceRemovalRefused);
+  // Evidence that reaches past the range decides it: here half of it is silent, not most.
+  assert.deepEqual(validate("1200000", 0), plan);
+  assert.throws(() => validate("1200001", 0), SilenceRemovalRefused);
 });
 test("render validation binds actual proof to job, timeline, frames, codecs and output clock", async () => {
   const f = await fixture();

@@ -10,8 +10,10 @@ import {
 } from "@editagent/tool-sdk";
 import {
   editPlanJsonSchema,
+  editPlanV1_1JsonSchema,
   ProviderReceiptV1Schema,
-  type EditPlanV1,
+  type EditPlan,
+  type EditPlanStep,
   type ModelAuditV1,
 } from "@editagent/schemas";
 import { AgentError } from "./contracts.js";
@@ -32,6 +34,7 @@ import {
 } from "./provider.js";
 import {
   PlanningError,
+  SilenceRemovalRefused,
   protocolToolName,
   stepInput,
   validateEditPlan,
@@ -119,12 +122,15 @@ export async function runControlledAgentLoop(
     // before any model call or edit.
     if (!guard.grant.permissions.includes("render"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
+    // The plan format and prompt that know range removal are used only when the run has it.
+    const removesRanges = config.requiredCapabilities.includes("remove_ranges"),
+      promptVersion = removesRanges ? "1.1.0" : "1.0.0";
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
       runId: id,
       expectedSourceSha256: run.source.stateSha256,
-      prompt: { id: "agent-plan", version: "1.0.0" },
+      prompt: { id: "agent-plan", version: promptVersion },
       creator: config.creator,
       budget: {
         contextWindow: Math.min(262144, deps.model.capabilities.contextWindow),
@@ -140,7 +146,7 @@ export async function runControlledAgentLoop(
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
-        prompts.load("agent-plan", "1.0.0").templateHash !== context.summary.templateHash
+        prompts.load("agent-plan", promptVersion).templateHash !== context.summary.templateHash
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
@@ -163,12 +169,12 @@ export async function runControlledAgentLoop(
         throw new PlanningError("ANALYSIS_UNAVAILABLE");
     }
     if ((await runs.workerView(lease)).state === "Observing") await runs.move(lease, "Planning");
-    const instructions = prompts.load("agent-plan", "1.0.0").render({
+    const instructions = prompts.load("agent-plan", promptVersion).render({
       request: config.creator.request,
       creativity: config.creator.creativity,
     }).instructions;
     const feedback: string[] = [];
-    const base = (step: EditPlanV1["steps"][number] | null): ModelRequest => ({
+    const base = (step: EditPlanStep | null): ModelRequest => ({
       messages: [
         { role: "system", content: instructions },
         {
@@ -191,7 +197,11 @@ export async function runControlledAgentLoop(
               },
             ],
           }
-        : { format: { name: "edit_plan_v1", schema: editPlanJsonSchema } }),
+        : {
+            format: removesRanges
+              ? { name: "edit_plan_v1_1", schema: editPlanV1_1JsonSchema }
+              : { name: "edit_plan_v1", schema: editPlanJsonSchema },
+          }),
     });
     const call = async (
       mode: "structured" | "tools",
@@ -314,6 +324,27 @@ export async function runControlledAgentLoop(
         throw new PlanningError("COST_BUDGET");
       return validated;
     };
+    const checkedPlan = (raw: unknown): EditPlan => {
+      try {
+        return validateEditPlan(raw, original, context, deps.registry, config);
+      } catch (error) {
+        if (error instanceof SilenceRemovalRefused)
+          try {
+            deps.onToolRejected?.({
+              runId: id,
+              executionId: null,
+              callerId: actor,
+              projectId: guard.grant.projectId,
+              toolName: "editing.remove-ranges",
+              toolVersion: "1.0.0",
+              code: error.reason,
+            });
+          } catch {
+            /* A failing log sink cannot turn a refusal into an admission. */
+          }
+        throw error;
+      }
+    };
     let plan = session.plan;
     if (!plan) {
       // A previously failed attempt contributes bounded feedback after restart;
@@ -322,17 +353,17 @@ export async function runControlledAgentLoop(
         if (prior.outcome === "failed") feedback.push("prior_validation_failed");
       while (!plan) {
         const value = await call("structured", base(null), (reply) =>
-          validateEditPlan(reply.structured, original, context, deps.registry, config),
+          checkedPlan(reply.structured),
         );
         if (value !== null) {
-          plan = validateEditPlan(value, original, context, deps.registry, config);
+          plan = checkedPlan(value);
           await runs.commitPlan(lease, plan);
           break;
         }
         feedback.push("plan_validation_failed");
         await runs.planningFeedback(lease);
       }
-    } else plan = validateEditPlan(plan, original, context, deps.registry, config);
+    } else plan = checkedPlan(plan);
     if ((await runs.workerView(lease)).state === "Planning") await runs.move(lease, "Executing");
     run = await runs.workerView(lease);
     while (run.state === "Executing" && run.checkpoint < plan.steps.length) {
