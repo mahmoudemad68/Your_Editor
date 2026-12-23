@@ -152,8 +152,12 @@ test("graduation upload → inspection → analysis → edit → render → down
     });
     // The start before the trimmed clip, both sides of the split, and both faces of the speaker.
     const previewFrames = [0, 10, 30, 50, 80, 100, 130, 160, 180];
-    await capturePreviewFrames(page, previewFrames, (frame) =>
-      path.join(privateDir, `preview-${frame}.png`),
+    await capturePreviewFrames(
+      page,
+      previewFrames,
+      // Trim and split keep the source in place, and the demo runs at 25 frames per second.
+      (frame) => (frame < 5 ? null : frame / 25),
+      (frame) => path.join(privateDir, `preview-${frame}.png`),
     );
 
     phase = "player-preview-version";

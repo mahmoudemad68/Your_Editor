@@ -12,11 +12,13 @@ async function showFrame(page: Page, frame: number) {
 
 /**
  * Saves a picture of the preview at each frame. `tools/render/preview-frames.mjs` compares them
- * with the exported file, because browser code may not start FFmpeg.
+ * with the exported file, because browser code may not start FFmpeg. `sourceTime` is the source
+ * position in seconds that a frame shows, or null where the timeline is empty.
  */
 export async function capturePreviewFrames(
   page: Page,
   frames: readonly number[],
+  sourceTime: (frame: number) => number | null,
   file: (frame: number) => string,
 ) {
   await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
@@ -24,18 +26,32 @@ export async function capturePreviewFrames(
   await page.getByRole("button", { name: "Guide: on" }).click();
   for (const frame of frames) {
     await showFrame(page, frame);
-    // A seek shows once the browser has decoded it: wait until the picture is loaded and still.
+    const expected = sourceTime(frame);
+    const arrived = () =>
+      canvas(page)
+        .locator("video")
+        .evaluateAll(
+          (videos, time) =>
+            time === null
+              ? videos.length === 0
+              : videos.length === 1 &&
+                (videos as HTMLVideoElement[]).every(
+                  (v) => !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - time) < 0.01,
+                ),
+          expected,
+        );
+    // A finished seek can take a moment to reach the screen: after the video has arrived, wait for
+    // two equal pictures in a row.
     let previous = "";
     await expect
       .poll(
         async () => {
-          const settled = await canvas(page)
-            .locator("video")
-            .evaluateAll((videos) =>
-              (videos as HTMLVideoElement[]).every((v) => !v.seeking && v.readyState >= 2),
-            );
+          if (!(await arrived())) {
+            previous = "";
+            return false;
+          }
           const picture = (await canvas(page).screenshot({ path: file(frame) })).toString("base64");
-          const still = settled && picture === previous;
+          const still = picture === previous;
           previous = picture;
           return still;
         },
