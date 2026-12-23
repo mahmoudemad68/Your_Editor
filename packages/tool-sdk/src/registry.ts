@@ -12,6 +12,7 @@ import {
   schemaDiagnostics,
   type JsonSchema,
 } from "./validation.js";
+import { type ReviewExemption } from "./unreviewed-tools.js";
 
 export type ToolPermission =
   "project.read" | "timeline.propose" | "asset.read" | "analysis.read" | "render.create";
@@ -101,6 +102,8 @@ const functionName = (m: Pick<ToolManifest, "name" | "version">): string =>
   `${m.name.replace(".", "__")}__${m.version.replaceAll(".", "_")}`;
 export class ToolRegistry {
   private readonly tools = new Map<string, RegisteredTool>();
+  /** Production code passes nothing: only reviewed tools of this registry can be executed. */
+  constructor(readonly reviewExemption?: ReviewExemption) {}
   register(manifest: ToolManifest, binding: ToolBinding): void {
     const m = jsonValue(manifest) as ToolManifest;
     if (!validateManifest(m))

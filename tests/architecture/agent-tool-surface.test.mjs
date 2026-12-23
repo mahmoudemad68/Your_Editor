@@ -344,6 +344,24 @@ test("no production composition uses the generic isolated-module tool", () => {
   ]);
 });
 
+test("no production file can switch off the reviewed-tool check of an executor", () => {
+  // The exemption is for the proof tools of the SDK tests. `index.ts` must not export it either.
+  assert.deepEqual(filesThatMention(production, "UNREVIEWED_TEST_TOOLS"), [
+    "packages/tool-sdk/src/tool-surface.ts",
+    "packages/tool-sdk/src/unreviewed-tools.ts",
+  ]);
+  const loads = (source, file) =>
+    runtimeNodes(parse(source, file))
+      .filter((n) => ts.isStringLiteralLike(n) && /(?:^|\/)unreviewed-tools(?:\.js)?$/.test(n.text))
+      .map((n) => n.text);
+  assert.deepEqual(byFile(production, loads), {
+    // The registry imports only the type.
+    "packages/tool-sdk/src/registry.ts": ["./unreviewed-tools.js"],
+    "packages/tool-sdk/src/tool-surface.ts": ["./unreviewed-tools.js"],
+  });
+  assert.deepEqual(loads("export * from './unreviewed-tools.js';"), ["./unreviewed-tools.js"]);
+});
+
 test("an executor is created only in reviewed files", () => {
   // Every entry but the agent worker takes its input from an authenticated user or runs only
   // recovery. The agent worker hands its executor to the loop, which wraps it in the run guard.

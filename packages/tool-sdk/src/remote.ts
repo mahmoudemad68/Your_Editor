@@ -27,6 +27,7 @@ import {
   ToolRegistry,
   type ITool,
 } from "./registry.js";
+import { requireReviewedTool } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 export const TOOL_REMOTE_JOB_TYPE = "tool.execute.v1";
 export const toolQueueName = (target: "media" | "ai" | "render") => `tools-${target}-v1`;
@@ -420,6 +421,8 @@ export class RemoteToolConsumer {
       envelope.timeoutMs !== tool.manifest.timeoutMs
     )
       throw new ToolError("remote_binding_mismatch");
+    // The worker does not rely on the coordinator that queued the call to have checked this.
+    requireReviewedTool(this.registry, tool);
     await this.authority.authorize(call, tool.manifest.permissions);
     const input = this.registry.validate(tool, "input", call.input);
     if (signal.aborted || (await withAbort(this.queue.isCancelRequested(envelope.jobId), signal)))
