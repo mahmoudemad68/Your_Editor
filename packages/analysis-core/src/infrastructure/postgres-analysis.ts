@@ -80,11 +80,15 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
   }
 }
 const ANALYZERS = ["transcript", "audio", "speech"] as const;
+/** How long a reanalysis request that raised an error waits behind the others. */
+const FAILED_REQUEST_DELAY_MS = 30_000;
 type AnalysisInput = AnalyzerInput & { artifactId: string };
 type StoredTask = Task & { identity_sha256: string | null; inference_parameters: unknown };
 
 /** Source/result authority is PostgreSQL; Redis publication is recoverable at-least-once. */
 export class PostgresAnalysis implements AnalysisReader {
+  /** Asset id to the time its failed request may be tried again. */
+  private readonly delayed = new Map<string, number>();
   constructor(private readonly pool: Pool) {}
   async admissionFailure(id: string): Promise<"authorization_revoked" | "publication_fenced"> {
     const row = await this.pool.query<{ revoked: boolean }>(
@@ -507,18 +511,24 @@ export class PostgresAnalysis implements AnalysisReader {
     );
   }
 
-  /** Answers durable reanalysis requests. Returns the number of analyzer jobs it created. */
+  /**
+   * Answers durable reanalysis requests. Returns the number of analyzer jobs it created.
+   * `onFailure` names each asset whose request could not be answered this time.
+   */
   async reconcile(
     configuration: AnalysisConfiguration,
     acoustic: AcousticRuntime,
     limit = 8,
+    onFailure: (mediaAssetId: string) => void = () => undefined,
   ): Promise<number> {
+    for (const [id, until] of this.delayed) if (until <= Date.now()) this.delayed.delete(id);
     const requested = await this.pool.query<{ media_asset_id: string }>(
       `SELECT a.media_asset_id FROM media_analyses a JOIN projects p ON p.id=a.project_id
       JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
       WHERE a.reanalysis_requested_by IS NOT NULL AND p.deleted_at IS NULL
-      AND m.validation_status='validated' AND m.content_sha256=a.source_sha256 ORDER BY a.media_asset_id LIMIT $1`,
-      [limit],
+      AND m.validation_status='validated' AND m.content_sha256=a.source_sha256
+      AND a.media_asset_id<>ALL($2::uuid[]) ORDER BY a.media_asset_id LIMIT $1`,
+      [limit, [...this.delayed.keys()]],
     );
     let scheduled = 0;
     for (const { media_asset_id: id } of requested.rows) {
@@ -532,6 +542,8 @@ export class PostgresAnalysis implements AnalysisReader {
       } catch {
         // The request stays recorded. One unusable asset must not hold up the others.
         await c.query("ROLLBACK").catch(() => undefined);
+        this.delayed.set(id, Date.now() + FAILED_REQUEST_DELAY_MS);
+        onFailure(id);
       } finally {
         c.release();
       }

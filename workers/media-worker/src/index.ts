@@ -41,6 +41,7 @@ export function main(): void {
     shutdown.signal,
     config.analysis,
     config.ffmpegPath,
+    logger,
   ).catch(() => {
     logger.error({ errorCode: "analysis_consumer_stopped" }, "service.analysis.stopped");
   });

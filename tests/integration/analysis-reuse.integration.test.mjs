@@ -716,7 +716,9 @@ test("the media worker answers requests with its own settings and FFmpeg version
   });
   await it.upload();
   const stop = new globalThis.AbortController();
-  const consuming = consumeAnalysis(pool, queue, "media", stop.signal, BASE, "ffmpeg");
+  const logged = [];
+  const logger = { error: (fields, message) => void logged.push([message, fields]) };
+  const consuming = consumeAnalysis(pool, queue, "media", stop.signal, BASE, "ffmpeg", logger);
   try {
     const deadline = Date.now() + 30000;
     while ((await state(it)).requested !== null) {
@@ -727,6 +729,7 @@ test("the media worker answers requests with its own settings and FFmpeg version
     stop.abort();
     await consuming;
   }
+  assert.deepEqual(logged, []);
   assert.deepEqual((await state(it)).generations, [
     "audio:1",
     "audio:2",

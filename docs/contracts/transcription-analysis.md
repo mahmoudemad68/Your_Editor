@@ -85,6 +85,10 @@ FFmpeg is known only by the version it prints. A build change in
 - Requests are answered one at a time under the asset's row lock. Work already in
   flight for the same identity is shared; work for older settings is superseded and
   its late receipt is refused.
+- A request that raises an error stays recorded. The media worker logs
+  `analysis.reanalysis.failed` with the asset ID and tries it again after 30 seconds, so
+  it does not hold up other assets. If the worker cannot read its FFmpeg version, it logs
+  `analysis.reanalysis.paused` once and all requests wait.
 - While a new generation is pending or after it fails, the section says so. The
   older success is not shown as current.
 - A failure of the current identity is not rerun by a duplicate upload if the input or

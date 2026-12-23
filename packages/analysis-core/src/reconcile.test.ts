@@ -96,3 +96,44 @@ test("a cancelled or expired task does not inherit an earlier attempt's failure"
     ALL,
   );
 });
+
+test("eight unusable requests are reported and do not hold up a ninth", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const assets = Array.from({ length: 9 }, (_, index) => `asset-${index}`);
+  const answered: unknown[] = [];
+  const pool = {
+    query: async (_text: string, [limit, delayed]: [number, string[]]) => ({
+      rows: assets
+        .filter((id) => !answered.includes(id) && !delayed.includes(id))
+        .slice(0, limit)
+        .map((media_asset_id) => ({ media_asset_id })),
+    }),
+    connect: async () => ({
+      query: async (text: string, [id]: unknown[] = []) => {
+        if (text.includes("FOR UPDATE OF a")) {
+          if (id !== "asset-8") throw new Error("private driver detail");
+          answered.push(id);
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release: () => undefined,
+    }),
+  };
+  const store = new PostgresAnalysis(pool as unknown as Pool);
+  const pass = async () => {
+    const failed: string[] = [];
+    const report = (id: string) => void failed.push(id);
+    await store.reconcile(configuration, { ffmpegVersion: "7" }, undefined, report);
+    return failed;
+  };
+  const broken = assets.slice(0, 8);
+  assert.deepEqual(await pass(), broken);
+  assert.deepEqual(answered, []);
+  assert.deepEqual(await pass(), []);
+  assert.deepEqual(answered, ["asset-8"]);
+  // The requests stay recorded and are tried again later, reported once per attempt.
+  t.mock.timers.tick(29_999);
+  assert.deepEqual(await pass(), []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await pass(), broken);
+});
