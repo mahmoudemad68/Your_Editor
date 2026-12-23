@@ -1,0 +1,131 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MediaLibraryApi } from "../../media-library-contract";
+import { MediaRequestQueue } from "../media/request-queue";
+
+export type PreviewMediaState =
+  | { status: "loading" }
+  | { status: "unavailable" }
+  /** `message` is the media route's own error code; null when the browser could not play a link. */
+  | { status: "error"; message: string | null }
+  | { status: "ready"; urls: ReadonlyMap<string, string> };
+
+/** Replace a link at four fifths of its lifetime, before the storage starts to refuse it. */
+const REFRESH_AT = 0.8;
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * Signed proxy URLs for the sources of a composition, from the existing authorized preview route.
+ * Links are replaced before they expire, but never while the preview plays, because a new `src`
+ * reloads the video. A link that fails is replaced once; a second failure is shown to the user.
+ */
+export function usePreviewMedia({
+  projectId,
+  sourceIds,
+  media,
+  playing,
+}: {
+  projectId: string;
+  sourceIds: readonly string[] | null;
+  media: MediaLibraryApi | null;
+  playing: boolean;
+}) {
+  const [state, setState] = useState<PreviewMediaState>({ status: "loading" });
+  const [request, setRequest] = useState(0);
+  const [expiring, setExpiring] = useState(false);
+  /** Sources whose link failed and has not worked since. */
+  const failed = useRef(new Set<string>());
+  const replacing = useRef(false);
+  const key = sourceIds?.join(" ") ?? null;
+
+  useEffect(() => {
+    if (key === null) return;
+    const ids = key === "" ? [] : key.split(" ");
+    if (ids.length && !media) {
+      setState({ status: "unavailable" });
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setExpiring(false);
+    // Links that still work stay on screen while their replacements load.
+    setState((previous) =>
+      previous.status === "ready" && ids.every((id) => previous.urls.has(id))
+        ? previous
+        : { status: "loading" },
+    );
+    const queue = new MediaRequestQueue(4);
+    void Promise.all(
+      ids.map((id) => queue.run(signal, () => media!.getMediaPreview(projectId, id, { signal }))),
+    ).then(
+      (results) => {
+        if (signal.aborted) return;
+        const urls = new Map<string, string>();
+        let lifetime = Infinity;
+        for (const [index, result] of results.entries()) {
+          if (!result.ok) return setState({ status: "error", message: result.message });
+          const { proxy, expiresInSeconds } = result.data;
+          if (!proxy?.available || !proxy.url) return setState({ status: "unavailable" });
+          urls.set(ids[index]!, proxy.url);
+          lifetime = Math.min(lifetime, expiresInSeconds);
+        }
+        replacing.current = false;
+        setState({ status: "ready", urls });
+        if (Number.isFinite(lifetime))
+          timer = setTimeout(
+            () => setExpiring(true),
+            Math.min(MAX_TIMER_MS, Math.max(1000, lifetime * 1000 * REFRESH_AT)),
+          );
+      },
+      () => {
+        if (!signal.aborted) setState({ status: "error", message: null });
+      },
+    );
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [key, media, projectId, request]);
+
+  useEffect(() => {
+    if (expiring && !playing) setRequest((value) => value + 1);
+  }, [expiring, playing]);
+
+  /** The user asked again. */
+  const retry = useCallback(() => {
+    failed.current.clear();
+    setState({ status: "loading" });
+    setRequest((value) => value + 1);
+  }, []);
+  // The Player may add a media fragment to a link.
+  const urls = state.status === "ready" ? state.urls : null;
+  const sourceOf = useCallback(
+    (src: string) =>
+      [...(urls ?? [])].find(
+        ([, url]) => src.split("#")[0] === new URL(url).href.split("#")[0],
+      )?.[0],
+    [urls],
+  );
+  const onLinkFailed = useCallback(
+    (src: string) => {
+      if (replacing.current) return; // Several clips can report the same expiry.
+      const id = sourceOf(src);
+      if (!id || failed.current.has(id)) return setState({ status: "error", message: null });
+      failed.current.add(id);
+      replacing.current = true;
+      setRequest((value) => value + 1);
+    },
+    [sourceOf],
+  );
+  const onLinkLoaded = useCallback(
+    (src: string) => {
+      const id = sourceOf(src);
+      if (id) failed.current.delete(id);
+    },
+    [sourceOf],
+  );
+
+  return { state, retry, onLinkFailed, onLinkLoaded };
+}

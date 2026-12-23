@@ -5,11 +5,13 @@ import { cruise } from "dependency-cruiser";
 
 const require = createRequire(import.meta.url);
 const { forbidden } = require("../../tools/architecture/forbidden-rules.cjs");
+const { options } = require("../../.dependency-cruiser.cjs");
 
 const cruiseOptions = {
   ruleSet: { forbidden },
   validate: true,
   tsPreCompilationDeps: true,
+  enhancedResolveOptions: options.enhancedResolveOptions,
   doNotFollow: { path: "node_modules" },
   exclude: {
     path: "(^|/)(dist|dist-test|\\.next|coverage)/",

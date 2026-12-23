@@ -262,6 +262,15 @@ export function EditorWorkspace({
     }),
     onBlocked: (reason) => showNotice({ kind: "blocked", reason }),
     onClearProtected: reserveClearedLayout,
+    ...(mode === "live"
+      ? {
+          onNewVersion: () =>
+            showNotice({
+              kind: "copy",
+              key: "The saved timeline changed. This is the latest version.",
+            }),
+        }
+      : {}),
   });
   const { stored, clip, saveState, conflict, review, error } = controller;
   const clearedLayout =
@@ -978,6 +987,7 @@ export function EditorWorkspace({
       muted={videoMuted}
       projectId={projectId}
       media={workspace?.media ?? null}
+      saved={review ?? stored}
       handle={playback}
     />
   ) : timelineLoading ? (

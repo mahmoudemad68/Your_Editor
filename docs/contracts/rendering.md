@@ -105,6 +105,23 @@ Cuts retain touching half-open boundaries. Because the canonical domain has adja
 
 The component factory admits `solid-v1` (hex background) and `title-v1` (bounded literal Unicode text, colors and font size). Caption tracks use the registered caption layout with bounded color/font/direction fields. React renders text literally; no HTML injection, URL, CSS object, arbitrary font, executable module or unknown component is accepted. Missing/duplicate bindings and malformed text fail before Chromium starts. Renderer admission is 128 sources, 64 tracks, 2,048 clips, 128 component bindings, 1,000 UTF-16 code units per caption and 200 per title. These are worker resource budgets, not changes to project-domain limits.
 
+## In-browser preview
+
+US-418. `packages/composition` holds the only `TimelineV1` implementation: the timeline mapping, the props builder and the React components. The render worker bundles it; `apps/web` runs it in `@remotion/player`, pinned to the same Remotion version. Both build their props with `timelineCompositionProps`, and both take the background, components and caption style from `editorPresentation` in the domain.
+
+Media URLs are the only thing the host supplies. In a render, asset names resolve with `staticFile` against the private bundle server; nothing in a render payload can change that. In the browser, `MediaSourceProvider` maps each source id to a signed proxy URL.
+
+The picture of a preview may differ from a render only in these ways:
+
+- It shows the 30 fps, 540p proxy instead of the original, so a frame of a source with another rate can be one proxy frame away.
+- It is silent.
+- It uses the fonts installed on the viewer's computer when DejaVu Sans or Noto Color Emoji is missing.
+
+Two checks cover the match:
+
+- `preview-parity.test.ts` in the render worker compares the preview's props with the props of a validated render Job for the same timeline, in every profile.
+- The graduation demo (`pnpm render:test --graduation-demo`) compares screenshots of the preview with the exported file at fixed frames. The threshold is a mean RGB difference of 20 of 255 in the worst 10 × 10 tile of a 160 × 90 picture. It also checks that a trim saved in another tab reaches the preview within 2 seconds.
+
 ## Constrained asset resolution
 
 Issue #45 permits equivalent constrained storage access in place of browser-visible signed URLs. The coordinator resolves source IDs from the durable job's active project and requires uploaded, inspected, validated MediaAssets with matching kind, duration, content hash and validation hash. Storage keys must equal the canonical `projects/<project UUID>/media/sha256/<content hash>` identity. It does not accept URLs, presigned URLs, caller keys or filesystem paths. Authorized source bytes are streamed from configured private S3 into an exclusive scratch file, checked against exact SHA-256 and size, and exposed to the executor only as `<sha256>.<allowed extension>`. Total input bytes are capped at 512 MiB; the executor independently checks the staged identity, scope, regular-file status, realpath, size and hash before browser launch.

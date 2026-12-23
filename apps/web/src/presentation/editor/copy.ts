@@ -137,6 +137,16 @@ export const editorArabicCopy = {
   Source: "المصدر",
   "Live preview plays the source. Render the saved timeline to see the edited result.":
     "تشغّل المعاينة الفيديو الأصلي. صيّر الخط الزمني المحفوظ لترى نتيجة التعديلات.",
+  "Shows the saved timeline, without sound.": "تعرض الخط الزمني المحفوظ من دون صوت.",
+  "Loading the composition preview…": "جارٍ تحميل معاينة التركيب…",
+  "The composition preview could not be loaded.": "تعذّر تحميل معاينة التركيب.",
+  "The composition preview is not ready.": "معاينة التركيب ليست جاهزة.",
+  "This timeline cannot be previewed here. Render it to see the result.":
+    "لا يمكن معاينة هذا الخط الزمني هنا. صيّره لترى النتيجة.",
+  "A source in this timeline has no playable preview yet.":
+    "أحد مصادر هذا الخط الزمني ليست له معاينة قابلة للتشغيل بعد.",
+  "The saved timeline changed. This is the latest version.":
+    "تغيّر الخط الزمني المحفوظ. هذه أحدث نسخة منه.",
   "Guide: on": "دليل المنطقة الآمنة: مفعّل",
   "Guide: off": "دليل المنطقة الآمنة: متوقّف",
   "Source preview": "معاينة المصدر",

@@ -1,6 +1,7 @@
 import React from "react";
 import { UnicodeText } from "./unicode-text.js";
 import { WordCaption } from "./word-captions.js";
+import { useMediaSource, type MediaSource } from "./media-source.js";
 import {
   AbsoluteFill,
   Sequence,
@@ -8,10 +9,9 @@ import {
   Audio,
   Img,
   Freeze,
-  staticFile,
   useCurrentFrame,
 } from "remotion";
-import type { ComponentBinding, VerifiedAsset, TimelineInput } from "../application/ports.js";
+import type { ComponentBinding, CompositionAsset, TimelineInput } from "../application/ports.js";
 import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
 export interface TimelineCompositionProps extends Record<string, unknown> {
   /** Pixel size of the encoded file; `plan.timing` holds the composition size. */
@@ -20,12 +20,12 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   fps: number;
   durationInFrames: number;
   plan: TimelinePlan;
-  assets: (VerifiedAsset & { readonly audioPresent: boolean })[];
+  assets: CompositionAsset[];
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
 }
-function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
+function content(m: MappedClip, p: TimelineCompositionProps, url: MediaSource, hold = false) {
   const c = m.clip;
   if (c.kind === "caption")
     return (
@@ -78,14 +78,14 @@ function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
   }
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
-  const src = staticFile(a.name);
+  const src = url(a.name);
   if (c.kind === "audio")
     return hold ? null : <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />;
   if (a.kind === "image")
     return <Img src={src} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
   const video = (
     <OffthreadVideo
-      src={a.proxy ? staticFile(a.proxy.name) : src}
+      src={a.proxy ? url(a.proxy.name) : src}
       trimBefore={m.sourceOffsetFrames}
       muted={hold || a.proxy !== undefined}
       volume={m.volume}
@@ -107,11 +107,16 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
   p,
   hold = false,
 }) => {
-  const f = useCurrentFrame();
+  const f = useCurrentFrame(),
+    url = useMediaSource();
   const alpha = !hold && m.fadeInFrames > 0 ? Math.min(1, (f + 1) / m.fadeInFrames) : 1;
   return (
     <AbsoluteFill style={{ opacity: m.opacity * alpha }}>
-      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p, true)}</Freeze> : content(m, p)}
+      {hold ? (
+        <Freeze frame={m.durationInFrames - 1}>{content(m, p, url, true)}</Freeze>
+      ) : (
+        content(m, p, url)
+      )}
     </AbsoluteFill>
   );
 };

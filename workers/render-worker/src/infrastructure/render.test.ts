@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { ResolvedAsset } from "../application/ports.js";
 import { parseRenderInput, outputKey, progressPercentage, canonicalJson } from "./contract.js";
 import { loadRenderWorkerConfig, loadRendererProcessConfig } from "./config.js";
-import { textRuns } from "../composition/unicode-text.js";
+import { textRuns } from "@editagent/composition/react";
 import { exactEncoderTiming } from "./encoder-timing.js";
 import { PostgresRenderAssetResolver } from "./asset-resolver.js";
 import { renderSignature, stageAssets } from "./asset-staging.js";

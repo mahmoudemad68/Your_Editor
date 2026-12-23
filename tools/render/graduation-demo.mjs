@@ -14,6 +14,7 @@ import path from "node:path";
 import { runAgentLoopProof } from "./agent-loop-proof.mjs";
 import { runCaptionProof } from "./caption-proof.mjs";
 import { runCaptionRepairProof } from "./caption-repair-proof.mjs";
+import { comparePreviewFrames, FRAME_THRESHOLD } from "./preview-frames.mjs";
 
 async function port() {
   const server = createServer();
@@ -317,6 +318,8 @@ export async function runGraduationDemo({
           "timeline-editing",
           "production-render",
           "playback-and-download",
+          "player-preview-capture",
+          "player-preview-version",
         ];
         if (failure.status === "FAIL" && stages.includes(failure.phase))
           phase = "browser-" + failure.phase;
@@ -359,6 +362,14 @@ export async function runGraduationDemo({
       frames.some((time, index) => !Number.isFinite(time) || Math.abs(time - index / 25) > 0.00001)
     )
       throw new Error("Downloaded output has an invalid presentation-frame cadence");
+    phase = "player-preview-match";
+    const previewMatch = {
+      threshold: FRAME_THRESHOLD,
+      frames: comparePreviewFrames(outputFile, result.previewFrames, (frame) =>
+        path.join(privateDir, `preview-${frame}.png`),
+      ),
+    };
+    phase = "public-evidence";
     const fixtureManifest = JSON.parse(
       await readFile(path.join(root, "tests/fixtures/asr/manifest.json"), "utf8"),
     );
@@ -371,6 +382,7 @@ export async function runGraduationDemo({
           status: "PASS",
           ...codeIdentity,
           ...result,
+          previewMatch,
           renderVersion,
           source: {
             inputSha256: digest(

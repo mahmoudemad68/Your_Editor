@@ -10,6 +10,13 @@ install("window", window);
 // next/link prefetching reads `self` (the browser global object); Node has no such global.
 install("self", globalThis);
 install("document", window.document);
+// Pages start hidden, so the editor's timed reads of the saved version (use-saved-version.ts) do
+// not consume a test's scripted answers. A test of those reads makes the page visible.
+Object.defineProperty(window.document, "visibilityState", {
+  value: "hidden",
+  configurable: true,
+  writable: true,
+});
 install("Event", window.Event);
 install("CustomEvent", window.CustomEvent);
 install("KeyboardEvent", window.KeyboardEvent);

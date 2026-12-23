@@ -2,7 +2,7 @@ import path from "node:path";
 import { buildFfmpegArgs, FfmpegExecutor, parseLoudnessSummary } from "@editagent/media-core";
 import type { ProgrammeLoudness, RenderInput, VerifiedAsset } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
+import { mapTimeline } from "@editagent/composition";
 
 /** ebur128 prints one line per 100 ms; 30 minutes stay far below this. */
 export const LOUDNESS_LOG_BYTES = 16777216;

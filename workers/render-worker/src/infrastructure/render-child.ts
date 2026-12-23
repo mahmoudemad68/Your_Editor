@@ -5,7 +5,7 @@ import { openBrowser, selectComposition, renderMedia, makeCancelSignal } from "@
 import { parseRenderInput } from "./contract.js";
 import { startBundleServer } from "./local-bundle-server.js";
 import { validateOutput } from "./probe-output.js";
-import { mapTimeline, captionFrameBoundaries } from "../application/timeline-mapping.js";
+import { captionFrameBoundaries, timelineCompositionProps } from "@editagent/composition";
 import type { VerifiedAsset } from "../application/ports.js";
 import { verifyStagedAssets } from "./verified-assets.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
@@ -82,7 +82,15 @@ async function run(
       logLevel: "error",
     });
     controller.signal.throwIfAborted();
-    const plan = input.compositionId === "TimelineV1" ? mapTimeline(input) : undefined;
+    const timeline =
+      input.compositionId === "TimelineV1"
+        ? timelineCompositionProps(
+            input,
+            assets.map((a) => ({ ...a, audioPresent: audioSources.has(a.sourceId) })),
+            timing,
+          )
+        : undefined;
+    const plan = timeline?.plan;
     const componentBoundaries = [
       ...(plan ? captionFrameBoundaries(plan) : []),
       ...(plan?.clips
@@ -90,14 +98,8 @@ async function run(
         .flatMap((m) => [m.from, m.from + m.durationInFrames + m.holdFrames])
         .filter((n) => n > 0 && n < timing.durationInFrames) ?? []),
     ];
-    const props = {
-      ...(input.compositionId === "FixtureV1"
-        ? input.props
-        : {
-            ...input.props,
-            plan,
-            assets: assets.map((a) => ({ ...a, audioPresent: audioSources.has(a.sourceId) })),
-          }),
+    const props = timeline ?? {
+      ...input.props,
       width: timing.width,
       height: timing.height,
       fps: timing.frameRate.numerator / timing.frameRate.denominator,

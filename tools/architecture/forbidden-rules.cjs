@@ -157,12 +157,31 @@ const forbidden = [
     },
   },
   {
+    name: "composition-allow-list",
+    severity: "error",
+    comment:
+      "The shared Remotion composition runs in browsers and in the renderer. It may depend on domain only.",
+    from: { path: "^packages/composition/" },
+    to: {
+      pathNot: "^(packages/composition/|packages/domain/|node_modules/)",
+      dependencyTypesNot: ["core"],
+    },
+  },
+  {
+    name: "composition-no-node-builtins",
+    severity: "error",
+    comment: "Composition code is bundled for the browser. Tests may use Node.js built-ins.",
+    from: { path: "^packages/composition/src/", pathNot: "\\.test\\.ts$" },
+    to: { dependencyTypes: ["core"] },
+  },
+  {
     name: "web-allow-list",
     severity: "error",
-    comment: "Web is a presentation client of schemas and shared.",
+    comment: "Web is a presentation client of schemas, shared, and the shared composition.",
     from: { path: "^apps/web/" },
     to: {
-      pathNot: "^(apps/web/|packages/schemas/|packages/shared/|node_modules/)",
+      pathNot:
+        "^(apps/web/|packages/composition/|packages/schemas/|packages/shared/|node_modules/)",
       dependencyTypesNot: ["core"],
     },
   },
@@ -214,11 +233,11 @@ const forbidden = [
   {
     name: "render-worker-allow-list",
     severity: "error",
-    comment: "Render worker may depend on domain, schemas, media-core, and shared.",
+    comment: "Render worker may depend on domain, composition, schemas, media-core, and shared.",
     from: { path: "^workers/render-worker/" },
     to: {
       pathNot:
-        "^(workers/render-worker/|packages/domain/|packages/schemas/|packages/media-core/|packages/shared/|node_modules/)",
+        "^(workers/render-worker/|packages/domain/|packages/composition/|packages/schemas/|packages/media-core/|packages/shared/|node_modules/)",
       dependencyTypesNot: ["core"],
     },
   },

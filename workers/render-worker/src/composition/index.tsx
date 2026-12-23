@@ -1,7 +1,7 @@
 import React from "react";
-import { UnicodeText } from "./unicode-text.js";
 import { registerRoot, Composition, AbsoluteFill, useCurrentFrame } from "remotion";
-import { TimelineComposition, type TimelineCompositionProps } from "./timeline.js";
+import type { TimelineCompositionProps } from "@editagent/composition";
+import { TimelineComposition, UnicodeText } from "@editagent/composition/react";
 export interface FixtureProps extends Record<string, unknown> {
   width: number;
   height: number;

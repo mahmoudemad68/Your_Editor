@@ -7,7 +7,7 @@ import {
   type CutSegment,
 } from "@editagent/media-core";
 import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
+import { mapTimeline } from "@editagent/composition";
 import { renderEngine } from "../application/strategy-selection.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 

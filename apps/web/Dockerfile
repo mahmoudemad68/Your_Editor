@@ -19,6 +19,7 @@ COPY packages/schemas/package.json packages/schemas/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/tool-sdk/package.json packages/tool-sdk/package.json
 COPY packages/media-core/package.json packages/media-core/package.json
+COPY packages/composition/package.json packages/composition/package.json
 COPY packages/job-queue/package.json packages/job-queue/package.json
 COPY packages/analysis-core/package.json packages/analysis-core/package.json
 COPY packages/agent-core/package.json packages/agent-core/package.json
@@ -38,6 +39,7 @@ COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generate
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py
 COPY packages/domain packages/domain
+COPY packages/composition packages/composition
 COPY tools/schema tools/schema
 RUN pnpm --filter @editagent/web... build
 
