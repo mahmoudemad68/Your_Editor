@@ -23,7 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = asyncio.run(_run(redis_url, database_url, queue_name, action, lock_ms))
     except Exception as error:
-        print(str(error), file=sys.stderr)
+        # Some errors, such as the job timeout, carry no message.
+        print(f"{type(error).__name__}: {error}", file=sys.stderr)
         return 1
     print(json.dumps(result))
     if result.get("result") == "idle" and action == "consume":

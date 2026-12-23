@@ -1,4 +1,4 @@
-"""A cancelled guard or renewal must stop, even when its Redis reply has just arrived.
+"""A cancelled guard, renewal or lock check must stop, even when its reply has just arrived.
 
 Python 3.11's asyncio.wait_for drops a cancellation that lands after the inner
 call finished but before the waiter resumes. Each test sweeps the cancellation
@@ -91,6 +91,23 @@ def test_renewal_stops_when_cancelled_as_its_reply_arrives(turns: int) -> None:
     assert asyncio.run(
         _cancel_after_reply(
             lambda consumer: consumer._renew(JOB_ID, TOKEN),
+            lambda redis: redis.extend_sent,
+            lambda redis: redis.extend_reply,
+            turns,
+        )
+    )
+
+
+@pytest.mark.parametrize("turns", TURNS)
+def test_ownership_check_stops_when_cancelled_as_its_reply_arrives(turns: int) -> None:
+    async def own_then_wait(consumer: job_queue.BullMqConsumer) -> None:
+        # Keeps the caller alive after the check, so a dropped cancellation shows.
+        await consumer._owns(JOB_ID, TOKEN)
+        await asyncio.Event().wait()
+
+    assert asyncio.run(
+        _cancel_after_reply(
+            own_then_wait,
             lambda redis: redis.extend_sent,
             lambda redis: redis.extend_reply,
             turns,
