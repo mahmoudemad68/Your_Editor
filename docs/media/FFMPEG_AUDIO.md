@@ -107,7 +107,21 @@ and reject this field. Exact-version readers, dispatch and pure 1.0.0 → 1.1.0 
 are documented in [the contract](../contracts/media-analysis.md). The analyzer exports
 `AUDIO_ANALYSIS_SCHEMA_VERSION = "1.1.0"` for producers assembling its section into a root
 document. Unknown versions and fields fail closed. Digital-silence true peak (-infinity mathematically) uses the documented -200 dBTP
-floor. Other nonfinite/missing measurements fail.
+floor. Other nonfinite/missing measurements fail, including `nan` in the summary, with one
+exception for short-term loudness.
+
+FFmpeg keeps a running 3-second energy sum. After sound leaves the window, rounding can leave that
+sum below zero over digital silence, which prints as `nan` (or as `-inf` in the unlikely case that
+it cancels to exactly zero). Such a point takes the floor, -200 LUFS, only when its whole 3-second
+window lies inside one detected silence range. Any other `nan` or `-inf` measurement fails, even
+one that is not stored. This matters because one NaN or infinite sample in a measured channel makes
+all later short-term values `nan`. The mono downmix is also checked for such samples, but it leaves
+out some channels, such as the top-back pair of 5.1.4 and 7.1.4.
+
+Silence can therefore read as several values. With no rounding error, a full window of digital
+silence reads about -172.3 LUFS. After sound, a positive rounding error read between -135 and -160
+in tests, and a negative one becomes -200. Until the first 3-second window is full, FFmpeg prints
+-120.7 whatever the sound is, so the first points of every file are not measurements.
 
 PCM is streamed as mono float32 at the configured rate (FFmpeg's deterministic downmix
 and resampling). No complete decoded audio is loaded. RMS and waveform buckets use a
