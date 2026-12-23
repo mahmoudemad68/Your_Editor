@@ -9,8 +9,9 @@ import {
   userId,
   mediaAssetId,
 } from "@editagent/domain";
-import type { Pool } from "pg";
-import { UploadObjectMismatch } from "../application/upload-errors.js";
+import type { Pool, PoolClient } from "pg";
+import { UploadObjectMismatch, UploadSessionBusy } from "../application/upload-errors.js";
+import { beginWithBudget } from "./database-pool.js";
 
 type SessionRow = {
   id: string;
@@ -37,21 +38,94 @@ type PartRow = {
   checksum: string | null;
   completed_at: string;
 };
+/**
+ * Longest a request waits for its turn on an upload session: for a place in the gate
+ * and then for the lock. It does not limit the request whose turn it is, because
+ * completing a large object can take minutes.
+ */
+const TURN_WAIT_MS = 10_000;
+/** Lets lock_timeout, which says why, fire before statement_timeout. */
+const LOCK_STATEMENT_MARGIN_MS = 500;
+const LOCK_NOT_AVAILABLE = "55P03";
+
 // Actions hold an advisory-lock connection and may call other repositories.
 // Reserve pool capacity for those calls; share the gate across repository instances.
 const gates = new WeakMap<Pool, { active: number; limit: number; waiters: (() => void)[] }>();
-async function reserve(pool: Pool): Promise<() => void> {
+async function reserve(
+  pool: Pool,
+  waitMs: number,
+  signal: AbortSignal | undefined,
+): Promise<() => void> {
   const gate = gates.get(pool)!;
+  if (signal?.aborted) throw new UploadSessionBusy();
   if (gate.active < gate.limit) gate.active++;
-  else await new Promise<void>((resolve) => gate.waiters.push(resolve));
+  else
+    await new Promise<void>((resolve, reject) => {
+      const settle = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", leave);
+      };
+      const enter = () => {
+        settle();
+        resolve();
+      };
+      const leave = () => {
+        settle();
+        gate.waiters.splice(gate.waiters.indexOf(enter), 1);
+        reject(new UploadSessionBusy());
+      };
+      const timer = setTimeout(leave, waitMs);
+      signal?.addEventListener("abort", leave, { once: true });
+      gate.waiters.push(enter);
+    });
   return () => {
     const next = gate.waiters.shift();
     if (next) next();
     else gate.active--;
   };
 }
+
+/**
+ * Blocks in PostgreSQL's own lock queue, which serves waiters in arrival order across
+ * API instances. The transaction only scopes the timeouts: a session lock outlives it.
+ */
+async function lockSession(client: PoolClient, id: string, waitMs: number): Promise<void> {
+  const lockTimeoutMs = Math.max(1, Math.floor(waitMs));
+  await beginWithBudget(client, {
+    lockTimeoutMs,
+    statementTimeoutMs: lockTimeoutMs + LOCK_STATEMENT_MARGIN_MS,
+  });
+  try {
+    await client.query("SELECT pg_advisory_lock(hashtextextended($1,123))", [id]);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === LOCK_NOT_AVAILABLE)
+      throw new UploadSessionBusy();
+    throw error;
+  }
+  await client.query("COMMIT");
+}
+
+/** Stops waiting for `work` on abort. The caller must then close what `work` runs on. */
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return work;
+  let leave!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    leave = () => reject(new UploadSessionBusy());
+    if (signal.aborted) leave();
+    else signal.addEventListener("abort", leave, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", leave);
+  }
+}
+
 export class PostgresUploadSessionRepository implements UploadSessionRepository {
-  constructor(private readonly pool: Pool) {
+  constructor(
+    private readonly pool: Pool,
+    private readonly turnWaitMs = TURN_WAIT_MS,
+  ) {
     const max = pool.options.max ?? 10;
     if (max < 2) throw new Error("Multipart requires at least two PostgreSQL pool connections.");
     if (!gates.has(pool)) gates.set(pool, { active: 0, limit: Math.min(4, max - 1), waiters: [] });
@@ -88,10 +162,12 @@ export class PostgresUploadSessionRepository implements UploadSessionRepository 
   async withSession<T>(
     id: string,
     action: (upload: LockedUpload | null) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
-    const release = await reserve(this.pool);
+    const deadline = performance.now() + this.turnWaitMs;
+    const release = await reserve(this.pool, this.turnWaitMs, signal);
     try {
-      return await this.locked(id, action);
+      return await this.locked(id, action, deadline, signal);
     } finally {
       release();
     }
@@ -99,12 +175,17 @@ export class PostgresUploadSessionRepository implements UploadSessionRepository 
   private async locked<T>(
     id: string,
     action: (upload: LockedUpload | null) => Promise<T>,
+    deadline: number,
+    signal: AbortSignal | undefined,
   ): Promise<T> {
     const client = await this.pool.connect();
+    let held = false;
+    let released = false;
     try {
       // Session advisory lock survives the short writes below, including a crash
       // between provider completion and MediaAsset publication. No long transaction.
-      await client.query("SELECT pg_advisory_lock(hashtextextended($1,123))", [id]);
+      await unlessAborted(lockSession(client, id, deadline - performance.now()), signal);
+      held = true;
       const loaded = await client.query<SessionRow>("SELECT * FROM upload_sessions WHERE id=$1", [
         id,
       ]);
@@ -178,9 +259,14 @@ export class PostgresUploadSessionRepository implements UploadSessionRepository 
       });
     } finally {
       try {
-        await client.query("SELECT pg_advisory_unlock(hashtextextended($1,123))", [id]);
+        if (held) {
+          await client.query("SELECT pg_advisory_unlock(hashtextextended($1,123))", [id]);
+          released = true;
+        }
       } finally {
-        client.release();
+        // Closing the connection frees a lock whose release was not confirmed, and
+        // takes a request that gave up out of the lock queue.
+        client.release(!released);
       }
     }
   }

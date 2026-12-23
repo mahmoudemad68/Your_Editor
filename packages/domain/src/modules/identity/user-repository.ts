@@ -19,11 +19,16 @@ export type ClearAttemptsResult = "cleared" | "locked" | "missing";
  * `reused` means the session was already inactive, so every active session for
  * that account was revoked. `rejected` means the token was unknown or the
  * secret did not match; no session was changed.
+ *
+ * `email` is the account's, read in the same transaction. Once a rotation is
+ * stored the presented token is spent, so the caller must be able to answer
+ * without asking the store again.
  */
 export type RefreshRotation =
   | {
       readonly outcome: "consumed";
       readonly userId: UserId;
+      readonly email: string;
       readonly replacement: RefreshSession;
     }
   | { readonly outcome: "reused"; readonly userId: UserId }

@@ -7,6 +7,7 @@ import {
   type Instant,
   MAX_ACCESS_ROTATIONS,
   RefreshSession,
+  User,
   type UserId,
   userId,
 } from "@editagent/domain";
@@ -22,6 +23,7 @@ import {
   VerifyAccess,
 } from "./authentication.js";
 import { type Clock } from "./clock.js";
+import { DatabaseUnavailable } from "./database-unavailable.js";
 import { InMemoryRefreshSessionRepository, InMemoryUserRepository } from "./in-memory-identity.js";
 import { LoginRateLimit } from "./login-rate-limit.js";
 import { type PasswordHasher } from "./password-hasher.js";
@@ -70,7 +72,7 @@ class FakeTokens implements SessionTokens {
 
 function harness(limit = 20, maxKeys = 10_000) {
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const clock = new MutableClock(instant(1_700_000_000_000n));
   const passwords = new FakeHasher();
   const tokens = new FakeTokens();
@@ -85,7 +87,7 @@ function harness(limit = 20, maxKeys = 10_000) {
       createUuidV7(1_700_000_000_000, randomBytes(10)),
     ),
     login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-    refresh: new RefreshAccess(users, sessions, tokens, clock),
+    refresh: new RefreshAccess(sessions, tokens, clock),
     logout: new LogoutUser(sessions, clock),
     verify: new VerifyAccess(tokens, sessions, () => clock.now()),
   };
@@ -172,9 +174,28 @@ test("one refresh token cannot be consumed twice in the same process", async () 
   }
 });
 
+test("a refresh that cannot read the account consumes nothing, and one that rotates needs no more reads", async () => {
+  const { register, refresh, users } = harness();
+  const first = await register.execute("owner@example.test", PASSWORD, "client");
+  const findById = users.findById.bind(users);
+  let reads = 0;
+  users.findById = async () => {
+    throw new DatabaseUnavailable();
+  };
+  await assert.rejects(() => refresh.execute(first.refreshToken), DatabaseUnavailable);
+  users.findById = async (id) => {
+    reads += 1;
+    if (reads > 1) throw new DatabaseUnavailable();
+    return findById(id);
+  };
+  const rotated = await refresh.execute(first.refreshToken);
+  assert.equal(rotated.userId, first.userId);
+  assert.equal(rotated.email, "owner@example.test");
+});
+
 test("a refresh id that is not a uuid never reaches the session store", async () => {
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const clock = new MutableClock(instant(1_700_000_000_000n));
   let queried = false;
   const guarded = new Proxy(sessions, {
@@ -188,7 +209,7 @@ test("a refresh id that is not a uuid never reaches the session store", async ()
       return Reflect.get(target, property, receiver);
     },
   });
-  const refresh = new RefreshAccess(users, guarded, new FakeTokens(), clock);
+  const refresh = new RefreshAccess(guarded, new FakeTokens(), clock);
   await assert.rejects(() => refresh.execute("not-a-uuid.secret"), InvalidCredentialsError);
   assert.equal(queried, false);
 });
@@ -361,9 +382,10 @@ test("a verified access token alone signs its own session out, after a rotation 
 });
 
 test("a session is live only for its owner, before expiry, and within the rotation bound", async () => {
-  const { sessions } = harness();
+  const { sessions, users } = harness();
   const now = 1_700_000_000_000n;
   const owner = userId(createUuidV7(Number(now), randomBytes(10)));
+  await users.save(User.create(owner, "owner@example.test", "$argon2id$fixture", instant(now)));
   const stranger = userId(createUuidV7(Number(now), randomBytes(10)));
   const newId = () => createUuidV7(Number(now), randomBytes(10));
   const ids = [newId()];
