@@ -29,7 +29,12 @@ import {
   type LanguageModel,
   createControlledReplayPermit,
 } from "@editagent/agent-core";
-import { AgentRunSchema, AgentExportSchema, type LoopConfigurationV1 } from "@editagent/schemas";
+import {
+  AgentRunSchema,
+  AgentRunListV1Schema,
+  AgentExportSchema,
+  type LoopConfigurationV1,
+} from "@editagent/schemas";
 import {
   qualificationModel,
   qualificationCapabilities,
@@ -1608,6 +1613,53 @@ test(
           );
           assert.equal((await post(`${route}/${run.id}/cancel`, {}, viewer)).status, 403);
           assert.equal((await post(`${route}/${run.id}/cancel`, {}, editor)).status, 201);
+        },
+      );
+      await t.test(
+        "project run list is member-scoped, newest first, bounded and non-disclosing",
+        async () => {
+          const f = await fixture(),
+            other = await fixture(),
+            route = `/${f.project}/agent-runs`;
+          const list = async (path: string, actor = owner) =>
+            fetch(root + path, { headers: await headers(actor) });
+          assert.deepEqual(await (await list(route)).json(), {
+            schemaVersion: "1.0.0",
+            runs: [],
+            hasMore: false,
+          });
+          const elsewhere = await other.start();
+          const ids: string[] = [];
+          for (let n = 0; n < 3; n++) {
+            ids.unshift((await f.start()).id);
+            await sleep(2);
+          }
+          for (const actor of [owner, editor, viewer]) {
+            const response = await list(route, actor);
+            assert.equal(response.status, 200);
+            const page = AgentRunListV1Schema.parse(await response.json());
+            assert.deepEqual(
+              page.runs.map((run) => run.id),
+              ids,
+            );
+            assert.equal(page.hasMore, false);
+            assert.ok(page.runs.every((run) => run.id !== elsewhere.id));
+          }
+          const bounded = AgentRunListV1Schema.parse(await (await list(`${route}?limit=2`)).json());
+          assert.deepEqual(
+            bounded.runs.map((run) => run.id),
+            ids.slice(0, 2),
+          );
+          assert.equal(bounded.hasMore, true);
+          assert.equal((await fetch(root + route)).status, 401);
+          for (const limit of ["0", "101", "x"])
+            assert.equal((await list(`${route}?limit=${limit}`)).status, 400);
+          const hidden = await list(route, foreign),
+            unknown = await list(`/${newAgentId()}/agent-runs`, foreign);
+          assert.equal(hidden.status, 404);
+          assert.deepEqual(await hidden.json(), await unknown.json());
+          for (const id of ids) await runs.cancel(owner, f.project, id);
+          await runs.cancel(owner, other.project, elsewhere.id);
         },
       );
       await t.test(

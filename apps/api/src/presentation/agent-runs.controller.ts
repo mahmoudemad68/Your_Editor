@@ -17,6 +17,7 @@ import {
   agentRunOpenApiSchema,
   agentAuditPageOpenApiSchema,
   agentExportOpenApiSchema,
+  agentRunListOpenApiSchema,
 } from "@editagent/agent-core";
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 type SchemaObject = ApiResponseSchemaHost["schema"];
@@ -56,6 +57,16 @@ export class AgentRunsController {
   @ApiResponse({ status: 201, schema: agentRunOpenApiSchema as SchemaObject })
   start(@Param("projectId") project: string, @Body() input: unknown, @Req() req: object) {
     return this.runs.start(requireActor(req), project, input, requestCorrelationId());
+  }
+  @Get()
+  @ApiQuery({ name: "limit", required: false, type: Number })
+  @ApiResponse({
+    status: 200,
+    schema: agentRunListOpenApiSchema as SchemaObject,
+    description: "Newest-first run history of the project for current members.",
+  })
+  list(@Param("projectId") project: string, @Req() req: object, @Query("limit") limit?: string) {
+    return this.runs.list(requireActor(req), project, pageSize(limit));
   }
   @Get(":runId")
   @ApiResponse({ status: 200, schema: agentRunOpenApiSchema as SchemaObject })

@@ -34,6 +34,7 @@ import {
   checkedUuid,
   type AgentApi,
   type AgentEvent,
+  type AgentRunList,
   type AgentRunView,
   type AuditPage,
   type AgentExport,
@@ -360,6 +361,25 @@ export class PostgresAgentRuns implements AgentApi {
       ).rows[0]!;
       await this.event(db, row, "admitted");
       return view(row);
+    });
+  }
+  /** Project history for any current member. Reads one extra row to report `hasMore`. */
+  async list(actor: string, project: string, limit = 50): Promise<AgentRunList> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new AgentError("invalid_input");
+    return this.tx(async (db) => {
+      await this.access(db, actor, project);
+      const rows = (
+        await db.query<Row>(
+          "SELECT r.*,(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2",
+          [project, limit + 1],
+        )
+      ).rows;
+      return {
+        schemaVersion: "1.0.0",
+        runs: rows.slice(0, limit).map(view),
+        hasMore: rows.length > limit,
+      };
     });
   }
   async get(actor: string, project: string, id: string): Promise<AgentRunView> {
