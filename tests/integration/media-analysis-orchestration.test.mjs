@@ -117,7 +117,8 @@ async function notRunning(pid) {
   try {
     return (await readFile(`/proc/${pid}/stat`, "utf8")).split(") ")[1].startsWith("Z");
   } catch (error) {
-    if (error.code === "ENOENT") return true;
+    // ENOENT: gone before open(). ESRCH: reaped between open() and read().
+    if (error.code === "ENOENT" || error.code === "ESRCH") return true;
     throw error;
   }
 }
