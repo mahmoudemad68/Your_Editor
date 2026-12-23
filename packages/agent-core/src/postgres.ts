@@ -91,7 +91,28 @@ export interface LoopSession {
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
-function view(row: Row): AgentRunView {
+/** Columns of the public view. Lists select only these: a snapshot can hold megabytes of JSON. */
+const VIEW_COLUMNS = [
+  "id",
+  "project_id",
+  "state",
+  "revision",
+  "sequence",
+  "checkpoint",
+  "generation",
+  "stop_reason",
+  "source_timeline_id",
+  "source_sha256",
+  "created_at_ms",
+  "updated_at_ms",
+  "deadline_at_ms",
+  "runtime_driver",
+  "planning_stop_reason",
+  "tool_attempts",
+] as const satisfies readonly (keyof Row)[];
+type ViewRow = Pick<Row, (typeof VIEW_COLUMNS)[number] | "loop_render_job_id">;
+const viewColumnsSql = VIEW_COLUMNS.map((column) => `r.${column}`).join(",");
+function view(row: ViewRow): AgentRunView {
   return assertRun({
     schemaVersion: row.runtime_driver === "controlled-loop-v1" ? "1.1.0" : "1.0.0",
     id: row.id,
@@ -370,8 +391,8 @@ export class PostgresAgentRuns implements AgentApi {
     return this.tx(async (db) => {
       await this.access(db, actor, project);
       const rows = (
-        await db.query<Row>(
-          "SELECT r.*,(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2",
+        await db.query<ViewRow>(
+          `SELECT ${viewColumnsSql},(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
           [project, limit + 1],
         )
       ).rows;

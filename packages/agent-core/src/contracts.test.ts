@@ -190,7 +190,6 @@ test("run history checks membership before reading, bounds the page and reports 
     stop_reason: "PLANNER_NOT_CONFIGURED",
     source_timeline_id: null,
     source_sha256: null,
-    source_snapshot: { private: "snapshot" },
     created_at_ms: "1",
     updated_at_ms: "2",
     deadline_at_ms: "120001",
@@ -198,6 +197,13 @@ test("run history checks membership before reading, bounds the page and reports 
     planning_stop_reason: null,
     tool_attempts: 0,
   };
+  // Stands in for a loaded snapshot: any attempt to use it fails the list.
+  Object.defineProperty(row, "source_snapshot", {
+    enumerable: true,
+    get() {
+      throw new Error("the run list read a snapshot");
+    },
+  });
   const db = {
     async query(text: string, values?: unknown[]) {
       queries.push({ text, values });
@@ -216,6 +222,8 @@ test("run history checks membership before reading, bounds the page and reports 
   const history = queries.find((query) => query.text.includes("FROM agent_runs"))!;
   assert.match(history.text, /WHERE r\.project_id=\$1 ORDER BY r\.created_at_ms DESC/);
   assert.deepEqual(history.values, [id, 3]);
+  // The driver parses every selected jsonb column, so the snapshot must not be selected at all.
+  assert.doesNotMatch(history.text, /\*|snapshot/);
 
   queries.length = 0;
   role = undefined;

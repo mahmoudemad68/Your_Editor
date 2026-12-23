@@ -1849,6 +1849,52 @@ test(
             ids.slice(0, 2),
           );
           assert.equal(bounded.hasMore, true);
+
+          // Every run here is bound to a timeline, so each row stores a snapshot.
+          const stored = await pool.query(
+            "SELECT id FROM agent_runs WHERE project_id=$1 AND source_snapshot IS NOT NULL",
+            [f.project],
+          );
+          assert.equal(stored.rowCount, ids.length);
+          const reads: { text: string; fields: string[] }[] = [];
+          const observed = {
+            async connect() {
+              const db = await pool.connect();
+              return {
+                async query(text: string, values?: unknown[]) {
+                  const result = await db.query(text, values);
+                  reads.push({ text, fields: (result.fields ?? []).map((field) => field.name) });
+                  return result;
+                },
+                release: () => db.release(),
+              };
+            },
+          } as unknown as Pool;
+          assert.equal(
+            (await new PostgresAgentRuns(observed).list(owner, f.project)).runs.length,
+            3,
+          );
+          const history = reads.filter((read) => read.text.includes("FROM agent_runs"));
+          assert.equal(history.length, 1);
+          assert.ok(history[0]!.fields.includes("source_sha256"));
+          assert.ok(!history[0]!.fields.includes("source_snapshot"));
+          // With other plans disabled, the index must serve both the filter and the order.
+          const planner = await pool.connect();
+          try {
+            await planner.query("BEGIN");
+            await planner.query("SET LOCAL enable_seqscan=off");
+            await planner.query("SET LOCAL enable_bitmapscan=off");
+            await planner.query("SET LOCAL enable_sort=off");
+            const plan = JSON.stringify(
+              (await planner.query(`EXPLAIN (FORMAT JSON) ${history[0]!.text}`, [f.project, 51]))
+                .rows,
+            );
+            assert.match(plan, /"Index Name":"agent_runs_project_history"/);
+            assert.doesNotMatch(plan, /"Node Type":"(?:Incremental )?Sort"/);
+          } finally {
+            await planner.query("ROLLBACK");
+            planner.release();
+          }
           assert.equal((await fetch(root + route)).status, 401);
           for (const limit of ["0", "101", "x"])
             assert.equal((await list(`${route}?limit=${limit}`)).status, 400);
