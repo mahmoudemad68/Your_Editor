@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { createUuidV7, Job, jobId, mediaAssetId, instant, type JobQueue } from "@editagent/domain";
 import { PostgresJobRepository, enqueueJob } from "@editagent/job-queue";
 import {
@@ -13,11 +13,20 @@ import {
   ANALYSIS_VERSION,
   withSection,
   type Analyzer,
+  type AnalysisDocument,
   type AnalysisReader,
   type AnalysisSection,
 } from "../contracts.js";
 
 import { type AnalysisConfiguration } from "../configuration.js";
+import { configurationHash } from "../canonical.js";
+import {
+  analyzerIdentity,
+  inputVariant,
+  receiptMatches,
+  type AcousticRuntime,
+  type AnalyzerInput,
+} from "../identity.js";
 import {
   AnalysisAdmissionError,
   failureDetail,
@@ -68,29 +77,9 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
     if (timer) clearTimeout(timer);
   }
 }
-function canonicalConfiguration(value: unknown): string {
-  if (value === null || typeof value === "string" || typeof value === "boolean")
-    return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonicalConfiguration).join(",") + "]";
-  if (typeof value === "object" && value !== null)
-    return (
-      "{" +
-      Object.keys(value)
-        .sort()
-        .map(
-          (key) =>
-            JSON.stringify(key) +
-            ":" +
-            canonicalConfiguration((value as Record<string, unknown>)[key]),
-        )
-        .join(",") +
-      "}"
-    );
-  throw new Error("Invalid analysis configuration identity.");
-}
-export const configurationHash = (configuration: unknown) =>
-  createHash("sha256").update(canonicalConfiguration(configuration)).digest("hex");
+const ANALYZERS = ["transcript", "audio", "speech"] as const;
+type AnalysisInput = AnalyzerInput & { artifactId: string };
+type StoredTask = Task & { identity_sha256: string | null; inference_parameters: unknown };
 
 /** Source/result authority is PostgreSQL; Redis publication is recoverable at-least-once. */
 export class PostgresAnalysis implements AnalysisReader {
@@ -312,22 +301,9 @@ export class PostgresAnalysis implements AnalysisReader {
         );
         if (inserted.rowCount) {
           if (m["audio_codec"] != null) {
-            const d = await client.query<{ id: string; variant: string }>(
-              `SELECT DISTINCT ON (metadata->>'variant') id,metadata->>'variant' AS variant FROM derived_assets WHERE media_asset_id=$1 AND
-              kind='extracted-audio' AND metadata->>'variant' IN ('asr','mix') ORDER BY metadata->>'variant',created_at DESC,id`,
-              [id],
-            );
-            if (d.rows.length !== 2 || m["duration"] == null)
-              throw new Error("Verified analysis audio is unavailable.");
-            for (const analyzer of ["transcript", "audio", "speech"] as const)
-              await this.insertTask(
-                client,
-                id,
-                analyzer,
-                1,
-                d.rows.find((row) => row.variant === (analyzer === "audio" ? "mix" : "asr"))!.id,
-                configuration,
-              );
+            const inputs = await this.analysisInputs(client, id);
+            for (const analyzer of ANALYZERS)
+              await this.insertTask(client, id, analyzer, 1, inputs(analyzer), configuration);
           }
           count++;
         }
@@ -342,12 +318,31 @@ export class PostgresAnalysis implements AnalysisReader {
     return count;
   }
 
+  /** The newest verified derivative of each variant, bound to the asset's own project and hash. */
+  private async analysisInputs(c: PoolClient, id: string) {
+    const { rows } = await c.query<AnalysisInput>(
+      `SELECT DISTINCT ON (d.metadata->>'variant') d.id AS "artifactId",d.metadata->>'variant' AS variant,
+      d.content_sha256 AS "inputSha256",a.project_id AS "projectId",a.source_sha256 AS "sourceSha256",
+      m.duration::text AS "durationUs" FROM media_analyses a
+      JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id AND m.content_sha256=a.source_sha256
+      JOIN derived_assets d ON d.media_asset_id=m.id AND d.project_id=a.project_id
+      WHERE a.media_asset_id=$1 AND m.duration IS NOT NULL AND d.kind='extracted-audio'
+      AND d.metadata->>'variant' IN ('asr','mix') ORDER BY d.metadata->>'variant',d.created_at DESC,d.id`,
+      [id],
+    );
+    return (analyzer: Analyzer) => {
+      const input = rows.find((row) => row.variant === inputVariant(analyzer));
+      if (!input) throw new Error("Verified analysis audio is unavailable.");
+      return input;
+    };
+  }
+
   private async insertTask(
     c: PoolClient,
     id: string,
     analyzer: Analyzer,
     generation: number,
-    artifactId: string,
+    input: AnalysisInput,
     configuration: AnalysisConfiguration,
     actorId?: string,
   ) {
@@ -367,7 +362,7 @@ export class PostgresAnalysis implements AnalysisReader {
           analysisVersion: ANALYSIS_VERSION,
           analyzer,
           mediaAssetId: id,
-          inputArtifactId: artifactId,
+          inputArtifactId: input.artifactId,
           configurationSha256: hash,
           generation,
         },
@@ -392,18 +387,19 @@ export class PostgresAnalysis implements AnalysisReader {
       ],
     );
     await c.query(
-      `INSERT INTO analysis_tasks(job_id,media_asset_id,analyzer,configuration_sha256,generation,input_artifact_id,configuration,deadline_at_ms,initiated_by)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      `INSERT INTO analysis_tasks(job_id,media_asset_id,analyzer,configuration_sha256,generation,input_artifact_id,configuration,deadline_at_ms,initiated_by,identity_sha256)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         job.id,
         id,
         analyzer,
         hash,
         generation,
-        artifactId,
+        input.artifactId,
         configuration,
         (job.createdAt + BigInt(job.timeoutMs!)).toString(),
         actorId ?? null,
+        analyzerIdentity(analyzer, configuration, input),
       ],
     );
   }
@@ -432,8 +428,11 @@ export class PostgresAnalysis implements AnalysisReader {
         );
         if (!allowed.rowCount) throw new Error("Analysis retry permission denied.");
       }
-      const r = await c.query<Task>(
-        `SELECT t.*,j.status FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
+      const r = await c.query<Task & { input_variant: string }>(
+        `SELECT t.*,j.status,a.project_id,a.source_sha256,d.content_sha256 AS input_sha256,
+        d.metadata->>'variant' AS input_variant,m.duration::text AS duration
+        FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id JOIN media_analyses a ON a.media_asset_id=t.media_asset_id
+        JOIN media_assets m ON m.id=a.media_asset_id JOIN derived_assets d ON d.id=t.input_artifact_id
         WHERE t.media_asset_id=$1 AND t.analyzer=$2 ORDER BY t.generation DESC LIMIT 1`,
         [id, analyzer],
       );
@@ -460,7 +459,14 @@ export class PostgresAnalysis implements AnalysisReader {
         id,
         analyzer,
         Number(previous.generation) + 1,
-        previous.input_artifact_id,
+        {
+          artifactId: previous.input_artifact_id,
+          projectId: previous.project_id,
+          sourceSha256: previous.source_sha256,
+          durationUs: previous.duration,
+          variant: previous.input_variant,
+          inputSha256: previous.input_sha256,
+        },
         previous.configuration,
         actorId,
       );
@@ -487,6 +493,146 @@ export class PostgresAnalysis implements AnalysisReader {
     } finally {
       c.release();
     }
+  }
+
+  /** Records who asked; an asset without a document is still handled by `discover`. */
+  async requestReanalysis(assetId: string, projectId: string, actorId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE media_analyses a SET reanalysis_requested_by=$3 WHERE a.media_asset_id=$1 AND a.project_id=$2
+      AND EXISTS(SELECT 1 FROM project_memberships pm JOIN projects p ON p.id=pm.project_id
+        WHERE pm.project_id=a.project_id AND pm.user_id=$3 AND pm.role IN ('owner','editor') AND p.deleted_at IS NULL)`,
+      [assetId, projectId, actorId],
+    );
+  }
+
+  /** Answers durable reanalysis requests. Returns the number of analyzer jobs it created. */
+  async reconcile(
+    configuration: AnalysisConfiguration,
+    acoustic: AcousticRuntime,
+    limit = 8,
+  ): Promise<number> {
+    const requested = await this.pool.query<{ media_asset_id: string }>(
+      `SELECT a.media_asset_id FROM media_analyses a JOIN projects p ON p.id=a.project_id
+      JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
+      WHERE a.reanalysis_requested_by IS NOT NULL AND p.deleted_at IS NULL
+      AND m.validation_status='validated' AND m.content_sha256=a.source_sha256 ORDER BY a.media_asset_id LIMIT $1`,
+      [limit],
+    );
+    let scheduled = 0;
+    for (const { media_asset_id: id } of requested.rows) {
+      const c = await this.pool.connect();
+      try {
+        await c.query("BEGIN");
+        await c.query("SET LOCAL lock_timeout='5s'");
+        const created = await this.reconcileAsset(c, id, configuration, acoustic);
+        await c.query("COMMIT");
+        scheduled += created;
+      } catch {
+        // The request stays recorded. One unusable asset must not hold up the others.
+        await c.query("ROLLBACK").catch(() => undefined);
+      } finally {
+        c.release();
+      }
+    }
+    return scheduled;
+  }
+
+  private async reconcileAsset(
+    c: PoolClient,
+    id: string,
+    configuration: AnalysisConfiguration,
+    acoustic: AcousticRuntime,
+  ): Promise<number> {
+    // The same row lock as retry and applyTerminal: concurrent requests are answered in turn.
+    const locked = await c.query<{
+      project_id: string;
+      actor: string | null;
+      document: unknown;
+      has_audio: boolean;
+    }>(
+      `SELECT a.project_id,a.reanalysis_requested_by AS actor,a.document,m.audio_codec IS NOT NULL AS has_audio
+      FROM media_analyses a JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
+      WHERE a.media_asset_id=$1 AND m.validation_status='validated' AND m.content_sha256=a.source_sha256
+      FOR UPDATE OF a`,
+      [id],
+    );
+    const analysis = locked.rows[0];
+    if (!analysis?.actor) return 0;
+    const allowed = await c.query(
+      `SELECT m.user_id FROM project_memberships m JOIN projects p ON p.id=m.project_id
+      WHERE m.project_id=$1 AND m.user_id=$2 AND m.role IN ('owner','editor') AND p.deleted_at IS NULL FOR SHARE OF m,p`,
+      [analysis.project_id, analysis.actor],
+    );
+    const stale: Analyzer[] = [];
+    if (allowed.rowCount && analysis.has_audio) {
+      const inputs = await this.analysisInputs(c, id);
+      const latest = await c.query<StoredTask>(
+        `SELECT DISTINCT ON(t.analyzer) t.*,j.status
+        FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.media_asset_id=$1
+        ORDER BY t.analyzer,t.generation DESC`,
+        [id],
+      );
+      for (const analyzer of ANALYZERS) {
+        const input = inputs(analyzer);
+        const task = latest.rows.find((row) => row.analyzer === analyzer);
+        const identity = analyzerIdentity(analyzer, configuration, input);
+        if (task && this.isCurrent(task, identity, configuration, acoustic, input)) continue;
+        await this.insertTask(
+          c,
+          id,
+          analyzer,
+          Number(task?.generation ?? 0) + 1,
+          input,
+          configuration,
+          analysis.actor,
+        );
+        stale.push(analyzer);
+      }
+    }
+    if (stale.length === 0) {
+      // Full hit: the document, its revision and every receipt stay as they are.
+      await c.query(
+        "UPDATE media_analyses SET reanalysis_requested_by=NULL WHERE media_asset_id=$1",
+        [id],
+      );
+      return 0;
+    }
+    let pending: AnalysisDocument = currentVersion(analysis.document);
+    for (const analyzer of stale)
+      pending = withSection(pending, analyzer, { status: "not_available" });
+    await c.query(
+      `UPDATE media_analyses SET document=$2,revision=revision+1,reanalysis_requested_by=NULL
+      WHERE media_asset_id=$1`,
+      [id, pending],
+    );
+    return stale.length;
+  }
+
+  private isCurrent(
+    task: StoredTask,
+    identity: string | null,
+    configuration: AnalysisConfiguration,
+    acoustic: AcousticRuntime,
+    input: AnalysisInput,
+  ): boolean {
+    const same = identity !== null && task.identity_sha256 === identity;
+    if (["Queued", "Retrying", "Running"].includes(task.status))
+      // Work in flight under these exact settings and input answers this request too,
+      // even when its identity can only be known by the worker.
+      return (
+        same ||
+        (identity === null &&
+          task.identity_sha256 === null &&
+          task.configuration_sha256 === configurationHash(configuration) &&
+          task.input_artifact_id === input.artifactId)
+      );
+    if (!same) return false;
+    // A failure of the current identity is current: rerunning it is an explicit retry.
+    if (task.status !== "Completed") return true;
+    return receiptMatches(task.analyzer, configuration, input, acoustic, {
+      result: task.result,
+      inferenceParameters: task.inference_parameters,
+    });
   }
 
   async input(id: string): Promise<Task | null> {

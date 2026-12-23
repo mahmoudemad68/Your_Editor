@@ -107,6 +107,9 @@
         "compositionId": {
           "const": "TimelineV1"
         },
+        "profile": {
+          "enum": ["preview", "final"]
+        },
         "props": {
           "type": "object",
           "additionalProperties": false,

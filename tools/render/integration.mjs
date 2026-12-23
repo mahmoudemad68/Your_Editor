@@ -4,7 +4,7 @@ import process from "node:process";
 import console from "node:console";
 import { setTimeout, clearTimeout } from "node:timers";
 /** No skipped Docker tests: exact production images, real queue, Chromium, FFprobe and S3. */
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { runGraduationDemo } from "./graduation-demo.mjs";
 import { randomBytes, createHash } from "node:crypto";
@@ -24,6 +24,7 @@ import { verifyStorageReadiness, verifyStorageStartup } from "./readiness-proof.
 import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
+import { prepareProfileFixtures } from "./profile-fixtures.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
 import {
@@ -104,6 +105,100 @@ function launch(bin, args, options) {
       }
     },
   };
+}
+/** Only kernel messages from this run are searched for OOM victims. */
+const journalSince = "@" + Math.floor(Date.now() / 1000);
+/**
+ * Diagnosis only: cgroup counters of one container, cumulative since it started.
+ * Each source fails independently into `unavailable`; nothing here asserts or throws.
+ */
+function containerMemory(name) {
+  const evidence = {},
+    unavailable = [];
+  const run = (bin, args) => {
+    const result = spawnSync(bin, args, {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+      killSignal: "SIGKILL",
+      maxBuffer: 8_388_608,
+    });
+    if (result.error) throw result.error;
+    return result;
+  };
+  const collect = (source, read) => {
+    try {
+      read();
+    } catch (error) {
+      const reason = String(error?.message ?? error).trim();
+      unavailable.push(`${source}: ${reason.slice(0, 300)}`);
+    }
+  };
+  let id;
+  collect("inspect", () => {
+    const format = "{{.Id}} {{.State.Status}} {{.State.OOMKilled}}";
+    const result = run("docker", ["inspect", "--format", format, name]);
+    if (result.status !== 0) throw new Error(result.stderr || "exit " + result.status);
+    const [containerId, status, oomKilled] = result.stdout.trim().split(" ");
+    id = containerId;
+    evidence.status = status;
+    evidence.oomKilledFlag = oomKilled === "true";
+  });
+  collect("cgroup", () => {
+    // grep, not node: a second runtime would itself consume the memory being measured.
+    const files = ["memory.events", "memory.peak", "memory.max", "pids.peak", "pids.max"];
+    const paths = files.map((file) => "/sys/fs/cgroup/" + file);
+    const result = run("docker", ["exec", name, "grep", "-H", "", ...paths]);
+    const read = (file, key = "") => {
+      const prefix = `/sys/fs/cgroup/${file}:${key}`;
+      const line = result.stdout.split("\n").find((x) => x.startsWith(prefix));
+      const value = line?.slice(prefix.length).trim();
+      return /^\d+$/.test(value ?? "") ? Number(value) : (value ?? null);
+    };
+    evidence.oom = read("memory.events", "oom ");
+    evidence.oomKill = read("memory.events", "oom_kill ");
+    evidence.peakBytes = read("memory.peak");
+    evidence.maxBytes = read("memory.max");
+    evidence.pidsPeak = read("pids.peak");
+    evidence.pidsMax = read("pids.max");
+    if (result.status !== 0) throw new Error(result.stderr || "exit " + result.status);
+  });
+  collect("kernel", () => {
+    if (!id) throw new Error("container id unknown");
+    // No sudo: readable only when the caller already belongs to adm/systemd-journal.
+    const result = run("journalctl", ["-k", "--no-pager", "-o", "cat", "--since", journalSince]);
+    // Without that membership journalctl can exit 0 with no entries and only a hint.
+    if (result.status !== 0 || /not seeing messages|insufficient permissions/i.test(result.stderr))
+      throw new Error(result.stderr || "exit " + result.status);
+    const lines = result.stdout.split("\n");
+    evidence.killed = lines
+      .filter((line) => line.includes("oom-kill:") && line.includes(id))
+      .slice(-10)
+      .map((line) => {
+        const [, task, pid] = /,task=(.*),pid=(\d+)/.exec(line) ?? [];
+        const kill = lines.find((x) => x.includes(`Killed process ${pid} (`));
+        const rss = /anon-rss:(\d+)kB/.exec(kill ?? "")?.[1];
+        return {
+          task: task ?? null,
+          pid: pid ? Number(pid) : null,
+          anonRssKiB: rss ? Number(rss) : null,
+          constraint: /constraint=(\w+)/.exec(line)?.[1] ?? null,
+        };
+      });
+  });
+  return unavailable.length ? { ...evidence, unavailable } : evidence;
+}
+/** Prints one greppable line per container; must never change a proof's outcome. */
+function recordMemory(step, result) {
+  for (const [marker, name] of [
+    ["COORDINATOR_MEMORY", coordinator],
+    ["EXECUTOR_MEMORY", executor],
+  ])
+    try {
+      console.log(marker + " " + JSON.stringify({ step, ...result, ...containerMemory(name) }));
+    } catch {
+      /* telemetry is best effort; the proof result stands on its own */
+    }
 }
 const nonce = randomBytes(6).toString("hex"),
   network = "render-proof-" + nonce,
@@ -376,8 +471,9 @@ try {
     image: "editagent-render-executor:test",
   });
   const script = await readFile(new URL("./proof.cjs", import.meta.url), "utf8");
-  async function runProof(script) {
+  async function runProof(step, script) {
     return await new Promise((resolve, reject) => {
+      const startedAt = Date.now();
       const child = spawn("docker", ["exec", "-i", coordinator, "node"], {
         stdio: ["pipe", "pipe", "inherit"],
       });
@@ -389,17 +485,28 @@ try {
       });
       child.once("error", (error) => {
         clearTimeout(watchdog);
+        recordMemory(step, { outcome: "failed", exit: null, elapsedMs: Date.now() - startedAt });
         reject(error);
       });
-      child.once("exit", (code) => {
+      child.once("exit", (code, signal) => {
         clearTimeout(watchdog);
+        // A signal here means the docker client died (for example the watchdog above);
+        // a kill inside the container arrives as exit code 137 with no signal.
+        recordMemory(step, {
+          outcome: code === 0 ? "passed" : "failed",
+          exit: code,
+          signal,
+          elapsedMs: Date.now() - startedAt,
+        });
         if (code === 0) resolve(text);
         else reject(new Error("Production render proof failed " + code));
       });
       child.stdin.end(script);
     });
   }
-  const output = editingOnly ? "" : await runProof(script);
+  // Counters are cumulative, so the first proof needs a starting point to compare with.
+  recordMemory("baseline", { outcome: "started" });
+  const output = editingOnly ? "" : await runProof("render", script);
   function parseEvidence(output, marker) {
     const line = output.split("\n").find((x) => x.startsWith(marker + " "));
     assert.ok(line, "Production proof did not return " + marker);
@@ -410,7 +517,7 @@ try {
   const timelineScript =
     `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_PROOF_SOURCE=${JSON.stringify(fixtureSource)};\n` +
     (await readFile(new URL("./timeline-proof.cjs", import.meta.url), "utf8"));
-  const timelineOutput = editingOnly ? "" : await runProof(timelineScript);
+  const timelineOutput = editingOnly ? "" : await runProof("timeline", timelineScript);
   const timelineReport = editingOnly ? {} : parseEvidence(timelineOutput, "TIMELINE_EVIDENCE");
   const cutSources = await prepareCutFixtures({
     pool,
@@ -420,6 +527,7 @@ try {
     directory: artifactDir,
   });
   const editingOutput = await runProof(
+    "editing",
     `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_PROOF_SOURCE=${JSON.stringify(fixtureSource)};require('node:process').env.EDITAGENT_CUT_SOURCES=${JSON.stringify(JSON.stringify(cutSources))};\n` +
       (await readFile(new URL("./editing-proof.cjs", import.meta.url), "utf8")),
   );
@@ -432,6 +540,7 @@ try {
     directory: artifactDir,
   });
   const audioOutput = await runProof(
+    "audio-cut",
     `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_AUDIO_CUT_SOURCES=${JSON.stringify(JSON.stringify(audioSources))};\n` +
       (await readFile(new URL("./audio-cut-proof.cjs", import.meta.url), "utf8")),
   );
@@ -521,6 +630,44 @@ try {
   if (audioReport.resourceObservation.pidsPeak)
     assert.ok(Number(audioReport.resourceObservation.pidsPeak) <= 256);
   await writeFile(artifactDir + "/audio-report.json", JSON.stringify(audioReport, null, 2) + "\n");
+  if (!editingOnly) {
+    const profileFixtures = await prepareProfileFixtures({
+      pool,
+      s3,
+      project: fixtureProject,
+      newId,
+      directory: artifactDir,
+    });
+    const profileReport = parseEvidence(
+      await runProof(
+        "profiles",
+        `require('node:process').env.EDITAGENT_PROOF_PROJECT=${JSON.stringify(fixtureProject)};require('node:process').env.EDITAGENT_PROFILE_FIXTURES=${JSON.stringify(JSON.stringify(profileFixtures))};\n` +
+          (await readFile(new URL("./profile-proof.cjs", import.meta.url), "utf8")),
+      ),
+      "PROFILE_EVIDENCE",
+    );
+    for (const artifact of profileReport.artifacts) {
+      const file = artifactDir + "/" + artifact.label + ".mp4";
+      const object = await s3.send(
+        new GetObjectCommand({ Bucket: "editagent", Key: artifact.key }),
+      );
+      await writeFile(file, await object.Body.transformToByteArray());
+      const { streams } = JSON.parse(
+        execFileSync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", file], {
+          encoding: "utf8",
+        }),
+      );
+      const video = streams.find((s) => s.codec_type === "video");
+      assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
+      assert.equal(Number(video.nb_frames), artifact.seconds * 30);
+      assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+    }
+    await writeFile(
+      artifactDir + "/profile-report.json",
+      JSON.stringify(profileReport, null, 2) + "\n",
+    );
+    report.profiles = profileReport;
+  }
   const processCheck = JSON.parse(
     docker([
       "exec",
@@ -773,13 +920,22 @@ try {
       ],
       { input: await readFile(wrongContainer) },
     );
-    docker([
-      "exec",
-      coordinator,
-      "node",
-      "-e",
-      `const fs=require('node:fs/promises');const assert=require('node:assert/strict');const {validateOutput}=require('./dist/infrastructure/probe-output.js');const catalog=require('./dist/bundle/catalog.json');(async()=>{try{await assert.rejects(validateOutput('/tmp/wrong-container.mkv',{schemaVersion:1,renderVersion:catalog.renderVersion,compositionId:'FixtureV1',correlationId:'container-negative',width:320,height:180,frameRate:{numerator:30,denominator:1},durationInFrames:150,props:{title:'Container test',background:'#000000'}}));}finally{await fs.rm('/tmp/wrong-container.mkv',{force:true});}})().catch(()=>process.exitCode=1);`,
-    ]);
+    const wrongContainerResult = { outcome: "failed", exit: null };
+    try {
+      docker([
+        "exec",
+        coordinator,
+        "node",
+        "-e",
+        `const fs=require('node:fs/promises');const assert=require('node:assert/strict');const {validateOutput}=require('./dist/infrastructure/probe-output.js');const catalog=require('./dist/bundle/catalog.json');(async()=>{try{await assert.rejects(validateOutput('/tmp/wrong-container.mkv',{schemaVersion:1,renderVersion:catalog.renderVersion,compositionId:'FixtureV1',correlationId:'container-negative',width:320,height:180,frameRate:{numerator:30,denominator:1},durationInFrames:150,props:{title:'Container test',background:'#000000'}}));}finally{await fs.rm('/tmp/wrong-container.mkv',{force:true});}})().catch(()=>process.exitCode=1);`,
+      ]);
+      Object.assign(wrongContainerResult, { outcome: "passed", exit: 0 });
+    } catch (error) {
+      wrongContainerResult.exit = error?.status ?? null;
+      throw error;
+    } finally {
+      recordMemory("wrong-container", wrongContainerResult);
+    }
     report.wrongContainerRejected = true;
     report.ffprobe = {
       duration: probe.format.duration,

@@ -33,6 +33,9 @@ const LOG_FIELDS = new Set([
   "wallTimeMs",
   "outputKey",
   "outputSha256",
+  "integratedLufs",
+  "loudnessRangeLu",
+  "truePeakDbtp",
 ]);
 
 export function createServiceLogger(service: string, stream?: Writable): JsonLogger {

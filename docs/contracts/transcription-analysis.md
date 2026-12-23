@@ -49,6 +49,51 @@ An automatic system job has no initiating human; an explicit rerun requires
 current Owner/Editor permission. Late cancelled/superseded results cannot become
 completed sections.
 
+## Reuse within a project (US-423)
+
+An accepted duplicate upload is a second analysis request for the asset that already
+exists. The API records it on `media_analyses` (`reanalysis_requested_by`); the media
+worker answers it, because that process holds the deployed analyzer settings. If every
+result is current, no Job is created and the document, its revision and the hash that
+captions pin stay unchanged. Otherwise only the analyzers whose identity changed get
+one new generation with the current settings. Changing a version does not reanalyse
+anything by itself; the next request does.
+
+Each task stores an immutable `identity_sha256`, computed before dispatch over:
+
+- the project, the asset's verified source SHA-256 and its duration;
+- the analyzer and its version;
+- that analyzer's own effective parameters, limits, model revision and pinned runtime;
+- the variant and SHA-256 of the derivative it reads.
+
+Artifact IDs and other analyzers' settings are not part of it. The full configuration
+snapshot, its hash, the Job identity and the receipt checks are unchanged.
+
+A completed result is reused only if its task has the current identity and its receipt
+also names the expected analyzer, runtime, model and input. Anything unproven is a
+miss: a task from before migration 0027, a receipt from another runtime version, or a
+CUDA deployment with CPU fallback, where only the worker learns which device ran.
+`packages/analysis-core/src/identity.ts` declares the expected worker versions, and
+tests compare them with the Python sources, `uv.lock` and the acoustic analyzer. A
+change to analyzer output that alters none of these values needs a version bump.
+
+- Requests are answered one at a time under the asset's row lock. Work already in
+  flight for the same identity is shared; work for older settings is superseded and
+  its late receipt is refused.
+- While a new generation is pending or after it fails, the section says so. The
+  older success is not shown as current.
+- A failure of the current identity is not rerun by a duplicate upload. That needs the
+  explicit retry below, which keeps the failed Job's stored configuration.
+- The audio section is rebuilt from the newest acoustic and speech receipts, so an
+  unchanged sibling is reused without running.
+
+Reuse never crosses projects, including two projects with the same owner: the same
+bytes in another project are analysed again. The requester must be an Owner or Editor
+when asking, when the request is answered and when a result is published. A deleted
+project is excluded at each of these points. Identities have no lifetime of their own.
+Permanent erasure must delete `analysis_tasks` before `jobs`, `media_analyses` and
+`derived_assets`, and those before `media_assets`.
+
 ## ASR runtime and word integrity
 
 `ITranscriber` contains ordinary immutable values, without tensor/framework types.
