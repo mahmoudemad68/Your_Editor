@@ -4,6 +4,7 @@ const { Pool } = require("pg");
 const sdk = require(
   process.env.TOOL_TEST_BASELINE_SDK ?? "../../../packages/tool-sdk/dist/index.js",
 );
+const { UNREVIEWED_TEST_TOOLS } = require("../../../packages/tool-sdk/dist/unreviewed-tools.js");
 const jobsSdk = require("../../../packages/job-queue/dist/index.js");
 const { instant, createUuidV7 } = require("../../../packages/domain/dist/index.js");
 const { randomBytes } = require("crypto");
@@ -36,7 +37,7 @@ process.once(
         await new Promise(() => {});
       };
     }
-    const registry = new sdk.ToolRegistry();
+    const registry = new sdk.ToolRegistry(UNREVIEWED_TEST_TOOLS);
     registry.register(
       manifest,
       inProcess

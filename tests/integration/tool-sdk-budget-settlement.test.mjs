@@ -20,6 +20,7 @@ import {
   ToolRegistry,
   contentHash,
 } from "../../packages/tool-sdk/dist/index.js";
+import { UNREVIEWED_TEST_TOOLS } from "../../packages/tool-sdk/dist/unreviewed-tools.js";
 import {
   BullMqJobQueue,
   JobCancelledError,
@@ -192,7 +193,7 @@ test(
         beforeStart,
         beforeReceipt,
         delivered;
-      const registry = new ToolRegistry();
+      const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
       for (const m of [plain, checked, brief])
         registry.register(m, { mode: "remote", target: "media" });
       for (const m of [local, roomy])
@@ -1164,7 +1165,7 @@ test(
       });
 
       const registryWith = (change, target = "media") => {
-        const other = new ToolRegistry();
+        const other = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
         other.register({ ...checked, ...change }, { mode: "remote", target });
         return other;
       };
@@ -1813,7 +1814,7 @@ test(
       const remote = { mode: "remote", target: "media" };
       const [previous, upgraded] = [before, { ...before, validationCostMicros: CHARGE }].map(
         (m) => {
-          const registry = new ToolRegistry();
+          const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
           registry.register(m, remote);
           return registry;
         },

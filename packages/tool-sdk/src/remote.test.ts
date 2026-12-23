@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type JobEnvelope, type JobQueue, type JobRepository } from "@editagent/domain";
-import { type ITool, ToolRegistry, type ToolResult } from "./registry.js";
+import { editingToolManifests } from "./editing-tools.js";
+import { type ITool, type ToolManifest, ToolRegistry, type ToolResult } from "./registry.js";
 import {
   QueueToolDispatcher,
   RemoteToolConsumer,
@@ -11,6 +12,7 @@ import {
 } from "./remote.js";
 import { type CleanupStatus, type ExecutionRecord } from "./executor.js";
 import { MemoryAudit, authority, call, ids, manifest } from "./test-support.js";
+import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import { ToolError, contentHash } from "./validation.js";
 
 /** Consumer ordering only. SQL fences and settlement use real services in tests/integration. */
@@ -69,10 +71,17 @@ async function setup(
     cancel?: () => Promise<void>;
     denied?: boolean;
     bound?: Partial<RemoteCall>;
+    /** A registry as production creates it, with this tool. */
+    production?: { manifest: ToolManifest; input: unknown };
   } = {},
 ) {
-  const m = manifest(options.charge === undefined ? {} : { validationCostMicros: options.charge });
-  const registry = new ToolRegistry();
+  const m =
+    options.production?.manifest ??
+    manifest(options.charge === undefined ? {} : { validationCostMicros: options.charge });
+  const input = options.production ? options.production.input : call.input;
+  const registry = options.production
+    ? new ToolRegistry()
+    : new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   registry.register(m, { mode: "remote", target: "media" });
   const { fingerprint } = registry.lookup(m.name, m.version);
   const calls = new MemoryCalls({
@@ -83,11 +92,13 @@ async function setup(
     name: m.name,
     version: m.version,
     fingerprint,
-    input: call.input,
-    inputHash: contentHash(call.input),
+    input,
+    inputHash: contentHash(input),
     queueName: "tools-media-v1",
     timeoutMs: m.timeoutMs,
-    ...(options.charge === undefined ? {} : { validationCostMicros: options.charge }),
+    ...(m.validationCostMicros === undefined
+      ? {}
+      : { validationCostMicros: m.validationCostMicros }),
     ...options.bound,
   });
   const audit = new MemoryAudit();
@@ -98,7 +109,7 @@ async function setup(
     projectId: call.projectId,
     toolName: m.name,
     toolVersion: m.version,
-    inputHash: contentHash(call.input),
+    inputHash: contentHash(input),
     startedAtMs: Date.now(),
     finishedAtMs: null,
     durationMs: null,
@@ -167,6 +178,33 @@ test("revoked authority leaves no start marker and never calls the implementatio
   assert.equal(s.effects(), 0);
   assert.equal(s.calls.status, "not_required");
   assert.deepEqual(s.calls.log, []);
+});
+test("US-319: a worker refuses a queued unreviewed tool before it starts or reads a result", async () => {
+  const [crop] = editingToolManifests(10).filter((m) => m.name === "editing.crop-video");
+  const input = { assetId: ids.command, x: 0, y: 0, width: 64, height: 64 };
+  const properties = crop!.inputSchema.properties as Record<string, unknown>;
+  const changed = {
+    ...crop!,
+    inputSchema: {
+      ...crop!.inputSchema,
+      properties: { ...properties, logoAssetId: properties.assetId },
+    },
+  };
+  for (const production of [
+    { manifest: manifest(), input: call.input },
+    { manifest: { ...crop!, version: "1.1.0" }, input },
+    { manifest: changed, input },
+  ]) {
+    const s = await setup(refuse, { production });
+    s.calls.stored = { output: call.input, costMicros: 1 };
+    await assert.rejects(s.handle(), { code: "denied" });
+    assert.equal(s.effects(), 0);
+    assert.deepEqual([s.calls.status, s.calls.log, s.calls.receipt], ["not_required", [], null]);
+  }
+  // Control: the reviewed tool of the same registry reaches its implementation.
+  const s = await setup(refuse, { production: { manifest: crop!, input } });
+  await assert.rejects(s.handle(), { code: "invalid_input" });
+  assert.equal(s.effects(), 1);
 });
 test("a fenced start marker stops a stale worker before the implementation", async () => {
   const s = await setup(async () => ({ output: call.input, costMicros: 1 }));
@@ -288,7 +326,7 @@ async function reconcile(
   return settled!;
 }
 const registryOf = (change: Parameters<typeof manifest>[0], target: "media" | "ai" = "media") => {
-  const registry = new ToolRegistry();
+  const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
   registry.register(manifest(change), { mode: "remote", target });
   return registry;
 };
@@ -334,7 +372,7 @@ test("a terminal rejection keeps its outcome under every registry", async () => 
       validationCostMicros: 3,
       inputSchema: { type: "object", additionalProperties: false, required: [], properties: {} },
     }),
-    new ToolRegistry(),
+    new ToolRegistry(UNREVIEWED_TEST_TOOLS),
   ])
     settled.push(await reconcile(s, registry));
   for (const record of settled) {
