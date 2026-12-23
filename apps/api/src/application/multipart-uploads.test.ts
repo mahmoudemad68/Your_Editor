@@ -23,6 +23,7 @@ import {
   UploadObjectMismatch,
   UploadPolicyError,
   ObjectStorageUnavailable,
+  UploadSessionBusy,
 } from "./upload-errors.js";
 const OWNER = userId("018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f"),
   EDITOR = userId("018f6b6e-7c3a-7222-8d3e-9c0b1a2d3e4f"),
@@ -203,4 +204,23 @@ test("provider abort, expiry cleanup and safe storage error mapping", async () =
     () => f.service.start(OWNER, PROJECT, { ...input, sha256: "de".repeat(32) }),
     ObjectStorageUnavailable,
   );
+});
+
+test("cleanup leaves a session that is still in use to the next run", async () => {
+  const f = await fixture();
+  const busy = await f.service.start(OWNER, PROJECT, input);
+  const idle = await f.service.start(OWNER, PROJECT, { ...input, sha256: "cd".repeat(32) });
+  f.advance(UPLOAD_SESSION_TTL_MS);
+  const withSession = f.sessions.withSession.bind(f.sessions);
+  f.sessions.withSession = async (id, action) => {
+    if (id === busy.session.id) throw new UploadSessionBusy();
+    return withSession(id, action);
+  };
+  assert.equal(await f.service.cleanupExpired(), 1);
+  assert.equal(f.sessions.sessions.get(idle.session.id)?.status, "expired");
+  assert.equal(f.sessions.sessions.get(busy.session.id)?.status, "active");
+  f.sessions.withSession = async () => {
+    throw new Error("database fault");
+  };
+  await assert.rejects(() => f.service.cleanupExpired(), /database fault/);
 });

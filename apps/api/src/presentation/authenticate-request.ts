@@ -36,8 +36,8 @@ export function authenticateRequest(
         }
         next();
       },
-      () => {
-        bindAuthenticationUnavailable(request);
+      (error: unknown) => {
+        bindAuthenticationUnavailable(request, error);
         next();
       },
     );

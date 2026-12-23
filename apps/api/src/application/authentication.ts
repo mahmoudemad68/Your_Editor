@@ -182,12 +182,16 @@ export class LoginUser {
 
 export class RefreshAccess {
   constructor(
-    private readonly users: UserRepository,
     private readonly sessions: RefreshSessionRepository,
     private readonly tokens: SessionTokens,
     private readonly clock: Clock,
   ) {}
 
+  /**
+   * Once `rotate` returns, the presented token is spent. A failure after that would
+   * leave the client only the old token, and presenting it again is reuse, which ends
+   * every session of the account. So nothing after `rotate` may wait or use the store.
+   */
   async execute(refreshToken: string): Promise<AuthenticatedSession> {
     const now = this.clock.now();
     const parsed = parseRefreshToken(refreshToken);
@@ -226,13 +230,9 @@ export class RefreshAccess {
     if (rotation.outcome !== "consumed") {
       throw new InvalidCredentialsError();
     }
-    const user = await this.users.findById(rotation.userId);
-    if (user === null) {
-      throw new InvalidCredentialsError();
-    }
     return {
-      userId: user.id,
-      email: user.email,
+      userId: rotation.userId,
+      email: rotation.email,
       accessToken,
       accessExpiresAt,
       refreshToken: `${rotation.replacement.id}.${secret}`,
