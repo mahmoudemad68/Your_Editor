@@ -1,5 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { DomainError } from "../../kernel/error.js";
 import { frameRate, frameTime } from "../../kernel/time.js";
 import {
   CommandBus,
@@ -15,10 +16,13 @@ import {
   parseCommandLog,
   replay,
 } from "./commands.js";
-import { REFRAME_MOTION, planReframe, reframeJitter } from "./reframe-path.js";
+import { REFRAME_MOTION, planReframe, planReframes, reframeJitter } from "./reframe-path.js";
 import {
+  MAX_CLIP_REFRAME_POINTS,
+  MAX_TIMELINE_REFRAME_POINTS,
   REFRAME_ASPECTS,
   reframeAt,
+  reframePoints,
   reframeWindow,
   restoreReframe,
   sliceReframe,
@@ -216,8 +220,11 @@ describe("US-310 crop path of a tracked subject", () => {
     } as const;
     const jitter = reframeJitter(planReframe(input), rate);
     expect(jitter).toBeLessThanOrEqual(REFRAME_MOTION.maxJitter);
-    const stricter = { ...REFRAME_MOTION, maxJitter: jitter / 2 - 1e-9 };
-    expect(() => planReframe(input, stricter)).toThrow(/jitter/);
+    const stricter = (maxJitter: number) => ({ ...REFRAME_MOTION, maxJitter });
+    // A coarser path may still meet a stricter threshold; without one the clip is refused.
+    const other = reframeJitter(planReframe(input, stricter(jitter / 2 - 1e-9)), rate);
+    expect(other).toBeLessThan(jitter / 2);
+    expect(() => planReframe(input, stricter(0))).toThrow(/jitter/);
   });
   it("holds its invariants for arbitrary tracks", () => {
     const observation = fc.record({
@@ -259,6 +266,132 @@ describe("US-310 crop path of a tracked subject", () => {
       ),
       { numRuns: 200, seed: 310 },
     );
+  });
+});
+
+describe("US-310 size limits of a crop path", () => {
+  /** Largest distance between two paths of one source, in windows. */
+  const deviation = (a: ReframeV1, b: ReframeV1, from: number, to: number, aspect: ReframeAspect) =>
+    Math.max(
+      ...Array.from({ length: to - from }, (_, i) => {
+        const [p, q] = [reframeAt(a, at(from + i)), reframeAt(b, at(from + i))],
+          { width, height } = reframeWindow(HD, aspect);
+        return Math.max(Math.abs(p.x - q.x) / width, Math.abs(p.y - q.y) / height);
+      }),
+    );
+  // The finest path itself is within 0.1% of the smoothed one.
+  const LIMIT = 0.02 + 0.001 + 1e-9;
+  /** Half-second ranges, 1.6 s apart, in which the subject starts to walk after 0.3 s. A straight
+   * line misses that path by 2.2% of the window. */
+  const starts = (count: number) =>
+    subjectTrack(
+      Array.from({ length: count }, (_, n): SubjectSegment => ({
+        startUs: String(at(n * 48)),
+        endUs: String(at(n * 48 + 15)),
+        observations: Array.from({ length: 15 }, (_, i) =>
+          box(n * 48 + i, 400 + 40 * Math.max(0, i - 9)),
+        ),
+      })),
+      count * 48 - 33,
+    );
+  it("refuses a path that fits its limit only above a deviation of 2%", () => {
+    const frames = 500 * 48 - 33;
+    expect(at(frames)).toBe(798_900_000);
+    expect(() => plan(starts(500), frames)).toThrow(/size limit/);
+  });
+  it("accepts the coarsest path within a deviation of 2%", () => {
+    const track = starts(400),
+      path = plan(track, 400 * 48 - 33);
+    expect(reframePoints(path)).toBe(MAX_CLIP_REFRAME_POINTS - 1);
+    for (const n of [0, 1, 399]) {
+      const [from, to] = [n * 48, n * 48 + 15],
+        fine = plan(track, to, { inPoint: BigInt(at(from)) });
+      expect(deviation(path, fine, from, to, "9:16")).toBeLessThanOrEqual(LIMIT);
+    }
+  });
+  it("keeps every accepted path within a deviation of 2%", () => {
+    let coarse = 0;
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: 1700 }), { minLength: 2, maxLength: 40 }),
+        fc.integer({ min: 5, max: 45 }),
+        fc.integer({ min: 2, max: 80 }),
+        fc.constantFrom<ReframeAspect>("9:16", "1:1"),
+        (xs, gap, maxPoints, aspect) => {
+          const frames = xs.length * gap,
+            observations = xs.map((x, i) => box(i * gap, x)),
+            track = subjectTrack(
+              [{ startUs: "0", endUs: String(at(frames)), observations }],
+              frames,
+            ),
+            fine = plan(track, frames, { aspect });
+          let path: ReframeV1;
+          try {
+            path = plan(track, frames, { aspect, maxPoints });
+          } catch (error) {
+            expect(error).toBeInstanceOf(DomainError);
+            return;
+          }
+          if (reframePoints(path) < reframePoints(fine)) coarse++;
+          expect(reframePoints(path)).toBeLessThanOrEqual(maxPoints);
+          expect(deviation(path, fine, 0, frames, aspect)).toBeLessThanOrEqual(LIMIT);
+        },
+      ),
+      { numRuns: 300, seed: 310 },
+    );
+    expect(coarse).toBeGreaterThan(20);
+  });
+  const clip = (track: SubjectTrackV1 | null, frames: number) => ({
+    track,
+    inPoint: 0n,
+    outPoint: BigInt(at(frames)),
+    aspect: "9:16" as const,
+    frameRate: rate,
+    noSubject: "center" as const,
+  });
+  const sizes = (paths: readonly ReframeV1[]) => paths.map(reframePoints);
+  it("fills the limits of a clip and of a timeline exactly, and refuses one point more", () => {
+    // Subjects that stand still: 667 ranges with one keyframe each and the 666 gaps between them.
+    const still = (count: number) =>
+        subjectTrack(
+          Array.from({ length: count }, (_, n) => ({
+            startUs: String(at(n * 48)),
+            endUs: String(at(n * 48 + 15)),
+            observations: [box(n * 48, 400)],
+          })),
+          count * 48,
+        ),
+      full = clip(still(667), 667 * 48 - 33);
+    expect(sizes(planReframes([full, full, full, full]))).toEqual([2000, 2000, 2000, 2000]);
+    expect(4 * MAX_CLIP_REFRAME_POINTS).toBe(MAX_TIMELINE_REFRAME_POINTS);
+    expect(() => planReframes([full, full, full, full, clip(null, 90)])).toThrow(/size limit/);
+    // The gap after the last range makes 2001.
+    expect(() => planReframes([clip(still(667), 667 * 48)])).toThrow(/size limit/);
+    expect(planReframes([])).toEqual([]);
+  });
+  it("makes the largest paths coarser first and only as far as the timeline needs", () => {
+    const busy = clip(person((t) => 960 + 550 * Math.sin(0.5 * t), 9000).track, 9000),
+      calm = clip(person((t) => 960 + 600 * Math.sin(0.9 * t), 300).track, 300),
+      [large, small] = [planReframe(busy), planReframe(calm)],
+      copies = Math.floor(MAX_TIMELINE_REFRAME_POINTS / reframePoints(large)) + 1,
+      paths = planReframes([calm, ...Array<typeof busy>(copies).fill(busy)]),
+      used = sizes(paths);
+    expect(paths[0]).toEqual(small);
+    expect(used.reduce((a, b) => a + b)).toBeLessThanOrEqual(MAX_TIMELINE_REFRAME_POINTS);
+    expect(used.slice(1).some((points) => points < reframePoints(large))).toBe(true);
+    expect(used.at(-1)).toBe(reframePoints(large));
+  });
+  it("lets another clip give way when a coarser path would jitter", () => {
+    const quick = clip(person((t) => 960 + 600 * Math.sin(0.9 * t), 9000).track, 9000),
+      slow = clip(person((t) => 960 + 550 * Math.sin(0.5 * t), 8000).track, 8000),
+      finest = planReframe(quick),
+      // The quick path has the most points, but every smaller one is above the threshold.
+      smaller = { ...quick, maxPoints: reframePoints(finest) - 1 };
+    expect(() => planReframe(smaller)).toThrow(/jitter/);
+    expect(reframePoints(finest)).toBeGreaterThan(reframePoints(planReframe(slow)));
+    const paths = planReframes([quick, ...Array<typeof slow>(5).fill(slow)]);
+    expect(paths[0]).toEqual(finest);
+    expect(sizes(paths).slice(1)).not.toEqual(Array(5).fill(reframePoints(planReframe(slow))));
   });
 });
 

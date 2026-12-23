@@ -42,7 +42,7 @@ The content is untrusted. Unknown fields, numbers that are not finite, boxes out
 3. A One Euro filter smooths the center and the size of the box. Compared with a Kalman filter it needs no motion or noise model of a detector that does not exist yet, and it lags less behind a subject that moves.
 4. The window rests while the subject is within 15% of its center and at least 5% away from its edge. It then follows, at most one window per second.
 5. It cannot reverse its direction for 0.7 s, and a centered average of 0.4 s eases pans in and out. A path with more than 0.5% of back-and-forth movement within 0.3 s is refused.
-6. The path is reduced to the keyframes that reproduce it within 0.1% of the window. Long paths accept up to 2%; a path that still does not fit is refused.
+6. The path is reduced to the keyframes that reproduce it within 0.1% of the window. Long paths accept up to 2%; a path that still does not fit is refused. When the clips of a timeline together exceed its limit, the largest paths become coarser first. A coarser path with too much jitter is not used.
 
 A subject that keeps moving faster than the maximum pan speed (about 600 px/s in a 1080p source for 9:16) leaves the frame.
 
@@ -50,7 +50,7 @@ Ranges without a subject use the chosen fallback: `center`, a fixed center crop,
 
 ## Storage
 
-The path is an effect of kind `reframe` on a video or overlay clip. Its value is `packages/schemas/src/reframe-v1.schema.json`. Keyframe times are source time, the clock of `inPoint` and `outPoint`, so moving, trimming and splitting a clip does not change what is shown. The path always covers the source range of its clip.
+The path is an effect of kind `reframe` on a video or overlay clip. Its value is `packages/schemas/src/reframe-v1.schema.json`. Keyframe times are source time, the clock of `inPoint` and `outPoint`, so moving, trimming and splitting a clip does not change what is shown. The path always covers the source range of its clip. The renderer reads it at the integer time of each composition frame, so a change at the time of a frame shows on that frame.
 
 The command `ReframeTimeline` (`schemaVersion` 4) sets the composition to 1080x1920, 1080x1080 or 1920x1080 and replaces the path of every picture clip. Undo restores the previous timeline. No other command can add a path. Limits are 2,000 segments and keyframes for each clip and 8,000 for each timeline.
 

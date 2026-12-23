@@ -7,7 +7,9 @@ import { DomainError } from "../../kernel/error.js";
 import { frameTime, type FrameRate } from "../../kernel/time.js";
 import {
   MAX_CLIP_REFRAME_POINTS,
+  MAX_TIMELINE_REFRAME_POINTS,
   reframeAt,
+  reframePoints,
   reframeWindow,
   restoreReframe,
   type ReframeAspect,
@@ -260,10 +262,12 @@ function simplify(
   if (last > 0 && values[last] !== values[kept.at(-1)!]) kept.push(last);
   return kept;
 }
-export function planReframe(
-  input: ReframePlanInput,
-  motion: ReframeMotion = REFRAME_MOTION,
-): ReframeV1 {
+/** Accepted deviations from the smoothed path, in windows. The last one is the documented limit. */
+const TOLERANCES = [0.001, 0.002, 0.004, 0.008, 0.016, 0.02] as const;
+
+/** The paths of one clip that fit its size limit and have no jitter, from the finest to the
+ * smallest. There is at least one. */
+function pathOptions(input: ReframePlanInput, motion: ReframeMotion): ReframeV1[] {
   const { track, aspect } = input,
     start = Number(input.inPoint),
     end = Number(input.outPoint),
@@ -275,12 +279,7 @@ export function planReframe(
     layout: input.noSubject,
     keyframes: [],
   });
-  if (!track)
-    return restoreReframe({
-      schemaVersion: "1.0.0",
-      aspect,
-      segments: [plain(start, end)],
-    });
+  if (!track) return [{ schemaVersion: "1.0.0", aspect, segments: [plain(start, end)] }];
   const source = { width: track.width, height: track.height },
     window = reframeWindow(source, aspect),
     vertical = window.height < source.height,
@@ -322,24 +321,61 @@ export function planReframe(
     if (cursor < end) segments.push(plain(cursor, end));
     return segments;
   };
-  // Long, busy tracks trade a slightly coarser path for the size limit of the timeline.
-  for (let tolerance = size * 0.001; ; tolerance *= 2) {
-    const segments = build(tolerance),
-      points = segments.reduce((sum, s) => sum + 1 + s.keyframes.length, 0);
-    if (points <= maxPoints) {
-      const plan = restoreReframe({
+  const options: ReframeV1[] = [];
+  let limit = maxPoints,
+    jitters = false;
+  for (const tolerance of TOLERANCES) {
+    const path: ReframeV1 = {
         schemaVersion: "1.0.0",
         aspect,
         ...(paths.length ? { source } : {}),
-        segments,
-      });
-      if (reframeJitter(plan, input.frameRate, motion) > motion.maxJitter)
-        throw new DomainError("The crop path exceeds the jitter threshold.");
-      return plan;
+        segments: build(size * tolerance),
+      },
+      points = reframePoints(path);
+    // A coarser path is only worth it when it is smaller.
+    if (points > limit) continue;
+    if (reframeJitter(path, input.frameRate, motion) > motion.maxJitter) {
+      jitters = true;
+      continue;
     }
-    if (tolerance > size * 0.02)
-      throw new DomainError("The subject track needs a crop path above the size limit.");
+    options.push(path);
+    limit = points - 1;
   }
+  if (options.length === 0)
+    throw new DomainError(
+      jitters
+        ? "The crop path exceeds the jitter threshold."
+        : "The subject track needs a crop path above the size limit.",
+    );
+  return options;
+}
+/** Plans the clips of one timeline together. Long, busy tracks trade a slightly coarser path for
+ * the size limits: the largest paths give way first, so a clip that needs few points leaves the
+ * rest to the others. */
+export function planReframes(
+  inputs: readonly ReframePlanInput[],
+  motion: ReframeMotion = REFRAME_MOTION,
+): ReframeV1[] {
+  const clips = inputs.map((input) => {
+    const options = pathOptions(input, motion);
+    return { options, points: options.map(reframePoints), chosen: 0 };
+  });
+  const size = (clip: (typeof clips)[number]) => clip.points[clip.chosen]!;
+  let total = clips.reduce((sum, clip) => sum + size(clip), 0);
+  while (total > MAX_TIMELINE_REFRAME_POINTS) {
+    const largest = clips
+      .filter((clip) => clip.chosen + 1 < clip.points.length)
+      .reduce<(typeof clips)[number] | null>((a, b) => (a && size(a) >= size(b) ? a : b), null);
+    if (!largest) throw new DomainError("The subject tracks need crop paths above the size limit.");
+    total -= size(largest);
+    largest.chosen++;
+    total += size(largest);
+  }
+  return clips.map(({ options, chosen }) => restoreReframe(options[chosen]));
+}
+/** Plans one clip on its own. */
+export function planReframe(input: ReframePlanInput, motion?: ReframeMotion): ReframeV1 {
+  return planReframes([input], motion)[0]!;
 }
 /** Largest back-and-forth movement of the window, in windows, within the reversal hold less the
  * ease: distance travelled minus distance gained. A pan in one direction has none. */
