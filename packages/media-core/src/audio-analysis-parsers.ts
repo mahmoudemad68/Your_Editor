@@ -76,6 +76,14 @@ export function parseLoudnessSummary(text: string): LoudnessSummary {
       : measurement(/Peak:\s*(\S+)\s+dBFS/.exec(summary)?.[1], -200, 100),
   };
 }
+/**
+ * At most one short-term point per started second: ceil(durationUs / 1 s), so 1,800 for the
+ * 30-minute maximum, the limit of the published 1.1.0 and 1.2.0 contracts.
+ *
+ * FFmpeg stamps a measurement with its last sample, which is always before the end of the stream.
+ * FFmpeg 6 prints six significant digits, so from 100 s the last stamp of a whole-second stream
+ * (1799.99998) reads as the duration itself (1800). It still measures the last second.
+ */
 export function parseLoudness(
   text: string,
   durationUs: bigint,
@@ -85,13 +93,19 @@ export function parseLoudness(
 } {
   const loudness = parseLoudnessSummary(text);
   const shortTermLoudness: { atUs: string; lufs: number }[] = [];
+  const finalBucket = (durationUs - 1n) / 1000000n;
+  let lastAt = 0n;
   let lastBucket = -1n;
   for (const line of text.split("\n")) {
     const match = /\bt:\s*(\S+).*\bS:\s*(\S+)\s+I:/.exec(line);
     if (!match) continue;
     const at = decimalSecondsUs(match[1]!);
     if (at < 0n || at > durationUs) throw new Error("Invalid short-term time.");
-    const bucket = at / 1000000n;
+    // Forward-only time inside the duration is what bounds the number of points.
+    if (at < lastAt) throw new Error("Unordered short-term output.");
+    lastAt = at;
+    const started = at / 1000000n;
+    const bucket = started > finalBucket ? finalBucket : started;
     if (bucket !== lastBucket) {
       shortTermLoudness.push({ atUs: at.toString(), lufs: measurement(match[2], -200, 100) });
       lastBucket = bucket;
@@ -99,6 +113,7 @@ export function parseLoudness(
   }
   if (durationUs >= 100000n && shortTermLoudness.length === 0)
     throw new Error("Missing short-term loudness measurements.");
+  // The analyzer validates the duration first; this holds for any other caller.
   if (shortTermLoudness.length > 1800) throw new Error("Unbounded short-term output.");
   return { loudness, shortTermLoudness };
 }
