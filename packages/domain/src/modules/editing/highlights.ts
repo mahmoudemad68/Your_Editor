@@ -25,7 +25,6 @@ const MAX_WORDS = 54_000;
 const BUCKETS = 400n;
 const HOOK_ATTEMPTS = 5;
 const PARTIAL_ATTEMPTS = 50;
-const SHORTEN_SLACK_US = 2_500_000n;
 /** A new cut has to be worth a quarter of a second of perfectly scored speech. */
 const CUT_PENALTY = 1000n * 250_000n;
 
@@ -124,6 +123,44 @@ interface Range {
   readonly to: number;
 }
 
+/** First index in [from, to) where `test` holds, or `to`. It has to stay true after that. */
+function firstWhere(from: number, to: number, test: (index: number) => boolean): number {
+  let low = from,
+    high = to;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (test(mid)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+/**
+ * Index of the largest value in [from, to): the first one or the last one when several are equal.
+ * A long sentence can need one split per word, so each split must not read the whole sentence.
+ */
+function largestIn(values: readonly bigint[]) {
+  const table = (keepsLeft: (left: bigint, right: bigint) => boolean) => {
+    const levels = [Int32Array.from(values, (_, i) => i)];
+    for (let width = 1; 2 * width <= values.length; width *= 2) {
+      const half = levels.at(-1)!;
+      levels.push(
+        Int32Array.from({ length: values.length - 2 * width + 1 }, (_, i) => {
+          const left = half[i]!,
+            right = half[i + width]!;
+          return keepsLeft(values[left]!, values[right]!) ? left : right;
+        }),
+      );
+    }
+    return (from: number, to: number) => {
+      const level = 31 - Math.clz32(to - from),
+        left = levels[level]![from]!,
+        right = levels[level]![to - 2 ** level]!;
+      return keepsLeft(values[left]!, values[right]!) ? left : right;
+    };
+  };
+  return { first: table((a, b) => a >= b), last: table((a, b) => a > b) };
+}
+
 /**
  * Sentence-level candidate units. A unit ends at sentence punctuation or at a clear pause. A long
  * sentence is divided at its widest word gap and a very short one joins its neighbour. Units are
@@ -161,6 +198,7 @@ export function segmentHighlightUnits(
   const longest = min(MAX_SENTENCE_US, targetUs / 2n);
   const divided: Range[] = [];
   const pending = sentences.reverse();
+  let widestGap: ReturnType<typeof largestIn> | undefined;
   while (pending.length) {
     const r = pending.pop()!;
     if (span(r) <= longest || r.from === r.to) {
@@ -170,24 +208,21 @@ export function segmentHighlightUnits(
     // Widest gap, then nearest to the middle, away from the edges so no fragment is left over.
     const middle = words[r.from]!.startUs + span(r) / 2n,
       margin = span(r) / 4n;
-    let best = r.from,
-      bestCentral = false;
-    const distance = (i: number) => {
-      const d = words[i]!.endUs - middle;
-      return d < 0n ? -d : d;
-    };
-    for (let i = r.from; i < r.to; i++) {
-      const central = distance(i) <= margin;
-      if (
-        i === r.from ||
-        (central && !bestCentral) ||
-        (central === bestCentral &&
-          (gapAfter(i) > gapAfter(best) ||
-            (gapAfter(i) === gapAfter(best) && distance(i) < distance(best))))
-      ) {
-        best = i;
-        bestCentral = central;
-      }
+    const endsFrom = (time: bigint, from: number, to: number) =>
+      firstWhere(from, to, (i) => words[i]!.endUs >= time);
+    let low = endsFrom(middle - margin, r.from, r.to),
+      high = endsFrom(middle + margin + 1n, low, r.to);
+    if (low === high) [low, high] = [r.from, r.to];
+    widestGap ??= largestIn(words.slice(0, -1).map((_, i) => gapAfter(i)));
+    // Of equal gaps, the last one before the middle and the first one after it are the nearest.
+    const center = endsFrom(middle, low, high),
+      before = center > low ? widestGap.last(low, center) : null,
+      after = center < high ? widestGap.first(center, high) : null;
+    let best = (before ?? after)!;
+    if (before !== null && after !== null) {
+      const wider = gapAfter(after) - gapAfter(before),
+        nearer = middle - words[before]!.endUs - (words[after]!.endUs - middle);
+      if (wider > 0n || (wider === 0n && nearer > 0n)) best = after;
     }
     pending.push({ from: best + 1, to: r.to }, { from: r.from, to: best });
   }
@@ -282,6 +317,22 @@ function cutPoints(source: HighlightSource, r: Range): { startUs: bigint; endUs:
   return { startUs, endUs: last };
 }
 
+type RunLength = (from: number, to: number) => bigint;
+/** Duration of the piece that holds the words `from` to `to`. The search asks for the same few
+ * pieces again and again, so each one is worked out once. */
+function runLengths(source: HighlightSource): RunLength {
+  const known = new Map<number, bigint>();
+  return (from, to) => {
+    const key = from * MAX_WORDS + to;
+    let length = known.get(key);
+    if (length === undefined) {
+      const { startUs, endUs } = cutPoints(source, { from, to });
+      known.set(key, (length = endUs - startUs));
+    }
+    return length;
+  };
+}
+
 interface Choice {
   readonly unit: HighlightUnit;
   /** Last word that is kept; earlier than the unit's own last word when it is shortened. */
@@ -363,6 +414,7 @@ export function selectHighlights(
     .slice(0, HOOK_ATTEMPTS);
 
   let crowded = false;
+  const length = runLengths(source);
   const finish = (choices: readonly Choice[]) => {
     const result = piecesOf(source, choices);
     if (!fits(result.durationUs)) return null;
@@ -373,7 +425,7 @@ export function selectHighlights(
     return { ok: true as const, ...result };
   };
   const searched = hooks.map((hook) => {
-    const found = search(source, units, hook, quality, maxUs);
+    const found = search(source.words, length, units, hook, quality, maxUs);
     crowded ||= found.crowded;
     return { hook, states: found.states };
   });
@@ -396,19 +448,24 @@ export function selectHighlights(
       .slice(0, PARTIAL_ATTEMPTS);
     for (const state of nearest) {
       const whole = choicesOf(state, hook),
-        used = new Set(whole.map((c) => c.unit.index));
-      for (const unit of byQuality.filter((u) => !used.has(u.index)))
-        for (let to = unit.lastWord - 1; to >= unit.firstWord; to--) {
-          // Padding and a joined pause change this estimate by less than the slack.
-          const estimate = state.totalUs + source.words[to]!.endUs - unit.startUs;
-          if (estimate > maxUs + SHORTEN_SLACK_US) continue;
-          if (estimate + SHORTEN_SLACK_US < minUs) break;
-          const body = [...whole.slice(1), { unit, to, role: "body" as const }].sort(
-            (a, b) => a.unit.index - b.unit.index,
-          );
-          const result = finish([whole[0]!, ...body]);
-          if (result) return result;
+        insertion = insertionsInto(source.words, length, state, whole);
+      for (const unit of byQuality) {
+        const found = insertion(unit);
+        if (!found || unit.firstWord === unit.lastWord) continue;
+        // A later last word always gives a longer result, so the latest one that fits is found
+        // by bisection. That word is the only candidate: an earlier one only removes speech.
+        const lasts = (to: number) => found.fixedUs + length(found.from, to),
+          to = firstWhere(unit.firstWord, unit.lastWord, (i) => lasts(i) > maxUs) - 1;
+        if (to < unit.firstWord || lasts(to) < minUs) continue;
+        if (found.pieces > HIGHLIGHT_MAX_PIECES) {
+          crowded = true;
+          continue;
         }
+        const choices = [...whole];
+        choices.splice(found.at, 0, { unit, to, role: "body" });
+        const result = finish(choices);
+        if (result) return result;
+      }
     }
   }
   return refuse(crowded ? "too_many_cuts" : "no_feasible_selection", targetUs, availableUs);
@@ -421,19 +478,65 @@ function choicesOf(state: State, hook: HighlightUnit): Choice[] {
   return [{ unit: hook, to: hook.lastWord, role: "hook" }, ...body];
 }
 
+/**
+ * What a shortened unit does to a set of whole units, without building the pieces again. The new
+ * duration is `fixedUs` plus the length of the piece that ends with the unit. A shortened unit
+ * never joins the unit after it, because its own last words lie between them.
+ */
+function insertionsInto(
+  words: readonly HighlightWord[],
+  length: RunLength,
+  state: State,
+  whole: readonly Choice[],
+) {
+  // First word of the uninterrupted piece that each choice belongs to.
+  const runFrom: number[] = [];
+  whole.forEach(({ unit }, i) => {
+    const previous = whole[i - 1];
+    runFrom.push(
+      previous && joins(words, previous.to, unit.firstWord) ? runFrom[i - 1]! : unit.firstWord,
+    );
+  });
+  const hook = whole[0]!,
+    next = whole[1];
+  // Only the opening piece can be divided: its second unit may follow the hook in the source
+  // while an earlier unit comes between them in the output.
+  let dividedUs = 0n;
+  const divisible = next !== undefined && runFrom[1] === runFrom[0];
+  if (divisible) {
+    const to = whole[runFrom.lastIndexOf(runFrom[0]!)]!.to;
+    dividedUs =
+      length(hook.unit.firstWord, hook.to) +
+      length(next.unit.firstWord, to) -
+      length(hook.unit.firstWord, to);
+  }
+  return (unit: HighlightUnit) => {
+    const at = firstWhere(1, whole.length, (i) => whole[i]!.unit.index >= unit.index);
+    if (unit === hook.unit || whole[at]?.unit === unit) return null;
+    const previous = whole[at - 1]!,
+      joined = joins(words, previous.to, unit.firstWord),
+      divided = divisible && at === 1,
+      from = joined ? runFrom[at - 1]! : unit.firstWord;
+    return {
+      at,
+      from,
+      fixedUs:
+        state.totalUs - (joined ? length(from, previous.to) : 0n) + (divided ? dividedUs : 0n),
+      pieces: state.pieces + (joined ? 0 : 1) + (divided ? 1 : 0),
+    };
+  };
+}
+
 /** Bounded knapsack over the units in source order. Durations are exact; only pruning is coarse. */
 function search(
-  source: HighlightSource,
+  words: readonly HighlightWord[],
+  length: RunLength,
   units: readonly HighlightUnit[],
   hook: HighlightUnit,
   quality: (u: HighlightUnit) => bigint,
   maxUs: bigint,
 ): { readonly states: readonly State[]; readonly crowded: boolean } {
   let crowded = false;
-  const length = (r: Range) => {
-    const c = cutPoints(source, r);
-    return c.endUs - c.startUs;
-  };
   const worth = (u: HighlightUnit) => quality(u) * (u.endUs - u.startUs);
   const opening = { from: hook.firstWord, to: hook.lastWord };
   const start: State = {
@@ -441,7 +544,7 @@ function search(
     unit: hook,
     closedUs: 0n,
     run: opening,
-    totalUs: length(opening),
+    totalUs: length(opening.from, opening.to),
     value: worth(hook),
     pieces: 1,
   };
@@ -449,22 +552,23 @@ function search(
   let states: State[] = [start];
   for (const unit of units) {
     if (unit === hook) continue;
-    const kept = new Map<string, State>();
+    const kept = new Map<number, State>(),
+      unitWorth = worth(unit);
     const keep = (s: State) => {
       // States that the next unit can extend are not interchangeable with the others.
-      const open = s === start ? "start" : s.run.to === unit.lastWord ? "open" : "closed";
-      const key = `${(s.totalUs * BUCKETS) / maxUs}:${open}`,
+      const open = s === start ? 0 : s.run.to === unit.lastWord ? 1 : 2;
+      const key = 3 * Number((s.totalUs * BUCKETS) / maxUs) + open,
         current = kept.get(key);
       if (!current || s.value > current.value) kept.set(key, s);
     };
     for (const s of states) {
       keep(s);
-      const extended = joins(source.words, s.run.to, unit.firstWord);
+      const extended = joins(words, s.run.to, unit.firstWord);
       const run = extended
         ? { from: s.run.from, to: unit.lastWord }
         : { from: unit.firstWord, to: unit.lastWord };
       const closedUs = extended ? s.closedUs : s.totalUs,
-        totalUs = closedUs + length(run),
+        totalUs = closedUs + length(run.from, run.to),
         pieces = s.pieces + (extended ? 0 : 1);
       if (pieces > HIGHLIGHT_MAX_PIECES) crowded = true;
       else if (totalUs <= maxUs)
@@ -474,7 +578,7 @@ function search(
           closedUs,
           run,
           totalUs,
-          value: s.value + worth(unit) - (extended ? 0n : CUT_PENALTY),
+          value: s.value + unitWorth - (extended ? 0n : CUT_PENALTY),
           pieces,
         });
     }

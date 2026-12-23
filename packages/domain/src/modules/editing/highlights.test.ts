@@ -358,6 +358,84 @@ test("every accepted selection keeps the duration, word and hook rules", () => {
   assert(accepted > 40, `only ${accepted} cases were accepted`);
 }, 30_000);
 
+test("a long sentence is divided near its middle, or anywhere when one word covers the middle", () => {
+  const words: HighlightWord[] = [];
+  let at = 0n;
+  const add = (wordUs: bigint, gapUs: bigint, end = "") => {
+    words.push({ text: `w${end}`, startUs: at, endUs: at + wordUs });
+    at += wordUs + gapUs;
+  };
+  // No word ends near the middle, so the widest gap of the whole sentence is used.
+  add(1_300_000n, 600_000n);
+  add(12n * S, 100_000n);
+  add(1_300_000n, 900_000n, ".");
+  // Equal gaps: the one nearest to the middle is used.
+  for (let i = 0; i < 12; i++) add(1_300_000n, 50_000n);
+  const source = { words, window: { startUs: 0n, endUs: at }, frameRate: fps };
+  assert.deepEqual(
+    unitsOf(source, 30n * S).map((u) => [u.firstWord, u.lastWord]),
+    [
+      [0, 0],
+      [1, 2],
+      [3, 8],
+      [9, 14],
+    ],
+  );
+});
+
+test("the worst cases at the tool limits stay far below the tool timeout and the run lease", () => {
+  // Selection cannot be interrupted: the tool has 10 s and the run lease lasts 5 s. These inputs
+  // took 4 to 66 s before the searches were bounded, and now take about 0.2 s.
+  const limitMs = 2_000;
+  const timed = (name: string, work: () => string, expected: string) => {
+    const started = performance.now(),
+      outcome = work(),
+      tookMs = performance.now() - started;
+    assert.equal(outcome, expected, name);
+    assert(tookMs < limitMs, `${name} took ${Math.round(tookMs)} ms`);
+  };
+  const select = (source: HighlightSource, targetUs: bigint, maxUnits = 240) => {
+    const scores = Array.from({ length: unitsOf(source, targetUs, maxUnits).length }, (_, i) =>
+      score(i, (i * 37) % 101, (i * 53) % 101, (i * 71) % 101),
+    );
+    return () => {
+      const result = selectHighlights(source, { targetUs, maxUnits, scores });
+      if (result.ok) assertAcceptable({ ...source, words: [] }, targetUs, result);
+      return result.ok ? "ok" : result.refusal.code;
+    };
+  };
+  const dense = (sentences: number, words: number, wordUs: bigint, pauseUs = 1_500_000n) =>
+    sourceOf(
+      Array.from({ length: sentences }, () => ({ words, wordUs, gapUs: 0n, pauseUs })),
+      frameRate(30n, 1n),
+    );
+  // Every set of whole units needs too many cuts, so each shortened unit is considered.
+  timed("loop limit", select(dense(150, 40, 30_000n), 144n * S, 150), "too_many_cuts");
+  timed("tool limit", select(dense(240, 40, 30_000n), 144n * S), "too_many_cuts");
+  timed("word limit", select(dense(240, 225, 6_000n), 144n * S), "ok");
+  timed("one uninterrupted talk", select(dense(240, 12, 200_000n, 300_000n), 600n * S), "ok");
+
+  // One sentence of 54,000 words around a very long one. Each split removes a single word.
+  const words: HighlightWord[] = [];
+  let at = 0n;
+  for (let i = 53_998n; i > 0n; i--) {
+    words.push({ text: "w", startUs: at, endUs: at + 1n });
+    at += 1n + i;
+  }
+  words.push({ text: "w", startUs: at, endUs: at * 4n });
+  at *= 4n;
+  words.push({ text: "w.", startUs: at, endUs: at + 300_000n });
+  const source = { words, window: { startUs: 0n, endUs: at + S }, frameRate: fps };
+  timed(
+    "sentence limit",
+    () => {
+      const result = segmentHighlightUnits(source, { targetUs: 30n * S, maxUnits: 240 });
+      return result.ok ? "ok" : result.refusal.code;
+    },
+    "ok",
+  );
+}, 60_000);
+
 test("a half-hour source is selected in bounded time", () => {
   const source = sourceOf(Array.from({ length: 400 }, () => ({ words: 12 })));
   const targetUs = 60n * S,
