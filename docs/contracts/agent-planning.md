@@ -203,17 +203,25 @@ replay-only gate as a trim or split run, and it needs no migration. It is grante
    capabilities `highlights` and `render`. A transcript is required.
 2. The loop reads the persisted word timings of the clip's source and divides them into
    numbered sentence units. An impossible request stops with `CAPABILITY_UNAVAILABLE`
-   before any model call. The reason code goes to the worker log.
+   before any model call. The reason code goes to the worker log. A completed analysis
+   without a recognized word is refused as `no_transcript`.
 3. `EditPlan@1.1.0` has exactly one step. It names the clip, the stored duration and the
    tool, and it has no time field. The plan request holds the run context, which includes
    word timings.
 4. The model scores the units in batches: relevance, clarity and hook from 0 to 100, with
    a short rationale. A scoring request holds unit numbers, text and lengths, and no
    timestamps. A reply that does not cover exactly the requested units is refused whole.
+   A batch is limited by the reply size and by the provider's context window, with the same
+   byte estimate that the provider port checks. When the calls left after one plan and one
+   repair cannot cover every batch, the run is refused as `source_too_long` in step 2.
 5. Deterministic code selects the units. The result is within 10% of the target, opens
    with one of the five strongest hooks, keeps the other units in source order and cuts
-   only between words. A unit is shortened at a word boundary only when no set of whole
-   units fits. When no result meets these rules, the run stops with the same code as in
+   only between words. Each piece begins on a composition frame, so the renderer trims
+   nothing from its first word, and it grows into the silence beside it to last a whole
+   number of frames. Without that room the timeline has a gap of less than one frame
+   before the next piece. The renderer shows no blank frame there, but a render through
+   Remotion can play that part of a frame past the cut. A unit is shortened at a word
+   boundary only when no set of whole units fits. When no result meets these rules, the run stops with the same code as in
    step 2.
 6. The tool repeats that selection from the scores. It proposes one or more `InsertClip`
    commands followed by one `DeleteRange` from zero. `finishStep` accepts no other shape
