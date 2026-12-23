@@ -2,14 +2,18 @@
 
 import base64
 import codecs
+import hashlib
+import importlib.util
 import io
 import json
 import random
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,6 +23,40 @@ REPORT_PREFIX = "Artifact credential audit failed: "
 KNOWN = "only-a-fake-audit-canary +/?!"
 USERINFO = "fake-audit-role:fake-audit-pass"
 URI = "postgres" + "://" + USERINFO + "@fixture.invalid/db"
+
+# No URL here until the projection drops the bytes between its characters.
+PROJECTION_ONLY = b"mo\xffck:\xfe//recording@frame/"
+# Its compressed random pixels form "scheme://user@" once the projection drops bytes.
+NOISY_PIXEL_SEED = 147
+
+
+def png_chunk(chunk_type, payload):
+    return (
+        struct.pack(">I", len(payload))
+        + chunk_type
+        + payload
+        + struct.pack(">I", zlib.crc32(chunk_type + payload))
+    )
+
+
+def png(*extra_chunks, image_data=None, trailing=b"", size=(1, 1)):
+    header = struct.pack(">IIBBBBB", *size, 8, 2, 0, 0, 0)
+    if image_data is None:
+        image_data = zlib.compress(b"\0\0\0\0")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + b"".join(png_chunk(*extra) for extra in extra_chunks)
+        + png_chunk(b"IDAT", image_data)
+        + png_chunk(b"IEND", b"")
+        + trailing
+    )
+
+
+def noisy_png(seed=NOISY_PIXEL_SEED, trailing=b""):
+    source = random.Random(seed)
+    rows = b"".join(b"\0" + source.randbytes(600) for _ in range(200))
+    return png(image_data=zlib.compress(rows, 1), size=(200, 200), trailing=trailing)
 
 
 def archive(name, body):
@@ -265,6 +303,289 @@ class ArtifactAuditRegression(unittest.TestCase):
         self.assertEqual(
             sum(finding["count"] for finding in report["findings"]), report["secret"]
         )
+
+    def assert_passes(self, name, payload):
+        result = run_audit(SCRIPT, name, payload)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        report = json.loads(result.stdout.partition(" ")[2])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["locations"], [])
+
+    def assert_located(self, report, payload, offset, name="capture.png"):
+        digest = hashlib.sha256(payload).hexdigest()
+        name_digest = hashlib.sha256(name.encode()).hexdigest()
+        self.assertTrue(report["locations"])
+        for location in report["locations"]:
+            self.assertEqual(location["fileSha256"], digest)
+            self.assertEqual(location["entryNameSha256"], name_digest)
+        self.assertIn(offset, {place["offset"] for place in report["locations"]})
+
+    def test_png_text_chunk_credentials_are_found(self):
+        uri = URI.encode()
+        packed = zlib.compress(uri)
+        cases = {
+            "tEXt": ((b"tEXt", b"Comment\0" + uri), "png_metadata_projection"),
+            "zTXt": ((b"zTXt", b"Comment\0\0" + packed), "png_compressed_"),
+            "iTXt plain": (
+                (b"iTXt", b"Comment\0\0\0en\0\0" + uri),
+                "png_metadata_projection",
+            ),
+            "iTXt compressed": (
+                (b"iTXt", b"Comment\0\1\0en\0\0" + packed),
+                "png_compressed_",
+            ),
+            "iCCP": ((b"iCCP", b"Profile\0\0" + packed), "png_compressed_"),
+            "private chunk": ((b"quAL", uri), "png_metadata_projection"),
+        }
+        for label, (extra, scan_path) in cases.items():
+            with self.subTest(chunk=label):
+                payload = png(extra)
+                report = self.assert_blocked(
+                    "capture.png", payload, redacted=(URI, USERINFO)
+                )
+                self.assertGreater(report["db_credentials"], 0)
+                self.assertEqual(
+                    {finding["detector"] for finding in report["findings"]},
+                    {"url_userinfo"},
+                )
+                self.assertTrue(
+                    any(
+                        finding["scanPath"].startswith(scan_path)
+                        for finding in report["findings"]
+                    )
+                )
+                compressed = scan_path == "png_compressed_"
+                self.assert_located(
+                    report,
+                    payload,
+                    payload.index(extra[0]) - 4
+                    if compressed
+                    else payload.index(USERINFO.encode()),
+                )
+
+    def test_png_compressed_text_gets_every_check(self):
+        for secret, known in ((KNOWN, (KNOWN,)), ("password=fake-audit-value", ())):
+            for encoding in ("utf-8", "utf-16-le"):
+                with self.subTest(known=bool(known), encoding=encoding):
+                    packed = zlib.compress(secret.encode(encoding))
+                    payload = png((b"zTXt", b"Comment\0\0" + packed))
+                    self.assert_blocked("capture.png", payload, known, (secret,))
+
+    def test_png_compressed_text_is_found_in_other_carriers(self):
+        text_chunk = (b"zTXt", b"Comment\0\0" + zlib.compress(URI.encode()))
+        payload = png(text_chunk)
+        nested = png((b"zTXt", b"Comment\0\0" + zlib.compress(payload)))
+        cases = {
+            "renamed.bin": payload,
+            "trace.zip": archive("resources/0123", payload),
+            "body.json": json.dumps(
+                {"body": base64.b64encode(payload).decode()}
+            ).encode(),
+            "nested.png": nested,
+            "polyglot.png": payload + archive("clean.txt", b"clean"),
+            "truncated.png": payload[:-20],
+            "bad-crc.png": payload.replace(b"zTXtComment", b"zTXtcomment"),
+        }
+        for name, raw in cases.items():
+            with self.subTest(name=name):
+                report = self.assert_blocked(name, raw, redacted=(URI, USERINFO))
+                self.assertGreater(report["db_credentials"], 0)
+
+    def test_png_trailing_data_is_found(self):
+        cases = {
+            "plain": (URI.encode(), USERINFO.encode()),
+            "utf-16-le": (URI.encode("utf-16-le"), USERINFO.encode("utf-16-le")),
+            "utf-16-be": (URI.encode("utf-16-be"), USERINFO.encode("utf-16-be")[1:]),
+            "projection only": (PROJECTION_ONLY, b"recording@"),
+        }
+        for label, (trailing, matched) in cases.items():
+            with self.subTest(trailing=label):
+                payload = noisy_png(trailing=b"\n" + trailing)
+                report = self.assert_blocked(
+                    "capture.png", payload, redacted=(URI, USERINFO, "recording@frame")
+                )
+                self.assertIn(
+                    ("url_userinfo", "png_metadata_projection"),
+                    {(f["detector"], f["scanPath"]) for f in report["findings"]},
+                )
+                self.assert_located(report, payload, payload.index(matched))
+
+    def test_png_utf16_metadata_is_found_by_projection(self):
+        for encoding in ("utf-16-le", "utf-16-be"):
+            for chunk_type in (b"tEXt", b"eXIf"):
+                with self.subTest(encoding=encoding, chunk=chunk_type):
+                    payload = png((chunk_type, b"Comment\0" + URI.encode(encoding)))
+                    report = self.assert_blocked(
+                        "capture.png", payload, redacted=(URI, USERINFO)
+                    )
+                    self.assertIn(
+                        "png_metadata_projection",
+                        {finding["scanPath"] for finding in report["findings"]},
+                    )
+
+    def test_png_image_data_is_still_checked(self):
+        # Stored, not deflated, so the pixels appear as written in the file.
+        for label, pixels, known in (
+            ("plain url", URI.encode(), ()),
+            ("utf-16 url", URI.encode("utf-16-le"), ()),
+            ("known secret", KNOWN.encode(), (KNOWN,)),
+            ("assignment", b"password=fake-audit-value", ()),
+            ("split assignment", b"pass\xffword=\xfefake-audit-value", ()),
+        ):
+            with self.subTest(pixels=label):
+                payload = png(image_data=zlib.compress(b"\0" + pixels, 0))
+                self.assert_blocked(
+                    "capture.png", payload, known, (URI, USERINFO, "fake-audit-value")
+                )
+
+    def test_random_pixel_png_without_credentials_passes(self):
+        payload = noisy_png()
+        self.assert_passes("capture.png", payload)
+        self.assert_passes("trace.zip", archive("resources/0123", payload))
+        for seed in range(5):
+            with self.subTest(seed=seed):
+                self.assert_passes("capture.png", noisy_png(seed))
+
+    def test_malformed_png_keeps_every_check(self):
+        # Same pixels as the passing image, so only validity decides the outcome.
+        valid = noisy_png()
+        header_end = valid.index(b"IDAT") - 4
+        idat_end = valid.index(b"IEND") - 4
+        pixels = valid[header_end + 8 : idat_end - 4]
+        bad_crc = bytearray(valid)
+        bad_crc[idat_end - 1] ^= 1
+        cases = {
+            "image crc": bytes(bad_crc),
+            "end crc": valid[:-1] + b"\0",
+            "no end": valid[:idat_end],
+            "truncated image": valid[: idat_end - 5],
+            "signature": b"\x88" + valid[1:],
+            "no header": valid[:8] + valid[header_end:],
+            "chunk type": valid.replace(b"IDAT", b"ID\0T"),
+            "length": valid[:header_end] + b"\xff" + valid[header_end + 1 :],
+            "non-empty end": valid[:idat_end] + png_chunk(b"IEND", b"x"),
+            # Correct CRCs around data that is not one whole zlib stream.
+            "partial pixels": png(image_data=pixels[:-4], size=(200, 200)),
+            "data after pixels": png(
+                image_data=zlib.compress(b"\0\0\0\0") + PROJECTION_ONLY
+            ),
+            "not pixels": png(image_data=PROJECTION_ONLY),
+        }
+        for label, payload in cases.items():
+            with self.subTest(damage=label):
+                report = self.assert_blocked(
+                    "capture.png", payload, redacted=("recording@frame",)
+                )
+                self.assertEqual(
+                    [(f["detector"], f["scanPath"]) for f in report["findings"]],
+                    [("url_userinfo", "ascii_projection")],
+                )
+
+    def test_unreadable_png_compressed_chunks_fail_closed(self):
+        packed = zlib.compress(b"synthetic comment")
+        cases = {
+            "corrupt": (b"zTXt", b"Comment\0\0" + packed[:4] + b"\xff" + packed[5:]),
+            "truncated": (b"zTXt", b"Comment\0\0" + packed[:-1]),
+            "empty": (b"zTXt", b"Comment\0\0"),
+            "extra data": (b"iCCP", b"Profile\0\0" + packed + packed),
+            "method": (b"zTXt", b"Comment\0\1" + packed),
+            "separator": (b"zTXt", b"Comment"),
+            "text flag": (b"iTXt", b"Comment\0\2\0\0\0" + packed),
+            "text method": (b"iTXt", b"Comment\0\1\1\0\0" + packed),
+            "text fields": (b"iTXt", b"Comment\0\1\0en"),
+        }
+        for label, extra in cases.items():
+            with self.subTest(chunk=label):
+                payload = png(extra)
+                report = self.assert_blocked("capture.png", payload)
+                self.assertEqual(
+                    [(f["detector"], f["scanPath"]) for f in report["findings"]],
+                    [("png_chunk_unreadable", "png_chunk")],
+                )
+                self.assert_located(report, payload, payload.index(extra[0]) - 4)
+
+    def test_png_decompression_bombs_fail_closed(self):
+        megabyte = 1024 * 1024
+        # Compresses less than 100 times, so only the absolute size limit applies.
+        filler = random.Random(7).randbytes(megabyte // 64)
+        cases = {
+            "ratio": (b"zTXt", b"Comment\0\0" + zlib.compress(bytes(megabyte))),
+            "size": (b"iCCP", b"Profile\0\0" + zlib.compress(filler * 260)),
+        }
+        for label, extra in cases.items():
+            with self.subTest(limit=label):
+                payload = png(extra)
+                report = self.assert_blocked("capture.png", payload)
+                self.assertEqual(
+                    [(f["detector"], f["scanPath"]) for f in report["findings"]],
+                    [("png_chunk_limit", "png_chunk")],
+                )
+                self.assert_located(report, payload, payload.index(extra[0]) - 4)
+
+    def audit_with_limit(self, limit, value, payload):
+        # Reaching the real totals would take a test many seconds.
+        spec = importlib.util.spec_from_file_location("artifact_audit", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertGreater(getattr(module, limit), value)
+        setattr(module, limit, value)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "capture.png").write_bytes(payload)
+            with self.assertRaises(module.AuditFailure) as failure:
+                module.audit(Path(tmp))
+        report = json.loads(str(failure.exception).removeprefix(REPORT_PREFIX))
+        return [(f["detector"], f["scanPath"]) for f in report["findings"]]
+
+    def test_png_chunks_share_the_expanded_byte_budget(self):
+        extra = (b"zTXt", b"Comment\0\0" + zlib.compress(b"synthetic " * 60))
+        self.assertEqual(
+            self.audit_with_limit("MAX_EXPANDED_BYTES", 1000, png(extra, extra)),
+            [("png_chunk_limit", "png_chunk")],
+        )
+
+    def test_png_image_data_bomb_keeps_every_check(self):
+        self.assertEqual(
+            self.audit_with_limit("MAX_PNG_PIXEL_BYTES", 100_000, noisy_png()),
+            [("url_userinfo", "ascii_projection")],
+        )
+
+    def test_locations_identify_the_file_without_its_contents(self):
+        lead = "é\x1b[31m ".encode() + b"\xff\xe2\x82 status=ok\n"
+        scheme = URI.index(USERINFO)
+        for name, payload, offset in (
+            ("plain.log", lead + URI.encode(), len(lead) + scheme),
+            ("bom.txt", codecs.BOM_UTF8 + lead + URI.encode(), 3 + len(lead) + scheme),
+            (
+                "wide.txt",
+                codecs.BOM_UTF16_LE + ("é\n" + URI).encode("utf-16-le"),
+                6 + 2 * scheme,
+            ),
+            ("line.jsonl", b'{"ok":1}\n' + json.dumps({"m": URI}).encode(), 9),
+        ):
+            with self.subTest(name=name):
+                report = self.assert_blocked(name, payload, redacted=(URI, USERINFO))
+                self.assert_located(report, payload, offset, name)
+                self.assertEqual(report["locationsOmitted"], 0)
+                self.assertEqual(
+                    {place["offset"] for place in report["locations"]}, {offset}
+                )
+
+        # A decoded body may be only the credential, so its digest is not reported.
+        body = json.dumps({"body": base64.b64encode(URI.encode()).decode()}).encode()
+        report = self.assert_blocked(
+            "body.json", body, redacted=(hashlib.sha256(URI.encode()).hexdigest(),)
+        )
+        self.assert_located(report, body, 0, "body.json")
+
+        payload = (URI + "\n").encode() * 50
+        report = self.assert_blocked("many.log", payload, redacted=(URI, USERINFO))
+        self.assertEqual(len(report["locations"]), 20)
+        self.assertEqual(report["locationsOmitted"], report["secret"] - 20)
+
+    def test_credential_in_a_name_is_reported_without_an_offset(self):
+        name = "password=fake-audit-name.log"
+        report = self.assert_blocked(name, b"clean", redacted=(name, "fake-audit-name"))
+        self.assert_located(report, b"clean", None, name)
 
     def test_clean_evidence_passes(self):
         result = run_audit(SCRIPT, "services.log", b"status=503 stage=upload")
