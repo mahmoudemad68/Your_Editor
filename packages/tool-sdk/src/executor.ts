@@ -9,6 +9,7 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
+import { REVIEWED_TOOLS, argumentReferences } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
 export interface ToolCall {
@@ -273,6 +274,8 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
+      await withAbort(this.authorizeAssets(tool, call, input), controller.signal);
+      if (controller.signal.aborted) throw controller.signal.reason;
       if (this.active >= this.maximumConcurrency) throw new ToolError("capacity_exceeded");
       this.active++;
       occupied = true;
@@ -361,6 +364,24 @@ export class ToolExecutor {
     // waited cannot replace the durable decision, so this stays outside the abort handler.
     const code = closed.code ?? "execution_failed";
     throw new ToolError(code, `Tool execution ${id}: ${code}`);
+  }
+  /** Refuses an asset of another project before anything is reserved, started or queued. The
+   * argument paths come from the reviewed list, so a tool outside it is not covered here. */
+  private async authorizeAssets(
+    tool: RegisteredTool,
+    call: ToolCall,
+    input: unknown,
+  ): Promise<void> {
+    if (!REVIEWED_TOOLS.has(`${tool.manifest.name}@${tool.manifest.version}`)) return;
+    for (const id of argumentReferences(tool, input).asset)
+      await this.authority.authorize(
+        {
+          callerId: call.callerId,
+          projectId: call.projectId,
+          resource: { kind: "asset", id },
+        },
+        ["project.read", "asset.read"],
+      );
   }
   private emit(record: ExecutionRecord): void {
     try {
