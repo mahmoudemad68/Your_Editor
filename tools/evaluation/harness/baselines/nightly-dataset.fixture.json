@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": { "id": "nightly-dataset", "version": "1.0.0" },
+  "planner": { "kind": "fixture", "modelId": "fixture-planner" },
+  "createdFrom": {
+    "commit": "9c0b207f39b9299d907c3963e6ceb359d1b4c434",
+    "generatedAt": "2026-12-23T18:02:09.050Z"
+  },
+  "items": {
+    "commons-148215183": {
+      "identitySha256": "4e185c50eea23c8d78c920f8a4bff983f3a0977a7d335f55c4176e24f2ac38db",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "commons-161311468": {
+      "identitySha256": "5fba693c881f68411d1affe2cd97156f0faf46f745d41d329f598d882717c1ff",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "commons-165959826": {
+      "identitySha256": "a72f600536c55469e936375b9e20240f66d2d14f21ab70c505a411d41cc35c73",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "commons-28956463": {
+      "identitySha256": "3975817f1c74039e0fd3827085ca463378d71e052aa579d282fc7452410b4036",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "MEASURED", "value": 0.16599371915657246 },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "commons-7740925": {
+      "identitySha256": "5a7300ca9eb5c7cffe1bbafbc501d41c31dbfe9123a5ed4cd0bba3ef655eb7a1",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "commons-82236797": {
+      "identitySha256": "a2a8e34faff542072797c663afd25afbd74424277de9abaa74e14beb2a15445c",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "MEASURED", "value": 0.24762872628726287 },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    }
+  }
+}

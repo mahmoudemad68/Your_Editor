@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0.0",
+  "suite": { "id": "synthetic-fixtures", "version": "1.0.0" },
+  "planner": { "kind": "fixture", "modelId": "fixture-planner" },
+  "createdFrom": {
+    "commit": "9c0b207f39b9299d907c3963e6ceb359d1b4c434",
+    "generatedAt": "2026-12-23T18:03:00.892Z"
+  },
+  "items": {
+    "talking-head": {
+      "identitySha256": "3309486c7387b8ba3dcfa7b3fd317a00800e1f54d7a658bfbbc1c15cf30b2fdb",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "silence-gaps": {
+      "identitySha256": "2f0d452b9119cb5d6d6ce96d6e9452b897e9361456f18dca1b48cf02d8599704",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "MEASURED", "value": 1 },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "two-speakers": {
+      "identitySha256": "08f728c61095fb5adab4f158ca450a52dd80b4f565367713106e5b1ec428f529",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "variable-frame-rate": {
+      "identitySha256": "ac871df99e7ba59280849f7742348363080c213e8d0661e0f59b41b8b85dc8d7",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    },
+    "rotated-phone": {
+      "identitySha256": "b034e6f0dbf0c39670184dbf67694d257dfa67f031d57d2dd6b7713f0fd3eaa1",
+      "metrics": {
+        "render_success_rate": { "status": "MEASURED", "value": 1 },
+        "duration_accuracy": { "status": "MEASURED", "value": 1 },
+        "silence_removal_accuracy": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_wer": { "status": "NOT_AVAILABLE", "value": null },
+        "caption_sync_error": { "status": "NOT_AVAILABLE", "value": null },
+        "content_retention": { "status": "NOT_AVAILABLE", "value": null }
+      }
+    }
+  }
+}
