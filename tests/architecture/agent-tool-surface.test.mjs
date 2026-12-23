@@ -1,130 +1,329 @@
-/** US-319 T2. The reviewed tool list is checked at run time and in the tool-sdk unit tests. These
- * checks cover what a list cannot see: a tool defined or registered somewhere else, ambient
- * capabilities that need no import, and an agent path that skips the run guard. */
+/** US-319 T2. A tripwire for code review, not a sandbox. The reviewed tool list is what limits an
+ * agent run, and it is checked at run time and in the tool-sdk unit tests. These checks read the
+ * source text and make a change visible that such a list cannot see: a tool defined, registered or
+ * executed in a new place, and an ambient or imported capability that is new to the SDK. They do
+ * not follow values, so code that hides a name on purpose, or a change inside an already listed
+ * file, can still pass. See docs/security/agent-security-model.md. */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, normalize, resolve } from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "../..");
-const skipped = new Set(["node_modules", "dist", ".next", ".venv", "coverage"]);
-function productionSources(directory) {
+// Installed or generated. `pnpm test` builds the web tests into `dist-test` before it runs this file.
+const skipped = new Set(["node_modules", "dist", "dist-test", ".next", ".venv", "coverage"]);
+function readSources(directory) {
   return readdirSync(join(root, directory), { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) return skipped.has(entry.name) ? [] : productionSources(path);
-    return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$|\.d\.ts$/.test(entry.name)
+    if (entry.isDirectory()) return skipped.has(entry.name) ? [] : readSources(path);
+    return /\.[cm]?[jt]sx?$/.test(entry.name) &&
+      !/\.(?:test|spec)\.[cm]?[jt]sx?$|\.d\.[cm]?ts$/.test(entry.name)
       ? [{ file: path, source: readFileSync(join(root, path), "utf8") }]
       : [];
   });
 }
-function identifiers(source, visitor) {
-  const ast = ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest, true);
+const production = ["apps", "packages", "workers"].flatMap(readSources);
+const within = (...directories) =>
+  production.filter(({ file }) => directories.some((d) => file.startsWith(`${d}/`)));
+const byFile = (sources, scan) =>
+  Object.fromEntries(
+    sources.map((s) => [s.file, scan(s.source, s.file)]).filter(([, found]) => found.length > 0),
+  );
+const sorted = (found) => [...new Set(found)].sort();
+
+/** Nodes that exist at run time. Types and type-only imports are left out. */
+function runtimeNodes(ast) {
+  const nodes = [];
   const visit = (node) => {
-    visitor(node, ast);
+    if (
+      ts.isInterfaceDeclaration(node) ||
+      ts.isTypeAliasDeclaration(node) ||
+      (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) ||
+      ((ts.isImportClause(node) || ts.isImportSpecifier(node)) && node.isTypeOnly) ||
+      ((ts.isExportDeclaration(node) || ts.isExportSpecifier(node)) && node.isTypeOnly) ||
+      (ts.isHeritageClause(node) && node.token === ts.SyntaxKind.ImplementsKeyword)
+    )
+      return;
+    nodes.push(node);
     ts.forEachChild(node, visit);
   };
   visit(ast);
+  return nodes;
 }
-/** Classes that implement a tool, and calls that register one on a ToolRegistry. */
-function toolDefinitions({ source }) {
-  const found = new Set();
-  const usesRegistry = /\bToolRegistry\b/.test(source);
-  identifiers(source, (node, ast) => {
+const parse = (source, file = "source.ts") =>
+  ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+/** Run-time nodes that spell one of the names: an identifier in any position, or a string. */
+const mentions = (source, names, file) =>
+  runtimeNodes(parse(source, file)).filter(
+    (n) => (ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && names.includes(n.text),
+  );
+const filesThatMention = (sources, ...names) =>
+  sources.filter((s) => mentions(s.source, names, s.file).length > 0).map((s) => s.file);
+
+/** Classes that implement a tool, under any local name of the interface. */
+function toolClasses(source, file) {
+  const ast = parse(source, file);
+  const interfaces = /^I(?:Audio|Render|Vision|Transcription)?Tool$/;
+  const aliases = new Set();
+  const found = [];
+  const visit = (node) => {
+    if (ts.isImportSpecifier(node) && interfaces.test((node.propertyName ?? node.name).text))
+      aliases.add(node.name.text);
     if (
       ts.isHeritageClause(node) &&
       ts.isClassLike(node.parent) &&
-      node.types.some((t) =>
-        /^I(?:Audio|Render|Vision|Transcription)?Tool$/.test(t.expression.getText(ast)),
-      )
+      node.types.some(({ expression: e }) => {
+        const name = ts.isPropertyAccessExpression(e) ? e.name.text : e.getText(ast);
+        return interfaces.test(name) || aliases.has(name);
+      })
     )
-      found.add(node.parent.name?.text ?? "anonymous tool class");
-    if (
-      usesRegistry &&
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "register"
-    )
-      found.add("register");
-  });
-  return [...found].sort();
+      found.push(node.parent.name?.text ?? "anonymous tool class");
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  return sorted(found);
 }
-const ambient = new Set([
-  "fetch",
-  "WebSocket",
-  "EventSource",
-  "XMLHttpRequest",
-  "eval",
-  "Function",
-  "require",
-]);
-function ambientCapabilities(source) {
-  const found = new Set();
-  identifiers(source, (node) => {
-    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.expression) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) found.add("import()");
-      if (ts.isIdentifier(node.expression) && ambient.has(node.expression.text))
-        found.add(node.expression.text);
+/** Uses of a member named `register` in the usual spellings: `r.register`, `r["register"]`, and a
+ * declaration or parameter that destructures it. The security model lists the forms it misses. */
+function registrations(source, file) {
+  const ast = parse(source, file);
+  return sorted(
+    runtimeNodes(ast).flatMap((node) => {
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "register")
+        return [node.getText(ast)];
       if (
-        ts.isPropertyAccessExpression(node.expression) &&
-        ts.isIdentifier(node.expression.expression) &&
-        ["globalThis", "global", "process"].includes(node.expression.expression.text)
+        ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        node.argumentExpression.text === "register"
       )
-        found.add(`${node.expression.expression.text}.${node.expression.name.text}`);
-    }
+        return [node.getText(ast)];
+      if (ts.isBindingElement(node)) {
+        const name = node.propertyName ?? node.name;
+        const key = ts.isComputedPropertyName(name) ? name.expression : name;
+        if (
+          ts.isStringLiteralLike(key) ? key.text === "register" : name.getText(ast) === "register"
+        )
+          return ["{ register }"];
+      }
+      return [];
+    }),
+  );
+}
+/** Global names a file uses at run time, in any position: called, aliased, passed or destructured.
+ * The TypeScript binder resolves each name inside the file. A name that no import, parameter or
+ * declaration of the file provides is global. `declare` only claims a global, so it stays one. */
+function globals(source) {
+  const file = "source.ts";
+  const ast = parse(source, file);
+  const program = ts.createProgram({
+    rootNames: [file],
+    options: { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest },
+    host: {
+      fileExists: (name) => name === file,
+      readFile: () => undefined,
+      getSourceFile: (name) => (name === file ? ast : undefined),
+      getDefaultLibFileName: () => "lib.d.ts",
+      writeFile: () => {},
+      getCurrentDirectory: () => "",
+      getCanonicalFileName: (name) => name,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => "\n",
+    },
   });
-  return [...found].sort();
+  const checker = program.getTypeChecker();
+  const isMemberName = (node, { parent } = node) =>
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    (ts.isBindingElement(parent) && parent.propertyName === node) ||
+    ((ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) &&
+      (parent.propertyName !== undefined || parent.parent.parent.moduleSpecifier !== undefined)) ||
+    ts.isNamespaceExport(parent) ||
+    ts.isMetaProperty(parent) ||
+    ((ts.isPropertyAssignment(parent) || ts.isClassElement(parent) || ts.isEnumMember(parent)) &&
+      parent.name === node) ||
+    ts.isLabeledStatement(parent) ||
+    ts.isBreakOrContinueStatement(parent);
+  const found = [];
+  for (const node of runtimeNodes(ast)) {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+      found.push("import()");
+    if (!ts.isIdentifier(node) || isMemberName(node)) continue;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : ts.isExportSpecifier(node.parent)
+        ? checker.getExportSpecifierLocalTargetSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+    const provided = symbol?.declarations?.some(
+      (d) => !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) && !d.isTypeOnly,
+    );
+    if (!provided) found.push(node.text);
+  }
+  return sorted(found);
+}
+/** Modules a file loads at run time. A relative path that leaves the package is shown resolved. */
+function modules(source, file, inside) {
+  return sorted(
+    runtimeNodes(parse(source, file)).flatMap((node) => {
+      let specifier;
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        const names = node.importClause?.namedBindings ?? node.exportClause;
+        const onlyTypes =
+          node.importClause?.isTypeOnly ||
+          (!node.importClause?.name &&
+            names?.elements?.length > 0 &&
+            names.elements.every((e) => e.isTypeOnly));
+        if (!onlyTypes) specifier = node.moduleSpecifier;
+      } else if (ts.isExternalModuleReference(node)) specifier = node.expression;
+      if (!specifier) return [];
+      if (!specifier.text.startsWith(".")) return [specifier.text];
+      const path = normalize(join(dirname(file), specifier.text));
+      return path.startsWith(`${inside}/`) ? [] : [path];
+    }),
+  );
 }
 
 test("tools are defined and registered only in reviewed files", () => {
-  const actual = Object.fromEntries(
-    ["apps", "packages", "workers"]
-      .flatMap(productionSources)
-      .map((s) => [s.file, toolDefinitions(s)])
-      .filter(([, found]) => found.length > 0),
-  );
   // A new entry is a new agent capability. Review it against
   // docs/security/agent-security-model.md and REVIEWED_TOOLS before adding it here.
-  assert.deepEqual(actual, {
-    "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool", "register"],
-    "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool", "register"],
+  assert.deepEqual(byFile(production, toolClasses), {
+    "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
+    "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["IsolatedTool"],
-    "workers/render-worker/src/infrastructure/editing-media-tool.ts": [
-      "MediaEditingTool",
-      "register",
-    ],
+    "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["MediaEditingTool"],
+  });
+  assert.deepEqual(byFile(production, registrations), {
+    // Not tool registries: a NestJS module, a use case, a tracer and the job event streams.
+    "apps/api/src/app.module.ts": ["composition.auth.register"],
+    "apps/api/src/create-api-application.ts": ["AppModule.register"],
+    "apps/web/src/composition/job-proxy.ts": ["jobStreamRegistry.register"],
+    "packages/shared/src/tracing.ts": ["provider.register"],
+    // Tool registries.
+    "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
+    "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["registry.register"],
   });
 });
 
 test("the definition scan sees a new tool class and a new registration", () => {
-  assert.deepEqual(toolDefinitions({ source: "class ShellTool implements ITool {}" }), [
-    "ShellTool",
-  ]);
-  assert.deepEqual(
-    toolDefinitions({
-      source: "const r = new ToolRegistry(); r.register(manifest, { mode: 'in-process', tool });",
-    }),
-    ["register"],
-  );
+  for (const [source, expected] of [
+    ["class ShellTool implements ITool {}", "ShellTool"],
+    ["import { type ITool as T } from 'x'; class ShellTool implements T {}", "ShellTool"],
+    ["class ShellTool implements sdk.IRenderTool {}", "ShellTool"],
+    ["export default class implements ITool {}", "anonymous tool class"],
+  ])
+    assert.deepEqual(toolClasses(source), [expected], source);
+  for (const [source, expected] of [
+    ["new ToolRegistry().register(m, b);", "new ToolRegistry().register"],
+    // The file does not name ToolRegistry, and the tool is a plain object.
+    ["const add = (r: any) => r.register(m, { tool: { start } });", "r.register"],
+    ["r['register'](m, b);", "r['register']"],
+    ["const add = r.register;", "r.register"],
+    ["const { register } = r;", "{ register }"],
+    ["const { register: add } = r;", "{ register }"],
+    ["const { 'register': add } = r;", "{ register }"],
+    ["const { ['register']: add } = r;", "{ register }"],
+    ["function f({ 'register': add }) {}", "{ register }"],
+  ])
+    assert.deepEqual(registrations(source), [expected], source);
 });
 
-test("tool-sdk production code has no ambient network or code-evaluation capability", () => {
-  const actual = Object.fromEntries(
-    productionSources("packages/tool-sdk/src")
-      .map((s) => [s.file, ambientCapabilities(s.source)])
-      .filter(([, found]) => found.length > 0),
-  );
-  // The thread entry loads one absolute module path fixed at registration, never call data.
-  assert.deepEqual(actual, {
-    "packages/tool-sdk/src/infrastructure/tool-thread.ts": ["import()", "process.exit"],
+/** Language built-ins that reach nothing outside the process, and the timers. */
+const plainGlobals = new Set([
+  "AbortController",
+  "Array",
+  "BigInt",
+  "Buffer",
+  "Date",
+  "Error",
+  "JSON",
+  "Map",
+  "Math",
+  "Number",
+  "Object",
+  "Promise",
+  "RegExp",
+  "Set",
+  "String",
+  "clearInterval",
+  "clearTimeout",
+  "performance",
+  "setInterval",
+  "setTimeout",
+  "structuredClone",
+  "undefined",
+]);
+const unusualGlobals = (source) => globals(source).filter((name) => !plainGlobals.has(name));
+
+test("tool-sdk production code uses no global name outside the reviewed list", () => {
+  assert.deepEqual(byFile(within("packages/tool-sdk/src"), unusualGlobals), {
+    "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["__dirname"],
+    // The thread entry loads one absolute module path fixed at registration, never call data.
+    "packages/tool-sdk/src/infrastructure/tool-thread.ts": ["import()", "process"],
   });
+});
+
+test("the global scan sees a capability in any position", () => {
+  for (const [source, ...expected] of [
+    ["fetch(1); new Function(''); eval(''); import('');", "Function", "eval", "fetch", "import()"],
+    ["const f = fetch; f(1);", "fetch"],
+    ["[1].map(fetch);", "fetch"],
+    ["const net = { fetch };", "fetch"],
+    ["export { fetch };", "fetch"],
+    ["globalThis['fetch'](1);", "globalThis"],
+    ["globalThis.globalThis.fetch(1);", "globalThis"],
+    ["global.fetch(1);", "global"],
+    ["const { getBuiltinModule } = process;", "process"],
+    ["(process as any).getBuiltinModule('child_process');", "process"],
+    ["declare const require: any; require('child_process');", "require"],
+    ["class Socket extends WebSocket {}", "WebSocket"],
+    ["function f(fetch: any) { fetch(1); } fetch(2);", "fetch"],
+  ])
+    assert.deepEqual(unusualGlobals(source), expected, source);
+  // A local name, a member name and a type are not globals.
   assert.deepEqual(
-    ambientCapabilities("fetch(u); new Function(c); eval(c); globalThis.fetch(u); import(p);"),
-    ["Function", "eval", "fetch", "globalThis.fetch", "import()"],
+    unusualGlobals(
+      "import { fetch } from './x.js'; type T = typeof process; fetch(1); const o = { eval: 1 }; o.eval;",
+    ),
+    [],
   );
 });
 
-test("a new tool-sdk runtime dependency needs review", () => {
+test("tool-sdk production code loads only reviewed modules", () => {
+  const plain = new Set([
+    "@editagent/domain",
+    "@editagent/schemas",
+    "ajv/dist/2020.js",
+    "node:crypto",
+  ]);
+  const sdk = "packages/tool-sdk/src";
+  const loaded = (source, file) => modules(source, file, sdk).filter((m) => !plain.has(m));
+  // `pg` is absent: the SDK takes a Pool from its caller and can open no connection of its own.
+  assert.deepEqual(byFile(within(sdk), loaded), {
+    [`${sdk}/infrastructure/isolated-tool.ts`]: ["node:path", "node:worker_threads"],
+    [`${sdk}/infrastructure/tool-thread.ts`]: ["node:worker_threads"],
+  });
+  for (const [source, ...expected] of [
+    ["import { Pool } from 'pg';", "pg"],
+    ["import { Pool, type PoolClient } from 'pg';", "pg"],
+    ["import pg, { type Pool } from 'pg';", "pg"],
+    ["import * as pg from 'pg';", "pg"],
+    ["import 'pg';", "pg"],
+    ["export { Pool } from 'pg';", "pg"],
+    ["export * from 'pg';", "pg"],
+    ["import pg = require('pg');", "pg"],
+    [
+      "import { x } from '../../shared/src/health-server.js';",
+      "packages/shared/src/health-server.js",
+    ],
+    ["import type { Pool } from 'pg'; import { type PoolClient } from 'pg'; import './x.js';"],
+  ])
+    assert.deepEqual(loaded(source, `${sdk}/x.ts`), expected, source);
   const { dependencies } = JSON.parse(
     readFileSync(join(root, "packages/tool-sdk/package.json"), "utf8"),
   );
@@ -137,27 +336,54 @@ test("a new tool-sdk runtime dependency needs review", () => {
 });
 
 test("no production composition uses the generic isolated-module tool", () => {
-  for (const { file, source } of ["apps", "packages", "workers"].flatMap(productionSources))
-    assert.ok(!/new\s+IsolatedTool\b/.test(source), file);
+  assert.deepEqual(filesThatMention(production, "IsolatedTool"), [
+    "packages/tool-sdk/src/index.ts",
+    "packages/tool-sdk/src/infrastructure/isolated-tool.ts",
+  ]);
 });
 
-test("the agent loop reaches the executor only through the run guard", () => {
-  const callers = ["apps", "packages", "workers"]
-    .flatMap(productionSources)
-    .filter(({ source }) => /\bexecuteAgentTool\s*\(/.test(source))
-    .map(({ file }) => file)
-    .sort();
-  assert.deepEqual(callers, [
+test("an executor is created only in reviewed files", () => {
+  // Every entry but the agent worker takes its input from an authenticated user or runs only
+  // recovery. The agent worker hands its executor to the loop, which wraps it in the run guard.
+  assert.deepEqual(filesThatMention(production, "ToolExecutor"), [
+    "apps/api/src/infrastructure/postgres-caption-edits.ts",
+    "apps/api/src/infrastructure/timeline-proposals.ts",
+    "packages/tool-sdk/src/executor.ts",
+    "workers/agent-worker/src/controlled.ts",
+    "workers/render-worker/src/infrastructure/editing-runtime.ts",
+  ]);
+  for (const source of [
+    "import { ToolExecutor } from 'x';",
+    "import { ToolExecutor as E } from 'x';",
+    "new sdk.ToolExecutor(r, a, u);",
+    "new sdk['ToolExecutor'](r, a, u);",
+    "const { ToolExecutor: E } = await import('x');",
+  ])
+    assert.equal(mentions(source, ["ToolExecutor"]).length, 1, source);
+  assert.equal(mentions("import { type ToolExecutor } from 'x';", ["ToolExecutor"]).length, 0);
+});
+
+test("agent code executes a tool only through the shared primitive and the run guard", () => {
+  const agent = within("packages/agent-core/src", "workers/agent-worker/src");
+  assert.deepEqual(filesThatMention(agent, "executeWithIdentity", "execute"), [
+    "packages/agent-core/src/runtime.ts",
+  ]);
+  assert.deepEqual(filesThatMention(production, "executeAgentTool"), [
     "packages/agent-core/src/loop.ts",
     "packages/agent-core/src/runtime.ts",
   ]);
-  const loop = readFileSync(join(root, "packages/agent-core/src/loop.ts"), "utf8");
-  const uses = [];
-  identifiers(loop, (node, ast) => {
-    if (ts.isPropertyAccessExpression(node) && node.getText(ast) === "deps.executor")
-      uses.push(ts.isNewExpression(node.parent) && node.parent.expression.getText(ast));
-    if (ts.isCallExpression(node) && node.expression.getText(ast) === "executeAgentTool")
-      assert.equal(node.arguments[2]?.getText(ast), "guard");
-  });
-  assert.deepEqual(uses, ["RunToolGuard"]);
+  const { source } = agent.find(({ file }) => file === "packages/agent-core/src/loop.ts");
+  const calls = mentions(source, ["executeAgentTool"]).filter((n) => ts.isCallExpression(n.parent));
+  assert.deepEqual(
+    calls.map((n) => n.parent.arguments[2]?.getText()),
+    ["guard"],
+  );
+  // The loop touches the bare executor once, to put the guard in front of it.
+  assert.deepEqual(
+    mentions(source, ["executor"]).map((n) => {
+      const use = n.parent.parent;
+      return ts.isNewExpression(use) && use.expression.getText();
+    }),
+    ["RunToolGuard"],
+  );
 });
