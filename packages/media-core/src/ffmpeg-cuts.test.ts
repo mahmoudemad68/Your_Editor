@@ -267,3 +267,69 @@ test(
     }
   },
 );
+
+test("encoder settings are closed values and a separate sound source is its own input", () => {
+  const segment = {
+    path: "/work/proxy.mp4",
+    audioPath: "/work/original.mp4",
+    fromFrame: 0,
+    frames: 30,
+    sourceStartUs: 0n,
+    sourceEndUs: 1000000n,
+    hasAudio: true,
+  };
+  const recipe = {
+    width: 540,
+    height: 960,
+    frameRate: { numerator: 30, denominator: 1 },
+    totalFrames: 60,
+    background: "#000000",
+    output: "/work/output.mp4",
+    segments: [segment, { ...segment, fromFrame: 30 }],
+  };
+  const value = (args: readonly string[], option: string) => args[args.lastIndexOf(option) + 1];
+  const defaults = buildCutRenderArgs(recipe);
+  assert.equal(value(defaults, "-preset"), "veryfast");
+  assert.equal(value(defaults, "-crf"), "23");
+  assert.equal(defaults.includes("-maxrate"), false);
+  assert.deepEqual(
+    defaults.filter((_, i) => defaults[i - 1] === "-i"),
+    ["/work/proxy.mp4", "/work/original.mp4", "/work/proxy.mp4", "/work/original.mp4"],
+  );
+  const graph = value(defaults, "-filter_complex")!;
+  for (const pad of ["[0:v:0]", "[1:a:0]", "[2:v:0]", "[3:a:0]"]) assert.ok(graph.includes(pad));
+  const tuned = buildCutRenderArgs({
+    ...recipe,
+    encoder: { preset: "fast", crf: 18, maxRateKbps: 12000 },
+  });
+  assert.equal(value(tuned, "-preset"), "fast");
+  assert.equal(value(tuned, "-crf"), "18");
+  assert.equal(value(tuned, "-maxrate"), "12000k");
+  assert.equal(value(tuned, "-bufsize"), "24000k");
+  for (const encoder of [
+    { preset: "placebo", crf: 18 },
+    { preset: "fast -f null", crf: 18 },
+    { preset: "fast", crf: 0 },
+    { preset: "fast", crf: "18" },
+    { preset: "fast", crf: 18, maxRateKbps: 0 },
+    { preset: "fast", crf: 18, maxRateKbps: "12M" },
+  ])
+    assert.throws(() => buildCutRenderArgs({ ...recipe, encoder: encoder as never }));
+  for (const bad of [
+    { ...segment, hasAudio: false },
+    { ...segment, audioPath: "https://example.test/a.mp4" },
+    { fromFrame: 0, frames: 30, hasAudio: false, audioPath: "/work/original.mp4" },
+  ])
+    assert.throws(() =>
+      buildCutRenderArgs({ ...recipe, segments: [bad, { ...segment, fromFrame: 30 }] }),
+    );
+  assert.throws(
+    () =>
+      buildCutRenderArgs({
+        ...recipe,
+        totalFrames: 270,
+        segments: Array.from({ length: 9 }, (_, i) => ({ ...segment, fromFrame: i * 30 })),
+      }),
+    /input budget/,
+  );
+});

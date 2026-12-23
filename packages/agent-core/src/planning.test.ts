@@ -281,6 +281,23 @@ test("render validation binds actual proof to job, timeline, frames, codecs and 
     { ...proof, audioCodec: null },
   ])
     assert.throws(() => validateRenderProof(changed, f.timeline, id(9)), PlanningError);
+  // The API renders an agent run as final, which never exceeds 1080p.
+  const snapshot = f.timeline.toSnapshot(),
+    large = Timeline.restore({
+      ...snapshot,
+      composition: { ...snapshot.composition, width: 3840, height: 2160 },
+    }),
+    capped = {
+      ...proof,
+      timelineSha256: contentHash(large.toSnapshot()),
+      width: 1920,
+      height: 1080,
+    };
+  validateRenderProof(capped, large, id(9));
+  assert.throws(
+    () => validateRenderProof({ ...capped, width: 3840, height: 2160 }, large, id(9)),
+    PlanningError,
+  );
 });
 test("AgentRun v1 remains strict and unchanged while additive v1.1 identifies controlled decisions", async () => {
   const f = await fixture(),

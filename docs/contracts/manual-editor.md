@@ -22,8 +22,14 @@ Routes under `/projects/:projectId`:
 - `GET /timelines/:timelineId`: canonical snapshot and `stateSha256`.
 - `POST /timelines/:timelineId/trim`: hash, clip ID and `startUs`/`endUs`.
 - `POST /timelines/:timelineId/split`: hash, clip ID and `atUs`.
-- `POST /timelines/:timelineId/render`: hash and stable `req_` request identity.
-- `GET /exports/:jobId`: persisted status/attempt; no payload, keys or raw errors.
+- `POST /timelines/:timelineId/render`: hash, stable `req_` request identity and an
+  optional `profile` (`preview` or `final`, default `final`). Repeating a request
+  identity with another profile is a conflict.
+- `GET /exports/:jobId`: persisted status/attempt, the `profile`, the `stateSha256`
+  of the timeline version it renders, and a closed `failureReason` once it has
+  failed; no payload, keys or raw errors. The reasons are the
+  [output validation codes](rendering.md#output-validation), or `render_failed` for
+  any other failure.
 - `POST /exports/:jobId/cancel`: the existing cancellation lifecycle.
 - `GET /exports/:jobId/download`: authenticated, 60-second preview/download links
   for a Completed project-owned render. Membership is rechecked after signing.
