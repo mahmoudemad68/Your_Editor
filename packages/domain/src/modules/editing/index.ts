@@ -5,3 +5,4 @@ export * from "./timeline.js";
 
 export * from "./commands.js";
 export * from "./captions.js";
+export * from "./highlights.js";
