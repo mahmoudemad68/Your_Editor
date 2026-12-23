@@ -94,6 +94,7 @@ describe("Postgres ProjectRepository", { concurrency: 1 }, () => {
       "0022_agent_runs.sql",
       "0023_agent_planning.sql",
       "0024_timed_caption_commands.sql",
+      "0025_tool_budget_settlement.sql",
       "0026_refresh_session_lineage.sql",
       "0027_analysis_reuse_identity.sql",
     ]);

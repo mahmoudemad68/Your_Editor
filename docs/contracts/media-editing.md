@@ -124,8 +124,10 @@ The default successful logical media call settles 1000 cost micros once, includi
 timeline proposals cost zero. Both the fixed price and per-project ledger cap are typed
 configuration (`EDITAGENT_EDITING_COST_MICROS`, default 1000;
 `EDITAGENT_EDITING_PROJECT_BUDGET_MICROS`, default 1000000). These are project accounting
-units, not invented measured CPU/API expenditure. Existing uncertain-failure reservation
-semantics and Issue #51 remain unchanged. The worker alternates render and tool queues with
+units, not invented measured CPU/API expenditure. An edit that permanently rejects its input
+before publishing settles at the declared
+[validation charge](../tool-sdk/adding-a-tool.md#validation-charge); any other uncertain failure
+keeps its reservation (Issue #51). The worker alternates render and tool queues with
 one active isolated executor, so internal FFmpeg/Remotion concurrency cannot multiply an
 unbounded number of concurrent jobs.
 
