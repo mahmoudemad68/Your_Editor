@@ -112,7 +112,9 @@ test("ramps start and end in silence over 5 ms and never overlap in a short part
       part({ path: file("a.wav"), rampIn: true, rampOut: true }),
       part({ path: file("a.wav"), outputStart: 1000, samples: 100, rampIn: true, rampOut: true }),
       part({ path: file("a.wav"), outputStart: 2000 }),
+      part({ path: file("a.wav"), outputStart: 3500, samples: 1, rampIn: true, rampOut: true }),
     ]);
+    assert.equal(left(out, 3500), 0);
     assert.deepEqual([left(out, 0), left(out, 120), left(out, 240)], [0, 10000, 20000]);
     assert.deepEqual([left(out, 759), left(out, 879), left(out, 999)], [20000, 10000, 0]);
     assert.deepEqual([left(out, 1000), left(out, 1050), left(out, 1099)], [0, 19600, 0]);

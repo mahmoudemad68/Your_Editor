@@ -55,7 +55,8 @@ function addBlock(fd: number, part: AudioMixPart, block: Buffer, position: numbe
   const out = Buffer.alloc((until - from) * 4),
     at = HEADER + (part.outputStart + from - part.sourceStart) * 4;
   if (readSync(fd, out, 0, out.length, at) !== out.length) throw new Error("Truncated audio mix.");
-  const ramp = Math.min(JOIN_RAMP_SAMPLES, Math.floor(part.samples / 2));
+  // At least one sample, so that even a one-sample part starts in silence.
+  const ramp = Math.min(JOIN_RAMP_SAMPLES, Math.max(1, Math.floor(part.samples / 2)));
   for (let i = from; i < until; i++) {
     const n = i - part.sourceStart;
     let gain = part.gain;

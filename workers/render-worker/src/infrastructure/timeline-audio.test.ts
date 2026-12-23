@@ -105,3 +105,65 @@ test("sound stops at the cut, not at the end of its last frame, and silent sourc
   );
   assert.deepEqual(timelineAudio(p, new Set()).parts, []);
 });
+
+test("a split between two frames goes on without a hole, and a sub-frame gap ramps", () => {
+  const near = (sourceGap: number, timelineGap: number) =>
+    timelineAudio(
+      plan([
+        [0, 1000, 410],
+        [410 + timelineGap, 1410 + sourceGap, 390],
+      ]),
+      audible,
+    ).parts;
+  // 410 ms on a 40 ms grid: the right clip starts at 440 ms, 30 ms into its source range.
+  const split = near(0, 0);
+  assert.deepEqual(
+    split.map((p) => [p.sourceStart, p.outputStart, p.samples, p.rampIn, p.rampOut]),
+    [
+      [48000, 0, 21120, false, false],
+      [69120, 21120, 17280, false, false],
+    ],
+  );
+  // The picture has no gap in either case, but the sound would jump.
+  for (const parts of [near(10, 0), near(0, 10)])
+    assert.deepEqual([parts[0]!.rampOut, parts[1]!.rampIn], [true, true]);
+});
+
+test("properties: neighbouring parts share a sample position or ramp, at any rational rate", () => {
+  let continuous = 0;
+  for (const [numerator, denominator] of [
+    ["2997", "100"],
+    ["359", "12"],
+    ["30000", "1001"],
+    ["19", "1"],
+    ["47", "1"],
+    ["1001", "37"],
+  ] as const)
+    for (let first = 173; first < 900; first += 61) {
+      // Four clips in milliseconds: two splits off the grid and one removal between them.
+      const parts = timelineAudio(
+        plan(
+          [
+            [0, 0, first],
+            [first, first, 333],
+            [first + 333, first + 1000, 777],
+            [first + 1110, first + 1777, 500],
+          ],
+          (p) => (p.props.timeline.composition.frameRate = { numerator, denominator }),
+        ),
+        audible,
+      ).parts;
+      assert.equal(parts.length, 4);
+      for (let i = 1; i < parts.length; i++) {
+        const [left, right] = [parts[i - 1]!, parts[i]!];
+        assert.equal(left.rampOut, right.rampIn);
+        if (right.rampIn) continue;
+        continuous++;
+        assert.equal(left.outputStart + left.samples, right.outputStart);
+        assert.equal(left.sourceStart + left.samples, right.sourceStart);
+      }
+      // Counting from the first part does not drift away from the clip's own position.
+      assert.ok(Math.abs(parts[1]!.sourceStart - parts[1]!.outputStart) <= 1);
+    }
+  assert.equal(continuous, 6 * 12 * 2);
+});
