@@ -6,6 +6,7 @@ import {
   type FrameRate,
   projectTimedCaptions,
   type ProjectedCaptionV1,
+  type ReframeV1,
 } from "@editagent/domain";
 import type { RenderInput, TimelineInput } from "./ports.js";
 /** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
@@ -48,6 +49,8 @@ export interface MappedClip {
   fadeInFrames: number;
   holdFrames: number;
   layer: number;
+  /** Crop path of a reframed clip (US-310); its times are source microseconds. */
+  reframe?: ReframeV1;
 }
 export interface TimelinePlan {
   captionsV1?: ProjectedCaptionV1[];
@@ -119,6 +122,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
         const opacity = clip.effects
           .filter((e) => e.kind === "opacity")
           .reduce((v, e) => v * e.value, clip.opacity);
+        const reframe = clip.effects.find((e) => e.kind === "reframe")?.value;
         const gain = clip.effects
           .filter((e) => e.kind === "gain")
           .reduce((v, e) => v + e.value, clip.volumeDb);
@@ -144,6 +148,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           fadeInFrames,
           holdFrames,
           layer,
+          ...(reframe ? { reframe } : {}),
         });
       }
     });

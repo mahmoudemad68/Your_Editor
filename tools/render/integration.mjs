@@ -25,6 +25,7 @@ import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
+import { verifyBlurredReframe, verifyTrackedReframe } from "./reframe-check.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
@@ -669,6 +670,8 @@ try {
       assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
       assert.equal(Number(video.nb_frames), artifact.seconds * 30);
       assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+      if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
+      if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
     }
     await writeFile(
       artifactDir + "/profile-report.json",
