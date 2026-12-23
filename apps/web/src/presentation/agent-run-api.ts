@@ -1,0 +1,30 @@
+import type { AgentRunApi } from "../agent-run-contract";
+import { request } from "./browser-project-api";
+
+const root = (project: string) => `/api/projects/${encodeURIComponent(project)}/agent-runs`;
+const withSignal = (signal: AbortSignal | undefined): RequestInit => (signal ? { signal } : {});
+const post = (body: object, signal: AbortSignal | undefined): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+  ...withSignal(signal),
+});
+
+export const browserAgentRunApi: AgentRunApi = {
+  list: (project, signal) => request(root(project), withSignal(signal)),
+  read: (project, run, signal) =>
+    request(`${root(project)}/${encodeURIComponent(run)}`, withSignal(signal)),
+  start: (project, { idempotencyKey, source }, signal) =>
+    request(
+      root(project),
+      post(
+        {
+          idempotencyKey,
+          ...(source ? { timelineId: source.timelineId, stateSha256: source.stateSha256 } : {}),
+        },
+        signal,
+      ),
+    ),
+  cancel: (project, run, signal) =>
+    request(`${root(project)}/${encodeURIComponent(run)}/cancel`, post({}, signal)),
+};

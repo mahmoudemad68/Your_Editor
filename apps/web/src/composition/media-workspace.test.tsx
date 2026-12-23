@@ -254,7 +254,7 @@ test("run titles in the Runs tab cannot be bidi-spoofed and blank titles get a n
   }
 });
 
-test("live runs show the planner capability without requesting run or prompt data", async () => {
+test("live runs list the project's real runs and say that no planner is configured", async () => {
   const liveProject = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
   const fetch = globalThis.fetch;
   const requests: string[] = [];
@@ -269,6 +269,11 @@ test("live runs show the planner capability without requesting run or prompt dat
           { id: liveProject, name: "Live project", role: "viewer", createdAt: "0", updatedAt: "0" },
         ],
       });
+    if (url === `/api/projects/${liveProject}/agent-runs`)
+      return Response.json({
+        ok: true,
+        data: { schemaVersion: "1.0.0", runs: [], hasMore: false },
+      });
     throw new Error("Unexpected request");
   };
   try {
@@ -282,11 +287,13 @@ test("live runs show the planner capability without requesting run or prompt dat
         />
       </LiveWorkspaceClient>,
     );
-    await screen.findByText("PLANNER_NOT_CONFIGURED");
+    await screen.findByText("No runs yet");
+    assert.ok(screen.getByText("The AI planner is not configured"));
+    assert.equal(screen.queryByText("PLANNER_NOT_CONFIGURED"), null);
     assert.equal(screen.queryByText("45-second Reel edit"), null);
     assert.equal(screen.queryByRole("link", { name: "Prompt history" }), null);
     assert.equal(screen.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected"), "true");
-    assert.deepEqual(requests, ["/api/projects"]);
+    assert.deepEqual(requests.sort(), ["/api/projects", `/api/projects/${liveProject}/agent-runs`]);
   } finally {
     globalThis.fetch = fetch;
   }

@@ -1,0 +1,361 @@
+import "../presentation/dom-setup";
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import type { AgentRunAdmission, AgentRunEvent, AgentRunRecord } from "../agent-run-contract";
+import {
+  agentRun,
+  COMPLETED_STREAM,
+  plannedRun,
+  RUN_ID,
+  RUN_PROJECT,
+  RUN_RENDER,
+  RUN_TIMELINE,
+  UNPLANNED_STREAM,
+} from "../agent-run-test-fixture";
+import { liveTransports, scriptedRunEvents } from "../live-transports-test-fixture";
+import { messagesFor } from "../presentation/i18n";
+import { PreferencesProvider } from "../presentation/preferences-provider";
+import { LiveRunDetail } from "../presentation/runs/live-run-detail";
+import { LiveRunList } from "../presentation/runs/live-run-list";
+import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { createLiveWorkspace, type LiveTransports } from "./live-capabilities";
+
+afterEach(cleanup);
+
+const en = messagesFor("en").liveRuns;
+const ar = messagesFor("ar").liveRuns;
+const NEXT = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e99";
+const ok = <T,>(data: T) => ({ ok: true as const, data });
+const refused = (status: number, message: string) => ({ ok: false as const, status, message });
+
+const mount = (transports: LiveTransports, children: ReactNode, language: "en" | "ar" = "en") =>
+  render(
+    <PreferencesProvider language={language}>
+      <WorkspaceProvider capabilities={createLiveWorkspace(transports)}>
+        {children}
+      </WorkspaceProvider>
+    </PreferencesProvider>,
+  );
+
+/** Opens one run whose record and events the test controls. */
+async function openRun(
+  first: AgentRunRecord,
+  change: Parameters<typeof liveTransports>[0] = {},
+  language: "en" | "ar" = "en",
+) {
+  const events = scriptedRunEvents();
+  const state: {
+    record: AgentRunRecord;
+    reads: number;
+    failure: ReturnType<typeof refused> | null;
+  } = { record: first, reads: 0, failure: null };
+  const paths: string[] = [];
+  mount(
+    liveTransports({
+      ...change,
+      agentRunEvents: events.stream,
+      agentRuns: {
+        read: async () => {
+          state.reads += 1;
+          return state.failure ?? ok(state.record);
+        },
+        ...change.agentRuns,
+      },
+    }),
+    <LiveRunDetail projectId={RUN_PROJECT} runId={RUN_ID} navigate={(path) => paths.push(path)} />,
+    language,
+  );
+  await screen.findByRole("heading", { name: messagesFor(language).liveRuns.run });
+  return {
+    state,
+    paths,
+    events,
+    send: (stream: readonly AgentRunEvent[]) =>
+      act(async () => {
+        for (const event of stream) for (const listener of events.listeners) listener.event(event);
+      }),
+    connection: (value: "open" | "reconnecting" | "closed") =>
+      act(async () => {
+        for (const listener of events.listeners) listener.connection(value);
+      }),
+  };
+}
+const stepTexts = () => screen.queryAllByRole("listitem").map((item) => item.textContent ?? "");
+
+test("recorded steps appear as they are emitted and a finished run shows both videos", async () => {
+  const run = await openRun(plannedRun());
+  assert.ok(screen.getByText(en.stepsWaiting));
+  await run.send(COMPLETED_STREAM.slice(0, 8));
+  assert.equal(stepTexts().length, 7);
+  assert.match(stepTexts().at(-1)!, /editing\.trim-video@1\.0\.0/);
+  assert.ok(stepTexts().at(-1)!.includes(en.stepStatus.running));
+  assert.ok(screen.getByRole("button", { name: en.cancel }));
+  assert.equal(screen.queryByRole("heading", { name: en.result }), null);
+
+  run.state.record = plannedRun({ state: "Completed", renderJobId: RUN_RENDER });
+  await run.send(COMPLETED_STREAM.slice(8));
+  await screen.findByRole("heading", { name: en.result });
+  assert.equal(stepTexts().length, 10);
+  assert.ok(stepTexts().every((text) => text.includes(en.stepStatus.completed)));
+  assert.equal(screen.queryByRole("button", { name: en.cancel }), null);
+
+  const original = await screen.findByLabelText(en.original);
+  assert.equal(original.getAttribute("src"), "https://media.test/original.mp4");
+  const edited = await screen.findByLabelText("Rendered export");
+  assert.equal(edited.getAttribute("src"), "https://media.test/edited.mp4");
+  const download = screen.getByRole("link", { name: "Download MP4" });
+  assert.equal(download.getAttribute("href"), "https://media.test/edited.mp4?download");
+
+  const hidden = (element: HTMLElement) => element.closest("[hidden]") !== null;
+  assert.deepEqual([hidden(original), hidden(edited)], [false, false]);
+  fireEvent.click(screen.getByRole("radio", { name: en.views.edited }));
+  assert.deepEqual([hidden(original), hidden(edited)], [true, false]);
+  fireEvent.click(screen.getByRole("radio", { name: en.views.original }));
+  assert.deepEqual([hidden(original), hidden(edited)], [false, true]);
+});
+
+test("a run without a planner explains why it stopped and can be run again", async () => {
+  const admissions: AgentRunAdmission[] = [];
+  const run = await openRun(
+    agentRun({ source: { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) } }),
+    {
+      agentRuns: {
+        start: async (_project, admission) => {
+          admissions.push(admission);
+          return admissions.length === 1
+            ? refused(502, "AGENT_RUN_REQUEST_FAILED")
+            : ok(agentRun({ id: NEXT }));
+        },
+      },
+    },
+  );
+  run.state.record = agentRun({
+    state: "Failed",
+    stopReason: "PLANNER_NOT_CONFIGURED",
+    source: { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) },
+  });
+  await run.send(UNPLANNED_STREAM);
+  await screen.findByText(en.reasons.PLANNER_NOT_CONFIGURED);
+  assert.equal(document.body.textContent?.includes("PLANNER_NOT_CONFIGURED"), false);
+  assert.equal(screen.queryByRole("heading", { name: en.result }), null);
+
+  fireEvent.click(screen.getByRole("button", { name: en.retry }));
+  await screen.findByText(en.startFailed);
+  assert.deepEqual(run.paths, []);
+  fireEvent.click(screen.getByRole("button", { name: en.retry }));
+  await waitFor(() => assert.deepEqual(run.paths, [`/projects/${RUN_PROJECT}/runs/${NEXT}`]));
+  // The retry is bound to the timeline as it is saved now, and a lost response is not run twice.
+  assert.deepEqual(admissions[0]!.source, {
+    timelineId: RUN_TIMELINE,
+    stateSha256: "b".repeat(64),
+  });
+  assert.equal(admissions[1]!.idempotencyKey, admissions[0]!.idempotencyKey);
+});
+
+test("cancel reports a refusal, then shows the cancelled run", async () => {
+  let attempts = 0;
+  const run = await openRun(agentRun({ state: "Planning" }), {
+    agentRuns: {
+      cancel: async () =>
+        ++attempts === 1
+          ? refused(403, "AGENT_RUN_ROLE")
+          : ok(agentRun({ state: "Cancelled", stopReason: "CANCELLED" })),
+    },
+  });
+  await run.send(UNPLANNED_STREAM.slice(0, 3));
+  fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+  await screen.findByText(en.cancelFailed);
+  assert.ok(screen.getByRole("button", { name: en.cancel }));
+  fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+  await screen.findByText(en.cancelledTitle);
+  assert.ok(screen.getByText(en.reasons.CANCELLED));
+  assert.equal(screen.queryByText(en.cancelFailed), null);
+  assert.equal(screen.queryByRole("button", { name: en.cancel }), null);
+  assert.ok(document.activeElement === screen.getByRole("heading", { name: en.run }));
+});
+
+test("a dropped stream is visible and a closed one can be opened again", async () => {
+  const run = await openRun(agentRun({ state: "Observing" }));
+  await run.send(UNPLANNED_STREAM.slice(0, 2));
+  await run.connection("reconnecting");
+  assert.ok(screen.getByText(en.reconnecting));
+  await run.connection("open");
+  assert.equal(screen.queryByText(en.reconnecting), null);
+  assert.equal(stepTexts().length, 2);
+  await run.connection("closed");
+  assert.ok(screen.getByText(en.updatesStopped));
+  fireEvent.click(screen.getByRole("button", { name: en.refresh }));
+  await waitFor(() => assert.equal(screen.queryByText(en.updatesStopped), null));
+  // The new subscription replays from the first event, so the old steps must not stay.
+  await run.send(UNPLANNED_STREAM.slice(0, 3));
+  assert.equal(stepTexts().length, 3);
+});
+
+for (const language of ["en", "ar"] as const) {
+  const { liveRuns: copy, common, project } = messagesFor(language);
+
+  test(`${language}: a failed re-read before the first step keeps the run and offers a retry`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    await run.connection("reconnecting");
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent!.includes(copy.loadOneFailed));
+    assert.equal(document.body.textContent!.includes("AGENT_RUN"), false);
+    assert.ok(screen.getByRole("heading", { name: copy.run }));
+    assert.ok(screen.getByText(copy.status.planning));
+    assert.ok(screen.getByRole("button", { name: copy.cancel }));
+    assert.ok(screen.getByText(copy.stepsWaiting));
+
+    run.state.failure = null;
+    run.state.record = agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED" });
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.reasons.PLANNER_NOT_CONFIGURED);
+    assert.equal(screen.queryByText(copy.loadOneFailed), null);
+  });
+
+  test(`${language}: a failed re-read keeps the stop reason of a finished run`, async () => {
+    const run = await openRun(
+      agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED" }),
+      {},
+      language,
+    );
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    await run.connection("reconnecting");
+    await screen.findByText(copy.loadOneFailed);
+    assert.ok(screen.getByRole("button", { name: common.retry }));
+    assert.ok(screen.getByText(copy.failedTitle));
+    assert.ok(screen.getByText(copy.reasons.PLANNER_NOT_CONFIGURED));
+  });
+
+  test(`${language}: Refresh after access was lost shows the no-access state, not a blank page`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    await run.send(UNPLANNED_STREAM.slice(0, 3));
+    await run.connection("closed");
+    await screen.findByText(copy.updatesStopped);
+    run.state.failure = refused(404, "AGENT_RUN_ACCESS");
+    fireEvent.click(screen.getByRole("button", { name: copy.refresh }));
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent!.includes(copy.noAccess));
+    assert.ok(alert.textContent!.includes(copy.notFound));
+    // Nothing of the run stays on screen, also when the new stream is refused.
+    await run.connection("closed");
+    assert.ok(screen.getByText(copy.noAccess));
+    assert.equal(screen.queryByRole("heading", { name: copy.run }), null);
+    assert.deepEqual(stepTexts(), []);
+
+    // A later outage must not bring the hidden run back.
+    run.state.failure = refused(502, "AGENT_RUN_REQUEST_FAILED");
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.loadOneFailed);
+    assert.equal(screen.queryByRole("heading", { name: copy.run }), null);
+    run.state.failure = null;
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByRole("heading", { name: copy.run });
+    assert.equal(screen.queryByRole("alert"), null);
+  });
+
+  test(`${language}: a refused read names the right reason for 401 and 403`, async () => {
+    const run = await openRun(agentRun({ state: "Planning" }), {}, language);
+    run.state.failure = refused(403, "AGENT_RUN_ROLE");
+    await run.connection("closed");
+    await screen.findByText(copy.noAccess);
+    assert.ok(screen.getByText(copy.notFound));
+    assert.equal(screen.queryByRole("link", { name: project.signInAgain }), null);
+
+    run.state.failure = refused(401, "AGENT_RUN_ACCESS");
+    fireEvent.click(screen.getByRole("button", { name: common.retry }));
+    await screen.findByText(copy.signIn);
+    assert.ok(screen.getByText(project.unauthorizedTitle));
+    assert.equal(
+      screen.getByRole("link", { name: project.signInAgain }).getAttribute("href"),
+      `/sign-in?returnTo=${encodeURIComponent(`/projects/${RUN_PROJECT}/runs/${RUN_ID}`)}`,
+    );
+  });
+}
+
+test("a cancelled run is hidden too when access is lost afterwards", async () => {
+  const run = await openRun(agentRun({ state: "Planning" }), {
+    agentRuns: {
+      cancel: async () => ok(agentRun({ state: "Cancelled", stopReason: "CANCELLED" })),
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: en.cancel }));
+  await screen.findByText(en.cancelledTitle);
+  run.state.failure = refused(404, "AGENT_RUN_ACCESS");
+  await run.connection("closed");
+  await screen.findByText(en.noAccess);
+  assert.equal(screen.queryByText(en.cancelledTitle), null);
+});
+
+test("a missing run and a finished run without a render have their own states", async () => {
+  mount(
+    liveTransports({ agentRuns: { read: async () => refused(404, "AGENT_RUN_ACCESS") } }),
+    <LiveRunDetail projectId={RUN_PROJECT} runId={RUN_ID} />,
+  );
+  await screen.findByText(en.noAccess);
+  assert.ok(screen.getByText(en.notFound));
+  cleanup();
+  await openRun(plannedRun({ state: "Completed" }));
+  await screen.findByText(en.noResult);
+});
+
+test("the run list shows real runs, their stop reason and the planner notice", async () => {
+  const admissions: AgentRunAdmission[] = [];
+  const paths: string[] = [];
+  mount(
+    liveTransports({
+      agentRuns: {
+        list: async () =>
+          ok({
+            schemaVersion: "1.0.0" as const,
+            runs: [
+              agentRun({ id: NEXT, state: "Planning" }),
+              agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED" }),
+            ],
+            hasMore: false,
+          }),
+        start: async (_project, admission) => {
+          admissions.push(admission);
+          return ok(agentRun());
+        },
+      },
+    }),
+    <LiveRunList projectId={RUN_PROJECT} navigate={(path) => paths.push(path)} />,
+  );
+  const items = await screen.findAllByRole("listitem");
+  assert.equal(items.length, 2);
+  assert.ok(items[0]!.textContent!.includes(en.status.planning));
+  assert.ok(items[1]!.textContent!.includes(en.reasons.PLANNER_NOT_CONFIGURED));
+  assert.equal(
+    items[0]!.querySelector("a")?.getAttribute("href"),
+    `/projects/${RUN_PROJECT}/runs/${NEXT}`,
+  );
+  assert.ok(screen.getByText(en.plannerBody));
+  fireEvent.click(screen.getByRole("button", { name: en.start }));
+  await waitFor(() => assert.deepEqual(paths, [`/projects/${RUN_PROJECT}/runs/${RUN_ID}`]));
+  assert.deepEqual(Object.keys(admissions[0]!), ["idempotencyKey"]);
+});
+
+test("the run list has empty, error and retry states in Arabic", async () => {
+  let fail = true;
+  mount(
+    liveTransports({
+      agentRuns: {
+        list: async () =>
+          fail
+            ? refused(502, "AGENT_RUN_REQUEST_FAILED")
+            : ok({ schemaVersion: "1.0.0" as const, runs: [], hasMore: false }),
+      },
+    }),
+    <LiveRunList projectId={RUN_PROJECT} />,
+    "ar",
+  );
+  await screen.findByText(ar.loadFailed);
+  assert.equal(document.body.textContent?.includes("AGENT_RUN"), false);
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: messagesFor("ar").common.retry }));
+  await screen.findByText(ar.empty);
+  assert.ok(screen.getByText(ar.emptyBody));
+});

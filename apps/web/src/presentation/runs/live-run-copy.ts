@@ -1,0 +1,59 @@
+import type { CapabilityOutcome } from "../../contracts/capability-outcome";
+import { messagesFor } from "../i18n";
+import type { Language } from "../preferences";
+import { localizeProxyError, proxyErrorCopy } from "../proxy-error-copy";
+import type { RunStep } from "./run-steps";
+
+type LiveRunCopy = ReturnType<typeof messagesFor>["liveRuns"];
+export type ResultView = keyof LiveRunCopy["views"];
+
+/** Readable reason for a failed run request. Never shows an upstream message. */
+export function runRequestError(outcome: CapabilityOutcome<unknown>, language: Language): string {
+  const copy = messagesFor(language).liveRuns;
+  if (outcome.kind === "unauthenticated") return copy.signIn;
+  if (outcome.kind === "not-found") return copy.notFound;
+  return (
+    ("message" in outcome ? localizeProxyError(outcome.message, language) : undefined) ??
+    proxyErrorCopy.AGENT_RUN_REQUEST_FAILED[language === "ar" ? 1 : 0]
+  );
+}
+
+/** The read proves that the user may not see this run now: signed out, no access, or not found. */
+export const isAccessDenied = (outcome: CapabilityOutcome<unknown> | undefined): boolean =>
+  outcome?.kind === "unauthenticated" ||
+  outcome?.kind === "forbidden" ||
+  outcome?.kind === "not-found";
+
+/** Title and reason for a run that cannot be shown. A refused read is not a role problem. */
+export function runReadError(outcome: CapabilityOutcome<unknown>, language: Language) {
+  const { liveRuns: copy, project } = messagesFor(language);
+  if (outcome.kind === "unauthenticated")
+    return { title: project.unauthorizedTitle, description: copy.signIn };
+  if (isAccessDenied(outcome)) return { title: copy.noAccess, description: copy.notFound };
+  return { title: copy.loadOneFailed, description: runRequestError(outcome, language) };
+}
+
+/** Copy for a stop code. Codes that need the same user action share one sentence. */
+export function stopReasonText(reason: string, copy: LiveRunCopy): string {
+  const key = reason.startsWith("PROVIDER_")
+    ? "PROVIDER"
+    : reason.endsWith("_BUDGET")
+      ? "BUDGET"
+      : reason.startsWith("RENDER_") || reason === "OUTPUT_INVALID"
+        ? "RENDER"
+        : reason;
+  return Object.hasOwn(copy.reasons, key)
+    ? copy.reasons[key as keyof LiveRunCopy["reasons"]]
+    : copy.reasons.INTERNAL;
+}
+
+export function stepLabel(step: RunStep, copy: LiveRunCopy): string {
+  if (step.kind === "stage") return step.stage ? copy.stages[step.stage] : copy.run;
+  return copy.stepKinds[step.kind];
+}
+
+export function runDate(createdAt: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(
+    Number(createdAt),
+  );
+}
