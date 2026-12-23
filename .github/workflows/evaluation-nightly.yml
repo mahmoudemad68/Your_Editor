@@ -1,0 +1,110 @@
+name: Nightly evaluation
+
+# Runs the evaluation harness described in docs/evaluation/harness.md and uploads its report.
+# It is not a required check. It uses the fixture planner: no model, no key, no secret.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluation-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    name: evaluate with the fixture planner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TURBO_TELEMETRY_DISABLED: "1"
+      EVALUATION_PLANNER: fixture
+    steps:
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The synthetic clips are LFS files.
+          lfs: true
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          cache: pnpm
+          node-version-file: .nvmrc
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm exec turbo run build --filter='!@editagent/ai-worker'
+
+      - name: Install FFmpeg
+        id: ffmpeg
+        run: sh tools/test/ensure-ffmpeg.sh
+
+      # The videos are public, pinned Wikimedia files. The cache spares Wikimedia a download every
+      # night. obtain.py and the harness both check the SHA-256 again, so a changed file fails.
+      - name: Restore the dataset videos
+        id: videos
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/evaluation
+          key: evaluation-videos-${{ hashFiles('docs/evaluation/manifest.json', 'tools/evaluation/harness/suites/nightly-dataset.json') }}
+
+      # A failure here fails the job, but the suites still run and report the missing videos.
+      - name: Obtain the dataset videos
+        id: obtain
+        timeout-minutes: 20
+        run: |
+          python3 tools/evaluation/obtain.py --root .local/evaluation --keep-going \
+            --source commons-148215183 \
+            --source commons-161311468 \
+            --source commons-165959826 \
+            --source commons-28956463 \
+            --source commons-7740925 \
+            --source commons-82236797
+
+      - name: Keep the dataset videos for the next night
+        if: ${{ steps.videos.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/evaluation
+          key: ${{ steps.videos.outputs.cache-primary-key }}
+
+      # Exit code 3 means that the report needs attention: a flagged regression or a video that did
+      # not complete. It fails the job, and the report is uploaded all the same.
+      - name: Evaluate the dataset videos
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: |
+          pnpm -s evaluation:harness run --suite nightly-dataset --root .local/evaluation \
+            --out .local/evaluation-harness/nightly-dataset
+
+      - name: Evaluate the synthetic clips
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        run: |
+          pnpm -s evaluation:harness run --suite synthetic-fixtures \
+            --out .local/evaluation-harness/synthetic-fixtures
+
+      - name: Upload the reports
+        if: ${{ !cancelled() && steps.ffmpeg.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evaluation-report
+          # The rendered videos stay out: they are derived from third-party works.
+          path: |
+            .local/evaluation-harness/*/report.html
+            .local/evaluation-harness/*/metrics.json
+            .local/evaluation-harness/*/items/*/audit.json
+            .local/evaluation-harness/*/items/*/timeline.json
+          if-no-files-found: error
+          retention-days: 30
