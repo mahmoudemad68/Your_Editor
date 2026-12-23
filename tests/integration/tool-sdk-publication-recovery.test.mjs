@@ -20,6 +20,7 @@ import {
   RemoteToolSupervisor,
   IsolatedTool,
 } from "../../packages/tool-sdk/dist/index.js";
+import { UNREVIEWED_TEST_TOOLS } from "../../packages/tool-sdk/dist/unreviewed-tools.js";
 import {
   BullMqJobQueue,
   PostgresJobRepository,
@@ -133,7 +134,7 @@ test(
         mutating: false,
         validationRules: [],
       };
-      const registry = new ToolRegistry();
+      const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
       registry.register(base, { mode: "remote", target: "media" });
       const short = { ...base, id: id(), name: "proof.deadline", timeoutMs: 2000 };
       registry.register(short, { mode: "remote", target: "media" });

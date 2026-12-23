@@ -19,6 +19,7 @@ import {
   RemoteToolSupervisor,
   IsolatedTool,
 } from "../../packages/tool-sdk/dist/index.js";
+import { UNREVIEWED_TEST_TOOLS } from "../../packages/tool-sdk/dist/unreviewed-tools.js";
 import {
   BullMqJobQueue,
   PostgresJobRepository,
@@ -122,7 +123,7 @@ test(
         mutating: false,
         validationRules: [],
       };
-      const registry = new ToolRegistry();
+      const registry = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
       registry.register(manifest, { mode: "remote", target: "media" });
       const audit = new PostgresToolAuditRepository(pool, 10000),
         calls = new PostgresRemoteCallStore(pool),
