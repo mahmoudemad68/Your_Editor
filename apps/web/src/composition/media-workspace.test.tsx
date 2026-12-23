@@ -3,6 +3,7 @@ import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import type { InspectionJob } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
+import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "../presentation/media/silence";
 import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -362,6 +363,105 @@ test("source details distinguish a rejection from an inspection failure and clea
       view.unmount();
     }
   } finally {
+    sample.dispose();
+  }
+});
+
+test("source details recover a lost terminal event quietly and keep the page after a missed read", async (t) => {
+  const sample = demo();
+  const record = await sample.projects.getMediaDetails(PROJECT, SOURCE);
+  const projects = await sample.projects.listProjects();
+  const library = await sample.media.listMedia(PROJECT);
+  assert.ok(record.ok && projects.ok && library.ok);
+  const listed = library.data.find((item) => item.id === SOURCE)!;
+  const pending = { inspectionStatus: "pending", validationStatus: "pending" } as const;
+  const completed = { inspectionStatus: "completed", validationStatus: "validated" } as const;
+  let row: typeof pending | typeof completed = pending;
+  let ready = false;
+  let offline = false;
+  let held: Promise<void> | undefined;
+  let reads = 0;
+  let job: InspectionJob = {
+    jobId: "job",
+    jobType: "media.inspect",
+    status: "Running",
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+  };
+  const workspace = {
+    ...sample,
+    mode: LIVE_WORKSPACE_MODE,
+    jobEvents: { subscribe: () => () => {} },
+    projects: {
+      ...sample.projects,
+      getMediaDetails: async () => {
+        reads++;
+        await held;
+        if (offline) throw new Error("offline");
+        return { ok: true as const, data: { ...record.data, ...row } };
+      },
+    },
+    media: {
+      ...sample.media,
+      listMedia: async () => ({
+        ok: true as const,
+        data: [{ ...listed, ...row, previews: { proxy: ready, poster: ready, sprite: ready } }],
+      }),
+    },
+    jobs: { snapshot: async () => job, retry: async () => job },
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const advance = async (ms: number) => {
+    await act(async () => t.mock.timers.tick(ms));
+    await act(async () => {
+      for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  const view = render(
+    <WorkspaceProvider capabilities={workspace}>
+      <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/projects/sample" />
+    </WorkspaceProvider>,
+  );
+  try {
+    await advance(0);
+    assert.ok(screen.getByText("Probing"));
+    let mutations = 0;
+    const observer = new MutationObserver((records) => (mutations += records.length));
+    observer.observe(view.container, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    offline = true;
+    await advance(JOB_SILENCE_MS);
+    offline = false;
+    let release: (() => void) | undefined;
+    held = new Promise((resolve) => (release = resolve));
+    await advance(JOB_SILENCE_MS * 2);
+    assert.equal(reads, 3);
+    release!();
+    held = undefined;
+    await advance(0);
+    assert.equal(mutations, 0, "missed and unchanged reads give a live region nothing to say");
+    observer.disconnect();
+
+    job = { ...job, status: "Completed" };
+    row = completed;
+    await advance(JOB_SILENCE_MS * 4);
+    assert.ok(screen.getByText("Processing"));
+    await advance(0); // The sample analysis answers on a timer.
+    ready = true;
+    await advance(MAX_JOB_SILENCE_MS);
+    assert.ok(screen.getByText("Ready"));
+    const settled = reads;
+    await advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(reads, settled);
+  } finally {
+    view.unmount();
     sample.dispose();
   }
 });

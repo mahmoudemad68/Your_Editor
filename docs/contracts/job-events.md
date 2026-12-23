@@ -108,6 +108,14 @@ shutdown closes client streams/subscriptions and Redis; worker shutdown releases
 observer connections, stops consuming, aborts lost reservations and reaps handlers.
 API shutdown also stops outbox recovery before closing pools.
 
+### Media library recovery from lost events
+
+The media library and source detail pages read durable state again when an active
+inspection Job, or a source that is still processing, has had no event for 5 seconds.
+Reads without news back off to one every 30 seconds, and an event restores the 5 seconds.
+A snapshot whose sequence equals the known one is accepted when it is terminal or has a
+newer `updatedAt`, because an event dropped before numbering leaves the sequence unchanged.
+
 ## Throttle and stages
 
 Same-stage progress reports coalesce into the latest value in a **200 ms** window;

@@ -4,28 +4,64 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
 import { useMediaCopy } from "./copy";
 import { MediaRequestQueue } from "./request-queue";
+import { readSignal, SilenceTimer } from "./silence";
 
 const UNMATCHED_EVENT_DELAY_MS = 500;
 const INITIAL_DISCOVERY_BACKOFF_MS = 2_000;
 const MAX_DISCOVERY_BACKOFF_MS = 30_000;
-type ReadMode = "unsampled" | "unbound" | "all";
+type ReadMode = "unsampled" | "unbound" | "silent" | "all";
 type InspectionWindow = {
   key: string;
   controller: AbortController;
   inFlight: Map<string, Promise<void>>;
   discoveryPending: Set<string>;
   backoff: Map<string, { delay: number; nextReadAt: number }>;
+  silence: Map<string, SilenceTimer>;
+  readSilent: (id: string) => void;
 };
+
+const isTerminal = (job: InspectionJob) =>
+  job.status === "Completed" || job.status === "Failed" || job.status === "Cancelled";
+
+/** Whether `next` is newer than the known state. A terminal state is final for its job. */
+function supersedes(next: InspectionJob, known: InspectionJob) {
+  if (next.jobId !== known.jobId) return BigInt(next.createdAt) >= BigInt(known.createdAt);
+  if (isTerminal(known)) return false;
+  if (next.sequence !== known.sequence) return next.sequence > known.sequence;
+  // An event lost before it was numbered leaves the durable sequence unchanged.
+  return isTerminal(next) || BigInt(next.updatedAt) > BigInt(known.updatedAt);
+}
+
+/** Keeps at most one silence timer per source, and only while its known job is active. */
+function watchSilence(
+  current: InspectionWindow | null,
+  id: string,
+  job: InspectionJob | undefined,
+  news: boolean,
+) {
+  if (!current || current.controller.signal.aborted) return;
+  if (!job || isTerminal(job)) {
+    current.silence.get(id)?.stop();
+    current.silence.delete(id);
+    return;
+  }
+  if (!current.key.split(",").some((entry) => entry.split(":")[0] === id)) return;
+  let timer = current.silence.get(id);
+  if (!timer) current.silence.set(id, (timer = new SilenceTimer(() => current.readSilent(id))));
+  timer.restart(news);
+}
 
 /**
  * The stream identifies jobs, not sources, so obtain that mapping only for the current window.
  * Known jobs update in place. Unmatched events trigger a bounded, debounced discovery pass
- * for sources without a job in the current window.
+ * for sources without a job in the current window. An active job that stays silent is read
+ * again, and `onRecovered` runs when that read finds the job already ended.
  */
 export function useLibraryInspection(
   projectId: string,
   api: JobStatusApi | undefined,
   stream: JobEventStream,
+  onRecovered: () => void,
 ) {
   const copyText = useMediaCopy();
   const [jobs, setJobs] = useState<Readonly<Record<string, InspectionJob>>>({});
@@ -38,16 +74,14 @@ export function useLibraryInspection(
   const sampled = useRef(new Set<string>());
   const known = useRef<Readonly<Record<string, InspectionJob>>>({});
   const sourceByJob = useRef(new Map<string, string>());
+  const recovered = useRef(onRecovered);
+  useEffect(() => {
+    recovered.current = onRecovered;
+  }, [onRecovered]);
 
   const record = useCallback((id: string, job: InspectionJob) => {
     const existing = known.current[id];
-    if (
-      existing &&
-      (existing.jobId === job.jobId
-        ? existing.sequence >= job.sequence
-        : BigInt(existing.createdAt) > BigInt(job.createdAt))
-    )
-      return;
+    if (existing && !supersedes(job, existing)) return;
     if (existing) sourceByJob.current.delete(existing.jobId);
     sourceByJob.current.set(job.jobId, id);
     known.current = { ...known.current, [id]: job };
@@ -55,20 +89,23 @@ export function useLibraryInspection(
   }, []);
 
   const readWindow = useCallback(
-    (mode: ReadMode = "unsampled") => {
+    (mode: ReadMode = "unsampled", only?: string) => {
       const current = observed.current;
       if (!api || !current?.key) return;
       const { signal } = current.controller;
       if (mode === "all") current.backoff.clear();
       const snapshot = (entry: string, id: string) =>
         queue
-          .run(signal, () => api.snapshot(projectId, id, signal))
+          .run(signal, () => api.snapshot(projectId, id, readSignal(signal)))
           .then((job) => {
             if (signal.aborted) return;
             sampled.current.add(entry);
             if (job) {
               current.backoff.delete(entry);
+              const previous = known.current[id];
               record(id, job);
+              if (previous && !isTerminal(previous) && isTerminal(known.current[id]!))
+                recovered.current();
             }
             setSampledIds((previous) => (previous.has(id) ? previous : new Set([...previous, id])));
           })
@@ -86,6 +123,7 @@ export function useLibraryInspection(
       for (const entry of current.key.split(",")) {
         const id = entry.split(":")[0]!;
         if (
+          (only !== undefined && id !== only) ||
           (mode === "unsampled" && sampled.current.has(entry)) ||
           (mode === "unbound" &&
             (Object.hasOwn(known.current, id) ||
@@ -97,6 +135,7 @@ export function useLibraryInspection(
 
         // An earlier read may have started before job creation. Wait for it and check once
         // more if it found no job. Only an event batch can schedule this follow-up.
+        const before = known.current[id];
         let request: Promise<void>;
         if (inFlight) {
           current.discoveryPending.add(entry);
@@ -110,6 +149,7 @@ export function useLibraryInspection(
           if (current.inFlight.get(entry) !== tracked) return;
           current.inFlight.delete(entry);
           current.discoveryPending.delete(entry);
+          watchSilence(current, id, known.current[id], known.current[id] !== before);
         });
         current.inFlight.set(entry, tracked);
       }
@@ -149,14 +189,15 @@ export function useLibraryInspection(
           unmatched ??= setTimeout(discoverJobs, UNMATCHED_EVENT_DELAY_MS);
           return;
         }
-        if (event.kind !== "state") return;
-        record(id, {
-          ...job,
-          status: event.status,
-          attempt: event.attempt,
-          reason: event.reason ?? null,
-          sequence: event.sequence,
-        });
+        if (event.kind === "state")
+          record(id, {
+            ...job,
+            status: event.status,
+            attempt: event.attempt,
+            reason: event.reason ?? null,
+            sequence: event.sequence,
+          });
+        watchSilence(observed.current, id, known.current[id], true);
       },
     });
     return () => {
@@ -169,17 +210,23 @@ export function useLibraryInspection(
 
   const observeWindow = useCallback(
     (key: string) => {
-      const current = {
+      const current: InspectionWindow = {
         key,
         controller: new AbortController(),
         inFlight: new Map<string, Promise<void>>(),
         discoveryPending: new Set<string>(),
         backoff: new Map(),
+        silence: new Map(),
+        readSilent: (id) => readWindow("silent", id),
       };
       observed.current = current;
       readWindow();
+      // Jobs known from an earlier window are not sampled again, so watch them from here.
+      for (const id of Object.keys(known.current))
+        watchSilence(current, id, known.current[id], true);
       return () => {
         current.controller.abort();
+        for (const timer of current.silence.values()) timer.stop();
         if (observed.current === current) observed.current = null;
       };
     },
@@ -197,6 +244,7 @@ export function useLibraryInspection(
         const job = await api.retry(projectId, id, request.signal);
         if (request.signal.aborted) return false;
         record(id, job);
+        watchSilence(observed.current, id, known.current[id], true);
         return true;
       } catch {
         if (!request.signal.aborted) setError(copyText("Inspection could not be retried."));

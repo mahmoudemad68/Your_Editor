@@ -12,7 +12,7 @@ import type { AnalysisOverview, TranscriptSegmentView } from "../../contracts/an
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { LibraryItem, MediaPreview } from "../../media-library-contract";
 import type { ApiResult, MediaDetails, ProjectRecord } from "../../project-contract";
-import { formatDuration } from "../media-library";
+import { formatDuration, libraryStatus } from "../media-library";
 import { MediaDetailsPanel } from "../media-details";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -23,6 +23,7 @@ import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
+import { readSignal, useSilenceFallback } from "./silence";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
 import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
@@ -57,65 +58,92 @@ export function MediaDetail({
   const rememberFocus = useFocusRecovery(backToLibrary);
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
+  const readAgain = useRef(false);
   const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
   const pendingMediaRefresh = useRef(false);
   const redirect = `${base}/media`;
-  const refresh = useCallback(async () => {
-    active.current?.abort();
-    const request = new AbortController();
-    active.current = request;
-    const { signal } = request;
-    setRefreshing(true);
-    try {
-      const [source, library] = await Promise.all([
-        workspace.projects.getMediaDetails(project.id, mediaId, { signal }),
-        workspace.media.listMedia(project.id, { signal }),
-      ]);
-      if (signal.aborted) return;
-      if (demo && !source.ok && source.status === 404) {
-        // Keep the confirmation mounted until dismissal so its outcome can be read.
-        rememberFocus();
-        setMissing(true);
-        setAnalysis(undefined);
+  const refresh = useCallback(
+    async (background = false) => {
+      if (background && active.current) {
+        // The active read may predate the change that asked for this one.
+        readAgain.current = true;
         return;
       }
-      setMissing(false);
-      if (!source.ok || source.data.id !== mediaId || source.data.projectId !== project.id) {
-        setDetails(
-          source.ok
-            ? { ok: false, status: 404, message: copyText("This source is unavailable.") }
-            : {
-                ...source,
-                message: localizeWorkspaceMessage(
-                  source.message,
-                  language,
-                  localizeMediaError(
+      readAgain.current = false;
+      active.current?.abort();
+      const request = new AbortController();
+      active.current = request;
+      const { signal } = request;
+      if (!background) setRefreshing(true);
+      try {
+        const read = readSignal(signal);
+        const [source, library] = await Promise.all([
+          workspace.projects.getMediaDetails(project.id, mediaId, { signal: read }),
+          workspace.media.listMedia(project.id, { signal: read }),
+        ]);
+        if (signal.aborted) return;
+        // A missed background read keeps the page as it is, unless access has ended.
+        if (background && (source.ok ? !library.ok : ![401, 403, 404].includes(source.status)))
+          return;
+        if (demo && !source.ok && source.status === 404) {
+          // Keep the confirmation mounted until dismissal so its outcome can be read.
+          rememberFocus();
+          setMissing(true);
+          setAnalysis(undefined);
+          return;
+        }
+        setMissing(false);
+        if (!source.ok || source.data.id !== mediaId || source.data.projectId !== project.id) {
+          setDetails(
+            source.ok
+              ? { ok: false, status: 404, message: copyText("This source is unavailable.") }
+              : {
+                  ...source,
+                  message: localizeWorkspaceMessage(
                     source.message,
                     language,
-                    copyText("Try loading this source again."),
+                    localizeMediaError(
+                      source.message,
+                      language,
+                      copyText("Try loading this source again."),
+                    ),
                   ),
-                ),
-              },
-        );
-        setAnalysis(undefined);
-        return;
+                },
+          );
+          setAnalysis(undefined);
+          return;
+        }
+        const item = library.ok ? library.data.find((entry) => entry.id === mediaId) : undefined;
+        setDetails({ ok: true, data: { details: source.data, library: item } });
+        if (source.data.validationStatus !== "validated") {
+          setAnalysis(undefined);
+          return;
+        }
+        const overview = await workspace.analysis.readOverview(project.id, mediaId, {
+          signal: readSignal(signal),
+        });
+        if (!signal.aborted && (!background || overview.kind === "success")) setAnalysis(overview);
+      } catch {
+        if (!signal.aborted && !background)
+          setDetails({ ok: false, status: 0, message: copyText("Try loading this source again.") });
+      } finally {
+        if (!signal.aborted) setRefreshing(false);
+        if (active.current === request) {
+          active.current = null;
+          if (readAgain.current && !signal.aborted) void refresh(true);
+        }
       }
-      const item = library.ok ? library.data.find((entry) => entry.id === mediaId) : undefined;
-      setDetails({ ok: true, data: { details: source.data, library: item } });
-      if (source.data.validationStatus !== "validated") {
-        setAnalysis(undefined);
-        return;
-      }
-      const overview = await workspace.analysis.readOverview(project.id, mediaId, { signal });
-      if (!signal.aborted) setAnalysis(overview);
-    } catch {
-      if (!signal.aborted)
-        setDetails({ ok: false, status: 0, message: copyText("Try loading this source again.") });
-    } finally {
-      if (!signal.aborted) setRefreshing(false);
-    }
-  }, [demo, workspace, project.id, mediaId, rememberFocus, language, copyText]);
+    },
+    [demo, workspace, project.id, mediaId, rememberFocus, language, copyText],
+  );
+
+  const item = details?.ok ? details.data.library : undefined;
+  const refreshSilent = useCallback(() => refresh(true), [refresh]);
+  const reportNews = useSilenceFallback(
+    !demo && !missing && item !== undefined && libraryStatus(item) === "Processing",
+    refreshSilent,
+  );
 
   useEffect(() => {
     void refresh();
@@ -127,7 +155,9 @@ export function MediaDetail({
     const stop = workspace.jobEvents.subscribe(project.id, {
       reconcile,
       event(event) {
-        if (event.kind === "state" && /^(media\.|analysis\.)/.test(event.jobType)) reconcile();
+        if (event.kind !== "state" || !/^(media\.|analysis\.)/.test(event.jobType)) return;
+        reportNews();
+        reconcile();
       },
     });
     const stopMedia = workspace.demoMedia?.subscribe(() => {
@@ -142,13 +172,13 @@ export function MediaDetail({
       mutation.current?.abort();
       pendingMediaRefresh.current = false;
     };
-  }, [workspace, project.id, refresh]);
+  }, [workspace, project.id, refresh, reportNews]);
 
-  const item = details?.ok ? details.data.library : undefined;
   const inspection = useLibraryInspection(
     project.id,
     demo ? undefined : workspace.jobs,
     workspace.jobEvents,
+    refreshSilent,
   );
   const observation =
     !missing &&
