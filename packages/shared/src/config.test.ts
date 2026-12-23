@@ -78,6 +78,22 @@ test("API config parses a database URL and applies port and host defaults", () =
   assert.equal(config.authCookieSecure, true);
 });
 
+test("API config bounds database waits by default and refuses unbounded values", () => {
+  const defaults = parseApiConfig(apiStorageEnv);
+  assert.equal(defaults.databaseConnectTimeoutMs, 2_000);
+  assert.equal(defaults.databaseStatementTimeoutMs, 4_000);
+  const custom = parseApiConfig({
+    ...apiStorageEnv,
+    DATABASE_CONNECT_TIMEOUT_MS: "100",
+    DATABASE_STATEMENT_TIMEOUT_MS: "60000",
+  });
+  assert.equal(custom.databaseConnectTimeoutMs, 100);
+  assert.equal(custom.databaseStatementTimeoutMs, 60_000);
+  for (const name of ["DATABASE_CONNECT_TIMEOUT_MS", "DATABASE_STATEMENT_TIMEOUT_MS"])
+    for (const value of ["", "0", "-1", "99", "60001", "2.5", "1e3", "2s", " 2000", "Infinity"])
+      assertConfigError(() => parseApiConfig({ ...apiStorageEnv, [name]: value }), name);
+});
+
 test("API config accepts an explicit port and host", () => {
   const config = parseApiConfig({ ...apiStorageEnv, PORT: "3001", HOST: "127.0.0.1" });
   assert.equal(config.port, 3001);

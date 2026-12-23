@@ -20,10 +20,12 @@ import {
   contentHash,
 } from "@editagent/tool-sdk";
 import type { CaptionEditPort, CaptionEditRequest } from "../application/timeline-captions.js";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { eligibleCaptionUndo } from "../application/caption-undo-eligibility.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { PostgresTimelineStore } from "./postgres-timeline-store.js";
+import { isAuditStoreFailure } from "./timeline-proposals.js";
 
 type Receipt = {
   id: string;
@@ -64,7 +66,9 @@ export class PostgresCaptionEdits implements CaptionEditPort {
         { callerId: actor, projectId: project, resource: { kind: "timeline", id: timeline } },
         write ? ["project.read", "timeline.propose"] : ["project.read"],
       );
-    } catch {
+    } catch (error) {
+      // An outage says nothing about whether the caller may see the Project.
+      if (error instanceof DatabaseUnavailable) throw error;
       throw new ProjectNotFoundError();
     }
   }
@@ -95,7 +99,8 @@ export class PostgresCaptionEdits implements CaptionEditPort {
         analysisSha256,
         new AbortController().signal,
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof DatabaseUnavailable) throw error;
       throw new TimelineConflict();
     }
     await this.authorize(actor, project, timeline, false);
@@ -188,6 +193,7 @@ export class PostgresCaptionEdits implements CaptionEditPort {
         input: request.input,
       });
     } catch (error) {
+      if (isAuditStoreFailure(error)) throw new DatabaseUnavailable(error);
       if (error instanceof ToolError) throw new TimelineConflict();
       throw error;
     }

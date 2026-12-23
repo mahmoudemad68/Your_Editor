@@ -146,6 +146,13 @@ background service. Provision the hourly schedule before production; without it,
 abandoned provider parts are not reclaimed automatically. A database restart or
 API restart does not lose session/part rows. PostgreSQL advisory session locks
 serialize mutations/completion across API processes without a long transaction.
+A request waits at most 10 seconds for its turn, then gets a retryable 503; the
+request that holds the lock is not limited. PostgreSQL's own lock queue serves
+waiters in arrival order across API processes. A request beyond the concurrency gate
+below queues inside its process and joins the PostgreSQL queue only once admitted.
+When the client disconnects, a waiting read, signing or part record gives up its
+place; a waiting completion or discard keeps it. The cleanup command skips a session
+that stays busy and leaves it to the next run.
 The completed-part count is a cache; individual UploadPart rows are authoritative.
 
 Multipart repository operations share a per-pool concurrency gate (at most four,

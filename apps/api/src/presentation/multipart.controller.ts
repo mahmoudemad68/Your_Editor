@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, HttpCode, Header } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Req,
+  Res,
+  HttpCode,
+  Header,
+} from "@nestjs/common";
 import {
   ApiTags,
   ApiOperation,
@@ -68,6 +79,15 @@ function state(result: MultipartState): MultipartStateDto {
     })),
   };
 }
+interface Reply {
+  once(event: "close", listener: () => void): unknown;
+}
+/** Aborts when the connection closes. After a normal reply nothing is waiting any more. */
+function disconnected(reply: Reply): AbortSignal {
+  const controller = new AbortController();
+  reply.once("close", () => controller.abort());
+  return controller.signal;
+}
 @ApiTags("uploads")
 @ApiBadRequestResponse({ description: "Invalid declaration, route, or part number." })
 @ApiUnauthorizedResponse({ description: "Sign in is required." })
@@ -79,6 +99,11 @@ function state(result: MultipartState): MultipartStateDto {
   description: "The session, part, or final object cannot be completed as declared.",
 })
 @ApiResponse({ status: 502, description: "Object storage is unavailable." })
+@ApiResponse({
+  status: 503,
+  description:
+    "Another request kept the session busy, or the database is unavailable. Try again shortly.",
+})
 @Controller("projects/:projectId/uploads/multipart")
 export class MultipartController {
   constructor(private readonly uploads: MultipartUploads) {}
@@ -91,8 +116,11 @@ export class MultipartController {
     @Param("projectId") project: string,
     @Body() body: UploadDeclarationBody,
     @Req() req: object,
+    @Res({ passthrough: true }) reply: Reply,
   ) {
-    return state(await this.uploads.start(requireActor(req), projectId(project), body));
+    return state(
+      await this.uploads.start(requireActor(req), projectId(project), body, disconnected(reply)),
+    );
   }
   @Get(":sessionId")
   @Header("Cache-Control", "private, no-store")
@@ -101,8 +129,11 @@ export class MultipartController {
     @Param("projectId") project: string,
     @Param("sessionId") id: string,
     @Req() req: object,
+    @Res({ passthrough: true }) reply: Reply,
   ) {
-    return state(await this.uploads.get(requireActor(req), projectId(project), id));
+    return state(
+      await this.uploads.get(requireActor(req), projectId(project), id, disconnected(reply)),
+    );
   }
   @Post(":sessionId/parts/:partNumber")
   @Header("Cache-Control", "private, no-store")
@@ -113,8 +144,15 @@ export class MultipartController {
     @Param("sessionId") id: string,
     @Param("partNumber") part: string,
     @Req() req: object,
+    @Res({ passthrough: true }) reply: Reply,
   ) {
-    return this.uploads.signPart(requireActor(req), projectId(project), id, Number(part));
+    return this.uploads.signPart(
+      requireActor(req),
+      projectId(project),
+      id,
+      Number(part),
+      disconnected(reply),
+    );
   }
   @Post(":sessionId/parts/:partNumber/complete")
   @Header("Cache-Control", "private, no-store")
@@ -126,6 +164,7 @@ export class MultipartController {
     @Param("partNumber") part: string,
     @Body() body: PartCompleteBody,
     @Req() req: object,
+    @Res({ passthrough: true }) reply: Reply,
   ) {
     return state(
       await this.uploads.recordPart(
@@ -134,6 +173,7 @@ export class MultipartController {
         id,
         Number(part),
         body.etag,
+        disconnected(reply),
       ),
     );
   }

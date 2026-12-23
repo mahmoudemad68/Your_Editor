@@ -41,7 +41,15 @@ export interface LockedUpload {
 export interface UploadSessionRepository {
   create(session: UploadSession): Promise<void>;
   findReusable(projectId: ProjectId, userId: UserId, sha256: string): Promise<string | null>;
-  withSession<T>(id: string, action: (upload: LockedUpload | null) => Promise<T>): Promise<T>;
+  /**
+   * Runs the action once the caller has the session to itself. The wait is bounded, and
+   * `signal` ends it early. Neither affects an action that has started.
+   */
+  withSession<T>(
+    id: string,
+    action: (upload: LockedUpload | null) => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T>;
   expired(now: bigint, limit: number): Promise<readonly string[]>;
 }
 export function uploadPartBytes(byteSize: number, partSize: number, partNumber: number): number {

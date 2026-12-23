@@ -53,7 +53,7 @@ async function elapsed(run: () => Promise<void>): Promise<number> {
 
 test("unknown and locked logins spend a password verification", async () => {
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const clock = new MutableClock(instant(1_700_000_000_000n));
   const passwords = new Argon2idHasher();
   const tokens = new JwtSessionTokens(SECRET);
@@ -70,7 +70,7 @@ test("unknown and locked logins spend a password verification", async () => {
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
       sessions,
