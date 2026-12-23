@@ -16,6 +16,7 @@ import {
   type MediaAssetRepository,
   MediaAssetConflict,
 } from "@editagent/domain";
+import { type AnalysisReader } from "@editagent/analysis-core";
 import { type Clock, type MediaAssetIdGenerator } from "./clock.js";
 import {
   checkDeclaration,
@@ -47,8 +48,17 @@ export class MultipartUploads {
     private readonly clock: Clock,
     private readonly presignTtlSeconds: number,
     publication?: UploadPublication,
+    analysis?: AnalysisReader,
   ) {
-    this.completeMedia = new CompleteMediaUpload(projects, media, objects, ids, clock, publication);
+    this.completeMedia = new CompleteMediaUpload(
+      projects,
+      media,
+      objects,
+      ids,
+      clock,
+      publication,
+      analysis,
+    );
   }
   async start(
     actor: UserId,
@@ -195,7 +205,9 @@ export class MultipartUploads {
       const s = upload.session;
       if (s.status === "completed") {
         const asset = s.mediaAssetId === null ? null : await this.media.findById(s.mediaAssetId);
-        if (!asset) throw new UploadObjectMismatch();
+        if (!asset || asset.projectId !== project) throw new UploadObjectMismatch();
+        // The same user re-uploading the same file resumes this finished session.
+        await this.completeMedia.requestReanalysis(asset, actor);
         return asset;
       }
       if (s.status === "active") {
