@@ -67,7 +67,9 @@ a context is not a lasting access grant.
 Only snapshot source assets in that project can be included. Persisted analysis
 must match the asset hash, identity and duration. MediaAnalysis 1.0/1.1/1.2 parsers
 remain unchanged. Every source document and exact original Timeline is hashed.
-Missing/failed sections report unavailable with safe reason codes; only measured
+Missing/failed sections report unavailable with safe reason codes. A measured audio
+section without a silence result is marked `silence: "not_measured"`, so an empty list
+is not read as proof that nothing is silent; only measured
 speech, acoustic silence, scenes and face observations enter data. No synthetic
 scores, annotations or multilingual labels are introduced. Acoustic silence never
 authorizes automatic cuts, and is distinct from NON_SPEECH.
@@ -78,8 +80,8 @@ from the existing ToolRegistry; each candidate is checked through the existing
 PostgresToolAuthority. The output is their intersection, not permissions extracted
 from descriptions or creator text. This initial substrate binds timeline-resource
 tools only. Context contract v1 accepts only the complete reviewed SDK manifests
-for `editing.trim-video@1.0.0` and `editing.split-video@1.0.0`, including their
-registered identity, permission set and parameter schemas. A non-timeline,
+for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and
+`editing.remove-ranges@1.0.0`, including their registered identity, permission set and parameter schemas. A non-timeline,
 unreviewed or altered pin rejects the entire policy deterministically with
 `invalid_policy`; mixed valid/invalid pins never return partial authority. Manifest
 descriptions and caller text do not determine resource scope. A new manifest/version
