@@ -231,6 +231,16 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
 });
 export const AgentAuditPageSchema = z.union([AgentAuditPageV1Schema, AgentAuditPageV1_1Schema]);
 export const AgentExportSchema = z.union([AgentExportV1Schema, AgentExportV1_1Schema]);
+/** Newest-first bounded run history of one project. No events, prompts or snapshots. */
+export const AgentRunListV1Schema = z.strictObject({
+  schemaVersion: z.literal("1.0.0"),
+  runs: z.array(AgentRunSchema).max(100),
+  /** True when older runs exist beyond this bounded page. */
+  hasMore: z.boolean(),
+});
+export const agentRunListOpenApiSchema = z.toJSONSchema(AgentRunListV1Schema, {
+  target: "openapi-3.0",
+});
 export const agentRunCurrentOpenApiSchema = z.toJSONSchema(AgentRunSchema, {
   target: "openapi-3.0",
 });

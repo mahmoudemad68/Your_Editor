@@ -1,6 +1,8 @@
 import { localizeWorkspaceMessage } from "../presentation/i18n";
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AgentRunApi, AgentRunEventStream } from "../agent-run-contract";
+import { agentRun, plannedRun, RUN_PROJECT, RUN_TIMELINE } from "../agent-run-test-fixture";
 import type { EditorApi } from "../editor-contract";
 import type { JobEventStream, JobStatusApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
@@ -76,12 +78,26 @@ function recordingTransports() {
       return () => undefined;
     },
   };
+  const agentRuns: AgentRunApi = {
+    list: ok("agentRuns.list", { schemaVersion: "1.0.0", runs: [agentRun()], hasMore: false }),
+    read: ok("agentRuns.read", agentRun()),
+    start: ok("agentRuns.start", agentRun()),
+    cancel: ok("agentRuns.cancel", agentRun({ state: "Cancelled", stopReason: "CANCELLED" })),
+  };
+  const agentRunEvents: AgentRunEventStream = {
+    subscribe: () => {
+      calls.push("agentRunEvents.subscribe");
+      return () => undefined;
+    },
+  };
   const transports: LiveTransports = {
     projects,
     media,
     editor,
     jobs,
     jobEvents,
+    agentRuns,
+    agentRunEvents,
     loadAnalysis: async () => {
       calls.push("loadAnalysis");
       return { ok: false, status: 404, message: "Analysis is not available." };
@@ -114,9 +130,6 @@ test("live capabilities without a backend return typed unavailable, never fixtur
     Promise<{ kind: string; reason?: string; message?: string; parameters?: unknown }>,
     string,
   ][] = [
-    [live.agent.readRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
-    [live.agent.cancelRun(PROJECT, MEDIA), "NO_WEB_ROUTE"],
-    [live.history.listRuns(PROJECT), "NO_BACKEND_API"],
     [live.history.listRenders(PROJECT), "NO_BACKEND_API"],
     [live.assets.list(PROJECT, "font"), "NO_BACKEND_API"],
     [live.projectSettings.read(PROJECT), "NO_BACKEND_API"],
@@ -230,7 +243,15 @@ test("demo identifiers are refused by every live port without a request", async 
     reconcile: () => undefined,
   });
   unsubscribe();
+  live.agent.subscribeRun!(demoProject, "demo_run_1", {
+    event: () => undefined,
+    connection: () => undefined,
+  })();
   for (const outcome of [
+    await live.agent.startRun!(demoProject, { idempotencyKey: "k".repeat(16) }),
+    await live.agent.readRun(PROJECT, "demo_run_1"),
+    await live.agent.cancelRun(PROJECT, "demo_run_1"),
+    await live.history.listRuns(demoProject),
     await live.analysis.readOverview(demoProject, "demo_media_x_1"),
     await live.captions.readTracks(demoProject, demoTimeline),
     await live.exports.startRender(PROJECT, {
@@ -281,4 +302,65 @@ test("live analysis validates the real document and maps it without float second
     message: "ANALYSIS_NOT_AVAILABLE",
     retryable: true,
   });
+});
+
+test("live runs map backend facts and never invent a plan, stages or changes", async () => {
+  const { calls, transports } = recordingTransports();
+  const live = createLiveWorkspace({
+    ...transports,
+    agentRuns: {
+      ...transports.agentRuns,
+      read: async () => ({
+        ok: true,
+        data: plannedRun({ state: "Completed", renderJobId: MEDIA }),
+      }),
+    },
+  });
+  const started = await live.agent.startRun!(RUN_PROJECT, { idempotencyKey: "k".repeat(16) });
+  assert.equal(started.kind === "success" && started.data.status, "queued");
+  const read = await live.agent.readRun(RUN_PROJECT, agentRun().id);
+  assert.equal(read.kind, "success");
+  if (read.kind !== "success") return;
+  assert.deepEqual(read.data.planSummary, []);
+  assert.deepEqual(read.data.stages, []);
+  assert.deepEqual(read.data.appliedChanges, []);
+  assert.equal(read.data.provenance.simulated, false);
+  assert.equal(read.data.execution?.renderJobId, MEDIA);
+  assert.equal(read.data.execution?.source?.timelineId, RUN_TIMELINE);
+  const stopped = await live.agent.cancelRun(RUN_PROJECT, agentRun().id);
+  assert.equal(stopped.kind === "success" && stopped.data.status, "cancelled");
+  assert.equal(stopped.kind === "success" && stopped.data.stopReason, "CANCELLED");
+  const history = await live.history.listRuns(RUN_PROJECT);
+  assert.equal(history.kind === "success" && history.data[0]!.runId, agentRun().id);
+  assert.deepEqual(calls, ["agentRuns.start", "agentRuns.cancel", "agentRuns.list"]);
+});
+
+test("live runs keep typed failures and report an aborted request as cancelled", async () => {
+  const { transports } = recordingTransports();
+  const failing = (status: number) => {
+    const refuse = async () => ({ ok: false as const, status, message: "AGENT_RUN_ACCESS" });
+    return createLiveWorkspace({
+      ...transports,
+      agentRuns: { list: refuse, read: refuse, start: refuse, cancel: refuse },
+    });
+  };
+  for (const [status, kind] of [
+    [401, "unauthenticated"],
+    [403, "forbidden"],
+    [404, "not-found"],
+    [409, "conflict"],
+    [502, "error"],
+  ] as const) {
+    const live = failing(status);
+    assert.equal((await live.agent.readRun(PROJECT, MEDIA)).kind, kind);
+    assert.equal((await live.agent.cancelRun(PROJECT, MEDIA)).kind, kind);
+    assert.equal(
+      (await live.agent.startRun!(PROJECT, { idempotencyKey: "k".repeat(16) })).kind,
+      kind,
+    );
+    assert.equal((await live.history.listRuns(PROJECT)).kind, kind);
+  }
+  const aborted = AbortSignal.abort();
+  const live = failing(502);
+  assert.equal((await live.agent.readRun(PROJECT, MEDIA, { signal: aborted })).kind, "cancelled");
 });
