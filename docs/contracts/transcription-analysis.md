@@ -78,6 +78,9 @@ tests compare them with the Python sources, `uv.lock` and the acoustic analyzer.
 transcripts that covers Faster-Whisper, CTranslate2, ONNX Runtime, tokenizers, NumPy and
 the ASR algorithm. A change to analyzer output that alters none of these values needs a
 version bump.
+FFmpeg is known only by the version it prints. A build change in
+`workers/media-worker/build-ffmpeg.sh` that can alter acoustic results must therefore bump
+`--extra-version`; a test fails on every recipe change until someone has checked this.
 
 - Requests are answered one at a time under the asset's row lock. Work already in
   flight for the same identity is shared; work for older settings is superseded and

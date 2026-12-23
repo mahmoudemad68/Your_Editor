@@ -1,5 +1,6 @@
 /** US-423: the identity scheduled in TypeScript must describe the locked Python workers. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
@@ -61,5 +62,39 @@ test("speech identity names the worker's adapter, runtime and model", () => {
   assert.match(
     read("src/editagent_ai_worker/composition/analysis_job.py"),
     new RegExp(`"analyzer": "${speech.analyzer}"`),
+  );
+});
+
+/**
+ * The acoustic identity knows FFmpeg only by the version it prints, so a new flag or
+ * patch under the same version would keep reusing old results (QA-FUQF42C-1).
+ */
+const REVIEWED_FFMPEG = {
+  version: "7.1.5-editagent1",
+  recipeSha256: "9e71d1bf18f3128f49e2e0b6fe51dd9804e24172f136850260b4ff550fbcf4a1",
+};
+test("a changed FFmpeg build recipe is reviewed for its effect on acoustic results", () => {
+  const script = readFileSync(
+    new URL("../../workers/media-worker/build-ffmpeg.sh", import.meta.url),
+    "utf8",
+  );
+  const start = script.indexOf("\ntar -xJf ");
+  const end = script.indexOf("\nmake install\n");
+  assert.ok(start > 0 && end > start, "The build recipe was not found");
+  // The checksum pins the source; everything from unpacking to installing shapes the binary.
+  const recipe = [
+    only(script, /^expected=([0-9a-f]{64})$/gm),
+    ...script.slice(start, end).split("\n"),
+  ]
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
+  assert.deepEqual(
+    {
+      version: `${only(script, /^version=(\S+)$/gm)}-${only(script, /--extra-version=(\S+)/g)}`,
+      recipeSha256: createHash("sha256").update(recipe.join("\n")).digest("hex"),
+    },
+    REVIEWED_FFMPEG,
+    "The FFmpeg build changed. If it can alter audio decoding, resampling, silencedetect or " +
+      "ebur128, bump --extra-version in build-ffmpeg.sh. Then update REVIEWED_FFMPEG.",
   );
 });
