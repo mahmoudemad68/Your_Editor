@@ -31,6 +31,28 @@ const schema = JSON.parse(
 );
 const validate = new Ajv({ strict: true, allErrors: true, strictRequired: false }).compile(schema);
 const id = (n) => createUuidV7(1700000000000 + n, new Uint8Array(10).fill(n));
+/** A timed caption on the source id(4) of eight seconds. */
+function captionCommand(t) {
+  const words = [
+      { text: "Hello", startUs: "1000000", endUs: "1500000", confidence: null },
+      { text: "مَرْحَبًا", startUs: "1600000", endUs: "2500000", confidence: 0.8 },
+    ],
+    rules = { maxCharacters: 32, maxLines: 2, maxCharactersPerSecond: 24, minDurationUs: "500000" };
+  return AddTimedCaption(id(7), t.id, {
+    caption: {
+      schemaVersion: "1.0.0",
+      id: id(8),
+      createdBy: id(2),
+      assetId: id(4),
+      sourceSha256: "a".repeat(64),
+      sourceDurationUs: "8000000",
+      evidence: { kind: "human-timed", version: "1.0.0", documentSha256: "b".repeat(64) },
+      style: DEFAULT_CAPTION_STYLE,
+      rules,
+      blocks: segmentCaptionWords(words, "8000000", rules),
+    },
+  });
+}
 test("caption project/command/history versions validate separately and retain legacy rejection", () => {
   const load = (name) =>
     JSON.parse(
@@ -56,25 +78,7 @@ test("caption project/command/history versions validate separately and retain le
       new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
     ],
   });
-  const words = [
-      { text: "Hello", startUs: "1000000", endUs: "1500000", confidence: null },
-      { text: "مَرْحَبًا", startUs: "1600000", endUs: "2500000", confidence: 0.8 },
-    ],
-    rules = { maxCharacters: 32, maxLines: 2, maxCharactersPerSecond: 24, minDurationUs: "500000" };
-  const command = AddTimedCaption(id(7), t.id, {
-    caption: {
-      schemaVersion: "1.0.0",
-      id: id(8),
-      createdBy: id(2),
-      assetId: id(4),
-      sourceSha256: "a".repeat(64),
-      sourceDurationUs: "8000000",
-      evidence: { kind: "human-timed", version: "1.0.0", documentSha256: "b".repeat(64) },
-      style: DEFAULT_CAPTION_STYLE,
-      rules,
-      blocks: segmentCaptionWords(words, "8000000", rules),
-    },
-  });
+  const command = captionCommand(t);
   assert.equal(validCommand(command), true, JSON.stringify(validCommand.errors));
   assert.equal(ajv.getSchema(oldCommands.$id)(command), false);
   const bus = new CommandBus(t);
@@ -106,33 +110,33 @@ test("caption project/command/history versions validate separately and retain le
     assert.throws(() => parseCommand(c));
   }
 });
-test("US-310 reframe documents validate as 1.2.0 and are rejected by every older schema", () => {
+test("US-310 reframe documents validate as 1.3.0 and are rejected by every older schema", () => {
   const load = (name) =>
     JSON.parse(
       readFileSync(new URL(`../../packages/schemas/src/${name}`, import.meta.url), "utf8"),
     );
-  const [project11, project12, path, command1, command2, command3, history11, history12, subject] =
+  const [project11, project13, path, command1, command2, command4, history11, history13, subject] =
     [
       "project-v1_1",
-      "project-v1_2",
+      "project-v1_3",
       "reframe-v1",
       "edit-command",
       "edit-command-v2",
-      "edit-command-v3",
+      "edit-command-v4",
       "edit-history-v1_1",
-      "edit-history-v1_2",
+      "edit-history-v1_3",
       "subject-track-v1",
     ].map((name) => load(`${name}.schema.json`));
   const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
     schema,
     project11,
-    project12,
+    project13,
     path,
     command1,
     command2,
-    command3,
+    command4,
     history11,
-    history12,
+    history13,
     subject,
   ]);
   const accepts = (s, value) => ajv.validate(s.$id, value),
@@ -182,13 +186,13 @@ test("US-310 reframe documents validate as 1.2.0 and are rejected by every older
     aspect: "9:16",
     clips: [{ clipId: id(6), effectId: id(8), reframe }],
   });
-  valid(command3, command);
+  valid(command4, command);
   assert.equal(accepts(command1, command), false);
   assert.equal(accepts(command2, command), false);
   const bus = new CommandBus(t);
   bus.apply(command);
   const json = JSON.parse(serializeProject(project, bus.timeline));
-  valid(project12, json);
+  valid(project13, json);
   for (const [older, schemaVersion] of [
     [schema, 1],
     [project11, "1.1.0"],
@@ -197,16 +201,58 @@ test("US-310 reframe documents validate as 1.2.0 and are rejected by every older
   // A timeline without a path has exactly one representation, the older one.
   const plain = JSON.parse(serializeProject(project, t));
   valid(schema, plain);
-  assert.equal(accepts(project12, { ...plain, schemaVersion: "1.2.0" }), false);
+  assert.equal(accepts(project13, { ...plain, schemaVersion: "1.3.0" }), false);
   for (const document of [
     JSON.parse(bus.serializeHistory()),
     bus.commandLog(),
     applyCommand(t, command).inverse,
   ]) {
-    valid(history12, document);
+    valid(history13, document);
     assert.equal(accepts(history11, { ...document, schemaVersion: "1.1.0" }), false);
   }
+  // Captions first: the history goes from 1.1.0 to 1.3.0 in one step, and undo goes back.
+  const mixed = new CommandBus(t);
+  mixed.apply(captionCommand(t));
+  const captioned = mixed.timeline;
+  assert.equal(mixed.commandLog().schemaVersion, "1.1.0");
+  mixed.apply(
+    ReframeTimeline(id(9), t.id, {
+      aspect: "16:9",
+      clips: [
+        {
+          clipId: id(6),
+          effectId: id(10),
+          reframe: planReframe({
+            track: null,
+            inPoint: 0n,
+            outPoint: 8000000n,
+            aspect: "16:9",
+            frameRate: frameRate(25n, 1n),
+            noSubject: "blur",
+          }),
+        },
+      ],
+    }),
+  );
+  valid(project13, JSON.parse(serializeProject(project, mixed.timeline)));
+  const history = JSON.parse(mixed.serializeHistory());
+  assert.equal(history.schemaVersion, "1.3.0");
+  assert.deepEqual(
+    history.entries.map((e) => [e.command.schemaVersion, e.inverse.schemaVersion]),
+    [
+      [2, "1.1.0"],
+      [4, "1.3.0"],
+    ],
+  );
+  valid(history13, history);
+  valid(history13, mixed.commandLog());
+  assert.deepEqual(CommandBus.restoreHistory(history).timeline, mixed.timeline);
+  // 1.2.0 cannot hold a crop path, whether or not the build knows it.
+  assert.throws(() => CommandBus.restoreHistory({ ...history, schemaVersion: "1.2.0" }));
+  assert.deepEqual(mixed.undo(), captioned);
+  assert.equal(JSON.parse(serializeProject(project, mixed.timeline)).schemaVersion, "1.1.0");
   for (const mutate of [
+    (c) => (c.schemaVersion = 3),
     (c) => (c.payload.clips[0].reframe.segments[0].keyframes = []),
     (c) => (c.payload.clips[0].reframe.segments[1].keyframes = [{ atUs: "5000000", x: 0, y: 0 }]),
     (c) => (c.payload.clips[0].reframe.segments[0].keyframes[0].x = -1),
@@ -215,7 +261,7 @@ test("US-310 reframe documents validate as 1.2.0 and are rejected by every older
   ]) {
     const c = structuredClone(command);
     mutate(c);
-    assert.equal(accepts(command3, c), false);
+    assert.equal(accepts(command4, c), false);
     assert.throws(() => parseCommand(c));
   }
   for (const mutate of [

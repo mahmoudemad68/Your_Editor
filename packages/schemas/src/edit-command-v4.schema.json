@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://editagent.local/schemas/edit-command-v3.schema.json",
-  "title": "Reframe edit command v3",
+  "$id": "https://editagent.local/schemas/edit-command-v4.schema.json",
+  "title": "Reframe edit command v4",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "id", "timelineId", "type", "payload"],
   "properties": {
     "schemaVersion": {
       "type": "integer",
-      "const": 3
+      "const": 4
     },
     "id": {
       "type": "string",

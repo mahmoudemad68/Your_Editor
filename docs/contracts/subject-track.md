@@ -52,9 +52,11 @@ Ranges without a subject use the chosen fallback: `center`, a fixed center crop,
 
 The path is an effect of kind `reframe` on a video or overlay clip. Its value is `packages/schemas/src/reframe-v1.schema.json`. Keyframe times are source time, the clock of `inPoint` and `outPoint`, so moving, trimming and splitting a clip does not change what is shown. The path always covers the source range of its clip.
 
-The command `ReframeTimeline` (`schemaVersion` 3) sets the composition to 1080x1920, 1080x1080 or 1920x1080 and replaces the path of every picture clip. Undo restores the previous timeline. No other command can add a path. Limits are 2,000 segments and keyframes for each clip and 8,000 for each timeline.
+The command `ReframeTimeline` (`schemaVersion` 4) sets the composition to 1080x1920, 1080x1080 or 1920x1080 and replaces the path of every picture clip. Undo restores the previous timeline. No other command can add a path. Limits are 2,000 segments and keyframes for each clip and 8,000 for each timeline.
 
-A document that contains a path has version 1.2.0: `project-v1_2`, `edit-history-v1_2` and `edit-command-v3`. Documents without one keep their earlier version, and an older version with a path is rejected.
+A document that contains a path has version 1.3.0: `project-v1_3`, `edit-history-v1_3` and `edit-command-v4`. Documents without one keep their earlier version, and an older version with a path is rejected.
+
+There is no migration step. Each document gets the oldest version that can hold its content, so adding a path to a 1.1.0 timeline with captions makes it 1.3.0 directly. Command version 3 and history version 1.2.0 belong to range removal (US-309). A build without range removal refuses both. No project version 1.2.0 is written.
 
 ## Tool
 

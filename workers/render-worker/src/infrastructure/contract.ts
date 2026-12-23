@@ -3,7 +3,7 @@ import {
   renderJobSchema,
   projectSchema,
   projectV1_1Schema,
-  projectV1_2Schema,
+  projectV1_3Schema,
   reframeV1Schema,
 } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
@@ -22,7 +22,7 @@ export class TimelineRenderContractError extends PermanentJobError {
 }
 function renderValidator() {
   return (validator ??= new Ajv({ strict: true, strictRequired: false, allErrors: false })
-    .addSchema([projectSchema, projectV1_1Schema, projectV1_2Schema, reframeV1Schema])
+    .addSchema([projectSchema, projectV1_1Schema, projectV1_3Schema, reframeV1Schema])
     .compile(renderJobSchema));
 }
 export function parseRenderInput(value: unknown): RenderInput {

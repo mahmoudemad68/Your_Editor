@@ -562,16 +562,16 @@ describe("US-310 reframing as an undoable edit", () => {
     ).timeline;
     expect(windowAt(moved, 5000000n)).toEqual(windowAt(start, 3000000n));
   });
-  it("declares version 1.2.0 and rejects the path under every older version", () => {
+  it("declares version 1.3.0 and rejects the path under every older version", () => {
     const applied = applyCommand(timeline(), reframe()),
       bus = new CommandBus(timeline());
     bus.apply(reframe());
-    expect(applied.command.schemaVersion).toBe(3);
-    expect(applied.inverse.schemaVersion).toBe("1.2.0");
-    expect(bus.commandLog().schemaVersion).toBe("1.2.0");
+    expect(applied.command.schemaVersion).toBe(4);
+    expect(applied.inverse.schemaVersion).toBe("1.3.0");
+    expect(bus.commandLog().schemaVersion).toBe("1.3.0");
     const history = JSON.parse(bus.serializeHistory()) as { schemaVersion: unknown };
-    expect(history.schemaVersion).toBe("1.2.0");
-    for (const schemaVersion of [1, "1.1.0", "9.9.9"]) {
+    expect(history.schemaVersion).toBe("1.3.0");
+    for (const schemaVersion of [1, "1.1.0", "1.2.0", "9.9.9"]) {
       expect(() => applyInverse(applied.timeline, { ...applied.inverse, schemaVersion })).toThrow();
       expect(() => parseCommandLog({ ...bus.commandLog(), schemaVersion })).toThrow();
       expect(() => CommandBus.restoreHistory({ ...history, schemaVersion })).toThrow();
@@ -590,7 +590,8 @@ describe("US-310 reframing as an undoable edit", () => {
       { clips: [{ ...clip, reframe: { ...pathOf(), url: "x" } }] },
     ])
       expect(() => reframe(20, change)).toThrow();
-    expect(() => parseCommand({ ...reframe(), schemaVersion: 1 })).toThrow(/version/);
+    for (const schemaVersion of [1, 2, 3, 5])
+      expect(() => parseCommand({ ...reframe(), schemaVersion })).toThrow(/version/);
     for (const clips of [
       [{ ...clip, clipId: id(99) }],
       [clip, { ...clip, clipId: id(8) }],

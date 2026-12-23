@@ -9,7 +9,7 @@ import { deserializeProject, projectDocument } from "./project-document.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 
-it("US-310: a project with a crop path has version 1.2.0 and no older one", () => {
+it("US-310: a project with a crop path has version 1.3.0 and no older one", () => {
   const rate = frameRate(30n, 1n),
     plain = new Timeline(id(1), id(2), "0", {
       composition: { width: 1920, height: 1080, frameRate: rate, durationUs: 2000000n },
@@ -43,10 +43,10 @@ it("US-310: a project with a crop path has version 1.2.0 and no older one", () =
     project = Project.create(projectId(id(2)), "Reframed", userId(id(9)), 0n),
     document = projectDocument(project, reframed);
   expect(projectDocument(project, plain).schemaVersion).toBe(1);
-  expect(document.schemaVersion).toBe("1.2.0");
+  expect(document.schemaVersion).toBe("1.3.0");
   expect(deserializeProject(JSON.stringify(document)).timeline.toSnapshot()).toEqual(
     reframed.toSnapshot(),
   );
-  for (const schemaVersion of [1, "1.1.0", "9.9.9"])
+  for (const schemaVersion of [1, "1.1.0", "1.2.0", "9.9.9"])
     expect(() => deserializeProject({ ...document, schemaVersion })).toThrow();
 });

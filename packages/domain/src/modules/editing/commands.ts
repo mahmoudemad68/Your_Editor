@@ -28,8 +28,10 @@ import {
   type ReframeV1,
 } from "./reframe.js";
 
+/** 3 is reserved for RemoveRanges (US-309). */
+type CommandVersion = 1 | 2 | 4;
 interface Base {
-  readonly schemaVersion: 1 | 2 | 3;
+  readonly schemaVersion: CommandVersion;
   readonly id: string;
   readonly timelineId: string;
 }
@@ -150,13 +152,17 @@ function range(start: string, end: string): void {
   if (BigInt(end) <= BigInt(start)) throw new DomainError("Command range must be positive.");
 }
 const ids = (value: unknown) => list(value).map(id);
-function commandVersion(type: unknown): 1 | 2 | 3 {
-  if (type === "ReframeTimeline") return 3;
+function commandVersion(type: unknown): CommandVersion {
+  if (type === "ReframeTimeline") return 4;
   return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
 }
-/** The oldest log and history version that admits the command. */
-const commandDocument = (command: EditCommand): TimelineDocumentVersion =>
-  ([1, "1.1.0", "1.2.0"] as const)[command.schemaVersion - 1]!;
+/** The oldest log and history version that admits each command version. */
+const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>> = {
+  1: 1,
+  2: "1.1.0",
+  4: "1.3.0",
+};
+const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
   const d = object(typeof value === "string" ? JSON.parse(value) : value, [
     "schemaVersion",
@@ -168,7 +174,7 @@ export function parseCommand(value: unknown): EditCommand {
   if (d.schemaVersion !== commandVersion(d.type))
     throw new DomainError("Unsupported command schema version.");
   const base = {
-    schemaVersion: d.schemaVersion as 1 | 2 | 3,
+    schemaVersion: d.schemaVersion as CommandVersion,
     id: id(d.id),
     timelineId: id(d.timelineId),
   };

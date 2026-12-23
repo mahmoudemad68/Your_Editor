@@ -112,7 +112,7 @@ export function reframeToolManifest(): ToolManifest {
       basisSha256: hash,
       commands: array(
         object({
-          schemaVersion: version(3),
+          schemaVersion: version(4),
           id,
           timelineId: id,
           type: literal("ReframeTimeline"),

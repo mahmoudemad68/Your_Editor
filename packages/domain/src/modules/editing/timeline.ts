@@ -67,7 +67,7 @@ export type EffectSnapshot = { id: string; clipId: string } & EffectParameters;
 type EffectParameters =
   | { kind: "opacity"; value: number }
   | { kind: "gain"; value: number }
-  /** Keyframed crop path (US-310). Needs project, log and history version 1.2.0. */
+  /** Keyframed crop path (US-310). Needs project, log and history version 1.3.0. */
   | { kind: "reframe"; value: ReframeV1 };
 export interface TransitionSnapshot {
   id: string;
@@ -669,13 +669,17 @@ export class Timeline {
   }
 }
 
-/** Version of every document that carries a timeline snapshot. */
-export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0";
-const documentVersions: readonly unknown[] = [1, "1.1.0", "1.2.0"];
-/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.2.0 for reframing. */
+/**
+ * Version of every document that carries a timeline snapshot. 1.2.0 is reserved for histories with
+ * range removals (US-309) and refused until they exist.
+ */
+export type TimelineDocumentVersion = 1 | "1.1.0" | "1.3.0";
+/** Oldest first. Only the order counts, so numbers may be missing. */
+const documentVersions: readonly unknown[] = [1, "1.1.0", "1.3.0"];
+/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
   if (timeline.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.reframe))))
-    return "1.2.0";
+    return "1.3.0";
   return timeline.captionsV1.length ? "1.1.0" : 1;
 }
 export function newestVersion(
