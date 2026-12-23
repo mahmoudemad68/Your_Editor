@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { analysisConfiguration } from "./configuration.js";
-import { configurationHash } from "./infrastructure/postgres-analysis.js";
+import { configurationHash } from "./canonical.js";
 
 test("configuration identity includes model, schema and actual deployment parameters", () => {
   const a = analysisConfiguration({}),
