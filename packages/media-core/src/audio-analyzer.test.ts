@@ -16,7 +16,10 @@ import {
   parseLoudnessSummary,
   PcmBuckets,
 } from "./audio-analysis-parsers.js";
-import { MediaAnalysisV1_1Schema as MediaAnalysisSchema } from "@editagent/schemas";
+import {
+  AudioAnalysisV1_1Schema as AudioAnalysisSchema,
+  MediaAnalysisV1_1Schema as MediaAnalysisSchema,
+} from "@editagent/schemas";
 
 function wav(
   seconds: number,
@@ -107,6 +110,70 @@ test("silence boundaries, trailing closure and malformed diagnostics", () => {
     loudnessRangeLu: 0,
     truePeakDbtp: -21.1,
   });
+});
+const loudnessLine = (t: string, lufs = -21.1) =>
+  `[Parsed_ebur128_1 @ 0x1] t: ${t.padEnd(10)} TARGET:-23 LUFS    M: -21.1 S: ${lufs}     I: -21.1 LUFS       LRA:   0.0 LU`;
+const loudnessSummary = "Summary:\n I: -21.1 LUFS\nLRA: 0.0 LU\nPeak: -18.1 dBFS";
+/** One line per 100 ms, stamped with the last 48 kHz sample, as the ebur128 filter does. */
+function loudnessLog(tenths: number, stamp: (seconds: number) => string): string {
+  const lines = Array.from({ length: tenths }, (_, n) =>
+    loudnessLine(stamp(((n + 1) * 4800 - 1) / 48000)),
+  );
+  return [...lines, loudnessSummary].join("\n");
+}
+const ffmpeg6 = (seconds: number) => String(Number(seconds.toPrecision(6)));
+const ffmpeg7 = (seconds: number) => String(Number(seconds.toFixed(6)));
+test("short-term loudness fits the contract at exactly 30 minutes and stays bounded", () => {
+  const maximumUs = 1800000000n;
+  assert.match(loudnessLog(18000, ffmpeg6), /t: 1800 /);
+  assert.match(loudnessLog(18000, ffmpeg7), /t: 1799\.999979 /);
+  for (const stamp of [ffmpeg6, ffmpeg7]) {
+    const parsed = AudioAnalysisSchema.parse(parseLoudness(loudnessLog(18000, stamp), maximumUs));
+    assert.equal(parsed.shortTermLoudness!.length, 1800);
+    assert.ok(BigInt(parsed.shortTermLoudness!.at(-1)!.atUs) < maximumUs);
+    // A final partial second has its own point; a whole one does not add a point at the end.
+    for (const [tenths, durationUs, points] of [
+      [1, 100000n, 1],
+      [10, 1000000n, 1],
+      [1200, 120000000n, 120],
+      [1201, 120100000n, 121],
+      [17995, 1799500000n, 1800],
+    ] as const)
+      assert.equal(
+        parseLoudness(loudnessLog(tenths, stamp), durationUs).shortTermLoudness.length,
+        points,
+      );
+  }
+  // One more second of output than the validated duration.
+  for (const stamp of [ffmpeg6, ffmpeg7])
+    assert.throws(() => parseLoudness(loudnessLog(18010, stamp), maximumUs), /short-term time/);
+  // The point limit does not depend on the caller having validated the duration.
+  assert.throws(() => parseLoudness(loudnessLog(18010, ffmpeg7), 1801000000n), /Unbounded/);
+  const parse = (...lines: string[]) =>
+    parseLoudness([...lines, loudnessSummary].join("\n"), maximumUs);
+  assert.throws(() => parse(loudnessLine("1800.000001")), /short-term time/);
+  assert.throws(() => parse(loudnessLine("-1")), /short-term time/);
+  assert.throws(() => parse(loudnessLine("NaN")), /timestamp/);
+  assert.throws(() => parse(loudnessLine("1", 101)), /measurement/);
+  // Alternating times would otherwise open a new point on every line.
+  assert.throws(
+    () => parse(...Array.from({ length: 5000 }, (_, n) => loudnessLine(String(n % 2)))),
+    /Unordered/,
+  );
+  assert.throws(() => parse(loudnessLine("1800"), loudnessLine("1799.9")), /Unordered/);
+});
+test("the analyzer accepts exactly 30 minutes and refuses anything longer", async () => {
+  const input = {
+    filePath: path.join(tmpdir(), "audio-analysis-missing.wav"),
+    sourceSha256: "0".repeat(64),
+    inputSha256: "0".repeat(64),
+    inputArtifactId: "duration-limit",
+  };
+  const analyzer = new FFmpegAudioAnalyzer();
+  // The maximum passes admission and only then fails to find the file.
+  await assert.rejects(analyzer.analyze({ ...input, durationUs: 1800000000n }), { code: "ENOENT" });
+  for (const durationUs of [1800000001n, 1801000000n])
+    await assert.rejects(analyzer.analyze({ ...input, durationUs }), /Invalid analysis duration/);
 });
 test("PCM chunk boundaries, exact buckets, dBFS energy and normalized peaks", () => {
   const bytes = Buffer.alloc(8000 * 4);

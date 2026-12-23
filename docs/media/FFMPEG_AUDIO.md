@@ -97,7 +97,11 @@ source coordinates and checked against `sourceDurationUs`.
 
 EBU R128 integrated LUFS, LRA and true peak come from its final summary. Short-term
 3-second EBU loudness is sampled at the first FFmpeg measurement in each 1-second
-bucket. `shortTermLoudness` is an optional additive AudioAnalysis field introduced in
+bucket. There is at most one point per started second, so 1,800 for a 30-minute input. A
+last measurement that FFmpeg 6 rounds up to the duration itself belongs to the last second.
+Times outside the duration or running backwards fail.
+
+`shortTermLoudness` is an optional additive AudioAnalysis field introduced in
 **MediaAnalysis 1.1.0**. The published 1.0.0 graph and readers are preserved byte-for-byte
 and reject this field. Exact-version readers, dispatch and pure 1.0.0 → 1.1.0 migration
 are documented in [the contract](../contracts/media-analysis.md). The analyzer exports
