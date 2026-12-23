@@ -44,6 +44,31 @@ export function validateAudioAnalysisConfig(
     throw new Error("Bucket duration must span an exact sample count.");
   return Object.freeze({ ...config });
 }
+/** Identity of this adapter's algorithm, recorded in every receipt. */
+export const AUDIO_ANALYZER_VERSION = "us204-v1";
+/** Every value that shapes the acoustic output; its serialized form is hashed into receipts. */
+export function audioAnalysisParameters(config: AudioAnalysisConfiguration) {
+  return {
+    silenceNoiseDb: config.silenceNoiseDb,
+    minimumSilenceUs: config.minimumSilenceUs.toString(),
+    bucketUs: config.bucketUs.toString(),
+    sampleRate: config.sampleRate,
+    timeoutMs: config.timeoutMs,
+    waveformChannels: "ffmpeg-mono-downmix",
+    waveformFloorDbfs: -200,
+  };
+}
+/** The version an acoustic receipt from this executable will declare. */
+export async function ffmpegVersion(executable: string, signal: AbortSignal): Promise<string> {
+  const version = (
+    await new FfmpegExecutor().execute(["-version"], { executable, timeoutMs: 5000, signal })
+  ).stdout
+    .toString("utf8")
+    .split("\n")[0]
+    ?.match(/^ffmpeg version ([a-zA-Z0-9._+-]+)/)?.[1];
+  if (!version) throw new Error("Missing FFmpeg version identity.");
+  return version;
+}
 /** No storage/queue implementation: accepts an already authorized, staged derivative. */
 export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection> {
   readonly configuration: AudioAnalysisConfiguration;
@@ -85,17 +110,7 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
     for await (const chunk of createReadStream(input.filePath, { signal })) hash.update(chunk);
     if (hash.digest("hex") !== input.inputSha256)
       throw new Error("Audio checksum differs from persisted identity.");
-    const version = (
-      await this.executor.execute(["-version"], {
-        executable: this.executable,
-        timeoutMs: 5000,
-        signal,
-      })
-    ).stdout
-      .toString("utf8")
-      .split("\n")[0]
-      ?.match(/^ffmpeg version ([a-zA-Z0-9._+-]+)/)?.[1];
-    if (!version) throw new Error("Missing FFmpeg version identity.");
+    const version = await ffmpegVersion(this.executable, signal);
     const config = this.configuration;
     const buckets = new PcmBuckets(config.sampleRate, config.bucketUs, input.durationUs);
     const args = buildFfmpegArgs({
@@ -127,9 +142,10 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
     });
     signal.throwIfAborted();
     buckets.finish();
+    const silence = parseSilence(result.stderr, input.durationUs);
     const data = AudioAnalysisSchema.parse({
-      silence: parseSilence(result.stderr, input.durationUs),
-      ...parseLoudness(result.stderr, input.durationUs),
+      silence,
+      ...parseLoudness(result.stderr, input.durationUs, silence),
       energyCurve: buckets.energyCurve,
       waveformPeaks: buckets.waveformPeaks,
     });
@@ -144,20 +160,13 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
       ...(data.shortTermLoudness ?? []),
     ])
       point.atUs = String(BigInt(point.atUs) + offset);
-    const configuration = {
-      silenceNoiseDb: config.silenceNoiseDb,
-      minimumSilenceUs: config.minimumSilenceUs.toString(),
-      bucketUs: config.bucketUs.toString(),
-      sampleRate: config.sampleRate,
-      timeoutMs: config.timeoutMs,
-      waveformChannels: "ffmpeg-mono-downmix",
-      waveformFloorDbfs: -200,
-    };
     const provenance = AnalyzerProvenanceSchema.parse({
       analyzer: "ffmpeg-audio",
-      analyzerVersion: "us204-v1",
+      analyzerVersion: AUDIO_ANALYZER_VERSION,
       sourceSha256: input.sourceSha256,
-      configurationSha256: createHash("sha256").update(JSON.stringify(configuration)).digest("hex"),
+      configurationSha256: createHash("sha256")
+        .update(JSON.stringify(audioAnalysisParameters(config)))
+        .digest("hex"),
       inputArtifactId: input.inputArtifactId,
       inputSha256: input.inputSha256,
       runtime: "ffmpeg",

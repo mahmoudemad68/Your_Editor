@@ -1,5 +1,6 @@
 import { CORRELATION_HEADER } from "@editagent/shared";
 
+import { projectErrorMessages as copy } from "../contracts/proxy-errors";
 import { createGeneratedClient } from "../generated/client";
 import type { ApiResult, ProjectApi, RequestOptions, UploadDeclaration } from "../project-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
@@ -38,7 +39,7 @@ export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & M
         return failureResult(result.response, result.error);
       } catch (error) {
         if (error instanceof SyntaxError) {
-          return { ok: false, status: 0, message: "The request was not completed." };
+          return { ok: false, status: 0, message: copy.PROJECT_REQUEST_FAILED };
         }
         return unreachable();
       }
@@ -152,37 +153,29 @@ export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & M
 }
 
 function failureResult(response: Response, error: unknown): ApiResult<never> {
-  if (response.status === 401) {
-    return { ok: false, status: 401, message: "Sign in is required." };
-  }
-  if (response.status >= 500) {
-    const message = readMessage(error);
-    if (message === "Object storage is unavailable.") {
-      return { ok: false, status: response.status, message };
-    }
-    return { ok: false, status: response.status, message: "The Project service is unavailable." };
-  }
-  const message = readMessage(error);
-  if (message !== null && message.length <= 200 && !message.includes("\n")) {
-    return { ok: false, status: response.status, message };
-  }
-  return { ok: false, status: response.status, message: "The request was not completed." };
+  return { ok: false, status: response.status, message: failureMessage(response.status, error) };
 }
 
-function readMessage(body: unknown): string | null {
-  if (typeof body !== "object" || body === null || !("message" in body)) {
-    return null;
+function failureMessage(status: number, error: unknown): string {
+  if (status === 401) return copy.PROJECT_SIGN_IN_REQUIRED;
+  if (status === 404) return copy.PROJECT_NOT_FOUND;
+
+  // The upstream contract has no codes for these cases. Match its fixed literals
+  // at their documented statuses to retain our existing localized copy.
+  const legacy =
+    typeof error === "object" && error !== null && "message" in error ? error.message : undefined;
+  if (status === 403 && legacy === copy.PROJECT_DELETE_FORBIDDEN)
+    return copy.PROJECT_DELETE_FORBIDDEN;
+  if (status === 409) {
+    if (legacy === copy.PROJECT_CONFLICT) return copy.PROJECT_CONFLICT;
+    if (legacy === copy.UPLOAD_OBJECT_MISMATCH) return copy.UPLOAD_OBJECT_MISMATCH;
   }
-  const message = body.message;
-  if (typeof message === "string") {
-    return message.trim();
-  }
-  if (Array.isArray(message) && typeof message[0] === "string") {
-    return message[0].trim();
-  }
-  return null;
+  if (status === 502 && legacy === copy.OBJECT_STORAGE_UNAVAILABLE)
+    return copy.OBJECT_STORAGE_UNAVAILABLE;
+  if (status >= 500) return copy.PROJECT_SERVICE_UNAVAILABLE;
+  return copy.PROJECT_REQUEST_FAILED;
 }
 
 function unreachable(): ApiResult<never> {
-  return { ok: false, status: 0, message: "The Project service could not be reached." };
+  return { ok: false, status: 0, message: copy.PROJECT_SERVICE_UNREACHABLE };
 }

@@ -124,6 +124,28 @@ const forbidden = [
     },
   },
   {
+    name: "tool-sdk-no-host-access",
+    severity: "error",
+    comment:
+      "Tool implementations and the executor get no process, file, or network module. Hashing is the only Node.js built-in they need.",
+    from: {
+      path: "(^|/)packages/tool-sdk/src/",
+      pathNot: "(^|/)infrastructure/|\\.test\\.ts$",
+    },
+    to: { dependencyTypes: ["core"], pathNot: "^(node:)?crypto$" },
+  },
+  {
+    name: "tool-sdk-adapters-no-host-access",
+    severity: "error",
+    comment:
+      "Tool SDK adapters may isolate a fixed deployed module in a thread. They get no process, file, or network module.",
+    from: {
+      path: "(^|/)packages/tool-sdk/src/infrastructure/",
+      pathNot: "\\.test\\.ts$",
+    },
+    to: { dependencyTypes: ["core"], pathNot: "^(node:)?(crypto|path|worker_threads)$" },
+  },
+  {
     name: "media-core-allow-list",
     severity: "error",
     comment: "media-core may depend on domain, schemas, and shared.",

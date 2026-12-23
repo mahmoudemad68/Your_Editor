@@ -118,7 +118,8 @@ export interface FfmpegOutput {
   readonly path?: string;
   readonly format: "mp4" | "wav" | "s16le" | "f32le" | "null";
   readonly maps: readonly ("0:a:0" | "0:v:0" | "0:a:0?")[];
-  readonly videoEncoder?: "libx264";
+  /** `wrapped_avframe` hands decoded frames to the null muxer: a full decode without an encode. */
+  readonly videoEncoder?: "libx264" | "wrapped_avframe";
   readonly audioEncoder?: "aac" | "pcm_s16le" | "pcm_f32le";
   readonly sampleRate?: number;
   readonly channels?: number;
@@ -175,19 +176,25 @@ export function buildFfmpegArgs(command: FfmpegCommand): readonly string[] {
     args.push("-map", map);
   }
   if (output.videoEncoder !== undefined) {
-    if (output.videoEncoder !== "libx264") throw new Error("Unsupported video encoder.");
-    args.push(
-      "-c:v",
-      "libx264",
-      "-pix_fmt",
-      "yuv420p",
-      "-preset",
-      "veryfast",
-      "-crf",
-      "23",
-      "-threads",
-      "2",
-    );
+    if (output.videoEncoder === "wrapped_avframe") {
+      // Its packets are in-process frame references, meaningful only to the null muxer.
+      if (output.format !== "null")
+        throw new Error("Decoded frame passthrough requires null output.");
+      args.push("-c:v", "wrapped_avframe");
+    } else if (output.videoEncoder === "libx264")
+      args.push(
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-threads",
+        "2",
+      );
+    else throw new Error("Unsupported video encoder.");
   } else args.push("-vn");
   if (output.videoPreset !== undefined) {
     if (output.videoPreset !== "preview" && output.videoPreset !== "social1080p")

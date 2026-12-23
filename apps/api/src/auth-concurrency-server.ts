@@ -5,7 +5,6 @@ import { GetCurrentUser } from "./application/current-user.js";
  */
 import "reflect-metadata";
 import { instant, type Instant } from "@editagent/domain";
-import { Pool } from "pg";
 import {
   LoginUser,
   LogoutUser,
@@ -18,6 +17,7 @@ import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { createApiApplication } from "./create-api-application.js";
 import { Argon2idHasher } from "./infrastructure/argon2id-hasher.js";
 import { loadApiConfig } from "./infrastructure/config.js";
+import { createDatabasePool } from "./infrastructure/database-pool.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
@@ -45,7 +45,7 @@ class SkewedClock implements Clock {
 
 async function main(): Promise<void> {
   const config = loadApiConfig();
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = createDatabasePool(config);
   const clock = new SkewedClock(BigInt(config.authClockSkewMs));
   const users = new PostgresUserRepository(pool);
   const sessions = withPostCommitDelay(
@@ -67,9 +67,10 @@ async function main(): Promise<void> {
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: config.authCookieSecure,
       trustedOrigins: config.authTrustedOrigins,
@@ -95,8 +96,11 @@ function withPostCommitDelay(
     findById: (id) => inner.findById(id),
     save: (session) => inner.save(session),
     revokeAllForUser: (userId, revokedAt) => inner.revokeAllForUser(userId, revokedAt),
-    endSession: (sessionId, now, presentedSecretHash) =>
-      inner.endSession(sessionId, now, presentedSecretHash),
+    isSessionLive: (sessionId, userId, now) => inner.isSessionLive(sessionId, userId, now),
+    writeWhileLive: (sessionId, userId, now, write) =>
+      inner.writeWhileLive(sessionId, userId, now, write),
+    endOwnedSession: (...args) => inner.endOwnedSession(...args),
+    endSession: (...args) => inner.endSession(...args),
     rotate: async (
       sessionId: string,
       now: bigint,

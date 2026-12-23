@@ -8,7 +8,7 @@ const process = require("node:process"),
   { Pool } = require("pg");
 const { createUuidV7, Timeline, replay, frameTime, instant } = require("@editagent/domain");
 const { BullMqJobQueue, RedisJobEventPublisher, runNextJob } = require("@editagent/job-queue");
-const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, PutObjectCommand, ListObjectsV2Command } = require("@aws-sdk/client-s3");
 const { setTimeout } = require("node:timers");
 const { loadRenderWorkerConfig } = require("./dist/infrastructure/config.js"),
   { createStorage, RenderObjects } = require("./dist/infrastructure/storage.js"),
@@ -318,7 +318,31 @@ async function main() {
       (s) => s.numerator === 30 && (!s.hasAudio || s.silence),
     );
     assert.equal(unsuitable.length, 2);
+    /** Everything an edit publishes: intent rows, derived assets and stored objects. */
+    const publications = async (root) => {
+      const rows = (
+        await pool.query(
+          `SELECT (SELECT count(*)::int FROM editing_output_intents) AS intents,
+          (SELECT count(*)::int FROM derived_assets WHERE kind='edited-video') AS assets,
+          (SELECT count(*)::int FROM derived_assets WHERE media_asset_id=$1) AS "ownAssets"`,
+          [root],
+        )
+      ).rows[0];
+      const stored = await s3.send(
+        new ListObjectsV2Command({
+          Bucket: c.objectStorage.bucket,
+          Prefix: `projects/${project}/derived/${root}/edited-video/`,
+        }),
+      );
+      return { ...rows, objects: stored.Contents?.length ?? 0, uploads: objects.saved.size };
+    };
+    const control = await publications(source);
+    assert.ok(
+      control.intents > 0 && control.assets > 0 && control.objects > 0 && control.uploads > 0,
+      "The probe must see the successful edits above",
+    );
     for (const s of unsuitable) {
+      const published = await publications(s.id);
       await assert.rejects(
         runtime.executor.execute({
           name: "editing.normalize-audio",
@@ -332,15 +356,31 @@ async function main() {
       );
       const failed = (
         await pool.query(
-          "SELECT e.outcome,e.code,e.cleanup_status,e.cost_micros::text,e.cost_basis,j.status,j.attempt_count FROM tool_executions e JOIN jobs j ON j.id=e.job_id JOIN tool_remote_calls r ON r.execution_id=e.id WHERE r.call->'resource'->>'id'=$1 ORDER BY e.started_at_ms DESC LIMIT 1",
+          "SELECT e.id,e.outcome,e.code,e.cleanup_status,e.cost_micros::text,e.cost_basis,j.status,j.attempt_count FROM tool_executions e JOIN jobs j ON j.id=e.job_id JOIN tool_remote_calls r ON r.execution_id=e.id WHERE r.call->'resource'->>'id'=$1 ORDER BY e.started_at_ms DESC LIMIT 1",
           [s.id],
         )
       ).rows[0];
-      consumerInvalidInputCosts.push(failed);
+      const { id: failedId, ...cost } = failed;
+      consumerInvalidInputCosts.push(cost);
       assert.equal(failed.code, "invalid_input");
       assert.equal(failed.status, "Failed");
       assert.equal(failed.attempt_count, 1, "Permanent unsuitable audio must not retry");
       assert.equal(failed.cleanup_status, "succeeded");
+      // Issue 51 / QA53-L3: inspection is charged, the rest of the reservation is released.
+      assert.equal(failed.cost_basis, "validation");
+      assert.equal(failed.cost_micros, String(Math.ceil(c.editingCostMicros / 10)));
+      // The discount is only truthful if this execution published nothing.
+      assert.deepEqual(await publications(s.id), published, "Rejected input must publish nothing");
+      const effects = (
+        await pool.query(
+          `SELECT (SELECT count(*)::int FROM editing_output_intents WHERE execution_id=$1) AS intents,
+          (SELECT count(*)::int FROM tool_remote_calls WHERE execution_id=$1 AND result IS NULL
+            AND start_count=1 AND rejection_code='invalid_input') AS receipts,
+          (SELECT count(*)::int FROM tool_budget_transitions WHERE execution_id=$1) AS transitions`,
+          [failedId],
+        )
+      ).rows[0];
+      assert.deepEqual(effects, { intents: 0, receipts: 1, transitions: 2 });
     }
     await assert.rejects(
       runtime.executor.execute({

@@ -1,9 +1,11 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { fork } from "node:child_process";
+import { execFileSync, fork } from "node:child_process";
 import path from "node:path";
 import { JobExecutionUnconfirmedError } from "@editagent/job-queue";
 import type { RendererWorkInput, RenderProgress, VerifiedAsset } from "../application/ports.js";
 import { loadRendererProcessConfig } from "./config.js";
+import { isRenderOutputFailure } from "@editagent/domain";
+import { RenderOutputError } from "../application/render-output-error.js";
 import { MediaEditInputError } from "./media-edit-error.js";
 interface ProcessIdentity {
   pid: number;
@@ -29,6 +31,17 @@ function table(): Map<number, ProcessIdentity> {
     }
   }
   return out;
+}
+/** The executor image's ENTRYPOINT; built from media-core's native/render-seccomp.c. */
+const SECCOMP_LAUNCHER = "/usr/local/bin/editagent-render-seccomp";
+/** A child inherits this process's seccomp filters, so what it is denied, we are denied. */
+export function syscallRestrictionsActive(): boolean {
+  try {
+    execFileSync(SECCOMP_LAUNCHER, ["--check"], { env: {}, stdio: "ignore", timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export async function runRenderChild(
@@ -155,6 +168,17 @@ export async function runRenderChild(
                   return 0;
                 }
               })(),
+              seccompFilters: (() => {
+                try {
+                  return Number(
+                    /^Seccomp_filters:\s+(\d+)/m.exec(
+                      readFileSync(`/proc/${p.pid}/status`, "utf8"),
+                    )?.[1],
+                  );
+                } catch {
+                  return undefined;
+                }
+              })(),
               expatLibrary: (() => {
                 try {
                   return readFileSync(`/proc/${p.pid}/maps`, "utf8")
@@ -190,7 +214,9 @@ export async function runRenderChild(
       finish(
         engine === "media-edit" && m.code === "invalid_input"
           ? new MediaEditInputError()
-          : new Error("Render execution failed."),
+          : engine !== "media-edit" && isRenderOutputFailure(m.code)
+            ? new RenderOutputError(m.code)
+            : new Error("Render execution failed."),
       );
     }
   });

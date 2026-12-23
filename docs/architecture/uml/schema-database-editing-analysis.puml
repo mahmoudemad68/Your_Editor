@@ -1,0 +1,213 @@
+@startuml schema_database_editing_analysis
+' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 3 of 4:
+' editing, rendering proof and media analysis.
+' Sources: apps/api/migrations/0018_editing_media.sql:23, apps/api/migrations/0018_editing_media.sql:31,
+' apps/api/migrations/0018_editing_media.sql:47, apps/api/migrations/0019_media_analysis.sql:2,
+' apps/api/migrations/0019_media_analysis.sql:12, apps/api/migrations/0019_media_analysis.sql:49,
+' apps/api/migrations/0019_media_analysis.sql:81, apps/api/migrations/0019_media_analysis.sql:84,
+' apps/api/migrations/0020_analysis_failure_categories.sql:2, apps/api/migrations/0021_analysis_language_metadata.sql:2,
+' apps/api/migrations/0022_agent_runs.sql:82, apps/api/migrations/0023_agent_planning.sql:51,
+' apps/api/migrations/0024_timed_caption_commands.sql:3
+' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml or schema-database-jobs-tools.puml;
+' only their key is repeated so the foreign keys can be drawn.
+!pragma layout smetana
+title EditAgent PostgreSQL schema after migration 0024: editing and analysis
+hide circle
+
+package "Referenced from the other schema files" {
+  entity "projects" as projects_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+  entity "users" as users_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+  entity "media_assets" as media_assets_ref <<ref>> #C8D4E3 {
+    id PK; UNIQUE (id, project_id)
+  }
+  entity "derived_assets" as derived_assets_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+  entity "jobs" as jobs_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+  entity "tool_executions" as tool_executions_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+}
+
+package "Editing and rendering" {
+  entity "editing_timelines" as editing_timelines {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    snapshot : jsonb NOT NULL
+    state_sha256 : text NOT NULL
+    .. checks ..
+    id is UUIDv7; jsonb_typeof(snapshot) = 'object'
+    state_sha256 is 64 hex, the compare-and-swap token
+    snapshot id and projectId equal the row's id and project_id
+    trigger agent_timeline_commit_fence (deferred, after update)
+    .. indexes ..
+    editing_timelines_pkey (id)
+    .. migrations ..
+    apps/api/migrations/0018_editing_media.sql:23
+    trigger: apps/api/migrations/0022_agent_runs.sql:82
+  }
+
+  entity "editing_caption_commands" as editing_caption_commands {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    timeline_id : uuid NOT NULL FK editing_timelines(id)
+    actor_id : uuid NOT NULL FK users(id)
+    request_id : uuid NOT NULL
+    input_sha256 : text NOT NULL
+    basis_sha256 : text NOT NULL
+    operation : text NOT NULL
+    status : text NOT NULL
+    command : jsonb NULL
+    inverse : jsonb NULL
+    result_sha256 : text NULL
+    created_at : timestamptz NOT NULL DEFAULT now()
+    .. constraints ..
+    UNIQUE (project_id, actor_id, request_id)
+    operation IN ('add-caption', 'update-caption-style')
+    status IN ('admitted', 'committed', 'undone')
+    admitted: command, inverse, result_sha256 all NULL;
+    committed or undone: all three NOT NULL
+    .. indexes ..
+    editing_caption_commands_pkey (id)
+    editing_caption_commands_project_id_actor_id_request_id_key
+    editing_caption_history (project_id, timeline_id, created_at, id)
+    .. migrations ..
+    apps/api/migrations/0024_timed_caption_commands.sql:3
+  }
+
+  entity "editing_output_intents" as editing_output_intents {
+    execution_id : uuid NOT NULL PK FK tool_executions(id)
+    asset_id : uuid NOT NULL UK GENERATED from descriptor
+    descriptor : jsonb NOT NULL
+    descriptor_sha256 : text NOT NULL
+    published : boolean NOT NULL DEFAULT false
+    discarded : boolean NOT NULL DEFAULT false
+    .. checks ..
+    asset_id: STORED column generated from descriptor.asset.id; no FK
+    NOT (published AND discarded); descriptor is a JSON object
+    trigger editing_output_intent_immutable: identity is fixed,
+    published and discarded never reset
+    .. indexes ..
+    editing_output_intents_pkey (execution_id)
+    editing_output_intents_asset_id_key (asset_id)
+    .. migrations ..
+    apps/api/migrations/0018_editing_media.sql:31
+    trigger: apps/api/migrations/0018_editing_media.sql:47
+  }
+
+  entity "render_output_validations" as render_output_validations {
+    job_id : uuid NOT NULL PK FK jobs(id)
+    project_id : uuid NOT NULL FK projects(id)
+    proof : jsonb NOT NULL
+    .. checks ..
+    proof is an object of at most 4096 bytes,
+    schemaVersion 1.0.0 and jobId = job_id
+    trigger render_validation_immutable: append only
+    .. indexes ..
+    render_output_validations_pkey (job_id)
+    .. migrations ..
+    apps/api/migrations/0023_agent_planning.sql:51
+  }
+}
+
+package "Analysis" {
+  entity "media_analyses" as media_analyses {
+    media_asset_id : uuid NOT NULL PK FK media_assets(id, project_id)
+    project_id : uuid NOT NULL FK media_assets(id, project_id)
+    source_sha256 : text NOT NULL
+    document : jsonb NOT NULL
+    revision : bigint NOT NULL DEFAULT 0
+    .. constraints ..
+    FOREIGN KEY (media_asset_id, project_id) REFERENCES media_assets(id, project_id)
+    document schemaVersion IN ('1.0.0', '1.1.0', '1.2.0') (0021)
+    document mediaAssetId and source.sha256 match the columns
+    .. indexes ..
+    media_analyses_pkey (media_asset_id)
+    .. migrations ..
+    apps/api/migrations/0019_media_analysis.sql:2
+    apps/api/migrations/0021_analysis_language_metadata.sql:2
+  }
+
+  entity "analysis_tasks" as analysis_tasks {
+    job_id : uuid NOT NULL PK FK jobs(id)
+    media_asset_id : uuid NOT NULL FK media_analyses(media_asset_id)
+    analyzer : text NOT NULL
+    configuration_sha256 : text NOT NULL
+    configuration : jsonb NOT NULL
+    inference_parameters : jsonb NULL
+    generation : bigint NOT NULL
+    input_artifact_id : uuid NOT NULL FK derived_assets(id)
+    initiated_by : uuid NULL FK users(id)
+    result : jsonb NULL
+    result_attempt : integer NULL
+    failure : jsonb NULL
+    applied : boolean NOT NULL DEFAULT false
+    published : boolean NOT NULL DEFAULT false
+    publication_lease_until_ms : bigint NOT NULL DEFAULT 0
+    deadline_at_ms : bigint NOT NULL DEFAULT clock ms + 600000
+    failure_category : text NULL
+    .. constraints ..
+    UNIQUE (media_asset_id, analyzer, generation)
+    analyzer IN ('transcript', 'audio', 'speech'); generation >= 1
+    (result IS NULL) = (result_attempt IS NULL); result_attempt > 0
+    failure_category: 9 fixed values (0020)
+    trigger analysis_result_fence: intent and result are immutable
+    trigger analysis_result_admission (deferred): live Job, attempt,
+    validated source, editor role, deadline, newest generation
+    .. indexes ..
+    analysis_tasks_pkey (job_id)
+    analysis_tasks_media_asset_id_analyzer_generation_key
+    analysis_tasks_pending (published, publication_lease_until_ms)
+    .. migrations ..
+    apps/api/migrations/0019_media_analysis.sql:12
+    apps/api/migrations/0020_analysis_failure_categories.sql:2
+    triggers: apps/api/migrations/0019_media_analysis.sql:49,
+    apps/api/migrations/0019_media_analysis.sql:81
+  }
+
+  entity "analysis_derivation_publications" as analysis_derivation_publications {
+    job_id : uuid NOT NULL PK FK jobs(id) ON DELETE CASCADE
+    published : boolean NOT NULL DEFAULT false
+    lease_until_ms : bigint NOT NULL DEFAULT 0
+    .. notes ..
+    Inserted by the jobs trigger for each media.derive Job
+    .. indexes ..
+    analysis_derivation_publications_pkey (job_id)
+    .. migrations ..
+    apps/api/migrations/0019_media_analysis.sql:84
+  }
+}
+
+projects_ref ||--o{ editing_timelines : project_id
+projects_ref ||--o{ editing_caption_commands : project_id
+editing_timelines ||--o{ editing_caption_commands : timeline_id
+users_ref ||--o{ editing_caption_commands : actor_id
+tool_executions_ref ||--o| editing_output_intents : execution_id
+jobs_ref ||--o| render_output_validations : job_id
+projects_ref ||--o{ render_output_validations : project_id
+media_assets_ref ||--o| media_analyses : "media_asset_id, project_id"
+media_analyses ||--o{ analysis_tasks : media_asset_id
+jobs_ref ||--o| analysis_tasks : job_id
+derived_assets_ref ||--o{ analysis_tasks : input_artifact_id
+users_ref |o--o{ analysis_tasks : initiated_by
+jobs_ref ||--o| analysis_derivation_publications : "job_id, CASCADE"
+
+legend bottom left
+  Crow's foot: || exactly one, |o zero or one, o{ zero or many.
+  Lines are declared FOREIGN KEY constraints only.
+  Every FK is ON DELETE NO ACTION, the PostgreSQL default, except
+  analysis_derivation_publications.job_id, which is ON DELETE CASCADE.
+  NOT NULL / NULL is the column nullability; PK and UK mark key columns.
+  No enum or domain types exist: enumerations are text plus CHECK.
+  Times are integer epoch milliseconds (bigint) unless typed timestamptz.
+  Blue-grey ref boxes repeat only the key of a table drawn in the
+  core or jobs-tools schema file.
+  Index names ending in _pkey or _key are PostgreSQL's generated names.
+endlegend
+@enduml

@@ -1,0 +1,391 @@
+@startuml erd_data_model
+' Logical ERD (information engineering, crow's foot) of the persisted model after
+' apps/api/migrations/0024_timed_caption_commands.sql, grouped by bounded context.
+' Tables and FKs: apps/api/migrations/0001_projects.sql:20, apps/api/migrations/0002_media_assets.sql:6,
+' apps/api/migrations/0005_jobs.sql:10, apps/api/migrations/0005_jobs.sql:36, apps/api/migrations/0005_jobs.sql:51,
+' apps/api/migrations/0006_inspect_publication_outbox.sql:7, apps/api/migrations/0007_identity.sql:24,
+' apps/api/migrations/0007_identity.sql:26, apps/api/migrations/0007_identity.sql:48,
+' apps/api/migrations/0009_upload_sessions.sql:4, apps/api/migrations/0009_upload_sessions.sql:26,
+' apps/api/migrations/0009_upload_sessions.sql:69, apps/api/migrations/0010_derived_assets.sql:20,
+' apps/api/migrations/0013_tool_executions.sql:22, apps/api/migrations/0013_tool_executions.sql:28,
+' apps/api/migrations/0015_tool_publication_outbox.sql:11, apps/api/migrations/0018_editing_media.sql:25,
+' apps/api/migrations/0018_editing_media.sql:32, apps/api/migrations/0019_media_analysis.sql:8,
+' apps/api/migrations/0019_media_analysis.sql:13, apps/api/migrations/0019_media_analysis.sql:85,
+' apps/api/migrations/0022_agent_runs.sql:4, apps/api/migrations/0022_agent_runs.sql:21,
+' apps/api/migrations/0022_agent_runs.sql:34, apps/api/migrations/0023_agent_planning.sql:11,
+' apps/api/migrations/0023_agent_planning.sql:23, apps/api/migrations/0023_agent_planning.sql:52,
+' apps/api/migrations/0024_timed_caption_commands.sql:5
+' Relationships without a FK, from how the code uses the columns:
+' Job subject: apps/api/migrations/0005_jobs.sql:22, packages/agent-core/src/runtime.ts:111;
+' inspect outbox job id: apps/api/src/infrastructure/postgres-upload-publication.ts:4;
+' tool Job id = execution id: apps/api/migrations/0015_tool_publication_outbox.sql:20;
+' tool caller and project: apps/api/migrations/0018_editing_media.sql:56,
+' apps/api/migrations/0016_tool_admission_leases.sql:41;
+' output intent asset: apps/api/migrations/0018_editing_media.sql:57;
+' agent Job id = run id: apps/api/migrations/0022_agent_runs.sql:90, packages/agent-core/src/runtime.ts:106;
+' agent actor and source Timeline: apps/api/migrations/0022_agent_runs.sql:53, apps/api/migrations/0023_agent_planning.sql:69;
+' step receipt = tool execution: apps/api/migrations/0022_agent_runs.sql:51;
+' loop render Job: packages/agent-core/src/postgres.ts:782, workers/agent-worker/src/render-port.ts:134;
+' Timeline snapshot content: packages/domain/src/modules/editing/timeline.ts:107,
+' packages/domain/src/modules/editing/timeline.ts:146, packages/domain/src/modules/editing/timeline.ts:356,
+' packages/domain/src/modules/editing/timeline.ts:457; membership invariant: packages/domain/src/modules/projects/project.ts:68,
+' packages/domain/src/modules/projects/project.ts:147; tool registry: packages/tool-sdk/src/registry.ts:98.
+' Planned: docs/architecture/data-model.md:246, docs/architecture/data-model.md:249, docs/architecture/data-model.md:250,
+' docs/architecture/data-model.md:254, docs/architecture/data-model.md:255,
+' packages/domain/src/modules/projects/brand-kit.ts:9, packages/domain/src/modules/agent/agent-run.ts:36,
+' packages/domain/src/modules/critic/critique.ts:5, packages/domain/src/modules/components/component.ts:5,
+' docs/roadmap/phases/phase-5-advanced-autonomy.md:489, docs/roadmap/phases/phase-4-mvp-complete.md:215,
+' docs/roadmap/phases/phase-5-advanced-autonomy.md:266
+' Physical columns, types and constraints: schema-database-*.puml. The infrastructure table
+' schema_migrations (apps/api/src/infrastructure/migrate.ts:15) is not a domain entity and is omitted.
+!pragma layout smetana
+title EditAgent logical data model (ERD) after migration 0024
+hide circle
+
+package "Identity" {
+  entity "User\n(users)" as User {
+    * id : uuid PK
+    --
+    * email : text UK
+    operator_role : text
+  }
+  entity "RefreshSession\n(refresh_sessions)" as RefreshSession {
+    * id : uuid PK
+    --
+    * user_id : FK
+    rotated_from_id : FK
+    * expires_at
+    revoked_at
+  }
+}
+
+package "Projects" {
+  entity "Project\n(projects)" as Project {
+    * id : uuid PK
+    --
+    * name
+    deleted_at
+    * revision
+  }
+  entity "ProjectMembership\n(project_memberships)" as ProjectMembership {
+    * project_id : PK, FK
+    * user_id : PK, FK
+    --
+    * role : owner, editor or viewer
+  }
+  entity "BrandKit" as BrandKit <<planned>> #FFE6B0 {
+    id
+    project_id
+  }
+  entity "CreativeMemory" as CreativeMemory <<planned>> #FFE6B0 {
+    id
+    project_id
+  }
+  entity "Critique" as Critique <<planned>> #FFE6B0 {
+    id
+    project_id
+  }
+}
+
+package "Media" {
+  entity "MediaAsset\n(media_assets)" as MediaAsset {
+    * id : uuid PK
+    --
+    * project_id : FK
+    * kind : video, audio or image
+    * content_sha256
+    * inspection_status
+    * validation_status
+  }
+  entity "UploadSession\n(upload_sessions)" as UploadSession {
+    * id : uuid PK
+    --
+    * project_id : FK
+    * user_id : FK
+    media_asset_id : FK
+    * status
+  }
+  entity "UploadPart\n(upload_parts)" as UploadPart {
+    * upload_session_id : PK, FK
+    * part_number : PK
+    --
+    * etag
+  }
+  entity "DerivedAsset\n(derived_assets)" as DerivedAsset {
+    * id : uuid PK
+    --
+    * media_asset_id, project_id : FK
+    * kind
+    * parameter_signature
+  }
+  entity "InspectPublication\n(inspect_publication_outbox)" as InspectPublication {
+    * job_id : PK
+    --
+    * media_asset_id : FK, UK
+    * status
+  }
+}
+
+package "Jobs" {
+  entity "Job\n(jobs)" as Job {
+    * id : uuid PK
+    --
+    * job_type
+    * idempotency_key : UK
+    * status
+    * subject_kind
+    * subject_id
+  }
+  entity "JobAttempt\n(job_attempts)" as JobAttempt {
+    * id : uuid PK
+    --
+    * job_id : FK
+    * attempt_number
+  }
+  entity "JobDeadLetter\n(job_dead_letters)" as JobDeadLetter {
+    * job_id : PK, FK
+    --
+    * reason
+  }
+}
+
+package "Tools" {
+  entity "Tool" as Tool <<code registry>> #E6E6E6 {
+    name
+    version
+  }
+  entity "ToolExecution\n(tool_executions)" as ToolExecution {
+    * id : uuid PK
+    --
+    caller_id
+    project_id
+    tool_name, tool_version
+    job_id
+    * outcome
+  }
+  entity "ToolCostReservation\n(tool_cost_reservations)" as ToolCostReservation {
+    * execution_id : PK, FK
+    --
+    * project_id
+    * cost_micros
+  }
+  entity "ToolRemoteCall\n(tool_remote_calls)" as ToolRemoteCall {
+    * execution_id : PK, FK
+    --
+    * binding_hash
+  }
+  entity "ToolJobPublication\n(tool_job_publications)" as ToolJobPublication {
+    * job_id : PK, FK
+    --
+    * deadline_at_ms
+    * published
+  }
+}
+
+package "Editing" {
+  entity "Timeline\n(editing_timelines)" as Timeline {
+    * id : uuid PK
+    --
+    * project_id : FK
+    * snapshot
+    * state_sha256
+  }
+  entity "Track" as Track <<embedded in snapshot>> #DCEBFA {
+    id
+    kind
+  }
+  entity "Clip" as Clip <<embedded in snapshot>> #DCEBFA {
+    id
+    sourceId
+    componentId
+  }
+  entity "Effect" as Effect <<embedded in snapshot>> #DCEBFA {
+    id
+    clipId
+    kind : opacity or gain
+  }
+  entity "Component" as Component <<planned>> #FFE6B0 {
+    id
+  }
+  entity "CaptionCommand\n(editing_caption_commands)" as CaptionCommand {
+    * id : uuid PK
+    --
+    * project_id : FK
+    * timeline_id : FK
+    * actor_id : FK
+    * request_id
+    * status
+  }
+  entity "EditingOutputIntent\n(editing_output_intents)" as EditingOutputIntent {
+    * execution_id : PK, FK
+    --
+    * asset_id : UK
+    * published
+  }
+  entity "RenderOutputValidation\n(render_output_validations)" as RenderOutputValidation {
+    * job_id : PK, FK
+    --
+    * project_id : FK
+    * proof
+  }
+}
+
+package "Analysis" {
+  entity "MediaAnalysis\n(media_analyses)" as MediaAnalysis {
+    * media_asset_id : PK, FK
+    --
+    * project_id : FK
+    * document
+    * revision
+  }
+  entity "AnalysisTask\n(analysis_tasks)" as AnalysisTask {
+    * job_id : PK, FK
+    --
+    * media_asset_id : FK
+    * analyzer
+    * generation
+    * input_artifact_id : FK
+    initiated_by : FK
+  }
+  entity "AnalysisDerivationPublication\n(analysis_derivation_publications)" as AnalysisDerivationPublication {
+    * job_id : PK, FK
+    --
+    * published
+  }
+}
+
+package "Agent" {
+  entity "AgentRun\n(agent_runs)" as AgentRun {
+    * id : uuid PK
+    --
+    * project_id : FK
+    * actor_id
+    * state
+    source_timeline_id
+    * runtime_driver
+  }
+  entity "AgentStep\n(agent_steps)" as AgentStep {
+    * id : uuid PK
+    --
+    * run_id : FK
+    * ordinal
+    * receipt_id : UK
+  }
+  entity "AgentEvent\n(agent_events)" as AgentEvent {
+    * id : uuid PK
+    --
+    * run_id : FK
+    * sequence
+  }
+  entity "AgentLoopSession\n(agent_loop_sessions)" as AgentLoopSession {
+    * run_id : PK, FK
+    --
+    plan
+    render_job_id
+  }
+  entity "AgentModelCall\n(agent_model_calls)" as AgentModelCall {
+    * id : uuid PK
+    --
+    * run_id : FK
+    * ordinal
+  }
+}
+
+' Declared foreign keys (solid).
+User ||--o{ RefreshSession
+RefreshSession |o--o{ RefreshSession : rotated_from
+Project ||--|{ ProjectMembership
+User ||--o{ ProjectMembership
+Project ||--o{ MediaAsset
+Project ||--o{ UploadSession
+User ||--o{ UploadSession
+MediaAsset |o--o{ UploadSession : completes into
+UploadSession ||--o{ UploadPart
+MediaAsset ||--o{ DerivedAsset
+MediaAsset ||--o| InspectPublication
+Job ||--o{ JobAttempt
+Job ||--o| JobDeadLetter
+ToolExecution ||--o| ToolCostReservation
+ToolExecution ||--o| ToolRemoteCall
+Job ||--o| ToolJobPublication
+ToolExecution ||--o| EditingOutputIntent
+Project ||--o{ Timeline
+Timeline ||--o{ CaptionCommand
+Project ||--o{ CaptionCommand
+User ||--o{ CaptionCommand
+RenderOutputValidation |o--|| Job
+Project ||--o{ RenderOutputValidation
+MediaAsset ||--o| MediaAnalysis
+MediaAnalysis ||--o{ AnalysisTask
+Job ||--o| AnalysisTask
+DerivedAsset ||--o{ AnalysisTask : input
+User |o--o{ AnalysisTask : initiated_by
+Job ||--o| AnalysisDerivationPublication
+Project ||--o{ AgentRun
+AgentRun ||--o{ AgentStep
+AgentRun ||--o{ AgentEvent
+AgentRun ||--o| AgentLoopSession
+AgentLoopSession ||--o{ AgentModelCall
+
+' Relationships used by the code without a FK (dashed).
+Project |o..o{ Job : subject
+Job }o..o| MediaAsset : subject
+Job }o..o| DerivedAsset : subject
+InspectPublication |o..o| Job : same id
+ToolExecution |o..o| Job : same id
+Project |o..o{ ToolExecution
+User |o..o{ ToolExecution : caller
+Project ||..o{ ToolCostReservation
+Tool |o..o{ ToolExecution : name, version
+EditingOutputIntent |o..o| DerivedAsset : asset_id
+AgentRun |o..o| Job : same id
+User ||..o{ AgentRun : actor
+Timeline |o..o{ AgentRun : source
+AgentStep |o..o| ToolExecution : receipt_id
+Job |o..o| AgentLoopSession : render job
+Timeline ||..o{ Track
+Track ||..o{ Clip
+Clip ||..o{ Effect
+Timeline }o..o{ MediaAsset : snapshot sources
+
+' Planned (amber, dashed).
+Project ||.[#B07000].o| BrandKit
+Project ||.[#B07000].o{ CreativeMemory
+Project ||.[#B07000].o{ Critique
+Tool ||.[#B07000].o{ Effect
+Component ||.[#B07000].o{ Effect
+
+legend bottom left
+  Crow's foot: || exactly one, |o zero or one, }| one or many, o{ zero or many.
+  A filled dot marks a mandatory (NOT NULL) attribute; only key attributes are shown.
+  Solid line: declared FOREIGN KEY. Dashed line: the code relates the rows
+  without a FK (for example a shared id or a JSON reference).
+  Amber planned entities and lines have no table yet: BrandKit (US-521),
+  CreativeMemory (US-409), Critique (US-511) and Component, from data-model.md.
+  Blue entities live inside the Timeline snapshot JSON, not in tables.
+  The grey Tool is the code registry; executions store its name and version.
+  A Project always has at least one owner membership (Project.create, revoke).
+  A Job subject is a Project, MediaAsset or DerivedAsset (subject_kind).
+  Tool and agent Jobs reuse the execution or run id as the Job id.
+endlegend
+
+note as DataModelDifferences
+  Where docs/architecture/data-model.md and the migrations
+  disagree, this diagram follows the migrations:
+  1. MediaAsset columns marked planned (storage key, filename,
+  MIME, size, upload state) exist since 0002. Validation is
+  validation_status plus validation_rejection_code (0011),
+  not the documented rejection structure.
+  2. DerivedAsset also has project_id, mime_type, byte_size,
+  content_sha256 and metadata; its FK is (media_asset_id,
+  project_id); kind adds edited-video (0018).
+  3. Job to Project, MediaAsset and DerivedAsset has no FK:
+  subject_kind and subject_id form a tagged union.
+  4. Timeline and AgentRun, listed as later, are tables
+  (0018, 0022). Track, Clip and Effect exist only inside the
+  Timeline snapshot JSON, not as tables.
+  5. The project_memberships user FK may be NOT VALID (0007).
+  6. The tool, editing, analysis, agent, render-proof and
+  caption tables (0013 to 0024) are not in data-model.md.
+end note
+@enduml

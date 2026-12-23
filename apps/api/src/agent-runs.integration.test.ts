@@ -43,7 +43,9 @@ import {
   registerEditingTools,
   PostgresToolAuthority,
   PostgresToolAuditRepository,
+  RunToolGuard,
   type ToolCall,
+  type ToolRejection,
 } from "@editagent/tool-sdk";
 import { BullMqJobQueue, PostgresJobRepository } from "@editagent/job-queue";
 import { applyMigrations } from "./infrastructure/migrate.js";
@@ -54,6 +56,8 @@ import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
 
@@ -88,6 +92,7 @@ test(
       foreign = userId(newAgentId());
     let now = BigInt(Date.now());
     const tokens = new JwtSessionTokens("agent-integration-document-signing-key-32chars");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const app = await createApiApplication(
       {
         agentRuns: runs,
@@ -100,7 +105,7 @@ test(
         presignTtlSeconds: 60,
       },
       (use) => {
-        use(authenticateRequest(tokens, () => now));
+        use(authenticateRequest(tokens, sessions, () => now));
         const csrf = requireCookieCsrf();
         use((req, res, next) => csrf(req, res as Parameters<typeof csrf>[1], next));
       },
@@ -231,7 +236,7 @@ test(
       const root = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/projects`;
       const headers = async (actor = owner) => ({
         "content-type": "application/json",
-        cookie: `editagent_access=${(await tokens.issueAccess(actor, now)).token}; editagent_csrf=agent-fixture-csrf`,
+        cookie: `editagent_access=${(await issueSessionAccess(tokens, sessions, actor, now)).token}; editagent_csrf=agent-fixture-csrf`,
         "x-editagent-csrf": "agent-fixture-csrf",
       });
       const post = async (route: string, body: unknown = {}, actor = owner) =>
@@ -586,6 +591,199 @@ test(
                 assert(!JSON.stringify(exported).includes("unreviewed_shell"));
               },
             );
+            await loopTest.test(
+              "US-319 the run guard and the executor refuse an asset of another project",
+              async () => {
+                const f = await fixture(),
+                  other = await fixture(),
+                  { registry, authority } = await compose(f);
+                const own = f.snapshot.sources[0]!.id,
+                  foreignAsset = other.snapshot.sources[0]!.id;
+                let queued = 0;
+                const executor = new ToolExecutor(
+                  registry,
+                  authority,
+                  new PostgresToolAuditRepository(pool, 1_000_000),
+                  {
+                    async start() {
+                      queued++;
+                      throw new ToolError("remote_unavailable");
+                    },
+                    reconcile: async () => [],
+                  },
+                );
+                const rejections: ToolRejection[] = [];
+                // The foreign asset is in the run's own list, so only the SQL can refuse it.
+                const guard = new RunToolGuard(
+                  {
+                    runId: newAgentId(),
+                    callerId: owner,
+                    projectId: f.project,
+                    timelineId: f.id,
+                    permissions: ["render"],
+                    tools: [{ name: "editing.concat-clips", version: "1.0.0" }],
+                    assetIds: [own, foreignAsset],
+                  },
+                  registry,
+                  authority,
+                  executor,
+                  (rejection) => rejections.push(rejection),
+                );
+                const concat = (...assets: string[]): ToolCall => ({
+                  name: "editing.concat-clips",
+                  version: "1.0.0",
+                  callerId: owner,
+                  projectId: f.project,
+                  resource: { kind: "project", id: f.project },
+                  input: {
+                    clips: assets.map((assetId) => ({ assetId, startUs: "0", endUs: "1000000" })),
+                  },
+                });
+                const audit = async () =>
+                  (
+                    await pool.query(
+                      "SELECT outcome,code,cost_micros::int AS cost,cost_basis,job_id FROM tool_executions WHERE project_id=$1 ORDER BY started_at_ms,id",
+                      [f.project],
+                    )
+                  ).rows;
+                const denied = (error: unknown) =>
+                  error instanceof ToolError && error.code === "denied";
+                // The owner may use both projects, and the asset exists. It is still refused here.
+                await authority.authorize(
+                  {
+                    callerId: owner,
+                    projectId: other.project,
+                    resource: { kind: "asset", id: foreignAsset },
+                  },
+                  ["project.read", "asset.read"],
+                );
+                await assert.rejects(guard.authorize(concat(own, foreignAsset)), denied);
+                await assert.rejects(
+                  guard.executeWithIdentity(newAgentId(), concat(own, foreignAsset)),
+                  denied,
+                );
+                assert.deepEqual(
+                  rejections.map((x) => [x.toolName, x.code]),
+                  [
+                    ["editing.concat-clips", "denied"],
+                    ["editing.concat-clips", "denied"],
+                  ],
+                );
+                assert.deepEqual(await audit(), []);
+                // Without the guard the refusal is audited, but nothing is reserved or queued.
+                await assert.rejects(
+                  executor.executeWithIdentity(newAgentId(), concat(own, foreignAsset)),
+                  denied,
+                );
+                const refused = {
+                  outcome: "rejected",
+                  code: "denied",
+                  cost: 0,
+                  cost_basis: "none",
+                  job_id: null,
+                };
+                assert.deepEqual(await audit(), [refused]);
+                assert.equal(queued, 0);
+                // Control: the same call with an asset of the project gets to the dispatcher.
+                await assert.rejects(
+                  guard.executeWithIdentity(newAgentId(), concat(own)),
+                  /remote_unavailable/,
+                );
+                assert.equal(queued, 1);
+                assert.equal((await audit()).length, 2);
+              },
+            );
+            for (const [when, reason, settled] of [
+              ["before the step intent", "TOOL_FAILED", []],
+              ["after the step intent", "TOOL_FAILED", ["unconfirmed"]],
+              ["because the authority is unavailable", "INTERNAL", []],
+            ] as const)
+              await loopTest.test(
+                `US-319 a run stops when its asset is refused ${when}`,
+                async () => {
+                  const f = await fixture(),
+                    other = await fixture(),
+                    base = qualificationModel(f.snapshot);
+                  const move = () =>
+                    pool.query("UPDATE media_assets SET project_id=$2 WHERE id=$1", [
+                      f.snapshot.sources[0]!.id,
+                      other.project,
+                    ]);
+                  let unavailable = false;
+                  const composed = await compose(f, {
+                    ...base,
+                    async tools(request, signal) {
+                      const reply = await base.tools(request, signal);
+                      if (when === "before the step intent") await move();
+                      unavailable = when === "because the authority is unavailable";
+                      return reply;
+                    },
+                  });
+                  class MovingRuns extends PostgresAgentRuns {
+                    override async beginStep(...args: Parameters<PostgresAgentRuns["beginStep"]>) {
+                      const intent = await super.beginStep(...args);
+                      await move();
+                      return intent;
+                    }
+                  }
+                  const rejections: ToolRejection[] = [];
+                  const run = await enable(f, composed.model);
+                  await runControlledAgentLoop(
+                    {
+                      ...composed,
+                      runs: when === "after the step intent" ? new MovingRuns(pool, permit) : runs,
+                      authority: {
+                        authorize: async (...args) => {
+                          if (unavailable) throw new Error("connection lost");
+                          await composed.authority.authorize(...args);
+                        },
+                        timeline: (...args) => composed.authority.timeline(...args),
+                      },
+                      onToolRejected: (rejection) => rejections.push(rejection),
+                    },
+                    run.id,
+                    new AbortController().signal,
+                  );
+                  const result = await runs.get(owner, f.project, run.id);
+                  assert.deepEqual(
+                    [result.state, result.stopReason, result.checkpoint],
+                    ["Failed", reason, 0],
+                  );
+                  assert.deepEqual(
+                    rejections.map((x) => [x.runId, x.toolName]),
+                    [[run.id, "editing.trim-video"]],
+                  );
+                  assert.deepEqual(
+                    (
+                      await pool.query("SELECT outcome FROM agent_steps WHERE run_id=$1", [run.id])
+                    ).rows.map((row) => row.outcome),
+                    settled,
+                  );
+                  assert.deepEqual(
+                    (await runs.events(owner, f.project, run.id))
+                      .filter((e) => e.kind === "tool_result")
+                      .map((e) => e.tool?.outcome),
+                    settled,
+                  );
+                  assert.equal(
+                    (
+                      await pool.query("SELECT id FROM tool_executions WHERE project_id=$1", [
+                        f.project,
+                      ])
+                    ).rowCount,
+                    0,
+                  );
+                  assert.equal(
+                    (
+                      await pool.query("SELECT state_sha256 FROM editing_timelines WHERE id=$1", [
+                        f.id,
+                      ])
+                    ).rows[0].state_sha256,
+                    f.hash,
+                  );
+                  assert.equal(composed.starts(), 0);
+                },
+              );
             await loopTest.test(
               "source mutation after planning is fenced before a tool effect",
               async () => {
@@ -2125,7 +2323,7 @@ test(
           const base = `http://127.0.0.1:${port}`,
             route = `/projects/${f.project}/agent-runs/${run.id}`;
           const bearer = {
-            authorization: `Bearer ${(await tokens.issueAccess(owner, now)).token}`,
+            authorization: `Bearer ${(await issueSessionAccess(tokens, sessions, owner, now)).token}`,
           };
           const startApi = () => {
             const endpoint = process.env.S3_ENDPOINT ?? "http://127.0.0.1:9000";
@@ -2220,7 +2418,7 @@ test(
         },
       );
       await t.test(
-        "SSE reconnect, order, cursor tampering, mid-stream revocation and session expiry",
+        "SSE reconnect, order, cursor tampering, mid-stream revocation, sign-out and session expiry",
         async () => {
           const f = await fixture(),
             run = await f.start(),
@@ -2273,6 +2471,20 @@ test(
             ).status,
             400,
           );
+          const ending = await issueSessionAccess(tokens, sessions, owner, now),
+            bearer = { authorization: `Bearer ${ending.token}` },
+            signedOut = await fetch(root + route, { headers: bearer });
+          assert.equal(signedOut.status, 200);
+          const signedOutReader = signedOut.body!.getReader();
+          await signedOutReader.read();
+          await sessions.endOwnedSession(ending.sessionId, owner, now);
+          await assert.rejects(async () => {
+            while (!(await signedOutReader.read()).done) {
+              /* bounded by the test timeout */
+            }
+          });
+          for (const path of [route, `/${f.project}/agent-runs/${run.id}`])
+            assert.equal((await fetch(root + path, { headers: bearer })).status, 401);
           const expiring = await headers(),
             third = await fetch(root + route, { headers: expiring });
           const thirdReader = third.body!.getReader();

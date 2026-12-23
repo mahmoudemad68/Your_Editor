@@ -46,6 +46,10 @@ const apiRequire = createRequire(path.join(root, "apps/api/package.json"));
 const { createApiApplication } = apiRequire("./dist/create-api-application.js");
 const { authenticateRequest } = apiRequire("./dist/presentation/authenticate-request.js");
 const { JwtSessionTokens } = apiRequire("./dist/infrastructure/jwt-session-tokens.js");
+const { PostgresRefreshSessionRepository } = apiRequire(
+  "./dist/infrastructure/postgres-identity-repository.js",
+);
+const { issueSessionAccess } = apiRequire("./dist/fixtures/access-session.js");
 const id = () => createUuidV7(Date.now(), randomBytes(10));
 async function command(bin, args, env) {
   const child = spawn(bin, args, { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -567,6 +571,27 @@ asyncio.run(run())`,
         document,
       ]);
       console.info("US210_PHASE isolated-analyzer-retry-complete");
+      // US-423: the receipts the real workers wrote are the ones reuse expects.
+      const { ffmpegVersion } = await import("../../packages/media-core/dist/index.js");
+      const acoustic = {
+        ffmpegVersion: await ffmpegVersion("ffmpeg", globalThis.AbortSignal.timeout(5000)),
+      };
+      const reusable = async () =>
+        (
+          await pool.query(
+            `SELECT a.document::text,a.revision,a.reanalysis_requested_by,(SELECT count(*) FROM analysis_tasks) AS tasks,
+            (SELECT count(*) FROM jobs) AS jobs FROM media_analyses a WHERE a.media_asset_id=$1`,
+            [asset],
+          )
+        ).rows[0];
+      const beforeReuse = await reusable();
+      await store.requestReanalysis(asset, project, owner);
+      assert.equal(
+        await store.reconcile(analysisConfiguration({ EDITAGENT_ASR_MODEL: "tiny" }), acoustic),
+        0,
+      );
+      assert.deepEqual(await reusable(), beforeReuse);
+      console.info("US423_PHASE real-receipts-reused");
       const media = new PostgresMediaAssetRepository(pool);
       const getter = new GetMediaAnalysis(
         new GetMediaDetails(new PostgresProjectRepository(pool), media),
@@ -578,7 +603,8 @@ asyncio.run(run())`,
       // Exercise the real HTTP controller and production bearer-token middleware,
       // retaining the same session across membership revocation.
       const tokens = new JwtSessionTokens(randomBytes(32).toString("hex"));
-      const access = await tokens.issueAccess(userId(editor), BigInt(Date.now()));
+      const sessions = new PostgresRefreshSessionRepository(pool);
+      const access = await issueSessionAccess(tokens, sessions, userId(editor), BigInt(Date.now()));
       app = await createApiApplication(
         {
           projects: new PostgresProjectRepository(pool),
@@ -590,7 +616,7 @@ asyncio.run(run())`,
           objects: {},
           presignTtlSeconds: 900,
         },
-        (use) => use(authenticateRequest(tokens, () => BigInt(Date.now()))),
+        (use) => use(authenticateRequest(tokens, sessions, () => BigInt(Date.now()))),
       );
       await app.listen(0, "127.0.0.1");
       const apiUrl = `http://127.0.0.1:${app.getHttpServer().address().port}`;
@@ -1056,11 +1082,16 @@ except Exception as error: print(json.dumps(asdict(classify_failure(error))))`,
           objects: {},
           presignTtlSeconds: 900,
         },
-        (use) => use(authenticateRequest(tokens, () => BigInt(Date.now()))),
+        (use) => use(authenticateRequest(tokens, sessions, () => BigInt(Date.now()))),
       );
       await app.listen(0, "127.0.0.1");
       const integrityUrl = `http://127.0.0.1:${app.getHttpServer().address().port}/projects/${project}/media/${asset}/analysis/failures`;
-      const ownerAccess = await tokens.issueAccess(userId(owner), BigInt(Date.now()));
+      const ownerAccess = await issueSessionAccess(
+        tokens,
+        sessions,
+        userId(owner),
+        BigInt(Date.now()),
+      );
       const integrityResponse = await fetch(integrityUrl, {
         headers: { Authorization: `Bearer ${ownerAccess.token}` },
       });

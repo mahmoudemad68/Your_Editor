@@ -262,6 +262,9 @@ function boundedSchema(value: Record<string, unknown>): JsonSchema {
   visit(copy);
   return copy as JsonSchema;
 }
+/** Probing and decoding happen before an unsuitable source (no audio, digital silence) is
+ * rejected, so that work is charged; encoding and upload are not. Policy value, not a meter. */
+const VALIDATION_COST_DIVISOR = 10;
 export function editingToolManifests(costMicros = 1000): readonly ToolManifest[] {
   if (!Number.isSafeInteger(costMicros) || costMicros < 0 || costMicros > 1000000)
     throw new ToolError("invalid_budget");
@@ -287,6 +290,9 @@ export function editingToolManifests(costMicros = 1000): readonly ToolManifest[]
       capabilities: ["editing", ...(name === "normalize_audio" ? ["audio" as const] : [])],
       estimatedCostMicros: proposal ? 0 : costMicros,
       maximumCostMicros: proposal ? 0 : costMicros,
+      ...(proposal || costMicros === 0
+        ? {}
+        : { validationCostMicros: Math.ceil(costMicros / VALIDATION_COST_DIVISOR) }),
       timeoutMs: proposal ? 10000 : 300000,
       mutating: proposal,
       validationRules: [],

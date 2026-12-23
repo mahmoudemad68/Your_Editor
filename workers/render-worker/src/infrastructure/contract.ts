@@ -4,6 +4,7 @@ import { uuidV7 } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
 import type { RenderInput, RenderProgress } from "../application/ports.js";
 import { mapTimeline, compositionTiming } from "../application/timeline-mapping.js";
+import { outputTiming } from "../application/render-profile.js";
 let validator: ReturnType<Ajv["compile"]> | undefined;
 /** Public classification stays permanent and sanitized; the typed cause is internal only. */
 export class TimelineRenderContractError extends PermanentJobError {
@@ -34,6 +35,7 @@ export function parseRenderInput(value: unknown): RenderInput {
   if (p.compositionId === "TimelineV1") {
     try {
       mapTimeline(p);
+      outputTiming(p);
       if (p.props.components.some((b) => b.type === "title-v1" && !wellFormed(b.props.text)))
         throw new Error();
     } catch (cause) {

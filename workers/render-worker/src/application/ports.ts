@@ -1,5 +1,5 @@
 /** Rendering ports contain no browser, queue, SQL or object-storage SDK types. */
-import type { TimelineSnapshot, SourceSnapshot } from "@editagent/domain";
+import type { RenderProfile, TimelineSnapshot, SourceSnapshot } from "@editagent/domain";
 export interface FixtureInput {
   readonly schemaVersion: 1;
   readonly renderVersion: string;
@@ -23,6 +23,14 @@ export interface RenderArtifact {
   readonly renderVersion: string;
   readonly inputSha256: string;
   readonly validation?: import("@editagent/schemas").RenderValidationV1;
+  /** Measured programme loudness of the published bytes; null when the output has no audio. */
+  readonly loudness?: ProgrammeLoudness | null;
+}
+export interface ProgrammeLoudness {
+  /** Null below 400 ms of sound, where integrated loudness is undefined. */
+  readonly integratedLufs: number | null;
+  readonly loudnessRangeLu: number;
+  readonly truePeakDbtp: number;
 }
 export interface IRenderStrategy {
   discard(artifact: RenderArtifact): Promise<void>;
@@ -46,6 +54,8 @@ export interface TimelineInput {
   readonly schemaVersion: 1;
   readonly renderVersion: string;
   readonly compositionId: "TimelineV1";
+  /** Absent only on jobs admitted before US-315; those keep their original output settings. */
+  readonly profile?: RenderProfile;
   readonly correlationId: string;
   readonly props: {
     timeline: TimelineSnapshot;
@@ -71,6 +81,11 @@ export interface MediaEditInput {
   readonly sources: readonly SourceSnapshot[];
 }
 export type RendererWorkInput = RenderInput | MediaEditInput;
+export interface StagedFile {
+  readonly sha256: string;
+  readonly byteSize: number;
+  readonly name: string;
+}
 /** Private, verified staging metadata. Never accepted from a public render payload. */
 export interface VerifiedAsset {
   readonly sourceId: string;
@@ -79,9 +94,15 @@ export interface VerifiedAsset {
   readonly sha256: string;
   readonly byteSize: number;
   readonly name: string;
+  /**
+   * Silent US-128 picture proxy of the same source, for preview renders only. Sound and caption
+   * provenance always come from the original named above.
+   */
+  readonly proxy?: StagedFile;
 }
-export interface ResolvedAsset extends VerifiedAsset {
+export interface ResolvedAsset extends Omit<VerifiedAsset, "proxy"> {
   readonly objectKey: string;
+  readonly proxy?: StagedFile & { readonly objectKey: string };
   /** Current validated source inspection, never a client-provided claim. */
   readonly audioPresent: boolean;
 }
@@ -90,5 +111,6 @@ export interface IRenderAssetResolver {
     projectId: string,
     sources: readonly SourceSnapshot[],
     signal: AbortSignal,
+    profile?: RenderProfile,
   ): Promise<ResolvedAsset[]>;
 }

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { PostgresAnalysis, type AnalysisConfiguration } from "@editagent/analysis-core";
 import { createUuidV7, instant, type JobQueue } from "@editagent/domain";
+import { ffmpegVersion } from "@editagent/media-core";
 import { runNextJob, PostgresJobRepository } from "@editagent/job-queue";
 import { type Pool } from "pg";
 import { ChildProcessJobSupervisor } from "./infrastructure/child-job-supervisor.js";
@@ -12,6 +13,7 @@ export async function consumeAnalysis(
   mediaQueue: string,
   signal: AbortSignal,
   configuration: AnalysisConfiguration,
+  ffmpegPath: string,
 ): Promise<void> {
   const store = new PostgresAnalysis(pool);
   const deps = {
@@ -32,10 +34,18 @@ export async function consumeAnalysis(
     now: () => instant(BigInt(Date.now())),
     newAttemptId: () => createUuidV7(Date.now(), randomBytes(10)),
   };
+  let acoustic: { ffmpegVersion: string } | undefined;
   while (!signal.aborted) {
     try {
       await store.scheduleDerivations(queue, mediaQueue);
       await store.discover(configuration);
+      // This process's own FFmpeg runs the acoustic jobs, so its version is known before dispatch.
+      // Without it, requests wait: a receipt that cannot be checked must not trigger a rerun.
+      acoustic ??= await ffmpegVersion(ffmpegPath, signal).then(
+        (version) => ({ ffmpegVersion: version }),
+        () => undefined,
+      );
+      if (acoustic) await store.reconcile(configuration, acoustic);
       await store.recover(queue);
       await runNextJob(deps, "media-analysis-v1-audio", {
         modulePath: path.join(__dirname, "handlers/analysis-audio.js"),

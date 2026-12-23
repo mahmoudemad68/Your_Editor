@@ -79,6 +79,14 @@ test("a worker import of an app is rejected", async () => {
   assertRejected(result, "workers-no-apps");
 });
 
+test("a tool that imports a process, file, or network module is rejected", async () => {
+  const result = await runCruise(["tests/architecture/fixtures/tool-imports-host-access"]);
+  assertRejected(result, "tool-sdk-no-host-access");
+  assertRejected(result, "tool-sdk-adapters-no-host-access");
+  const rejected = (result.output.summary.violations ?? []).map((v) => v.to).sort();
+  assert.deepEqual(rejected, ["child_process", "fs/promises", "net"]);
+});
+
 test("a circular dependency is rejected", async () => {
   const result = await runCruise(["tests/architecture/fixtures/circular"]);
   assertRejected(result, "no-circular");

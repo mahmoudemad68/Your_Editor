@@ -7,6 +7,7 @@ const sdk = require(
 const jobsSdk = require("../../../packages/job-queue/dist/index.js");
 const { instant, createUuidV7 } = require("../../../packages/domain/dist/index.js");
 const { randomBytes } = require("crypto");
+const path = require("node:path");
 process.once(
   "message",
   async ({
@@ -17,6 +18,8 @@ process.once(
     pauseTransaction,
     pausePublication,
     pauseAdmission,
+    inProcess,
+    awaitRelease,
   }) => {
     const pool = new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -34,7 +37,15 @@ process.once(
       };
     }
     const registry = new sdk.ToolRegistry();
-    registry.register(manifest, { mode: "remote", target: "media" });
+    registry.register(
+      manifest,
+      inProcess
+        ? {
+            mode: "in-process",
+            tool: new sdk.IsolatedTool(path.join(__dirname, "tool-operations.cjs"), "echo"),
+          }
+        : { mode: "remote", target: "media" },
+    );
     const audit = new sdk.PostgresToolAuditRepository(pool, 10000);
     const deps = {
       jobs,
@@ -89,7 +100,9 @@ process.once(
         ["begin", "before-audit", "after-audit"],
         ["reserve", "before-reserve", "after-reserve"],
         ["attachJob", "before-attach", "after-attach"],
+        ["markStarted", "before-start", "after-start"],
       ]) {
+        if (!audit[method]) continue; // baseline SDKs have no start marker
         const original = audit[method].bind(audit);
         audit[method] = async (...args) => {
           const id = method === "begin" ? args[0].id : args[0];
@@ -141,6 +154,20 @@ process.once(
       // Production coordinators establish database readiness before accepting calls.
       // This real probe is fixture startup, not an extension of the 2,000 ms admission lease.
       if (!mode.startsWith("recover")) await pool.query("SELECT 1");
+      if (awaitRelease) {
+        // The parent releases every coordinator at once, so process startup cannot order them.
+        // Connect first: a loaded service may miss the bounded connection acquisition once.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await pool.query("SELECT 1");
+            break;
+          } catch (error) {
+            if (attempt === 5) throw error;
+          }
+        }
+        process.send({ stage: "ready" });
+        await new Promise((resolve) => process.once("message", resolve));
+      }
       if (mode === "recover-concurrent") {
         const finish = audit.finish.bind(audit);
         audit.finish = async (...args) => {

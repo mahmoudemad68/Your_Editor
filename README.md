@@ -22,7 +22,7 @@ accepted those ADRs on 2026-09-29 through PR #2.
 
 ## Prerequisites
 
-- Node.js 22.23.2 (see `.nvmrc`). `package.json` `engines` accepts `>=22.14.0 <23` and `engine-strict` rejects anything outside that range. The pin stops a major-only selector from choosing 22.0–22.13.
+- Node.js 22.24.0 (see `.nvmrc`). `package.json` `engines` accepts `>=22.14.0 <23` and `engine-strict` rejects anything outside that range. The pin stops a major-only selector from choosing 22.0–22.13.
 - pnpm 10.33 (see `packageManager` in `package.json`). Enable it with Corepack:
   `corepack enable && corepack prepare pnpm@10.33.3 --activate`
 - [uv](https://docs.astral.sh/uv/) for the Python AI worker. uv installs CPython 3.11 from `workers/ai-worker/.python-version`.
@@ -80,7 +80,7 @@ Copy `.env.example` to `.env` only when you need to override a development place
 
 `make up-gpu` needs the NVIDIA container runtime. The default `docker compose up` path does not. Details are in [infra/README.md](infra/README.md).
 
-The API exits immediately when `DATABASE_URL` is missing. The risk register and threat model are in [docs/security](docs/security/README.md).
+The API exits immediately when `DATABASE_URL` is missing. `DATABASE_CONNECT_TIMEOUT_MS` and `DATABASE_STATEMENT_TIMEOUT_MS` bound how long it waits for PostgreSQL; see [API behaviour while PostgreSQL is unavailable](docs/release/README.md#api-behaviour-while-postgresql-is-unavailable). The risk register and threat model are in [docs/security](docs/security/README.md).
 
 ## Commands
 

@@ -1,0 +1,74 @@
+@startuml sequence_upload_inspect
+' Sources: apps/web/src/composition/project-actions.ts:73,
+' apps/api/src/presentation/uploads.controller.ts:27, apps/api/src/application/uploads.ts:118,
+' apps/api/src/application/uploads.ts:149, apps/api/src/infrastructure/postgres-upload-publication.ts:100,
+' apps/api/src/infrastructure/postgres-upload-publication.ts:130, apps/api/src/infrastructure/postgres-upload-publication.ts:240,
+' packages/job-queue/src/application/publish-media-inspect.ts:35, workers/media-worker/src/handlers/media-jobs.ts:79,
+' workers/media-worker/src/application/validate-media.ts:28, packages/job-queue/src/infrastructure/redis-job-events.ts:27,
+' apps/api/src/presentation/job-events.controller.ts:49, apps/web/src/composition/job-proxy.ts:15,
+' apps/api/src/presentation/multipart.controller.ts:82, docs/contracts/job-events.md:57,
+' docs/contracts/media-inspection-jobs.md:48
+title Single-object upload, inspection and progress
+actor Creator
+participant "Browser" as Browser
+participant "Web BFF" as Web
+participant "NestJS API" as API
+database "SeaweedFS S3" as S3
+database "PostgreSQL" as PG
+queue "Redis / BullMQ" as Redis
+participant "Media worker" as Media
+
+Creator -> Browser : Select source media
+Browser -> Web : POST /api/projects/{p}/uploads
+Web -> API : POST /projects/{p}/uploads\n(size, MIME, filename, SHA-256)
+API -> PG : Require Owner or Editor
+API -> API : Canonical key, presign conditional PUT
+API --> Web : uploadUrl, requiredHeaders
+Web --> Browser : uploadUrl, requiredHeaders
+Browser -> S3 : PUT bytes (signed URL)
+S3 --> Browser : 200
+Browser -> Web : POST .../uploads/complete
+Web -> API : POST /projects/{p}/uploads/complete
+API -> S3 : Stat object: size, MIME, SHA-256
+API -> PG : One transaction: MediaAsset (uploaded)\n+ publication intent
+alt immediate dispatch succeeds
+  API -> PG : Claim intent, persist Queued media.inspect Job
+  API -> Redis : Enqueue media.inspect
+else dispatch fails
+  API -> API : Outbox recovery redelivers the intent later
+end
+API --> Web : MediaAsset
+Web --> Browser : MediaAsset
+Browser -> Web : GET .../jobs/events (SSE)
+Web -> API : GET /projects/{p}/jobs/events
+API -> Redis : Authorize, subscribe to project channel
+Redis --> Media : Reserve media.inspect
+Media -> PG : Lock source, load asset
+Media -> S3 : Stage source, verify SHA-256
+Media -> Media : Sandboxed FFprobe\ninspection and bounded\ndecode validation
+Media -> Redis : Progress events (stage, attempt)
+Redis --> API : JobEventV1
+API --> Web : SSE progress
+Web --> Browser : SSE progress
+alt source validated
+  Media -> PG : Inspection metadata + validated verdict
+  Media -> PG : Job Completed
+else source rejected by policy
+  Media -> PG : Inspection failure + rejected verdict
+  Media -> PG : Job Failed (PermanentJobError, no automatic retry)
+end
+Media -> Redis : Terminal state event
+Redis --> API : JobEventV1
+API --> Web : SSE status
+Web --> Browser : SSE status
+Browser -> Web : Refresh media and inspection job
+Web -> API : GET media, GET inspection-job
+API -> PG : Read metadata, verdict, Job state
+API --> Web : Current snapshot
+Web --> Browser : Current snapshot
+note over Browser, API
+  SSE is live only. After a reconnect or a gap the
+  client reconciles with authorized API snapshots.
+  Large files can use the multipart upload routes instead.
+end note
+@enduml

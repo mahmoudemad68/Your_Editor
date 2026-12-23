@@ -1,8 +1,8 @@
 /** Operations entry point; schedule hourly. No new background service/timer. */
-import { Pool } from "pg";
 import { MultipartUploads } from "./application/multipart-uploads.js";
 import { UPLOAD_SESSION_TTL_MS } from "@editagent/domain";
 import { loadApiConfig } from "./infrastructure/config.js";
+import { createDatabasePool } from "./infrastructure/database-pool.js";
 import { PostgresUploadSessionRepository } from "./infrastructure/postgres-upload-sessions.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
@@ -11,7 +11,7 @@ import { S3ObjectStorage } from "./infrastructure/s3-object-storage.js";
 import { SystemClock } from "./infrastructure/system-clock.js";
 async function cleanup(): Promise<void> {
   const config = loadApiConfig(),
-    pool = new Pool({ connectionString: config.databaseUrl }),
+    pool = createDatabasePool(config),
     objects = new S3ObjectStorage(config.objectStorage),
     clock = new SystemClock();
   try {

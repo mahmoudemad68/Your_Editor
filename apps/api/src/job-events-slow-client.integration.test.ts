@@ -24,8 +24,11 @@ import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { SSE_HEARTBEAT_MS } from "./presentation/job-events.controller.js";
+import { SSE_AUTHORIZATION_TIMEOUT_MS } from "./presentation/stream-deadline.js";
 
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,6 +36,21 @@ async function until(predicate: () => boolean, timeout = 7000): Promise<void> {
   const deadline = Date.now() + timeout;
   while (!predicate() && Date.now() < deadline) await delay(1);
   assert.ok(predicate(), "condition did not arrive");
+}
+/**
+ * Resolves once PostgreSQL has ended every connection to `database`. `pool.end()` resolves
+ * before that, and a forced drop would then kill a connection nobody listens to any more,
+ * which is an uncaught error. After the bound it returns anyway: the forced drop reports
+ * the connection that was never closed.
+ */
+async function disconnected(admin: Pool, database: string, timeout = 10_000): Promise<void> {
+  const deadline = Date.now() + timeout;
+  const open = () =>
+    admin.query(
+      "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend' LIMIT 1",
+      [database],
+    );
+  while ((await open()).rowCount !== 0 && Date.now() < deadline) await delay(10);
 }
 interface Trace {
   response: ServerResponse;
@@ -176,7 +194,8 @@ test(
     const interval = globalThis.setInterval,
       clearIntervalOriginal = globalThis.clearInterval;
     t.mock.method(globalThis, "setTimeout", (...args: Parameters<typeof setTimeout>) => {
-      if (!owned()) return timeout(...args);
+      // Authorization deadlines are not slow-client watchdogs.
+      if (args[1] === SSE_AUTHORIZATION_TIMEOUT_MS || !owned()) return timeout(...args);
       const [callback, ms, ...params] = args;
       const timer = timeout(() => {
         watchdogs.delete(timer);
@@ -222,8 +241,8 @@ test(
       actor = userId(newId()),
       syntheticId = newId();
     const tokens = new JwtSessionTokens("us130-f2-test-signing-secret-at-least-32");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const now = () => instant(BigInt(Date.now()));
-    const issued = await tokens.issueAccess(actor, now());
     const traces = new Map<string, Trace>();
     const clients: Socket[] = [];
     const healthyEvents: JobEvent[] = [];
@@ -241,7 +260,7 @@ test(
         jobEvents: subscriber,
       },
       (use) => {
-        use(authenticateRequest(tokens, now));
+        use(authenticateRequest(tokens, sessions, now));
         use((rawRequest, rawResponse, next) => {
           const label = (rawRequest as IncomingMessage).headers["x-f2-client"];
           if (typeof label === "string") traces.set(label, observe(rawResponse as ServerResponse));
@@ -256,6 +275,7 @@ test(
         "INSERT INTO users (id,email,password_hash,created_at,updated_at) VALUES ($1,$2,$3,1,1)",
         [actor, `${actor}@example.test`, "$argon2id$test-fixture"],
       );
+      const issued = await issueSessionAccess(tokens, sessions, actor, now());
       await pool.query(
         "INSERT INTO projects (id,name,created_at,updated_at) VALUES ($1,'F2 test',1,1)",
         [project],
@@ -503,6 +523,7 @@ test(
       await subscriber.close();
       redis.disconnect();
       await pool.end();
+      await disconnected(admin, db);
       await admin.query(`DROP DATABASE ${db} WITH (FORCE)`);
       await admin.end();
       assert.equal(

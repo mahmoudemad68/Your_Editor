@@ -71,6 +71,30 @@ test("verified assets reject extra metadata, traversal, symlinks and checksum su
     ])
       await assert.rejects(verifyStagedAssets(input, [bad], work, new AbortController().signal));
     await assert.rejects(verifyStagedAssets(input, [], work, new AbortController().signal));
+    const picture = Buffer.from("silent-proxy"),
+      proxySha = createHash("sha256").update(picture).digest("hex"),
+      proxy = { sha256: proxySha, byteSize: picture.length, name: proxySha + ".mp4" };
+    await writeFile(path.join(work, proxy.name), picture);
+    const verify = (profile: "preview" | "final" | undefined, value: unknown) =>
+      verifyStagedAssets(
+        { ...input, ...(profile ? { profile } : {}) },
+        [{ ...a, proxy: value }],
+        work,
+        new AbortController().signal,
+      );
+    assert.deepEqual((await verify("preview", proxy))[0]!.proxy, proxy);
+    await assert.rejects(verify("final", proxy), /staged identity/);
+    await assert.rejects(verify(undefined, proxy), /staged identity/);
+    for (const bad of [
+      null,
+      "proxy",
+      { ...proxy, name: "../x.mp4" },
+      { ...proxy, name: proxySha + ".wav" },
+      { ...proxy, url: "http://169.254.169.254" },
+      { ...proxy, sha256: "a".repeat(64), name: "a".repeat(64) + ".mp4" },
+      { ...proxy, byteSize: 536870912 },
+    ])
+      await assert.rejects(verify("preview", bad));
     await rm(path.join(work, a.name));
     await writeFile(path.join(work, "elsewhere"), bytes);
     await symlink(path.join(work, "elsewhere"), path.join(work, a.name));

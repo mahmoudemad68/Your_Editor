@@ -1,6 +1,8 @@
 import { request } from "node:http";
 import { JobExecutionUnconfirmedError } from "@editagent/job-queue";
+import { isRenderOutputFailure } from "@editagent/domain";
 import { ToolError } from "@editagent/tool-sdk";
+import { RenderOutputError } from "../application/render-output-error.js";
 import type {
   RendererWorkInput,
   MediaEditInput,
@@ -92,7 +94,9 @@ async function remoteWork(
                   finish(
                     engine === "media-edit" && v.code === "invalid_input"
                       ? new ToolError("invalid_input")
-                      : new Error("Render failed."),
+                      : engine !== "media-edit" && isRenderOutputFailure(v.code)
+                        ? new RenderOutputError(v.code)
+                        : new Error("Render failed."),
                   );
                 else throw new Error();
               } catch {

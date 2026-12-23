@@ -1,0 +1,318 @@
+@startuml schema_database_core
+' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql and
+' apps/api/migrations/0026_refresh_session_lineage.sql, part 1 of 4:
+' identity, projects, media and the migration ledger.
+' Sources: apps/api/migrations/0001_projects.sql:7, apps/api/migrations/0001_projects.sql:20,
+' apps/api/migrations/0002_media_assets.sql:4, apps/api/migrations/0003_media_probe_metadata.sql:4,
+' apps/api/migrations/0004_media_inspection_revision.sql:4, apps/api/migrations/0006_inspect_publication_outbox.sql:5,
+' apps/api/migrations/0007_identity.sql:5, apps/api/migrations/0007_identity.sql:22, apps/api/migrations/0007_identity.sql:48,
+' apps/api/migrations/0008_refresh_revocation_audit.sql:8, apps/api/migrations/0009_upload_sessions.sql:2,
+' apps/api/migrations/0009_upload_sessions.sql:25, apps/api/migrations/0009_upload_sessions.sql:68,
+' apps/api/migrations/0010_derived_assets.sql:2, apps/api/migrations/0011_media_validation.sql:2,
+' apps/api/migrations/0018_editing_media.sql:2, apps/api/migrations/0026_refresh_session_lineage.sql:6,
+' apps/api/src/infrastructure/migrate.ts:15
+' The 29 tables are split over four files by context because one diagram with all 290 columns and
+' their constraint compartments was unreadable, and a three-file split still exceeded PlantUML's
+' 4096 px PNG limit. Tables in other files are not repeated here.
+!pragma layout smetana
+title EditAgent PostgreSQL schema after migration 0024: identity, projects and media
+hide circle
+
+package "Identity" {
+  entity "users" as users {
+    id : uuid NOT NULL PK
+    email : text NOT NULL UK
+    password_hash : text NOT NULL
+    operator_role : text NULL
+    failed_login_count : integer NOT NULL DEFAULT 0
+    locked_until : bigint NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    .. checks ..
+    email = lower(email); password_hash LIKE '$argon2id$%'
+    operator_role IS NULL OR operator_role = 'admin'
+    failed_login_count >= 0; created_at <= updated_at
+    .. indexes ..
+    users_pkey (id); users_email_unique (email)
+    .. migrations ..
+    apps/api/migrations/0007_identity.sql:5
+  }
+
+  entity "refresh_sessions" as refresh_sessions {
+    id : uuid NOT NULL PK
+    user_id : uuid NOT NULL FK users(id)
+    secret_hash : text NOT NULL
+    rotated_from_id : uuid NULL FK refresh_sessions(id)
+    expires_at : bigint NOT NULL
+    revoked_at : bigint NULL
+    created_at : bigint NOT NULL
+    .. checks ..
+    length(secret_hash) >= 32; created_at <= expires_at
+    revoked_at IS NULL OR created_at <= revoked_at (0008)
+    .. indexes ..
+    refresh_sessions_pkey (id); refresh_sessions_user_id (user_id)
+    refresh_sessions_rotated_from_id (rotated_from_id)
+      WHERE rotated_from_id IS NOT NULL (0026)
+    .. migrations ..
+    apps/api/migrations/0007_identity.sql:22
+    apps/api/migrations/0008_refresh_revocation_audit.sql:8
+    apps/api/migrations/0026_refresh_session_lineage.sql:6
+  }
+}
+
+package "Projects" {
+  entity "projects" as projects {
+    id : uuid NOT NULL PK
+    name : text NOT NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    deleted_at : bigint NULL
+    revision : bigint NOT NULL DEFAULT 0
+    .. checks ..
+    length(btrim(name)) > 0; created_at <= updated_at
+    deleted_at IS NULL OR deleted_at = updated_at; revision >= 0
+    .. indexes ..
+    projects_pkey (id)
+    .. migrations ..
+    apps/api/migrations/0001_projects.sql:7
+  }
+
+  entity "project_memberships" as project_memberships {
+    project_id : uuid NOT NULL PK FK projects(id)
+    user_id : uuid NOT NULL PK FK users(id)
+    role : text NOT NULL
+    created_at : bigint NOT NULL
+    .. checks ..
+    role IN ('owner', 'editor', 'viewer')
+    user_id FK added by 0007; NOT VALID when legacy rows
+    name no account (apps/api/migrations/0007_identity.sql:40)
+    .. indexes ..
+    project_memberships_pkey (project_id, user_id)
+    project_memberships_user_id (user_id)
+    .. migrations ..
+    apps/api/migrations/0001_projects.sql:20
+    apps/api/migrations/0007_identity.sql:48
+  }
+}
+
+package "Media" {
+  entity "media_assets" as media_assets {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    kind : text NOT NULL
+    storage_key : text NOT NULL
+    display_filename : text NOT NULL
+    mime_type : text NOT NULL
+    byte_size : bigint NOT NULL
+    content_sha256 : text NOT NULL
+    upload_state : text NOT NULL
+    duration : bigint NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    inspection_status : text NOT NULL DEFAULT 'pending'
+    container : text NULL
+    video_codec : text NULL
+    audio_codec : text NULL
+    width : integer NULL
+    height : integer NULL
+    display_width : integer NULL
+    display_height : integer NULL
+    rotation : integer NULL
+    frame_rate_numerator : bigint NULL
+    frame_rate_denominator : bigint NULL
+    frame_rate_mode : text NULL
+    color_space : text NULL
+    audio_channels : integer NULL
+    sample_rate : integer NULL
+    streams : jsonb NULL
+    inspection_error : text NULL
+    inspection_revision : bigint NOT NULL DEFAULT 0
+    validation_status : text NOT NULL DEFAULT 'pending'
+    validation_policy_signature : text NULL
+    validation_source_sha256 : text NULL
+    validation_checked_at : bigint NULL
+    validation_rejection_code : text NULL
+    .. constraints ..
+    UNIQUE (project_id, storage_key) media_assets_project_key
+    kind IN ('video', 'audio', 'image'); upload_state = 'uploaded'
+    mime_type IN (video/mp4, video/quicktime, video/x-matroska, video/webm)
+    byte_size 1 to 4294967296; content_sha256 is 64 hex
+    storage_key = projects/(uuid)/media/sha256/(64 hex)
+    duration NULL or 0 to 1800000000 microseconds
+    inspection_status IN ('pending', 'completed', 'failed')
+    inspection_error: 8 fixed codes; rotation IN (0, 90, 180, 270)
+    frame_rate_mode IN ('constant', 'variable', 'unknown')
+    media_assets_inspection_shape: probe columns only when completed
+    validation_status IN ('pending', 'validated', 'rejected')
+    media_assets_validation_shape: a verdict needs the policy, the
+    source SHA-256 = content_sha256 and a checked_at instant;
+    validated needs completed inspection; rejected needs 1 of 15 codes
+    .. indexes ..
+    media_assets_pkey (id); media_assets_project_key (project_id, storage_key)
+    media_assets_project_id (project_id)
+    media_assets_id_project UNIQUE (id, project_id), composite FK target
+    media_assets_validation_pending (validation_status, id)
+    WHERE validation_status = 'pending' (partial)
+    .. migrations ..
+    apps/api/migrations/0002_media_assets.sql:4
+    apps/api/migrations/0003_media_probe_metadata.sql:4
+    apps/api/migrations/0004_media_inspection_revision.sql:4
+    apps/api/migrations/0009_upload_sessions.sql:68
+    apps/api/migrations/0011_media_validation.sql:2
+  }
+
+  entity "upload_sessions" as upload_sessions {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    user_id : uuid NOT NULL FK users(id)
+    media_asset_id : uuid NULL FK media_assets(id)
+    storage_key : text NOT NULL
+    multipart_upload_id : text NOT NULL
+    filename : text NOT NULL
+    mime_type : text NOT NULL
+    byte_size : bigint NOT NULL
+    sha256 : text NOT NULL
+    part_size : integer NOT NULL
+    status : text NOT NULL
+    completed_part_count : integer NOT NULL DEFAULT 0
+    expires_at : bigint NOT NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    .. constraints ..
+    FOREIGN KEY (media_asset_id, project_id) REFERENCES media_assets(id, project_id)
+    upload_sessions_media_project (apps/api/migrations/0009_upload_sessions.sql:69)
+    status IN (active, completing, completed, aborted, expired, failed)
+    (status = 'completed') = (media_asset_id IS NOT NULL)
+    part_size = 16777216; completed_part_count 0 to 256
+    storage_key = projects/(project_id)/media/sha256/(sha256)
+    trigger upload_session_guard: immutable identity, legal transitions
+    .. indexes ..
+    upload_sessions_pkey (id)
+    upload_sessions_creator (project_id, user_id, sha256, created_at DESC)
+    upload_sessions_expiry (expires_at)
+    WHERE status IN ('active', 'completing') (partial)
+    .. migrations ..
+    apps/api/migrations/0009_upload_sessions.sql:2
+  }
+
+  entity "upload_parts" as upload_parts {
+    upload_session_id : uuid NOT NULL PK FK upload_sessions(id)
+    part_number : integer NOT NULL PK
+    etag : text NOT NULL
+    byte_size : bigint NOT NULL
+    checksum : text NULL
+    completed_at : bigint NOT NULL
+    .. constraints ..
+    part_number 1 to 256; etag length 1 to 200
+    byte_size 1 to 16777216
+    trigger upload_part_guard: parent active, size bounds, immutable
+    .. indexes ..
+    upload_parts_pkey (upload_session_id, part_number)
+    .. migrations ..
+    apps/api/migrations/0009_upload_sessions.sql:25
+  }
+
+  entity "derived_assets" as derived_assets {
+    id : uuid NOT NULL PK
+    media_asset_id : uuid NOT NULL FK media_assets(id, project_id)
+    project_id : uuid NOT NULL FK media_assets(id, project_id)
+    kind : text NOT NULL
+    storage_key : text NOT NULL UK
+    parameter_signature : text NOT NULL
+    mime_type : text NOT NULL
+    byte_size : bigint NOT NULL
+    content_sha256 : text NOT NULL
+    metadata : jsonb NOT NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    .. constraints ..
+    FOREIGN KEY (media_asset_id, project_id) REFERENCES media_assets(id, project_id)
+    UNIQUE (media_asset_id, kind, parameter_signature) derived_assets_signature
+    id is UUIDv7 (version nibble '7')
+    kind IN (proxy, extracted-audio, thumbnail, edited-video) (0018)
+    derived_assets_mime_kind: video/mp4, audio/wav or image/jpeg by kind
+    derived_assets_owned_key: storage_key built from project, source,
+    kind, signature and variant; edited-video at most 1073741824 bytes
+    trigger derived_assets_immutable: rows never update
+    trigger edited_video_admission_fence (deferred): edited-video rows
+    need a published editing_output_intents row and a live tool job
+    .. indexes ..
+    derived_assets_pkey (id); derived_assets_storage_key_key (storage_key)
+    derived_assets_signature (media_asset_id, kind, parameter_signature)
+    derived_assets_project_source (project_id, media_asset_id)
+    .. migrations ..
+    apps/api/migrations/0010_derived_assets.sql:2
+    apps/api/migrations/0018_editing_media.sql:2
+  }
+
+  entity "inspect_publication_outbox" as inspect_publication_outbox {
+    job_id : uuid NOT NULL PK
+    media_asset_id : uuid NOT NULL UK FK media_assets(id)
+    correlation_id : text NOT NULL
+    queue_name : text NOT NULL
+    job_type : text NOT NULL
+    idempotency_key : text NOT NULL UK
+    timeout_ms : integer NOT NULL
+    max_attempts : integer NOT NULL
+    backoff_base_ms : integer NOT NULL
+    status : text NOT NULL
+    attempt_count : integer NOT NULL
+    last_error : text NULL
+    error_history : jsonb NOT NULL DEFAULT '[]'
+    available_at : bigint NOT NULL
+    lease_owner : text NULL
+    lease_until : bigint NULL
+    created_at : bigint NOT NULL
+    updated_at : bigint NOT NULL
+    delivered_at : bigint NULL
+    .. constraints ..
+    job_id is the future jobs.id; no FK (the intent precedes the job)
+    status IN ('Pending', 'Delivering', 'Delivered')
+    inspect_outbox_lease: a lease only while Delivering
+    names not blank; queue_name has no ':'
+    .. indexes ..
+    inspect_publication_outbox_pkey (job_id)
+    unique media_asset_id; unique idempotency_key
+    inspect_outbox_due (available_at, job_id)
+    WHERE status IN ('Pending', 'Delivering') (partial)
+    .. migrations ..
+    apps/api/migrations/0006_inspect_publication_outbox.sql:5
+  }
+}
+
+package "Migration ledger" {
+  entity "schema_migrations" as schema_migrations {
+    id : text NOT NULL PK
+    applied_at : timestamptz NOT NULL DEFAULT now()
+    .. notes ..
+    Created by the migration runner, not by a .sql file
+    .. migrations ..
+    apps/api/src/infrastructure/migrate.ts:15
+  }
+}
+
+users ||--o{ refresh_sessions : user_id
+refresh_sessions |o--o{ refresh_sessions : rotated_from_id
+projects ||--o{ project_memberships : project_id
+users ||--o{ project_memberships : user_id
+projects ||--o{ media_assets : project_id
+projects ||--o{ upload_sessions : project_id
+users ||--o{ upload_sessions : user_id
+media_assets |o--o{ upload_sessions : "media_asset_id, project_id"
+upload_sessions ||--o{ upload_parts : upload_session_id
+media_assets ||--o{ derived_assets : "media_asset_id, project_id"
+media_assets ||--o| inspect_publication_outbox : media_asset_id
+
+legend bottom left
+  Crow's foot: || exactly one, |o zero or one, o{ zero or many.
+  Lines are declared FOREIGN KEY constraints only.
+  Every FK here is ON DELETE NO ACTION, the PostgreSQL default.
+  NOT NULL / NULL is the column nullability; PK and UK mark key columns.
+  No enum or domain types exist: enumerations are text plus CHECK.
+  Times are integer epoch milliseconds (bigint) unless typed timestamptz;
+  media duration is integer microseconds (ADR-008).
+  Index names ending in _pkey or _key are PostgreSQL's generated names.
+  The other schema parts: schema-database-jobs-tools.puml,
+  schema-database-editing-analysis.puml and schema-database-agent.puml.
+endlegend
+@enduml

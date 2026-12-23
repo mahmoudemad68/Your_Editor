@@ -14,7 +14,6 @@ import {
   postgresAndRedisReady,
 } from "@editagent/job-queue";
 import { createServiceLogger, startNoopTracing } from "@editagent/shared";
-import { Pool } from "pg";
 import {
   LoginUser,
   LogoutUser,
@@ -30,7 +29,7 @@ import {
   PostgresRefreshSessionRepository,
   PostgresUserRepository,
 } from "./infrastructure/postgres-identity-repository.js";
-import { applyMigrations } from "./infrastructure/migrate.js";
+import { createDatabasePool, migrateDatabase } from "./infrastructure/database-pool.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
@@ -58,11 +57,11 @@ export async function bootstrap(): Promise<void> {
       import("./infrastructure/postgres-timeline-renders.js"),
       import("./infrastructure/timeline-proposals.js"),
     ]);
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = createDatabasePool(config);
   observePostgresPool(pool, () => {
     logger.error({ errorCode: "postgres_connection_lost" }, "postgres.pool.disconnected");
   });
-  await applyMigrations(pool);
+  await migrateDatabase(config);
   const clock = new SystemClock();
   const users = new PostgresUserRepository(pool);
   const sessions = new PostgresRefreshSessionRepository(pool);
@@ -73,9 +72,10 @@ export async function bootstrap(): Promise<void> {
     currentUser: new GetCurrentUser(users),
     register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
     login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-    refresh: new RefreshAccess(users, sessions, tokens, clock),
+    refresh: new RefreshAccess(sessions, tokens, clock),
     logout: new LogoutUser(sessions, clock),
     tokens,
+    sessions,
     now: () => clock.now(),
     cookieSecure: config.authCookieSecure,
     trustedOrigins: config.authTrustedOrigins,

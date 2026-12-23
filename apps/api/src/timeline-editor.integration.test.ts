@@ -22,6 +22,8 @@ import type { TimelineProposals, TimelineStore } from "./application/timeline-ed
 import { TimelineExports, type TimelineRenderSnapshot } from "./application/timeline-exports.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
+import { DatabaseUnavailable } from "./application/database-unavailable.js";
+import { createDatabasePool } from "./infrastructure/database-pool.js";
 import { applyMigrations } from "./infrastructure/migrate.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
@@ -29,6 +31,9 @@ import { PostgresTimelineStore } from "./infrastructure/postgres-timeline-store.
 import { PostgresTimelineRenders } from "./infrastructure/postgres-timeline-renders.js";
 import { timelineProposals } from "./infrastructure/timeline-proposals.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
+import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { issueSessionAccess } from "./fixtures/access-session.js";
+import { stallStatement } from "./fixtures/stalled-pool.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
@@ -49,7 +54,7 @@ type EditorView = Awaited<ReturnType<TimelineEditor["read"]>>;
 
 test(
   "manual editor fences real SDK proposals, CAS, membership, idempotent Jobs and cancellation",
-  { timeout: 45_000 },
+  { timeout: 120_000 },
   async () => {
     const newId = () => createUuidV7(Date.now(), randomBytes(10));
     const adminUrl =
@@ -114,6 +119,7 @@ test(
       "a".repeat(64),
     );
     const tokens = new JwtSessionTokens("editor-integration-signing-key-32chars");
+    const sessions = new PostgresRefreshSessionRepository(pool);
     const app = await createApiApplication(
       {
         editor,
@@ -130,7 +136,7 @@ test(
         presignTtlSeconds: 60,
       },
       (use) => {
-        use(authenticateRequest(tokens, now));
+        use(authenticateRequest(tokens, sessions, now));
         const csrf = requireCookieCsrf();
         use((req, res, next) => csrf(req, res as Parameters<typeof csrf>[1], next));
       },
@@ -214,7 +220,7 @@ test(
       const base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/projects`;
       const headers = async (actor = owner) => ({
         "content-type": "application/json",
-        cookie: `editagent_access=${(await tokens.issueAccess(actor, now())).token}; editagent_csrf=fixture-csrf`,
+        cookie: `editagent_access=${(await issueSessionAccess(tokens, sessions, actor, now())).token}; editagent_csrf=fixture-csrf`,
         "x-editagent-csrf": "fixture-csrf",
       });
       const post = async (route: string, body: object, actor = owner) =>
@@ -302,6 +308,11 @@ test(
       );
       assert.equal((await store.load(project, timeline)).stateSha256, current.stateSha256);
       revoke = false;
+      // The revocation above demoted the editor for good; later checks need a real editor.
+      await pool.query(
+        "UPDATE project_memberships SET role='editor' WHERE project_id=$1 AND user_id=$2",
+        [project, editorId],
+      );
       const request = {
         stateSha256: current.stateSha256,
         requestId: "req_" + randomBytes(16).toString("hex"),
@@ -313,6 +324,18 @@ test(
           await post(`/${project}/timelines/${timeline}/render`, request)
         ).json()) as TimelineRenderSnapshot;
       assert.equal(first.jobId, duplicate.jobId);
+      assert.equal(first.profile, "final");
+      assert.equal(first.stateSha256, current.stateSha256);
+      assert.equal(first.failureReason, null);
+      const renderPath = `/${project}/timelines/${timeline}/render`;
+      assert.equal((await post(renderPath, { ...request, profile: "preview" })).status, 409);
+      for (const profile of ["4k", "final\n", "", null, { crf: 0 }])
+        assert.equal((await post(renderPath, { ...request, profile })).status, 400);
+      const admitted = (
+        await pool.query("SELECT payload,timeout_ms FROM jobs WHERE id=$1", [first.jobId])
+      ).rows[0];
+      assert.equal(admitted.payload.profile, "final");
+      assert.equal(Number(admitted.timeout_ms), 600_000);
       assert.equal(
         (
           await fetch(base + `/${other}/exports/${first.jobId}`, {
@@ -355,6 +378,23 @@ test(
         other,
         source,
         current,
+        base,
+        headers,
+        post,
+        newId,
+      });
+      await checkTwoEditorCaptionUndo({
+        pool,
+        store,
+        media,
+        now,
+        owner,
+        editor: editorId,
+        viewer,
+        stranger,
+        project,
+        other,
+        source,
         base,
         headers,
         post,
@@ -679,6 +719,7 @@ async function checkConcurrentTimelineEdits(p: {
   } finally {
     first.child.kill("SIGKILL");
   }
+  await checkStalledEdits({ ...p, create, same, writes });
   assert.equal((await p.pool.query("SELECT count(*) FROM jobs")).rows[0].count, "0");
   assert.equal(
     (await p.pool.query("SELECT count(*) FROM editing_output_intents")).rows[0].count,
@@ -694,6 +735,99 @@ async function checkConcurrentTimelineEdits(p: {
   console.info(
     "QA93_F2_CONCURRENCY PASS: deterministic late validation, CAS, identical/stale replay, unrelated 500, PostgreSQL cancellation and process restart; no duplicate effects.",
   );
+}
+
+/** The API's own pool, with a statement limit short enough for a test. */
+const boundedPool = (databaseUrl: string) =>
+  createDatabasePool({
+    databaseUrl,
+    databaseConnectTimeoutMs: 2_000,
+    databaseStatementTimeoutMs: 1_000,
+  });
+
+/** What the newest tool execution left behind. `transitions` is its budget ledger. */
+async function newestExecution(pool: Pool) {
+  return (
+    await pool.query<{ outcome: string; code: string; cost_micros: string; transitions: string }>(
+      `SELECT e.outcome,e.code,e.cost_micros,
+        (SELECT COALESCE(string_agg(t.kind||' '||t.cost_micros||' '||t.evidence,', ' ORDER BY t.sequence),'')
+         FROM tool_budget_transitions t WHERE t.execution_id=e.id) AS transitions
+       FROM tool_executions e ORDER BY e.started_at_ms DESC,e.id DESC LIMIT 1`,
+    )
+  ).rows[0]!;
+}
+
+/** One statement of an edit reaches the statement limit and the next one works again. */
+async function checkStalledEdits(
+  p: Pick<
+    Parameters<typeof checkConcurrentTimelineEdits>[0],
+    "pool" | "databaseUrl" | "post" | "control"
+  > & {
+    create: () => Promise<{ initial: EditorView; id: string; clipId: string; route: string }>;
+    same: (id: string, committed: EditorView) => Promise<void>;
+    writes: (id: string) => Promise<unknown[]>;
+  },
+) {
+  const bounded = boundedPool(p.databaseUrl);
+  const admitted = "reserved 0 admission, ";
+  try {
+    for (const [step, text, nth, outcome, transitions] of [
+      ["authorize the call", "SELECT m.role FROM", 1, "rejected", ""],
+      ["load the timeline", "FROM editing_timelines", 1, "rejected", ""],
+      ["reserve the budget", "INSERT INTO tool_cost_reservations", 1, "rejected", ""],
+      [
+        "record the start",
+        "SET execution_start='started'",
+        1,
+        "failed",
+        admitted + "settled 0 in_process_not_started",
+      ],
+      [
+        "authorize the source",
+        "SELECT id FROM media_assets",
+        1,
+        "failed",
+        admitted + "settled 0 effects_unconfirmed",
+      ],
+      [
+        "authorize the result",
+        "SELECT m.role FROM",
+        3,
+        "failed",
+        admitted + "settled 0 effects_unconfirmed",
+      ],
+    ] as const) {
+      const { initial, id, clipId, route } = await p.create();
+      const stall = stallStatement(bounded, text, nth);
+      const proposals = timelineProposals(stall.pool, new PostgresTimelineStore(stall.pool));
+      p.control((...args) => proposals.propose(...args));
+      const input = { stateSha256: initial.stateSha256, clipId, startUs: "0", endUs: "1200000" };
+      const refused = await p.post(route, input);
+      const problem = (await refused.json()) as { title: string; detail: string };
+      assert.ok(stall.stalled(), step);
+      assert.equal(refused.status, 503, step);
+      assert.equal(problem.title, "Service Unavailable", step);
+      assert.equal(
+        problem.detail,
+        "The service is temporarily unavailable. Try again shortly.",
+        step,
+      );
+      assert.deepEqual(
+        await newestExecution(p.pool),
+        { outcome, code: "audit_recovery_failed", cost_micros: "0", transitions },
+        step,
+      );
+      await p.same(id, initial);
+      assert.deepEqual(await p.writes(id), [], step);
+      const repeated = await p.post(route, input);
+      assert.equal(repeated.status, 201, step);
+      await p.same(id, (await repeated.json()) as EditorView);
+      assert.equal((await p.writes(id)).length, 1, step);
+    }
+  } finally {
+    p.control(undefined);
+    await bounded.end();
+  }
 }
 
 /** Synthetic analysis below qualifies lifecycle authority only, never ASR accuracy. */
@@ -838,6 +972,52 @@ async function checkCaptionLifecycle(p: {
   const before = contentHash(
     await new PostgresCaptionEdits(pool).source(owner, project, timeline, source),
   );
+  // One statement of a caption edit reaches the statement limit. That says nothing
+  // about the Timeline, so it is not a conflict, and the same edit works afterwards.
+  const bounded = boundedPool(p.url);
+  try {
+    for (const text of [
+      "INSERT INTO tool_cost_reservations",
+      "SET execution_start='started'",
+      "SELECT a.document,m.duration",
+    ]) {
+      const stall = stallStatement(bounded, text);
+      const requestId = newId();
+      await assert.rejects(
+        () =>
+          new PostgresCaptionEdits(stall.pool).execute(owner, project, timeline, {
+            requestId,
+            stateSha256: current.stateSha256,
+            operation: "add-caption",
+            input: {
+              assetId: source,
+              sourceSha256: request.sourceSha256,
+              analysisSha256: request.analysisSha256,
+              style: DEFAULT_CAPTION_STYLE,
+            },
+          }),
+        DatabaseUnavailable,
+        text,
+      );
+      assert.ok(stall.stalled(), text);
+      const execution = await newestExecution(pool);
+      assert.equal(execution.code, "audit_recovery_failed", text);
+      assert.equal(execution.cost_micros, "0", text);
+      assert.deepEqual(
+        (
+          await pool.query(
+            `SELECT c.status,t.state_sha256 FROM editing_caption_commands c
+             JOIN editing_timelines t ON t.id=c.timeline_id WHERE c.request_id=$1`,
+            [requestId],
+          )
+        ).rows,
+        [{ status: "admitted", state_sha256: current.stateSha256 }],
+        text,
+      );
+    }
+  } finally {
+    await bounded.end();
+  }
   const added = await post(route, request);
   assert.equal(added.status, 201);
   const saved = (await added.json()) as typeof current;
@@ -993,4 +1173,362 @@ async function checkCaptionLifecycle(p: {
     (await pool.query("SELECT count(*) FROM editing_caption_commands")).rows[0].count,
     priorAdmission,
   );
+}
+
+/**
+ * QA-UIQCI3-2: shared caption history, personal undo. Two real editors on one Timeline,
+ * each undoing only their own newest command whose result is the current hash.
+ */
+async function checkTwoEditorCaptionUndo(p: {
+  pool: Pool;
+  store: PostgresTimelineStore;
+  media: PostgresMediaAssetRepository;
+  now: () => ReturnType<typeof instant>;
+  owner: UserId;
+  editor: UserId;
+  viewer: UserId;
+  stranger: UserId;
+  project: ProjectId;
+  other: ProjectId;
+  source: MediaAssetId;
+  base: string;
+  headers: (actor?: UserId) => Promise<Record<string, string>>;
+  post: (route: string, body: object, actor?: UserId) => Promise<Response>;
+  newId: () => string;
+}) {
+  const { pool, store, media, now, owner, editor, viewer, stranger, project, other, source } = p;
+  const { base, headers, post, newId } = p;
+  // Precondition: B is a real editor here, not left demoted by an earlier membership check.
+  const roleOf = async (actor: UserId) =>
+    (
+      await pool.query("SELECT role FROM project_memberships WHERE project_id=$1 AND user_id=$2", [
+        project,
+        actor,
+      ])
+    ).rows[0]?.role as string | undefined;
+  assert.equal(await roleOf(owner), "owner");
+  assert.equal(await roleOf(editor), "editor");
+  // A second validated source with Small analysis, so each editor owns one caption track.
+  const second = mediaAssetId(newId()),
+    secondSha = "f".repeat(64);
+  const uploaded = MediaAsset.createUploaded({
+    id: second,
+    projectId: project,
+    createdAt: now(),
+    displayFilename: "second.mp4",
+    mimeType: "video/mp4",
+    byteSize: 100,
+    contentSha256: secondSha,
+  });
+  await media.save(uploaded);
+  await media.saveInspection(
+    uploaded.recordInspection(
+      {
+        container: "mp4",
+        videoCodec: "h264",
+        audioCodec: null,
+        width: 640,
+        height: 360,
+        displayWidth: 640,
+        displayHeight: 360,
+        rotation: 0,
+        frameRate: frameRate(30n, 1n),
+        frameRateMode: "constant",
+        duration: 2_000_000n,
+        colorSpace: null,
+        audioChannels: null,
+        sampleRate: null,
+        streams: [
+          {
+            codecType: "video",
+            codecName: "h264",
+            width: 640,
+            height: 360,
+            sampleRate: null,
+            channels: null,
+          },
+        ],
+      },
+      now(),
+    ),
+    0n,
+  );
+  await pool.query(
+    "UPDATE media_assets SET validation_status='validated',validation_policy_signature=$2,validation_source_sha256=content_sha256,validation_checked_at=updated_at WHERE id=$1",
+    [second, "c".repeat(64)],
+  );
+  const secondDoc = parseMediaAnalysis({
+    schemaVersion: "1.0.0",
+    mediaAssetId: second,
+    source: { sha256: secondSha, durationUs: "2000000" },
+    provenance: { producer: "caption-undo-fixture", producerVersion: "1.0.0" },
+    sections: {
+      metadata: { status: "not_available" },
+      audio: { status: "not_available" },
+      scenes: { status: "not_available" },
+      faces: { status: "not_available" },
+      objects: { status: "not_available" },
+      transcript: {
+        status: "completed",
+        provenance: {
+          analyzer: "caption-undo-fixture",
+          analyzerVersion: "1.0.0",
+          sourceSha256: secondSha,
+          configurationSha256: "c".repeat(64),
+          model: { name: "faster-whisper-small", version: "fixture-only", sha256: "d".repeat(64) },
+        },
+        data: {
+          language: "ar",
+          segments: [
+            {
+              id: "fixture-0",
+              text: "مرحبا Hello",
+              startUs: "300000",
+              endUs: "1200000",
+              words: [
+                { text: "مرحبا", startUs: "300000", endUs: "600000", confidence: 0.8 },
+                { text: "Hello", startUs: "700000", endUs: "1200000", confidence: 0.9 },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  });
+  await pool.query(
+    "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
+    [second, project, secondSha, JSON.stringify(secondDoc)],
+  );
+  // A fresh Timeline from the first source; the second source gets its own video track.
+  const created = await post(`/${project}/timelines`, { mediaAssetId: source });
+  assert.equal(created.status, 201);
+  const timeline = ((await created.json()) as EditorView).timeline.id;
+  const loaded = await store.load(project, timeline);
+  const snapshot = loaded.timeline.toSnapshot();
+  const firstTrack = snapshot.tracks.find((t) => t.clips.some((c) => c.sourceId === source))!;
+  const firstClip = firstTrack.clips.find((c) => c.sourceId === source)!;
+  const trackId = newId();
+  snapshot.sources.push({ id: second, kind: "video", durationUs: "2000000" });
+  snapshot.tracks.push({
+    ...structuredClone(firstTrack),
+    id: trackId,
+    transitions: [],
+    clips: [{ ...structuredClone(firstClip), id: newId(), trackId, sourceId: second, effects: [] }],
+  });
+  await store.save(owner, Timeline.restore(snapshot), loaded.stateSha256);
+  const route = `/${project}/timelines/${timeline}/captions`;
+  const hash = async () =>
+    (await pool.query("SELECT state_sha256 FROM editing_timelines WHERE id=$1", [timeline])).rows[0]
+      .state_sha256 as string;
+  const receipts = async () =>
+    (
+      await pool.query(
+        "SELECT id,status,result_sha256 FROM editing_caption_commands WHERE timeline_id=$1 ORDER BY id",
+        [timeline],
+      )
+    ).rows;
+  const unchanged = async (action: () => Promise<void>) => {
+    const before = { sha: await hash(), receipts: await receipts() };
+    await action();
+    assert.deepEqual({ sha: await hash(), receipts: await receipts() }, before);
+  };
+  const commandOf = async (requestId: string) =>
+    (await pool.query("SELECT id FROM editing_caption_commands WHERE request_id=$1", [requestId]))
+      .rows[0].id as string;
+  const target = async (actor: UserId, path = route) => {
+    const response = await fetch(base + path + "/undo-target", { headers: await headers(actor) });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  // The answer is bound to the revision it reports and never names an actor.
+  const expectTarget = async (actor: UserId, commandId: string | null) => {
+    const answer = await target(actor);
+    assert.equal(answer.status, 200);
+    assert.deepEqual(Object.keys(answer.body).sort(), ["commandId", "stateSha256"]);
+    assert.deepEqual(answer.body, { stateSha256: await hash(), commandId });
+    for (const id of [owner, editor, viewer, stranger])
+      assert.equal(JSON.stringify(answer.body).includes(id), false);
+  };
+  const addCaption = async (actor: UserId, asset: string, stateSha256: string) => {
+    const evidence = await fetch(base + route + `/sources/${asset}`, {
+      headers: await headers(actor),
+    });
+    assert.equal(evidence.status, 200);
+    const requestId = newId();
+    const response = await post(
+      route,
+      {
+        ...((await evidence.json()) as Record<string, unknown>),
+        stateSha256,
+        requestId,
+        style: DEFAULT_CAPTION_STYLE,
+      },
+      actor,
+    );
+    return { requestId, response };
+  };
+  const view = async (response: Response) => (await response.json()) as EditorView;
+
+  const h0 = await hash();
+  await expectTarget(owner, null);
+  await expectTarget(editor, null);
+
+  // A edits.
+  const a1 = await addCaption(owner, source, h0);
+  assert.equal(a1.response.status, 201);
+  const hA1 = (await view(a1.response)).stateSha256,
+    cA1 = await commandOf(a1.requestId);
+  await expectTarget(owner, cA1);
+  await expectTarget(editor, null);
+  await expectTarget(viewer, null);
+  assert.equal((await target(stranger)).status, 404);
+
+  // B edits. Both see one shared history; only B may undo B.
+  const b1 = await addCaption(editor, second, hA1);
+  assert.equal(b1.response.status, 201);
+  const hB1 = (await view(b1.response)).stateSha256,
+    cB1 = await commandOf(b1.requestId);
+  for (const actor of [owner, editor, viewer]) {
+    const history = await fetch(base + route + "/history", { headers: await headers(actor) });
+    assert.equal(history.status, 200);
+    const list = (await history.json()) as { id: string; status: string }[];
+    assert.deepEqual(
+      list.map((r) => [r.id, r.status]),
+      [
+        [cB1, "committed"],
+        [cA1, "committed"],
+      ],
+    );
+    for (const id of [owner, editor]) assert.equal(JSON.stringify(list).includes(id), false);
+  }
+  await expectTarget(owner, null);
+  await expectTarget(editor, cB1);
+
+  // A can neither undo B's command nor apply A's own stale inverse; nothing changes.
+  await unchanged(async () => {
+    assert.equal((await post(route + `/${cB1}/undo`, { stateSha256: hB1 }, owner)).status, 409);
+    assert.equal((await post(route + `/${cA1}/undo`, { stateSha256: hB1 }, owner)).status, 409);
+    assert.equal((await post(route + `/${cA1}/undo`, { stateSha256: hA1 }, owner)).status, 409);
+    assert.equal((await post(route + `/${cB1}/undo`, { stateSha256: hB1 }, viewer)).status, 404);
+  });
+
+  // A demoted editor loses eligibility without losing the shared history.
+  await pool.query(
+    "UPDATE project_memberships SET role='viewer' WHERE project_id=$1 AND user_id=$2",
+    [project, editor],
+  );
+  try {
+    await expectTarget(editor, null);
+  } finally {
+    await pool.query(
+      "UPDATE project_memberships SET role='editor' WHERE project_id=$1 AND user_id=$2",
+      [project, editor],
+    );
+  }
+  await expectTarget(editor, cB1);
+
+  // B undoes; eligibility is recomputed from the actual hash, not from history order.
+  const undoneB = await post(route + `/${cB1}/undo`, { stateSha256: hB1 }, editor);
+  assert.equal(undoneB.status, 201);
+  assert.equal((await view(undoneB)).stateSha256, hA1);
+  await expectTarget(owner, cA1);
+  await expectTarget(editor, null);
+  // Repeated undo is refused and changes nothing.
+  await unchanged(async () => {
+    for (const stateSha256 of [hA1, hB1])
+      assert.equal((await post(route + `/${cB1}/undo`, { stateSha256 }, editor)).status, 409);
+  });
+
+  // Concurrent undo of the same eligible command: exactly one wins.
+  const racedUndo = await Promise.all(
+    [0, 1].map(() => post(route + `/${cA1}/undo`, { stateSha256: hA1 }, owner)),
+  );
+  assert.deepEqual(racedUndo.map((r) => r.status).sort(), [201, 409]);
+  assert.equal(await hash(), h0);
+  await expectTarget(owner, null);
+  await expectTarget(editor, null);
+
+  // Concurrent edits by both editors on one revision: the loser is fenced and not eligible.
+  const raced = await Promise.all([addCaption(owner, source, h0), addCaption(editor, second, h0)]);
+  assert.deepEqual(raced.map((r) => r.response.status).sort(), [201, 409]);
+  const winnerIndex = raced.findIndex((r) => r.response.status === 201);
+  const actors = [owner, editor] as const,
+    assets = [source, second] as const;
+  const winner = actors[winnerIndex]!,
+    loser = actors[1 - winnerIndex]!;
+  const hW = (await view(raced[winnerIndex]!.response)).stateSha256,
+    cW = await commandOf(raced[winnerIndex]!.requestId);
+  assert.equal(await hash(), hW);
+  await expectTarget(winner, cW);
+  await expectTarget(loser, null);
+  const retry = await addCaption(loser, assets[1 - winnerIndex]!, hW);
+  assert.equal(retry.response.status, 201);
+  const hL = (await view(retry.response)).stateSha256,
+    cL = await commandOf(retry.requestId);
+  await expectTarget(loser, cL);
+  await expectTarget(winner, null);
+
+  // More than 100 newer entries: A's eligible command is outside the shared history page.
+  const captionOf = async (actor: UserId) =>
+    (await store.load(project, timeline)).timeline
+      .toSnapshot()
+      .captionsV1!.find((c) => c.createdBy === actor)!;
+  const aStyleRequest = newId();
+  const aStyle = await post(
+    route + `/${(await captionOf(owner)).id}/style`,
+    {
+      stateSha256: hL,
+      requestId: aStyleRequest,
+      style: { ...DEFAULT_CAPTION_STYLE, highlight: "#00ff00" },
+    },
+    owner,
+  );
+  assert.equal(aStyle.status, 201);
+  const hS = (await view(aStyle)).stateSha256,
+    cA3 = await commandOf(aStyleRequest);
+  const bCaption = await captionOf(editor);
+  let lastNoop = "";
+  for (let n = 0; n < 101; n += 1) {
+    // B reapplies its current style: a real committed command that leaves the hash unchanged.
+    const requestId = newId();
+    const response = await post(
+      route + `/${bCaption.id}/style`,
+      { stateSha256: hS, requestId, style: bCaption.style },
+      editor,
+    );
+    assert.equal(response.status, 201);
+    assert.equal((await view(response)).stateSha256, hS);
+    lastNoop = requestId;
+  }
+  const page = (await (
+    await fetch(base + route + "/history", { headers: await headers(owner) })
+  ).json()) as { id: string }[];
+  assert.equal(page.length, 100);
+  assert.equal(
+    page.some((r) => r.id === cA3),
+    false,
+  );
+  await expectTarget(owner, cA3);
+  await expectTarget(editor, await commandOf(lastNoop));
+  const undoneA = await post(route + `/${cA3}/undo`, { stateSha256: hS }, owner);
+  assert.equal(undoneA.status, 201);
+  assert.equal((await view(undoneA)).stateSha256, hL);
+  // Back at hL: the retried command is eligible again for its own actor only.
+  await expectTarget(loser, cL);
+  await expectTarget(winner, null);
+
+  // Another project never selects this Timeline's receipts.
+  assert.equal((await target(stranger, `/${other}/timelines/${timeline}/captions`)).status, 404);
+  assert.equal((await target(owner, `/${other}/timelines/${timeline}/captions`)).status, 404);
+  await pool.query(
+    "INSERT INTO project_memberships(project_id,user_id,role,created_at) VALUES($1,$2,'editor',1)",
+    [other, owner],
+  );
+  try {
+    assert.equal((await target(owner, `/${other}/timelines/${timeline}/captions`)).status, 404);
+  } finally {
+    await pool.query("DELETE FROM project_memberships WHERE project_id=$1 AND user_id=$2", [
+      other,
+      owner,
+    ]);
+  }
 }

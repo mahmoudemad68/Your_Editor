@@ -542,8 +542,10 @@ test("no split runs while a caption change is being saved", async () => {
     renderLive(live);
     await timelineRegion();
     fireEvent.click(screen.getByRole("button", { name: "Add word-synchronized captions" }));
-    await waitFor(() => assert.equal(pending.length, 1));
-    assert.match(pending[0]!, /\/captions\/sources\//);
+    // The caller-specific undo check is a background read, not a caption save.
+    const saves = () => pending.filter((path) => !path.endsWith("/captions/undo-target"));
+    await waitFor(() => assert.equal(saves().length, 1));
+    assert.match(saves()[0]!, /\/captions\/sources\//);
     playheadIntoClip();
     clipButton().focus();
     fireEvent.keyDown(clipButton(), { key: "s", code: "KeyS" });
@@ -582,12 +584,25 @@ for (const timelineChanged of [false, true]) {
     const timelinePath = `/api/projects/${PROJECT}/editor/${TIMELINE}`;
     const original = globalThis.fetch;
     const writes: string[] = [];
+    let serverSha = (timelineChanged ? updated : saved).stateSha256;
+    let targetReads = 0,
+      timelineReads = 0;
     globalThis.fetch = async (input, init) => {
       const path = String(input);
-      if (path === `${timelinePath}/captions/history`) {
-        return Response.json({ ok: true, data: [{ id: CLIP, status: "committed" }] });
+      if (path === `${timelinePath}/captions/history`) throw new Error("Undo never uses history.");
+      if (path === `${timelinePath}/captions/undo-target`) {
+        targetReads += 1;
+        // The first answer offers the caller's own command; the re-check after 409 has none.
+        return Response.json({
+          ok: true,
+          data:
+            targetReads === 1
+              ? { stateSha256: saved.stateSha256, commandId: CLIP }
+              : { stateSha256: serverSha, commandId: null },
+        });
       }
       if (path === timelinePath && init?.method !== "POST") {
+        timelineReads += 1;
         const current = timelineChanged ? updated : saved;
         return Response.json({ ok: true, data: current });
       }
@@ -602,6 +617,7 @@ for (const timelineChanged of [false, true]) {
       }
       assert.equal(path, `${timelinePath}/captions/${CLIP}/style`);
       assert.equal(body.style.highlight, "#00ff00");
+      serverSha = updated.stateSha256;
       return Response.json({ ok: true, data: updated });
     };
     try {
@@ -611,25 +627,165 @@ for (const timelineChanged of [false, true]) {
       const style = captions.getByRole<HTMLButtonElement>("button", {
         name: "Update caption style",
       });
-      fireEvent.click(captions.getByRole("button", { name: "Undo last caption edit" }));
+      const undo = captions.getByRole<HTMLButtonElement>("button", {
+        name: "Undo last caption edit",
+      });
+      await waitFor(() => assert.equal(undo.getAttribute("aria-disabled"), null));
+      undo.focus();
+      fireEvent.click(undo);
       const alert = await captions.findByRole("alert");
+      assert.equal(document.activeElement, undo);
       assert.equal(timeline.getAttribute("data-timeline-sha256"), saved.stateSha256);
       assert.deepEqual(writes, [`${timelinePath}/captions/${CLIP}/undo`]);
-      assert.equal(style.disabled, timelineChanged);
+      assert.equal(style.getAttribute("aria-disabled"), "true");
+      // The race re-reads both the Timeline and the caller's eligibility; no retry is sent.
+      await waitFor(() => assert.equal(targetReads, 2));
+      assert.equal(timelineReads, 1);
+      assert.equal(undo.getAttribute("aria-disabled"), "true");
       if (timelineChanged) {
         assert.ok(screen.getByRole("button", { name: "Review saved version" }));
         assert.ok(screen.getByRole("button", { name: "Reload saved timeline" }));
       } else {
         assert.equal(alert.textContent, "This caption edit can no longer be undone.");
         assert.ok(!screen.queryByRole("button", { name: "Review saved version" }));
+        await captions.findByText(
+          "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
+        );
         fireEvent.change(captions.getByLabelText("Highlight hex value"), {
           target: { value: "#00ff00" },
         });
+        assert.equal(style.getAttribute("aria-disabled"), null);
         fireEvent.click(style);
         await waitFor(() =>
           assert.equal(timeline.getAttribute("data-timeline-sha256"), updated.stateSha256),
         );
       }
+    } finally {
+      cleanup();
+      globalThis.fetch = original;
+    }
+  });
+}
+
+function captionedFixture() {
+  const saved = fixture();
+  saved.timeline.captionsV1 = [
+    {
+      id: CLIP,
+      assetId: MEDIA,
+      sourceSha256: "d".repeat(64),
+      style: initialCaptionStyle(saved),
+      evidence: { kind: "media-analysis", documentSha256: "e".repeat(64), version: "1.1.0" },
+      blocks: [],
+    },
+  ];
+  return saved;
+}
+
+test("caption Undo uses the caller's eligible command, never the newest shared history entry", async () => {
+  const saved = captionedFixture();
+  const undone = structuredClone(saved);
+  undone.stateSha256 = "b".repeat(64);
+  const OWN = "018f6b6e-7c3a-7000-8000-00000000000a";
+  const timelinePath = `/api/projects/${PROJECT}/editor/${TIMELINE}`;
+  const original = globalThis.fetch;
+  const writes: { path: string; body: Record<string, unknown> }[] = [];
+  let serverSha = saved.stateSha256;
+  globalThis.fetch = async (input, init) => {
+    const path = String(input);
+    if (path === `${timelinePath}/captions/history`) {
+      // Another editor's newer command heads the shared history.
+      return Response.json({ ok: true, data: [{ id: CLIP, status: "committed" }] });
+    }
+    if (path === `${timelinePath}/captions/undo-target`) {
+      return Response.json({
+        ok: true,
+        data: { stateSha256: serverSha, commandId: serverSha === saved.stateSha256 ? OWN : null },
+      });
+    }
+    writes.push({ path, body: JSON.parse(String(init?.body)) });
+    serverSha = undone.stateSha256;
+    return Response.json({ ok: true, data: undone });
+  };
+  try {
+    renderLive(liveWorkspace({ reads: [saved] }));
+    const timeline = await timelineRegion();
+    const captions = within(screen.getByRole("region", { name: "Word-synchronized captions" }));
+    const undo = captions.getByRole<HTMLButtonElement>("button", {
+      name: "Undo last caption edit",
+    });
+    await waitFor(() => assert.equal(undo.getAttribute("aria-disabled"), null));
+    undo.focus();
+    fireEvent.click(undo);
+    await waitFor(() =>
+      assert.equal(timeline.getAttribute("data-timeline-sha256"), undone.stateSha256),
+    );
+    assert.deepEqual(writes, [
+      { path: `${timelinePath}/captions/${OWN}/undo`, body: { stateSha256: saved.stateSha256 } },
+    ]);
+    // The visible notice is the lasting copy; the status announcer speaks it once with the count.
+    await captions.findByText("Caption edit undone.", { selector: "bdi" });
+    assert.match(captions.getByRole("status").textContent ?? "", /^Caption edit undone\. /);
+    // Eligibility is re-read for the new revision: nothing of the caller's is left to undo.
+    const reason = await captions.findByText(
+      "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
+    );
+    assert.equal(undo.getAttribute("aria-disabled"), "true");
+    assert.equal(document.activeElement, undo);
+    assert.ok(undo.getAttribute("aria-describedby")?.split(" ").includes(reason.id));
+  } finally {
+    cleanup();
+    globalThis.fetch = original;
+  }
+});
+
+for (const language of ["en", "ar"] as const) {
+  test(`caption Undo explains why it is unavailable in ${language}`, async () => {
+    const saved = captionedFixture();
+    const timelinePath = `/api/projects/${PROJECT}/editor/${TIMELINE}`;
+    const original = globalThis.fetch;
+    const answers: unknown[] = [
+      { ok: true, data: { stateSha256: saved.stateSha256, commandId: null } },
+    ];
+    let reads = 0;
+    globalThis.fetch = async (input) => {
+      const path = String(input);
+      assert.equal(path, `${timelinePath}/captions/undo-target`, "no caption write is sent");
+      reads += 1;
+      return Response.json(answers.shift() ?? { ok: false, status: 502, message: "failed" });
+    };
+    const copy =
+      language === "en"
+        ? {
+            region: "Word-synchronized captions",
+            undo: "Undo last caption edit",
+            none: "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.",
+          }
+        : {
+            region: "ترجمة متزامنة مع الكلمات",
+            undo: "التراجع عن آخر تعديل للترجمة",
+            none: "ليس لديك تعديل ترجمة يمكن التراجع عنه هنا. يعمل التراجع على أحدث تعديل ترجمة أجريته أنت، إلى أن يُحفظ تغيير آخر.",
+          };
+    try {
+      const live = liveWorkspace({ reads: [saved] });
+      render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={live.workspace}>
+            <ManualEditor projectId={PROJECT} initialTimelineId={TIMELINE} />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      const region = await screen.findByRole("region", { name: copy.region });
+      const captions = within(region);
+      const undo = captions.getByRole<HTMLButtonElement>("button", { name: copy.undo });
+      assert.equal(undo.getAttribute("aria-disabled"), "true");
+      const reason = await captions.findByText(copy.none);
+      assert.equal(reason.getAttribute("dir"), "auto");
+      assert.ok(undo.getAttribute("aria-describedby")?.split(" ").includes(reason.id));
+      fireEvent.click(undo);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(reads, 1);
+      assert.equal(live.edits.length, 0);
     } finally {
       cleanup();
       globalThis.fetch = original;
@@ -1083,7 +1239,7 @@ test("caption commands name their disabled reason as visible text and descriptio
     "Undo last caption edit",
   ]) {
     const button = within(captions).getByRole("button", { name }) as HTMLButtonElement;
-    assert.equal(button.disabled, true, name);
+    assert.equal(button.getAttribute("aria-disabled"), "true", name);
     const reason = document.getElementById(button.getAttribute("aria-describedby") ?? "");
     assert.match(reason?.textContent ?? "", /An export is rendering/, name);
   }
@@ -1108,7 +1264,7 @@ test("the Timeline landmark appears only after timeline creation is saved", asyn
   assert.equal(creating, true);
   assert.ok(screen.getByRole("heading", { name: "Timeline" }));
   const region = { name: /Timeline/i };
-  // A partial role-name match is also used by the browser caption proof.
+  // Check that the placeholder exposes no timeline-named landmark.
   assert.deepEqual(
     screen.queryAllByRole("region", region).map((node) => node.getAttribute("aria-label")),
     [],
@@ -1116,7 +1272,7 @@ test("the Timeline landmark appears only after timeline creation is saved", asyn
 
   const stored = fixture();
   await act(async () => creation.resolve({ ok: true, data: stored }));
-  const timeline = await screen.findByRole("region", region);
+  const timeline = await screen.findByRole("region", { name: "Timeline" });
   assert.equal(timeline.getAttribute("data-timeline-id"), TIMELINE);
   assert.equal(timeline.getAttribute("data-timeline-sha256"), stored.stateSha256);
 });

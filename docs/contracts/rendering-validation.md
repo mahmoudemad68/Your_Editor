@@ -69,3 +69,16 @@ The multipart browser test and three legacy media-worker queue integration test 
 The reviewed-head CI transport revocation poll expected 404 within seven seconds but observed 200/503/200. The full unchanged CI rerun passed all 16 browser tests; isolated transport tests passed both untouched base (2/2) and reviewed head (2/2). A subscription/reconnect timing race is a possible explanation, not an established root cause. This remains an inconclusive inherited transport timing finding rather than a closed production fix; transport/controller code is untouched.
 
 The repair's local unsuppressed image scans report zero Criticals and secrets in both images. Each has 44 High rows / nine unique CVEs, with no added (CVE, package, installed-version) High tuple versus the QA-tested images. No production dependency version or security exception/control changed. Node audit retains the two inherited High advisories; final exact-head workflow artifacts provide the CI scanner snapshot.
+
+## US-315 preview and final profiles
+
+A 45-second 1080 × 1920, 30 fps reel (1,350 frames, 15 Mbps H.264 source, one cut) was rendered on 2026-12-22 through the real render child and then the coordinator's `validateOutput`. The host was a shared 4 vCPU Xeon Platinum 8573C with 15 GB, FFmpeg 6.1.1 and the pinned Chromium 157, outside containers and with other work running (load average 4 to 7). Queue and S3 transfer are not included.
+
+| Renderer                     | Preview, two runs | Final                  | Final / preview, least favourable pair |
+| ---------------------------- | ----------------- | ---------------------- | -------------------------------------- |
+| Remotion, burned-in captions | 58.0 s, 81.5 s    | 326.7 s (one run)      | 4.0                                    |
+| FFmpeg, cuts only            | 15.2 s, 16.6 s    | 145.2 s, 168.0 s (two) | 8.8                                    |
+
+The Remotion preview depends on the US-128 proxy: in an earlier 10-second, render-only trial a half-size CRF 28 `ultrafast` render took 29.5 s from the original picture and 11.4 s from the proxy, against 51.7 s with the final encoder settings. In CI, a 5-second FFmpeg pair in the production containers must reach a ratio of 3. The fixed cost of a job weighs more on a short preview than on a short final, so this is stricter than the same ratio on a 45-second reel. A 1-second Remotion pair proves size, captions and proxy use only: browser start-up dominates so short a render, so CI does not check the ratio for captioned reels. Both pairs are in `profile-report.json` in the render evidence.
+
+Real Remotion renders of 50 and 75 frames gave AAC durations of 80,880 and 120,816 samples against 80,000 and 120,000 expected, which are the figures in issue #54. Both pass the unchanged tolerance.

@@ -1,0 +1,103 @@
+@startuml class_ports_and_adapters
+' Sources: packages/domain/src/modules/media/object-storage.ts:30, packages/domain/src/modules/media/media-probe.ts:60,
+' packages/domain/src/modules/jobs/job-queue.ts:63, packages/domain/src/modules/jobs/job-repository.ts:13,
+' packages/domain/src/modules/projects/project-repository.ts:31, apps/api/src/infrastructure/s3-object-storage.ts:40,
+' apps/api/src/infrastructure/postgres-project-repository.ts:39,
+' packages/job-queue/src/infrastructure/bullmq-job-queue.ts:33,
+' packages/job-queue/src/infrastructure/postgres-job-repository.ts:48, packages/media-core/src/ffprobe-adapter.ts:153,
+' workers/render-worker/src/application/ports.ts:27, workers/render-worker/src/application/strategy-selection.ts:42,
+' workers/render-worker/src/infrastructure/strategy.ts:21, workers/render-worker/src/infrastructure/strategy.ts:192,
+' workers/render-worker/src/infrastructure/strategy.ts:193, packages/agent-core/src/provider.ts:104,
+' packages/agent-core/src/provider.ts:108, packages/agent-core/src/provider.ts:112, packages/agent-core/src/provider.ts:116,
+' packages/agent-core/src/provider.ts:120, packages/agent-core/src/provider-http.ts:85,
+' packages/agent-core/src/provider-http.ts:397, packages/agent-core/src/provider-http.ts:488,
+' workers/ai-worker/src/editagent_ai_worker/domain/analysis/transcription.py:83,
+' workers/ai-worker/src/editagent_ai_worker/domain/analysis/voice_activity.py:176,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/faster_whisper.py:387,
+' workers/ai-worker/src/editagent_ai_worker/infrastructure/silero_vad.py:40,
+' docs/architecture/ports-and-adapters.md:48, docs/architecture/ports-and-adapters.md:55
+!pragma layout smetana
+title Representative ports and their adapters
+hide empty members
+skinparam classAttributeIconSize 0
+
+package "Domain ports and adapters" {
+  interface IObjectStorage
+  interface JobQueue
+  interface JobRepository
+  interface ProjectRepository
+  interface IMediaProbe
+  class S3ObjectStorage
+  class BullMqJobQueue
+  class PostgresJobRepository
+  class PostgresProjectRepository
+  class FFprobeMediaProbe
+}
+IObjectStorage <|.. S3ObjectStorage
+JobQueue <|.. BullMqJobQueue
+JobRepository <|.. PostgresJobRepository
+ProjectRepository <|.. PostgresProjectRepository
+IMediaProbe <|.. FFprobeMediaProbe
+
+package "Render strategies (render-worker)" {
+  interface IRenderStrategy {
+    render(input, projectId, jobId, signal, progress)
+    discard(artifact)
+  }
+  class SelectingRenderStrategy
+  class StoredRenderStrategy
+  class FFmpegRenderStrategy
+  class RemotionRenderStrategy
+}
+IRenderStrategy <|.. StoredRenderStrategy
+IRenderStrategy <|.. SelectingRenderStrategy
+StoredRenderStrategy <|-- FFmpegRenderStrategy
+StoredRenderStrategy <|-- RemotionRenderStrategy
+
+package "Model ports (agent-core)" {
+  interface IChatModel
+  interface IToolCallingModel
+  interface IStructuredOutputModel
+  interface IVisionModel
+  interface LanguageModel
+  abstract class HttpLanguageModel
+  class OpenAICompatibleProvider
+  class AnthropicProvider
+}
+IChatModel <|-- LanguageModel
+IToolCallingModel <|-- LanguageModel
+IStructuredOutputModel <|-- LanguageModel
+IVisionModel <|-- LanguageModel
+LanguageModel <|.. HttpLanguageModel
+HttpLanguageModel <|-- OpenAICompatibleProvider
+HttpLanguageModel <|-- AnthropicProvider
+
+package "Perception ports (ai-worker, Python)" {
+  interface "ITranscriber" as ITranscriber <<Protocol>>
+  interface "IVoiceActivityDetector" as IVad <<Protocol>>
+  class FasterWhisperAdapter
+  class SileroVadAdapter
+}
+ITranscriber <|.. FasterWhisperAdapter
+IVad <|.. SileroVadAdapter
+
+package "Planned ports" {
+  interface ISandbox <<planned>> #FFE6B0 {
+    run(request): result
+  }
+  interface IAssetProvider <<planned>> #FFE6B0 {
+    search(query): candidates
+    fetch(candidate): quarantined object
+  }
+}
+
+legend bottom left
+  SelectingRenderStrategy holds two IRenderStrategy instances (FFmpeg and
+  Remotion) and delegates each render to one of them.
+  Python Protocols are satisfied structurally, without inheritance.
+  Planned: ISandbox, generated-code isolation
+     (docs/architecture/ports-and-adapters.md:48);
+  IAssetProvider, acquisition through quarantine
+     (docs/architecture/ports-and-adapters.md:55).
+endlegend
+@enduml

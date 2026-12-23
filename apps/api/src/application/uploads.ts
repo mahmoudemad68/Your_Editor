@@ -13,6 +13,7 @@ import {
   type UserId,
   videoMimeType,
 } from "@editagent/domain";
+import { type AnalysisReader } from "@editagent/analysis-core";
 import { type Clock, type MediaAssetIdGenerator } from "./clock.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
 import {
@@ -154,6 +155,7 @@ export class CompleteMediaUpload {
     private readonly ids: MediaAssetIdGenerator,
     private readonly clock: Clock,
     private readonly publication?: UploadPublication,
+    private readonly analysis?: AnalysisReader,
   ) {}
 
   async execute(
@@ -187,7 +189,10 @@ export class CompleteMediaUpload {
       )
         throw new MediaAssetConflict();
       // The production outbox reconciles/delivers an existing publication intent as before.
-      if (this.publication === undefined || correlationId === undefined) return existing;
+      if (this.publication === undefined || correlationId === undefined) {
+        await this.requestReanalysis(existing, actorUserId);
+        return existing;
+      }
     }
     // FFprobe runs in media-worker. This command does not inspect the object.
     const asset = MediaAsset.createUploaded({
@@ -200,9 +205,16 @@ export class CompleteMediaUpload {
       contentSha256: checked.sha256,
     });
     if (this.publication !== undefined && correlationId !== undefined) {
-      return this.publication.complete(asset, correlationId);
+      const stored = await this.publication.complete(asset, correlationId);
+      if (existing !== undefined) await this.requestReanalysis(stored, actorUserId);
+      return stored;
     }
     await this.media.save(asset);
     return asset;
+  }
+
+  /** An accepted duplicate is a second analysis request. Current results are reused. */
+  async requestReanalysis(asset: MediaAsset, actorUserId: UserId): Promise<void> {
+    await this.analysis?.requestReanalysis?.(asset.id, asset.projectId, actorUserId);
   }
 }

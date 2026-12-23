@@ -16,6 +16,7 @@ import {
   type MediaAssetRepository,
   MediaAssetConflict,
 } from "@editagent/domain";
+import { type AnalysisReader } from "@editagent/analysis-core";
 import { type Clock, type MediaAssetIdGenerator } from "./clock.js";
 import {
   checkDeclaration,
@@ -26,12 +27,16 @@ import {
   type UploadPublication,
 } from "./uploads.js";
 import { ProjectNotFoundError } from "./project-access.js";
-import { UploadObjectMismatch, UploadPolicyError } from "./upload-errors.js";
+import { UploadObjectMismatch, UploadPolicyError, UploadSessionBusy } from "./upload-errors.js";
 
 export interface MultipartState {
   readonly session: UploadSession;
   readonly parts: readonly UploadPart[];
 }
+/**
+ * `signal` arguments end a wait for a busy session once the caller has gone. Completing
+ * and discarding take none: the user asked for the result, not for the reply.
+ */
 export class MultipartUploads {
   private readonly completeMedia: CompleteMediaUpload;
   constructor(
@@ -43,13 +48,23 @@ export class MultipartUploads {
     private readonly clock: Clock,
     private readonly presignTtlSeconds: number,
     publication?: UploadPublication,
+    analysis?: AnalysisReader,
   ) {
-    this.completeMedia = new CompleteMediaUpload(projects, media, objects, ids, clock, publication);
+    this.completeMedia = new CompleteMediaUpload(
+      projects,
+      media,
+      objects,
+      ids,
+      clock,
+      publication,
+      analysis,
+    );
   }
   async start(
     actor: UserId,
     project: ProjectId,
     input: UploadDeclaration,
+    signal?: AbortSignal,
   ): Promise<MultipartState> {
     await requireUploader(this.projects, project, actor);
     const checked = checkDeclaration(project, input);
@@ -57,22 +72,26 @@ export class MultipartUploads {
       throw new UploadPolicyError("The filename must not contain a path.");
     const existing = await this.sessions.findReusable(project, actor, checked.sha256);
     if (existing) {
-      const state = await this.sessions.withSession(existing, async (upload) => {
-        if (!upload) throw new ProjectNotFoundError();
-        const s = upload.session;
-        if (s.status !== "completed" && s.expiresAt <= this.clock.now()) {
-          await this.expire(upload);
-          return null;
-        }
-        if (
-          s.filename !== checked.filename ||
-          s.mimeType !== checked.mimeType ||
-          s.byteSize !== Number(checked.byteSize)
-        )
-          throw new UploadObjectMismatch();
-        if (s.status === "active") await this.reconcile(upload);
-        return this.state(upload);
-      });
+      const state = await this.sessions.withSession(
+        existing,
+        async (upload) => {
+          if (!upload) throw new ProjectNotFoundError();
+          const s = upload.session;
+          if (s.status !== "completed" && s.expiresAt <= this.clock.now()) {
+            await this.expire(upload);
+            return null;
+          }
+          if (
+            s.filename !== checked.filename ||
+            s.mimeType !== checked.mimeType ||
+            s.byteSize !== Number(checked.byteSize)
+          )
+            throw new UploadObjectMismatch();
+          if (s.status === "active") await this.reconcile(upload);
+          return this.state(upload);
+        },
+        signal,
+      );
       if (state) return state;
     }
     const now = this.clock.now();
@@ -104,33 +123,56 @@ export class MultipartUploads {
     }
     return { session, parts: [] };
   }
-  get(actor: UserId, project: ProjectId, id: string): Promise<MultipartState> {
-    return this.run(actor, project, id, async (upload) => {
-      if (upload.session.status === "active") await this.reconcile(upload);
-      return this.state(upload);
-    });
+  get(
+    actor: UserId,
+    project: ProjectId,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<MultipartState> {
+    return this.run(
+      actor,
+      project,
+      id,
+      async (upload) => {
+        if (upload.session.status === "active") await this.reconcile(upload);
+        return this.state(upload);
+      },
+      { signal },
+    );
   }
-  signPart(actor: UserId, project: ProjectId, id: string, partNumber: number) {
-    return this.run(actor, project, id, async (upload) => {
-      this.active(upload);
-      uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber);
-      await this.reconcile(upload);
-      if (upload.parts.some((p) => p.partNumber === partNumber)) throw new UploadObjectMismatch();
-      const ttl = Math.min(
-        this.presignTtlSeconds,
-        Math.max(1, Number((upload.session.expiresAt - this.clock.now()) / 1000n)),
-      );
-      const signed = await withStorage(() =>
-        this.objects.presignPart(
-          upload.session.storageKey,
-          upload.session.multipartUploadId,
-          partNumber,
-          ttl,
-          uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber),
-        ),
-      );
-      return { ...signed, expiresAt: (this.clock.now() + BigInt(ttl) * 1000n).toString() };
-    });
+  signPart(
+    actor: UserId,
+    project: ProjectId,
+    id: string,
+    partNumber: number,
+    signal?: AbortSignal,
+  ) {
+    return this.run(
+      actor,
+      project,
+      id,
+      async (upload) => {
+        this.active(upload);
+        uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber);
+        await this.reconcile(upload);
+        if (upload.parts.some((p) => p.partNumber === partNumber)) throw new UploadObjectMismatch();
+        const ttl = Math.min(
+          this.presignTtlSeconds,
+          Math.max(1, Number((upload.session.expiresAt - this.clock.now()) / 1000n)),
+        );
+        const signed = await withStorage(() =>
+          this.objects.presignPart(
+            upload.session.storageKey,
+            upload.session.multipartUploadId,
+            partNumber,
+            ttl,
+            uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber),
+          ),
+        );
+        return { ...signed, expiresAt: (this.clock.now() + BigInt(ttl) * 1000n).toString() };
+      },
+      { signal },
+    );
   }
   recordPart(
     actor: UserId,
@@ -138,25 +180,34 @@ export class MultipartUploads {
     id: string,
     partNumber: number,
     etag: string,
+    signal?: AbortSignal,
   ): Promise<MultipartState> {
-    return this.run(actor, project, id, async (upload) => {
-      this.active(upload);
-      uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber);
-      const provider = await withStorage(() =>
-        this.objects.listParts(upload.session.storageKey, upload.session.multipartUploadId),
-      );
-      const part = provider.find((p) => p.partNumber === partNumber);
-      if (!part || part.etag !== etag) throw new UploadObjectMismatch();
-      await this.reconcile(upload, provider);
-      return this.state(upload);
-    });
+    return this.run(
+      actor,
+      project,
+      id,
+      async (upload) => {
+        this.active(upload);
+        uploadPartBytes(upload.session.byteSize, upload.session.partSize, partNumber);
+        const provider = await withStorage(() =>
+          this.objects.listParts(upload.session.storageKey, upload.session.multipartUploadId),
+        );
+        const part = provider.find((p) => p.partNumber === partNumber);
+        if (!part || part.etag !== etag) throw new UploadObjectMismatch();
+        await this.reconcile(upload, provider);
+        return this.state(upload);
+      },
+      { signal },
+    );
   }
   complete(actor: UserId, project: ProjectId, id: string, correlationId: string) {
     return this.run(actor, project, id, async (upload) => {
       const s = upload.session;
       if (s.status === "completed") {
         const asset = s.mediaAssetId === null ? null : await this.media.findById(s.mediaAssetId);
-        if (!asset) throw new UploadObjectMismatch();
+        if (!asset || asset.projectId !== project) throw new UploadObjectMismatch();
+        // The same user re-uploading the same file resumes this finished session.
+        await this.completeMedia.requestReanalysis(asset, actor);
         return asset;
       }
       if (s.status === "active") {
@@ -225,23 +276,29 @@ export class MultipartUploads {
         upload.session.updatedAt = this.clock.now();
         await upload.save();
       },
-      true,
+      { allowTerminal: true },
     );
   }
   async cleanupExpired(limit = 100): Promise<number> {
     const ids = await this.sessions.expired(this.clock.now(), limit);
     let expired = 0;
-    for (const id of ids)
-      await this.sessions.withSession(id, async (upload) => {
-        if (
-          upload &&
-          ["active", "completing"].includes(upload.session.status) &&
-          upload.session.expiresAt <= this.clock.now()
-        ) {
-          await this.expire(upload);
-          expired++;
-        }
-      });
+    for (const id of ids) {
+      try {
+        await this.sessions.withSession(id, async (upload) => {
+          if (
+            upload &&
+            ["active", "completing"].includes(upload.session.status) &&
+            upload.session.expiresAt <= this.clock.now()
+          ) {
+            await this.expire(upload);
+            expired++;
+          }
+        });
+      } catch (error) {
+        // Still in use, for example by a long completion. The next run looks again.
+        if (!(error instanceof UploadSessionBusy)) throw error;
+      }
+    }
     return expired;
   }
   private async run<T>(
@@ -249,20 +306,24 @@ export class MultipartUploads {
     project: ProjectId,
     id: string,
     action: (upload: LockedUpload) => Promise<T>,
-    allowTerminal = false,
+    options: { allowTerminal?: boolean; signal?: AbortSignal | undefined } = {},
   ): Promise<T> {
     await requireUploader(this.projects, project, actor);
     const canonicalId = uuidV7(id);
-    return this.sessions.withSession(canonicalId, async (upload) => {
-      if (!upload || upload.session.projectId !== project || upload.session.userId !== actor)
-        throw new ProjectNotFoundError();
-      const s = upload.session;
-      if (["active", "completing"].includes(s.status) && s.expiresAt <= this.clock.now())
-        await this.expire(upload);
-      if (!allowTerminal && ["expired", "aborted", "failed"].includes(s.status))
-        throw new UploadObjectMismatch();
-      return action(upload);
-    });
+    return this.sessions.withSession(
+      canonicalId,
+      async (upload) => {
+        if (!upload || upload.session.projectId !== project || upload.session.userId !== actor)
+          throw new ProjectNotFoundError();
+        const s = upload.session;
+        if (["active", "completing"].includes(s.status) && s.expiresAt <= this.clock.now())
+          await this.expire(upload);
+        if (!options.allowTerminal && ["expired", "aborted", "failed"].includes(s.status))
+          throw new UploadObjectMismatch();
+        return action(upload);
+      },
+      options.signal,
+    );
   }
   private active(upload: LockedUpload): void {
     if (upload.session.status !== "active") throw new UploadObjectMismatch();
