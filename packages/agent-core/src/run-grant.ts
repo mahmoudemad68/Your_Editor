@@ -1,0 +1,37 @@
+import type { Timeline } from "@editagent/domain";
+import type { LoopConfigurationV1 } from "@editagent/schemas";
+import type { RunPermission, RunToolGrant } from "@editagent/tool-sdk";
+
+type Capability = LoopConfigurationV1["requiredCapabilities"][number];
+/** Permissions follow the capabilities stored with the run at admission. A capability without
+ * an entry grants nothing. Rendering is a permission of the trusted orchestrator and has no
+ * tool: no model reply can request it. */
+const capabilities: Partial<
+  Record<Capability, { permissions: readonly RunPermission[]; tool?: string }>
+> = {
+  trim: { permissions: ["media.read", "project.write"], tool: "editing.trim-video" },
+  split: { permissions: ["media.read", "project.write"], tool: "editing.split-video" },
+  render: { permissions: ["render"] },
+};
+/** Derived only from the durable run, its stored configuration and its frozen source timeline,
+ * so a resumed run gets the same grant. Model output is not an input. */
+export function runToolGrant(
+  runId: string,
+  callerId: string,
+  target: { projectId: string; timelineId: string },
+  configuration: Pick<LoopConfigurationV1, "requiredCapabilities">,
+  source: Timeline,
+): RunToolGrant {
+  const granted = [...new Set(configuration.requiredCapabilities)].flatMap(
+    (c) => capabilities[c] ?? [],
+  );
+  return {
+    runId,
+    callerId,
+    projectId: target.projectId,
+    timelineId: target.timelineId,
+    permissions: [...new Set(granted.flatMap((g) => g.permissions))],
+    tools: granted.flatMap((g) => (g.tool ? [{ name: g.tool, version: "1.0.0" }] : [])),
+    assetIds: source.sources.map((s) => s.id),
+  };
+}
