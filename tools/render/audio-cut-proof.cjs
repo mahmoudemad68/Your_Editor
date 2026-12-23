@@ -700,7 +700,8 @@ async function main() {
         });
       }
     // Revoke a distinct member only after genuine production FFmpeg execution
-    // starts. The existing publication fence must deny it before any S3 PUT.
+    // starts. The publication fence (MediaEditingTool.active, between recording the
+    // output intent and the S3 PUT) must cancel it on the first attempt.
     const revokedActor = id();
     await pool.query(
       "INSERT INTO users(id,email,password_hash,created_at,updated_at) VALUES($1,$2,'$argon2id$fixture',0,0)",
@@ -753,9 +754,9 @@ async function main() {
       1,
     );
     const revocationError = await revocationRun;
-    // The durable active fence cancels revoked admission; the live permission
-    // check denies it. Both existing contracts prohibit successful publication.
-    assert.ok(["cancelled", "denied"].includes(revocationError.code));
+    // "cancelled" comes from the fence: this run has no abort signal, and the permission
+    // checks before a retry and after the PUT report "denied" instead.
+    assert.equal(revocationError.code, "cancelled");
     assert.equal(objects.putCount, putsBeforeRevocation, "No S3 write after mid-render revocation");
     const revocationS3Writes = objects.putCount - putsBeforeRevocation;
     const revocationAudit = (
@@ -764,31 +765,20 @@ async function main() {
         [revokedActor],
       )
     ).rows[0];
-    assert.equal(
-      revocationAudit.outcome,
-      revocationError.code === "cancelled" ? "cancelled" : "failed",
-    );
-    assert.equal(revocationAudit.code, revocationError.code);
+    assert.equal(revocationAudit.outcome, "cancelled");
+    assert.equal(revocationAudit.code, "cancelled");
     const revocationJob = await runtime.deps.jobs.findById(revocationAudit.id),
       revocationAttempts = await runtime.deps.jobs.listAttempts(revocationAudit.id);
-    assert.equal(
-      revocationJob.status,
-      revocationError.code === "cancelled" ? "Cancelled" : "Failed",
-    );
-    // At-least-once workers may retry a transport/process failure before the
-    // authoritative revocation fence settles. Require bounded, closed attempts,
-    // one settlement and zero publication, rather than inventing exactly-once work.
+    assert.equal(revocationJob.status, "Cancelled");
+    // Exactly one attempt, although three are allowed. A retry means the first attempt
+    // failed before the fence (issue #153: its verification was OOM-killed), and the
+    // retry is then denied on admission without testing the fence at all.
     assert.equal(revocationJob.maxAttempts, 3);
-    assert.equal(revocationAttempts.length, revocationJob.attemptCount);
-    assert.ok(
-      revocationAttempts.length > 0 && revocationAttempts.length <= revocationJob.maxAttempts,
+    assert.equal(revocationJob.attemptCount, 1);
+    assert.deepEqual(
+      revocationAttempts.map((a) => [a.attemptNumber, a.status, a.reason, a.finishedAt !== null]),
+      [[1, "Cancelled", "cancelled", true]],
     );
-    for (const [index, attempt] of revocationAttempts.entries()) {
-      assert.equal(attempt.attemptNumber, index + 1);
-      assert.ok(attempt.finishedAt !== null);
-      assert.ok(["Retrying", "Cancelled", "Failed"].includes(attempt.status));
-    }
-    assert.equal(revocationAttempts.at(-1).status, revocationJob.status);
     const revocationReservation = (
       await pool.query(
         "SELECT cost_micros::text FROM tool_cost_reservations WHERE execution_id=$1",
@@ -796,15 +786,14 @@ async function main() {
       )
     ).rows;
     assert.deepEqual(revocationReservation, [{ cost_micros: revocationAudit.cost_micros }]);
-    assert.equal(
-      (
-        await pool.query(
-          "SELECT count(*)::int n FROM editing_output_intents WHERE execution_id=$1 AND published=true",
-          [revocationAudit.id],
-        )
-      ).rows[0].n,
-      0,
-    );
+    // The unpublished intent proves how far the attempt got: it is written after the
+    // output is verified, immediately before the fence.
+    const revocationIntents = (
+      await pool.query("SELECT published FROM editing_output_intents WHERE execution_id=$1", [
+        revocationAudit.id,
+      ])
+    ).rows;
+    assert.deepEqual(revocationIntents, [{ published: false }]);
     await runtime.executor.recover();
     assert.deepEqual(
       (
@@ -985,6 +974,7 @@ async function main() {
               closed: a.finishedAt !== null,
             })),
             reservation: revocationReservation,
+            outputIntents: revocationIntents,
           },
           actualQueueRenders: plans.length,
           admissionCancel,

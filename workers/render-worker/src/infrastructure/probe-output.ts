@@ -199,9 +199,9 @@ export async function validateOutput(
     new FfmpegExecutor(1).execute(
       buildFfmpegArgs({
         input: { path: filePath },
-        // The hardened media-core builder requires an explicit admitted video encoder.
-        // Decode every frame and discard the verification encode; never alter the uploaded MP4.
-        output: { format: "null", maps: ["0:v:0"], videoEncoder: "libx264" },
+        // Decode and count every frame without encoding: a verification encode of a 4K
+        // output alone exceeds the coordinator's 1 GiB. Never alter the uploaded MP4.
+        output: { format: "null", maps: ["0:v:0"], videoEncoder: "wrapped_avframe" },
         progress: true,
       }),
       {
