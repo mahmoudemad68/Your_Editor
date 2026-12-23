@@ -18,8 +18,10 @@ import {
   ToolExecutor,
   ToolRegistry,
   registerEditingTools,
+  assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
+import { createServiceLogger } from "@editagent/shared";
 import type { JobQueue } from "@editagent/domain";
 import type { Pool } from "pg";
 
@@ -52,6 +54,9 @@ export async function consumeControlledWorker(
     return Timeline.restore(row.snapshot);
   });
   const registry = registerEditingTools(new ToolRegistry(), authority);
+  assertReviewedToolSurface(registry);
+  // Standard output carries the qualification receipt, so rejections go to standard error.
+  const logger = createServiceLogger("agent-worker", process.stderr);
   const source = new PostgresAgentContextSource(c.pool, registry, {
     pins: [
       { name: "editing.trim-video", version: "1.0.0" },
@@ -82,6 +87,16 @@ export async function consumeControlledWorker(
         executor,
         model,
         render: c.render,
+        onToolRejected: (r) =>
+          logger.warn(
+            {
+              jobId: r.runId,
+              subjectId: r.projectId,
+              component: r.toolName ? `${r.toolName}@${r.toolVersion}` : "unregistered_tool",
+              errorCode: r.code,
+            },
+            "agent.tool.rejected",
+          ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
       },
       id,

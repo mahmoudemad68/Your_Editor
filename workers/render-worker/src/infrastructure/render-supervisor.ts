@@ -1,6 +1,6 @@
 import { compositionTiming } from "../application/timeline-mapping.js";
 import { createServiceLogger } from "@editagent/shared";
-import type { JobEnvelope } from "@editagent/domain";
+import { isRenderOutputFailure, type JobEnvelope } from "@editagent/domain";
 import {
   PermanentJobError,
   JobExecutionUnconfirmedError,
@@ -35,6 +35,7 @@ export class RenderJobSupervisor implements JobSupervisor {
       compositionId: input.compositionId,
       attempt: envelope.attempt,
       totalFrames: compositionTiming(input).durationInFrames,
+      profile: input.compositionId === "TimelineV1" ? (input.profile ?? null) : null,
     };
     logger.info({ ...context, phase: "rendering" }, "render.started");
     const abort = new AbortController();
@@ -74,6 +75,7 @@ export class RenderJobSupervisor implements JobSupervisor {
           wallTimeMs: Date.now() - started,
           outputKey: artifact.objectKey,
           outputSha256: artifact.sha256,
+          ...artifact.loudness,
         },
         "render.finished",
       );
@@ -89,7 +91,11 @@ export class RenderJobSupervisor implements JobSupervisor {
         {
           ...context,
           phase: "failed",
-          errorCode: abort.signal.aborted ? "render_aborted" : "render_failed",
+          errorCode: abort.signal.aborted
+            ? "render_aborted"
+            : error instanceof PermanentJobError && isRenderOutputFailure(error.message)
+              ? error.message
+              : "render_failed",
         },
         "render.failed",
       );

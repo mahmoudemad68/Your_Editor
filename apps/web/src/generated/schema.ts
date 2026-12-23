@@ -349,6 +349,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/timelines/{timelineId}/captions/undo-target": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["TimelineCaptionsController_undoTarget"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/timelines/{timelineId}/captions": {
     parameters: {
       query?: never;
@@ -977,6 +993,11 @@ export interface components {
     RenderTimelineDto: {
       stateSha256: string;
       requestId: string;
+      /**
+       * @description Defaults to final.
+       * @enum {string}
+       */
+      profile?: "preview" | "final";
     };
     InspectionJobDto: {
       /** Format: uuid */
@@ -1167,6 +1188,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   ProjectsController_remove: {
@@ -1281,6 +1309,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   UploadsController_begin: {
@@ -1329,6 +1364,13 @@ export interface operations {
       };
       /** @description The Project is not visible to the caller. */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -1389,6 +1431,13 @@ export interface operations {
       };
       /** @description The stored object is missing or mismatched, or this declaration conflicts with the upload already stored for that key. */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -1813,6 +1862,13 @@ export interface operations {
                 };
               };
         };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };
@@ -3128,6 +3184,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineEditorController_read: {
@@ -3172,6 +3235,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineEditorController_split: {
@@ -3191,6 +3261,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3239,6 +3316,33 @@ export interface operations {
       };
     };
   };
+  TimelineCaptionsController_undoTarget: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's own newest committed caption command whose result is the current Timeline, or null. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            stateSha256: string;
+            /** Format: uuid */
+            commandId: string | null;
+          };
+        };
+      };
+    };
+  };
   TimelineCaptionsController_add: {
     parameters: {
       query?: never;
@@ -3256,6 +3360,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3286,6 +3397,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineCaptionsController_undo: {
@@ -3311,6 +3429,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   TimelineExportsController_start: {
@@ -3330,6 +3455,13 @@ export interface operations {
     };
     responses: {
       201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -3759,8 +3891,22 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -3830,6 +3976,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   MultipartController_abort: {
@@ -3887,6 +4040,13 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -3957,6 +4117,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   MultipartController_record: {
@@ -4019,8 +4186,22 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -4085,6 +4266,13 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Another request kept the session busy, or the database is unavailable. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -4161,6 +4349,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Too many attempts from this client. */
       429: {
         headers: {
@@ -4201,6 +4396,13 @@ export interface operations {
       };
       /** @description Email or password is incorrect. */
       401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
@@ -4247,6 +4449,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description The database did not answer in time. No new cookies were set. Try again shortly. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
     };
   };
   AuthController_logout: {
@@ -4274,6 +4483,13 @@ export interface operations {
       };
       /** @description The CSRF token does not match the cookie. */
       403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign-out could not be confirmed in time. The cookies were kept. Try again shortly. */
+      503: {
         headers: {
           [name: string]: unknown;
         };

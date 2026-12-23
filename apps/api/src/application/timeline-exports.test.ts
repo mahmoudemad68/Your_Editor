@@ -8,7 +8,11 @@ import {
   type JobStatus,
   type IObjectStorage,
 } from "@editagent/domain";
-import { TimelineExports, type TimelineRenderJobs } from "./timeline-exports.js";
+import {
+  publicFailureReason,
+  TimelineExports,
+  type TimelineRenderJobs,
+} from "./timeline-exports.js";
 import { TimelineConflict, TimelineEditor } from "./timeline-editor.js";
 import { InMemoryProjectRepository } from "./in-memory-project-repository.js";
 import { InMemoryMediaAssetRepository } from "./in-memory-media-repository.js";
@@ -60,7 +64,16 @@ async function fixture(status: JobStatus = "Completed") {
     async read(project, job) {
       return project === PROJECT && job === id(6)
         ? {
-            job: { jobId: id(6), status, attempt: 1, updatedAt: "3" },
+            job: {
+              jobId: id(6),
+              status,
+              attempt: 1,
+              updatedAt: "3",
+              profile: "final" as const,
+              stateSha256: "c".repeat(64),
+              failureReason:
+                status === "Failed" ? ("render_output_streams_invalid" as const) : null,
+            },
             outputKey: status === "Completed" ? "server-owned-key" : null,
           }
         : null;
@@ -183,4 +196,15 @@ test("validation receipts require current membership, matching job, completion a
   };
   await assert.rejects(f.exports.validation(VIEWER, PROJECT, id(6)), ProjectNotFoundError);
   assert.equal(f.signs(), 0);
+});
+
+test("only closed output codes become a public failure reason", () => {
+  assert.equal(
+    publicFailureReason("Failed", "render_output_resolution_invalid"),
+    "render_output_resolution_invalid",
+  );
+  for (const internal of ["connect ECONNREFUSED postgres:5432", null])
+    assert.equal(publicFailureReason("Failed", internal), "render_failed");
+  for (const status of ["Queued", "Running", "Retrying", "Completed", "Cancelled"] as const)
+    assert.equal(publicFailureReason(status, "render_output_streams_invalid"), null);
 });

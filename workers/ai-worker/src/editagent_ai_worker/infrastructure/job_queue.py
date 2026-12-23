@@ -225,18 +225,18 @@ class BullMqConsumer:
 
     async def _cancel_requested(self, job_id: str) -> bool:
         try:
-            raw = await asyncio.wait_for(
-                self._worker.client.get(f"editagent:job-cancel:{job_id}"), timeout=0.25
-            )
+            # Not wait_for: on Python 3.11 it drops a cancellation that lands
+            # just after the reply, and a halted guard then runs to the timeout.
+            async with asyncio.timeout(0.25):
+                raw = await self._worker.client.get(f"editagent:job-cancel:{job_id}")
         except TimeoutError:
             return False
         return bool(raw == "1")
 
     async def _owns(self, job_id: str, token: str) -> bool:
         try:
-            extended = await asyncio.wait_for(
-                self._worker.backend.extendLock(job_id, token, self._lock_ms), timeout=1
-            )
+            async with asyncio.timeout(1):
+                extended = await self._worker.backend.extendLock(job_id, token, self._lock_ms)
         except Exception:
             return False
         return int(extended) == 1
@@ -285,9 +285,8 @@ class BullMqConsumer:
     async def _renew(self, job_id: str, token: str) -> None:
         while True:
             await asyncio.sleep(max(0.05, self._lock_ms / 2000))
-            extended = await asyncio.wait_for(
-                self._worker.backend.extendLock(job_id, token, self._lock_ms), timeout=1
-            )
+            async with asyncio.timeout(1):
+                extended = await self._worker.backend.extendLock(job_id, token, self._lock_ms)
             if int(extended) != 1:
                 raise QueueProtocolError(f"lost lock for {job_id}")
 

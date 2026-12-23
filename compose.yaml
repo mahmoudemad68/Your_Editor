@@ -252,6 +252,8 @@ services:
     container_name: editagent-api
     environment:
       DATABASE_URL: *database-url
+      DATABASE_CONNECT_TIMEOUT_MS: ${DATABASE_CONNECT_TIMEOUT_MS:-2000}
+      DATABASE_STATEMENT_TIMEOUT_MS: ${DATABASE_STATEMENT_TIMEOUT_MS:-4000}
       REDIS_URL: redis://redis:6379/0
       PORT: "3001"
       HOST: "0.0.0.0"
@@ -436,7 +438,7 @@ services:
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
-      EDITAGENT_RENDER_TIMEOUT_MS: "300000"
+      EDITAGENT_RENDER_TIMEOUT_MS: "600000"
       EDITAGENT_RENDER_QUEUE: render-remotion-v1
       <<: *object-storage
     depends_on:

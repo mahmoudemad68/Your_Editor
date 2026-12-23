@@ -22,6 +22,12 @@ export interface AnalysisReader {
     previousJobId: string,
     actorId?: string,
   ): Promise<string>;
+  /**
+   * Asks for a second analysis of an already analysed asset. The request is
+   * durable; the coordinator that owns the deployed settings answers it by
+   * reusing current results and rerunning only the analyzers that changed.
+   */
+  requestReanalysis?(assetId: string, projectId: string, actorId: string): Promise<void>;
 }
 
 /** Only produced sections change; unsupported analyzers never acquire invented data. */

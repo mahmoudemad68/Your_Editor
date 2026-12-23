@@ -58,16 +58,40 @@ function measurement(text: string | undefined, min: number, max: number): number
     throw new Error("Invalid EBU R128 measurement.");
   return number;
 }
-export function parseLoudness(
-  text: string,
-  durationUs: bigint,
-): {
-  loudness: { integratedLufs: number; loudnessRangeLu: number; truePeakDbtp: number };
-  shortTermLoudness: { atUs: string; lufs: number }[];
-} {
+const SHORT_TERM_WINDOW_US = 3000000n;
+/**
+ * Slack when comparing two printed FFmpeg times. FFmpeg 6 prints six significant digits, so from
+ * 1,000 s each time is off by up to 5 ms, and a measurement is stamped with its last sample, one
+ * sample before its window ends. Measurements are 100 ms apart, so this never hides a whole one.
+ */
+const STAMP_TOLERANCE_US = 11000n;
+/**
+ * True when the 3-second window ending at a measurement holds only detected silence.
+ *
+ * FFmpeg keeps a running energy sum. Once sound has left the window, rounding can leave the sum
+ * below zero, printed as `nan` (or `-inf` if it cancels to exactly zero). Only then does a
+ * nonfinite value mean silence. A NaN or infinite sample also prints `nan`, for the rest of the
+ * file, but is never part of a silence range, so the measurements whose window holds it fail here.
+ */
+function silentWindows(silence: readonly SilenceRange[]): (at: bigint) => boolean {
+  const ranges = silence
+    .map(({ startUs, endUs }) => ({
+      start: BigInt(startUs) - STAMP_TOLERANCE_US,
+      end: BigInt(endUs) + STAMP_TOLERANCE_US,
+    }))
+    .filter(({ start, end }) => end - start >= SHORT_TERM_WINDOW_US);
+  return (at) => ranges.some(({ start, end }) => at - SHORT_TERM_WINDOW_US >= start && at <= end);
+}
+export interface LoudnessSummary {
+  integratedLufs: number;
+  loudnessRangeLu: number;
+  truePeakDbtp: number;
+}
+/** FFmpeg prints this summary for any length of sound, with no time series below 100 ms. */
+export function parseLoudnessSummary(text: string): LoudnessSummary {
   const summary = text.slice(text.lastIndexOf("Summary:"));
   if (!text.includes("Summary:")) throw new Error("Missing EBU summary.");
-  const loudness = {
+  return {
     integratedLufs: measurement(/\bI:\s*(\S+)\s+LUFS/.exec(summary)?.[1], -200, 100),
     loudnessRangeLu: measurement(/\bLRA:\s*(\S+)\s+LU/.exec(summary)?.[1], 0, 200),
     // Digital silence has a mathematically -infinite true peak; canonical floor -200 dBTP.
@@ -75,21 +99,54 @@ export function parseLoudness(
       ? -200
       : measurement(/Peak:\s*(\S+)\s+dBFS/.exec(summary)?.[1], -200, 100),
   };
+}
+/**
+ * At most one short-term point per started second: ceil(durationUs / 1 s), so 1,800 for the
+ * 30-minute maximum, the limit of the published 1.1.0 and 1.2.0 contracts.
+ *
+ * FFmpeg stamps a measurement with its last sample, which is always before the end of the stream.
+ * FFmpeg 6 prints six significant digits, so from 100 s the last stamp of a whole-second stream
+ * (1799.99998) reads as the duration itself (1800). It still measures the last second.
+ */
+export function parseLoudness(
+  text: string,
+  durationUs: bigint,
+  /** From `parseSilence` on the same decode. Without it, every nonfinite value fails. */
+  silence: readonly SilenceRange[] = [],
+): {
+  loudness: LoudnessSummary;
+  shortTermLoudness: { atUs: string; lufs: number }[];
+} {
+  const isSilent = silentWindows(silence);
+  const loudness = parseLoudnessSummary(text);
   const shortTermLoudness: { atUs: string; lufs: number }[] = [];
+  const finalBucket = (durationUs - 1n) / 1000000n;
+  let lastAt = 0n;
   let lastBucket = -1n;
   for (const line of text.split("\n")) {
     const match = /\bt:\s*(\S+).*\bS:\s*(\S+)\s+I:/.exec(line);
     if (!match) continue;
     const at = decimalSecondsUs(match[1]!);
+    // Checked on every measurement, not only the stored ones, so a bad sample cannot fall between.
+    const nonfinite = match[2] === "nan" || match[2] === "-inf";
+    if (nonfinite && !isSilent(at)) throw new Error("Nonfinite EBU R128 measurement.");
     if (at < 0n || at > durationUs) throw new Error("Invalid short-term time.");
-    const bucket = at / 1000000n;
+    // Forward-only time inside the duration is what bounds the number of points.
+    if (at < lastAt) throw new Error("Unordered short-term output.");
+    lastAt = at;
+    const started = at / 1000000n;
+    const bucket = started > finalBucket ? finalBucket : started;
     if (bucket !== lastBucket) {
-      shortTermLoudness.push({ atUs: at.toString(), lufs: measurement(match[2], -200, 100) });
+      shortTermLoudness.push({
+        atUs: at.toString(),
+        lufs: nonfinite ? -200 : measurement(match[2], -200, 100),
+      });
       lastBucket = bucket;
     }
   }
   if (durationUs >= 100000n && shortTermLoudness.length === 0)
     throw new Error("Missing short-term loudness measurements.");
+  // The analyzer validates the duration first; this holds for any other caller.
   if (shortTermLoudness.length > 1800) throw new Error("Unbounded short-term output.");
   return { loudness, shortTermLoudness };
 }

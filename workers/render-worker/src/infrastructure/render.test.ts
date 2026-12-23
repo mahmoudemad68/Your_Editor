@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import type { ResolvedAsset } from "../application/ports.js";
 import { parseRenderInput, outputKey, progressPercentage, canonicalJson } from "./contract.js";
 import { loadRenderWorkerConfig, loadRendererProcessConfig } from "./config.js";
 import { textRuns } from "../composition/unicode-text.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
+import { PostgresRenderAssetResolver } from "./asset-resolver.js";
+import { renderSignature, stageAssets } from "./asset-staging.js";
+import { outputTiming, profileEncoder } from "../application/render-profile.js";
+import { timelineFixture } from "./timeline-mapping.test.js";
 const id = "018fe277-6ec0-7000-8000-000000000001";
 const base = {
   schemaVersion: 1,
@@ -126,7 +135,7 @@ test("render timeout and queue configuration fail closed", () => {
     S3_SECRET_ACCESS_KEY: "test",
     S3_REGION: "us-east-1",
   };
-  assert.equal(loadRenderWorkerConfig(env).renderTimeoutMs, 300000);
+  assert.equal(loadRenderWorkerConfig(env).renderTimeoutMs, 600000);
   for (const value of ["NaN", "Infinity", "0", "-1", "1.2", "600001"])
     assert.throws(() => loadRenderWorkerConfig({ ...env, EDITAGENT_RENDER_TIMEOUT_MS: value }));
   assert.throws(() => loadRenderWorkerConfig({ ...env, EDITAGENT_RENDER_QUEUE: "../queue" }));
@@ -193,4 +202,203 @@ test("component removal keyframes preserve integer rational boundaries and do no
   );
   for (const boundaries of [[NaN], [Infinity], [-1], [1.2], [108001], Array(4097).fill(30)])
     assert.throws(() => exactEncoderTiming(args, { numerator: 30, denominator: 1 }, boundaries));
+});
+
+test("a payload names a closed profile; the worker alone maps it to size and encoder settings", () => {
+  const input = timelineFixture();
+  input.props.timeline.composition = {
+    ...input.props.timeline.composition,
+    width: 2160,
+    height: 3840,
+  };
+  assert.deepEqual(parseRenderInput(input), input);
+  assert.deepEqual(profileEncoder(input), { preset: "veryfast", crf: 23 });
+  assert.equal(outputTiming(input).width, 2160);
+  const preview = parseRenderInput({ ...input, profile: "preview" }),
+    final = parseRenderInput({ ...input, profile: "final" });
+  assert.deepEqual(profileEncoder(preview), { preset: "superfast", crf: 28 });
+  assert.deepEqual(profileEncoder(final), { preset: "fast", crf: 18, maxRateKbps: 12000 });
+  for (const [profiled, width, height] of [
+    [preview, 540, 960],
+    [final, 1080, 1920],
+  ] as const) {
+    const { frameRate, durationInFrames, ...size } = outputTiming(profiled);
+    assert.deepEqual(size, { width, height });
+    // A profile never changes the clock.
+    assert.deepEqual(
+      { frameRate, durationInFrames },
+      {
+        frameRate: outputTiming(input).frameRate,
+        durationInFrames: outputTiming(input).durationInFrames,
+      },
+    );
+  }
+  for (const bad of [
+    { ...input, profile: "4k" },
+    { ...input, profile: null },
+    { ...input, profile: { crf: 0 } },
+    { ...input, crf: 0 },
+    { ...base, profile: "final" },
+  ])
+    assert.throws(() => parseRenderInput(bad), /render contract/);
+});
+test("the final bitrate ceiling keeps the longest export inside the output size limit", () => {
+  const input = { ...timelineFixture(), profile: "final" as const },
+    t = input.props.timeline;
+  t.composition = { ...t.composition, durationUs: "1800000000" };
+  const { maxRateKbps } = profileEncoder(input);
+  assert.equal(maxRateKbps, 3974);
+  assert.ok(((maxRateKbps! + 320) * 1000 * 1800) / 8 < 1073741824);
+});
+test("a preview uses only the proxy made from the current source bytes", async () => {
+  const source = { id, kind: "video" as const, durationUs: "3000000" },
+    sha = "b".repeat(64),
+    proxySha = "c".repeat(64),
+    signature = "d".repeat(64);
+  const original = {
+    id,
+    kind: "video",
+    duration: "3000000",
+    storage_key: `projects/${id}/media/sha256/${sha}`,
+    mime_type: "video/mp4",
+    content_sha256: sha,
+    byte_size: "1000",
+    validation_source_sha256: sha,
+    audio_present: true,
+    source_type: "original",
+    root_media_id: id,
+  };
+  const proxy = {
+    media_asset_id: id,
+    storage_key: `projects/${id}/derived/${id}/proxy/${signature}/proxy.mp4`,
+    parameter_signature: signature,
+    content_sha256: proxySha,
+    byte_size: "100",
+  };
+  const resolve = async (
+    profile: "preview" | "final" | undefined,
+    rows: object[],
+    byteSize = "1000",
+  ) => {
+    const calls: { text: string; values: unknown[] }[] = [];
+    const pool = {
+      async query(text: string, values: unknown[]) {
+        calls.push({ text, values });
+        return {
+          rows: text.includes("d.kind='proxy'") ? rows : [{ ...original, byte_size: byteSize }],
+        };
+      },
+    };
+    const [asset] = await new PostgresRenderAssetResolver(pool as never).resolve(
+      id,
+      [source],
+      new AbortController().signal,
+      profile,
+    );
+    return { asset: asset!, calls };
+  };
+  const preview = await resolve("preview", [proxy]);
+  assert.deepEqual(preview.asset.proxy, {
+    sha256: proxySha,
+    byteSize: 100,
+    name: proxySha + ".mp4",
+    objectKey: proxy.storage_key,
+  });
+  // Sound, caption provenance and duration stay with the original.
+  assert.equal(preview.asset.sha256, sha);
+  assert.deepEqual(preview.calls[1]!.values, [id, [id], [sha]]);
+  for (const profile of ["final", undefined] as const) {
+    const { asset, calls } = await resolve(profile, [proxy]);
+    assert.equal(asset.proxy, undefined);
+    assert.equal(calls.length, 1);
+  }
+  assert.equal((await resolve("preview", [])).asset.proxy, undefined);
+  assert.equal(
+    (await resolve("preview", [proxy], "536870900")).asset.proxy,
+    undefined,
+    "A proxy that does not fit the staging budget is skipped",
+  );
+  for (const bad of [
+    { ...proxy, storage_key: `projects/${id}/derived/other/proxy.mp4` },
+    { ...proxy, content_sha256: "../../etc/passwd" },
+    { ...proxy, byte_size: "0" },
+  ])
+    await assert.rejects(resolve("preview", [bad]), /untrusted/);
+});
+
+test("a proxy never decides whether a preview can finish or what its identity is", async () => {
+  const work = await mkdtemp(path.join(tmpdir(), "render-staging-"));
+  const file = (letter: string, extra = {}) => ({
+    sha256: letter.repeat(64),
+    byteSize: 1,
+    name: letter.repeat(64) + ".mp4",
+    objectKey: letter,
+    ...extra,
+  });
+  const original = file("a", {
+    sourceId: id,
+    kind: "video",
+    durationUs: "2000000",
+    audioPresent: true,
+  }) as unknown as ResolvedAsset;
+  const withProxy: ResolvedAsset = { ...original, proxy: file("b") };
+  const signal = new AbortController().signal;
+  const context = { jobId: id, correlationId: "render-test" };
+  const staged: string[] = [];
+  const objects = (broken: string, onBroken = () => undefined as void) => ({
+    stage: async (key: string, target: string) => {
+      staged.push(key);
+      await writeFile(target, "partial", { flag: "wx" });
+      if (key !== broken) return;
+      onBroken();
+      throw new Error("missing object");
+    },
+  });
+  try {
+    assert.deepEqual(await stageAssets(objects("none"), [withProxy], work, signal, context), [
+      withProxy,
+    ]);
+    assert.deepEqual(staged, ["a", "b"]);
+    for (const name of await readdir(work)) await rm(path.join(work, name));
+
+    // Two sources may share one proxy; the partial download must not block the second attempt.
+    const second = { ...withProxy, sourceId: "second" };
+    assert.deepEqual(await stageAssets(objects("b"), [withProxy, second], work, signal, context), [
+      original,
+      { ...original, sourceId: "second" },
+    ]);
+    assert.deepEqual(await readdir(work), [original.name]);
+    await rm(path.join(work, original.name));
+
+    await assert.rejects(
+      stageAssets(objects("a"), [withProxy], work, signal, context),
+      /missing object/,
+    );
+    await rm(path.join(work, original.name));
+    const controller = new AbortController();
+    await assert.rejects(
+      stageAssets(
+        objects("b", () => controller.abort(new Error("cancelled"))),
+        [withProxy],
+        work,
+        controller.signal,
+        context,
+      ),
+      /cancelled/,
+    );
+
+    const input = timelineFixture();
+    const signature = renderSignature(input, [original]);
+    assert.equal(renderSignature(input, [withProxy]), signature);
+    // Unchanged from releases without proxies, so earlier outputs keep their identity.
+    assert.equal(
+      signature,
+      createHash("sha256")
+        .update(canonicalJson({ input, assets: [original] }))
+        .digest("hex"),
+    );
+    assert.notEqual(renderSignature(input, [{ ...original, sha256: "c".repeat(64) }]), signature);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 });

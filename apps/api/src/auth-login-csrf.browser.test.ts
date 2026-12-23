@@ -80,7 +80,7 @@ test("a cross-site browser form cannot inject a sign-in session", async () => {
   const executable = chromePath();
   const clock = new MutableClock();
   const users = new InMemoryUserRepository();
-  const sessions = new InMemoryRefreshSessionRepository();
+  const sessions = new InMemoryRefreshSessionRepository(users);
   const passwords = new Argon2idHasher();
   const tokens = new JwtSessionTokens(SECRET);
   const rateLimit = new LoginRateLimit(20, 60_000);
@@ -96,9 +96,10 @@ test("a cross-site browser form cannot inject a sign-in session", async () => {
       currentUser: new GetCurrentUser(users),
       register: new RegisterUser(users, sessions, passwords, tokens, clock, rateLimit),
       login: new LoginUser(users, sessions, passwords, tokens, clock, rateLimit),
-      refresh: new RefreshAccess(users, sessions, tokens, clock),
+      refresh: new RefreshAccess(sessions, tokens, clock),
       logout: new LogoutUser(sessions, clock),
       tokens,
+      sessions,
       now: () => clock.now(),
       cookieSecure: false,
       trustedOrigins: ["http://app.example"],

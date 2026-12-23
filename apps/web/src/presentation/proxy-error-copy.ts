@@ -1,5 +1,5 @@
 import type { Language } from "../contracts/locale";
-import type { ProxyError } from "../contracts/proxy-errors";
+import { projectErrorMessage, type ProxyError } from "../contracts/proxy-errors";
 import { editorArabicCopy } from "./editor/copy";
 import { mediaArabicCopy, mediaCopyFor } from "./media/copy";
 
@@ -92,8 +92,9 @@ export function localizeAnalysisError(message: string, language: Language): stri
 }
 
 export function localizeMediaError(message: string, language: Language, fallback: string): string {
+  const copy = projectErrorMessage(message) ?? message;
   return (
     localizeProxyError(message, language) ??
-    (Object.hasOwn(mediaArabicCopy, message) ? mediaCopyFor(language)(message) : fallback)
+    (Object.hasOwn(mediaArabicCopy, copy) ? mediaCopyFor(language)(copy) : fallback)
   );
 }

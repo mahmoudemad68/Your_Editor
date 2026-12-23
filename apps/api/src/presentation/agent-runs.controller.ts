@@ -22,7 +22,8 @@ import {
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 type SchemaObject = ApiResponseSchemaHost["schema"];
 import { AGENT_RUNS, type AgentRuns } from "../application/agent-runs.js";
-import { requireActor, sessionStillValid } from "./actor.js";
+import { requireActor, sessionStillValid, writeWhileSignedIn } from "./actor.js";
+import { withinAuthorizationDeadline } from "./stream-deadline.js";
 import { requestCorrelationId } from "./correlation.js";
 
 class StartAgentRunDto {
@@ -134,13 +135,17 @@ export class AgentRunsController {
     @Query("after") after?: string,
   ): Promise<void> {
     const actor = requireActor(req);
-    if (!(await sessionStillValid(req))) throw new UnauthorizedException("Sign in is required.");
+    const requireSession = async () => {
+      if (!(await withinAuthorizationDeadline(sessionStillValid(req))))
+        throw new UnauthorizedException("Sign in is required.");
+    };
+    await requireSession();
     const header = req.headers["last-event-id"];
     if (Array.isArray(header) || (header !== undefined && after !== undefined && header !== after))
       throw new BadRequestException("Invalid event cursor.");
     let cursor = header ?? after;
     let page = await this.runs.events(actor, project, id, cursor);
-    if (!(await sessionStillValid(req))) throw new UnauthorizedException("Sign in is required.");
+    await requireSession();
     const group = this.streams.get(actor) ?? new Set<() => void>();
     if (group.size >= 4 || this.active >= 64)
       throw new HttpException("Too many active AgentRun streams.", 429);
@@ -156,6 +161,19 @@ export class AgentRunsController {
       closed = true;
     };
     res.once("close", close);
+    // Starts the write while sign-out is held back, then waits for the client without holding it.
+    const sendWhileSignedIn = async (data: string) => {
+      const started: { write?: Promise<void> } = {};
+      const live = await withinAuthorizationDeadline(
+        writeWhileSignedIn(req, () => {
+          if (closed) return;
+          started.write = send(res, data);
+          started.write.catch(() => undefined);
+        }),
+      );
+      if (!live) throw new Error("expired");
+      await started.write;
+    };
     const finish = Date.now() + 120_000;
     let count = 0;
     try {
@@ -164,26 +182,28 @@ export class AgentRunsController {
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders();
       while (!closed && Date.now() < finish && count < 256) {
-        if (!(await sessionStillValid(req))) throw new Error("expired");
+        await requireSession();
         if (page.length === 0) {
           await send(res, ": heartbeat\n\n");
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
         for (const event of page) {
           if (closed) break;
-          if (!(await sessionStillValid(req))) throw new Error("expired");
-          // Reauthorize before every write, including buffered catch-up pages.
+          // Reauthorize before every write, including buffered catch-up pages. The
+          // session comes last: nothing may be awaited between its check and the write.
           await this.runs.get(actor, project, id);
           cursor = `${event.sequence}.${event.id}`;
-          await send(res, `id: ${cursor}\nevent: agent-step\ndata: ${JSON.stringify(event)}\n\n`);
+          await sendWhileSignedIn(
+            `id: ${cursor}\nevent: agent-step\ndata: ${JSON.stringify(event)}\n\n`,
+          );
           count++;
         }
         if (!closed) page = await this.runs.events(actor, project, id, cursor);
       }
       if (!closed) res.end();
     } catch {
-      if (res.socket?.resetAndDestroy) res.socket.resetAndDestroy();
-      else res.destroy();
+      closed = true;
+      terminate();
     } finally {
       res.removeListener("close", close);
       group.delete(terminate);

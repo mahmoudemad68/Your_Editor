@@ -56,11 +56,11 @@ test("the security check reports high and critical findings and does not publish
   assert.match(workflow, /supply-chain-security:\n {4}name: supply-chain-security/);
   assert.match(workflow, /actions\/checkout@v7/);
   assert.match(workflow, /actions\/upload-artifact@v7/);
-  assert.match(workflow, /actions\/download-artifact@v7/);
+  assert.match(workflow, /actions\/download-artifact@v8/);
   assert.match(workflow, /pnpm\/action-setup@v6/);
   assert.match(workflow, /actions\/setup-node@v7/);
   assert.match(workflow, /actions\/setup-python@v7/);
-  assert.match(workflow, /astral-sh\/setup-uv@v10\.2\.0/);
+  assert.match(workflow, /astral-sh\/setup-uv@v10\.4\.2/);
   assert.match(workflow, /gitleaks detect/);
   assert.match(workflow, /pnpm audit --json/);
   assert.match(workflow, /supply-chain-findings\.py/);
@@ -570,6 +570,8 @@ test("media-worker FFmpeg is built without libxml2 or MPEG-DASH", () => {
   assert.equal(build.includes("dash"), true);
   assert.match(build, /de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f/);
   assert.match(build, /MPEG-DASH demuxer was built/);
+  // Render output verification fails closed without it (issue #152).
+  assert.match(build, /--enable-encoder=\S*\bwrapped_avframe\b/);
   assert.match(verify, /sample\.webm/);
   assert.match(verify, /sample\.mkv/);
   assert.match(verify, /Invalid data found when processing input/);
@@ -583,7 +585,10 @@ test("redis rejects OpenSSL older than the patched revision", () => {
   assert.equal(dockerfile.includes("libcrypto3="), false);
   assert.equal(dockerfile.includes("libssl3="), false);
   assert.match(dockerfile, /apk add --no-cache --upgrade libcrypto3 libssl3/);
-  assert.match(dockerfile, /require-openssl\.sh 3\.3\.7-r2/);
+  for (const name of ["busybox", "busybox-binsh", "ssl_client"]) {
+    assert.match(dockerfile, new RegExp(`apk add --no-cache --upgrade [^\\n]*(?<= )${name}(?= )`));
+  }
+  assert.match(dockerfile, /require-openssl\.sh 3\.5\.9-r0/);
   assert.match(script, /apk version -t/);
 
   const directory = mkdtempSync(path.join(tmpdir(), "editagent-openssl-"));

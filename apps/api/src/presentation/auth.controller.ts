@@ -24,6 +24,7 @@ import {
   ApiOperation,
   ApiTags,
   ApiProperty,
+  ApiServiceUnavailableResponse,
   ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -40,7 +41,7 @@ import {
   RegisterUser,
 } from "../application/authentication.js";
 import { GetCurrentUser } from "../application/current-user.js";
-import { requireActor } from "./actor.js";
+import { presentedAccess, requireActor } from "./actor.js";
 import { clientAddress } from "./client-address.js";
 import { LoginOriginGuard } from "./login-origin.js";
 import {
@@ -180,6 +181,9 @@ export class AuthController {
     description: "The refresh token is missing, expired, or already used.",
   })
   @ApiForbiddenResponse({ description: "The CSRF token does not match the cookie." })
+  @ApiServiceUnavailableResponse({
+    description: "The database did not answer in time. No new cookies were set. Try again shortly.",
+  })
   async refresh(
     @Req() request: HeaderRequest,
     @Res({ passthrough: true }) response: CookieReply,
@@ -206,6 +210,10 @@ export class AuthController {
   })
   @ApiUnauthorizedResponse({ description: "The CSRF token does not match the cookie." })
   @ApiForbiddenResponse({ description: "The CSRF token does not match the cookie." })
+  @ApiServiceUnavailableResponse({
+    description:
+      "Sign-out could not be confirmed in time. The cookies were kept. Try again shortly.",
+  })
   async logout(
     @Req() request: HeaderRequest,
     @Res({ passthrough: true }) response: CookieReply,
@@ -213,9 +221,13 @@ export class AuthController {
     requireCsrf(request);
     const refreshToken = readCookie(headerValue(request.headers?.cookie), REFRESH_COOKIE);
     try {
-      await this.logoutUser.execute(refreshToken);
-    } catch {
-      // An already revoked or malformed token still ends the browser session.
+      await this.logoutUser.execute(refreshToken, presentedAccess(request));
+    } catch (error) {
+      // An already revoked or malformed token still ends the browser session. A
+      // store failure does not: the session would stay usable behind a 204.
+      if (!(error instanceof InvalidCredentialsError)) {
+        throw error;
+      }
     }
     writeCookies(response, clearSessionCookies(this.cookieSecure));
   }

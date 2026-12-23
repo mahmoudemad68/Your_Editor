@@ -61,6 +61,7 @@ import {
 } from "./presentation/auth.controller.js";
 import { AUTH_TRUSTED_ORIGINS, LoginOriginGuard } from "./presentation/login-origin.js";
 import {
+  type LiveSessions,
   LoginUser,
   LogoutUser,
   RefreshAccess,
@@ -95,6 +96,7 @@ export interface ApiComposition {
     readonly refresh: RefreshAccess;
     readonly logout: LogoutUser;
     readonly tokens: SessionTokens;
+    readonly sessions: LiveSessions;
     readonly now: () => bigint;
     readonly cookieSecure: boolean;
     readonly trustedOrigins: readonly string[];
@@ -187,6 +189,7 @@ export class AppModule {
                   composition.clock,
                   composition.presignTtlSeconds,
                   composition.publication,
+                  composition.analysis,
                 ),
               },
             ]),
@@ -261,22 +264,15 @@ export class AppModule {
         },
         {
           provide: CompleteMediaUpload,
-          useValue: composition.publication
-            ? new CompleteMediaUpload(
-                composition.projects,
-                composition.media,
-                composition.objects,
-                composition.mediaIds,
-                composition.clock,
-                composition.publication,
-              )
-            : new CompleteMediaUpload(
-                composition.projects,
-                composition.media,
-                composition.objects,
-                composition.mediaIds,
-                composition.clock,
-              ),
+          useValue: new CompleteMediaUpload(
+            composition.projects,
+            composition.media,
+            composition.objects,
+            composition.mediaIds,
+            composition.clock,
+            composition.publication,
+            composition.analysis,
+          ),
         },
       ],
     };

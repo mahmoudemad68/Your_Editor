@@ -7,6 +7,12 @@ export const editorArabicCopy = {
   "Caption style saved.": "حُفظ نمط الترجمة.",
   "Caption edit undone.": "أُلغي تعديل الترجمة.",
   "This caption edit can no longer be undone.": "لم يعد من الممكن التراجع عن تعديل الترجمة هذا.",
+  "Checking whether you have a caption edit to undo…":
+    "جارٍ التحقق مما إذا كان لديك تعديل ترجمة يمكن التراجع عنه…",
+  "You have no caption edit to undo here. Undo works on your own latest caption edit until another change is saved.":
+    "ليس لديك تعديل ترجمة يمكن التراجع عنه هنا. يعمل التراجع على أحدث تعديل ترجمة أجريته أنت، إلى أن يُحفظ تغيير آخر.",
+  "Caption undo could not be checked for this version. Reload the saved timeline to try again.":
+    "تعذّر التحقق من إمكانية التراجع عن تعديل الترجمة في هذه النسخة. أعد تحميل الخط الزمني المحفوظ وحاول مجددًا.",
   "The caption edit could not be completed.": "تعذّر إكمال تعديل الترجمة.",
   "Above guidance": "أعلى من المستوى الموصى به",
   Ambient: "موسيقى هادئة",
@@ -355,6 +361,7 @@ export const editorArabicCopy = {
   "Licensing, upload, quarantine approval and generated components are planned.":
     "الترخيص والرفع والموافقة على الأصول المحجوزة وإنشاء المكوّنات قيد التخطيط.",
   "Loading sample asset review…": "جارٍ تحميل مراجعة الأصول التجريبية…",
+  "The sample asset review could not be loaded.": "تعذّر تحميل مراجعة الأصول التجريبية.",
   "Sample approved": "اعتُمدت العيّنة",
   "Sample rejected": "رُفضت العيّنة",
   "Sample pending review": "العيّنة بانتظار المراجعة",
@@ -514,6 +521,7 @@ export const editorArabicCopy = {
     "تتبع الترجمة الجزء المحتفَظ به من المصدر وتتطلّب اكتمال تحليل الكلام بنموذج Small.",
   "Add word-synchronized captions": "إضافة ترجمة متزامنة مع الكلمات",
   "Update caption style": "تحديث نمط الترجمة",
+  "Change a style setting to enable this update.": "غيّر أحد إعدادات النمط لتتمكّن من تحديثه.",
   "Undo last caption edit": "التراجع عن آخر تعديل للترجمة",
   "Caption text color": "لون نص الترجمة",
   "Caption background color": "لون خلفية الترجمة",

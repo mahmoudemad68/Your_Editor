@@ -23,6 +23,7 @@ import {
   UploadObjectMismatch,
   UploadPolicyError,
   ObjectStorageUnavailable,
+  UploadSessionBusy,
 } from "./upload-errors.js";
 const OWNER = userId("018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f"),
   EDITOR = userId("018f6b6e-7c3a-7222-8d3e-9c0b1a2d3e4f"),
@@ -42,6 +43,7 @@ async function fixture() {
     objects = new MemoryObjectStorage(),
     media = new InMemoryMediaAssetRepository();
   let now = instant(100n);
+  const reanalysis: unknown[] = [];
   const p = Project.create(PROJECT, "Edit", OWNER, now)
     .grantMembership(OWNER, EDITOR, "editor", now)
     .grantMembership(OWNER, VIEWER, "viewer", now);
@@ -55,9 +57,19 @@ async function fixture() {
     { next: () => mediaAssetId(createUuidV7(100, randomBytes(10))) },
     { now: () => now },
     900,
+    undefined,
+    {
+      async read() {
+        return null;
+      },
+      async requestReanalysis(...request) {
+        reanalysis.push(request);
+      },
+    },
   );
   return {
     service,
+    reanalysis,
     sessions,
     objects,
     media,
@@ -149,6 +161,14 @@ test("final real bytes SHA-256, serialized idempotent completion and checksum re
     f.service.complete(OWNER, PROJECT, s.id, "req_2"),
   ]);
   assert.equal(first.id, replay.id);
+  // The same user uploading the same file again resumes the finished session.
+  assert.deepEqual(f.reanalysis, [[first.id, PROJECT, OWNER]]);
+  assert.equal((await f.service.start(OWNER, PROJECT, declaration)).session.status, "completed");
+  await f.service.complete(OWNER, PROJECT, s.id, "req_3");
+  assert.equal(f.reanalysis.length, 2);
+  for (const actor of [EDITOR, VIEWER, STRANGER])
+    await assert.rejects(() => f.service.complete(actor, PROJECT, s.id, "req_4"));
+  assert.equal(f.reanalysis.length, 2);
   assert.equal(first.contentSha256, declaration.sha256);
   assert.equal((await f.media.listByProject(PROJECT)).length, 1);
   await assert.rejects(() => f.service.signPart(OWNER, PROJECT, s.id, 1), UploadObjectMismatch);
@@ -184,4 +204,23 @@ test("provider abort, expiry cleanup and safe storage error mapping", async () =
     () => f.service.start(OWNER, PROJECT, { ...input, sha256: "de".repeat(32) }),
     ObjectStorageUnavailable,
   );
+});
+
+test("cleanup leaves a session that is still in use to the next run", async () => {
+  const f = await fixture();
+  const busy = await f.service.start(OWNER, PROJECT, input);
+  const idle = await f.service.start(OWNER, PROJECT, { ...input, sha256: "cd".repeat(32) });
+  f.advance(UPLOAD_SESSION_TTL_MS);
+  const withSession = f.sessions.withSession.bind(f.sessions);
+  f.sessions.withSession = async (id, action) => {
+    if (id === busy.session.id) throw new UploadSessionBusy();
+    return withSession(id, action);
+  };
+  assert.equal(await f.service.cleanupExpired(), 1);
+  assert.equal(f.sessions.sessions.get(idle.session.id)?.status, "expired");
+  assert.equal(f.sessions.sessions.get(busy.session.id)?.status, "active");
+  f.sessions.withSession = async () => {
+    throw new Error("database fault");
+  };
+  await assert.rejects(() => f.service.cleanupExpired(), /database fault/);
 });

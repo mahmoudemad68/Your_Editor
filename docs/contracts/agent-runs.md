@@ -12,13 +12,17 @@ ASCII letters, digits, hyphens or underscores) and optionally BOTH `timelineId`
 and `stateSha256`. No prompts, tools, scripts or caller-selected executable paths
 are accepted. Owner/Editor can start/cancel; current project members can read.
 Foreign and nonexistent resources produce the same 404. Cookie mutation requests
-retain the existing CSRF guard. Authentication uses the existing session boundary.
+retain the existing CSRF guard. Authentication uses the existing session boundary:
+an access token is refused once its session signs out.
 
 Admission is unique by project, actor and hash of idempotency key. Reusing a key
 with different source identity returns 409. At most eight nonterminal runs per
 project are admitted under a project advisory lock. The original Timeline snapshot
 and content hash are captured inside the admission transaction, never reconstructed
 from a changed timeline. Snapshots remain private database data.
+
+Oversized and unreadable bodies are refused before admission, as described in
+[HTTP request bodies](http-request-bodies.md).
 
 The normal graph is Pending → Observing → Planning → Executing → Rendering →
 Evaluating → Completed. Executing may skip Rendering and enter Evaluating for a
@@ -112,9 +116,17 @@ by sequence/event identity; clients must ignore already applied identities and
 reject a conflicting event for an applied sequence. There is no claim of Redis
 replay. API/worker restarts retain PG history.
 
-Session signatures/expiry and project membership are reverified while subscribed,
-including immediately before every event write. A revoked or expired stream is
-reset; reconnect performs fresh authentication. One write is in flight, with a
+The access token's signature and expiry, its session's sign-out state and project
+membership are reverified while subscribed, including before every event write.
+Once a sign-out has reported success, on any API instance, no event is written to a
+stream of that session; [Sign-out and open streams](../architecture/data-model.md#sign-out-and-open-streams)
+gives the mechanism and its limits. Membership and token expiry have no such order:
+an event whose check has already passed can be written just after the change.
+A signed-out, revoked or expired stream is reset at its next check. An idle stream
+checks after each poll, about every 250 ms. A session check that takes longer than
+2 seconds also resets the stream. A slow run lookup delays the reset, and nothing is
+written meanwhile. Before the stream opens, a session that cannot be looked up is 503.
+Refresh rotation does not end a stream. Reconnect performs fresh authentication. One write is in flight, with a
 five-second completion deadline. Each stream ends after 120 seconds or 256 events;
 clients reconnect from the last applied id. Limits are four streams per actor and
 64 per API process. Shutdown closes tracked connections. Export/stream limits do

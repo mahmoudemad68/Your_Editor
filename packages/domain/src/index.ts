@@ -49,6 +49,7 @@ export * from "./modules/editing/index.js";
 export * from "./project-document.js";
 export {
   AccountEmailConflict,
+  MAX_ACCESS_ROTATIONS,
   normalizeEmail,
   operatorRole,
   RefreshSession,
@@ -197,6 +198,7 @@ export type {
 
 export * from "./modules/media/media-validation.js";
 export * from "./modules/editing/captions.js";
+export * from "./modules/rendering/render-profile.js";
 
 export * from "./modules/jobs/job-events.js";
 

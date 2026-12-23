@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import {
   AccountEmailConflict,
   createUuidV7,
@@ -15,10 +16,16 @@ import {
 import { type Clock } from "./clock.js";
 import { LoginRateLimit } from "./login-rate-limit.js";
 import { type PasswordHasher } from "./password-hasher.js";
-import { type SessionTokens } from "./session-tokens.js";
+import { type AccessGrant, type SessionTokens } from "./session-tokens.js";
 
 const ACCESS_TTL_MS = 15n * 60n * 1000n;
 const REFRESH_TTL_MS = 14n * 24n * 60n * 60n * 1000n;
+/**
+ * How long one sign-out may wait for locks in total, however many sessions its tokens
+ * name. It is what ending one session may take, two waits of 5 seconds, and leaves the
+ * web proxy (15 seconds) time for the rest of the request.
+ */
+const SIGN_OUT_WAIT_MS = 10_000;
 const LOCK_AFTER = 5;
 const LOCK_FOR_MS = 15n * 60n * 1000n;
 const MIN_PASSWORD = 12;
@@ -182,12 +189,16 @@ export class LoginUser {
 
 export class RefreshAccess {
   constructor(
-    private readonly users: UserRepository,
     private readonly sessions: RefreshSessionRepository,
     private readonly tokens: SessionTokens,
     private readonly clock: Clock,
   ) {}
 
+  /**
+   * Once `rotate` returns, the presented token is spent. A failure after that would
+   * leave the client only the old token, and presenting it again is reuse, which ends
+   * every session of the account. So nothing after `rotate` may wait or use the store.
+   */
   async execute(refreshToken: string): Promise<AuthenticatedSession> {
     const now = this.clock.now();
     const parsed = parseRefreshToken(refreshToken);
@@ -218,7 +229,7 @@ export class RefreshAccess {
         };
       },
       async (replacement) => {
-        const access = await this.tokens.issueAccess(replacement.userId, now);
+        const access = await this.tokens.issueAccess(replacement.userId, replacement.id, now);
         accessToken = access.token;
         accessExpiresAt = access.expiresAt;
       },
@@ -226,13 +237,9 @@ export class RefreshAccess {
     if (rotation.outcome !== "consumed") {
       throw new InvalidCredentialsError();
     }
-    const user = await this.users.findById(rotation.userId);
-    if (user === null) {
-      throw new InvalidCredentialsError();
-    }
     return {
-      userId: user.id,
-      email: user.email,
+      userId: rotation.userId,
+      email: rotation.email,
       accessToken,
       accessExpiresAt,
       refreshToken: `${rotation.replacement.id}.${secret}`,
@@ -242,13 +249,65 @@ export class RefreshAccess {
   }
 }
 
+export type LiveSessions = Pick<RefreshSessionRepository, "isSessionLive" | "writeWhileLive">;
+
+/**
+ * Accepts an access token only while the session it was issued for is live, so
+ * sign-out ends it before the JWT expires. A failed session lookup throws; the
+ * caller must not treat that as either signed in or signed out.
+ */
+export class VerifyAccess {
+  constructor(
+    private readonly tokens: SessionTokens,
+    private readonly sessions: LiveSessions,
+    private readonly now: () => bigint,
+  ) {}
+
+  async execute(token: string): Promise<AccessGrant | null> {
+    const now = this.now();
+    const grant = await this.tokens.verifyAccess(token, now);
+    if (grant === null) {
+      return null;
+    }
+    return (await this.sessions.isSessionLive(grant.sessionId, grant.userId, now)) ? grant : null;
+  }
+
+  /** Writes only if the token is accepted, and never after its sign-out has completed. */
+  async write(token: string, write: () => void): Promise<boolean> {
+    const now = this.now();
+    const grant = await this.tokens.verifyAccess(token, now);
+    return (
+      grant !== null &&
+      (await this.sessions.writeWhileLive(grant.sessionId, grant.userId, now, write))
+    );
+  }
+}
+
 export class LogoutUser {
   constructor(
     private readonly sessions: RefreshSessionRepository,
     private readonly clock: Clock,
   ) {}
 
-  async execute(refreshToken: string | undefined): Promise<void> {
+  /**
+   * Ends the session of the verified access token and of the refresh token.
+   * They are normally the same session. Either one alone is enough to end it.
+   *
+   * Two different sessions end one after the other and share one time limit. If it
+   * runs out, this throws and the first session may already have ended. Repeating the
+   * sign-out is safe and ends the rest.
+   */
+  async execute(refreshToken: string | undefined, access?: AccessGrant): Promise<void> {
+    const started = performance.now();
+    const remainingMs = () => SIGN_OUT_WAIT_MS - (performance.now() - started);
+    if (access !== undefined) {
+      await this.sessions.endOwnedSession(
+        access.sessionId,
+        access.userId,
+        this.clock.now(),
+        remainingMs,
+      );
+    }
     if (refreshToken === undefined || refreshToken.length === 0) {
       return;
     }
@@ -259,7 +318,12 @@ export class LogoutUser {
       return;
     }
     requireSessionId(parsed.id);
-    await this.sessions.endSession(parsed.id, this.clock.now(), hashSecret(parsed.secret));
+    await this.sessions.endSession(
+      parsed.id,
+      this.clock.now(),
+      hashSecret(parsed.secret),
+      remainingMs,
+    );
   }
 }
 
@@ -280,7 +344,7 @@ async function openSession(
     rotatedFromId,
   );
   await sessions.save(session);
-  const access = await tokens.issueAccess(user.id, now);
+  const access = await tokens.issueAccess(user.id, session.id, now);
   return {
     userId: user.id,
     email: user.email,

@@ -9,6 +9,7 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
+import { REVIEWED_TOOLS, argumentReferences } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
 export interface ToolCall {
@@ -29,10 +30,12 @@ export interface ToolAuthority {
 export type ExecutionOutcome =
   "running" | "succeeded" | "rejected" | "failed" | "cancelled" | "timed_out";
 export type CleanupStatus = "not_required" | "succeeded" | "failed" | "unconfirmed";
+/** `validation` is the declared charge for a confirmed input rejection, never a metered cost. */
+export type CostBasis = "actual" | "validation" | "reserved" | "none";
 export interface AuditSettlement {
   readonly finishedAtMs?: number;
   readonly cleanupStatus?: CleanupStatus;
-  readonly costBasis?: "actual" | "reserved" | "none";
+  readonly costBasis?: CostBasis;
 }
 export interface ExecutionRecord {
   readonly schemaVersion: 1;
@@ -52,13 +55,20 @@ export interface ExecutionRecord {
   readonly cleanupStatus: CleanupStatus;
   readonly cleanupCode: "cleanup_unconfirmed" | null;
   readonly stopCode: "cancelled" | "timed_out" | null;
-  readonly costBasis: "actual" | "reserved" | "none";
+  readonly costBasis: CostBasis;
 }
 export interface ToolAuditRepository {
   /** Atomic unique admission: an existing id MUST reject before any effect. */
   begin(record: ExecutionRecord, admission?: AdmissionLease): Promise<void>;
   /** Atomic per-project lifetime limit including concurrent reservations; trusted deployment config, never call payload. */
   reserve(id: string, projectId: string, costMicros: number, ownerId?: string): Promise<void>;
+  /** Durable proof that in-process work may have effects. MUST commit before the implementation
+   * is called, and MUST reject once the owner, deadline, stop or terminal fence has closed. */
+  markStarted(id: string, ownerId: string): Promise<void>;
+  /** The caller's failure cost is a request: the repository releases a reservation only on
+   * durable non-execution evidence, otherwise it keeps the reserved exposure. The returned
+   * record is the durable decision. It differs from the request when another writer settled
+   * first, or when an in-process success came after a persisted stop or the deadline. */
   finish(
     id: string,
     outcome: Exclude<ExecutionOutcome, "running">,
@@ -230,6 +240,7 @@ export class ToolExecutor {
     let reserved = 0,
       admitted = false,
       occupied = false;
+    let closed: ExecutionRecord;
     try {
       if (malformed) throw new ToolError("invalid_call");
       if (Object.keys(call).sort().join() !== "callerId,input,name,projectId,resource,version")
@@ -263,6 +274,8 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
+      await withAbort(this.authorizeAssets(tool, call, input), controller.signal);
+      if (controller.signal.aborted) throw controller.signal.reason;
       if (this.active >= this.maximumConcurrency) throw new ToolError("capacity_exceeded");
       this.active++;
       occupied = true;
@@ -279,10 +292,10 @@ export class ToolExecutor {
         signal: controller.signal,
         progress: async () => undefined,
       };
-      run =
-        tool.binding.mode === "in-process"
-          ? tool.binding.tool.start(input, context)
-          : await this.remoteStart(tool, input, context);
+      if (tool.binding.mode === "in-process") {
+        await withAbort(this.audit.markStarted(id, ownerId), controller.signal);
+        run = tool.binding.tool.start(input, context);
+      } else run = await this.remoteStart(tool, input, context);
       const result = await awaitOwned(run, controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
       const output = this.registry.validate(tool, "output", result.output);
@@ -307,9 +320,9 @@ export class ToolExecutor {
         cleanupStatus,
         costBasis: "actual",
       });
-      if (record.outcome !== "succeeded") throw new ToolError(record.code ?? "execution_failed");
       this.emit(record);
-      return { record, output, commands };
+      if (record.outcome === "succeeded") return { record, output, commands };
+      closed = record;
     } catch (error) {
       const code = controller.signal.aborted
         ? (controller.signal.reason as ToolError).code
@@ -333,10 +346,12 @@ export class ToolExecutor {
         costBasis: reserved ? "reserved" : "none",
       });
       this.emit(record);
+      // Another writer may have settled first. Its durable code is the one to report.
+      const durable = record.code ?? sanitized;
       throw new ToolError(
-        sanitized,
-        `Tool execution ${id}: ${sanitized}` +
-          (!admitted && code === "invalid_input" && inputDiagnostics
+        durable,
+        `Tool execution ${id}: ${durable}` +
+          (!admitted && durable === "invalid_input" && inputDiagnostics
             ? `; ${inputDiagnostics}`
             : ""),
       );
@@ -345,6 +360,28 @@ export class ToolExecutor {
       if (timeout) clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
     }
+    // The audit is already terminal and cleanup is done. An abort that arrived while the write
+    // waited cannot replace the durable decision, so this stays outside the abort handler.
+    const code = closed.code ?? "execution_failed";
+    throw new ToolError(code, `Tool execution ${id}: ${code}`);
+  }
+  /** Refuses an asset of another project before anything is reserved, started or queued. The
+   * argument paths come from the reviewed list, so a tool outside it is not covered here. */
+  private async authorizeAssets(
+    tool: RegisteredTool,
+    call: ToolCall,
+    input: unknown,
+  ): Promise<void> {
+    if (!REVIEWED_TOOLS.has(`${tool.manifest.name}@${tool.manifest.version}`)) return;
+    for (const id of argumentReferences(tool, input).asset)
+      await this.authority.authorize(
+        {
+          callerId: call.callerId,
+          projectId: call.projectId,
+          resource: { kind: "asset", id },
+        },
+        ["project.read", "asset.read"],
+      );
   }
   private emit(record: ExecutionRecord): void {
     try {

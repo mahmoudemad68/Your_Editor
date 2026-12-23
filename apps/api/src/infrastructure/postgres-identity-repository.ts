@@ -1,8 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
+import { performance } from "node:perf_hooks";
 import {
   AccountEmailConflict,
   type ClearAttemptsResult,
   type FailedAttemptResult,
+  MAX_ACCESS_ROTATIONS,
   RefreshSession,
   type RefreshRotation,
   type RefreshSessionRepository,
@@ -12,6 +14,8 @@ import {
   type UserRepository,
 } from "@editagent/domain";
 import { type Pool, type PoolClient } from "pg";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
+import { beginWithBudget, changeBudget, type TransactionBudget } from "./database-pool.js";
 
 interface UserRow {
   id: string;
@@ -176,12 +180,79 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   }
 
   async revokeAllForUser(userId: UserId, revokedAt: bigint): Promise<void> {
-    await this.pool.query(
-      `UPDATE refresh_sessions
-       SET revoked_at = GREATEST($2::bigint, created_at)
-       WHERE user_id = $1 AND revoked_at IS NULL`,
-      [userId, instantText(revokedAt)],
-    );
+    const client = await this.pool.connect();
+    try {
+      await beginWithBudget(client, REVOCATION_BUDGET);
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      await revokeActive(client, userId, revokedAt);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw revocationFailure(error);
+    } finally {
+      client.release();
+    }
+  }
+
+  async isSessionLive(sessionId: string, userId: UserId, now: bigint): Promise<boolean> {
+    return sessionLive(this.pool, sessionId, userId, now);
+  }
+
+  async writeWhileLive(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    write: () => void,
+  ): Promise<boolean> {
+    const client = await this.pool.connect();
+    // The server ends this connection if we hold the fence too long. With no query
+    // in flight that arrives as an event, which would otherwise be uncaught.
+    client.on("error", ignoreLostConnection);
+    let lost = false;
+    try {
+      await client.query(BEGIN_FENCED_WRITE);
+      await client.query(`SELECT pg_advisory_xact_lock_shared(${WRITE_FENCE})`, [userId]);
+      const fencedAt = performance.now();
+      // A separate statement: its snapshot is taken after the lock is granted, so it
+      // sees the revocation the lock waited for.
+      const live = await sessionLive(client, sessionId, userId, now);
+      if (live) {
+        if (performance.now() - fencedAt >= FENCE_USABLE_MS) {
+          throw new Error("The session check took too long to write under.");
+        }
+        write();
+      }
+      await client.query("COMMIT");
+      return live;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {
+        lost = true;
+      });
+      throw error;
+    } finally {
+      client.removeListener("error", ignoreLostConnection);
+      client.release(lost);
+    }
+  }
+
+  async endOwnedSession(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    remainingMs?: () => number,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await beginWithBudget(client, revocationBudget(remainingMs));
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      await revokeLineage(client, sessionId, userId, now, remainingMs);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw revocationFailure(error);
+    } finally {
+      client.release();
+    }
   }
 
   async rotate(
@@ -192,18 +263,23 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
   ): Promise<RefreshRotation> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, REVOCATION_BUDGET);
       const preview = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [
         sessionId,
       ]);
       const owner = preview.rows[0]?.user_id;
+      let email: string | undefined;
       if (owner !== undefined) {
-        await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [owner]);
+        const account = await client.query<{ email: string }>(
+          "SELECT email FROM users WHERE id = $1 FOR UPDATE",
+          [owner],
+        );
+        email = account.rows[0]?.email;
       }
       const locked = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [sessionId]);
       const current = locked.rows[0] === undefined ? null : toSession(locked.rows[0]);
       const decision = await decide(current);
-      if (decision.action === "reject" || current === null) {
+      if (decision.action === "reject" || current === null || email === undefined) {
         await client.query("COMMIT");
         return { outcome: "rejected" };
       }
@@ -232,10 +308,16 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
       await insertSession(client, decision.replacement);
       await beforeCommit?.(decision.replacement);
       await client.query("COMMIT");
-      return { outcome: "consumed", userId: current.userId, replacement: decision.replacement };
+      // The token is spent now. Nothing after this may need the database.
+      return {
+        outcome: "consumed",
+        userId: current.userId,
+        email,
+        replacement: decision.replacement,
+      };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -245,10 +327,11 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
     sessionId: string,
     now: bigint,
     presentedSecretHash: string,
+    remainingMs?: () => number,
   ): Promise<"ended" | "rejected"> {
     const client = await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await beginWithBudget(client, revocationBudget(remainingMs));
       const preview = await client.query<SessionRow>(SESSION_SELECT + " WHERE id = $1", [
         sessionId,
       ]);
@@ -264,24 +347,12 @@ export class PostgresRefreshSessionRepository implements RefreshSessionRepositor
         await client.query("COMMIT");
         return "rejected";
       }
-      await client.query(
-        `WITH RECURSIVE chain AS (
-           SELECT id FROM refresh_sessions WHERE id = $1 AND user_id = $2
-           UNION
-           SELECT child.id
-           FROM refresh_sessions AS child
-           JOIN chain ON child.rotated_from_id = chain.id
-         )
-         UPDATE refresh_sessions
-         SET revoked_at = GREATEST($3::bigint, created_at)
-         WHERE id IN (SELECT id FROM chain) AND revoked_at IS NULL`,
-        [current.id, current.user_id, now.toString()],
-      );
+      await revokeLineage(client, current.id, current.user_id, now, remainingMs);
       await client.query("COMMIT");
       return "ended";
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
+      throw revocationFailure(error);
     } finally {
       client.release();
     }
@@ -293,12 +364,121 @@ const SESSION_SELECT = `SELECT id::text AS id, user_id::text AS user_id, secret_
   revoked_at::text AS revoked_at, created_at::text AS created_at
   FROM refresh_sessions`;
 
+/**
+ * Orders stream writes against revocation on all API instances. A write holds the
+ * account's fence shared from before its session check until after the write. A
+ * revocation takes it exclusively and keeps it until its commit is visible.
+ * An advisory lock writes no row, so a check per event leaves no dead tuples.
+ */
+const WRITE_FENCE = "hashtextextended($1::text, 79)";
+
+/**
+ * PostgreSQL drops the fence of a writer that goes silent (a stopped process or a
+ * lost network) after the idle limit, so it cannot block sign-out for ever. The
+ * writer itself stops using the fence earlier, measured from before the idle limit
+ * starts, so it never writes under a fence that the idle limit has dropped.
+ */
+const FENCE_USABLE_MS = 1500;
+const BEGIN_FENCED_WRITE = `BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY;
+  SET LOCAL statement_timeout = '1500ms';
+  SET LOCAL idle_in_transaction_session_timeout = '2500ms'`;
+/**
+ * For every transaction that may revoke, from its start: a second sign-out waits for
+ * the account row as long as the first waits for the fence. One lock wait is longer
+ * than a silent writer can hold the fence (one statement and one idle limit). The
+ * statement limit is longer still, so the lock limit is the one that ends a wait.
+ */
+const REVOCATION_BUDGET = { lockTimeoutMs: 5_000, statementTimeoutMs: 6_000 };
+
+/** The same limits, cut to the time the caller has left for waiting. */
+function revocationBudget(remainingMs?: () => number): TransactionBudget {
+  if (remainingMs === undefined) return REVOCATION_BUDGET;
+  const lockTimeoutMs = Math.min(REVOCATION_BUDGET.lockTimeoutMs, Math.floor(remainingMs()));
+  if (lockTimeoutMs < 1) throw new DatabaseUnavailable(new Error("No time left for a lock."));
+  return { lockTimeoutMs, statementTimeoutMs: lockTimeoutMs + 1_000 };
+}
+/** PostgreSQL's lock_not_available: lock_timeout ended the wait. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/** An expired lock wait is a database that did not answer in time, as other limits are. */
+function revocationFailure(error: unknown): unknown {
+  return error instanceof Error && "code" in error && error.code === LOCK_NOT_AVAILABLE
+    ? new DatabaseUnavailable(error)
+    : error;
+}
+
+function ignoreLostConnection(): void {
+  // The next query on the client reports it.
+}
+
+async function sessionLive(
+  db: Pick<Pool | PoolClient, "query">,
+  sessionId: string,
+  userId: UserId,
+  now: bigint,
+): Promise<boolean> {
+  // An active session ends the walk at once, so the usual check reads one row by key.
+  const result = await db.query<{ live: boolean }>(
+    `WITH RECURSIVE lineage AS (
+       SELECT id, revoked_at, expires_at, 0 AS rotations
+       FROM refresh_sessions WHERE id = $1 AND user_id = $2
+       UNION ALL
+       SELECT child.id, child.revoked_at, child.expires_at, lineage.rotations + 1
+       FROM lineage
+       JOIN refresh_sessions AS child
+         ON child.rotated_from_id = lineage.id AND child.user_id = $2
+       WHERE lineage.revoked_at IS NOT NULL AND lineage.rotations < $4::integer
+     )
+     SELECT EXISTS (
+       SELECT 1 FROM lineage WHERE revoked_at IS NULL AND expires_at > $3::bigint
+     ) AS live`,
+    [sessionId, userId, now.toString(), MAX_ACCESS_ROTATIONS],
+  );
+  return result.rows[0]?.live === true;
+}
+
+/**
+ * Waits for writes that already passed their check and holds back new ones until
+ * this transaction ends. Every revocation calls it after the account row lock and
+ * before it changes a session.
+ */
+async function fenceWrites(client: PoolClient, owner: string): Promise<void> {
+  await client.query(`SELECT pg_advisory_xact_lock(${WRITE_FENCE})`, [owner]);
+}
+
 async function revokeActive(client: PoolClient, userId: UserId, revokedAt: bigint): Promise<void> {
+  await fenceWrites(client, userId);
   await client.query(
     `UPDATE refresh_sessions
      SET revoked_at = GREATEST($2::bigint, created_at)
      WHERE user_id = $1 AND revoked_at IS NULL`,
     [userId, revokedAt.toString()],
+  );
+}
+
+/** Revokes a session and every replacement rotated from it. The caller holds the account lock. */
+async function revokeLineage(
+  client: PoolClient,
+  sessionId: string,
+  owner: string,
+  now: bigint,
+  remainingMs?: () => number,
+): Promise<void> {
+  // The wait for the account row used some of the time that the fence may take.
+  if (remainingMs !== undefined) await changeBudget(client, revocationBudget(remainingMs));
+  await fenceWrites(client, owner);
+  await client.query(
+    `WITH RECURSIVE chain AS (
+       SELECT id FROM refresh_sessions WHERE id = $1 AND user_id = $2
+       UNION
+       SELECT child.id
+       FROM refresh_sessions AS child
+       JOIN chain ON child.rotated_from_id = chain.id
+     )
+     UPDATE refresh_sessions
+     SET revoked_at = GREATEST($3::bigint, created_at)
+     WHERE id IN (SELECT id FROM chain) AND revoked_at IS NULL`,
+    [sessionId, owner, now.toString()],
   );
 }
 

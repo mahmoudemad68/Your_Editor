@@ -1,5 +1,6 @@
 "use client";
 
+import { projectErrorMessage } from "../contracts/proxy-errors";
 import { directionFor, type Language } from "./preferences";
 import { usePreferences } from "./preferences-provider";
 
@@ -1243,10 +1244,13 @@ export function localizeWorkspaceMessage(
     ? workspaceFailures["The request was not completed."]
     : "The request was not completed.",
 ): string {
-  if (message === "DEMO_ID_REFUSAL" || message === "The project was not found.")
+  const copy = projectErrorMessage(message) ?? message;
+  if (copy === "DEMO_ID_REFUSAL" || copy === "The project was not found.")
     return refusedItem[language];
-  if (!Object.hasOwn(workspaceFailures, message)) return fallback;
-  return language === "ar" ? workspaceFailures[message as keyof typeof workspaceFailures] : message;
+  // The generic request failure carries no detail: prefer the caller's more specific copy.
+  if (copy === "The request was not completed." || !Object.hasOwn(workspaceFailures, copy))
+    return fallback;
+  return language === "ar" ? workspaceFailures[copy as keyof typeof workspaceFailures] : copy;
 }
 
 const catalogs: Record<Language, Messages> = { en, ar };

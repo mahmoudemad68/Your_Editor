@@ -1,4 +1,4 @@
-/** Stable BFF failure identifiers carried in the ApiResult message field. */
+/** Stable BFF failure identifiers. ApiResult ports also use these as message keys. */
 export const proxyError = {
   EDITOR_CONFLICT: "EDITOR_CONFLICT",
   EDITOR_ACCESS: "EDITOR_ACCESS",
@@ -27,3 +27,36 @@ export const proxyError = {
 } as const;
 
 export type ProxyError = (typeof proxyError)[keyof typeof proxyError];
+
+/** Approved compatibility messages for Project envelopes. */
+export const projectErrorMessages = {
+  PROJECT_SIGN_IN_REQUIRED: "Sign in is required.",
+  PROJECT_NOT_FOUND: "The project was not found.",
+  PROJECT_DELETE_FORBIDDEN: "Only an Owner can delete a Project.",
+  PROJECT_CONFLICT: "The Project changed since it was loaded.",
+  UPLOAD_OBJECT_MISMATCH: "The uploaded object does not match the declared upload.",
+  OBJECT_STORAGE_UNAVAILABLE: "Object storage is unavailable.",
+  PROJECT_SERVICE_UNAVAILABLE: "The Project service is unavailable.",
+  PROJECT_SERVICE_UNREACHABLE: "The Project service could not be reached.",
+  PROJECT_REQUEST_FAILED: "The request was not completed.",
+} as const;
+
+type ProjectError = keyof typeof projectErrorMessages;
+
+export const defaultProjectErrorCode = "PROJECT_REQUEST_FAILED" satisfies ProjectError;
+
+export function projectErrorMessage(code: string): string | undefined {
+  if (Object.hasOwn(projectErrorMessages, code)) return projectErrorMessages[code as ProjectError];
+  return undefined;
+}
+
+/** Resolve a code or a legacy compatibility message to an approved identifier. */
+export function bffErrorCode(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    if (Object.hasOwn(proxyError, value) || Object.hasOwn(projectErrorMessages, value))
+      return value;
+    const match = Object.entries(projectErrorMessages).find(([, message]) => message === value);
+    if (match) return match[0];
+  }
+  return undefined;
+}
