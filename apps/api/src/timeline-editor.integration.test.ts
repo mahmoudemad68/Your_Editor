@@ -22,6 +22,8 @@ import type { TimelineProposals, TimelineStore } from "./application/timeline-ed
 import { TimelineExports, type TimelineRenderSnapshot } from "./application/timeline-exports.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
+import { DatabaseUnavailable } from "./application/database-unavailable.js";
+import { createDatabasePool } from "./infrastructure/database-pool.js";
 import { applyMigrations } from "./infrastructure/migrate.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
@@ -31,6 +33,7 @@ import { timelineProposals } from "./infrastructure/timeline-proposals.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
+import { stallStatement } from "./fixtures/stalled-pool.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
@@ -716,6 +719,7 @@ async function checkConcurrentTimelineEdits(p: {
   } finally {
     first.child.kill("SIGKILL");
   }
+  await checkStalledEdits({ ...p, create, same, writes });
   assert.equal((await p.pool.query("SELECT count(*) FROM jobs")).rows[0].count, "0");
   assert.equal(
     (await p.pool.query("SELECT count(*) FROM editing_output_intents")).rows[0].count,
@@ -731,6 +735,99 @@ async function checkConcurrentTimelineEdits(p: {
   console.info(
     "QA93_F2_CONCURRENCY PASS: deterministic late validation, CAS, identical/stale replay, unrelated 500, PostgreSQL cancellation and process restart; no duplicate effects.",
   );
+}
+
+/** The API's own pool, with a statement limit short enough for a test. */
+const boundedPool = (databaseUrl: string) =>
+  createDatabasePool({
+    databaseUrl,
+    databaseConnectTimeoutMs: 2_000,
+    databaseStatementTimeoutMs: 1_000,
+  });
+
+/** What the newest tool execution left behind. `transitions` is its budget ledger. */
+async function newestExecution(pool: Pool) {
+  return (
+    await pool.query<{ outcome: string; code: string; cost_micros: string; transitions: string }>(
+      `SELECT e.outcome,e.code,e.cost_micros,
+        (SELECT COALESCE(string_agg(t.kind||' '||t.cost_micros||' '||t.evidence,', ' ORDER BY t.sequence),'')
+         FROM tool_budget_transitions t WHERE t.execution_id=e.id) AS transitions
+       FROM tool_executions e ORDER BY e.started_at_ms DESC,e.id DESC LIMIT 1`,
+    )
+  ).rows[0]!;
+}
+
+/** One statement of an edit reaches the statement limit and the next one works again. */
+async function checkStalledEdits(
+  p: Pick<
+    Parameters<typeof checkConcurrentTimelineEdits>[0],
+    "pool" | "databaseUrl" | "post" | "control"
+  > & {
+    create: () => Promise<{ initial: EditorView; id: string; clipId: string; route: string }>;
+    same: (id: string, committed: EditorView) => Promise<void>;
+    writes: (id: string) => Promise<unknown[]>;
+  },
+) {
+  const bounded = boundedPool(p.databaseUrl);
+  const admitted = "reserved 0 admission, ";
+  try {
+    for (const [step, text, nth, outcome, transitions] of [
+      ["authorize the call", "SELECT m.role FROM", 1, "rejected", ""],
+      ["load the timeline", "FROM editing_timelines", 1, "rejected", ""],
+      ["reserve the budget", "INSERT INTO tool_cost_reservations", 1, "rejected", ""],
+      [
+        "record the start",
+        "SET execution_start='started'",
+        1,
+        "failed",
+        admitted + "settled 0 in_process_not_started",
+      ],
+      [
+        "authorize the source",
+        "SELECT id FROM media_assets",
+        1,
+        "failed",
+        admitted + "settled 0 effects_unconfirmed",
+      ],
+      [
+        "authorize the result",
+        "SELECT m.role FROM",
+        3,
+        "failed",
+        admitted + "settled 0 effects_unconfirmed",
+      ],
+    ] as const) {
+      const { initial, id, clipId, route } = await p.create();
+      const stall = stallStatement(bounded, text, nth);
+      const proposals = timelineProposals(stall.pool, new PostgresTimelineStore(stall.pool));
+      p.control((...args) => proposals.propose(...args));
+      const input = { stateSha256: initial.stateSha256, clipId, startUs: "0", endUs: "1200000" };
+      const refused = await p.post(route, input);
+      const problem = (await refused.json()) as { title: string; detail: string };
+      assert.ok(stall.stalled(), step);
+      assert.equal(refused.status, 503, step);
+      assert.equal(problem.title, "Service Unavailable", step);
+      assert.equal(
+        problem.detail,
+        "The service is temporarily unavailable. Try again shortly.",
+        step,
+      );
+      assert.deepEqual(
+        await newestExecution(p.pool),
+        { outcome, code: "audit_recovery_failed", cost_micros: "0", transitions },
+        step,
+      );
+      await p.same(id, initial);
+      assert.deepEqual(await p.writes(id), [], step);
+      const repeated = await p.post(route, input);
+      assert.equal(repeated.status, 201, step);
+      await p.same(id, (await repeated.json()) as EditorView);
+      assert.equal((await p.writes(id)).length, 1, step);
+    }
+  } finally {
+    p.control(undefined);
+    await bounded.end();
+  }
 }
 
 /** Synthetic analysis below qualifies lifecycle authority only, never ASR accuracy. */
@@ -875,6 +972,52 @@ async function checkCaptionLifecycle(p: {
   const before = contentHash(
     await new PostgresCaptionEdits(pool).source(owner, project, timeline, source),
   );
+  // One statement of a caption edit reaches the statement limit. That says nothing
+  // about the Timeline, so it is not a conflict, and the same edit works afterwards.
+  const bounded = boundedPool(p.url);
+  try {
+    for (const text of [
+      "INSERT INTO tool_cost_reservations",
+      "SET execution_start='started'",
+      "SELECT a.document,m.duration",
+    ]) {
+      const stall = stallStatement(bounded, text);
+      const requestId = newId();
+      await assert.rejects(
+        () =>
+          new PostgresCaptionEdits(stall.pool).execute(owner, project, timeline, {
+            requestId,
+            stateSha256: current.stateSha256,
+            operation: "add-caption",
+            input: {
+              assetId: source,
+              sourceSha256: request.sourceSha256,
+              analysisSha256: request.analysisSha256,
+              style: DEFAULT_CAPTION_STYLE,
+            },
+          }),
+        DatabaseUnavailable,
+        text,
+      );
+      assert.ok(stall.stalled(), text);
+      const execution = await newestExecution(pool);
+      assert.equal(execution.code, "audit_recovery_failed", text);
+      assert.equal(execution.cost_micros, "0", text);
+      assert.deepEqual(
+        (
+          await pool.query(
+            `SELECT c.status,t.state_sha256 FROM editing_caption_commands c
+             JOIN editing_timelines t ON t.id=c.timeline_id WHERE c.request_id=$1`,
+            [requestId],
+          )
+        ).rows,
+        [{ status: "admitted", state_sha256: current.stateSha256 }],
+        text,
+      );
+    }
+  } finally {
+    await bounded.end();
+  }
   const added = await post(route, request);
   assert.equal(added.status, 201);
   const saved = (await added.json()) as typeof current;
