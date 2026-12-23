@@ -1,7 +1,9 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
-import type { RendererWorkInput, VerifiedAsset } from "../application/ports.js";
+import type { RendererWorkInput, StagedFile, VerifiedAsset } from "../application/ports.js";
 import { fileSha } from "./storage.js";
+/** Every staged byte of one job, originals and proxies together. */
+export const MAX_STAGED_BYTES = 536870912;
 /** Independent executor validation; only exact content-bound filenames become HTTP routes. */
 export async function verifyStagedAssets(
   input: RendererWorkInput,
@@ -17,41 +19,61 @@ export async function verifyStagedAssets(
         : [];
   if (!Array.isArray(raw) || raw.length !== sources.length)
     throw new Error("Invalid staged asset set.");
+  const previews =
+    !("kind" in input) && input.compositionId === "TimelineV1" && input.profile === "preview";
   const ids = new Set<string>();
   let total = 0;
-  const assets: VerifiedAsset[] = [];
-  for (const value of raw) {
+  const verifyFile = async (staged: StagedFile, extensions: string) => {
+    total += staged.byteSize;
     if (
-      !value ||
-      typeof value !== "object" ||
-      Object.keys(value).sort().join(",") !== "byteSize,durationUs,kind,name,sha256,sourceId"
+      typeof staged.sha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(staged.sha256) ||
+      typeof staged.name !== "string" ||
+      !new RegExp(`^[a-f0-9]{64}\\.(${extensions})$`).test(staged.name) ||
+      !staged.name.startsWith(staged.sha256 + ".") ||
+      !Number.isSafeInteger(staged.byteSize) ||
+      staged.byteSize < 1 ||
+      total > MAX_STAGED_BYTES
     )
       throw new Error("Invalid staged identity.");
-    const a = value as VerifiedAsset;
-    const s = sources.find((s) => s.id === a.sourceId);
-    total += a.byteSize;
-    if (
-      !s ||
-      ids.has(a.sourceId) ||
-      a.kind !== s.kind ||
-      a.durationUs !== s.durationUs ||
-      !/^[a-f0-9]{64}$/.test(a.sha256) ||
-      !/^[a-f0-9]{64}\.(mp4|wav|png|jpg)$/.test(a.name) ||
-      !a.name.startsWith(a.sha256 + ".") ||
-      !Number.isSafeInteger(a.byteSize) ||
-      a.byteSize < 1 ||
-      total > 536870912
-    )
-      throw new Error("Invalid staged identity.");
-    const file = path.join(work, a.name),
+    const file = path.join(work, staged.name),
       st = await lstat(file);
     if (
       !st.isFile() ||
-      st.size !== a.byteSize ||
+      st.size !== staged.byteSize ||
       (await realpath(file)) !== file ||
-      (await fileSha(file, signal)) !== a.sha256
+      (await fileSha(file, signal)) !== staged.sha256
     )
       throw new Error("Staged asset checksum mismatch.");
+  };
+  const assets: VerifiedAsset[] = [];
+  for (const value of raw) {
+    if (!value || typeof value !== "object") throw new Error("Invalid staged identity.");
+    const a = value as VerifiedAsset;
+    const keys = Object.keys(a).sort().join(",");
+    const s = sources.find((s) => s.id === a.sourceId);
+    if (
+      keys !==
+        (a.proxy === undefined
+          ? "byteSize,durationUs,kind,name,sha256,sourceId"
+          : "byteSize,durationUs,kind,name,proxy,sha256,sourceId") ||
+      !s ||
+      ids.has(a.sourceId) ||
+      a.kind !== s.kind ||
+      a.durationUs !== s.durationUs
+    )
+      throw new Error("Invalid staged identity.");
+    if (
+      a.proxy !== undefined &&
+      (!previews ||
+        a.kind !== "video" ||
+        !a.proxy ||
+        typeof a.proxy !== "object" ||
+        Object.keys(a.proxy).sort().join(",") !== "byteSize,name,sha256")
+    )
+      throw new Error("Invalid staged identity.");
+    await verifyFile(a, "mp4|wav|png|jpg");
+    if (a.proxy) await verifyFile(a.proxy, "mp4");
     ids.add(a.sourceId);
     if (
       !("kind" in input) &&

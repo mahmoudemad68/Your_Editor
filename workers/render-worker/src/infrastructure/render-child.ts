@@ -5,18 +5,17 @@ import { openBrowser, selectComposition, renderMedia, makeCancelSignal } from "@
 import { parseRenderInput } from "./contract.js";
 import { startBundleServer } from "./local-bundle-server.js";
 import { validateOutput } from "./probe-output.js";
-import {
-  compositionTiming,
-  mapTimeline,
-  captionFrameBoundaries,
-} from "../application/timeline-mapping.js";
+import { mapTimeline, captionFrameBoundaries } from "../application/timeline-mapping.js";
 import type { VerifiedAsset } from "../application/ports.js";
 import { verifyStagedAssets } from "./verified-assets.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { parseMediaEdit, executeMediaEdit } from "./media-edit.js";
 import { MediaEditInputError } from "./media-edit-error.js";
-import { stagedExpectedAudio } from "./audio-contract.js";
+import { stagedAudioSources, expectedTimelineAudio } from "./audio-contract.js";
+import { outputTiming, profileEncoder } from "../application/render-profile.js";
+import { RenderOutputError } from "../application/render-output-error.js";
+import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";
 const controller = new AbortController();
 const cancel = makeCancelSignal();
 controller.signal.addEventListener("abort", () => cancel.cancel(), { once: true });
@@ -45,25 +44,35 @@ async function run(
   const input = parseRenderInput(raw);
   if (input.renderVersion !== catalog.renderVersion) throw new Error("Render version mismatch.");
   const assets = await verifyStagedAssets(input, rawAssets, work, controller.signal);
-  const timing = compositionTiming(input);
-  const audioPresent = await stagedExpectedAudio(input, assets, work, controller.signal);
+  const timing = outputTiming(input);
+  const audioSources = await stagedAudioSources(input, assets, work, controller.signal);
+  const validate = () =>
+    validateOutput(
+      path.join(work, "output.mp4"),
+      input,
+      controller.signal,
+      expectedTimelineAudio(input, audioSources),
+      undefined,
+      hasLoudnessRules(input)
+        ? () => timelineSourcesAudible(input, assets, audioSources, work, controller.signal)
+        : undefined,
+    );
   if (engine === "ffmpeg") {
     if (input.compositionId !== "TimelineV1") throw new Error("FFmpeg requires a timeline.");
     await renderFfmpegCut(input, assets, work, controller.signal, (progress) =>
       process.send?.({ type: "progress", progress }),
     );
-    const output = await validateOutput(
-      path.join(work, "output.mp4"),
-      input,
-      controller.signal,
-      audioPresent,
-    );
+    const output = await validate();
     await writeFile(path.join(work, "output.json"), JSON.stringify({ ...output, engine }) + "\n", {
       flag: "wx",
     });
     return;
   }
-  const server = await startBundleServer(bundle, work, assets);
+  const server = await startBundleServer(
+    bundle,
+    work,
+    assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
+  );
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   try {
     controller.signal.throwIfAborted();
@@ -82,12 +91,19 @@ async function run(
         .filter((n) => n > 0 && n < timing.durationInFrames) ?? []),
     ];
     const props = {
-      ...(input.compositionId === "FixtureV1" ? input.props : { ...input.props, plan, assets }),
+      ...(input.compositionId === "FixtureV1"
+        ? input.props
+        : {
+            ...input.props,
+            plan,
+            assets: assets.map((a) => ({ ...a, audioPresent: audioSources.has(a.sourceId) })),
+          }),
       width: timing.width,
       height: timing.height,
       fps: timing.frameRate.numerator / timing.frameRate.denominator,
       durationInFrames: timing.durationInFrames,
     };
+    const encoder = profileEncoder(input);
     const composition = await selectComposition({
       serveUrl: server.serveUrl,
       id: input.compositionId,
@@ -102,8 +118,10 @@ async function run(
       outputLocation: path.join(work, "output.mp4"),
       codec: "h264",
       pixelFormat: "yuv420p",
-      crf: 23,
-      x264Preset: "veryfast",
+      crf: encoder.crf,
+      x264Preset: encoder.preset,
+      encodingMaxRate: encoder.maxRateKbps === undefined ? null : `${encoder.maxRateKbps}k`,
+      encodingBufferSize: encoder.maxRateKbps === undefined ? null : `${encoder.maxRateKbps * 2}k`,
       ffmpegOverride: ({ args }) => exactEncoderTiming(args, timing.frameRate, componentBoundaries),
       offthreadVideoThreads: 2,
       offthreadVideoCacheSizeInBytes: 134217728,
@@ -124,12 +142,7 @@ async function run(
       },
     });
     controller.signal.throwIfAborted();
-    const output = await validateOutput(
-      path.join(work, "output.mp4"),
-      input,
-      controller.signal,
-      audioPresent,
-    );
+    const output = await validate();
     await writeFile(path.join(work, "output.json"), JSON.stringify(output) + "\n", { flag: "wx" });
   } finally {
     if (browser) await browser.close({ silent: true });
@@ -173,7 +186,16 @@ function send(type: string, error?: unknown) {
       : undefined;
   if (process.send)
     process.send(
-      { type, detail, code: error instanceof MediaEditInputError ? "invalid_input" : undefined },
+      {
+        type,
+        detail,
+        code:
+          error instanceof MediaEditInputError
+            ? "invalid_input"
+            : error instanceof RenderOutputError
+              ? error.code
+              : undefined,
+      },
       () => process.exit(0),
     );
   else process.exit(1);

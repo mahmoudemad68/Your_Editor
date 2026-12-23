@@ -321,6 +321,18 @@ test(
           await post(`/${project}/timelines/${timeline}/render`, request)
         ).json()) as TimelineRenderSnapshot;
       assert.equal(first.jobId, duplicate.jobId);
+      assert.equal(first.profile, "final");
+      assert.equal(first.stateSha256, current.stateSha256);
+      assert.equal(first.failureReason, null);
+      const renderPath = `/${project}/timelines/${timeline}/render`;
+      assert.equal((await post(renderPath, { ...request, profile: "preview" })).status, 409);
+      for (const profile of ["4k", "final\n", "", null, { crf: 0 }])
+        assert.equal((await post(renderPath, { ...request, profile })).status, 400);
+      const admitted = (
+        await pool.query("SELECT payload,timeout_ms FROM jobs WHERE id=$1", [first.jobId])
+      ).rows[0];
+      assert.equal(admitted.payload.profile, "final");
+      assert.equal(Number(admitted.timeout_ms), 600_000);
       assert.equal(
         (
           await fetch(base + `/${other}/exports/${first.jobId}`, {

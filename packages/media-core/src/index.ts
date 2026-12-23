@@ -6,7 +6,12 @@
  */
 export const mediaCorePackageName = "@editagent/media-core" as const;
 
-export { FFprobeMediaProbe, buildFfprobeArgs, FFPROBE_SHOW_ENTRIES } from "./ffprobe-adapter.js";
+export {
+  FFprobeExitError,
+  FFprobeMediaProbe,
+  buildFfprobeArgs,
+  FFPROBE_SHOW_ENTRIES,
+} from "./ffprobe-adapter.js";
 export type {
   FFprobeAdapterOptions,
   EncodedStreamTiming,
