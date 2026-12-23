@@ -58,13 +58,29 @@ function measurement(text: string | undefined, min: number, max: number): number
     throw new Error("Invalid EBU R128 measurement.");
   return number;
 }
+const SHORT_TERM_WINDOW_US = 3000000n;
 /**
- * FFmpeg keeps a running 3-second energy sum. Once sound leaves the window, digital silence can
- * leave that sum a rounding error below zero, printed as `nan`; a sum of zero prints `-inf`. Both
- * mean silence: canonical floor -200 LUFS. The summary is gated and never needs this.
+ * Slack when comparing two printed FFmpeg times. FFmpeg 6 prints six significant digits, so from
+ * 1,000 s each time is off by up to 5 ms, and a measurement is stamped with its last sample, one
+ * sample before its window ends. Measurements are 100 ms apart, so this never hides a whole one.
  */
-function shortTermLufs(text: string | undefined): number {
-  return text === "nan" || text === "-inf" ? -200 : measurement(text, -200, 100);
+const STAMP_TOLERANCE_US = 11000n;
+/**
+ * True when the 3-second window ending at a measurement holds only detected silence.
+ *
+ * FFmpeg keeps a running energy sum. Once sound has left the window, rounding can leave the sum
+ * below zero, printed as `nan` (or `-inf` if it cancels to exactly zero). Only then does a
+ * nonfinite value mean silence. A NaN or infinite sample also prints `nan`, for the rest of the
+ * file, but is never part of a silence range, so the measurements whose window holds it fail here.
+ */
+function silentWindows(silence: readonly SilenceRange[]): (at: bigint) => boolean {
+  const ranges = silence
+    .map(({ startUs, endUs }) => ({
+      start: BigInt(startUs) - STAMP_TOLERANCE_US,
+      end: BigInt(endUs) + STAMP_TOLERANCE_US,
+    }))
+    .filter(({ start, end }) => end - start >= SHORT_TERM_WINDOW_US);
+  return (at) => ranges.some(({ start, end }) => at - SHORT_TERM_WINDOW_US >= start && at <= end);
 }
 export interface LoudnessSummary {
   integratedLufs: number;
@@ -87,10 +103,13 @@ export function parseLoudnessSummary(text: string): LoudnessSummary {
 export function parseLoudness(
   text: string,
   durationUs: bigint,
+  /** From `parseSilence` on the same decode. Without it, every nonfinite value fails. */
+  silence: readonly SilenceRange[] = [],
 ): {
   loudness: LoudnessSummary;
   shortTermLoudness: { atUs: string; lufs: number }[];
 } {
+  const isSilent = silentWindows(silence);
   const loudness = parseLoudnessSummary(text);
   const shortTermLoudness: { atUs: string; lufs: number }[] = [];
   let lastBucket = -1n;
@@ -98,10 +117,16 @@ export function parseLoudness(
     const match = /\bt:\s*(\S+).*\bS:\s*(\S+)\s+I:/.exec(line);
     if (!match) continue;
     const at = decimalSecondsUs(match[1]!);
+    // Checked on every measurement, not only the stored ones, so a bad sample cannot fall between.
+    const nonfinite = match[2] === "nan" || match[2] === "-inf";
+    if (nonfinite && !isSilent(at)) throw new Error("Nonfinite EBU R128 measurement.");
     if (at < 0n || at > durationUs) throw new Error("Invalid short-term time.");
     const bucket = at / 1000000n;
     if (bucket !== lastBucket) {
-      shortTermLoudness.push({ atUs: at.toString(), lufs: shortTermLufs(match[2]) });
+      shortTermLoudness.push({
+        atUs: at.toString(),
+        lufs: nonfinite ? -200 : measurement(match[2], -200, 100),
+      });
       lastBucket = bucket;
     }
   }
