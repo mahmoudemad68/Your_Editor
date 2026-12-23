@@ -16,6 +16,8 @@ export { default as captionTrackV1Schema } from "./caption-track-v1.schema.json"
 export { default as projectV1_1Schema } from "./project-v1_1.schema.json";
 export { default as editCommandV2Schema } from "./edit-command-v2.schema.json";
 export { default as editHistoryV1_1Schema } from "./edit-history-v1_1.schema.json";
+export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";
+export { default as editHistoryV1_2Schema } from "./edit-history-v1_2.schema.json";
 
 export { default as speechAnalysisSchema } from "./speech-analysis.schema.json";
 

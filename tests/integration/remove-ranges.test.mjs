@@ -103,7 +103,7 @@ test("US-309: a remove-ranges proposal renders with ramped joins on the silence 
   ).result;
   registry.validate(tool, "output", output);
   const edited = replay(timeline, {
-    schemaVersion: 1,
+    schemaVersion: "1.2.0",
     timelineId: timeline.id,
     commands: output.commands,
   });

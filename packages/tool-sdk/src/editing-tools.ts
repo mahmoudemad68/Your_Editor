@@ -6,13 +6,11 @@ import {
   TrimClip,
   SplitClip,
   applyCommand,
-  DeleteRange,
   DomainError,
   MAX_RANGE_REMOVALS,
   RANGE_REMOVAL_SOURCES,
-  planRangeRemoval,
+  proposeRangeRemoval,
   type ClipSnapshot,
-  type EditCommand,
   type RangeRemovalSource,
   type Timeline,
 } from "@editagent/domain";
@@ -184,23 +182,34 @@ const mediaOutput = obj({
     }),
   }),
 });
-const deleteRangeCommand = obj({
-  schemaVersion: { type: "integer", const: 1 },
+const requestedRanges = { type: "array", maxItems: MAX_RANGE_REMOVALS, items: rangeWithSource };
+const removeRangesCommand = obj({
+  schemaVersion: { type: "integer", const: 3 },
   id,
   timelineId: id,
-  type: { type: "string", const: "DeleteRange" },
+  type: { type: "string", const: "RemoveRanges" },
   payload: obj({
-    startUs: us,
-    endUs: us,
-    fragments: {
+    clipId: id,
+    removals: {
       type: "array",
-      maxItems: 1000,
+      minItems: 1,
+      maxItems: MAX_RANGE_REMOVALS,
       items: obj({
-        clipId: id,
-        rightClipId: id,
-        rightEffectIds: { type: "array", maxItems: 32, items: id },
+        startUs: us,
+        endUs: us,
+        fragments: {
+          type: "array",
+          maxItems: 1000,
+          items: obj({
+            clipId: id,
+            rightClipId: id,
+            rightEffectIds: { type: "array", maxItems: 32, items: id },
+          }),
+        },
+        requested: { ...requestedRanges, minItems: 1 },
       }),
     },
+    skipped: requestedRanges,
   }),
 });
 const proposalOutput = (name: ProposalToolName) => {
@@ -209,41 +218,23 @@ const proposalOutput = (name: ProposalToolName) => {
     kind: { type: "string", const: "timeline-proposal" },
     basisSha256: hash,
   };
-  if (name !== "remove_ranges")
-    return obj({
-      ...base,
-      commands: {
-        type: "array",
-        minItems: 1,
-        maxItems: 1,
-        items: command(name === "trim_video" ? "TrimClip" : "SplitClip"),
-      },
-    });
-  const requested = { type: "array", maxItems: MAX_RANGE_REMOVALS, items: rangeWithSource };
-  return obj({
-    ...base,
-    commands: {
-      type: "array",
-      minItems: 1,
-      maxItems: MAX_RANGE_REMOVALS,
-      items: deleteRangeCommand,
-    },
-    provenance: obj({
-      assetId: id,
-      wordEvidence: { type: "boolean" },
-      removed: {
-        type: "array",
-        minItems: 1,
-        maxItems: MAX_RANGE_REMOVALS,
-        items: obj({ commandId: id, startUs: us, endUs: us, requested }),
-      },
-      skipped: requested,
-    }),
+  const single = (items: Record<string, unknown>) => ({
+    type: "array",
+    minItems: 1,
+    maxItems: 1,
+    items,
   });
+  return name === "remove_ranges"
+    ? obj({
+        ...base,
+        commands: single(removeRangesCommand),
+        evidence: obj({ assetId: id, words: { type: "boolean" } }),
+      })
+    : obj({ ...base, commands: single(command(name === "trim_video" ? "TrimClip" : "SplitClip")) });
 };
 const proposalDescription = (name: ProposalToolName) =>
   name === "remove_ranges"
-    ? "Propose ripple cuts that remove source-time ranges from one video clip on every track; no media is rendered. Ranges are half-open source microseconds inside the clip, labelled silence, filler, repetition or explicit. paddingUs is kept at each end of a silence. With sourceSha256 and analysisSha256, cuts snap to persisted transcript words. Ranges that would leave a clip shorter than minimumClipUs are reported as skipped."
+    ? "Propose ripple cuts that remove source-time ranges from one video clip on every track; no media is rendered. Ranges are half-open source microseconds inside the clip, labelled silence, filler, repetition or explicit. paddingUs is kept at each end of a silence. With sourceSha256 and analysisSha256, cuts snap to persisted transcript words. One command holds every cut with the requested ranges behind it; ranges that would leave a clip shorter than minimumClipUs are listed there as skipped."
     : `Propose a validated frame-snapped ${name} timeline command; no media is rendered.`;
 function boundedSchema(value: Record<string, unknown>): JsonSchema {
   const copy = structuredClone(value);
@@ -322,11 +313,6 @@ interface RemoveRangesInput {
   readonly sourceSha256?: string;
   readonly analysisSha256?: string;
 }
-const wireRange = (r: { startUs: bigint; endUs: bigint; source: RangeRemovalSource }) => ({
-  startUs: String(r.startUs),
-  endUs: String(r.endUs),
-  source: r.source,
-});
 export class TimelineEditingTool implements ITool {
   constructor(
     private readonly name: ProposalToolName,
@@ -453,20 +439,11 @@ export class TimelineEditingTool implements ITool {
     const assetId = clip.sourceId!,
       durationUs = String(timeline.sources.find((s) => s.id === assetId)!.durationUs),
       words = await this.words(input, assetId, durationUs, context, signal);
-    let plan;
+    let command;
     try {
-      plan = planRangeRemoval({
-        clip: {
-          inPointUs: BigInt(clip.inPoint),
-          outPointUs: BigInt(clip.outPoint),
-          timelineStartUs: BigInt(clip.timelineStartUs),
-        },
-        otherClips: timeline.tracks
-          .filter((track) => ["video", "overlay", "audio"].includes(track.kind))
-          .flatMap((track) => track.clips)
-          .filter((c) => c.id !== clip.id)
-          .map((c) => ({ startUs: c.timelineStartUs, endUs: c.timelineEndUs })),
-        frameRate: timeline.composition.frameRate,
+      command = proposeRangeRemoval(timeline, {
+        commandId: context.executionId,
+        clipId: clip.id,
         ranges: input.ranges.map((r) => ({
           startUs: BigInt(r.startUs),
           endUs: BigInt(r.endUs),
@@ -475,57 +452,25 @@ export class TimelineEditingTool implements ITool {
         words,
         paddingUs: BigInt(input.paddingUs),
         minimumClipUs: BigInt(input.minimumClipUs),
+        identify: (label) => fragmentId(context.executionId, label),
       });
     } catch (error) {
       if (error instanceof DomainError) throw new ToolError("invalid_input");
       throw error;
     }
-    const commands: EditCommand[] = [],
-      removed: unknown[] = [];
-    let current = timeline;
-    // Last cut first: each window then stays valid in the caller's original coordinates.
-    for (const [index, removal] of [...plan.removals.entries()].reverse()) {
-      signal.throwIfAborted();
-      const { startUs, endUs } = removal.timeline,
-        stable = (label: string) => fragmentId(context.executionId, `remove:${index}:${label}`);
-      try {
-        const command = DeleteRange(stable("command"), timeline.id, {
-          startUs: String(startUs),
-          endUs: String(endUs),
-          fragments: current.tracks
-            .flatMap((track) => track.clips)
-            .filter((c) => c.timelineStartUs < startUs && c.timelineEndUs > endUs)
-            .map((c) => ({
-              clipId: c.id,
-              rightClipId: stable(c.id),
-              rightEffectIds: c.effects.map((e) => stable(e.id)),
-            })),
-        });
-        current = applyCommand(current, command).timeline;
-        commands.push(command);
-        removed.unshift({
-          commandId: command.id,
-          startUs: String(removal.source.startUs),
-          endUs: String(removal.source.endUs),
-          requested: removal.requested.map(wireRange),
-        });
-      } catch (error) {
-        if (error instanceof DomainError) throw new ToolError("invalid_commands");
-        throw error;
-      }
+    try {
+      applyCommand(timeline, command);
+    } catch {
+      throw new ToolError("invalid_commands");
     }
+    signal.throwIfAborted();
     return {
       output: {
         schemaVersion: 1,
         kind: "timeline-proposal",
         basisSha256: contentHash(timeline.toSnapshot()),
-        commands,
-        provenance: {
-          assetId,
-          wordEvidence: words !== null,
-          removed,
-          skipped: plan.skipped.map(wireRange),
-        },
+        commands: [command],
+        evidence: { assetId, words: words !== null },
       },
       costMicros: 0,
     };

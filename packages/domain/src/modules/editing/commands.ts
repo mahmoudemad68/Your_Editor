@@ -9,9 +9,15 @@ import {
   type CaptionTrackV1,
   type CaptionStyleV1,
 } from "./captions.js";
+import {
+  MAX_RANGE_REMOVALS,
+  RANGE_REMOVAL_SOURCES,
+  type RangeRemovalSource,
+} from "./range-removal.js";
 
+type CommandVersion = 1 | 2 | 3;
 interface Base {
-  readonly schemaVersion: 1 | 2;
+  readonly schemaVersion: CommandVersion;
   readonly id: string;
   readonly timelineId: string;
 }
@@ -19,6 +25,20 @@ export interface FragmentIds {
   clipId: string;
   rightClipId: string;
   rightEffectIds: string[];
+}
+/** A range as its requester stated it, in source-media microseconds. */
+export interface RequestedRemoval {
+  startUs: string;
+  endUs: string;
+  source: RangeRemovalSource;
+}
+/** One cut in composition microseconds, before any cut of the same command has rippled. */
+export interface RangeRemoval {
+  startUs: string;
+  endUs: string;
+  fragments: FragmentIds[];
+  /** The requests that produced this cut. */
+  requested: RequestedRemoval[];
 }
 export type EditCommand = Base &
   (
@@ -47,6 +67,15 @@ export type EditCommand = Base &
     | {
         readonly type: "DeleteRange";
         readonly payload: { startUs: string; endUs: string; fragments: FragmentIds[] };
+      }
+    | {
+        readonly type: "RemoveRanges";
+        readonly payload: {
+          clipId: string;
+          removals: RangeRemoval[];
+          /** Requests that no cut covers. */
+          skipped: RequestedRemoval[];
+        };
       }
     | { readonly type: "InsertClip"; readonly payload: { clip: ClipSnapshot } }
     | {
@@ -79,8 +108,10 @@ export interface AppliedEdit {
   readonly inverse: InverseCommand;
   readonly command: EditCommand;
 }
+/** 1.1.0 added caption commands (v2) and 1.2.0 added RemoveRanges (v3). */
+export type HistoryVersion = 1 | "1.1.0" | "1.2.0";
 export interface CommandLog {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: HistoryVersion;
   timelineId: string;
   commands: EditCommand[];
 }
@@ -89,7 +120,7 @@ export interface HistoryEntry {
   inverse: InverseCommand;
 }
 export interface CommandHistory {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: HistoryVersion;
   snapshot: TimelineSnapshot;
   entries: HistoryEntry[];
   cursor: number;
@@ -122,6 +153,53 @@ function range(start: string, end: string): void {
   if (BigInt(end) <= BigInt(start)) throw new DomainError("Command range must be positive.");
 }
 const ids = (value: unknown) => list(value).map(id);
+const fragmentIds = (value: unknown): FragmentIds[] => {
+  const fragments = list(value).map((item) => {
+    const f = object(item, ["clipId", "rightClipId", "rightEffectIds"]);
+    return {
+      clipId: id(f.clipId),
+      rightClipId: id(f.rightClipId),
+      rightEffectIds: ids(f.rightEffectIds),
+    };
+  });
+  unique(fragments.map((f) => f.clipId));
+  return fragments;
+};
+const requestedRemovals = (value: unknown): RequestedRemoval[] => {
+  const requested = list(value).map((item) => {
+    const r = object(item, ["startUs", "endUs", "source"]),
+      startUs = time(r.startUs),
+      endUs = time(r.endUs),
+      source = r.source as RangeRemovalSource;
+    range(startUs, endUs);
+    if (!RANGE_REMOVAL_SOURCES.includes(source))
+      throw new DomainError("Unknown range removal source.");
+    return { startUs, endUs, source };
+  });
+  if (requested.length > MAX_RANGE_REMOVALS)
+    throw new DomainError("Range removal provenance exceeds its explicit bound.");
+  return requested;
+};
+function commandVersion(type: unknown): CommandVersion {
+  if (type === "RemoveRanges") return 3;
+  return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
+}
+/** The oldest history version whose readers know every command in it. */
+function historyVersion(commands: readonly EditCommand[], captions = false): HistoryVersion {
+  if (commands.some((c) => c.schemaVersion === 3)) return "1.2.0";
+  return captions || commands.some((c) => c.schemaVersion === 2) ? "1.1.0" : 1;
+}
+function parseHistoryVersion(value: unknown, subject: string): HistoryVersion {
+  if (value !== 1 && value !== "1.1.0" && value !== "1.2.0")
+    throw new DomainError(`Unsupported ${subject} schema version.`);
+  return value;
+}
+function assertRecordable(version: HistoryVersion, command: EditCommand): void {
+  if (command.schemaVersion === 3 && version !== "1.2.0")
+    throw new DomainError("Range removal commands require schema 1.2.0.");
+  if (command.schemaVersion === 2 && version === 1)
+    throw new DomainError("Caption commands require schema 1.1.0.");
+}
 export function parseCommand(value: unknown): EditCommand {
   const d = object(typeof value === "string" ? JSON.parse(value) : value, [
     "schemaVersion",
@@ -130,11 +208,11 @@ export function parseCommand(value: unknown): EditCommand {
     "type",
     "payload",
   ]);
-  const timed = d.type === "AddTimedCaption" || d.type === "UpdateCaptionStyle";
-  if (d.schemaVersion !== (timed ? 2 : 1))
+  const schemaVersion = commandVersion(d.type);
+  if (d.schemaVersion !== schemaVersion)
     throw new DomainError("Unsupported command schema version.");
   const base = {
-    schemaVersion: d.schemaVersion as 1 | 2,
+    schemaVersion,
     id: id(d.id),
     timelineId: id(d.timelineId),
   };
@@ -190,16 +268,30 @@ export function parseCommand(value: unknown): EditCommand {
       const startUs = time(p.startUs),
         endUs = time(p.endUs);
       range(startUs, endUs);
-      const fragments = list(p.fragments).map((item) => {
-        const f = object(item, ["clipId", "rightClipId", "rightEffectIds"]);
-        return {
-          clipId: id(f.clipId),
-          rightClipId: id(f.rightClipId),
-          rightEffectIds: ids(f.rightEffectIds),
-        };
-      });
-      unique(fragments.map((f) => f.clipId));
+      const fragments = fragmentIds(p.fragments);
       command = { ...base, type: d.type, payload: { startUs, endUs, fragments } };
+      break;
+    }
+    case "RemoveRanges": {
+      const p = object(d.payload, ["clipId", "removals", "skipped"]);
+      const removals = list(p.removals).map((item) => {
+        const r = object(item, ["startUs", "endUs", "fragments", "requested"]),
+          startUs = time(r.startUs),
+          endUs = time(r.endUs),
+          requested = requestedRemovals(r.requested);
+        range(startUs, endUs);
+        if (!requested.length) throw new DomainError("Every removal needs its requested ranges.");
+        return { startUs, endUs, fragments: fragmentIds(r.fragments), requested };
+      });
+      if (removals.length < 1 || removals.length > MAX_RANGE_REMOVALS)
+        throw new DomainError("Range removal needs a bounded, nonempty removal list.");
+      if (removals.some((r, i) => i > 0 && BigInt(r.startUs) <= BigInt(removals[i - 1]!.endUs)))
+        throw new DomainError("Removals must be ascending, disjoint and not adjacent.");
+      command = {
+        ...base,
+        type: d.type,
+        payload: { clipId: id(p.clipId), removals, skipped: requestedRemovals(p.skipped) },
+      };
       break;
     }
     case "InsertClip": {
@@ -250,7 +342,7 @@ function make<K extends EditCommand["type"]>(
   payload: Payload<K>,
 ): EditCommand {
   return parseCommand({
-    schemaVersion: type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1,
+    schemaVersion: commandVersion(type),
     id: commandId,
     timelineId,
     type,
@@ -265,6 +357,8 @@ export const MoveClip = (id: string, timeline: string, payload: Payload<"MoveCli
   make("MoveClip", id, timeline, payload);
 export const DeleteRange = (id: string, timeline: string, payload: Payload<"DeleteRange">) =>
   make("DeleteRange", id, timeline, payload);
+export const RemoveRanges = (id: string, timeline: string, payload: Payload<"RemoveRanges">) =>
+  make("RemoveRanges", id, timeline, payload);
 export const InsertClip = (id: string, timeline: string, payload: Payload<"InsertClip">) =>
   make("InsertClip", id, timeline, payload);
 export const SetProperty = (id: string, timeline: string, payload: Payload<"SetProperty">) =>
@@ -317,6 +411,58 @@ function crop(
 function extend(snapshot: TimelineSnapshot, clip: ClipSnapshot): void {
   if (end(clip) > BigInt(snapshot.composition.durationUs))
     snapshot.composition.durationUs = String(end(clip));
+}
+/** Removes one composition window from every track and closes the gap. */
+function rippleDelete(
+  s: TimelineSnapshot,
+  p: { startUs: string; endUs: string; fragments: FragmentIds[] },
+): void {
+  const a = BigInt(p.startUs),
+    b = BigInt(p.endUs),
+    width = b - a,
+    used = new Set<string>();
+  if (b > BigInt(s.composition.durationUs))
+    throw new DomainError("Delete range exceeds composition.");
+  for (const track of s.tracks) {
+    const original = track.clips,
+      first = new Map<string, string>(),
+      last = new Map<string, string>();
+    track.clips = [];
+    for (const clip of original) {
+      const start = BigInt(clip.timelineStartUs),
+        stop = end(clip);
+      let pieces: ClipSnapshot[] = [];
+      if (stop <= a) pieces = [clip];
+      else if (start >= b) pieces = [{ ...clip, timelineStartUs: String(start - width) }];
+      else if (start < a && stop > b) {
+        const fragment = p.fragments.find((f) => f.clipId === clip.id);
+        if (!fragment) throw new DomainError("Ripple split needs explicit fragment/effect IDs.");
+        used.add(clip.id);
+        const left = crop(clip, start, a),
+          right = crop(clip, b, stop, fragment.rightClipId, fragment.rightEffectIds);
+        right.timelineStartUs = String(a);
+        pieces = [left, right];
+      } else if (start < a) pieces = [crop(clip, start, a)];
+      else if (stop > b) {
+        const right = crop(clip, b, stop);
+        right.timelineStartUs = String(a);
+        pieces = [right];
+      }
+      if (pieces.length) {
+        first.set(clip.id, pieces[0]!.id);
+        last.set(clip.id, pieces[pieces.length - 1]!.id);
+        track.clips.push(...pieces);
+      }
+    }
+    track.transitions = track.transitions.flatMap((t) => {
+      const from = original.find((c) => c.id === t.fromClipId)!,
+        join = end(from);
+      if ((join >= a && join <= b) || !last.has(t.fromClipId) || !first.has(t.toClipId)) return [];
+      return [{ ...t, fromClipId: last.get(t.fromClipId)!, toClipId: first.get(t.toClipId)! }];
+    });
+  }
+  if (used.size !== p.fragments.length) throw new DomainError("Unused ripple fragment identities.");
+  s.composition.durationUs = String(BigInt(s.composition.durationUs) - width);
 }
 export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const command = parseCommand(value);
@@ -394,56 +540,27 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       break;
     }
     case "DeleteRange": {
+      rippleDelete(s, command.payload);
+      break;
+    }
+    case "RemoveRanges": {
       const p = command.payload,
-        a = BigInt(p.startUs),
-        b = BigInt(p.endUs),
-        width = b - a,
-        used = new Set<string>();
-      if (b > BigInt(s.composition.durationUs))
-        throw new DomainError("Delete range exceeds composition.");
-      for (const track of s.tracks) {
-        const original = track.clips,
-          first = new Map<string, string>(),
-          last = new Map<string, string>();
-        track.clips = [];
-        for (const clip of original) {
-          const start = BigInt(clip.timelineStartUs),
-            stop = end(clip);
-          let pieces: ClipSnapshot[] = [];
-          if (stop <= a) pieces = [clip];
-          else if (start >= b) pieces = [{ ...clip, timelineStartUs: String(start - width) }];
-          else if (start < a && stop > b) {
-            const fragment = p.fragments.find((f) => f.clipId === clip.id);
-            if (!fragment)
-              throw new DomainError("Ripple split needs explicit fragment/effect IDs.");
-            used.add(clip.id);
-            const left = crop(clip, start, a),
-              right = crop(clip, b, stop, fragment.rightClipId, fragment.rightEffectIds);
-            right.timelineStartUs = String(a);
-            pieces = [left, right];
-          } else if (start < a) pieces = [crop(clip, start, a)];
-          else if (stop > b) {
-            const right = crop(clip, b, stop);
-            right.timelineStartUs = String(a);
-            pieces = [right];
-          }
-          if (pieces.length) {
-            first.set(clip.id, pieces[0]!.id);
-            last.set(clip.id, pieces[pieces.length - 1]!.id);
-            track.clips.push(...pieces);
-          }
-        }
-        track.transitions = track.transitions.flatMap((t) => {
-          const from = original.find((c) => c.id === t.fromClipId)!,
-            join = end(from);
-          if ((join >= a && join <= b) || !last.has(t.fromClipId) || !first.has(t.toClipId))
-            return [];
-          return [{ ...t, fromClipId: last.get(t.fromClipId)!, toClipId: first.get(t.toClipId)! }];
-        });
-      }
-      if (used.size !== p.fragments.length)
-        throw new DomainError("Unused ripple fragment identities.");
-      s.composition.durationUs = String(BigInt(s.composition.durationUs) - width);
+        { clip } = locate(s, p.clipId),
+        start = BigInt(clip.timelineStartUs),
+        stop = end(clip);
+      if (!clip.sourceId) throw new DomainError("Range removal needs a media clip.");
+      if (p.removals.some((r) => BigInt(r.startUs) < start || BigInt(r.endUs) > stop))
+        throw new DomainError("Removal is outside its clip.");
+      if (
+        [...p.removals.flatMap((r) => r.requested), ...p.skipped].some(
+          (r) =>
+            BigInt(r.startUs) < BigInt(clip.inPoint) || BigInt(r.endUs) > BigInt(clip.outPoint),
+        )
+      )
+        throw new DomainError("Requested range is outside its clip.");
+      // Last first: the earlier removals keep their coordinates, and a clip that several removals
+      // split keeps its ID on the leftmost piece, so fragments always name original clips.
+      for (const removal of [...p.removals].reverse()) rippleDelete(s, removal);
       break;
     }
   }
@@ -483,8 +600,7 @@ export function parseCommandLog(value: unknown): CommandLog {
     "timelineId",
     "commands",
   ]);
-  if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-    throw new DomainError("Unsupported log schema version.");
+  const schemaVersion = parseHistoryVersion(d.schemaVersion, "log");
   const commands = list(d.commands);
   if (commands.length > 1000) throw new DomainError("Command log exceeds its explicit bound.");
   const parsed = commands.map((command, index) => {
@@ -494,8 +610,7 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: malformed command.`);
     }
   });
-  if (d.schemaVersion === 1 && parsed.some((c) => c.schemaVersion === 2))
-    throw new DomainError("Caption commands require log 1.1.0.");
+  for (const command of parsed) assertRecordable(schemaVersion, command);
   const timelineId = id(d.timelineId),
     seen = new Set<string>();
   parsed.forEach((command, index) => {
@@ -503,7 +618,7 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: command identity differs.`);
     seen.add(command.id);
   });
-  return freeze({ schemaVersion: d.schemaVersion as 1 | "1.1.0", timelineId, commands: parsed });
+  return freeze({ schemaVersion, timelineId, commands: parsed });
 }
 export function replay(snapshot: Timeline | TimelineSnapshot, log: unknown): Timeline {
   let current = snapshot instanceof Timeline ? snapshot : Timeline.restore(snapshot);
@@ -574,7 +689,7 @@ export class CommandBus {
   }
   commandLog(): CommandLog {
     return freeze({
-      schemaVersion: this.entries.some((e) => e.command.schemaVersion === 2) ? "1.1.0" : 1,
+      schemaVersion: historyVersion(this.entries.map((e) => e.command)),
       timelineId: this.current.id,
       commands: this.entries.slice(0, this.cursor).map((e) => e.command),
     });
@@ -585,11 +700,10 @@ export class CommandBus {
   serializeHistory(): string {
     return JSON.stringify(
       canonical({
-        schemaVersion:
-          this.entries.some((e) => e.command.schemaVersion === 2) ||
-          this.baseline.captionsV1?.length
-            ? "1.1.0"
-            : 1,
+        schemaVersion: historyVersion(
+          this.entries.map((e) => e.command),
+          Boolean(this.baseline.captionsV1?.length),
+        ),
         snapshot: this.baseline,
         entries: this.entries,
         cursor: this.cursor,
@@ -605,14 +719,13 @@ export class CommandBus {
       "cursor",
       "maxEntries",
     ]);
-    if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-      throw new DomainError("Unsupported history schema version.");
+    const schemaVersion = parseHistoryVersion(d.schemaVersion, "history");
     const bus = new CommandBus(Timeline.restore(d.snapshot), numeric(d.maxEntries, 1, 1000, true)),
       entries = list(d.entries);
     if (entries.length > bus.maxEntries)
       throw new DomainError("History exceeds its explicit bound.");
     const cursor = numeric(d.cursor, 0, entries.length, true);
-    if (d.schemaVersion === 1 && bus.baseline.captionsV1?.length)
+    if (schemaVersion === 1 && bus.baseline.captionsV1?.length)
       throw new DomainError("Caption history requires schema 1.1.0.");
     let current = bus.current;
     const checked: HistoryEntry[] = [];
@@ -620,8 +733,7 @@ export class CommandBus {
       try {
         const e = object(entries[index], ["command", "inverse"]),
           applied = applyCommand(current, e.command);
-        if (d.schemaVersion === 1 && applied.command.schemaVersion === 2)
-          throw new DomainError("Caption history requires schema 1.1.0.");
+        assertRecordable(schemaVersion, applied.command);
         const before = applyInverse(applied.timeline, e.inverse);
         if (JSON.stringify(before.toSnapshot()) !== JSON.stringify(current.toSnapshot()))
           throw new DomainError("History inverse differs.");

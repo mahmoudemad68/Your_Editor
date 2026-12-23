@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CommandBus, Timeline, parseCommand, replay } from "@editagent/domain";
+import { CommandBus, Timeline, parseCommand, replay, type EditCommand } from "@editagent/domain";
 import { ToolRegistry } from "./registry.js";
 import { ToolExecutor } from "./executor.js";
 import { ToolError } from "./validation.js";
@@ -183,13 +183,9 @@ test("editing tools reject hostile fields, wrong types, protocols and invalid ti
 
 interface RemovalOutput {
   basisSha256: string;
-  provenance: {
-    assetId: string;
-    wordEvidence: boolean;
-    removed: { commandId: string; startUs: string; endUs: string; requested: unknown[] }[];
-    skipped: unknown[];
-  };
+  evidence: { assetId: string; words: boolean };
 }
+type RemoveRangesCommand = Extract<EditCommand, { type: "RemoveRanges" }>;
 /** A 10 s, 25 fps clip whose effect and full-length music track must survive the ripple. */
 const removalSnapshot = () => {
   const value = structuredClone(snapshot);
@@ -282,10 +278,14 @@ test("remove-ranges proposes undoable ripple cuts with per-range provenance", as
   assert.equal(result.record.outcome, "succeeded");
   assert.equal(result.record.costMicros, 0);
   assert.equal(audit.rows.size, 1);
-  assert.equal(output.provenance.assetId, ids.tool);
-  assert.equal(output.provenance.wordEvidence, true);
+  assert.deepEqual(output.evidence, { assetId: ids.tool, words: true });
+  // One command carries every cut and its provenance, so stored history has both.
+  assert.equal(result.commands.length, 1);
+  const command = result.commands[0] as RemoveRangesCommand;
+  assert.equal(command.type, "RemoveRanges");
+  assert.equal(command.id, result.record.id);
   assert.deepEqual(
-    output.provenance.removed.map(({ startUs, endUs, requested }) => ({
+    command.payload.removals.map(({ startUs, endUs, requested }) => ({
       startUs,
       endUs,
       requested,
@@ -297,14 +297,10 @@ test("remove-ranges proposes undoable ripple cuts with per-range provenance", as
     ],
   );
   // The padded silence would be empty, so it is reported rather than silently ignored.
-  assert.deepEqual(output.provenance.skipped, [ranges[4]]);
-  assert.deepEqual(
-    output.provenance.removed.map((r) => r.commandId).reverse(),
-    result.commands.map((c) => c.id),
-  );
+  assert.deepEqual(command.payload.skipped, [ranges[4]]);
 
   const bus = new CommandBus(timeline);
-  for (const command of result.commands) bus.apply(command);
+  bus.apply(command);
   const edited = bus.timeline.toSnapshot();
   assert.equal(edited.composition.durationUs, "7360000");
   assert.deepEqual(edited.sources, removalSnapshot().sources);
@@ -320,17 +316,18 @@ test("remove-ranges proposes undoable ripple cuts with per-range provenance", as
     );
   }
   assert.ok(edited.tracks[0]!.clips.every((c) => c.effects[0]!.value === -3));
-  while (bus.canUndo) bus.undo();
+  bus.undo();
+  assert.equal(bus.canUndo, false);
   assert.deepEqual(bus.timeline.toSnapshot(), timeline.toSnapshot());
-  while (bus.canRedo) bus.redo();
+  bus.redo();
   assert.deepEqual(bus.timeline.toSnapshot(), edited);
 });
 test("remove-ranges works without a transcript and says so", async () => {
   const result = await removal(removalInput()).run(),
-    { provenance } = result.output as RemovalOutput;
-  assert.equal(provenance.wordEvidence, false);
+    { evidence } = result.output as RemovalOutput;
+  assert.equal(evidence.words, false);
   assert.deepEqual(
-    provenance.removed.map((r) => [r.startUs, r.endUs]),
+    (result.commands[0] as RemoveRangesCommand).payload.removals.map((r) => [r.startUs, r.endUs]),
     [["4080000", "4920000"]],
   );
 });
