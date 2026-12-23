@@ -41,8 +41,18 @@ export const draftKey = (userId: string) => `editagent.new-project-draft:${userI
 
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+/** Browser policy can block storage so that reading the property itself throws. */
+export function browserDraftStorage(): DraftStorage | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
 /** Reads a draft, or null when there is none or it does not have the expected shape. */
-export function readDraft(storage: DraftStorage, userId: string): NewProjectDraft | null {
+export function readDraft(storage: DraftStorage | null, userId: string): NewProjectDraft | null {
+  if (!storage) return null;
   try {
     const value = JSON.parse(storage.getItem(draftKey(userId)) ?? "null") as Partial<
       Record<keyof NewProjectDraft, unknown>
@@ -77,10 +87,11 @@ export function readDraft(storage: DraftStorage, userId: string): NewProjectDraf
 
 /** Best effort: the wizard keeps working when storage is full or blocked. */
 export function writeDraft(
-  storage: DraftStorage,
+  storage: DraftStorage | null,
   userId: string,
   draft: NewProjectDraft | null,
 ): void {
+  if (!storage) return;
   try {
     if (draft === null || JSON.stringify(draft) === JSON.stringify(EMPTY_DRAFT))
       storage.removeItem(draftKey(userId));

@@ -7,6 +7,7 @@ import { ANALYSIS_MEDIA, analysisFixture } from "../analysis-test-fixture";
 import { RUN_ID, RUN_PROJECT, RUN_TIMELINE } from "../agent-run-test-fixture";
 import type { AgentPort, AgentPromptRequest } from "../contracts/agent-port";
 import { AVAILABLE, unavailable } from "../contracts/capability-outcome";
+import type { InspectionJob } from "../job-contract";
 import { liveProject, liveTransports, readyVideo } from "../live-transports-test-fixture";
 import { messagesFor } from "../presentation/i18n";
 import { NewProjectWizard } from "../presentation/new-project";
@@ -207,6 +208,76 @@ test("a draft is restored for its owner, and discarding it starts over", async (
   assert.equal(window.localStorage.getItem(draftKey(USER)), null);
 });
 
+for (const blocked of ["storage object", "storage method"] as const)
+  test(`the wizard keeps the draft in memory when a ${blocked} throws`, async () => {
+    const original = Object.getOwnPropertyDescriptor(window, "localStorage");
+    const deny = () => {
+      throw new DOMException("Access is denied for this document.", "SecurityError");
+    };
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get:
+        blocked === "storage object"
+          ? deny
+          : () => ({ getItem: deny, setItem: deny, removeItem: deny }),
+    });
+    try {
+      const paths = open(
+        liveTransports({
+          ...library(readyVideo({ id: ANALYSIS_MEDIA })),
+          projects: created,
+          loadAnalysis: analysed,
+        }),
+        { agent: planner([]) },
+      );
+      await fill();
+      assert.ok(document.querySelector("dl")!.textContent!.includes(PROMPT));
+      fireEvent.click(screen.getByRole("button", { name: copy.create }));
+      await screen.findByText(copy.ready);
+      fireEvent.click(screen.getByRole("button", { name: copy.startRun }));
+      await waitFor(() => assert.deepEqual(paths, [`/projects/${RUN_PROJECT}/runs/${RUN_ID}`]));
+    } finally {
+      cleanup();
+      if (original) Object.defineProperty(window, "localStorage", original);
+      else Reflect.deleteProperty(window, "localStorage");
+    }
+  });
+
+test("a restored draft cannot be discarded while its project is being created", async () => {
+  open(liveTransports());
+  await fill();
+  cleanup();
+  let finish!: (result: Awaited<ReturnType<typeof created.createProject>>) => void;
+  open(
+    liveTransports({
+      projects: { createProject: () => new Promise((resolve) => (finish = resolve)) },
+    }),
+  );
+  const discard = await screen.findByRole("button", { name: copy.discardDraft });
+  assert.equal((discard as HTMLButtonElement).disabled, false);
+  fireEvent.click(screen.getByRole("button", { name: copy.create }));
+  assert.equal((discard as HTMLButtonElement).disabled, true);
+  fireEvent.click(discard);
+  await act(async () => finish({ ok: true, data: liveProject() }));
+  await step(4);
+  const saved = readDraft(window.localStorage, USER);
+  assert.equal(saved?.projectId, RUN_PROJECT);
+  assert.equal(saved?.prompt, PROMPT, "the created project keeps its own draft");
+});
+
+test("a failed creation lets a restored draft be discarded again", async () => {
+  open(liveTransports());
+  await fill();
+  cleanup();
+  open(liveTransports());
+  await screen.findByText(copy.draftRestored);
+  fireEvent.click(screen.getByRole("button", { name: copy.create }));
+  await screen.findByText(copy.createError);
+  fireEvent.click(screen.getByRole("button", { name: copy.discardDraft }));
+  await step(0);
+  assert.equal(window.localStorage.getItem(draftKey(USER)), null);
+});
+
 test("with a planner the run waits for the analysis, then starts with the whole brief", async () => {
   const requests: AgentPromptRequest[] = [];
   let analysis: LiveTransports["loadAnalysis"] = async () => ({
@@ -298,6 +369,75 @@ test("footage that cannot be processed blocks the start and links to its details
     "true",
   );
 });
+
+for (const language of ["en", "ar"] as const)
+  test(`an inspection that ran out of retries is shown as failed (${language})`, async () => {
+    const text = messagesFor(language).newProject;
+    window.localStorage.setItem(
+      draftKey(USER),
+      JSON.stringify({
+        step: 3,
+        name: "Launch",
+        prompt: PROMPT,
+        brief: { platform: "reels", aspectRatio: "9:16", durationSeconds: 30 },
+        projectId: RUN_PROJECT,
+      }),
+    );
+    const events = new Set<Parameters<LiveTransports["jobEvents"]["subscribe"]>[1]>();
+    const reads: string[][] = [];
+    let job: InspectionJob = {
+      jobId: RUN_ID,
+      jobType: "media.inspect",
+      status: "Retrying",
+      attempt: 2,
+      reason: null,
+      createdAt: "1700000000000",
+      updatedAt: "1700000000000",
+      sequence: 4,
+    };
+    open(
+      liveTransports({
+        // An operational failure never updates the media row: only the job records it.
+        ...library(
+          readyVideo({
+            id: ANALYSIS_MEDIA,
+            validationStatus: "pending",
+            inspectionStatus: "pending",
+            previews: { proxy: false, poster: false, sprite: false },
+          }),
+        ),
+        jobs: {
+          ...liveTransports().jobs,
+          snapshot: async (project, media) => {
+            reads.push([project, media]);
+            return job;
+          },
+        },
+        jobEvents: {
+          subscribe(_project, listener) {
+            events.add(listener);
+            return () => void events.delete(listener);
+          },
+        },
+      }),
+      { agent: planner([]), language },
+    );
+    await screen.findByText(text.waitingPrepare);
+    assert.equal(screen.queryByRole("link", { name: text.openMedia }), null);
+
+    job = { ...job, status: "Failed", attempt: 3, reason: "processing_failed", sequence: 6 };
+    await act(async () => {
+      for (const listener of events) listener.event({ kind: "state" } as never);
+    });
+    await screen.findByText(text.mediaFailed);
+    assert.ok(screen.getByText(text.checkStatus.failed));
+    assert.equal(
+      screen.getByRole("link", { name: text.openMedia }).getAttribute("href"),
+      `/projects/${RUN_PROJECT}/media/${ANALYSIS_MEDIA}`,
+    );
+    assert.ok(reads.length > 0);
+    assert.ok(reads.every((read) => read.join() === [RUN_PROJECT, ANALYSIS_MEDIA].join()));
+  });
 
 test("a saved project continues with its footage, and a deleted one can be replaced", async () => {
   const saved = JSON.stringify({

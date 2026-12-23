@@ -34,7 +34,7 @@ const WAITING: FootageReadiness = {
  * slow poll covers analysis jobs and gaps in the event stream.
  */
 export function useFootageReadiness(projectId: string, mediaId: string | null) {
-  const { media, analysis, jobEvents } = useWorkspace();
+  const { media, analysis, jobs, jobEvents } = useWorkspace();
   const [readiness, setReadiness] = useState(WAITING);
   const refresh = useRef<() => void>(() => undefined);
 
@@ -63,7 +63,13 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
         setReadiness(next);
         return false;
       }
-      const prepared = mediaReadiness(selected);
+      // The row stays pending when inspection runs out of retries; only its job records that.
+      const job =
+        selected.inspectionStatus === "completed" || selected.validationStatus === "rejected"
+          ? null
+          : await jobs.snapshot(projectId, selected.id, signal);
+      if (signal.aborted) return true;
+      const prepared = mediaReadiness(selected, job);
       if (prepared !== "ready") {
         setReadiness({
           ...next,
@@ -117,7 +123,7 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
       clearTimeout(timer);
       stop();
     };
-  }, [analysis, jobEvents, media, mediaId, projectId]);
+  }, [analysis, jobEvents, jobs, media, mediaId, projectId]);
 
   // A newly chosen video is not ready until it has been read itself.
   const chosen =

@@ -20,6 +20,7 @@ import {
   PLATFORMS,
   PLATFORM_ASPECT,
   PROMPT_LIMIT,
+  browserDraftStorage,
   readDraft,
   writeDraft,
   type NewProjectDraft,
@@ -71,14 +72,14 @@ export function NewProjectWizard({
 
   useEffect(() => {
     if (userId === null || owner === userId) return;
-    const saved = readDraft(window.localStorage, userId);
+    const saved = readDraft(browserDraftStorage(), userId);
     setDraft(saved ?? EMPTY_DRAFT);
     setRestored(saved !== null);
     setCreated(null);
     setOwner(userId);
   }, [owner, userId]);
   useEffect(() => {
-    if (owner !== null) writeDraft(window.localStorage, owner, draft);
+    if (owner !== null) writeDraft(browserDraftStorage(), owner, draft);
   }, [draft, owner]);
 
   const footage = draft.projectId !== null;
@@ -151,7 +152,7 @@ export function NewProjectWizard({
   const started = useCallback(
     (runId: string) => {
       const { projectId } = draft;
-      if (owner !== null) writeDraft(window.localStorage, owner, null);
+      if (owner !== null) writeDraft(browserDraftStorage(), owner, null);
       navigate(`/projects/${encodeURIComponent(projectId!)}/runs/${encodeURIComponent(runId)}`);
     },
     [draft, navigate, owner],
@@ -176,7 +177,8 @@ export function NewProjectWizard({
         />
         {restored && (
           <Banner role="status" title={copy.draftRestored}>
-            <Button size="sm" className="mt-ui-8" onClick={discard}>
+            {/* A project that is still being created would attach itself to the emptied draft. */}
+            <Button size="sm" className="mt-ui-8" disabled={pending} onClick={discard}>
               {footage ? copy.startAnother : copy.discardDraft}
             </Button>
           </Banner>
