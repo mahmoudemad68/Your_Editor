@@ -107,6 +107,54 @@ test("PCM chunk boundaries, exact buckets, dBFS energy and normalized peaks", ()
   assert.deepEqual(curve.waveformPeaks[0], { atUs: "0", minimum: -0.5, maximum: 0.5 });
   assert.throws(() => new PcmBuckets(8000, 100000n, 1000000n).finish());
 });
+/** Lines in the format FFmpeg 7.1.5 prints; the first line of each second opens a point. */
+const gapLine = (t: string, shortTerm: string) =>
+  `[Parsed_ebur128_1 @ 0x1] t: ${t.padEnd(10)} TARGET:-23 LUFS    M:-142.8 S:${shortTerm.padStart(6)}     I:  -9.1 LUFS       LRA:   6.3 LU  FTPK:  -inf dBFS  TPK:  -6.0 dBFS`;
+const gapSummary = (integrated = "-9.2", range = "8.8", peak = "-6.0") =>
+  `[Parsed_ebur128_1 @ 0x1] Summary:\n\n  Integrated loudness:\n    I:         ${integrated} LUFS\n    Threshold: -19.2 LUFS\n\n  Loudness range:\n    LRA:         ${range} LU\n    Threshold: -30.5 LUFS\n\n  True peak:\n    Peak:       ${peak} dBFS\n`;
+test("silent short-term loudness takes the contract floor; any other bad token fails", () => {
+  const log = [
+    gapLine("9.099979", "-14.3"),
+    gapLine("9.999979", "-60.5"),
+    gapLine("10.099979", "nan"),
+    gapLine("10.199979", "nan"),
+    gapLine("11.099979", "-inf"),
+    gapLine("12.099979", "-120.7"),
+    gapLine("13.099979", "-23.8"),
+    gapSummary(),
+  ].join("\n");
+  assert.deepEqual(parseLoudness(log, 14000000n), {
+    loudness: { integratedLufs: -9.2, loudnessRangeLu: 8.8, truePeakDbtp: -6 },
+    shortTermLoudness: [
+      { atUs: "9099979", lufs: -14.3 },
+      { atUs: "10099979", lufs: -200 },
+      { atUs: "11099979", lufs: -200 },
+      { atUs: "12099979", lufs: -120.7 },
+      { atUs: "13099979", lufs: -23.8 },
+    ],
+  });
+  for (const token of [
+    ...["NaN", "NAN", "-nan", "nan0", "nan(0x1)", "0nan", "nan,", "null"],
+    ...["inf", "+inf", "-INF", "-Infinity", "--inf", "-inf0"],
+    ...["1e3", "0x10", "+5", "-", ".5", "-23,1", "101", "-200.1"],
+  ])
+    assert.throws(
+      () => parseLoudness([gapLine("0.099979", token), gapSummary()].join("\n"), 1000000n),
+      /EBU R128 measurement/,
+      token,
+    );
+  // The summary is gated, so a nonfinite value there is never silence. Only the peak has -inf.
+  for (const summary of [
+    ...["nan", "-nan", "-inf", "inf"].map((value) => gapSummary(value)),
+    ...["nan", "-inf", "inf"].map((value) => gapSummary("-9.2", value)),
+    ...["nan", "-nan", "inf"].map((value) => gapSummary("-9.2", "8.8", value)),
+  ])
+    assert.throws(
+      () => parseLoudness([gapLine("0.099979", "nan"), summary].join("\n"), 1000000n),
+      /EBU R128 measurement/,
+      summary,
+    );
+});
 function filterGain(b: number[], a: number[], frequency: number): number {
   const omega = (2 * Math.PI * frequency) / 48000;
   const magnitude = (coeffs: number[]) => {
@@ -245,6 +293,45 @@ test("real FFmpeg calibrated loudness, schema integration, repeatability and kno
       });
       assert.equal(output.data.energyCurve!.length, 10);
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+test("real FFmpeg measures sound around a 6-second gap of digital silence", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "audio-analysis-gap-"));
+  try {
+    const filePath = path.join(directory, "gap.wav");
+    const analyzer = new FFmpegAudioAnalyzer();
+    let floored = 0;
+    // Whether the rounding error falls below zero depends on the samples, so try three lead-ins.
+    for (const lead of [4, 5, 7]) {
+      const bytes = wav(lead + 8, (n) =>
+        n >= lead * 48000 && n < (lead + 6) * 48000
+          ? 0
+          : 0.1 * Math.sin((2 * Math.PI * 1000 * n) / 48000),
+      );
+      await writeFile(filePath, bytes);
+      const { data } = await analyzer.analyze({
+        filePath,
+        durationUs: BigInt(lead + 8) * 1000000n,
+        sourceSha256: digest(bytes),
+        inputSha256: digest(bytes),
+        inputArtifactId: "silent-gap",
+      });
+      assert.equal(data.silence!.length, 1);
+      assert.ok(Math.abs(data.loudness!.integratedLufs! - referenceLufs) <= 0.5);
+      // From three seconds into the gap to its end, the 3-second window holds only silence. Select
+      // by time: FFmpeg 6 can round a second's last line up into the next second.
+      const points = data.shortTermLoudness!.map(({ atUs, lufs }) => ({ at: Number(atUs), lufs }));
+      const silent = points.filter(
+        ({ at }) => at > (lead + 3.05) * 1000000 && at <= (lead + 6) * 1000000,
+      );
+      assert.ok(silent.length >= 2 && silent.every(({ lufs }) => lufs >= -200 && lufs < -100));
+      assert.ok(points.filter(({ at }) => at < lead * 1000000).at(-1)!.lufs > -30);
+      assert.ok(points.at(-1)!.lufs > -30);
+      floored += silent.filter(({ lufs }) => lufs === -200).length;
+    }
+    assert.ok(floored > 0, "FFmpeg printed no nan, so this test no longer covers the defect");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

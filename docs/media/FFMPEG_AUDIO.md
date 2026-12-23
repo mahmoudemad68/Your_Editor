@@ -103,7 +103,10 @@ and reject this field. Exact-version readers, dispatch and pure 1.0.0 → 1.1.0 
 are documented in [the contract](../contracts/media-analysis.md). The analyzer exports
 `AUDIO_ANALYSIS_SCHEMA_VERSION = "1.1.0"` for producers assembling its section into a root
 document. Unknown versions and fields fail closed. Digital-silence true peak (-infinity mathematically) uses the documented -200 dBTP
-floor. Other nonfinite/missing measurements fail.
+floor. So does a short-term point that FFmpeg prints as `nan` or `-inf`: after sound leaves the
+3-second window, digital silence can leave the filter's running energy sum a rounding error below
+zero. Silence with no such error reads about -120.7 LUFS, so files with silence can hold both
+values. Other nonfinite/missing measurements fail, including `nan` in the summary.
 
 PCM is streamed as mono float32 at the configured rate (FFmpeg's deterministic downmix
 and resampling). No complete decoded audio is loaded. RMS and waveform buckets use a

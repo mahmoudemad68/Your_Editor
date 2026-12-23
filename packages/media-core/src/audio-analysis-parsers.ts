@@ -58,6 +58,14 @@ function measurement(text: string | undefined, min: number, max: number): number
     throw new Error("Invalid EBU R128 measurement.");
   return number;
 }
+/**
+ * FFmpeg keeps a running 3-second energy sum. Once sound leaves the window, digital silence can
+ * leave that sum a rounding error below zero, printed as `nan`; a sum of zero prints `-inf`. Both
+ * mean silence: canonical floor -200 LUFS. The summary is gated and never needs this.
+ */
+function shortTermLufs(text: string | undefined): number {
+  return text === "nan" || text === "-inf" ? -200 : measurement(text, -200, 100);
+}
 export interface LoudnessSummary {
   integratedLufs: number;
   loudnessRangeLu: number;
@@ -93,7 +101,7 @@ export function parseLoudness(
     if (at < 0n || at > durationUs) throw new Error("Invalid short-term time.");
     const bucket = at / 1000000n;
     if (bucket !== lastBucket) {
-      shortTermLoudness.push({ atUs: at.toString(), lufs: measurement(match[2], -200, 100) });
+      shortTermLoudness.push({ atUs: at.toString(), lufs: shortTermLufs(match[2]) });
       lastBucket = bucket;
     }
   }
