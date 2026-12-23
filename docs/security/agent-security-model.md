@@ -33,6 +33,8 @@ The final render is a step of the trusted orchestrator, not a tool. The model ca
 
 `REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
 
+The list names an argument by its path, such as `/clips/*/assetId`, where `*` stands for an array index. A property name that contains `/` or is `*` could spell the path of another argument and hide behind its review, so the review refuses every schema with such a name.
+
 A call can refer to an asset in three ways: as its resource, as an argument, or through a clip or caption. All three are resolved to asset IDs, and each asset has to pass two checks:
 
 1. It is in the run's `assetIds`, the sources of the frozen timeline.

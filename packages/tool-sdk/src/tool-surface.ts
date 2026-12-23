@@ -150,17 +150,24 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
       );
   }
 }
-/** Every node that is not a closed object or an array, so no argument type is skipped. */
-function valueArguments(
-  node: JsonSchema,
-  path = "",
-  found = new Map<string, JsonSchema>(),
-): ReadonlyMap<string, JsonSchema> {
-  if (node.type !== "object" && node.type !== "array") found.set(path, node);
-  for (const [key, child] of Object.entries((node.properties ?? {}) as Record<string, JsonSchema>))
-    valueArguments(child, `${path}/${key}`, found);
-  if (node.items) valueArguments(node.items as JsonSchema, `${path}/*`, found);
-  return found;
+/** Every node that is not a closed object or an array, so no argument type is skipped. A path is
+ * unambiguous only while no property name holds `/` or is `*`. A name like that can spell the path
+ * of a reviewed argument and hide behind it, so it is collected and never reviewed. */
+function schemaArguments(schema: JsonSchema) {
+  const values = new Map<string, JsonSchema>();
+  const ambiguous: string[] = [];
+  const visit = (node: JsonSchema, path: string): void => {
+    if (node.type !== "object" && node.type !== "array") values.set(path, node);
+    for (const [name, child] of Object.entries(
+      (node.properties ?? {}) as Record<string, JsonSchema>,
+    )) {
+      if (name === "*" || name.includes("/")) ambiguous.push(`${path}/${name}`);
+      visit(child, `${path}/${name}`);
+    }
+    if (node.items) visit(node.items as JsonSchema, `${path}/*`);
+  };
+  visit(schema, "");
+  return { values, ambiguous };
 }
 /** Reasons why a registered tool is outside the reviewed surface. Empty means reviewed. */
 export function reviewTool(tool: RegisteredTool): readonly string[] {
@@ -173,7 +180,8 @@ export function reviewTool(tool: RegisteredTool): readonly string[] {
     problems.push(`${key}: permissions differ from the review`);
   if (m.mutating !== reviewed.mutating || tool.binding.mode !== reviewed.mode)
     problems.push(`${key}: effect or binding differs from the review`);
-  const actual = valueArguments(m.inputSchema);
+  const { values: actual, ambiguous } = schemaArguments(m.inputSchema);
+  for (const path of ambiguous) problems.push(`${key}: ${path} has an ambiguous property name`);
   for (const [path, node] of actual) {
     const kind = Object.hasOwn(reviewed.arguments, path) ? reviewed.arguments[path] : undefined;
     if (!kind) problems.push(`${key}: ${path} is an unreviewed argument`);
