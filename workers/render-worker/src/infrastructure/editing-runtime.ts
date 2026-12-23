@@ -7,6 +7,7 @@ import {
   registerEditingTools,
   editingToolManifests,
   PostgresToolAuthority,
+  PostgresCaptionEvidence,
   PostgresToolAuditRepository,
   PostgresRemoteCallStore,
   QueueToolDispatcher,
@@ -36,13 +37,13 @@ export function createEditingRuntime(
   const timelines = new EditingTimelines(pool),
     authority = new PostgresToolAuthority(pool, (project, id) => timelines.load(project, id));
   const registry = new ToolRegistry();
-  registerEditingTools(registry, authority, options.costMicros);
+  registerEditingTools(registry, authority, options.costMicros, new PostgresCaptionEvidence(pool));
   const audit = new PostgresToolAuditRepository(pool, options.projectBudgetMicros),
     calls = new PostgresRemoteCallStore(pool),
     jobs = new PostgresJobRepository(pool);
   const implementations = new Map(
     editingToolManifests(options.costMicros)
-      .slice(2)
+      .filter((m) => !m.mutating)
       .map((m) => [
         `${m.name}@${m.version}`,
         new MediaEditingTool(
