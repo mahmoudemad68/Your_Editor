@@ -99,9 +99,8 @@ function withPostCommitDelay(
     isSessionLive: (sessionId, userId, now) => inner.isSessionLive(sessionId, userId, now),
     writeWhileLive: (sessionId, userId, now, write) =>
       inner.writeWhileLive(sessionId, userId, now, write),
-    endOwnedSession: (sessionId, userId, now) => inner.endOwnedSession(sessionId, userId, now),
-    endSession: (sessionId, now, presentedSecretHash) =>
-      inner.endSession(sessionId, now, presentedSecretHash),
+    endOwnedSession: (...args) => inner.endOwnedSession(...args),
+    endSession: (...args) => inner.endSession(...args),
     rotate: async (
       sessionId: string,
       now: bigint,

@@ -107,16 +107,27 @@ export interface RefreshSessionRepository {
    * Revokes an account's session and every replacement rotated from it, for a
    * caller that proved the session with a verified access token. It takes the
    * same account lock as rotation, so a concurrent replacement is not missed.
+   *
+   * `remainingMs` is the time the caller still has for waiting. The store reads it
+   * before each wait, never waits for longer, and once it runs out throws with
+   * nothing revoked. Without it only the store's own limits apply.
    */
-  endOwnedSession(sessionId: string, userId: UserId, now: bigint): Promise<void>;
+  endOwnedSession(
+    sessionId: string,
+    userId: UserId,
+    now: bigint,
+    remainingMs?: () => number,
+  ): Promise<void>;
   /**
    * Revokes the presented session and every replacement rotated from it.
    * The account row is locked before the session rows, matching rotation.
+   * `remainingMs` is as for `endOwnedSession`.
    */
   endSession(
     sessionId: string,
     now: bigint,
     presentedSecretHash: string,
+    remainingMs?: () => number,
   ): Promise<"ended" | "rejected">;
   /**
    * Consumes an active refresh session at most once and inserts its replacement

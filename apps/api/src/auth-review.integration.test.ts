@@ -6,6 +6,7 @@ import "reflect-metadata";
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
 import { performance } from "node:perf_hooks";
+import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import { instant, type Instant, type JobEvent } from "@editagent/domain";
@@ -398,6 +399,21 @@ test("PostgreSQL sign-out and refresh reuse that cannot get their lock are a 503
   }
 });
 
+/** The access token of one session with the refresh token of another. A sign-out ends both. */
+function withRefreshTokenOf(
+  access: ReturnType<typeof sessionOf>,
+  refresh: ReturnType<typeof sessionOf>,
+): ReturnType<typeof sessionOf> {
+  const isRefresh = (pair: string) => pair.startsWith("editagent_refresh=");
+  return {
+    cookie: [
+      ...access.cookie.split("; ").filter((pair) => !isRefresh(pair)),
+      ...refresh.cookie.split("; ").filter(isRefresh),
+    ].join("; "),
+    csrf: access.csrf,
+  };
+}
+
 /** Calls the auth routes as a browser with a cookie jar does. */
 function authClient(base: string) {
   type Session = ReturnType<typeof sessionOf>;
@@ -473,14 +489,7 @@ test("PostgreSQL sign-out that ended only the access token's session is a 503 an
   try {
     const access = await authenticate("register", "access@example.test");
     const refresh = await authenticate("register", "refresh@example.test");
-    // The two tokens name sessions of two accounts, so each transaction ends one.
-    const both = {
-      cookie: [
-        ...access.cookie.split("; ").filter((pair) => !pair.startsWith("editagent_refresh=")),
-        ...refresh.cookie.split("; ").filter((pair) => pair.startsWith("editagent_refresh=")),
-      ].join("; "),
-      csrf: access.csrf,
-    };
+    const both = withRefreshTokenOf(access, refresh);
     await holder.query("BEGIN");
     await holder.query("SELECT id FROM users WHERE email = 'refresh@example.test' FOR UPDATE");
     const refused = await post("logout", both);
@@ -503,6 +512,63 @@ test("PostgreSQL sign-out that ended only the access token's session is a 503 an
     }
   } finally {
     holder.release(true);
+    await close();
+  }
+});
+
+test("PostgreSQL sign-out of two sessions shares one time limit and can be repeated", async () => {
+  const { base, pool, close } = await startPostgres(
+    await createDatabase("editagent_f45_sign_out_limit"),
+  );
+  const { authenticate, post, read } = authClient(base);
+  const holders: PoolClient[] = [];
+  const stop = new AbortController();
+  try {
+    const access = await authenticate("register", "access@example.test");
+    const refresh = await authenticate("register", "refresh@example.test");
+    const both = withRefreshTokenOf(access, refresh);
+    // Every lock the sign-out needs, in the order it takes them. Each one is freed 4.5
+    // seconds after the one before, so no single wait reaches its own 5 second limit.
+    for (const email of ["access@example.test", "refresh@example.test"])
+      for (const lock of [
+        "SELECT id FROM users WHERE email = $1 FOR UPDATE",
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended(id::text, 79)) FROM users WHERE email = $1",
+      ]) {
+        const holder = await pool.connect();
+        holders.push(holder);
+        await holder.query("BEGIN");
+        assert.equal((await holder.query(lock, [email])).rowCount, 1);
+      }
+    const started = performance.now();
+    const freeing = (async () => {
+      for (const holder of holders) {
+        await delay(4_500, undefined, { signal: stop.signal });
+        await holder.query("ROLLBACK");
+      }
+    })().catch((error: unknown) => {
+      if (!stop.signal.aborted) throw error;
+    });
+    const refused = await post("logout", both);
+    const waited = performance.now() - started;
+    stop.abort();
+    await freeing;
+    assert.equal(refused.status, 503);
+    assert.deepEqual(refused.headers.getSetCookie(), [], "the browser can repeat the sign-out");
+    // The web proxy gives up at 15 seconds. The four waits would take 18.
+    assert.ok(waited >= 9_900 && waited < 13_000, `took ${Math.round(waited)}ms`);
+    assert.equal(await read(access), 401, "one session may still use both its waits");
+    assert.equal(await read(refresh), 200, "the other one is unchanged");
+
+    for (const holder of holders) await holder.query("ROLLBACK");
+    const repeated = await post("logout", both);
+    assert.equal(repeated.status, 204);
+    for (const session of [access, refresh]) {
+      assert.equal(await read(session), 401);
+      assert.equal((await post("refresh", session)).status, 401);
+    }
+  } finally {
+    stop.abort();
+    for (const holder of holders) holder.release(true);
     await close();
   }
 });
