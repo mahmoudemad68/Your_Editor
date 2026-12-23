@@ -756,6 +756,17 @@ test("range removal stays inside the reviewed capability, format and duration", 
       assert.deepEqual(w.effects, untouched);
       assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
     });
+  await t.test("a minimum clip length the tool does not accept", async () => {
+    const hijack = removing(ranges),
+      w = await runRemoval({
+        plan: (honest) => {
+          const plan = hijack.plan!(honest) as { steps: object[] };
+          return { ...plan, steps: plan.steps.map((s) => ({ ...s, minimumClipUs: "40000" })) };
+        },
+      });
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
+  });
   await t.test("a longer target than the original", async () => {
     const w = await runRemoval(removing(ranges, { targetDurationUs: "2000001" }));
     assert.deepEqual(w.effects, untouched);

@@ -20,12 +20,14 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   fps: number;
   durationInFrames: number;
   plan: TimelinePlan;
-  assets: (VerifiedAsset & { readonly audioPresent: boolean })[];
+  assets: VerifiedAsset[];
+  /** Staged file with the finished soundtrack of all clips, or null without sound. */
+  audioMix: string | null;
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
 }
-function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
+function content(m: MappedClip, p: TimelineCompositionProps) {
   const c = m.clip;
   if (c.kind === "caption")
     return (
@@ -76,30 +78,20 @@ function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
       );
     throw new Error("Unknown registered component.");
   }
+  // All sound comes from the mix, which ramps every join. Clips only bring pictures.
+  if (c.kind === "audio") return null;
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
   const src = staticFile(a.name);
-  if (c.kind === "audio")
-    return hold ? null : <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />;
   if (a.kind === "image")
     return <Img src={src} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
-  const video = (
+  return (
     <OffthreadVideo
       src={a.proxy ? staticFile(a.proxy.name) : src}
       trimBefore={m.sourceOffsetFrames}
-      muted={hold || a.proxy !== undefined}
-      volume={m.volume}
+      muted
       style={{ width: "100%", height: "100%", objectFit: "contain" }}
     />
-  );
-  // A preview proxy has no sound; the original's audio keeps preview and final aligned.
-  return a.proxy && a.audioPresent && !hold ? (
-    <>
-      {video}
-      <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />
-    </>
-  ) : (
-    video
   );
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
@@ -111,7 +103,7 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
   const alpha = !hold && m.fadeInFrames > 0 ? Math.min(1, (f + 1) / m.fadeInFrames) : 1;
   return (
     <AbsoluteFill style={{ opacity: m.opacity * alpha }}>
-      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p, true)}</Freeze> : content(m, p)}
+      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p)}</Freeze> : content(m, p)}
     </AbsoluteFill>
   );
 };
@@ -137,6 +129,7 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
 };
 const Layers: React.FC<TimelineCompositionProps> = (p) => (
   <AbsoluteFill style={{ backgroundColor: p.background }}>
+    {p.audioMix !== null && <Audio src={staticFile(p.audioMix)} />}
     {p.plan.clips.map((m) => (
       <React.Fragment key={m.clip.id}>
         <Sequence from={m.from} durationInFrames={m.durationInFrames} name={m.clip.id}>

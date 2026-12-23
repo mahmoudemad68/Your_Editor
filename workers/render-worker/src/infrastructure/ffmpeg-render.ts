@@ -3,11 +3,13 @@ import { frameTime } from "@editagent/domain";
 import {
   FFprobeMediaProbe,
   FfmpegExecutor,
+  MAX_CUT_DECODERS,
   buildCutRenderArgs,
   type CutSegment,
 } from "@editagent/media-core";
 import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
+import { renderAudioMix } from "./audio-mix.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 
@@ -39,6 +41,17 @@ export async function renderFfmpegCut(
       throw new Error("Missing cut video stream.");
     metadata.set(asset.sourceId, p.audioCodec !== null);
   }
+  // Up to one decoder per clip, each segment brings and ramps its own sound.
+  const mixed = plan.clips.length > MAX_CUT_DECODERS;
+  const audioMix = mixed
+    ? await renderAudioMix(
+        plan,
+        assets,
+        new Set([...metadata].flatMap(([sourceId, audible]) => (audible ? [sourceId] : []))),
+        work,
+        signal,
+      )
+    : null;
   const segments: CutSegment[] = [];
   let cursor = 0;
   for (const m of plan.clips) {
@@ -48,7 +61,7 @@ export async function renderFfmpegCut(
     if (!asset) throw new Error("Missing cut source.");
     const startUs =
       BigInt(m.clip.inPoint) + frameTime(BigInt(m.from), rate) - BigInt(m.clip.timelineStartUs);
-    const hasAudio = metadata.get(asset.sourceId) === true;
+    const hasAudio = !mixed && metadata.get(asset.sourceId) === true;
     segments.push({
       path: path.join(work, asset.proxy?.name ?? asset.name),
       // A proxy has no sound; the original's audio keeps preview and final aligned.
@@ -70,6 +83,7 @@ export async function renderFfmpegCut(
     segments,
     background: input.props.background,
     output: path.join(work, "output.mp4"),
+    ...(audioMix === null ? {} : { audioMix: path.join(work, audioMix) }),
   });
   await new FfmpegExecutor(1).execute(args, {
     signal,

@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, writeFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { validateFilterGraph } from "./ffmpeg-builder.js";
 import { buildCutRenderArgs } from "./ffmpeg-cuts.js";
 import { FfmpegExecutor } from "./ffmpeg-executor.js";
 import { FFprobeMediaProbe } from "./ffprobe-adapter.js";
@@ -251,6 +252,53 @@ test(
               );
             }
           }
+          // Twelve clips: ten move forward and share a decoder, then one step back starts another.
+          const starts = [2, 7, 10, 15, 19, 24, 28, 33, 37, 42, 5, 57],
+            manyOutput = path.join(work, `many-${n}.mp4`),
+            many = {
+              ...recipe,
+              output: manyOutput,
+              totalFrames: 38,
+              segments: [
+                ...starts.map((start, i) => ({
+                  path: source,
+                  fromFrame: i * 3,
+                  frames: 3,
+                  sourceStartUs: frameUs(start, n!, d!),
+                  sourceEndUs: frameUs(start + 3, n!, d!),
+                  hasAudio: false,
+                })),
+                { fromFrame: 36, frames: 2, hasAudio: false },
+              ],
+            },
+            manyArgs = buildCutRenderArgs(many);
+          assert.equal(manyArgs.filter((arg) => arg === "-i").length, 2);
+          await new FfmpegExecutor().execute(manyArgs, { timeoutMs: 20000 });
+          const shared = execFileSync(
+            "ffmpeg",
+            [
+              "-v",
+              "error",
+              "-i",
+              manyOutput,
+              "-map",
+              "0:v:0",
+              "-f",
+              "rawvideo",
+              "-pix_fmt",
+              "rgb24",
+              "-",
+            ],
+            { maxBuffer: 16777216 },
+          );
+          assert.equal(shared.length, stride * 38);
+          for (let f = 0; f < 38; f++) {
+            const expected = f < 36 ? (starts[Math.floor(f / 3)]! + (f % 3)) * 3 + 20 : 0;
+            assert.ok(
+              Math.abs(shared[f * stride + Math.floor(stride / 2)]! - expected) <= 2,
+              `Shared-decoder source frame ${f}: ${shared[f * stride + Math.floor(stride / 2)]} is not ${expected}`,
+            );
+          }
           t.diagnostic(
             JSON.stringify({
               fps: `${n}/${d}`,
@@ -332,4 +380,68 @@ test("encoder settings are closed values and a separate sound source is its own 
       }),
     /input budget/,
   );
+});
+
+test("clips past the decoder budget share decoders within closed limits", () => {
+  const clip = (i: number, start = i * 4) => ({
+      path: "/work/source.mp4",
+      fromFrame: i * 2,
+      frames: 2,
+      sourceStartUs: BigInt(start) * 40000n,
+      sourceEndUs: BigInt(start + 2) * 40000n,
+      hasAudio: false,
+    }),
+    recipe = (segments: ReturnType<typeof clip>[]) => ({
+      width: 320,
+      height: 180,
+      frameRate: { numerator: 25, denominator: 1 },
+      totalFrames: segments.length * 2,
+      background: "#000000",
+      output: "/work/output.mp4",
+      segments,
+    }),
+    clips = (count: number) => Array.from({ length: count }, (_, i) => clip(i));
+  const args = buildCutRenderArgs({ ...recipe(clips(1000)), audioMix: "/work/mix.wav" });
+  assert.deepEqual(
+    args.filter((_, i) => args[i - 1] === "-i"),
+    ["/work/source.mp4", "/work/mix.wav"],
+  );
+  assert.deepEqual(
+    args.filter((_, i) => args[i - 1] === "-format_whitelist"),
+    ["mov,matroska", "wav"],
+  );
+  // Eight clips keep one decoder each and need no shared one.
+  assert.equal(buildCutRenderArgs(recipe(clips(8))).filter((a) => a === "-i").length, 8);
+  assert.throws(() => buildCutRenderArgs(recipe(clips(1025))), /budget|Unsupported/);
+  assert.throws(
+    () => buildCutRenderArgs(recipe(clips(9).map((c, i) => ({ ...clip(i, 0), path: c.path })))),
+    /input budget/,
+  );
+  // A shared decoder cannot also feed sound; dropping it silently would be worse than failing.
+  assert.throws(
+    () => buildCutRenderArgs(recipe(clips(9).map((c) => ({ ...c, hasAudio: true })))),
+    /from the mix/,
+  );
+  assert.throws(() =>
+    buildCutRenderArgs({ ...recipe(clips(9)), audioMix: "https://example.test/mix.wav" }),
+  );
+});
+
+test("the frame selection filter admits only bounded number ranges", () => {
+  const check = (v: string) => validateFilterGraph(`select='${v}'`, true);
+  check("(between(n,0,1))");
+  check("(between(n,0,1)+between(n,4,107999))+(between(n,108000,108001))");
+  for (const v of [
+    "between(n,0,1)",
+    "(between(n,0,1)",
+    "(between(n,0,1))*2",
+    "(between(t,0,1))",
+    "(between(n,0,1))+random(0)",
+    "(between(n,-1,1))",
+    "(between(n,0,st(0,1)))",
+    "(between(n,0,1))+(eq(n,3))",
+    `(${Array(33).fill("between(n,0,1)").join("+")})`,
+    Array(33).fill("(between(n,0,1))").join("+"),
+  ])
+    assert.throws(() => check(v), /Unsupported/, v);
 });

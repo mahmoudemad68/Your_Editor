@@ -11,7 +11,7 @@ import {
   renderDimensions,
   snapToFrame,
 } from "@editagent/domain";
-import { contentHash, type ToolRegistry } from "@editagent/tool-sdk";
+import { contentHash, validateEditingParameters, type ToolRegistry } from "@editagent/tool-sdk";
 import {
   EditPlanSchema,
   RenderValidationV1Schema,
@@ -205,6 +205,12 @@ export function validateEditPlan(
     if (step.tool === "editing.remove-ranges") {
       const assetId = current.sourceId;
       refuseSilence(step, assetId, wire);
+      try {
+        // The limits the tool checks beyond its schema, so a bad plan costs no tool attempt.
+        validateEditingParameters("remove_ranges", input);
+      } catch {
+        throw new PlanningError("PLAN_INVALID");
+      }
       if (
         step.ranges.some(
           (r) =>
