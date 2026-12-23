@@ -78,6 +78,8 @@ export interface SelectedHighlight {
 export interface HighlightPiece {
   readonly startUs: bigint;
   readonly endUs: bigint;
+  /** Where the piece begins in the result: always the time of a frame. */
+  readonly offsetUs: bigint;
   /** Units in this uninterrupted piece of the source, in order. */
   readonly units: readonly SelectedHighlight[];
 }
@@ -287,10 +289,21 @@ export function firstFrameFrom(time: bigint, rate: FrameRate): bigint {
   return index;
 }
 
+/** Fewest frames that last at least `durationUs`. */
+const framesFor = (durationUs: bigint, rate: FrameRate) => {
+  const unit = 1_000_000n * rate.denominator;
+  return (durationUs * rate.numerator + unit - 1n) / unit;
+};
+/** Whole microseconds that fit in `frames` frames, wherever in the result they begin. */
+const framesUs = (frames: bigint, rate: FrameRate) =>
+  (frames * 1_000_000n * rate.denominator) / rate.numerator;
+
 /**
  * Cut points for the words `r`. Both stay in the gaps next to the first and last word, so a cut
- * never falls inside a word. Inside the gap a frame boundary is preferred, because the renderer
- * can then use its frame-exact path. Without one the cut is the exact word boundary.
+ * never falls inside a word. Inside the gaps the piece grows until it lasts a whole number of
+ * frames, and it starts on a source frame where it can, because the renderer can then use its
+ * frame-exact path. Without enough room the end is the exact word boundary, and `piecesOf`
+ * leaves the rest of the last frame empty.
  */
 function cutPoints(source: HighlightSource, r: Range): { startUs: bigint; endUs: bigint } {
   const { words, window, frameRate: rate } = source;
@@ -298,28 +311,24 @@ function cutPoints(source: HighlightSource, r: Range): { startUs: bigint; endUs:
     last = words[r.to]!.endUs,
     lowest = max(window.startUs, words[r.from - 1]?.endUs ?? 0n),
     highest = min(window.endUs, words[r.to + 1]?.startUs ?? window.endUs);
-  let start: bigint | null = firstFrameFrom(max(lowest, first - LEAD_US), rate);
-  if (frameTime(start, rate) > first) start = null;
-  const startUs = start === null ? first : frameTime(start, rate);
+  const startUs = min(first, frameTime(firstFrameFrom(max(lowest, first - LEAD_US), rate), rate));
 
-  const wanted = min(highest, last + TAIL_US),
-    earliest = firstFrameFrom(last, rate),
-    exact = exactFrameStep(rate);
-  const latest = (from: bigint, step: bigint) => {
-    let frame = from;
-    while (frameTime(frame + step, rate) <= wanted) frame += step;
-    return frameTime(frame, rate);
-  };
-  const aligned =
-    start === null ? earliest : earliest + ((exact - ((earliest - start) % exact)) % exact);
-  if (frameTime(aligned, rate) <= highest) return { startUs, endUs: latest(aligned, exact) };
-  if (frameTime(earliest, rate) <= highest) return { startUs, endUs: latest(earliest, 1n) };
-  return { startUs, endUs: last };
+  const least = framesFor(last - startUs, rate),
+    wantedUs = min(highest, last + TAIL_US) - startUs,
+    most = (wantedUs * rate.numerator) / (1_000_000n * rate.denominator);
+  // Whole steps have an exact duration, so the end is on a source frame as well.
+  for (const step of [exactFrameStep(rate), 1n]) {
+    const frames = max(least + ((step - (least % step)) % step), most - (most % step)),
+      endUs = startUs + framesUs(frames, rate);
+    if (endUs <= highest) return { startUs, endUs };
+  }
+  const earlier = highest - framesUs(least, rate);
+  return earlier >= lowest ? { startUs: earlier, endUs: highest } : { startUs, endUs: last };
 }
 
 type RunLength = (from: number, to: number) => bigint;
-/** Duration of the piece that holds the words `from` to `to`. The search asks for the same few
- * pieces again and again, so each one is worked out once. */
+/** Time that the piece with the words `from` to `to` takes in the result, in whole frames. The
+ * search asks for the same few pieces again and again, so each one is worked out once. */
 function runLengths(source: HighlightSource): RunLength {
   const known = new Map<number, bigint>();
   return (from, to) => {
@@ -327,7 +336,8 @@ function runLengths(source: HighlightSource): RunLength {
     let length = known.get(key);
     if (length === undefined) {
       const { startUs, endUs } = cutPoints(source, { from, to });
-      known.set(key, (length = endUs - startUs));
+      length = frameTime(framesFor(endUs - startUs, source.frameRate), source.frameRate);
+      known.set(key, length);
     }
     return length;
   };
@@ -342,7 +352,11 @@ interface Choice {
 const joins = (words: readonly HighlightWord[], to: number, next: number) =>
   next === to + 1 && words[next]!.startUs - words[to]!.endUs <= JOIN_GAP_US;
 
-/** Choices in output order. Neighbours in the source stay one uninterrupted piece. */
+/**
+ * Choices in output order. Neighbours in the source stay one uninterrupted piece. Each piece
+ * begins on the first frame after the one before it. The renderer moves a clip that begins between
+ * two frames to the later one and drops the media before it, which would cut the opening word.
+ */
 function piecesOf(source: HighlightSource, choices: readonly Choice[]) {
   const runs: { from: number; to: number; units: SelectedHighlight[] }[] = [];
   for (const { unit, to, role } of choices) {
@@ -353,8 +367,15 @@ function piecesOf(source: HighlightSource, choices: readonly Choice[]) {
       previous.units.push(selected);
     } else runs.push({ from: unit.firstWord, to, units: [selected] });
   }
-  const pieces = runs.map((r) => ({ ...cutPoints(source, r), units: r.units }));
-  return { pieces, durationUs: pieces.reduce((n, p) => n + p.endUs - p.startUs, 0n) };
+  const rate = source.frameRate;
+  let durationUs = 0n;
+  const pieces = runs.map((r): HighlightPiece => {
+    const cut = cutPoints(source, r),
+      offsetUs = frameTime(firstFrameFrom(durationUs, rate), rate);
+    durationUs = offsetUs + cut.endUs - cut.startUs;
+    return { ...cut, offsetUs, units: r.units };
+  });
+  return { pieces, durationUs };
 }
 
 interface State {

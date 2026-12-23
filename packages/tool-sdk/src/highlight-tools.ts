@@ -7,9 +7,6 @@ import {
   InsertClip,
   applyCommand,
   createUuidV7,
-  exactFrameStep,
-  firstFrameFrom,
-  frameTime,
   projectTimedCaptions,
   selectHighlights,
   serializeCommand,
@@ -153,7 +150,8 @@ function derivedId(execution: string, label: string): string {
     createHash("sha256").update(`${execution}:highlight-v1:${label}`).digest().subarray(0, 10),
   );
 }
-/** Places the pieces after the current end in output order, then removes everything before them. */
+/** Places the pieces after the current end, then removes everything before them. That moves each
+ * piece to its own offset, which is on a frame. */
 function commandsFor(
   timeline: Timeline,
   clipId: string,
@@ -164,12 +162,7 @@ function commandsFor(
       .flatMap((t) => t.clips)
       .find((c) => c.id === clipId)!
       .toSnapshot(),
-    { frameRate: rate, durationUs } = timeline.composition,
-    step = exactFrameStep(rate),
-    // The new clips have to begin on a frame boundary for their final positions to be on one.
-    first = firstFrameFrom(durationUs, rate),
-    base = frameTime(first + ((step - (first % step)) % step), rate);
-  let at = base;
+    base = timeline.composition.durationUs;
   const inserts = selection.pieces.map((piece, n) => {
     const newClip = derivedId(execution, `clip-${n}`),
       command = InsertClip(n ? derivedId(execution, `command-${n}`) : execution, timeline.id, {
@@ -178,7 +171,7 @@ function commandsFor(
           id: newClip,
           inPoint: String(piece.startUs),
           outPoint: String(piece.endUs),
-          timelineStartUs: String(at),
+          timelineStartUs: String(base + piece.offsetUs),
           effects: clip.effects.map((e, i) => ({
             ...e,
             id: derivedId(execution, `effect-${n}-${i}`),
@@ -186,7 +179,6 @@ function commandsFor(
           })),
         },
       });
-    at += piece.endUs - piece.startUs;
     return command;
   });
   return [

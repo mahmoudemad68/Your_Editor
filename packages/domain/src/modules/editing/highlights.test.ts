@@ -61,8 +61,15 @@ const unitsOf = (source: HighlightSource, targetUs: bigint, maxUnits = 240) => {
 /** The acceptance criteria, stated independently of the implementation. */
 function assertAcceptable(source: HighlightSource, targetUs: bigint, result: HighlightSelection) {
   assert(result.ok);
-  const total = result.pieces.reduce((n, p) => n + p.endUs - p.startUs, 0n);
-  assert.equal(total, result.durationUs);
+  const total = result.durationUs,
+    rate = source.frameRate;
+  let endUs = 0n;
+  for (const p of result.pieces) {
+    // The first frame after the piece before it: no opening is trimmed and no frame is blank.
+    assert.equal(p.offsetUs, frameTime(firstFrameFrom(endUs, rate), rate));
+    endUs = p.offsetUs + p.endUs - p.startUs;
+  }
+  assert.equal(total, endUs);
   assert(10n * total >= 9n * targetUs && 10n * total <= 11n * targetUs, `${total}/${targetUs}`);
   for (const { startUs, endUs } of result.pieces) {
     assert(startUs >= source.window.startUs && endUs <= source.window.endUs && startUs < endUs);
@@ -210,6 +217,14 @@ test("cuts use exact frames where the gap allows and exact word boundaries where
   const contiguous = all(tight);
   assertAcceptable(tight, targetUs, contiguous);
   assert(contiguous.ok && contiguous.pieces.some((p) => !onGrid(p.startUs)));
+  // Room beside the words is used to fill the last frame, on whichever side it is.
+  const narrow = sourceOf(
+    Array.from({ length: 12 }, () => ({ words: 9, wordUs: 333_333n, gapUs: 0n, pauseUs: 41_000n })),
+  );
+  const filled = all(narrow);
+  assertAcceptable(narrow, targetUs, filled);
+  assert(filled.ok && filled.pieces.length > 1);
+  for (const p of filled.pieces) assert(onGrid(p.endUs - p.startUs));
 });
 
 test("a unit is shortened at a word boundary only when whole units cannot reach the duration", () => {
