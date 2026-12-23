@@ -54,7 +54,7 @@ test("US-319 T2: adding a shell, file or network tool fails the surface review",
     ["files.write", { path: text, content: text }],
     ["network.fetch", { url: text }],
     ["project.delete", { projectId: text }],
-    // No string argument at all: the name still has to be reviewed.
+    // Only closed arguments: the name still has to be reviewed.
     ["system.reboot", { delay: { type: "integer", minimum: 0, maximum: 1 } }],
   ] as const) {
     const registry = withTool(manifest({ name, inputSchema: object(properties) }));
@@ -98,8 +98,22 @@ test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect
   const path = { type: "string", maxLength: 256 };
   assert.match(
     review({ ...crop, inputSchema: object({ ...properties, outputPath: path }) }),
-    /\/outputPath is an unreviewed string argument/,
+    /\/outputPath is an unreviewed argument/,
   );
+  // Data can also travel in arguments that are not strings.
+  const byte = { type: "integer", minimum: 0, maximum: 255 };
+  for (const [change, expected] of [
+    [{ bytes: { type: "array", maxItems: 4096, items: byte } }, "/bytes/* is an unreviewed"],
+    [{ nested: object({ code: byte }) }, "/nested/code is an unreviewed"],
+    [{ overwrite: { type: "boolean" } }, "/overwrite is an unreviewed"],
+    [{ nothing: { type: "null" } }, "/nothing is an unreviewed"],
+    [{ x: { type: "integer" } }, "/x is not a closed number"],
+    [{ x: { type: "boolean" } }, "/x is not a closed number"],
+  ] as const)
+    assert.ok(
+      review({ ...crop, inputSchema: object({ ...properties, ...change }) }).includes(expected),
+      expected,
+    );
   assert.match(
     review({ ...crop, inputSchema: object({ ...properties, assetId: path }) }),
     /\/assetId is not a closed asset/,
