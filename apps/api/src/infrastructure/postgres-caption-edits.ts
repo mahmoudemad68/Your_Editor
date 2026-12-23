@@ -14,7 +14,6 @@ import {
   ToolRegistry,
   ToolError,
   PostgresToolAuthority,
-  PostgresToolAuditRepository,
   PostgresCaptionEvidence,
   registerCaptionTools,
   contentHash,
@@ -25,7 +24,12 @@ import { TimelineConflict } from "../application/timeline-editor.js";
 import { eligibleCaptionUndo } from "../application/caption-undo-eligibility.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { PostgresTimelineStore } from "./postgres-timeline-store.js";
-import { isAuditStoreFailure } from "./timeline-proposals.js";
+import {
+  ExecutorAudit,
+  ExecutorAuthority,
+  ExecutorCaptionEvidence,
+  isToolStoreFailure,
+} from "./tool-stores.js";
 
 type Receipt = {
   id: string;
@@ -43,21 +47,18 @@ export class PostgresCaptionEdits implements CaptionEditPort {
   private executor: ToolExecutor | undefined;
   constructor(private readonly pool: Pool) {
     this.store = new PostgresTimelineStore(pool);
-    this.authority = new PostgresToolAuthority(
-      pool,
-      async (p, t) => (await this.store.load(p, t)).timeline,
-    );
+    this.authority = new PostgresToolAuthority(pool, this.loadTimeline);
   }
+  private readonly loadTimeline = async (project: string, timeline: string) =>
+    (await this.store.load(project, timeline)).timeline;
   private tools(): ToolExecutor {
     // Optional caption manifests compile on first use, outside API/auth bootstrap.
-    return (this.executor ??= new ToolExecutor(
-      registerCaptionTools(
-        new ToolRegistry(),
-        this.authority,
-        new PostgresCaptionEvidence(this.pool),
-      ),
-      this.authority,
-      new PostgresToolAuditRepository(this.pool, 1000000),
+    if (this.executor) return this.executor;
+    const authority = new ExecutorAuthority(this.pool, this.loadTimeline);
+    return (this.executor = new ToolExecutor(
+      registerCaptionTools(new ToolRegistry(), authority, new ExecutorCaptionEvidence(this.pool)),
+      authority,
+      new ExecutorAudit(this.pool, 1000000),
     ));
   }
   private async authorize(actor: string, project: string, timeline: string, write = true) {
@@ -193,7 +194,7 @@ export class PostgresCaptionEdits implements CaptionEditPort {
         input: request.input,
       });
     } catch (error) {
-      if (isAuditStoreFailure(error)) throw new DatabaseUnavailable(error);
+      if (isToolStoreFailure(error)) throw new DatabaseUnavailable(error);
       if (error instanceof ToolError) throw new TimelineConflict();
       throw error;
     }
