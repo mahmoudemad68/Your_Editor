@@ -40,6 +40,7 @@ export function main(): void {
     config.mediaInspectQueue,
     shutdown.signal,
     config.analysis,
+    config.ffmpegPath,
   ).catch(() => {
     logger.error({ errorCode: "analysis_consumer_stopped" }, "service.analysis.stopped");
   });

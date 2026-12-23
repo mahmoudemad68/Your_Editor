@@ -22,6 +22,11 @@ export const VAD_DEFAULTS = Object.freeze({
   padding_us: 100000,
   timeout_ms: 120000,
 });
+/** Immutable revisions of the pinned model bundles. */
+export const ASR_MODEL_REVISIONS = Object.freeze({
+  tiny: "d90ca5fe260221311c53c58e660288d3deb8d356",
+  small: "536b0662742c02347bc0e980a01041f333bce120",
+});
 export type AnalysisConfiguration = {
   asr: typeof ASR_DEFAULTS;
   version: "us210-v1";
@@ -112,10 +117,7 @@ export function analysisConfiguration(
   return {
     vad: vad as typeof VAD_DEFAULTS,
     schemaVersion: "1.2.0",
-    modelRevision:
-      asr["model"] === "tiny"
-        ? "d90ca5fe260221311c53c58e660288d3deb8d356"
-        : "536b0662742c02347bc0e980a01041f333bce120",
+    modelRevision: asr["model"] === "tiny" ? ASR_MODEL_REVISIONS.tiny : ASR_MODEL_REVISIONS.small,
     fasterWhisperVersion: "1.2.1",
     asrAlgorithm: "ct2-contextual-v29",
     asr: asr as typeof ASR_DEFAULTS,

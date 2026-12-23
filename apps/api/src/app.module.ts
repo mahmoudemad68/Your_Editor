@@ -189,6 +189,7 @@ export class AppModule {
                   composition.clock,
                   composition.presignTtlSeconds,
                   composition.publication,
+                  composition.analysis,
                 ),
               },
             ]),
@@ -263,22 +264,15 @@ export class AppModule {
         },
         {
           provide: CompleteMediaUpload,
-          useValue: composition.publication
-            ? new CompleteMediaUpload(
-                composition.projects,
-                composition.media,
-                composition.objects,
-                composition.mediaIds,
-                composition.clock,
-                composition.publication,
-              )
-            : new CompleteMediaUpload(
-                composition.projects,
-                composition.media,
-                composition.objects,
-                composition.mediaIds,
-                composition.clock,
-              ),
+          useValue: new CompleteMediaUpload(
+            composition.projects,
+            composition.media,
+            composition.objects,
+            composition.mediaIds,
+            composition.clock,
+            composition.publication,
+            composition.analysis,
+          ),
         },
       ],
     };
