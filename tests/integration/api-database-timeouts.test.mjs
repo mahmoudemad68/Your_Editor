@@ -20,6 +20,7 @@ const { createServiceLogger } = require("@editagent/shared");
 const { Project, instant, mediaAssetId, projectId, userId } = require("@editagent/domain");
 const {
   beginWithBudget,
+  changeBudget,
   createDatabasePool,
   migrateDatabase,
 } = require("./dist/infrastructure/database-pool.js");
@@ -430,6 +431,22 @@ test("a transaction budget moves the client limit too, and ends with the transac
   await client.query({ text: "SLOW" });
   await client.query("COMMIT");
   within(await unavailable(() => client.query("SLOW")), QUERY_MS);
+});
+
+test("a transaction budget can be cut for the statements that follow", async () => {
+  const { server, pool } = await startPool((sql) =>
+    sql === "SLOW" ? { wait: QUERY_MS + 300 } : undefined,
+  );
+  const client = await pool.connect();
+  cleanup.push(() => client.release());
+  await beginWithBudget(client, { statementTimeoutMs: QUERY_MS + 1_000 });
+  await client.query("SLOW");
+  await changeBudget(client, { statementTimeoutMs: 300, lockTimeoutMs: 200 });
+  assert.equal(
+    server.statements().at(-1),
+    "SET LOCAL statement_timeout = 300; SET LOCAL lock_timeout = 200",
+  );
+  within(await unavailable(() => client.query("SLOW")), 300 + 500);
 });
 
 test("a transaction budget is still a limit", async () => {
