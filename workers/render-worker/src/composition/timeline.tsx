@@ -32,11 +32,11 @@ type Media = (objectFit: ObjectFit, backdrop: boolean) => React.ReactElement;
  * the layout changes, so its sound is never split or doubled. */
 const Reframed: React.FC<{
   path: ReframeV1;
-  sourceOffsetFrames: number;
+  mapped: MappedClip;
   timing: TimelinePlan["timing"];
   media: Media;
-}> = ({ path, sourceOffsetFrames, timing, media }) => {
-  const layout = pictureLayout(path, sourceOffsetFrames, useCurrentFrame(), timing.frameRate),
+}> = ({ path, mapped, timing, media }) => {
+  const layout = pictureLayout(path, mapped, useCurrentFrame(), timing.frameRate),
     radius = Math.round(Math.min(timing.width, timing.height) / 30);
   return (
     <AbsoluteFill style={{ overflow: "hidden" }}>
@@ -113,12 +113,7 @@ function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
     return hold ? null : <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />;
   const picture = (media: Media) =>
     m.reframe ? (
-      <Reframed
-        path={m.reframe}
-        sourceOffsetFrames={m.sourceOffsetFrames}
-        timing={p.plan.timing}
-        media={media}
-      />
+      <Reframed path={m.reframe} mapped={m} timing={p.plan.timing} media={media} />
     ) : (
       media("contain", false)
     );

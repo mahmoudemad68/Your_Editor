@@ -17,7 +17,11 @@ import {
   UnsupportedRenderFeatureError,
   renderEngine,
 } from "../application/strategy-selection.js";
-import { compositionTiming, mapTimeline } from "../application/timeline-mapping.js";
+import {
+  compositionTiming,
+  mapTimeline,
+  type TimelinePlan,
+} from "../application/timeline-mapping.js";
 import { parseRenderInput, TimelineRenderContractError } from "./contract.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
@@ -79,12 +83,16 @@ function reframed(
   input.props.timeline = applyCommand(timeline, command).timeline.toSnapshot();
   return input;
 }
+const layoutAt = (plan: TimelinePlan, index: number, frame: number) => {
+  const m = plan.clips[index]!;
+  return pictureLayout(m.reframe!, m, frame, plan.timing.frameRate);
+};
 const layouts = (input: TimelineInput) => {
   const plan = mapTimeline(input);
-  return plan.clips.flatMap((m) =>
+  return plan.clips.flatMap((m, index) =>
     Array.from({ length: m.durationInFrames }, (_, frame) => ({
       sourceFrame: Math.round(m.sourceOffsetFrames) + frame,
-      layout: pictureLayout(m.reframe!, m.sourceOffsetFrames, frame, plan.timing.frameRate),
+      layout: layoutAt(plan, index, frame),
     })),
   );
 };
@@ -140,6 +148,73 @@ test("US-310: frames without a subject fill the frame or sit on a blurred copy",
 
 test("US-310: clips without a path keep their props", () => {
   assert.ok(mapTimeline(timelineFixture()).clips.every((m) => !("reframe" in m)));
+});
+
+test("US-310: a layout change lands on its canonical frame at every supported rate", () => {
+  for (const [numerator, denominator] of [
+    [24n, 1n],
+    [25n, 1n],
+    [30000n, 1001n],
+    [30n, 1n],
+    [60n, 1n],
+  ] as const) {
+    const rate = { numerator, denominator };
+    // The second clip starts between two frames, and its in-point is not a frame time either.
+    for (const [index, start, inPoint] of [
+      [0, 0n, 0n],
+      [1, 1010011n, 1234567n],
+    ] as const) {
+      const input = timelineFixture(),
+        { composition, tracks } = input.props.timeline,
+        clip = tracks[0]!.clips[index]!;
+      Object.assign(composition, {
+        width: 1080,
+        height: 1920,
+        durationUs: "2010011",
+        frameRate: { numerator: String(numerator), denominator: String(denominator) },
+      });
+      tracks[0]!.transitions = [];
+      tracks[0]!.clips[1]!.timelineStartUs = "1010011";
+      const outPoint = inPoint + 1000000n;
+      Object.assign(clip, { inPoint: String(inPoint), outPoint: String(outPoint) });
+      const { from, durationInFrames } = mapTimeline(input).clips[index]!;
+      for (let changed = 1; changed < durationInFrames; changed++) {
+        const at = inPoint + frameTime(BigInt(from + changed), rate) - start;
+        // A change at the time of a frame shows on that frame, and one microsecond later on the next.
+        for (const [change, first] of [
+          [at, changed],
+          [at + 1n, changed + 1],
+        ] as const) {
+          if (change >= outPoint) continue;
+          clip.effects = [
+            {
+              id: id(60),
+              clipId: clip.id,
+              kind: "reframe",
+              value: {
+                schemaVersion: "1.0.0",
+                aspect: "9:16",
+                segments: [
+                  { startUs: String(inPoint), endUs: String(change), layout: "center" },
+                  { startUs: String(change), endUs: String(outPoint), layout: "blur" },
+                ].map((s) => ({ ...s, layout: s.layout as "center" | "blur", keyframes: [] })),
+              },
+            },
+          ];
+          const plan = mapTimeline(input),
+            blurred = Array.from(
+              { length: durationInFrames },
+              (_, frame) => layoutAt(plan, index, frame).backdrop,
+            ).indexOf(true);
+          assert.equal(
+            blurred,
+            first < durationInFrames ? first : -1,
+            `${numerator}/${denominator} clip ${index} change ${change}`,
+          );
+        }
+      }
+    }
+  }
 });
 
 test("US-310: a tampered path is rejected before a browser starts", () => {

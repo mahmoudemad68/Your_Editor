@@ -1,4 +1,11 @@
-import { reframeAt, reframeWindow, type FrameRate, type ReframeV1 } from "@editagent/domain";
+import {
+  frameTime,
+  reframeAt,
+  reframeWindow,
+  type FrameRate,
+  type ReframeV1,
+} from "@editagent/domain";
+import type { MappedClip } from "./timeline-mapping.js";
 
 export type ObjectFit = "contain" | "cover" | "fill";
 export interface PictureLayout {
@@ -13,11 +20,16 @@ const full = { left: "0%", top: "0%", width: "100%", height: "100%" };
 /** How one frame of a reframed clip fills the composition. `frame` counts from the clip start. */
 export function pictureLayout(
   reframe: ReframeV1,
-  sourceOffsetFrames: number,
+  { clip, from }: Pick<MappedClip, "clip" | "from">,
   frame: number,
   rate: Record<keyof FrameRate, number>,
 ): PictureLayout {
-  const timeUs = ((sourceOffsetFrames + frame) * 1000000 * rate.denominator) / rate.numerator,
+  // The integer clock of the absolute composition frame, moved to source time as mapTimeline does.
+  const at = frameTime(BigInt(from + frame), {
+      numerator: BigInt(rate.numerator),
+      denominator: BigInt(rate.denominator),
+    }),
+    timeUs = Number(BigInt(clip.inPoint) + at - BigInt(clip.timelineStartUs)),
     { layout, x, y } = reframeAt(reframe, timeUs);
   if (layout === "blur") return { box: full, objectFit: "contain", backdrop: true };
   const source = reframe.source;
