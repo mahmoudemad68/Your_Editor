@@ -429,7 +429,13 @@ test("500 pending sources only read the current inspection window and apply mapp
   }
 });
 
-test("an unmatched burst discovers only current-page sources without a job", async () => {
+test("an unmatched burst discovers only current-page sources without a job", async (t) => {
+  // The back-off compares clock times, so a slow machine must not let real time pass.
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const advance = async (ms: number) => {
+    await act(async () => t.mock.timers.tick(ms));
+    await settle();
+  };
   const items = Array.from({ length: 30 }, (_, index) => ({
     ...ITEM,
     id: `m-${index}`,
@@ -483,8 +489,9 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     />,
   );
   try {
-    const card = await screen.findByRole("article", { name: "clip-0.mp4" });
-    await waitFor(() => assert.equal(reads.length, 24));
+    await settle();
+    const card = screen.getByRole("article", { name: "clip-0.mp4" });
+    assert.equal(reads.length, 24);
     assert.ok(within(card).getByText("Queued"));
     const event = {
       kind: "progress",
@@ -501,21 +508,20 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     } as const;
     await act(async () => {
       for (let index = 0; index < 12; index++) publish!(event);
-      await new Promise((resolve) => setTimeout(resolve, 550));
     });
+    await advance(550);
     assert.deepEqual(reads.slice(24), ["m-1"], "discovery waits for the active request");
     resolveInitial!();
-    await within(card).findByText("Probing video streams");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 550));
-    });
+    await settle();
+    assert.ok(within(card).getByText("Probing video streams"));
+    await advance(550);
     assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "a null snapshot schedules no further reads");
     // A steady stream of unknown jobs must not re-read job-less sources each burst (QA-UIB5R-1).
     await act(async () => {
       for (let index = 0; index < 12; index++)
         publish!({ ...event, jobId: `job-unknown-${index}`, eventId: `job-unknown-${index}:2` });
-      await new Promise((resolve) => setTimeout(resolve, 550));
     });
+    await advance(550);
     assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "job-less sources back off");
   } finally {
     resolveInitial?.();
