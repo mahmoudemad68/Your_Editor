@@ -283,6 +283,7 @@ const reframe = (...assets: string[]): ToolCall => ({
 const mixAudio = (...speech: string[]): ToolCall => ({
   ...trim,
   name: "editing.mix-audio",
+  version: "2.0.0",
   input: {
     voiceGainDb: 0,
     musicGainDb: -6,
@@ -301,6 +302,7 @@ const mixAudio = (...speech: string[]): ToolCall => ({
 const addMusic = (assetId: string, ...speech: string[]): ToolCall => ({
   ...trim,
   name: "editing.add-music",
+  version: "2.0.0",
   input: {
     ...(mixAudio(...speech).input as object),
     assetId,
