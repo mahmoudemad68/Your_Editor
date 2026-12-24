@@ -54,6 +54,19 @@ The source label of a range is a claim of the model. `validateEditPlan` therefor
 
 The refusal is final for the run. The model call is stored as failed, and the worker logs `agent.tool.rejected` with the code above. The tool itself does not judge silence: a caller other than the loop has to do that.
 
+### Silence review is not a tool
+
+A creator can remove silences that the application proposed and they confirmed ([contract](../contracts/silence-review.md)). An agent run cannot, for these reasons:
+
+- The confirmation is a use case of `apps/api`, called only by its controller, which needs a signed-in session and, with cookies, a CSRF token. It is not in a `ToolRegistry`, not in `REVIEWED_TOOLS` and not in `run-grant.ts`, and it creates no `ToolExecutor`.
+- One part of the isolated runner does call the API with the actor's session: `AuthenticatedTimelineRenderPort`, the trusted final render. Its three paths are fixed in code (start a render, read an export, read its validation), it takes no path from the loop or the model, and the model cannot call it. No tool argument can be a URL.
+- `packages/*` and `workers/*` cannot import from `apps/api`. `tests/architecture/agent-tool-surface.test.mjs` also fails when a production file outside the reviewed API files names the use case, its rules, its route or its table, when agent code calls `fetch` in another file, and when the render port gets another path. It is a scan of source text, so it guards review and is not a sandbox.
+- What an agent run can call, `editing.remove-ranges`, still refuses silence under any label, as above.
+
+A future agent feature may point the creator to a proposal. It must not send the confirmation: that would be automatic removal, which CP2 blocks.
+
+The API cannot tell a person from a script that holds the person's session. The confirmation proves an authenticated Owner or Editor, not that they listened.
+
 ## Argument allow-lists
 
 `REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.

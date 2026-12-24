@@ -1,5 +1,5 @@
 @startuml schema_database_editing_analysis
-' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 3 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0031_reviewed_silence_commands.sql, part 3 of 4:
 ' editing, rendering proof and media analysis.
 ' Sources: apps/api/migrations/0018_editing_media.sql:23, apps/api/migrations/0018_editing_media.sql:31,
 ' apps/api/migrations/0018_editing_media.sql:47, apps/api/migrations/0019_media_analysis.sql:2,
@@ -7,11 +7,11 @@
 ' apps/api/migrations/0019_media_analysis.sql:81, apps/api/migrations/0019_media_analysis.sql:84,
 ' apps/api/migrations/0020_analysis_failure_categories.sql:2, apps/api/migrations/0021_analysis_language_metadata.sql:2,
 ' apps/api/migrations/0022_agent_runs.sql:82, apps/api/migrations/0023_agent_planning.sql:51,
-' apps/api/migrations/0024_timed_caption_commands.sql:3
+' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/migrations/0031_reviewed_silence_commands.sql:4
 ' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml or schema-database-jobs-tools.puml;
 ' only their key is repeated so the foreign keys can be drawn.
 !pragma layout smetana
-title EditAgent PostgreSQL schema after migration 0024: editing and analysis
+title EditAgent PostgreSQL schema after migration 0031: editing and analysis
 hide circle
 
 package "Referenced from the other schema files" {
@@ -79,6 +79,34 @@ package "Editing and rendering" {
     editing_caption_history (project_id, timeline_id, created_at, id)
     .. migrations ..
     apps/api/migrations/0024_timed_caption_commands.sql:3
+  }
+
+  entity "editing_silence_commands" as editing_silence_commands {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    timeline_id : uuid NOT NULL FK editing_timelines(id)
+    actor_id : uuid NOT NULL FK users(id)
+    request_id : uuid NOT NULL
+    input_sha256 : text NOT NULL
+    basis_sha256 : text NOT NULL
+    result_sha256 : text NOT NULL
+    confirmation : jsonb NOT NULL
+    command : jsonb NOT NULL
+    inverse : jsonb NOT NULL
+    status : text NOT NULL DEFAULT 'committed'
+    created_at : timestamptz NOT NULL DEFAULT now()
+    undone_at : timestamptz NULL
+    .. constraints ..
+    UNIQUE (project_id, actor_id, request_id)
+    confirmation.mode = 'creator-reviewed', confirmation.cuts is an array
+    command.type = 'RemoveRanges'
+    status IN ('committed', 'undone'); undone_at set only when undone
+    .. indexes ..
+    editing_silence_commands_pkey (id)
+    editing_silence_commands_project_id_actor_id_request_id_key
+    editing_silence_history (project_id, timeline_id, created_at, id)
+    .. migrations ..
+    apps/api/migrations/0031_reviewed_silence_commands.sql:4
   }
 
   entity "editing_output_intents" as editing_output_intents {
@@ -188,6 +216,9 @@ projects_ref ||--o{ editing_timelines : project_id
 projects_ref ||--o{ editing_caption_commands : project_id
 editing_timelines ||--o{ editing_caption_commands : timeline_id
 users_ref ||--o{ editing_caption_commands : actor_id
+projects_ref ||--o{ editing_silence_commands : project_id
+editing_timelines ||--o{ editing_silence_commands : timeline_id
+users_ref ||--o{ editing_silence_commands : actor_id
 tool_executions_ref ||--o| editing_output_intents : execution_id
 jobs_ref ||--o| render_output_validations : job_id
 projects_ref ||--o{ render_output_validations : project_id
