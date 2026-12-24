@@ -29,6 +29,7 @@ test("every workspace route in the grammar is an accepted return target", () => 
     ["/projects/new?step=2#x", "/projects/new"],
     [`/projects/${P}/runs`, `/projects/${P}/runs`],
     [`/projects/${P}/runs/${M}`, `/projects/${P}/runs/${M}`],
+    [`/projects/${P}/fonts`, `/projects/${P}/fonts`],
     [`/projects/${P}/media`, `/projects/${P}/media`],
     [`/projects/${P}/renders/`, `/projects/${P}/renders/`],
     [`/projects/${P}/settings?tab=members`, `/projects/${P}/settings`],

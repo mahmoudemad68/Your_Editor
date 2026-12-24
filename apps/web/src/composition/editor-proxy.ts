@@ -7,7 +7,7 @@ const uuid = (id: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const headers = { "cache-control": "private, no-store" };
 
-async function json(body: ReadableStream<Uint8Array> | null, limit: number) {
+export async function boundedJson(body: ReadableStream<Uint8Array> | null, limit: number) {
   if (!body) throw new Error("Missing JSON body");
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -87,7 +87,7 @@ export async function proxyEditor(
     if (request.method === "POST") {
       if (!request.headers.get("content-type")?.startsWith("application/json"))
         return fail(415, proxyError.EDITOR_EXPECTS_JSON);
-      body = JSON.stringify(await json(request.body, 8192));
+      body = JSON.stringify(await boundedJson(request.body, 8192));
       forwarded.set("content-type", "application/json");
     }
     const response = await fetchImpl(`${loadWebConfig().apiBaseUrl}/projects/${project}/${path}`, {
@@ -112,7 +112,7 @@ export async function proxyEditor(
                 : proxyError.EDITOR_REQUEST_FAILED;
       return fail(response.status, message);
     }
-    let data = await json(response.body, 524288);
+    let data = await boundedJson(response.body, 524288);
     if (!data || typeof data !== "object") throw new Error("Invalid editing response");
     const record = data as Record<string, unknown>;
     const expectsHistory = path.endsWith("/captions/history");

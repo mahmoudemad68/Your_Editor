@@ -17,6 +17,8 @@
     "src/project-contract.ts",
     "src/composition/project-response.ts",
     "src/composition/project-response.test.ts",
+    "src/composition/content-security-policy.test.ts",
+    "src/composition/font-proxy.test.ts",
     "src/composition/auth-proxy.ts",
     "src/composition/auth-proxy.test.ts",
     "src/composition/api-readiness.test.ts",
