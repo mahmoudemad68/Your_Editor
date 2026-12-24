@@ -12,6 +12,7 @@ import {
   RUN_PROJECT,
   RUN_RENDER,
   RUN_TIMELINE,
+  shortFormRun,
   UNPLANNED_STREAM,
 } from "../agent-run-test-fixture";
 import { liveTransports, scriptedRunEvents } from "../live-transports-test-fixture";
@@ -299,6 +300,97 @@ test("a missing run and a finished run without a render have their own states", 
   cleanup();
   await openRun(plannedRun({ state: "Completed" }));
   await screen.findByText(en.noResult);
+});
+
+for (const [language, copy, platform] of [
+  ["en", en, "TikTok"],
+  ["ar", ar, "تيك توك"],
+] as const) {
+  test(`${language}: a request above the platform cap states the cap, in the run and in the list`, async () => {
+    const refusedRun = shortFormRun({
+      state: "Failed",
+      stopReason: "TOOL_FAILED",
+      planning: {
+        stopReason: "CAPABILITY_UNAVAILABLE",
+        refusal: {
+          type: "urn:editagent:problem:duration-above-cap",
+          title: "Duration above the platform limit",
+          status: 422,
+          detail: "English server text",
+          code: "duration_above_cap",
+          platform: "tiktok",
+          requestedDurationUs: "90000000",
+          maximumDurationUs: "60000000",
+        },
+      },
+    });
+    const text = copy.durationAboveCap(platform, 90, 60);
+    assert.ok(text.includes(platform) && text.includes("60"));
+    await openRun(refusedRun, {}, language);
+    await screen.findByText(text);
+    assert.equal(screen.queryByText(copy.reasons.CAPABILITY_UNAVAILABLE), null);
+    assert.equal(screen.queryByText("English server text"), null);
+    cleanup();
+    mount(
+      liveTransports({
+        agentRuns: {
+          list: async () =>
+            ok({ schemaVersion: "1.0.0" as const, runs: [refusedRun], hasMore: false }),
+        },
+      }),
+      <LiveRunList projectId={RUN_PROJECT} />,
+      language,
+    );
+    await screen.findByText(text);
+  });
+
+  test(`${language}: a finished run says that its captions are missing`, async () => {
+    await openRun(
+      shortFormRun({
+        state: "Completed",
+        planning: {
+          skippedStages: [
+            { stage: "cleanup", reason: "nothing_to_remove" },
+            { stage: "captions", reason: "tool_rejected" },
+          ],
+        },
+      }),
+      {},
+      language,
+    );
+    const notice = (await screen.findByText(copy.skippedTitle)).closest("[role=status]")!;
+    assert.deepEqual(
+      [...notice.querySelectorAll("li")].map((item) => item.textContent),
+      [
+        `${copy.editStages.cleanup}: ${copy.skipReasons.nothing_to_remove}`,
+        `${copy.editStages.captions}: ${copy.skipReasons.tool_rejected}`,
+      ],
+    );
+    assert.match(notice.className, /warning/);
+  });
+
+  test(`${language}: a render over its budget has its own reason`, async () => {
+    await openRun(
+      shortFormRun({
+        state: "Failed",
+        stopReason: "DEADLINE_EXCEEDED",
+        planning: { stopReason: "RENDER_BUDGET" },
+      }),
+      {},
+      language,
+    );
+    await screen.findByText(copy.reasons.RENDER_BUDGET);
+  });
+}
+
+test("stages that nobody asked for are information, and an unfinished run lists none", async () => {
+  const planning = { skippedStages: [{ stage: "captions", reason: "not_requested" }] as const };
+  await openRun(shortFormRun({ state: "Completed", planning }));
+  const notice = (await screen.findByText(en.skippedTitle)).closest("[role=status]")!;
+  assert.doesNotMatch(notice.className, /warning/);
+  cleanup();
+  await openRun(shortFormRun({ state: "Rendering", planning }));
+  assert.equal(screen.queryByText(en.skippedTitle), null);
 });
 
 test("the run list shows real runs, their stop reason and the planner notice", async () => {

@@ -49,6 +49,27 @@ export const plannedRun = ({
   ...change,
 });
 
+/** A finished or running short-form run, with what it says about its request and result. */
+export const shortFormRun = ({
+  planning,
+  ...change
+}: Partial<Omit<PlannedRun, "planning">> & {
+  planning?: Omit<Partial<PlannedRun["planning"]>, "skippedStages"> & {
+    skippedStages?: readonly NonNullable<PlannedRun["planning"]["skippedStages"]>[number][];
+  };
+} = {}): PlannedRun => {
+  const run = plannedRun(change),
+    { skippedStages, ...rest } = planning ?? {};
+  return {
+    ...run,
+    planning: {
+      ...run.planning,
+      ...rest,
+      ...(skippedStages ? { skippedStages: [...skippedStages] } : {}),
+    },
+  };
+};
+
 type Kind = AgentRunEvent["kind"];
 const SUMMARY = {
   admitted: "RUN_ADMITTED",

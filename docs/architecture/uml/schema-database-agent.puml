@@ -1,12 +1,13 @@
 @startuml schema_database_agent
-' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 4 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0030_agent_short_form_outcomes.sql, part 4 of 4:
 ' agent runs and the controlled planning loop.
 ' Sources: apps/api/migrations/0022_agent_runs.sql:2, apps/api/migrations/0022_agent_runs.sql:20,
 ' apps/api/migrations/0022_agent_runs.sql:33, apps/api/migrations/0023_agent_planning.sql:3,
-' apps/api/migrations/0023_agent_planning.sql:10, apps/api/migrations/0023_agent_planning.sql:22
+' apps/api/migrations/0023_agent_planning.sql:10, apps/api/migrations/0023_agent_planning.sql:22,
+' apps/api/migrations/0030_agent_short_form_outcomes.sql:3
 ' The blue-grey <<ref>> box is a table defined in schema-database-core.puml; only its key is repeated.
 !pragma layout smetana
-title EditAgent PostgreSQL schema after migration 0024: agent runs
+title EditAgent PostgreSQL schema after migration 0030: agent runs
 hide circle
 
 package "Referenced from the other schema files" {
@@ -49,7 +50,7 @@ package "Agent" {
     source_timeline_id, source_sha256, source_snapshot set together
     checkpoint 0 to 64; tool_attempts 0 to 64
     runtime_driver IN ('infrastructure-v1', 'controlled-loop-v1')
-    planning_stop_reason: 14 codes (0023)
+    planning_stop_reason: 15 codes (0030)
     .. indexes ..
     agent_runs_pkey (id)
     agent_runs_project_id_actor_id_admission_key_key
@@ -60,6 +61,7 @@ package "Agent" {
     apps/api/migrations/0022_agent_runs.sql:2
     apps/api/migrations/0023_agent_planning.sql:3
     apps/api/migrations/0028_agent_run_history.sql:3
+    apps/api/migrations/0030_agent_short_form_outcomes.sql:3
   }
 
   entity "agent_steps" as agent_steps {
@@ -120,16 +122,23 @@ package "Agent" {
     render_job_id : uuid NULL
     render_outcome : text NULL
     render_output : jsonb NULL
+    render_started_at_ms : bigint NULL
+    render_deadline_at_ms : bigint NULL
+    skipped_stages : jsonb NULL
+    refusal : jsonb NULL
     .. constraints ..
     schema_version = '1.0.0'; JSON size limits per column
     (plan IS NULL) = (plan_sha256 IS NULL)
     (render_receipt_id IS NULL) = (render_outcome IS NULL)
+    render_started_at_ms and render_deadline_at_ms set together,
+    only with a render_receipt_id
     render_job_id has no FK
     trigger agent_loop_identity: identity, plan, receipt fixed once set
     .. indexes ..
     agent_loop_sessions_pkey (run_id)
     .. migrations ..
     apps/api/migrations/0023_agent_planning.sql:10
+    apps/api/migrations/0030_agent_short_form_outcomes.sql:11
   }
 
   entity "agent_model_calls" as agent_model_calls {

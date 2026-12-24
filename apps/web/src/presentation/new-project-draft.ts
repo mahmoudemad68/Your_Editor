@@ -1,15 +1,8 @@
 import type { AgentRunBrief } from "../contracts/agent-port";
 import { isUuidV7 } from "../contracts/identifiers";
-import type { TargetPlatform } from "../contracts/project-settings-port";
+import { PLATFORM_PRESETS } from "../contracts/platform-presets";
 
 export const PROMPT_LIMIT = 2000;
-export const PLATFORM_ASPECT = {
-  reels: "9:16",
-  tiktok: "9:16",
-  shorts: "9:16",
-  landscape: "16:9",
-} as const satisfies Record<TargetPlatform, AgentRunBrief["aspectRatio"]>;
-export const PLATFORMS = Object.keys(PLATFORM_ASPECT) as TargetPlatform[];
 export const ASPECT_RATIOS = [
   "9:16",
   "1:1",
@@ -60,7 +53,7 @@ export function readDraft(storage: DraftStorage | null, userId: string): NewProj
     if (typeof value !== "object" || value === null) return null;
     const { step, name, prompt, projectId } = value;
     const brief = value.brief as Partial<Record<keyof AgentRunBrief, unknown>> | null | undefined;
-    const platform = PLATFORMS.find((item) => item === brief?.platform);
+    const platform = PLATFORM_PRESETS.find(({ id }) => id === brief?.platform)?.id;
     const aspectRatio = ASPECT_RATIOS.find((item) => item === brief?.aspectRatio);
     const durationSeconds = DURATIONS.find((item) => item === brief?.durationSeconds);
     if (

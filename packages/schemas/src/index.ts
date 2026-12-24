@@ -82,3 +82,4 @@ export { default as analysisJobSchema } from "./analysis-job.schema.json";
 export * from "./analysis-failure-details.js";
 export * from "./agent-run.js";
 export * from "./agent-planning.js";
+export * from "./platform-presets.js";

@@ -4,7 +4,7 @@ import type {
   AgentRunRecord,
 } from "../agent-run-contract";
 import type { CallOptions, CapabilityAvailability, CapabilityOutcome } from "./capability-outcome";
-import type { TargetPlatform } from "./project-settings-port";
+import type { PlatformPreset, TargetPlatform } from "./platform-presets";
 import type { Provenance } from "./workspace-mode";
 
 export type AgentRunStatus =
@@ -58,6 +58,10 @@ export interface SampleRunAudit {
   }[];
 }
 
+type RunPlanning = Extract<AgentRunRecord, { schemaVersion: "1.1.0" }>["planning"];
+export type RunRefusal = NonNullable<RunPlanning["refusal"]>;
+export type SkippedStage = NonNullable<RunPlanning["skippedStages"]>[number];
+
 /** Backend facts of a live run. Absent on demo runs. */
 export interface AgentRunExecution {
   readonly state: AgentRunRecord["state"];
@@ -81,6 +85,10 @@ export interface AgentRunView {
   readonly appliedChanges: readonly string[];
   /** Safe stop reason for failed or cancelled runs. */
   readonly stopReason: string | null;
+  /** Why the request of the run cannot be met, with the cap that it exceeds. */
+  readonly refusal?: RunRefusal;
+  /** Stages that the result went without. */
+  readonly skippedStages?: readonly SkippedStage[];
   readonly provenance: Provenance;
   readonly sampleAudit?: SampleRunAudit;
   readonly execution?: AgentRunExecution;
@@ -89,7 +97,7 @@ export interface AgentRunView {
 /** Output format chosen in the new-project wizard. */
 export interface AgentRunBrief {
   readonly platform: TargetPlatform;
-  readonly aspectRatio: "9:16" | "1:1" | "16:9";
+  readonly aspectRatio: PlatformPreset["aspect"];
   readonly durationSeconds: number;
 }
 

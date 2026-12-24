@@ -23,6 +23,7 @@ import type { CapabilityMessageParameters } from "../../contracts/capability-out
 import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { Language } from "../../contracts/locale";
+import type { TargetPlatform } from "../../contracts/platform-presets";
 import type { EditorApi } from "../../editor-contract";
 import type { LibraryItem } from "../../media-library-contract";
 import type { ProjectRecord } from "../../project-contract";
@@ -52,7 +53,7 @@ import { AssetsPanel } from "./panels/assets-panel";
 import { AudioPanel } from "./panels/audio-panel";
 import { CaptionsPanel } from "./panels/captions-panel";
 import { EffectsPanel } from "./panels/effects-panel";
-import { demoCaptionView, type CaptionPlatform } from "./panels/caption-model";
+import { demoCaptionView } from "./panels/caption-model";
 import { demoToolLanes } from "./panels/demo-preview";
 import { PanelPortal } from "./panels/panel-ui";
 import { ShortcutsDialog } from "./shortcuts";
@@ -287,7 +288,7 @@ export function EditorWorkspace({
   const [rightTab, setRightTab] = useState("inspector");
   const [toolBody, setToolBody] = useState<HTMLDivElement | null>(null);
   const [toolInspector, setToolInspector] = useState<HTMLDivElement | null>(null);
-  const [captionPlatform, setCaptionPlatform] = useState<CaptionPlatform>("Reels");
+  const [captionPlatform, setCaptionPlatform] = useState<TargetPlatform>("reels");
   const [captionHighlight, setCaptionHighlight] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);

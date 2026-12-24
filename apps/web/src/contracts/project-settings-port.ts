@@ -4,9 +4,8 @@ import type {
   CapabilityOutcome,
   MicrosecondString,
 } from "./capability-outcome";
+import type { TargetPlatform } from "./platform-presets";
 import type { Provenance } from "./workspace-mode";
-
-export type TargetPlatform = "reels" | "tiktok" | "shorts" | "landscape";
 
 /** Creative/output settings for a project. Production persists only the project name today. */
 export interface ProjectSettingsView {

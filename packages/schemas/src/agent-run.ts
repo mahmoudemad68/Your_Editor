@@ -93,12 +93,15 @@ export const AgentStepV1Schema = z.strictObject({
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });
-/** Adds the range removal tool. Version 1.0.0 readers refuse it instead of misreading it. */
+/** Adds the range removal and short-form tools. Version 1.0.0 readers refuse them instead of
+ * misreading them. */
 export const agentToolNameV1_1 = z.enum([
   "editing.trim-video",
   "editing.split-video",
   "editing.remove-ranges",
   "editing.select-highlights",
+  "editing.reframe-video",
+  "editing.add-caption",
 ]);
 export const AgentStepV1_1Schema = AgentStepV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),

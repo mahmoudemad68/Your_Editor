@@ -2,7 +2,12 @@
  * admission input or normal environment configuration. No live/paid model. */
 import { Pool } from "pg";
 import { BullMqJobQueue } from "@editagent/job-queue";
-import { AgentError, PostgresAgentRuns, type ProviderCapabilities } from "@editagent/agent-core";
+import {
+  AGENT_DEADLINE_MS,
+  AgentError,
+  PostgresAgentRuns,
+  type ProviderCapabilities,
+} from "@editagent/agent-core";
 import { consumeControlledWorker } from "./controlled.js";
 import { AuthenticatedTimelineRenderPort } from "./render-port.js";
 import { ControlledReplayScenario } from "./replay-scenario.js";
@@ -53,7 +58,7 @@ async function main(): Promise<void> {
   });
   const queue = new BullMqJobQueue(config.redisUrl),
     stop = new AbortController();
-  const deadline = setTimeout(() => stop.abort(), 125000);
+  const deadline = setTimeout(() => stop.abort(), AGENT_DEADLINE_MS + config.renderBudgetMs + 5000);
   process.once("SIGTERM", () => stop.abort());
   process.once("SIGINT", () => stop.abort());
   let consumed: Promise<void> | undefined;
@@ -86,6 +91,7 @@ async function main(): Promise<void> {
         },
         render,
         permit: config.permit,
+        renderBudgetMs: config.renderBudgetMs,
       },
       stop.signal,
       () => {

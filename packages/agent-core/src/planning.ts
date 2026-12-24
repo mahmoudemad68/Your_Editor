@@ -67,7 +67,7 @@ const toolCapability = {
   "editing.remove-ranges": "remove_ranges",
 } as const;
 type RemoveRangesStep = Extract<TimedStep, { tool: "editing.remove-ranges" }>;
-interface ContextFacts {
+export interface ContextFacts {
   authorizedTools: { name: string; version: string; manifestSha256: string }[];
   untrustedData: {
     analysis: {
@@ -80,7 +80,10 @@ interface ContextFacts {
         };
       };
     }[];
-    selection: { silence: { assetId: string; startUs: string; endUs: string }[] };
+    selection: {
+      transcript: { assetId: string; documentLanguage?: string | null }[];
+      silence: { assetId: string; startUs: string; endUs: string }[];
+    };
   };
   truncation: { silence: { omitted: number } };
 }
@@ -88,46 +91,47 @@ interface Span {
   readonly startUs: bigint;
   readonly endUs: bigint;
 }
-/** Missing evidence fails closed: without measured acoustic silence for the asset, a range under
- * any label may be silence. */
-function requireSilenceEvidence(
-  step: RemoveRangesStep,
+/** Without measured acoustic silence for the asset, any range may be silence. */
+export function hasSilenceEvidence(
   assetId: string,
   { untrustedData: { analysis } }: ContextFacts,
-): void {
+): boolean {
+  const audio = analysis.find((a) => a.assetId === assetId)?.sections?.audio;
+  return (
+    audio?.status === "measured" &&
+    audio.provenance?.analyzer === ACOUSTIC_SILENCE_PRODUCER.analyzer &&
+    audio.provenance.analyzerVersion === ACOUSTIC_SILENCE_PRODUCER.analyzerVersion &&
+    audio.silence !== "not_measured"
+  );
+}
+/** Missing evidence fails closed, under any label. */
+function requireSilenceEvidence(step: RemoveRangesStep, assetId: string, facts: ContextFacts) {
   if (step.ranges.some((r) => r.source === "silence"))
     throw new SilenceRemovalRefused("silence_unqualified");
-  const audio = analysis.find((a) => a.assetId === assetId)?.sections?.audio;
-  if (
-    audio?.status !== "measured" ||
-    audio.provenance?.analyzer !== ACOUSTIC_SILENCE_PRODUCER.analyzer ||
-    audio.provenance.analyzerVersion !== ACOUSTIC_SILENCE_PRODUCER.analyzerVersion ||
-    audio.silence === "not_measured"
-  )
+  if (!hasSilenceEvidence(assetId, facts))
     throw new SilenceRemovalRefused("silence_evidence_unavailable");
 }
 /** The source label is a model claim. A cut that is mostly acoustic silence in the frozen
  * analysis is silence under any label, and so is one past the evidence that fitted the context.
  * `cuts` are the merged source ranges that really go: overlapping requests can each be half
  * audible while the cut they form is not. */
-function refuseSilentCuts(cuts: readonly Span[], assetId: string, facts: ContextFacts): void {
+export function hasSilentCut(cuts: readonly Span[], assetId: string, facts: ContextFacts): boolean {
   const silence = facts.untrustedData.selection.silence
       .filter((s) => s.assetId === assetId)
       .map((s) => ({ startUs: BigInt(s.startUs), endUs: BigInt(s.endUs) })),
     known = silence.reduce((end, s) => (s.endUs > end ? s.endUs : end), 0n);
-  for (const cut of cuts) {
+  return cuts.some((cut) => {
     let silent = 0n;
     for (const s of silence) {
       const from = s.startUs > cut.startUs ? s.startUs : cut.startUs,
         to = s.endUs < cut.endUs ? s.endUs : cut.endUs;
       if (from < to) silent += to - from;
     }
-    if (
+    return (
       silent * 2n > cut.endUs - cut.startUs ||
       (facts.truncation.silence.omitted > 0 && cut.endUs > known)
-    )
-      throw new SilenceRemovalRefused("silence_unqualified");
-  }
+    );
+  });
 }
 /** Time that a set of ranges covers, counting an overlap once. */
 function covered(ranges: readonly Span[]): bigint {
@@ -304,14 +308,17 @@ export function validateEditPlan(
       if (command.type !== "RemoveRanges") throw new PlanningError("PLAN_INVALID");
       const { removals: cuts, skipped } = command.payload,
         toSource = BigInt(current.inPoint) - BigInt(current.timelineStartUs);
-      refuseSilentCuts(
-        cuts.map((c) => ({
-          startUs: BigInt(c.startUs) + toSource,
-          endUs: BigInt(c.endUs) + toSource,
-        })),
-        assetId,
-        wire,
-      );
+      if (
+        hasSilentCut(
+          cuts.map((c) => ({
+            startUs: BigInt(c.startUs) + toSource,
+            endUs: BigInt(c.endUs) + toSource,
+          })),
+          assetId,
+          wire,
+        )
+      )
+        throw new SilenceRemovalRefused("silence_unqualified");
       // A range that the tool would skip is a plan error, not a silent difference.
       if (skipped.length) throw new PlanningError("PLAN_INVALID");
       requestedUs += covered(ranges);
