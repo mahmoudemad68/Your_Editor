@@ -40,6 +40,11 @@ export type PreviewView = "composition" | "source";
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
+  /**
+   * Plays timeline time [from, to) of the selected clip once, and loads its source first when
+   * needed. False when the source cannot be loaded; the stage then shows why.
+   */
+  playRange(from: bigint, to: bigint): Promise<boolean>;
 }
 
 function TransportTime({
@@ -117,6 +122,9 @@ export function PreviewStage({
   const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
+  // Where a range preview stops. Any other seek, step or play/pause ends the range.
+  const rangeEnd = useRef<bigint | null>(null);
+  const playWhenLoaded = useRef(false);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
   const clipOut = clip ? BigInt(clip.outPoint) : 0n;
@@ -142,6 +150,14 @@ export function PreviewStage({
       if (usingVideo && element) {
         const sourceUs = BigInt(Math.round(element.currentTime * 1_000_000));
         const at = clipFrom + (sourceUs > clipIn ? sourceUs - clipIn : 0n);
+        const stop = rangeEnd.current;
+        if (stop !== null && at >= stop) {
+          rangeEnd.current = null;
+          element.pause();
+          clock.publish(stop);
+          setPlaying(false);
+          return;
+        }
         if (sourceUs >= clipOut || element.ended) {
           if (loop) {
             element.currentTime = Number(clipIn) / 1_000_000;
@@ -188,12 +204,19 @@ export function PreviewStage({
     [clock, usingVideo, clipFrom, clipIn, clipOut],
   );
 
+  useEffect(() => clock.onSeek(endRange), [clock]);
+
   useEffect(() => {
     const element = video.current;
     if (!element) return;
     element.volume = volume / 100;
     element.muted = muted || laneMuted;
   }, [volume, muted, laneMuted, usingVideo]);
+
+  function endRange() {
+    rangeEnd.current = null;
+    playWhenLoaded.current = false;
+  }
 
   function stepFrames(frames: number) {
     setPlaying(false);
@@ -202,28 +225,44 @@ export function PreviewStage({
 
   function toggle() {
     if (!canPlay) return;
+    endRange();
     if (!playing && clock.get() >= duration) clock.seek(0n);
     setPlaying((value) => !value);
   }
 
-  useImperativeHandle(handle, () => ({ toggle, stepFrames }));
+  async function playRange(from: bigint, to: bigint) {
+    clock.seek(from);
+    rangeEnd.current = to;
+    if (usingVideo && video.current?.readyState) {
+      setPlaying(true);
+      return true;
+    }
+    playWhenLoaded.current = true;
+    if (usingVideo || sourceState === "loading") return true;
+    if (await loadSource()) return true;
+    endRange();
+    return false;
+  }
 
-  async function loadSource() {
-    if (!media || !clip?.sourceId) return;
+  useImperativeHandle(handle, () => ({ toggle, stepFrames, playRange }));
+
+  async function loadSource(): Promise<boolean> {
+    if (!media || !clip?.sourceId) return false;
     setSourceState("loading");
     setSourceMessage(null);
     const result = await media.getMediaPreview(projectId, clip.sourceId);
     if (!result.ok) {
       setSourceState("error");
       setSourceMessage(localizeWorkspaceMessage(result.message, language));
-      return;
+      return false;
     }
     if (!result.data.proxy.available || !result.data.proxy.url) {
       setSourceState("unavailable");
-      return;
+      return false;
     }
     setSource({ url: result.data.proxy.url, clipId: clip.id });
     setSourceState("idle");
+    return true;
   }
 
   const ratio = width > 0 && height > 0 ? `${width} / ${height}` : "16 / 9";
@@ -295,8 +334,13 @@ export function PreviewStage({
                 const inside = at >= clipFrom && at < clipFrom + (clipOut - clipIn);
                 event.currentTarget.currentTime =
                   Number(inside ? clipIn + (at - clipFrom) : clipIn) / 1_000_000;
+                if (playWhenLoaded.current) {
+                  playWhenLoaded.current = false;
+                  setPlaying(true);
+                }
               }}
               onError={() => {
+                endRange();
                 setSource(null);
                 setPlaying(false);
                 setSourceState("error");

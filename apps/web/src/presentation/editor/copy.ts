@@ -247,6 +247,7 @@ export const editorArabicCopy = {
   "Keyboard shortcuts": "اختصارات لوحة المفاتيح",
   "Shortcuts work while focus is in the editor and not in a text field.":
     "تعمل الاختصارات عندما يكون التركيز في المحرر خارج حقول النص.",
+  Close: "إغلاق",
   "Close shortcuts": "إغلاق الاختصارات",
   Pending: "قيد الانتظار",
   Running: "جارٍ التنفيذ",
@@ -538,6 +539,68 @@ export const editorArabicCopy = {
   "Access revoked.": "أُلغيت صلاحية الوصول.",
   "Timeline not found": "الخط الزمني غير موجود",
   "The timeline changed.": "تغيّر الخط الزمني.",
+  Silences: "الصمت",
+  "Silence review": "مراجعة الصمت",
+  "Quiet speech or music can measure as silence. Listen to each cut before you remove it.":
+    "قد يُقاس الكلام الخافت أو الموسيقى الهادئة على أنه صمت. استمع إلى كل جزء قبل حذفه.",
+  "You have view access, so you can listen but not remove anything.":
+    "لديك صلاحية العرض، لذا يمكنك الاستماع دون حذف أي شيء.",
+  "The demo has no measured silence. Review silences in your own projects.":
+    "لا يتضمن العرض التجريبي قياسًا للصمت. راجع فترات الصمت في مشاريعك.",
+  "Silence review is not available here.": "مراجعة الصمت غير متاحة هنا.",
+  "Open a timeline to review its silences.": "افتح خطًا زمنيًا لمراجعة فترات الصمت فيه.",
+  "Select a clip that has a source video.": "حدّد مقطعًا له فيديو مصدر.",
+  "Sound kept around speech": "الصوت المتبقي حول الكلام",
+  "Looking for silences in {clip}…": "جارٍ البحث عن فترات الصمت في {clip}…",
+  "Proposed cuts in {clip}": "أجزاء مقترحة للحذف في {clip}",
+  "Proposed cuts in {clip}: {count}.": "الأجزاء المقترحة للحذف في {clip}: {count}.",
+  "No silence in {clip} can be removed safely with this setting.":
+    "لا يوجد في {clip} صمت يمكن حذفه بأمان بهذا الإعداد.",
+  "The analysis of this video is not ready yet. Try again after it finishes.":
+    "تحليل هذا الفيديو غير جاهز بعد. حاول مجددًا بعد انتهائه.",
+  "Silence was not measured for this video, so no cuts can be proposed.":
+    "لم يُقَس الصمت في هذا الفيديو، لذلك لا يمكن اقتراح أجزاء للحذف.",
+  "This video has no finished transcript. Speech cannot be protected without one, so no cuts are proposed.":
+    "لا يوجد تفريغ نصي مكتمل لهذا الفيديو. لا يمكن حماية الكلام بدونه، لذلك لا تُقترح أجزاء للحذف.",
+  "Select all cuts": "تحديد كل الأجزاء",
+  "Cut {number}": "الجزء {number}",
+  "Preview cut {number}": "معاينة الجزء {number}",
+  "Loudest point: {level} dBFS": "أعلى مستوى: \u2066{level} dBFS\u2069",
+  "Silences later in this clip, for the next review: {count}":
+    "فترات صمت لاحقة في هذا المقطع للمراجعة التالية: {count}",
+  "Selected: {selected} of {count} · {duration} s": "المحدّد: {selected} من {count} · {duration} ث",
+  "Select at least one cut to remove.": "حدّد جزءًا واحدًا على الأقل لحذفه.",
+  "Remove selected silences": "حذف الصمت المحدّد",
+  "Removing silences…": "جارٍ حذف الصمت…",
+  "Remove the selected silences?": "هل تريد حذف الصمت المحدّد؟",
+  "Everything after a cut moves earlier on every track. You can undo this until the timeline changes again.":
+    "يتقدم كل ما يلي الجزء المحذوف في جميع المسارات. يمكنك التراجع إلى أن يتغير الخط الزمني مجددًا.",
+  "Keep reviewing": "متابعة المراجعة",
+  "Remove silences": "حذف الصمت",
+  "Silences removed. Cuts: {count}. Time removed: {duration} s.":
+    "حُذف الصمت. عدد الأجزاء: {count}. المدة المحذوفة: {duration} ث.",
+  "The silences were put back.": "أُعيدت فترات الصمت.",
+  "The preview plays the source. Export to watch the edited video.":
+    "تعرض المعاينة الفيديو المصدر. صدّر الخط الزمني لمشاهدة الفيديو بعد التعديل.",
+  "Review the next part": "مراجعة الجزء التالي من المقطع",
+  "The timeline or its analysis changed. Refresh to review the current silences.":
+    "تغيّر الخط الزمني أو تحليله. حدّث لمراجعة فترات الصمت الحالية.",
+  "Nothing was removed, because the timeline or its analysis changed. Refresh to review the current silences.":
+    "لم يُحذف شيء، لأن الخط الزمني أو تحليله تغيّر. حدّث لمراجعة فترات الصمت الحالية.",
+  "This edit can no longer be undone. Refresh to see the current timeline.":
+    "لم يعد من الممكن التراجع عن هذا التعديل. حدّث لعرض الخط الزمني الحالي.",
+  "Refresh silences": "تحديث الصمت",
+  "You can safely try again. The same edit is never applied twice.":
+    "يمكنك المحاولة مجددًا بأمان. لا يُطبَّق التعديل نفسه مرتين.",
+  "The preview could not be loaded. The preview area shows the reason.":
+    "تعذّر تحميل المعاينة. يظهر السبب في منطقة المعاينة.",
+  "Silence edits": "تعديلات الصمت",
+  "The silence edits could not be loaded.": "تعذّر تحميل تعديلات الصمت.",
+  "No silences were removed on this timeline yet.": "لم يُحذف أي صمت من هذا الخط الزمني بعد.",
+  "Cuts: {count} · {duration} s": "الأجزاء: {count} · {duration} ث",
+  Removed: "محذوف",
+  Undone: "أُلغي",
+  "Undo the silence edit of {time}": "التراجع عن تعديل الصمت بتاريخ {time}",
   "{count} saved caption blocks": "عدد كتل الترجمة المحفوظة: {count}",
   auto: "تلقائي",
   rtl: "من اليمين إلى اليسار",
