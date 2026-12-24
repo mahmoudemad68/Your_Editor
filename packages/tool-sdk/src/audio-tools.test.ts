@@ -22,6 +22,7 @@ import { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";
 import { ToolRegistry } from "./registry.js";
 import { MemoryAudit, ids } from "./test-support.js";
 import { ToolError, contentHash } from "./validation.js";
+import { registerZoomTool } from "./zoom-tool.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const [speaker, guest, song] = [id(1), id(2), id(3)];
@@ -98,10 +99,12 @@ function setup(
       };
     },
   };
-  const registry = registerFontTools(
-    registerAudioTools(new ToolRegistry(), authority, evidence),
-    authority,
-  );
+  const registry = new ToolRegistry();
+  registerAudioTools(registry, authority, evidence);
+  registerFontTools(registry, authority);
+  registerZoomTool(registry, authority, {
+    read: async () => assert.fail("The zooms here name no subject track"),
+  });
   return {
     denied,
     asked,
@@ -223,7 +226,7 @@ test("mix-audio changes the current bed, and without one only the voice", async 
   });
 });
 
-test("the audio tools and the font tool edit one timeline, and undo crosses both", async () => {
+test("the audio, font and zoom tools edit one timeline, and undo crosses all of them", async () => {
   const s = setup(),
     font = id(50),
     bus = new CommandBus(s.timeline()),
@@ -233,8 +236,24 @@ test("the audio tools and the font tool edit one timeline, and undo crosses both
     name: "editing.set-font-role",
     input: { role: "captions", fontId: font },
   };
-  const commands: EditCommand[] = [];
-  for (const [n, call] of [addMusic(), setFont, mixAudio({ musicGainDb: -20 })].entries()) {
+  // On the clip of the guest, whom no other call here names.
+  const zoom: ToolCall = {
+    ...base,
+    name: "editing.add-zoom",
+    input: {
+      clipId: id(11),
+      startUs: "1000000",
+      endUs: "3000000",
+      easeInUs: "0",
+      easeOutUs: "500000",
+      easing: "ease-out",
+      intensity: 1.5,
+      subjects: [],
+    },
+  };
+  const commands: EditCommand[] = [],
+    calls = [addMusic(), setFont, zoom, mixAudio({ musicGainDb: -20 })];
+  for (const [n, call] of calls.entries()) {
     const [command] = (await s.executor.executeWithIdentity(id(100 + n), call)).commands;
     commands.push(command!);
     s.commit(command!);
@@ -243,15 +262,21 @@ test("the audio tools and the font tool edit one timeline, and undo crosses both
   assert.deepEqual(bus.timeline.toSnapshot(), s.timeline().toSnapshot());
   assert.equal(bus.timeline.audioMixV1?.music?.gainDb, -20);
   assert.deepEqual(bus.timeline.fontRolesV1, { captions: font });
+  assert.equal(bus.timeline.tracks[0]?.clips[1]?.effects[0]?.zoom?.intensity, 1.5);
+  assert.deepEqual(
+    commands.map((c) => c.schemaVersion),
+    [5, 6, 7, 5],
+  );
   for (const state of states.slice(0, -1).reverse())
     assert.deepEqual(bus.undo().toSnapshot(), state);
+  for (const state of states.slice(1)) assert.deepEqual(bus.redo().toSnapshot(), state);
 
-  // One proposal with both kinds of command is checked for the font and for every asset.
+  // One proposal with all kinds of command is checked for the font and for every asset.
   const tool = s.registry.lookup("editing.set-font-role", "1.0.0"),
     fresh = setup();
   const check = () => validateCommands(tool, { commands }, setFont, fresh.authority);
-  assert.equal((await check()).length, 3);
-  for (const lost of [font, song, speaker]) {
+  assert.equal((await check()).length, 4);
+  for (const lost of [font, song, speaker, guest]) {
     fresh.denied.add(lost);
     await assert.rejects(check(), refused("denied"));
     fresh.denied.delete(lost);

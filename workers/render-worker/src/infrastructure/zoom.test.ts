@@ -13,6 +13,7 @@ import {
   pictureBox,
   planReframe,
   planZoom,
+  timelineVersion,
   zoomAt,
   frameRate,
   type ReframeAspect,
@@ -21,6 +22,7 @@ import {
 } from "@editagent/domain";
 import type { TimelineInput } from "../application/ports.js";
 import { outputTiming } from "../application/render-profile.js";
+import { projectFontIds } from "../application/render-text.js";
 import { UnsupportedRenderFeatureError, renderEngine } from "../application/strategy-selection.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
 import { TimelineComposition, type TimelineCompositionProps } from "../composition/timeline.js";
@@ -527,6 +529,107 @@ test("US-311: a zoomed timeline is a valid job that only Remotion renders", asyn
     (error: unknown) => error instanceof UnsupportedRenderFeatureError && error.feature === "zoom",
   );
   assert.ok(mapTimeline(timelineFixture()).clips.every((m) => !("zooms" in m)));
+});
+
+test("US-311: one job takes a crop, a zoom, a caption in a project font and a ducked mix", () => {
+  const [bed, captions, music, font] = [id(60), id(61), id(62), id(63)];
+  const plain = zoomed("9:16"),
+    input = structuredClone(plain),
+    { timeline } = input.props,
+    [picture] = timeline.tracks,
+    clip = { ...picture!.clips[0]!, inPoint: "0", outPoint: "2500000", timelineStartUs: "0" };
+  // The still brings the picture. The speaker is heard on a track of their own.
+  const speaker = id(64),
+    sound = (n: number, trackId: string, sourceId: string) => ({
+      ...{ id: trackId, timelineId: timeline.id, kind: "audio" as const, transitions: [] },
+      clips: [{ ...clip, id: id(n), trackId, kind: "audio" as const, sourceId, effects: [] }],
+    });
+  for (const source of [speaker, music])
+    timeline.sources.push({ id: source, kind: "video", durationUs: "2500000" });
+  timeline.tracks.push(sound(65, id(66), speaker), sound(67, bed, music), {
+    ...{ id: captions, timelineId: timeline.id, kind: "caption", transitions: [] },
+    clips: [
+      {
+        ...{ ...clip, id: id(68), trackId: captions, kind: "caption", effects: [] },
+        ...{ sourceId: null, text: "Hello مرحبا" },
+      },
+    ],
+  });
+  timeline.fontRolesV1 = { captions: font };
+  timeline.audioMixV1 = {
+    schemaVersion: "1.0.0",
+    voiceGainDb: 3,
+    music: {
+      ...{ trackId: bed, gainDb: -6, fadeInUs: "0", fadeOutUs: "500000" },
+      ducking: {
+        ...{ separationDb: 18, attackUs: "100000", releaseUs: "300000" },
+        speech: [
+          {
+            ...{ assetId: speaker, sourceSha256: "a".repeat(64), documentSha256: "b".repeat(64) },
+            regions: [{ startUs: "500000", endUs: "1500000" }],
+          },
+        ],
+      },
+    },
+  };
+  const job: TimelineInput = {
+    ...input,
+    loudness: { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 },
+  };
+  assert.equal(timelineVersion(Timeline.restore(timeline)), "1.6.0");
+  assert.deepEqual(parseRenderInput(JSON.parse(JSON.stringify(job))), job);
+  assert.equal(renderEngine(job), "remotion");
+  assert.deepEqual(projectFontIds(job), [font]);
+
+  // No part loses its own checks next to the others.
+  for (const change of [
+    (t) => (t.audioMixV1!.music!.ducking!.separationDb = 3),
+    (t) => (t.fontRolesV1 = { captions: "../a.ttf" }),
+    (t) => Object.assign(t.tracks[0]!.clips[0]!.effects.at(-1)!.value, { css: "scale(9)" }),
+  ] as ((t: typeof timeline) => void)[]) {
+    const bad = structuredClone(job);
+    change(bad.props.timeline);
+    assert.throws(() => parseRenderInput(bad), /render contract/);
+  }
+
+  // The mix keeps its gains, and the zoom magnifies the picture but not the caption.
+  const plan = mapTimeline(job),
+    gain = (db: number) => 10 ** (db / 20);
+  assert.deepEqual(plan.audioMixV1, timeline.audioMixV1);
+  assert.deepEqual(
+    plan.clips.map((m) => [m.clip.kind, m.zooms?.length ?? 0]),
+    [
+      ["video", 1],
+      ["audio", 0],
+      ["audio", 0],
+      ["caption", 0],
+    ],
+  );
+  assert.deepEqual(
+    plan.clips.slice(1, 3).map((m) => m.volume.toFixed(6)),
+    [gain(3).toFixed(6), gain(-6).toFixed(6)],
+  );
+  const final = outputTiming({ ...job, profile: "final" }),
+    caption = (frame: number) => {
+      const html = markup(job, frame),
+        after = html.slice(html.lastIndexOf("<img"));
+      assert.match(after, /Hello مرحبا/);
+      assert.doesNotMatch(after, /scale\(/);
+      return after.slice(after.indexOf("justify-content"));
+    };
+  assert.notDeepEqual(
+    pictures(markup(job, PEAK), final),
+    pictures(markup(job, FIRST - 1), final),
+    "The picture zooms",
+  );
+  for (const frame of [FIRST - 1, FIRST, HALFWAY, PEAK, LAST, AFTER]) {
+    assert.deepEqual(
+      pictures(markup(job, frame), final),
+      pictures(markup(plain, frame), final),
+      `frame ${frame}`,
+    );
+    assert.equal(caption(frame), caption(FIRST - 1), `caption in frame ${frame}`);
+  }
 });
 
 test("US-311: a tampered zoom is rejected before a browser starts", () => {

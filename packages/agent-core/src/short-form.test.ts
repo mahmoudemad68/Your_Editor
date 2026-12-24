@@ -23,7 +23,7 @@ import {
   type PlatformPreset,
   type ShortFormReading,
 } from "@editagent/schemas";
-import { contentHash } from "@editagent/tool-sdk";
+import { REVIEWED_TOOLS, contentHash } from "@editagent/tool-sdk";
 import { isHesitation, proposeCleanup } from "./cleanup.js";
 import {
   AGENT_DEADLINE_MS,
@@ -572,6 +572,20 @@ test("a short-form run holds four tools and no other configuration gains them", 
     ],
   );
   assert.deepEqual(held.permissions, ["media.read", "project.write", "render"]);
+  // No capability reaches the tools that are reviewed but not granted.
+  type Capability = Parameters<typeof runToolGrant>[3]["requiredCapabilities"][number];
+  const capabilities: Record<Capability, true> = {
+    ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
+    ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
+  };
+  const every = Object.keys(capabilities).flatMap((c) =>
+    grant({ requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
+  );
+  assert.equal(every.length, 6);
+  for (const name of ["add-zoom", "set-font-role", "add-music", "mix-audio"]) {
+    assert.ok(REVIEWED_TOOLS.has(`editing.${name}@1.0.0`), name);
+    assert.ok(!every.includes(`editing.${name}`), name);
+  }
   // The older capability names still grant nothing.
   assert.deepEqual(grant({ requiredCapabilities: ["captions", "remove_silences"] }).tools, []);
   for (const change of [
