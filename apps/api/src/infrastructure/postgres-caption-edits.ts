@@ -18,6 +18,7 @@ import {
   registerCaptionTools,
   contentHash,
 } from "@editagent/tool-sdk";
+import { configurationHash } from "@editagent/analysis-core";
 import type { CaptionEditPort, CaptionEditRequest } from "../application/timeline-captions.js";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
@@ -91,7 +92,8 @@ export class PostgresCaptionEdits implements CaptionEditPort {
       )
     ).rows[0];
     if (!row) throw new TimelineConflict();
-    const analysisSha256 = contentHash(row.document);
+    // The value of contentHash without its 1 MiB limit, which ten minutes of video pass.
+    const analysisSha256 = configurationHash(row.document);
     try {
       const { words } = await new PostgresCaptionEvidence(this.pool).read(
         project,
