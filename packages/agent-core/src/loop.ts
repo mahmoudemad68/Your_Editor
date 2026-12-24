@@ -11,6 +11,7 @@ import {
 } from "@editagent/tool-sdk";
 import {
   editPlanJsonSchema,
+  editPlanV1_2JsonSchema,
   highlightPlanJsonSchema,
   platformPresets,
   ProviderReceiptV1Schema,
@@ -64,15 +65,16 @@ import {
 } from "./provider.js";
 import {
   PlanningError,
+  SilenceRemovalRefused,
   protocolToolName,
   stepInput,
   validateEditPlan,
   validateRenderProof,
   type AgentRenderPort,
+  type TimedStep,
 } from "./planning.js";
 import { createHash } from "node:crypto";
 
-type TimedStep = Parameters<typeof stepInput>[0];
 export interface ControlledLoopDependencies {
   runs: PostgresAgentRuns;
   source: AgentContextSource;
@@ -167,9 +169,15 @@ export async function runControlledAgentLoop(
       shortFormClip(original);
       if (!deps.evidence) throw new PlanningError("CAPABILITY_UNAVAILABLE");
     }
+    // The plan format and prompt that know range removal are used only when the run has it.
+    const removesRanges =
+      !shortForm && config.requiredCapabilities.some((c) => c === "remove_ranges");
     const promptPin = shortForm
       ? SHORT_FORM_PROMPT
-      : { id: isHighlightRun(config) ? "highlight-score" : "agent-plan", version: "1.0.0" };
+      : {
+          id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
+          version: removesRanges ? "1.1.0" : "1.0.0",
+        };
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
@@ -183,11 +191,23 @@ export async function runControlledAgentLoop(
         toolMargin: 4096,
       },
     };
+    // The model sees only the tools this run was granted, not every tool the worker pins.
+    const source: AgentContextSource = {
+      withSnapshot: (request, read) =>
+        deps.source.withSnapshot(request, (s) =>
+          read({
+            ...s,
+            tools: s.tools.filter((t) =>
+              guard.grant.tools.some((g) => g.name === t.name && g.version === t.version),
+            ),
+          }),
+        ),
+    };
     const prompts = deps.prompts ?? packagedPrompts();
     let context = session.context_snapshot;
     if (context) {
       // Freeze observations for reproducibility, but never cache authorization.
-      await deps.source.withSnapshot(contextRequest, () => undefined);
+      await source.withSnapshot(contextRequest, () => undefined);
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
@@ -195,7 +215,7 @@ export async function runControlledAgentLoop(
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
-      const built = await buildAgentContext(deps.source, prompts, contextRequest);
+      const built = await buildAgentContext(source, prompts, contextRequest);
       if (!built.ok)
         throw new PlanningError(
           built.error === "budget_exceeded" ? "TOKEN_BUDGET" : "ANALYSIS_UNAVAILABLE",
@@ -276,7 +296,9 @@ export async function runControlledAgentLoop(
         : {
             format: isHighlightRun(config)
               ? { name: "edit_plan_v1_1", schema: highlightPlanJsonSchema }
-              : { name: "edit_plan_v1", schema: editPlanJsonSchema },
+              : removesRanges
+                ? { name: "edit_plan_v1_2", schema: editPlanV1_2JsonSchema }
+                : { name: "edit_plan_v1", schema: editPlanJsonSchema },
           }),
     });
     const call = async (
@@ -401,12 +423,31 @@ export async function runControlledAgentLoop(
       return validated;
     };
     const presets = deps.presets ?? platformPresets;
-    const validatePlan = (value: unknown): EditPlan =>
-      isHighlightRun(config)
-        ? validateHighlightPlan(value, original, context, deps.registry, config)
-        : isShortFormRun(config)
-          ? resumeShortForm(value, presets, original, context, deps.registry, config)
-          : validateEditPlan(value, original, context, deps.registry, config);
+    const validatePlan = (value: unknown): EditPlan => {
+      if (isHighlightRun(config))
+        return validateHighlightPlan(value, original, context, deps.registry, config);
+      if (isShortFormRun(config))
+        return resumeShortForm(value, presets, original, context, deps.registry, config);
+      try {
+        return validateEditPlan(value, original, context, deps.registry, config);
+      } catch (error) {
+        if (error instanceof SilenceRemovalRefused)
+          try {
+            deps.onToolRejected?.({
+              runId: id,
+              executionId: null,
+              callerId: actor,
+              projectId: guard.grant.projectId,
+              toolName: "editing.remove-ranges",
+              toolVersion: "1.0.0",
+              code: error.reason,
+            });
+          } catch {
+            /* A failing log sink cannot turn a refusal into an admission. */
+          }
+        throw error;
+      }
+    };
     const skipStage = ({ stage, reason }: Pick<ShortFormSkip, "stage" | "reason">) =>
       deps.onStageSkipped?.({ runId: id, projectId: run.projectId, stage, reason });
     /** The model reads the request; the plan that follows from it is built here. */

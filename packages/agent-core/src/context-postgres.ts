@@ -33,6 +33,7 @@ const timelineManifests = new Map(
         [
           "editing.trim-video",
           "editing.split-video",
+          "editing.remove-ranges",
           "editing.select-highlights",
           "editing.reframe-video",
           "editing.add-caption",

@@ -670,12 +670,12 @@ export class Timeline {
 }
 
 /**
- * Version of every document that carries a timeline snapshot. 1.2.0 is reserved for histories with
- * range removals (US-309) and refused until they exist.
+ * Version of every document that carries a timeline snapshot. 1.2.0 is only needed by logs and
+ * histories with range removals (US-309): a project keeps the result, not the command.
  */
-export type TimelineDocumentVersion = 1 | "1.1.0" | "1.3.0";
+export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0" | "1.3.0";
 /** Oldest first. Only the order counts, so numbers may be missing. */
-const documentVersions: readonly unknown[] = [1, "1.1.0", "1.3.0"];
+const documentVersions: readonly unknown[] = [1, "1.1.0", "1.2.0", "1.3.0"];
 /** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
   if (timeline.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.reframe))))

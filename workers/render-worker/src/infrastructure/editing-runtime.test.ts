@@ -15,7 +15,7 @@ const compose = () =>
 
 test("US-319: the render worker composes only reviewed tools", () => {
   const tools = compose().registry.discover();
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, 8);
   for (const m of tools) assert.ok(REVIEWED_TOOLS.has(`${m.name}@${m.version}`), m.name);
 });
 

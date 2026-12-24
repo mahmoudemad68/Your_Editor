@@ -89,15 +89,23 @@ export const AgentStepV1Schema = z.strictObject({
   runId: id,
   ordinal: count.max(63),
   receiptId: id,
-  name: z.enum([
-    "editing.trim-video",
-    "editing.split-video",
-    "editing.select-highlights",
-    "editing.reframe-video",
-    "editing.add-caption",
-  ]),
+  name: z.enum(["editing.trim-video", "editing.split-video", "editing.select-highlights"]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
+});
+/** Adds the range removal and short-form tools. Version 1.0.0 readers refuse them instead of
+ * misreading them. */
+export const agentToolNameV1_1 = z.enum([
+  "editing.trim-video",
+  "editing.split-video",
+  "editing.remove-ranges",
+  "editing.select-highlights",
+  "editing.reframe-video",
+  "editing.add-caption",
+]);
+export const AgentStepV1_1Schema = AgentStepV1Schema.extend({
+  schemaVersion: z.literal("1.1.0"),
+  name: agentToolNameV1_1,
 });
 export type AgentRunV1 = z.infer<typeof AgentRunV1Schema>;
 export type AgentStepEventV1 = z.infer<typeof AgentStepEventV1Schema>;
@@ -131,6 +139,40 @@ export const agentEditCommands = [
     }),
   }),
 ] as const;
+const requestedRange = z.strictObject({
+  startUs: us,
+  endUs: us,
+  source: z.enum(["silence", "filler", "repetition", "explicit"]),
+});
+/** US-309: one step removes all its ranges with one command. */
+export const agentRemoveRangesCommand = z.strictObject({
+  ...agentCommandBase,
+  schemaVersion: z.literal(3),
+  type: z.literal("RemoveRanges"),
+  payload: z.strictObject({
+    clipId: id,
+    removals: z
+      .array(
+        z.strictObject({
+          startUs: us,
+          endUs: us,
+          fragments: z
+            .array(
+              z.strictObject({
+                clipId: id,
+                rightClipId: id,
+                rightEffectIds: z.array(id).max(32),
+              }),
+            )
+            .max(1000),
+          requested: z.array(requestedRange).min(1).max(100),
+        }),
+      )
+      .min(1)
+      .max(100),
+    skipped: z.array(requestedRange).max(100),
+  }),
+});
 const safeCommand = z.discriminatedUnion("type", agentEditCommands);
 export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
   replay: z.strictObject({

@@ -16,6 +16,7 @@ import { assertControlledReplayPermit, type ControlledReplayPermit } from "./qua
 import {
   AgentStepEventSchema,
   AgentStepV1Schema,
+  AgentStepV1_1Schema,
   AgentExportSchema,
   AgentAuditPageSchema,
   type ModelAuditV1,
@@ -862,7 +863,7 @@ export class PostgresAgentRuns implements AgentApi {
     input: unknown,
   ): Promise<StepIntent | null> {
     if (
-      !/^editing\.(trim-video|split-video|select-highlights|reframe-video|add-caption)$/.test(
+      !/^editing\.(trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption)$/.test(
         name,
       ) ||
       version !== "1.0.0"
@@ -908,7 +909,12 @@ export class PostgresAgentRuns implements AgentApi {
         version,
         inputSha256,
       };
-      if (!AgentStepV1Schema.safeParse({ schemaVersion: "1.0.0", ...step, runId: row.id }).success)
+      // Range removal is a 1.1.0 step, which only the controlled loop records.
+      const [schema, schemaVersion] =
+        row.runtime_driver === "controlled-loop-v1"
+          ? [AgentStepV1_1Schema, "1.1.0"]
+          : [AgentStepV1Schema, "1.0.0"];
+      if (!schema.safeParse({ schemaVersion, ...step, runId: row.id }).success)
         throw new AgentError("invalid_input");
       await db.query(
         `INSERT INTO agent_steps(id,run_id,ordinal,receipt_id,tool_name,tool_version,input_sha256,outcome,generation,created_at_ms) VALUES($1,$2,$3,$4,$5,$6,$7,'running',$8,${clockSql})`,

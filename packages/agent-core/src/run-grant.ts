@@ -11,6 +11,9 @@ const capabilities: Partial<
 > = {
   trim: { permissions: ["media.read", "project.write"], tool: "editing.trim-video" },
   split: { permissions: ["media.read", "project.write"], tool: "editing.split-video" },
+  // Filler words, repetitions and explicit ranges. `remove_silences` has no entry while CP2 is
+  // NOT_MET, and validateEditPlan refuses silence ranges inside this tool as well.
+  remove_ranges: { permissions: ["media.read", "project.write"], tool: "editing.remove-ranges" },
   highlights: {
     permissions: ["media.read", "project.write"],
     tool: "editing.select-highlights",

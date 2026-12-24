@@ -14,10 +14,11 @@ execution path in isolated non-production qualification. No hosted call, key req
 paid inference or production enablement is authorized.
 
 The executable scope is original-source observation, validated trim, split and
-highlight plans (US-307, see "Highlight runs" below), fenced timeline command effects,
-existing render-job orchestration and verified MP4 output. Full US-305 AC1 (remove
-silences and add captions) remains `NOT_MET_DEPENDENCY`: US-312/313 and US-309/US-223
-are unavailable. CP1 remains
+range-removal plans (US-309, see "Range removal" below), highlight plans (US-307, see
+"Highlight runs" below), fenced timeline command effects, existing render-job
+orchestration and verified MP4 output. Full US-305 AC1 (remove silences and add captions)
+remains `NOT_MET_DEPENDENCY`: US-312/313 and US-223 are unavailable. US-309 adds the
+removal of filler, repetition and explicit ranges, not of silence. CP1 remains
 NOT_VERIFIED, CP2 NOT_MET and Tiny Arabic NOT_QUALIFIED. Unsupported requested
 capabilities must stop explicitly before effects; they are not silently substituted.
 
@@ -25,7 +26,8 @@ capabilities must stop explicitly before effects; they are not silently substitu
 
 Reuse `PostgresAgentRuns` and BullMQ outbox/delivery, five-second leases, generation
 and membership fences, `beginStep`/`finishStep`, immutable original Timeline,
-`PostgresAgentContextSource`, pinned `PromptRegistry`, canonical trim/split manifests,
+`PostgresAgentContextSource`, pinned `PromptRegistry`, canonical trim, split and
+remove-ranges manifests,
 stable ToolExecutor identities, existing render service, authenticated audit/SSE and
 paginated command export. Provider ports, protocol adapters, bounded planning,
 provider receipts and render integration are new in this batch.
@@ -99,8 +101,48 @@ identity does not assert that an unknown-outcome request reached that provider.
 reviewed tool manifest hashes, sequential dependencies and pinned prompt/context
 hashes. Validation uses pure domain commands and exact frame coordinates. Existing
 trim/split tools preserve composition duration; a request to resize it fails with
-`CAPABILITY_UNAVAILABLE`. Only a highlight run changes the duration. No model has
-render, storage, shell or network authority.
+`CAPABILITY_UNAVAILABLE`. Only range-removal and highlight runs change the
+duration. No model has render, storage, shell or network authority.
+
+### Range removal (US-309)
+
+A run whose stored configuration has the `remove_ranges` capability uses
+`EditPlan@1.2.0` and prompt `agent-plan@1.1.0`. Trim and split runs keep plan and prompt
+1.0.0, highlight runs use `EditPlan@1.1.0`, and each format is refused in a run of another
+kind. Version 1.2.0 extends 1.0.0 with one step, `editing.remove-ranges@1.0.0`:
+
+| Field           | Meaning                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| `clipId`        | The clip to cut                                                                                          |
+| `ranges`        | 1 to 100 half-open ranges in **source** microseconds, each labelled `filler`, `repetition` or `explicit` |
+| `minimumClipUs` | Shortest piece the cuts may leave, 100,000 to 10,000,000                                                 |
+
+The label `silence` also parses, only so that it gets its own refusal. The model
+cannot send padding or evidence hashes. The loop has no transcript reader yet, so its
+cuts do not snap to words.
+
+Validation plans the same cuts as the tool and applies them to a copy of the Timeline:
+
+- **Order.** Trim and split steps come before every removal, because their times use
+  the original Timeline.
+- **Coverage.** Each range lies inside a declared segment. A range that the tool would
+  skip makes the plan invalid.
+- **Duration.** A cut starts on a frame and lasts a whole number of exact steps of the
+  frame rate: one frame at 25 and 50 fps, three at 24, 30 and 60 fps and their 1001
+  variants. It can therefore be shorter than the requested range by up to one frame
+  plus one step. `targetDurationUs` may lie anywhere from the original duration minus
+  the requested ranges up to the duration that the cuts really leave, with one more
+  frame per cut at either end for the model's own rounding.
+- **Silence.** CP2 is `NOT_MET`, so silence is refused under any label. The check uses
+  the merged cuts and needs a measured audio section from the qualified analyzer in the
+  frozen context. Without that evidence the run stops with `ANALYSIS_UNAVAILABLE`; for
+  detected silence it stops with `CAPABILITY_UNAVAILABLE`. Neither is retried. The
+  [security model](../security/agent-security-model.md#range-removal) lists the
+  conditions.
+
+A committed removal is one `RemoveRanges` command with one undo. It stores every cut
+with the requested ranges behind it. `remove_silences` still stops the run before a
+model call.
 
 Migration `0023_agent_planning.sql` adds private immutable configuration, frozen
 context, validated plan and model-call ledgers. Original observations are frozen

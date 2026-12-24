@@ -2534,6 +2534,7 @@ export interface operations {
                         name:
                           | "editing.trim-video"
                           | "editing.split-video"
+                          | "editing.remove-ranges"
                           | "editing.select-highlights"
                           | "editing.reframe-video"
                           | "editing.add-caption";
@@ -2672,7 +2673,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned command receipts. The caption command of a short-form run holds the spoken words with their times. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video and add-caption command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3037,6 +3038,7 @@ export interface operations {
                         name:
                           | "editing.trim-video"
                           | "editing.split-video"
+                          | "editing.remove-ranges"
                           | "editing.select-highlights"
                           | "editing.reframe-video"
                           | "editing.add-caption";
@@ -3193,6 +3195,38 @@ export interface operations {
                             atUs: string;
                             rightClipId: string;
                             rightEffectIds: string[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 3;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "RemoveRanges";
+                          payload: {
+                            clipId: string;
+                            removals: {
+                              startUs: string;
+                              endUs: string;
+                              fragments: {
+                                clipId: string;
+                                rightClipId: string;
+                                rightEffectIds: string[];
+                              }[];
+                              requested: {
+                                startUs: string;
+                                endUs: string;
+                                /** @enum {string} */
+                                source: "silence" | "filler" | "repetition" | "explicit";
+                              }[];
+                            }[];
+                            skipped: {
+                              startUs: string;
+                              endUs: string;
+                              /** @enum {string} */
+                              source: "silence" | "filler" | "repetition" | "explicit";
+                            }[];
                           };
                         }
                       | {

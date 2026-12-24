@@ -39,7 +39,9 @@ export function escapeFilterValue(value: string): string {
 export type AudioFilter =
   | { readonly kind: "silencedetect"; readonly noiseDb: number; readonly durationUs: bigint }
   | { readonly kind: "ebur128" }
-  | { readonly kind: "aresample"; readonly rate: number };
+  | { readonly kind: "aresample"; readonly rate: number }
+  /** Sample index = presentation time: fills timestamp gaps and a late first sample. */
+  | { readonly kind: "presentation_clock" };
 export interface LoudnessSettings {
   readonly targetLufs: number;
   readonly truePeakDb: number;
@@ -102,6 +104,8 @@ export function audioFilterGraph(filters: readonly AudioFilter[]): string {
           return "ebur128=peak=true:framelog=info";
         case "aresample":
           return `aresample=${boundedNumber(filter.rate, 8000, 192000, true)}`;
+        case "presentation_clock":
+          return "aresample=async=1:first_pts=0";
         default:
           throw new Error("Unsupported FFmpeg filter.");
       }

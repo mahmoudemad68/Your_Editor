@@ -54,6 +54,7 @@ export async function captionPortalRegression(browser, serveUrl) {
         ],
       },
       assets: [],
+      audioMix: null,
       components: [],
       background: "#000000",
       captionStyle: { color: "#ffffff", background: "#000000", fontSize: 28, direction: "auto" },
