@@ -1,4 +1,5 @@
 // US-315: real queue, S3 and executor renders of one reel in both profiles, and a refused output.
+// US-310: the same path renders a landscape source as 9:16, following a subject track and without one.
 const { AbortSignal, structuredClone } = globalThis;
 const assert = require("node:assert/strict"),
   console = require("node:console"),
@@ -6,7 +7,16 @@ const assert = require("node:assert/strict"),
   process = require("node:process");
 const { randomBytes } = require("node:crypto");
 const { Pool } = require("pg");
-const { createUuidV7, instant, projectId } = require("@editagent/domain");
+const {
+  ReframeTimeline,
+  Timeline,
+  applyCommand,
+  createUuidV7,
+  instant,
+  parseSubjectTrack,
+  planReframe,
+  projectId,
+} = require("@editagent/domain");
 const {
   BullMqJobQueue,
   PostgresJobRepository,
@@ -27,7 +37,9 @@ const { HeadObjectCommand } = require("@aws-sdk/client-s3");
 async function main() {
   const c = loadRenderWorkerConfig(),
     project = process.env.EDITAGENT_PROOF_PROJECT,
-    { reel, proxySha256, mislabelled } = JSON.parse(process.env.EDITAGENT_PROFILE_FIXTURES),
+    { reel, proxySha256, mislabelled, landscape } = JSON.parse(
+      process.env.EDITAGENT_PROFILE_FIXTURES,
+    ),
     seconds = Number(reel.durationUs) / 1e6,
     pool = new Pool({ connectionString: c.databaseUrl }),
     s3 = createStorage(c),
@@ -191,6 +203,41 @@ async function main() {
           loudness,
         });
       }
+    }
+    for (const [label, us, track] of [
+      ["reframe-tracked", Number(landscape.durationUs), parseSubjectTrack(landscape.track)],
+      ["reframe-blurred", 1000000, null],
+    ]) {
+      const input = timeline(landscape, us, null);
+      Object.assign(input.props.timeline.composition, { width: 1920, height: 1080 });
+      const before = Timeline.restore(input.props.timeline),
+        command = ReframeTimeline(newId(), before.id, {
+          aspect: "9:16",
+          clips: before.tracks[0].clips.map((clip) => ({
+            clipId: clip.id,
+            effectId: newId(),
+            reframe: planReframe({
+              track,
+              inPoint: clip.inPoint,
+              outPoint: clip.outPoint,
+              aspect: "9:16",
+              frameRate: before.composition.frameRate,
+              noSubject: "blur",
+            }),
+          })),
+        });
+      input.props.timeline = applyCommand(before, command).timeline.toSnapshot();
+      const result = await run({ ...input, profile: "final" });
+      assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
+      assert.deepEqual([result.proof.width, result.proof.height], [1080, 1920], label);
+      artifacts.push({
+        label,
+        key: result.key,
+        width: 1080,
+        height: 1920,
+        seconds: us / 1e6,
+        wallMs: result.wallMs,
+      });
     }
     // AC1, on complete jobs: queue, staging, render, both validations and upload.
     const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];

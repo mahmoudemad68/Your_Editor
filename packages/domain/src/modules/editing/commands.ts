@@ -1,7 +1,17 @@
 import { DomainError } from "../../kernel/error.js";
 import { uuidV7 } from "../../kernel/id.js";
 import { microseconds } from "../../kernel/time.js";
-import { Caption, Clip, Timeline, type ClipSnapshot, type TimelineSnapshot } from "./timeline.js";
+import {
+  Caption,
+  Clip,
+  Timeline,
+  newestVersion,
+  requireVersion,
+  timelineVersion,
+  type ClipSnapshot,
+  type TimelineDocumentVersion,
+  type TimelineSnapshot,
+} from "./timeline.js";
 import { object, list, text, numeric, unique } from "./validation.js";
 import {
   restoreCaptionTrack,
@@ -9,9 +19,19 @@ import {
   type CaptionTrackV1,
   type CaptionStyleV1,
 } from "./captions.js";
+import {
+  REFRAME_ASPECTS,
+  reframeAspect,
+  restoreReframe,
+  sliceReframe,
+  type ReframeAspect,
+  type ReframeV1,
+} from "./reframe.js";
 
+/** 3 is reserved for RemoveRanges (US-309). */
+type CommandVersion = 1 | 2 | 4;
 interface Base {
-  readonly schemaVersion: 1 | 2;
+  readonly schemaVersion: CommandVersion;
   readonly id: string;
   readonly timelineId: string;
 }
@@ -20,8 +40,18 @@ export interface FragmentIds {
   rightClipId: string;
   rightEffectIds: string[];
 }
+export interface ClipReframe {
+  clipId: string;
+  effectId: string;
+  reframe: ReframeV1;
+}
 export type EditCommand = Base &
   (
+    | {
+        /** Selects the output ratio and replaces the crop path of every picture clip. */
+        readonly type: "ReframeTimeline";
+        readonly payload: { aspect: ReframeAspect; clips: ClipReframe[] };
+      }
     | { readonly type: "AddTimedCaption"; readonly payload: { caption: CaptionTrackV1 } }
     | {
         readonly type: "UpdateCaptionStyle";
@@ -69,7 +99,7 @@ export type EditCommand = Base &
       }
   );
 export interface InverseCommand {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   type: "RestoreTimeline";
   expected: TimelineSnapshot;
   restore: TimelineSnapshot;
@@ -80,7 +110,7 @@ export interface AppliedEdit {
   readonly command: EditCommand;
 }
 export interface CommandLog {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   timelineId: string;
   commands: EditCommand[];
 }
@@ -89,7 +119,7 @@ export interface HistoryEntry {
   inverse: InverseCommand;
 }
 export interface CommandHistory {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   snapshot: TimelineSnapshot;
   entries: HistoryEntry[];
   cursor: number;
@@ -122,6 +152,17 @@ function range(start: string, end: string): void {
   if (BigInt(end) <= BigInt(start)) throw new DomainError("Command range must be positive.");
 }
 const ids = (value: unknown) => list(value).map(id);
+function commandVersion(type: unknown): CommandVersion {
+  if (type === "ReframeTimeline") return 4;
+  return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
+}
+/** The oldest log and history version that admits each command version. */
+const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>> = {
+  1: 1,
+  2: "1.1.0",
+  4: "1.3.0",
+};
+const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
   const d = object(typeof value === "string" ? JSON.parse(value) : value, [
     "schemaVersion",
@@ -130,16 +171,32 @@ export function parseCommand(value: unknown): EditCommand {
     "type",
     "payload",
   ]);
-  const timed = d.type === "AddTimedCaption" || d.type === "UpdateCaptionStyle";
-  if (d.schemaVersion !== (timed ? 2 : 1))
+  if (d.schemaVersion !== commandVersion(d.type))
     throw new DomainError("Unsupported command schema version.");
   const base = {
-    schemaVersion: d.schemaVersion as 1 | 2,
+    schemaVersion: d.schemaVersion as CommandVersion,
     id: id(d.id),
     timelineId: id(d.timelineId),
   };
   let command: EditCommand;
   switch (d.type) {
+    case "ReframeTimeline": {
+      const p = object(d.payload, ["aspect", "clips"]),
+        aspect = reframeAspect(p.aspect);
+      const clips = list(p.clips).map((item) => {
+        const c = object(item, ["clipId", "effectId", "reframe"]);
+        return {
+          clipId: id(c.clipId),
+          effectId: id(c.effectId),
+          reframe: restoreReframe(c.reframe),
+        };
+      });
+      unique(clips.map((c) => c.clipId));
+      if (clips.length === 0 || clips.some((c) => c.reframe.aspect !== aspect))
+        throw new DomainError("Reframing needs clips, and paths of its own aspect.");
+      command = { ...base, type: d.type, payload: { aspect, clips } };
+      break;
+    }
     case "AddTimedCaption": {
       const p = object(d.payload, ["caption"]);
       command = { ...base, type: d.type, payload: { caption: restoreCaptionTrack(p.caption) } };
@@ -204,7 +261,10 @@ export function parseCommand(value: unknown): EditCommand {
     }
     case "InsertClip": {
       const p = object(d.payload, ["clip"]);
-      command = { ...base, type: d.type, payload: { clip: Clip.restore(p.clip).toSnapshot() } };
+      const clip = Clip.restore(p.clip).toSnapshot();
+      if (clip.effects.some((e) => e.kind === "reframe"))
+        throw new DomainError("Reframe paths enter a timeline only through ReframeTimeline.");
+      command = { ...base, type: d.type, payload: { clip } };
       break;
     }
     case "SetProperty": {
@@ -250,7 +310,7 @@ function make<K extends EditCommand["type"]>(
   payload: Payload<K>,
 ): EditCommand {
   return parseCommand({
-    schemaVersion: type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1,
+    schemaVersion: commandVersion(type),
     id: commandId,
     timelineId,
     type,
@@ -281,6 +341,11 @@ export const UpdateCaptionStyle = (
   timeline: string,
   payload: Payload<"UpdateCaptionStyle">,
 ) => make("UpdateCaptionStyle", id, timeline, payload);
+export const ReframeTimeline = (
+  id: string,
+  timeline: string,
+  payload: Payload<"ReframeTimeline">,
+) => make("ReframeTimeline", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -305,13 +370,20 @@ function crop(
     throw new DomainError("Trim/split range exceeds clip.");
   if (effectIds.length !== clip.effects.length)
     throw new DomainError("Every copied effect needs an explicit ID.");
+  const inPoint = intrinsic ? 0n : BigInt(clip.inPoint) + start - oldStart,
+    outPoint = inPoint + stop - start;
   return {
     ...clip,
     id: newId,
     timelineStartUs: String(start),
-    inPoint: intrinsic ? "0" : String(BigInt(clip.inPoint) + start - oldStart),
-    outPoint: intrinsic ? String(stop - start) : String(BigInt(clip.inPoint) + stop - oldStart),
-    effects: clip.effects.map((effect, i) => ({ ...effect, id: effectIds[i]!, clipId: newId })),
+    inPoint: String(inPoint),
+    outPoint: String(outPoint),
+    effects: clip.effects.map((effect, i) => {
+      const identity = { id: effectIds[i]!, clipId: newId };
+      return effect.kind === "reframe"
+        ? { ...effect, ...identity, value: sliceReframe(effect.value, inPoint, outPoint) }
+        : { ...effect, ...identity };
+    }),
   };
 }
 function extend(snapshot: TimelineSnapshot, clip: ClipSnapshot): void {
@@ -325,6 +397,25 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const before = timeline.toSnapshot(),
     s = timeline.toSnapshot();
   switch (command.type) {
+    case "ReframeTimeline": {
+      const { aspect, clips } = command.payload,
+        paths = new Map(clips.map((c) => [c.clipId, c]));
+      Object.assign(s.composition, REFRAME_ASPECTS[aspect]);
+      for (const track of s.tracks) {
+        if (track.kind !== "video" && track.kind !== "overlay") continue;
+        for (const clip of track.clips) {
+          const path = paths.get(clip.id);
+          if (!path) throw new DomainError("Reframing has to cover every picture clip.");
+          paths.delete(clip.id);
+          clip.effects = [
+            ...clip.effects.filter((e) => e.kind !== "reframe"),
+            { id: path.effectId, clipId: clip.id, kind: "reframe", value: path.reframe },
+          ];
+        }
+      }
+      if (paths.size) throw new DomainError("Reframing refers to a missing picture clip.");
+      break;
+    }
     case "AddTimedCaption": {
       const caption = command.payload.caption;
       if ((s.captionsV1 ?? []).some((c) => c.id === caption.id || c.assetId === caption.assetId))
@@ -453,8 +544,7 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
     timeline: result,
     command,
     inverse: freeze({
-      schemaVersion:
-        before.captionsV1?.length || result.captionsV1.length ? ("1.1.0" as const) : (1 as const),
+      schemaVersion: newestVersion(timelineVersion(timeline), timelineVersion(result)),
       type: "RestoreTimeline" as const,
       expected: result.toSnapshot(),
       restore: before,
@@ -463,12 +553,13 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
 }
 export function applyInverse(timeline: Timeline, value: unknown): Timeline {
   const d = object(value, ["schemaVersion", "type", "expected", "restore"]);
-  if ((d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0") || d.type !== "RestoreTimeline")
-    throw new DomainError("Unsupported inverse command.");
+  if (d.type !== "RestoreTimeline") throw new DomainError("Unsupported inverse command.");
   const expected = Timeline.restore(d.expected),
     restore = Timeline.restore(d.restore);
-  if (d.schemaVersion === 1 && (expected.captionsV1.length || restore.captionsV1.length))
-    throw new DomainError("Caption inverse requires schema 1.1.0.");
+  requireVersion(
+    d.schemaVersion,
+    newestVersion(timelineVersion(expected), timelineVersion(restore)),
+  );
   if (
     restore.id !== timeline.id ||
     restore.projectId !== timeline.projectId ||
@@ -483,8 +574,7 @@ export function parseCommandLog(value: unknown): CommandLog {
     "timelineId",
     "commands",
   ]);
-  if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-    throw new DomainError("Unsupported log schema version.");
+  requireVersion(d.schemaVersion, 1);
   const commands = list(d.commands);
   if (commands.length > 1000) throw new DomainError("Command log exceeds its explicit bound.");
   const parsed = commands.map((command, index) => {
@@ -494,8 +584,10 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: malformed command.`);
     }
   });
-  if (d.schemaVersion === 1 && parsed.some((c) => c.schemaVersion === 2))
-    throw new DomainError("Caption commands require log 1.1.0.");
+  const schemaVersion = requireVersion(
+    d.schemaVersion,
+    newestVersion(...parsed.map(commandDocument)),
+  );
   const timelineId = id(d.timelineId),
     seen = new Set<string>();
   parsed.forEach((command, index) => {
@@ -503,7 +595,7 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: command identity differs.`);
     seen.add(command.id);
   });
-  return freeze({ schemaVersion: d.schemaVersion as 1 | "1.1.0", timelineId, commands: parsed });
+  return freeze({ schemaVersion, timelineId, commands: parsed });
 }
 export function replay(snapshot: Timeline | TimelineSnapshot, log: unknown): Timeline {
   let current = snapshot instanceof Timeline ? snapshot : Timeline.restore(snapshot);
@@ -574,7 +666,7 @@ export class CommandBus {
   }
   commandLog(): CommandLog {
     return freeze({
-      schemaVersion: this.entries.some((e) => e.command.schemaVersion === 2) ? "1.1.0" : 1,
+      schemaVersion: newestVersion(...this.entries.map((e) => commandDocument(e.command))),
       timelineId: this.current.id,
       commands: this.entries.slice(0, this.cursor).map((e) => e.command),
     });
@@ -585,11 +677,10 @@ export class CommandBus {
   serializeHistory(): string {
     return JSON.stringify(
       canonical({
-        schemaVersion:
-          this.entries.some((e) => e.command.schemaVersion === 2) ||
-          this.baseline.captionsV1?.length
-            ? "1.1.0"
-            : 1,
+        schemaVersion: newestVersion(
+          timelineVersion(Timeline.restore(this.baseline)),
+          ...this.entries.map((e) => commandDocument(e.command)),
+        ),
         snapshot: this.baseline,
         entries: this.entries,
         cursor: this.cursor,
@@ -605,23 +696,20 @@ export class CommandBus {
       "cursor",
       "maxEntries",
     ]);
-    if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-      throw new DomainError("Unsupported history schema version.");
+    requireVersion(d.schemaVersion, 1);
     const bus = new CommandBus(Timeline.restore(d.snapshot), numeric(d.maxEntries, 1, 1000, true)),
       entries = list(d.entries);
     if (entries.length > bus.maxEntries)
       throw new DomainError("History exceeds its explicit bound.");
     const cursor = numeric(d.cursor, 0, entries.length, true);
-    if (d.schemaVersion === 1 && bus.baseline.captionsV1?.length)
-      throw new DomainError("Caption history requires schema 1.1.0.");
+    requireVersion(d.schemaVersion, timelineVersion(bus.current));
     let current = bus.current;
     const checked: HistoryEntry[] = [];
     for (let index = 0; index < entries.length; index++) {
       try {
         const e = object(entries[index], ["command", "inverse"]),
           applied = applyCommand(current, e.command);
-        if (d.schemaVersion === 1 && applied.command.schemaVersion === 2)
-          throw new DomainError("Caption history requires schema 1.1.0.");
+        requireVersion(d.schemaVersion, commandDocument(applied.command));
         const before = applyInverse(applied.timeline, e.inverse);
         if (JSON.stringify(before.toSnapshot()) !== JSON.stringify(current.toSnapshot()))
           throw new DomainError("History inverse differs.");

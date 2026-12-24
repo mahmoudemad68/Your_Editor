@@ -24,6 +24,7 @@ import {
   type ToolCall,
 } from "./executor.js";
 import { PostgresToolAuthority } from "./infrastructure/postgres.js";
+import { registerReframeTool } from "./reframe-tool.js";
 import { ToolRegistry } from "./registry.js";
 import {
   MAX_RUN_ARGUMENT_BYTES,
@@ -91,6 +92,26 @@ const registry = registerHighlightTools(
   ports,
   evidence,
 );
+registerReframeTool(registry, ports, {
+  async read(_project, assetId, sourceSha256) {
+    ports.evidenceReads++;
+    const box = { atUs: "0", x: 1500, y: 100, width: 200, height: 200, confidence: 0.9 };
+    return {
+      width: 1920,
+      height: 1080,
+      track: {
+        schemaVersion: "1.0.0",
+        assetId,
+        sourceSha256,
+        sourceDurationUs: "2000000",
+        width: 1920,
+        height: 1080,
+        producer: { name: "synthetic", version: "1.0.0" },
+        segments: [{ startUs: "0", endUs: "2000000", observations: [box] }],
+      },
+    };
+  },
+});
 registry.register(
   manifest({
     name: "system.shell",
@@ -233,6 +254,19 @@ const highlight = (change: Record<string, unknown> = {}): ToolCall => ({
     maxUnits: 40,
     scores: [unitScore],
     ...change,
+  },
+});
+const reframe = (...assets: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.reframe-video",
+  input: {
+    aspectRatio: "9:16",
+    noSubject: "center-crop",
+    subjects: assets.map((assetId) => ({
+      assetId,
+      sourceSha256: "a".repeat(64),
+      trackSha256: "b".repeat(64),
+    })),
   },
 });
 const concat = (...assets: string[]): ToolCall => ({
@@ -531,6 +565,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
       withAsset("editing.normalize-audio", { targetLufs: -16, truePeakDb: -1, loudnessRange: 11 }),
     ],
     ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
+    ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
   ];
   // Every reviewed tool that takes an asset has a case.
   assert.deepEqual(
@@ -590,6 +625,7 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: concat(ownAsset, value), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ clipId: value }), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ startUs: value }), code: "invalid_input" });
+      await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
       await assertInert({
         name,
         call: { ...crop, resource: { kind: "asset", id: value } },
