@@ -117,22 +117,18 @@ async function phase(attackers) {
       return account;
     }),
   );
-  /** Stores the upload as the signed PUT does, then completes it. Resolves to the outcome. */
-  const upload = async ({ user, project }, { bytes, mimeType }) => {
+  /** Stores the upload as the signed PUT does. Returns its completion, which gives the outcome. */
+  const store = async ({ user, project }, { bytes, mimeType }) => {
     const digest = sha256(bytes);
     await objects.put(fontQuarantineKey(project, digest), bytes, mimeType, digest);
-    return registry
-      .complete(user, project, {
-        filename: "font",
-        mimeType,
-        byteSize: bytes.byteLength,
-        sha256: digest,
-      })
-      .then(
+    const upload = { filename: "font", mimeType, byteSize: bytes.byteLength, sha256: digest };
+    return () =>
+      registry.complete(user, project, upload).then(
         () => "accepted",
         (error) => error.code ?? error.name,
       );
   };
+  const upload = async (account, font) => (await store(account, font))();
 
   const cpu = process.cpuUsage();
   const start = performance.now();
@@ -158,10 +154,14 @@ async function phase(attackers) {
   const hostile = accounts.slice(NORMAL).flatMap((account) =>
     Array.from({ length: REQUESTS_PER_ATTACKER }, async (_, lane) => {
       for (let turn = lane; performance.now() < end; turn++) {
-        const outcome = await upload(account, attack(turn));
-        outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
-        // Ignores Retry-After.
-        if (/Busy|RateLimited/.test(outcome)) await sleep(100);
+        const complete = await store(account, attack(turn));
+        for (let again = true; again && performance.now() < end;) {
+          const outcome = await complete();
+          outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+          // The upload is kept, so the same one is tried again. Ignores Retry-After.
+          again = /Busy|RateLimited/.test(outcome);
+          if (again) await sleep(100);
+        }
       }
     }),
   );
