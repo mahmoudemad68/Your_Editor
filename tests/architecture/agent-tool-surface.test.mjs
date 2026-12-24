@@ -411,3 +411,133 @@ test("agent code executes a tool only through the shared primitive and the run g
     ["RunToolGuard"],
   );
 });
+
+test("reviewed silence removal is reachable only through the authenticated API", () => {
+  // US-223: a creator confirms the cuts over HTTP. The edit is not a tool, and no package or worker
+  // that an agent run uses may name its use case, its rules or its table. Automatic silence removal
+  // stays behind CP2 (docs/contracts/silence-review.md).
+  assert.deepEqual(
+    filesThatMention(
+      production,
+      "TimelineSilence",
+      "PostgresSilenceEdits",
+      "reviewSilence",
+      "confirmSilence",
+    ),
+    [
+      "apps/api/src/app.module.ts",
+      "apps/api/src/application/silence-review.ts",
+      "apps/api/src/application/timeline-silence.ts",
+      "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      "apps/api/src/main.ts",
+      "apps/api/src/presentation/timeline-silence.controller.ts",
+    ],
+  );
+  assert.deepEqual(
+    production
+      .filter(({ source }) => /editing_silence_commands|silence-removals/.test(source))
+      .map(({ file }) => file)
+      .filter((file) => !file.startsWith("apps/web/")),
+    [
+      "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      "apps/api/src/presentation/timeline-silence.controller.ts",
+    ],
+  );
+});
+
+/** The first argument of `fetch` and the path of each `x.json(…)` call, as written. Another use of
+ * either name, such as an alias, is shown as "?". */
+function requestPaths(source, file) {
+  const ast = parse(source, file);
+  return runtimeNodes(ast).flatMap((n) => {
+    if (!ts.isIdentifier(n) && !ts.isStringLiteralLike(n)) return [];
+    if (n.text !== "fetch" && n.text !== "json") return [];
+    if (n.text === "json" && ts.isMethodDeclaration(n.parent)) return [];
+    const callee = n.text === "json" ? n.parent : n,
+      call = callee.parent;
+    if (!ts.isCallExpression(call) || call.expression !== callee) return [`${n.text}: ?`];
+    return [`${n.text}: ${call.arguments[n.text === "json" ? 1 : 0]?.getText(ast)}`];
+  });
+}
+
+test("agent code reaches the network only through the provider and the render port", () => {
+  // Any other module, `node:http` included, is a new way out for agent code. Review it before
+  // adding it here. `pg` reaches PostgreSQL only.
+  const plain = new Set([
+    "@editagent/agent-core",
+    "@editagent/analysis-core",
+    "@editagent/domain",
+    "@editagent/job-queue",
+    "@editagent/schemas",
+    "@editagent/shared",
+    "@editagent/tool-sdk",
+    "node:crypto",
+    "node:fs",
+    "node:path",
+    "node:util",
+    "pg",
+  ]);
+  const roots = ["packages/agent-core/src", "workers/agent-worker/src"];
+  const agent = within(...roots);
+  const loaded = (source, file) =>
+    modules(
+      source,
+      file,
+      roots.find((r) => file.startsWith(`${r}/`)),
+    ).filter((m) => !plain.has(m));
+  // The model provider. It connects to its configured origin, not to the API of the application.
+  assert.deepEqual(byFile(agent, loaded), {
+    "packages/agent-core/src/provider-http.ts": [
+      "node:dns/promises",
+      "node:http",
+      "node:https",
+      "node:net",
+    ],
+  });
+  // Ways to load a module or to connect without an import declaration.
+  const ambient = new Set(["import()", "global", "globalThis", "WebSocket", "EventSource"]);
+  const loads = (source, file) => [
+    ...globals(source).filter((name) => ambient.has(name)),
+    // `require.main` only tells whether the file is the entry point.
+    ...mentions(source, ["require"], file)
+      .filter((n) => n.parent.getText() !== "require.main")
+      .map(() => "require"),
+  ];
+  assert.deepEqual(byFile(agent, loads), {});
+  assert.deepEqual(filesThatMention(agent, "getBuiltinModule", "createRequire"), []);
+  const inAgent = `${roots[0]}/x.ts`;
+  for (const [source, expected] of [
+    ["import { request } from 'node:http';", "node:http"],
+    ["import http from 'http';", "http"],
+    ["import * as net from 'node:net';", "node:net"],
+    ["import { fetch as get } from 'undici';", "undici"],
+    ["export { request } from 'node:https';", "node:https"],
+  ])
+    assert.deepEqual(loaded(source, inAgent), [expected], source);
+  for (const [source, expected] of [
+    ["const { request } = await import('node:http');", "import()"],
+    ["globalThis['fe' + 'tch'](1);", "globalThis"],
+    ["if (require.main === module) require('node:http');", "require"],
+  ])
+    assert.deepEqual(loads(source), [expected], source);
+
+  // The one agent-side client of the API carries the actor's session, so its paths are pinned.
+  const port = "workers/agent-worker/src/render-port.ts";
+  assert.deepEqual(filesThatMention(agent, "fetch"), [port]);
+  assert.deepEqual(requestPaths(agent.find(({ file }) => file === port).source, port), [
+    "fetch: this.origin + path",
+    "json: `/projects/${input.projectId}/timelines/${input.timeline.id}/render`",
+    "json: `/projects/${project}/exports/${id}`",
+    "json: `/projects/${project}/exports/${id}/validation`",
+  ]);
+  // A quoted, joined or stored path and an alias all change that list.
+  for (const [source, ...expected] of [
+    ["this.json(a, '/projects/' + p + '/x', s);", "json: '/projects/' + p + '/x'"],
+    ["this.json(a, ['', 'projects', p].join('/'), s);", "json: ['', 'projects', p].join('/')"],
+    ["const u = '/x'; this.json(a, u, s);", "json: u"],
+    ["this['json'](a, '/x', s);", "json: '/x'"],
+    ["const send = this.json; send(a, '/x', s);", "json: ?"],
+    ["const send = fetch; send('/x');", "fetch: ?"],
+  ])
+    assert.deepEqual(requestPaths(source), expected, source);
+});

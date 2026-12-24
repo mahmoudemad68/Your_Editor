@@ -93,6 +93,20 @@ async function main(): Promise<void> {
         throw new Error("Document generation only.");
       },
     }),
+    timelineSilence: {
+      async propose() {
+        throw new Error("Document generation only.");
+      },
+      async apply() {
+        throw new Error("Document generation only.");
+      },
+      async undo() {
+        throw new Error("Document generation only.");
+      },
+      async history() {
+        throw new Error("Document generation only.");
+      },
+    },
     editor: {
       async create() {
         throw new Error("Document generation only.");
