@@ -6,6 +6,7 @@ import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
 import { highlightToolManifest, registerHighlightTools } from "./highlight-tools.js";
 import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
+import { registerZoomTool, zoomToolManifest } from "./zoom-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
 import { authority, manifest, tool } from "./test-support.js";
 import {
@@ -21,27 +22,15 @@ const evidence = {
     throw new Error("not used");
   },
 };
-const shipped = () =>
-  registerFontTools(
-    registerAudioTools(
-      registerReframeTool(
-        registerHighlightTools(
-          registerCaptionTools(
-            registerEditingTools(new ToolRegistry(), authority),
-            authority,
-            evidence,
-          ),
-          authority,
-          evidence,
-        ),
-        authority,
-        evidence,
-      ),
-      authority,
-      { music: evidence.read, speech: evidence.read },
-    ),
-    authority,
-  );
+const shipped = () => {
+  const registry = registerEditingTools(new ToolRegistry(), authority);
+  registerCaptionTools(registry, authority, evidence);
+  registerHighlightTools(registry, authority, evidence);
+  registerReframeTool(registry, authority, evidence);
+  registerAudioTools(registry, authority, { music: evidence.read, speech: evidence.read });
+  registerFontTools(registry, authority);
+  return registerZoomTool(registry, authority, evidence);
+};
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
   registry.register(m, { mode: "in-process", tool: implementation });
@@ -69,7 +58,8 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
     editingToolManifests().length +
       captionToolManifests().length +
       audioToolManifests().length +
-      [highlightToolManifest(), reframeToolManifest(), fontRoleToolManifest()].length,
+      [highlightToolManifest(), reframeToolManifest(), fontRoleToolManifest(), zoomToolManifest()]
+        .length,
   );
 });
 

@@ -12,6 +12,7 @@ const { randomBytes } = require("node:crypto");
 const { Pool } = require("pg");
 const {
   AddMusic,
+  AddZoom,
   ReframeTimeline,
   SetFontRole,
   Timeline,
@@ -22,6 +23,7 @@ const {
   parseSubjectTrack,
   planMusicClips,
   planReframe,
+  planZoom,
   projectId,
 } = require("@editagent/domain");
 const {
@@ -218,9 +220,11 @@ async function main() {
         });
       }
     }
-    for (const [label, us, track] of [
-      ["reframe-tracked", Number(landscape.durationUs), parseSubjectTrack(landscape.track)],
-      ["reframe-blurred", 1000000, null],
+    const tracked = [Number(landscape.durationUs), parseSubjectTrack(landscape.track)];
+    for (const [label, us, track, zoomed] of [
+      ["reframe-tracked", ...tracked, false],
+      ["reframe-blurred", 1000000, null, false],
+      ["zoom-tracked", ...tracked, true],
     ]) {
       const input = timeline(landscape, us, null);
       Object.assign(input.props.timeline.composition, { width: 1920, height: 1080 });
@@ -240,7 +244,29 @@ async function main() {
             }),
           })),
         });
-      input.props.timeline = applyCommand(before, command).timeline.toSnapshot();
+      let after = applyCommand(before, command).timeline,
+        zoom = null;
+      if (zoomed) {
+        // The second clip shows the source from its middle on.
+        const clip = after.tracks[0].clips[1];
+        zoom = planZoom({
+          startUs: "1700000",
+          endUs: "2700000",
+          easeInUs: "300000",
+          easeOutUs: "300000",
+          easing: "ease-in-out",
+          intensity: 1.4,
+          track,
+          reframe: clip.effects.find((e) => e.reframe).reframe,
+          composition: after.composition,
+          point: null,
+        });
+        after = applyCommand(
+          after,
+          AddZoom(newId(), after.id, { clipId: clip.id, effectId: newId(), zoom }),
+        ).timeline;
+      }
+      input.props.timeline = after.toSnapshot();
       const result = await run({ ...input, profile: "final" });
       assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
       assert.deepEqual([result.proof.width, result.proof.height], [1080, 1920], label);
@@ -251,6 +277,7 @@ async function main() {
         height: 1920,
         seconds: us / 1e6,
         wallMs: result.wallMs,
+        ...(zoom ? { zoom } : {}),
       });
     }
     // An English-only font of the project. Its bytes are Inter, so its render has a known twin.

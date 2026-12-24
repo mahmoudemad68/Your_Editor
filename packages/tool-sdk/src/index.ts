@@ -21,5 +21,6 @@ export * from "./highlight-tools.js";
 export * from "./reframe-tool.js";
 export * from "./audio-tools.js";
 export * from "./font-tools.js";
+export * from "./zoom-tool.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
 export { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";

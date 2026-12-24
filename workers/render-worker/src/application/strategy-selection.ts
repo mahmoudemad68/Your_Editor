@@ -2,7 +2,7 @@ import { Timeline, frameTime, type ClipSnapshot } from "@editagent/domain";
 import type { IRenderStrategy, RenderInput } from "./ports.js";
 /** A renderer was asked for something it cannot show. It refuses instead of leaving it out. */
 export class UnsupportedRenderFeatureError extends Error {
-  constructor(readonly feature: "reframe") {
+  constructor(readonly feature: "reframe" | "zoom") {
     super(`Unsupported render feature: ${feature}.`);
     this.name = "UnsupportedRenderFeatureError";
   }
