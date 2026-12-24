@@ -26,6 +26,14 @@ import {
   validateCaptionReadability,
   type CaptionTrackV1,
 } from "./captions.js";
+import {
+  MAX_TIMELINE_REFRAME_POINTS,
+  REFRAME_ASPECTS,
+  reframeCovers,
+  reframePoints,
+  restoreReframe,
+  type ReframeV1,
+} from "./reframe.js";
 
 export const trackKinds = Object.freeze([
   "video",
@@ -55,12 +63,12 @@ export interface SourceSnapshot {
   kind: "video" | "audio" | "image";
   durationUs: string;
 }
-export interface EffectSnapshot {
-  id: string;
-  clipId: string;
-  kind: "opacity" | "gain";
-  value: number;
-}
+export type EffectSnapshot = { id: string; clipId: string } & EffectParameters;
+type EffectParameters =
+  | { kind: "opacity"; value: number }
+  | { kind: "gain"; value: number }
+  /** Keyframed crop path (US-310). Needs project, log and history version 1.3.0. */
+  | { kind: "reframe"; value: ReframeV1 };
 export interface TransitionSnapshot {
   id: string;
   fromClipId: string;
@@ -107,28 +115,56 @@ export interface TimelineSnapshot {
 export class Effect {
   readonly id: EffectId;
   readonly clipId: ClipId;
-  readonly kind: "opacity" | "gain";
-  readonly value: number;
-  constructor(id: string, clip: string, kind: "opacity" | "gain" = "opacity", value = 1) {
+  readonly kind: EffectSnapshot["kind"];
+  readonly value: number | ReframeV1;
+  constructor(
+    id: string,
+    clip: string,
+    kind: EffectSnapshot["kind"] = "opacity",
+    value: number | ReframeV1 = 1,
+  ) {
     this.id = effectId(id);
     this.clipId = clipId(clip);
-    if (kind !== "opacity" && kind !== "gain") throw new DomainError("Unsupported effect kind.");
+    if (kind !== "opacity" && kind !== "gain" && kind !== "reframe")
+      throw new DomainError("Unsupported effect kind.");
     this.kind = kind;
-    this.value = kind === "opacity" ? numeric(value, 0, 1) : numeric(value, -60, 12);
+    this.value =
+      kind === "reframe"
+        ? freeze(restoreReframe(value))
+        : numeric(value, kind === "opacity" ? 0 : -60, kind === "opacity" ? 1 : 12);
     Object.freeze(this);
   }
   static create(id: EffectId, clip: ClipId): Effect {
     return new Effect(id, clip);
   }
+  /** The crop path, or null for a scalar effect. */
+  get reframe(): ReframeV1 | null {
+    return typeof this.value === "number" ? null : this.value;
+  }
   toSnapshot(): EffectSnapshot {
-    return { id: this.id, clipId: this.clipId, kind: this.kind, value: this.value };
+    return {
+      id: this.id,
+      clipId: this.clipId,
+      kind: this.kind,
+      value: structuredClone(this.value),
+    } as EffectSnapshot;
   }
   static restore(value: unknown): Effect {
     const d = object(value, ["id", "clipId", "kind", "value"]);
-    if (d.kind !== "opacity" && d.kind !== "gain")
-      throw new DomainError("Unsupported effect kind.");
-    return new Effect(text(d.id), text(d.clipId), d.kind, numeric(d.value, -60, 12));
+    return new Effect(
+      text(d.id),
+      text(d.clipId),
+      d.kind as EffectSnapshot["kind"],
+      d.value as EffectSnapshot["value"],
+    );
   }
+}
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 export interface ClipOptions {
@@ -208,6 +244,13 @@ export class Clip {
       }),
     );
     unique(this.effects.map((effect) => effect.id));
+    const paths = this.effects.flatMap((effect) => effect.reframe ?? []);
+    if (
+      paths.length > 1 ||
+      (paths.length && this.kind !== "video" && this.kind !== "overlay") ||
+      paths.some((path) => !reframeCovers(path, this.inPoint, this.outPoint))
+    )
+      throw new DomainError("A picture clip takes one reframe path that covers its source range.");
     Object.freeze(this);
   }
   get durationUs(): Microseconds {
@@ -513,6 +556,18 @@ export class Timeline {
         return Track.restore(track.toSnapshot());
       }),
     );
+    const paths = this.tracks.flatMap((track) =>
+        track.clips.flatMap((clip) => clip.effects.flatMap((effect) => effect.reframe ?? [])),
+      ),
+      { width, height } = this.composition;
+    if (
+      paths.reduce((sum, path) => sum + reframePoints(path), 0) > MAX_TIMELINE_REFRAME_POINTS ||
+      paths.some(({ aspect }) => {
+        const target = REFRAME_ASPECTS[aspect];
+        return width * target.height !== height * target.width;
+      })
+    )
+      throw new DomainError("Reframe paths exceed their bound or differ from the composition.");
     const ids: string[] = [this.id];
     for (const track of this.tracks) {
       ids.push(track.id);
@@ -544,12 +599,6 @@ export class Timeline {
       ids.push(caption.id);
     }
     unique(ids);
-    const freeze = (v: unknown): void => {
-      if (v && typeof v === "object") {
-        Object.values(v).forEach(freeze);
-        Object.freeze(v);
-      }
-    };
     freeze(this.captionsV1);
     Object.freeze(this);
   }
@@ -618,4 +667,36 @@ export class Timeline {
       tracks: list(d.tracks).map(Track.restore),
     });
   }
+}
+
+/**
+ * Version of every document that carries a timeline snapshot. 1.2.0 is reserved for histories with
+ * range removals (US-309) and refused until they exist.
+ */
+export type TimelineDocumentVersion = 1 | "1.1.0" | "1.3.0";
+/** Oldest first. Only the order counts, so numbers may be missing. */
+const documentVersions: readonly unknown[] = [1, "1.1.0", "1.3.0"];
+/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing. */
+export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (timeline.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.reframe))))
+    return "1.3.0";
+  return timeline.captionsV1.length ? "1.1.0" : 1;
+}
+export function newestVersion(
+  ...versions: readonly TimelineDocumentVersion[]
+): TimelineDocumentVersion {
+  return documentVersions[
+    Math.max(0, ...versions.map((v) => documentVersions.indexOf(v)))
+  ] as TimelineDocumentVersion;
+}
+/** Rejects an unknown version and content that the declared version cannot represent. */
+export function requireVersion(
+  declared: unknown,
+  needed: TimelineDocumentVersion,
+): TimelineDocumentVersion {
+  const index = documentVersions.indexOf(declared);
+  if (index < 0) throw new DomainError("Unsupported document schema version.");
+  if (index < documentVersions.indexOf(needed))
+    throw new DomainError(`Document content requires schema ${needed}.`);
+  return declared as TimelineDocumentVersion;
 }

@@ -8,7 +8,7 @@ import {
 } from "@editagent/media-core";
 import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
-import { renderEngine } from "../application/strategy-selection.js";
+import { renderEngine, UnsupportedRenderFeatureError } from "../application/strategy-selection.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 
 /** Runs only inside the credential-free, constrained executor, never the coordinator. */
@@ -19,6 +19,9 @@ export async function renderFfmpegCut(
   signal: AbortSignal,
   progress: (p: RenderProgress) => void,
 ) {
+  const clips = input.props.timeline.tracks.flatMap((track) => track.clips);
+  if (clips.some((clip) => clip.effects.some((effect) => effect.kind === "reframe")))
+    throw new UnsupportedRenderFeatureError("reframe");
   if (renderEngine(input) !== "ffmpeg") throw new Error("Unsupported FFmpeg timeline.");
   const plan = mapTimeline(input),
     timing = plan.timing;
