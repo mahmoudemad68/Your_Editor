@@ -1,4 +1,6 @@
+import type { RunRefusal } from "../../contracts/agent-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
+import { platformName } from "../../contracts/platform-presets";
 import { messagesFor } from "../i18n";
 import type { Language } from "../preferences";
 import { localizeProxyError, proxyErrorCopy } from "../proxy-error-copy";
@@ -35,16 +37,35 @@ export function runReadError(outcome: CapabilityOutcome<unknown>, language: Lang
 
 /** Copy for a stop code. Codes that need the same user action share one sentence. */
 export function stopReasonText(reason: string, copy: LiveRunCopy): string {
-  const key = reason.startsWith("PROVIDER_")
-    ? "PROVIDER"
-    : reason.endsWith("_BUDGET")
-      ? "BUDGET"
-      : reason.startsWith("RENDER_") || reason === "OUTPUT_INVALID"
-        ? "RENDER"
-        : reason;
+  const key = Object.hasOwn(copy.reasons, reason)
+    ? reason
+    : reason.startsWith("PROVIDER_")
+      ? "PROVIDER"
+      : reason.endsWith("_BUDGET")
+        ? "BUDGET"
+        : reason.startsWith("RENDER_") || reason === "OUTPUT_INVALID"
+          ? "RENDER"
+          : reason;
   return Object.hasOwn(copy.reasons, key)
     ? copy.reasons[key as keyof LiveRunCopy["reasons"]]
     : copy.reasons.INTERNAL;
+}
+
+/** Why a run stopped. A refused request names the platform and its cap. */
+export function runReasonText(
+  run: { readonly stopReason?: string | null; readonly refusal?: RunRefusal },
+  language: Language,
+): string | undefined {
+  const copy = messagesFor(language).liveRuns,
+    { refusal } = run;
+  if (refusal?.code === "platform_unsupported") return copy.platformUnsupported;
+  if (refusal?.platform && refusal.requestedDurationUs && refusal.maximumDurationUs)
+    return copy.durationAboveCap(
+      platformName(refusal.platform, language),
+      Number(refusal.requestedDurationUs) / 1_000_000,
+      Number(refusal.maximumDurationUs) / 1_000_000,
+    );
+  return run.stopReason ? stopReasonText(run.stopReason, copy) : undefined;
 }
 
 export function stepLabel(step: RunStep, copy: LiveRunCopy): string {

@@ -8,7 +8,7 @@ import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { EmptyState, ErrorState, Skeleton } from "../ui/surfaces";
 import { useWorkspace } from "../workspace/workspace-provider";
-import { runDate, runRequestError, stopReasonText } from "./live-run-copy";
+import { runDate, runReasonText, runRequestError } from "./live-run-copy";
 import { RunBadge } from "./run-badge";
 import { useRunRequest } from "./use-run-request";
 import { openPath, useStartRun } from "./use-start-run";
@@ -106,9 +106,7 @@ export function LiveRunList({
                   </time>
                 </a>
                 {run.stopReason && (
-                  <p className="ui-caption text-text-secondary">
-                    {stopReasonText(run.stopReason, copy)}
-                  </p>
+                  <p className="ui-caption text-text-secondary">{runReasonText(run, t.language)}</p>
                 )}
               </div>
               <RunBadge status={run.status} label={copy.status[run.status]} />
