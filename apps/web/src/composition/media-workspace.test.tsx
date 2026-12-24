@@ -1,6 +1,6 @@
 import "../presentation/dom-setup";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
-import type { InspectionJob } from "../job-contract";
+import type { DerivationJob, InspectionJob } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
 import { LiveWorkspaceClient } from "./workspace-client";
@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
+import { mediaCopyFor } from "../presentation/media/copy";
+import { readinessLabels } from "../presentation/media/readiness";
 import { MediaLibrary } from "../presentation/media-library";
 import { validateMediaFile, MAX_MEDIA_BYTES } from "../presentation/upload-policy";
 import { RunPanel } from "../presentation/runs/run-pages";
@@ -337,6 +339,7 @@ test("source details distinguish a rejection from an inspection failure and clea
           getMediaDetails: async () => ({ ok: true as const, data: source }),
         },
         jobs: {
+          ...sample.jobs,
           snapshot: async () => job,
           retry: async (): Promise<InspectionJob> => ({
             ...job,
@@ -372,6 +375,96 @@ test("source details distinguish a rejection from an inspection failure and clea
     sample.dispose();
   }
 });
+
+for (const language of ["en", "ar"] as const)
+  for (const role of ["owner", "editor"] as const)
+    test(`source details explain a dead preview job to the ${role} (${language})`, async () => {
+      const text = mediaCopyFor(language);
+      const sample = demo();
+      const record = await sample.projects.getMediaDetails(PROJECT, SOURCE);
+      const library = await sample.media.listMedia(PROJECT);
+      const projects = await sample.projects.listProjects();
+      assert.ok(record.ok && library.ok && projects.ok);
+      const source = {
+        ...record.data,
+        inspectionStatus: "completed" as const,
+        validationStatus: "validated" as const,
+      };
+      const items = library.data
+        .filter((item) => item.id === SOURCE)
+        .map(({ demoStage: _stage, ...item }) => ({
+          ...item,
+          kind: "video" as const,
+          inspectionStatus: "completed" as const,
+          validationStatus: "validated" as const,
+          previews: { proxy: false, poster: false, sprite: false },
+        }));
+      assert.equal(items.length, 1);
+      const job: DerivationJob = {
+        jobId: "old",
+        jobType: "media.derive",
+        status: "Failed",
+        attempt: 3,
+        reason: "processing_failed",
+        createdAt: "1",
+        updatedAt: "1",
+        sequence: 6,
+      };
+      const workspace = {
+        ...sample,
+        mode: LIVE_WORKSPACE_MODE,
+        projects: {
+          ...sample.projects,
+          getMediaDetails: async () => ({ ok: true as const, data: source }),
+        },
+        media: { ...sample.media, listMedia: async () => ({ ok: true as const, data: items }) },
+        jobs: {
+          ...sample.jobs,
+          derivation: async () => job,
+          retryDerivation: async (): Promise<DerivationJob> => ({
+            ...job,
+            jobId: "new",
+            status: "Queued",
+            createdAt: "2",
+            reason: null,
+          }),
+        },
+      };
+      const view = render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={workspace}>
+            <MediaDetail
+              project={{ ...projects.data[0]!, role }}
+              mediaId={SOURCE}
+              base="/projects/sample"
+            />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      try {
+        await screen.findByText(text("Preview preparation failed"));
+        assert.ok(screen.getByText(readinessLabels.failed[language === "ar" ? 1 : 0]));
+        assert.equal(screen.queryByText(text("Inspection failed")), null);
+        const ask = new RegExp(text("Ask the project owner to retry the preparation."));
+        const retry = screen.queryByRole("button", { name: text("Retry preparation") });
+        if (role === "editor") {
+          assert.equal(retry, null);
+          assert.ok(screen.getByText(ask));
+          return;
+        }
+        assert.ok(retry);
+        assert.equal(screen.queryByText(ask), null);
+        retry.focus();
+        fireEvent.click(retry);
+        const processing = readinessLabels.processing[language === "ar" ? 1 : 0];
+        await screen.findByText(processing);
+        assert.equal(document.activeElement?.textContent, processing);
+        assert.equal(screen.queryByText(text("Preview preparation failed")), null);
+      } finally {
+        view.unmount();
+        sample.dispose();
+      }
+    });
 
 test("the sample removal dialog describes the source using an isolated filename", async () => {
   const sample = demo();

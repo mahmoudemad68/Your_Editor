@@ -21,8 +21,8 @@ import { Banner } from "../ui/banner";
 import { ErrorState, Skeleton } from "../ui/surfaces";
 import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { useWorkspace } from "../workspace/workspace-provider";
-import { useLibraryInspection } from "./inspection";
-import { mediaReadiness, readinessLabels } from "./readiness";
+import { useDerivationWatch, useLibraryInspection } from "./inspection";
+import { awaitsDerivation, derivationStopped, mediaReadiness, readinessLabels } from "./readiness";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
 import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
@@ -160,6 +160,15 @@ export function MediaDetail({
   const { observeWindow } = inspection;
   useEffect(() => observeWindow(observation), [observeWindow, observation]);
   const job = inspection.jobs[mediaId];
+  const derivation = useLibraryInspection(
+    project.id,
+    demo ? undefined : workspace.jobs,
+    workspace.jobEvents,
+    "media.derive",
+  );
+  // The preview flags come from the library read; without it nothing says that they are missing.
+  const waiting = !demo && !missing && item?.kind === "video" && awaitsDerivation(item);
+  useDerivationWatch(derivation, waiting ? [mediaId] : [], () => void refresh());
   const canEdit = project.role !== "viewer";
 
   // React tears down the modal's accessibility isolation before publishing the result.
@@ -277,15 +286,20 @@ export function MediaDetail({
     );
   const source = details.data.details;
   const filename = displayTextOr(source.displayFilename ?? "", copyText("Untitled media"));
+  const prepared = {
+    ...source,
+    ...(item?.demoStage && { demoStage: item.demoStage }),
+    previews: item?.previews ?? { proxy: false, poster: false, sprite: false },
+  };
   const readiness = mediaReadiness(
-    {
-      ...source,
-      ...(item?.demoStage && { demoStage: item.demoStage }),
-      previews: item?.previews ?? { proxy: false, poster: false, sprite: false },
-    },
-    job,
+    prepared,
+    { inspection: job, derivation: derivation.jobs[mediaId] },
     demo,
   );
+  const unprepared =
+    readiness === "failed" && derivationStopped(prepared, derivation.jobs[mediaId]);
+  const canRetryPreparation = !demo && project.role === "owner";
+  const retryError = inspection.error ?? derivation.error;
   const rejected = source.validationStatus === "rejected";
   const inspectionReason = copyText(
     rejected
@@ -342,20 +356,48 @@ export function MediaDetail({
                   {copyText("Retry inspection")}
                 </Button>
               )}
+            {unprepared && canRetryPreparation && (
+              <Button
+                size="md"
+                loading={derivation.retrying === mediaId}
+                onClick={() => {
+                  statusRef.current?.focus();
+                  void derivation.retry(mediaId);
+                }}
+              >
+                {copyText("Retry preparation")}
+              </Button>
+            )}
           </div>
         </header>
-        {(inspection.error || (message && !confirm)) && (
+        {(retryError || (message && !confirm)) && (
           <Banner
             role="alert"
             variant="error"
             title={
-              <bdi dir="auto" lang={contentLanguage(copyText(inspection.error ?? message))}>
-                {displayText(copyText(inspection.error ?? message))}
+              <bdi dir="auto" lang={contentLanguage(copyText(retryError ?? message))}>
+                {displayText(copyText(retryError ?? message))}
               </bdi>
             }
           />
         )}
-        {readiness === "failed" && (
+        {unprepared && (
+          <Banner
+            variant="error"
+            title={copyText("Preview preparation failed")}
+            description={
+              <>
+                {copyText(
+                  "The video passed its checks, but its preview and audio could not be prepared. Speech analysis may stay unavailable until this succeeds.",
+                )}
+                {!canRetryPreparation && (
+                  <> {copyText("Ask the project owner to retry the preparation.")}</>
+                )}
+              </>
+            }
+          />
+        )}
+        {readiness === "failed" && !unprepared && (
           <Banner
             variant="error"
             title={rejected ? copyText("Source rejected") : copyText("Inspection failed")}

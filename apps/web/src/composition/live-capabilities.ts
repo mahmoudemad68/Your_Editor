@@ -22,7 +22,7 @@ import { isDemoIdentifier } from "../contracts/identifiers";
 import type { ProjectSettingsPort } from "../contracts/project-settings-port";
 import { LIVE_WORKSPACE_MODE, type LiveWorkspaceMode } from "../contracts/workspace-mode";
 import type { EditorApi } from "../editor-contract";
-import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 
@@ -31,7 +31,7 @@ export interface LiveTransports {
   readonly projects: ProjectApi;
   readonly media: MediaLibraryApi;
   readonly editor: EditorApi;
-  readonly jobs: JobStatusApi;
+  readonly jobs: MediaJobApi;
   readonly jobEvents: JobEventStream;
   readonly agentRuns: AgentRunApi;
   readonly agentRunEvents: AgentRunEventStream;
@@ -118,7 +118,12 @@ const EDITOR_IDS: IdentifierPositions<EditorApi> = {
   cancel: [0, 1],
   download: [0, 1],
 };
-const JOB_IDS: IdentifierPositions<JobStatusApi> = { snapshot: [0, 1], retry: [0, 1] };
+const JOB_IDS: IdentifierPositions<MediaJobApi> = {
+  snapshot: [0, 1],
+  retry: [0, 1],
+  derivation: [0, 1],
+  retryDerivation: [0, 1],
+};
 const JOB_EVENT_IDS: IdentifierPositions<JobEventStream> = { subscribe: [0] };
 const ANALYSIS_IDS: IdentifierPositions<AnalysisPort> = {
   readOverview: [0, 1],

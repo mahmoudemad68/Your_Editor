@@ -7,7 +7,7 @@ import { ANALYSIS_MEDIA, analysisFixture } from "../analysis-test-fixture";
 import { RUN_ID, RUN_PROJECT, RUN_TIMELINE } from "../agent-run-test-fixture";
 import type { AgentPort, AgentPromptRequest } from "../contracts/agent-port";
 import { AVAILABLE, unavailable } from "../contracts/capability-outcome";
-import type { InspectionJob } from "../job-contract";
+import type { DerivationJob, InspectionJob } from "../job-contract";
 import { liveProject, liveTransports, readyVideo } from "../live-transports-test-fixture";
 import { messagesFor } from "../presentation/i18n";
 import { NewProjectWizard } from "../presentation/new-project";
@@ -438,6 +438,141 @@ for (const language of ["en", "ar"] as const)
     assert.ok(reads.length > 0);
     assert.ok(reads.every((read) => read.join() === [RUN_PROJECT, ANALYSIS_MEDIA].join()));
   });
+
+for (const language of ["en", "ar"] as const)
+  test(`a dead preview job is shown as failed and can be retried (${language})`, async () => {
+    const text = messagesFor(language).newProject;
+    window.localStorage.setItem(
+      draftKey(USER),
+      JSON.stringify({
+        step: 3,
+        name: "Launch",
+        prompt: PROMPT,
+        brief: { platform: "reels", aspectRatio: "9:16", durationSeconds: 30 },
+        projectId: RUN_PROJECT,
+      }),
+    );
+    const events = new Set<Parameters<LiveTransports["jobEvents"]["subscribe"]>[1]>();
+    let job: DerivationJob = {
+      jobId: RUN_ID,
+      jobType: "media.derive",
+      status: "Running",
+      attempt: 3,
+      reason: null,
+      createdAt: "1700000000000",
+      updatedAt: "1700000000000",
+      sequence: 4,
+    };
+    let unavailable = false;
+    let accept = false;
+    const retries: string[][] = [];
+    open(
+      liveTransports({
+        ...library(
+          readyVideo({
+            id: ANALYSIS_MEDIA,
+            previews: { proxy: false, poster: false, sprite: false },
+          }),
+        ),
+        jobs: {
+          ...liveTransports().jobs,
+          derivation: async () => {
+            if (unavailable) throw new Error("offline");
+            return job;
+          },
+          retryDerivation: async (project, media) => {
+            retries.push([project, media]);
+            if (!accept) throw new Error("refused");
+            job = { ...job, jobId: RUN_TIMELINE, status: "Queued", reason: null, sequence: 1 };
+            return job;
+          },
+        },
+        jobEvents: {
+          subscribe(_project, listener) {
+            events.add(listener);
+            return () => void events.delete(listener);
+          },
+        },
+      }),
+      { agent: planner([]), language },
+    );
+    const changed = () =>
+      act(async () => {
+        for (const listener of events) listener.event({ kind: "state" } as never);
+      });
+    // The stepper also says "In progress", so read the row of this check.
+    const prepare = () => screen.getByText(text.checks.prepare).parentElement?.textContent;
+    const row = (status: keyof typeof text.checkStatus) =>
+      text.checks.prepare + text.checkStatus[status];
+    await screen.findByText(text.waitingPrepare);
+    assert.equal(prepare(), row("working"));
+    assert.equal(screen.queryByRole("button", { name: text.retryPreparation }), null);
+
+    job = { ...job, status: "Failed", reason: "processing_failed", sequence: 6 };
+    await changed();
+    await screen.findByText(text.preparationFailed);
+    assert.equal(prepare(), row("failed"));
+    assert.equal(
+      screen.getByRole("link", { name: text.openMedia }).getAttribute("href"),
+      `/projects/${RUN_PROJECT}/media/${ANALYSIS_MEDIA}`,
+    );
+
+    // A failed read keeps the known failure instead of going back to "In progress".
+    unavailable = true;
+    await changed();
+    await screen.findByText(text.readinessFailed);
+    assert.equal(prepare(), row("failed"));
+    unavailable = false;
+
+    fireEvent.click(screen.getByRole("button", { name: text.retryPreparation }));
+    assert.equal((await screen.findByRole("alert")).textContent, text.retryPreparationFailed);
+    assert.equal(prepare(), row("failed"));
+
+    accept = true;
+    fireEvent.click(screen.getByRole("button", { name: text.retryPreparation }));
+    await screen.findByText(text.waitingPrepare);
+    assert.equal(document.activeElement?.textContent, text.waitingPrepare);
+    assert.equal(prepare(), row("working"));
+    assert.equal(screen.queryByRole("alert"), null);
+    assert.equal(screen.queryByRole("button", { name: text.retryPreparation }), null);
+    assert.deepEqual(retries, [
+      [RUN_PROJECT, ANALYSIS_MEDIA],
+      [RUN_PROJECT, ANALYSIS_MEDIA],
+    ]);
+  });
+
+test("an uploaded video stays visible when its first job read fails", async () => {
+  window.localStorage.setItem(
+    draftKey(USER),
+    JSON.stringify({
+      step: 3,
+      name: "Launch",
+      prompt: PROMPT,
+      brief: { platform: "reels", aspectRatio: "9:16", durationSeconds: 30 },
+      projectId: RUN_PROJECT,
+    }),
+  );
+  open(
+    liveTransports({
+      ...library(
+        readyVideo({
+          id: ANALYSIS_MEDIA,
+          previews: { proxy: false, poster: false, sprite: false },
+        }),
+      ),
+      jobs: {
+        ...liveTransports().jobs,
+        derivation: async () => {
+          throw new Error("offline");
+        },
+      },
+    }),
+    { agent: planner([]) },
+  );
+  await screen.findByText(copy.readinessFailed);
+  assert.ok(screen.getByText(copy.waitingPrepare));
+  assert.equal(screen.queryByText(copy.waitingUpload), null);
+});
 
 test("a saved project continues with its footage, and a deleted one can be replaced", async () => {
   const saved = JSON.stringify({

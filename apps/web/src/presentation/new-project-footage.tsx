@@ -41,10 +41,13 @@ export function NewProjectFootage({
   const t = useMessages();
   const copy = t.newProject;
   const [mediaId, setMediaId] = useState<string | null>(null);
-  const { readiness, refresh } = useFootageReadiness(project.id, mediaId);
+  const { readiness, refresh, retryPreparation } = useFootageReadiness(project.id, mediaId);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState<string | null>(null);
+  const statusRef = useRef<HTMLParagraphElement>(null);
   const request = useRef<AbortController | null>(null);
   // Kept across attempts so that trying again does not create another timeline.
   const timeline = useRef<{ mediaId: string; id: string; stateSha256: string } | null>(null);
@@ -61,6 +64,18 @@ export function NewProjectFootage({
   const ready = readiness.analysis === "done";
   const planner = agent.availability.startFromPrompt.available && !refused;
   const base = `/projects/${encodeURIComponent(project.id)}`;
+  const { unprepared } = readiness;
+  const owner = project.role === "owner";
+
+  async function prepareAgain(id: string) {
+    // The button goes away once the retry is queued.
+    statusRef.current?.focus();
+    setRetrying(true);
+    setRetryFailed(null);
+    const queued = await retryPreparation(id);
+    setRetrying(false);
+    if (!queued) setRetryFailed(id);
+  }
 
   async function start() {
     if (request.current || !selected || !ready) return;
@@ -108,7 +123,11 @@ export function NewProjectFootage({
   }
 
   const waiting = failed
-    ? copy.mediaFailed
+    ? unprepared
+      ? owner
+        ? copy.preparationFailed
+        : copy.preparationFailedNotOwner
+      : copy.mediaFailed
     : ready
       ? copy.ready
       : readiness.prepare === "done"
@@ -166,14 +185,29 @@ export function NewProjectFootage({
             );
           })}
         </ul>
-        <p role="status" className="ui-body text-text-secondary">
+        <p
+          ref={statusRef}
+          tabIndex={-1}
+          role="status"
+          className="ui-body text-text-secondary outline-none"
+        >
           {waiting}
         </p>
         {stale && <p className="ui-caption text-text-secondary">{copy.readinessFailed}</p>}
+        {unprepared && selected && retryFailed === selected.id && (
+          <Banner role="alert" variant="error" title={copy.retryPreparationFailed} />
+        )}
         {failed && selected && (
-          <Button asChild size="md" className="w-fit">
-            <a href={`${base}/media/${encodeURIComponent(selected.id)}`}>{copy.openMedia}</a>
-          </Button>
+          <div className="flex flex-wrap gap-ui-8">
+            {unprepared && owner && (
+              <Button size="md" loading={retrying} onClick={() => void prepareAgain(selected.id)}>
+                {copy.retryPreparation}
+              </Button>
+            )}
+            <Button asChild size="md" className="w-fit">
+              <a href={`${base}/media/${encodeURIComponent(selected.id)}`}>{copy.openMedia}</a>
+            </Button>
+          </div>
         )}
       </section>
       {!planner && (

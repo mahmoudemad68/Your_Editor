@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { DerivationJob, InspectionJob } from "../job-contract";
 import type { LibraryItem } from "../media-library-contract";
-import { mediaReadiness } from "./media/readiness";
+import { awaitsDerivation, derivationStopped, mediaReadiness } from "./media/readiness";
 import { useWorkspace } from "./workspace/workspace-provider";
 
 const POLL_MS = 5_000;
 const EVENT_DELAY_MS = 250;
+/** Bounds one job request, so a response that never arrives cannot end the reads. */
+const JOB_TIMEOUT_MS = 15_000;
 
 export type CheckStatus = "waiting" | "working" | "done" | "failed";
 
@@ -16,6 +19,8 @@ export interface FootageReadiness {
   readonly upload: CheckStatus;
   readonly prepare: CheckStatus;
   readonly analysis: CheckStatus;
+  /** `prepare` failed only because the preview and audio job ended without them. */
+  readonly unprepared: boolean;
   /** The last status read failed. The next one is already scheduled. */
   readonly stale: boolean;
 }
@@ -26,6 +31,7 @@ const WAITING: FootageReadiness = {
   upload: "waiting",
   prepare: "waiting",
   analysis: "waiting",
+  unprepared: false,
   stale: false,
 };
 
@@ -64,17 +70,34 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
         return false;
       }
       // The row stays pending when inspection runs out of retries; only its job records that.
-      const job =
-        selected.inspectionStatus === "completed" || selected.validationStatus === "rejected"
-          ? null
-          : await jobs.snapshot(projectId, selected.id, signal);
+      // A validated row without previews is the same: only the derivation job records its failure.
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(JOB_TIMEOUT_MS)]);
+      const inspecting =
+        selected.inspectionStatus !== "completed" && selected.validationStatus !== "rejected";
+      let inspection: InspectionJob | null = null;
+      let derivation: DerivationJob | null = null;
+      try {
+        if (inspecting) inspection = await jobs.snapshot(projectId, selected.id, bounded);
+        else if (awaitsDerivation(selected))
+          derivation = await jobs.derivation(projectId, selected.id, bounded);
+      } catch (error) {
+        // The upload itself is known. Keep an earlier answer about the same video.
+        if (!signal.aborted)
+          setReadiness((previous) =>
+            previous.selected?.id === selected.id
+              ? previous
+              : { ...next, upload: "done", prepare: "working" },
+          );
+        throw error;
+      }
       if (signal.aborted) return true;
-      const prepared = mediaReadiness(selected, job);
+      const prepared = mediaReadiness(selected, { inspection, derivation });
       if (prepared !== "ready") {
         setReadiness({
           ...next,
           upload: "done",
           prepare: prepared === "failed" ? "failed" : "working",
+          unprepared: derivationStopped(selected, derivation),
         });
         return false;
       }
@@ -125,6 +148,26 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
     };
   }, [analysis, jobEvents, jobs, media, mediaId, projectId]);
 
+  /** Resolves to false when the retry was refused, for example because another one is running. */
+  const retryPreparation = useCallback(
+    async (id: string) => {
+      try {
+        await jobs.retryDerivation(projectId, id, AbortSignal.timeout(JOB_TIMEOUT_MS));
+        setReadiness((previous) =>
+          previous.selected?.id === id
+            ? { ...previous, prepare: "working", unprepared: false }
+            : previous,
+        );
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refresh.current();
+      }
+    },
+    [jobs, projectId],
+  );
+
   // A newly chosen video is not ready until it has been read itself.
   const chosen =
     mediaId !== null && readiness.selected?.id !== mediaId
@@ -137,8 +180,10 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
           selected: chosen,
           prepare: "working" as const,
           analysis: "waiting" as const,
+          unprepared: false,
         }
       : readiness,
     refresh: useCallback(() => refresh.current(), []),
+    retryPreparation,
   };
 }

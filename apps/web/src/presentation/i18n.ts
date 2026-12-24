@@ -339,6 +339,12 @@ const en = {
     checkStatus: { done: "Done", waiting: "Waiting", working: "In progress", failed: "Failed" },
     mediaFailed: "This video could not be processed. Open it for details, or upload another one.",
     openMedia: "Open media",
+    preparationFailed:
+      "The preview and audio for this video could not be prepared. Try again, or open it for details.",
+    preparationFailedNotOwner:
+      "The preview and audio for this video could not be prepared. Ask the project owner to try again.",
+    retryPreparation: "Prepare again",
+    retryPreparationFailed: "The video could not be sent for preparation. Try again.",
     readinessFailed: "The footage status could not be refreshed. Trying again.",
     waitingUpload: "Upload a video to continue.",
     waitingPrepare: "Your video is being checked and prepared. This can take a few minutes.",
@@ -928,6 +934,12 @@ const ar: Messages = {
     checkStatus: { done: "تم", waiting: "بالانتظار", working: "قيد التنفيذ", failed: "تعذّر" },
     mediaFailed: "تعذّرت معالجة هذا الفيديو. افتحه لمعرفة التفاصيل أو ارفع فيديو آخر.",
     openMedia: "فتح الوسائط",
+    preparationFailed:
+      "تعذّر تجهيز المعاينة والصوت لهذا الفيديو. حاول مجددًا أو افتحه لمعرفة التفاصيل.",
+    preparationFailedNotOwner:
+      "تعذّر تجهيز المعاينة والصوت لهذا الفيديو. اطلب من مالك المشروع المحاولة مجددًا.",
+    retryPreparation: "إعادة التجهيز",
+    retryPreparationFailed: "تعذّر إرسال الفيديو للتجهيز. حاول مجددًا.",
     readinessFailed: "تعذّر تحديث حالة اللقطات. تجري إعادة المحاولة.",
     waitingUpload: "ارفع فيديو للمتابعة.",
     waitingPrepare: "يجري فحص الفيديو وتجهيزه. قد يستغرق ذلك بضع دقائق.",
