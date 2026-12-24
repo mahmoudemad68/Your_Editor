@@ -29,6 +29,23 @@ test("log lines are JSON and include the correlation id", () => {
   assert.throws(() => logWithCorrelation(logger, "bad id", "nope"));
 });
 
+test("a refused short form keeps the duration and the cap in its log line", () => {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk, _encoding, done) {
+      lines.push(chunk.toString());
+      done();
+    },
+  });
+  createServiceLogger("agent-worker", stream).info(
+    { reasonCode: "duration_above_cap", requestedDurationUs: "120000000", maximumDurationUs: "9" },
+    "agent.short_form.refused",
+  );
+  const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+  assert.equal(parsed.requestedDurationUs, "120000000");
+  assert.equal(parsed.maximumDurationUs, "9");
+});
+
 test("noop tracing can be started more than once", () => {
   startNoopTracing("api");
   startNoopTracing("media-worker");

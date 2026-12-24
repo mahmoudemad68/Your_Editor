@@ -861,7 +861,12 @@ export class PostgresAgentRuns implements AgentApi {
     version: string,
     input: unknown,
   ): Promise<StepIntent | null> {
-    if (!/^editing\.(trim-video|split-video|select-highlights)$/.test(name) || version !== "1.0.0")
+    if (
+      !/^editing\.(trim-video|split-video|select-highlights|reframe-video|add-caption)$/.test(
+        name,
+      ) ||
+      version !== "1.0.0"
+    )
       throw new AgentError("invalid_input");
     const inputSha256 = contentHash(input);
     return this.tx(async (db) => {

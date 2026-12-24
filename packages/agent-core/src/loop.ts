@@ -12,9 +12,12 @@ import {
 import {
   editPlanJsonSchema,
   highlightPlanJsonSchema,
+  platformPresets,
   ProviderReceiptV1Schema,
   type EditPlan,
   type ModelAuditV1,
+  type PlatformPreset,
+  type ShortFormReading,
 } from "@editagent/schemas";
 import { AgentError } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
@@ -31,9 +34,24 @@ import {
   validateHighlightPlan,
   validateHighlightScores,
   type HighlightDecision,
+  type HighlightRequest,
   type HighlightRun,
   type HighlightRunRefusal,
 } from "./highlights.js";
+import {
+  SHORT_FORM_PROMPT,
+  isShortFormRun,
+  planShortForm,
+  resumeShortForm,
+  shortFormClip,
+  shortFormHighlights,
+  shortFormReadingRequest,
+  shortFormStepInput,
+  validateShortFormReading,
+  validateShortFormResult,
+  type ShortFormRefusal,
+  type ShortFormSkip,
+} from "./short-form.js";
 import {
   ProviderError,
   estimatePrice,
@@ -70,6 +88,12 @@ export interface ControlledLoopDependencies {
   evidence?: CaptionEvidenceReader;
   /** Why a requested highlight duration is impossible. A code and durations only. */
   onHighlightRefused?: (refusal: HighlightRunRefusal) => void;
+  /** Platform presets of short-form runs. The packaged configuration unless a test replaces it. */
+  presets?: readonly PlatformPreset[];
+  /** Why a short-form request cannot be met, with the cap that it exceeds. */
+  onShortFormRefused?: (refusal: ShortFormRefusal) => void;
+  /** Each stage that a short-form run leaves out, with the reason. */
+  onStageSkipped?: (skip: ShortFormSkip) => void;
 }
 /** Only the separate non-production composition may call this driver. The
  * production consumer still invokes runInfrastructure with no escape hatch. */
@@ -138,10 +162,14 @@ export async function runControlledAgentLoop(
     // before any model call or edit.
     if (!guard.grant.permissions.includes("render"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
-    const promptPin = {
-      id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
-      version: "1.0.0",
-    };
+    const shortForm = isShortFormRun(config) ? config : null;
+    if (shortForm) {
+      shortFormClip(original);
+      if (!deps.evidence) throw new PlanningError("CAPABILITY_UNAVAILABLE");
+    }
+    const promptPin = shortForm
+      ? SHORT_FORM_PROMPT
+      : { id: isHighlightRun(config) ? "highlight-score" : "agent-plan", version: "1.0.0" };
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
@@ -195,9 +223,9 @@ export async function runControlledAgentLoop(
       request: config.creator.request,
       creativity: config.creator.creativity,
     }).instructions;
-    let highlights: HighlightRun | null = null;
-    // After the one step has committed, a resumed run needs neither the transcript nor a score.
-    if (isHighlightRun(config) && run.checkpoint === 0) {
+    // After the selection has committed, a resumed run needs neither the transcript nor a score.
+    const prepareSelection = async (request: HighlightRequest): Promise<HighlightRun | null> => {
+      if (run.checkpoint > 0) return null;
       const prepared = await prepareHighlights(
         {
           authority: deps.authority,
@@ -206,14 +234,14 @@ export async function runControlledAgentLoop(
           instructions,
         },
         guard,
-        config,
+        request,
         original,
         context,
         signal,
       );
-      if ("status" in prepared) return refuse(prepared);
-      highlights = prepared;
-    }
+      return "status" in prepared ? refuse(prepared) : prepared;
+    };
+    let highlights = isHighlightRun(config) ? await prepareSelection(config) : null;
     const feedback: string[] = [];
     const base = (step: TimedStep | null): ModelRequest => ({
       messages: [
@@ -372,16 +400,49 @@ export async function runControlledAgentLoop(
         throw new PlanningError("COST_BUDGET");
       return validated;
     };
+    const presets = deps.presets ?? platformPresets;
     const validatePlan = (value: unknown): EditPlan =>
       isHighlightRun(config)
         ? validateHighlightPlan(value, original, context, deps.registry, config)
-        : validateEditPlan(value, original, context, deps.registry, config);
+        : isShortFormRun(config)
+          ? resumeShortForm(value, presets, original, context, deps.registry, config)
+          : validateEditPlan(value, original, context, deps.registry, config);
+    const skipStage = ({ stage, reason }: Pick<ShortFormSkip, "stage" | "reason">) =>
+      deps.onStageSkipped?.({ runId: id, projectId: run.projectId, stage, reason });
+    /** The model reads the request; the plan that follows from it is built here. */
+    const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
+      for (;;) {
+        const value = await call(
+          "structured",
+          shortFormReadingRequest(c, presets, feedback, instructions, run.deadlineAtMs),
+          (reply) => validateShortFormReading(reply.structured, presets),
+        );
+        if (value === null) {
+          feedback.push("reading_validation_failed");
+          await runs.planningFeedback(lease);
+          continue;
+        }
+        const reading: ShortFormReading = validateShortFormReading(value, presets),
+          built = planShortForm(reading, presets, original, context, deps.registry, c);
+        if ("plan" in built) {
+          built.plan.skipped.forEach(skipStage);
+          return built.plan;
+        }
+        deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...built });
+        throw new PlanningError("CAPABILITY_UNAVAILABLE");
+      }
+    };
     let plan = session.plan;
     if (!plan) {
       // A previously failed attempt contributes bounded feedback after restart;
       // raw provider responses and transcript text never become audit messages.
       for (const prior of await runs.modelCalls(lease))
-        if (prior.outcome === "failed") feedback.push("prior_validation_failed");
+        if (prior.outcome === "failed")
+          feedback.push(shortForm ? "reading_validation_failed" : "prior_validation_failed");
+      if (shortForm) {
+        plan = await readShortForm(shortForm);
+        await runs.commitPlan(lease, plan);
+      }
       while (!plan) {
         const value = await call("structured", base(null), (reply) =>
           validatePlan(reply.structured),
@@ -395,6 +456,8 @@ export async function runControlledAgentLoop(
         await runs.planningFeedback(lease);
       }
     } else plan = validatePlan(plan);
+    if (shortForm && plan.schemaVersion === "1.3.0")
+      highlights = await prepareSelection(shortFormHighlights(shortForm, plan));
     /** Scores every batch, then builds the tool input. The last stored reply also holds the
      * decision, so the reason for each cut or for a refusal survives with the run. */
     const scoreHighlights = async (h: HighlightRun) => {
@@ -427,37 +490,45 @@ export async function runControlledAgentLoop(
     if ((await runs.workerView(lease)).state === "Planning") await runs.move(lease, "Executing");
     run = await runs.workerView(lease);
     while (run.state === "Executing" && run.checkpoint < plan.steps.length) {
-      if ((run.planning?.toolAttempts ?? run.checkpoint) >= config.limits.maxTools)
-        throw new PlanningError("TOOL_BUDGET");
-      const step = plan.steps[run.checkpoint]!;
+      const step = plan.steps[run.checkpoint]!,
+        attempts = run.planning?.toolAttempts ?? run.checkpoint;
+      // Captions come last and are the one step that a finished cut can do without.
+      if (step.tool === "editing.add-caption" && attempts > run.checkpoint) {
+        skipStage({ stage: "captions", reason: "tool_rejected" });
+        break;
+      }
+      if (attempts >= config.limits.maxTools) throw new PlanningError("TOOL_BUDGET");
       let input: unknown = null;
       if (step.tool === "editing.select-highlights") {
         // The same scores give the same proposal, so a failed step is not tried again.
-        if (!highlights || (run.planning?.toolAttempts ?? 0) > 0)
-          throw new PlanningError("PLAN_INVALID");
+        if (!highlights || attempts > 0) throw new PlanningError("PLAN_INVALID");
         input = await scoreHighlights(highlights);
-      }
-      while (input === null && step.tool !== "editing.select-highlights") {
-        const expected = stepInput(step);
-        input = await call("tools", base(step), (reply) => {
-          if (
-            reply.calls.length !== 1 ||
-            reply.calls[0]!.name !== protocolToolName(step.tool) ||
-            contentHash(reply.calls[0]!.arguments) !== contentHash(expected)
-          )
-            throw new PlanningError("PLAN_INVALID");
-          deps.registry.validate(
-            deps.registry.lookup(step.tool, step.version),
-            "input",
-            reply.calls[0]!.arguments,
-          );
-          return reply.calls[0]!.arguments;
-        });
-        if (input === null) {
-          feedback.push("tool_validation_failed");
-          await runs.planningFeedback(lease);
+      } else if (step.tool === "editing.reframe-video" || step.tool === "editing.add-caption") {
+        if (plan.schemaVersion !== "1.3.0" || attempts > run.checkpoint)
+          throw new PlanningError("PLAN_INVALID");
+        input = shortFormStepInput(step, plan, context);
+      } else
+        while (input === null) {
+          const expected = stepInput(step);
+          input = await call("tools", base(step), (reply) => {
+            if (
+              reply.calls.length !== 1 ||
+              reply.calls[0]!.name !== protocolToolName(step.tool) ||
+              contentHash(reply.calls[0]!.arguments) !== contentHash(expected)
+            )
+              throw new PlanningError("PLAN_INVALID");
+            deps.registry.validate(
+              deps.registry.lookup(step.tool, step.version),
+              "input",
+              reply.calls[0]!.arguments,
+            );
+            return reply.calls[0]!.arguments;
+          });
+          if (input === null) {
+            feedback.push("tool_validation_failed");
+            await runs.planningFeedback(lease);
+          }
         }
-      }
       const tool: ToolCall = {
         name: step.tool,
         version: step.version,
@@ -479,7 +550,14 @@ export async function runControlledAgentLoop(
       }
       run = await runs.workerView(lease);
     }
-    if (run.state === "Executing") await runs.move(lease, "Rendering");
+    if (run.state === "Executing") {
+      if (plan.schemaVersion === "1.3.0")
+        validateShortFormResult(
+          plan,
+          await deps.authority.timeline(run.projectId, run.source!.timelineId),
+        );
+      await runs.move(lease, "Rendering");
+    }
     run = await runs.workerView(lease);
     if (run.state === "Rendering") {
       guard.requirePermission("render");

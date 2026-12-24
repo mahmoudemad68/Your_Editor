@@ -4,8 +4,10 @@ import {
   contentHash,
   PostgresToolAuthority,
   ToolError,
+  captionToolManifests,
   editingToolManifests,
   highlightToolManifest,
+  reframeToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
@@ -20,12 +22,21 @@ import {
  * reviewed SDK manifests, not tool descriptions or a permissive permission test.
  * New tools/versions require explicit scope review before this allowlist grows. */
 const timelineManifests = new Map(
-  [...editingToolManifests(), highlightToolManifest()]
+  [
+    ...editingToolManifests(),
+    ...captionToolManifests(),
+    highlightToolManifest(),
+    reframeToolManifest(),
+  ]
     .filter(
       (m) =>
-        ["editing.trim-video", "editing.split-video", "editing.select-highlights"].includes(
-          m.name,
-        ) && m.version === "1.0.0",
+        [
+          "editing.trim-video",
+          "editing.split-video",
+          "editing.select-highlights",
+          "editing.reframe-video",
+          "editing.add-caption",
+        ].includes(m.name) && m.version === "1.0.0",
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );

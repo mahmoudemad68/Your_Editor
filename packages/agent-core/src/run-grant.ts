@@ -15,6 +15,8 @@ const capabilities: Partial<
     permissions: ["media.read", "project.write"],
     tool: "editing.select-highlights",
   },
+  reframe: { permissions: ["media.read", "project.write"], tool: "editing.reframe-video" },
+  timed_captions: { permissions: ["media.read", "project.write"], tool: "editing.add-caption" },
   render: { permissions: ["render"] },
 };
 /** Derived only from the durable run, its stored configuration and its frozen source timeline,
