@@ -29,8 +29,8 @@ export interface MusicBedRecipe {
     readonly separationDb: number;
     readonly attackSamples: number;
     readonly releaseSamples: number;
-    /** Ascending and disjoint. */
-    readonly speech: readonly SampleRange[];
+    /** Ascending and disjoint. A range can need a larger distance than the others. */
+    readonly speech: readonly (SampleRange & { readonly separationDb?: number })[];
   } | null;
 }
 export interface AudioMixRecipe {
@@ -98,10 +98,10 @@ function duckingCurve(
   const attack = Math.ceil(ducking.attackSamples / STEP),
     release = Math.ceil(ducking.releaseSamples / STEP);
   let previous: { last: number; db: number } | undefined;
-  ducking.speech.forEach(({ start, end }, i) => {
+  ducking.speech.forEach(({ start, end, separationDb = ducking.separationDb }, i) => {
     const { speech, music } = levels[i]!;
     if (speech < AUDIBLE_POWER || music === 0) return;
-    const db = 10 * Math.log10(speech / music) - ducking.separationDb - SEPARATION_MARGIN_DB;
+    const db = 10 * Math.log10(speech / music) - separationDb - SEPARATION_MARGIN_DB;
     if (db >= 0) return;
     const first = Math.floor(start / STEP),
       last = Math.ceil(end / STEP),
@@ -134,7 +134,8 @@ function checkMusic(music: MusicBedRecipe, samples: number): void {
   boundedNumber(music.ducking.releaseSamples, 1, MAX_SAMPLES, true);
   if (music.ducking.speech.length > 65536) throw new Error("Speech range budget exceeded.");
   let previous = 0;
-  for (const { start, end } of music.ducking.speech) {
+  for (const { start, end, separationDb } of music.ducking.speech) {
+    if (separationDb !== undefined) boundedNumber(separationDb, 0, 60);
     boundedNumber(start, previous, samples, true);
     boundedNumber(end, start + 1, samples, true);
     previous = end;

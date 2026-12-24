@@ -16,26 +16,23 @@ export interface SoundtrackRecipe extends Omit<AudioMixRecipe, "float"> {
 const MAX_ROUNDS = 4;
 /** Encoding changes the distance by about this much. */
 const ENCODING_DB = 0.3;
-/** Least level of the speech above the music in any range, behind the limiter, in dB. */
-function leastSeparation(
-  ranges: readonly SampleRange[],
+/** Level of the speech above the music in one range, behind the limiter, in dB. */
+function separation(
+  { start, end }: SampleRange,
   { speech, music }: DuckedLevels,
   gains: Float64Array,
 ): number {
-  let least = Infinity;
-  for (const { start, end } of ranges) {
-    let spoken = 0,
-      played = 0;
-    const last = Math.ceil(end / LEVEL_SAMPLES);
-    for (let step = Math.floor(start / LEVEL_SAMPLES); step < last; step++) {
-      spoken += speech[step]! * gains[step]!;
-      played += music[step]! * gains[step]!;
-    }
-    // A range without audible speech was not ducked either.
-    if (spoken / (end - start) >= AUDIBLE_POWER && played > 0)
-      least = Math.min(least, 10 * Math.log10(spoken / played) - ENCODING_DB);
+  let spoken = 0,
+    played = 0;
+  const last = Math.ceil(end / LEVEL_SAMPLES);
+  for (let step = Math.floor(start / LEVEL_SAMPLES); step < last; step++) {
+    spoken += speech[step]! * gains[step]!;
+    played += music[step]! * gains[step]!;
   }
-  return least;
+  // A range without audible speech was not ducked either.
+  return spoken / (end - start) >= AUDIBLE_POWER && played > 0
+    ? 10 * Math.log10(spoken / played) - ENCODING_DB
+    : Infinity;
 }
 /**
  * Mixes and, with a goal, normalizes a soundtrack into one 16-bit WAV.
@@ -44,7 +41,7 @@ function leastSeparation(
  * that was mixed in before would come closer to the speech. The other sound is therefore brought
  * to the goal first, the music is ducked against it, and the sum only gets one gain and a limiter.
  * The limiter lowers loud speech more than the music in its pauses, so the distance is measured
- * once more behind it, and the music ducked further where it is not enough.
+ * once more behind it, and the music ducked further in the ranges where it is not enough.
  */
 export async function writeSoundtrack(
   { loudness, ...r }: SoundtrackRecipe,
@@ -78,15 +75,21 @@ export async function writeSoundtrack(
         ...{ sourceStart: 0, outputStart: 0, samples, gain: 1, rampIn: false, rampOut: false },
       },
       parts = [spoken, ...r.parts.filter((p) => p.music)];
-    let separationDb = ducking.separationDb;
+    let speech = ducking.speech.map((range) => ({ separationDb: ducking.separationDb, ...range }));
     for (let round = 1; ; round++) {
-      const music = { ...r.music!, ducking: { ...ducking, separationDb } },
+      const music = { ...r.music!, ducking: { ...ducking, speech } },
         levels = await writeAudioMix({ samples, parts, output: raw, float: true, music }, options),
         gains = await levelProgramme({ input: raw, output, samples, ...loudness }, options);
       await rm(raw);
-      const missing = ducking.separationDb - leastSeparation(ducking.speech, levels!, gains);
-      if (missing <= 0 || round === MAX_ROUNDS) return;
-      separationDb = Math.min(60, separationDb + missing + 0.5);
+      const missing = ducking.speech.map(
+        (range) => (range.separationDb ?? ducking.separationDb) - separation(range, levels!, gains),
+      );
+      if (round === MAX_ROUNDS || missing.every((db) => db <= 0)) return;
+      speech = speech.map((range, i) =>
+        missing[i]! <= 0
+          ? range
+          : { ...range, separationDb: Math.min(60, range.separationDb + missing[i]! + 0.5) },
+      );
     }
   } finally {
     for (const file of [raw, voice]) await rm(file, { force: true });

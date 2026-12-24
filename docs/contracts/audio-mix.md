@@ -59,7 +59,7 @@ The fields are those of `preset.loudness` in the platform presets (US-308). A pr
 `writeSoundtrack` (`packages/media-core/src/soundtrack.ts`) works on the whole soundtrack:
 
 1. Without ducked music, `loudnorm` measures the mix in a first pass and gets the measured values in the second one. The result is encoded as AAC and measured. If it misses the goal, the pass is repeated with a corrected target, at most five times.
-2. With ducked music, only the voice goes through `loudnorm`, which changes levels over time and would bring music that was mixed in before up to 8 dB closer to the speech. The music is then ducked against the finished voice. The sum gets one constant gain and a peak limiter, and the distance is measured again behind the limiter. If it is too small, the music is ducked further, at most four times.
+2. With ducked music, only the voice goes through `loudnorm`, which changes levels over time and would bring music that was mixed in before up to 8 dB closer to the speech. The music is then ducked against the finished voice. The sum gets one constant gain and a peak limiter, and the distance is measured again behind the limiter. Where it is too small, the music is ducked further, in at most four rounds.
 
 After the encode, `validateOutput` measures the published file. It fails the job with `render_output_loudness_invalid` when the file misses the target. Sound under 400 ms or below -59 LUFS has no loudness to bring to a target, so only its peak is checked.
 
@@ -71,4 +71,4 @@ A payload without `loudness` keeps the levels of the timeline.
 - With a loudness target and ducked music, the voice is brought to the target whatever `voiceGainDb` says. Use `music.gainDb` to change the balance outside speech.
 - The bed does not follow later cuts: after the length of the timeline changes, add the music again.
 - A soundtrack of isolated beats without sustained sound can be impossible to bring to a target below its peak limit. The job then fails instead of delivering the wrong loudness.
-- Normalizing with ducked music took 37 s for 180 s of sound on a development machine. A programme near the 30-minute limit can reach the 600 s render timeout.
+- Normalizing with ducked music is slow. Six mixes of 60 s of real speech took 33 to 57 s each on a busy development machine. Long programmes can therefore reach the render timeout, which is 300 s for a preview and 600 s for a final render.

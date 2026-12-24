@@ -274,6 +274,7 @@ test("every speech range keeps its own distance, and close ones do not let the m
         { start: ms(1000), end: ms(2000), peak: 0.4 },
         { start: ms(2000), end: ms(3000), peak: 0.05 },
         { start: ms(3300), end: ms(4000), peak: 0.05 },
+        { start: ms(6000), end: ms(7000), peak: 0.4, separationDb: 20 },
       ];
     await writeFile(
       file("voices.wav"),
@@ -301,7 +302,7 @@ test("every speech range keeps its own distance, and close ones do not let the m
             separationDb: 12,
             attackSamples: ms(100),
             releaseSamples: ms(400),
-            speech: speech.map(({ start, end }) => ({ start, end })),
+            speech: speech.map(({ peak: _, ...range }) => range),
           },
         },
       },
@@ -311,7 +312,10 @@ test("every speech range keeps its own distance, and close ones do not let the m
       distances = speech.map((s) => level(out, 0, s.start, s.end) - level(out, 1, s.start, s.end));
     // The first range also holds the attack towards the quiet voice behind it.
     assert.ok(
-      distances.every((d) => d >= 12 && d < 14),
+      distances.every((d, i) => {
+        const wanted = speech[i]!.separationDb ?? 12;
+        return d >= wanted && d < wanted + 2;
+      }),
       String(distances),
     );
     const quiet = level(out, 1, ms(2100), ms(2900));
@@ -395,6 +399,7 @@ test("a bed refuses unbounded or unordered settings", () =>
       { ducking: { ...ducking, speech: [...SPEECH].reverse() } },
       { ducking: { ...ducking, separationDb: Number.NaN, speech: SPEECH } },
       { ducking: { ...ducking, attackSamples: 0, speech: SPEECH } },
+      { ducking: { ...ducking, speech: [{ ...SPEECH[0]!, separationDb: 61 }] } },
     ])
       await assert.rejects(ducked(file, change));
     await assert.rejects(
