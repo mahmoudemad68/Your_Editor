@@ -242,6 +242,84 @@ of a long sentence are found without scanning every word, and a unit test keeps 
 known cases below 2 seconds. That is under the 5-second lease and the 10-second tool
 timeout.
 
+## Short-form runs (US-308)
+
+A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, such as
+"45-second Reel", into one plan. It uses the same queue, leases, ledgers, executor, render
+step and replay-only gate as the other runs, and it needs no migration. Version 1.2.0 of
+the configuration and of the plan is not used here. It is left free for US-309.
+
+### Platform presets
+
+`packages/schemas/src/platform-presets.json` holds the presets: frame size, aspect ratio,
+longest and default duration, safe zone and loudness target. The values for TikTok, Reels
+and Shorts and the loudness target come from SRS section 9. The default duration of 30
+seconds, and the whole `square` and `landscape` presets apart from their loudness target,
+are choices of this repository.
+
+A new platform is one more entry in that file. The loop, the model's reply format and the
+checks read it from there. The frame must be one that the reframe tool can make, so a new
+aspect ratio is a code change. The platform list and the safe zones of the web app are
+separate and do not read this file.
+
+### Steps
+
+1. The configuration states the audience and the capabilities. The run needs
+   `highlights`, `reframe` and `render`, and `timed_captions` is optional. The timeline has
+   to hold one plain video clip without captions or a crop path.
+2. The model reads the request once and returns a platform ID from the presets or null, a
+   whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
+   message holds the request, the preferences and the preset names. It does not hold the
+   transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
+3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
+   values, the steps, and every stage that was left out with its reason.
+4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
+   narrows the 10% tolerance, so a 60-second TikTok is never longer than 60 seconds.
+5. The other tool arguments come from the plan and the frozen context alone. The model
+   makes no tool call.
+6. Before the render the loop checks the frame, the duration and the cap of the edited
+   timeline. The render proof then binds the file to that timeline.
+
+A resumed run builds the plan again from the stored reading. If a preset changed in the
+meantime the plans differ, and the run stops with `PLAN_INVALID`.
+
+### Stages
+
+| Stage        | Tool                              | When it is left out                                                                                    |
+| ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `highlights` | `editing.select-highlights@1.0.0` | Never                                                                                                  |
+| `cleanup`    | None yet                          | Always, as `tool_unavailable`, until US-309 is merged                                                  |
+| `reframe`    | `editing.reframe-video@1.0.0`     | Never                                                                                                  |
+| `captions`   | `editing.add-caption@1.0.0`       | `not_requested`, `not_granted`, `no_safe_layout`, or `tool_rejected` when the tool refuses at run time |
+| `audio`      | None yet                          | Always, as `tool_unavailable`, until US-314 gives the timeline a loudness step                         |
+
+The worker logs each one as `agent.stage.skipped`. `tool_rejected` is known only after
+the plan is stored, so it is in the log and not in the plan. The other reasons are in both.
+
+To connect a stage, add its step to `STAGES` in `packages/agent-core/src/short-form.ts`, its
+arguments to `shortFormStepInput`, and the tool to the plan schema and the allow-lists.
+Cleanup runs after the selection and changes the length. It has to leave the result within
+the tolerance, or the check in step 6 stops the run.
+
+### Refusals
+
+An unsupported platform or a duration above the cap stops the run with
+`CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The worker logs
+`agent.short_form.refused` with the platform, the requested duration and the cap. The run
+API returns only the stop reason, so a creator does not see the cap there yet.
+
+### Limits
+
+- **Loudness is not enforced.** The target is in the preset and the plan. No timeline tool
+  sets it, and `render-job/1` has no field for it. The render rejects only a broken mix or a
+  silent output; see [rendering](rendering.md).
+- There is no subject track before US-207, so `fill` crops the center and `fit` shows the
+  whole picture on a blurred background.
+- Captions cover the whole source in one command of at most 65,536 characters. A long
+  transcript, or a word wider than a caption line, makes the tool refuse, and the run ends
+  without captions.
+- The 120-second run deadline includes the render.
+
 ## Reproducible self-tests and evidence boundaries
 
 - Build: `pnpm --filter @editagent/api... build`,
@@ -253,9 +331,10 @@ timeout.
   concurrent admission, native cache accounting, SSRF denial and unknown outcomes.
 - Real lifecycle: existing `agent-runs.integration.test.js` uses PostgreSQL,
   Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
-  tests establish no actual-media validity. Two highlight runs go through the composition
-  that agent-worker ships (`consumeControlledWorker`): one completes and one is refused.
-  No test renders a highlight cut from actual media. Linux CI additionally retains all
+  tests establish no actual-media validity. Two highlight runs and two short-form runs go
+  through the composition that agent-worker ships (`consumeControlledWorker`): one of each
+  completes and one is refused. No test renders a highlight or short-form cut from actual
+  media. Linux CI additionally retains all
   historical AgentRun/context authorization and recovery regressions.
 - Packaged conformance: `sh infra/scripts/verify-agent-provider.sh IMAGE` runs the
   same committed cases (only import locations change) against actual deployed

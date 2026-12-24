@@ -62,7 +62,7 @@ There is no migration step. Each document gets the oldest version that can hold 
 
 `editing.reframe-video@1.0.0` takes `aspectRatio` (`9:16`, `1:1`, `16:9`), `noSubject` (`center-crop`, `blurred-background`) and up to 16 `subjects`, each an asset ID, its source hash and a track hash. It returns a proposal with one command. It detects nothing and renders nothing. See the [agent security model](../security/agent-security-model.md) for its permissions.
 
-No API route offers the tool and no agent run is granted it yet.
+No API route offers the tool. A short-form agent run (US-308) is granted it and calls it without a subject, because nothing produces a track yet. See [short-form runs](agent-planning.md#short-form-runs-us-308).
 
 ## Limits
 
