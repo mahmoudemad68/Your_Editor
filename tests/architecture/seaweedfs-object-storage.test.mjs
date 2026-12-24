@@ -16,6 +16,23 @@ function read(relativePath) {
   return readFileSync(path.join(root, relativePath), "utf8");
 }
 
+test("only the web origins may read from storage in a page, and the web app knows the storage origin", () => {
+  const compose = read("compose.yaml");
+  const service = (name, next) =>
+    compose.slice(compose.indexOf(`\n  ${name}:\n`), compose.indexOf(`\n  ${next}:\n`));
+  // The same list guards sign-in, so there is one list of web origins.
+  const origins = "${AUTH_TRUSTED_ORIGINS:-http://localhost:3000}";
+  assert.ok(service("seaweed-s3", "api").includes(`- -allowedOrigins=${origins}\n`));
+  assert.ok(service("api", "web").includes(`AUTH_TRUSTED_ORIGINS: ${origins}\n`));
+  // The font-src rule of the web app must name the host that the API signs URLs for.
+  const endpoint = /S3_PUBLIC_ENDPOINT: (.*)/;
+  assert.equal(
+    service("web", "agent-worker").match(endpoint)?.[1],
+    service("api", "web").match(endpoint)?.[1],
+  );
+  assert.equal(read("compose.staging.yaml").match(new RegExp(endpoint, "g"))?.length, 2);
+});
+
 test("the active stack publishes only the SeaweedFS S3 gateway", () => {
   const compose = read("compose.yaml");
   const dockerfile = read("infra/seaweedfs/Dockerfile");
@@ -377,8 +394,17 @@ async function recoveryAdmissionProbe(root) {
       },
       Buffer,
       console: { log() {}, error() {} },
-      fetch: async (_url, o) => {
+      fetch: async (target, o) => {
         effects.fetch++;
+        // The signed preview GET, as the gateway answers it for one listed web origin.
+        if (o?.headers?.Origin && target.includes("never-requested.invalid")) {
+          const listed = o.headers.Origin === "http://localhost:3000";
+          return {
+            status: 200,
+            headers: new Headers(listed ? { "access-control-allow-origin": o.headers.Origin } : {}),
+            arrayBuffer: async () => saved.Body,
+          };
+        }
         return { status: o?.method === "PUT" ? (++puts === 1 ? 412 : 200) : 403 };
       },
     });

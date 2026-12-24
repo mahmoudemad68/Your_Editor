@@ -124,8 +124,13 @@ cookies/CSRF headers on storage PUTs. The SDK's optional automatic CRC for an
 empty presign body is disabled (`WHEN_REQUIRED`); final bytes are independently
 verified with SHA-256.
 
-The existing CORS configuration supports OPTIONS/PUT and exposes ETag. No new
-CORS methods are needed; do not broaden bucket access. Presigned requests and
+The gateway answers CORS requests for the origins in `AUTH_TRUSTED_ORIGINS` only
+(`-allowedOrigins` in `compose.yaml`). Without that option SeaweedFS allows every
+origin. The list is separated by commas without spaces. A web address that is missing from it cannot
+upload and cannot load font previews, for example `http://127.0.0.1:3000` when
+only `http://localhost:3000` is listed. For these origins the gateway supports
+OPTIONS, PUT and GET, and exposes ETag. A CORS rule set on the bucket replaces
+this list for that bucket. Do not broaden bucket access. Presigned requests and
 CORS do not grant anonymous GET. Operational/integration tests retain anonymous
 403, verify exposed ETag and exercise expired part URLs and size-bound signatures.
 

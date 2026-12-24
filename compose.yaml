@@ -216,6 +216,8 @@ services:
       - -port.iceberg=0
       - -port.lance=0
       - -iam=false
+      # The gateway allows every origin by default. Only the web app reads or uploads from a page.
+      - -allowedOrigins=${AUTH_TRUSTED_ORIGINS:-http://localhost:3000}
       - -config=/etc/seaweedfs/s3.json
     networks:
       storage_internal:
@@ -296,6 +298,7 @@ services:
     container_name: editagent-web
     environment:
       API_BASE_URL: http://api:3001
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
     ports:

@@ -285,6 +285,32 @@ if (created.status !== 200 && created.status !== 204) {
 }
 console.log(`presigned create returned ${created.status}`);
 
+// A font preview is a signed GET from the web origin (US-408). Another site gets no permission,
+// and a permitted origin still needs the signature.
+const [webOrigin] = (process.env.AUTH_TRUSTED_ORIGINS || "http://localhost:3000").split(",");
+const readUrl = await getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), {
+  expiresIn: 900,
+});
+const fromPage = (target, origin) => fetch(target, { headers: { Origin: origin } });
+const preview = await fromPage(readUrl, webOrigin);
+if (preview.status !== 200 || !Buffer.from(await preview.arrayBuffer()).equals(body)) {
+  fail(`signed GET from the web origin returned ${preview.status}`);
+}
+if (preview.headers.get("access-control-allow-origin") !== webOrigin) {
+  fail(`web origin is not allowed to read: ${preview.headers.get("access-control-allow-origin")}`);
+}
+const foreign = await fromPage(readUrl, "https://other-site.example");
+await foreign.body?.cancel();
+if (foreign.headers.has("access-control-allow-origin")) {
+  fail("another origin is allowed to read a signed URL in a page");
+}
+const unsigned = await fromPage(`${endpoint.replace(/\/$/, "")}/${bucket}/${key}`, webOrigin);
+await unsigned.body?.cancel();
+if (unsigned.status !== 403) {
+  fail(`unsigned GET from the web origin returned ${unsigned.status}`);
+}
+console.log("signed GET is readable from the web origin only");
+
 // Exercise the existing stopped-copy recovery procedure on disposable CI data.
 // Never pass production volumes or private evidence to this contract runner.
 if (recoveryMode) {
