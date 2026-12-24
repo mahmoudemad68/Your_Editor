@@ -4,10 +4,12 @@
  * can. It drives the API's own FontRegistry, rate limit, admission and validator threads with
  * in-memory storage, so it needs no service: build first, then run
  *
- *   node tools/benchmarks/fonts/fairness.mjs [--runs 3] [--seconds 60] [--attack slowest|refused]
+ *   node tools/benchmarks/fonts/fairness.mjs [--runs 3] [--seconds 60] [--attack slowest]
  *
  * `slowest`: distinct copies of the slowest font we know that is accepted.
  * `refused`: the same two files again and again, which are refused at a work limit.
+ * `private`: distinct CFF fonts whose 256 font dictionaries share one 7.5 MB dictionary (QA-406C-1).
+ * `layout`: distinct fonts whose GSUB rules share one glyph list, which spend the whole work budget.
  *
  * Exit 1 when a run misses a floor. The floors are absolute times: use an otherwise idle host.
  */
@@ -39,6 +41,7 @@ const REQUESTS_PER_ATTACKER = 5;
 const EVERY_MS = 2_000;
 const FLOOR = { latencyMs: 10_000, windowMs: 10_000, throughput: 0.5 };
 
+const ATTACKS = ["slowest", "refused", "private", "layout"];
 const { values } = parseArgs({
   options: {
     runs: { type: "string", default: "3" },
@@ -48,8 +51,10 @@ const { values } = parseArgs({
 });
 const runs = Number(values.runs);
 const seconds = Number(values.seconds);
-if (!(runs >= 1 && seconds >= 20) || !["slowest", "refused"].includes(values.attack))
-  throw new Error("usage: fairness.mjs [--runs n] [--seconds >=20] [--attack slowest|refused]");
+if (!(runs >= 1 && seconds >= 20) || !ATTACKS.includes(values.attack))
+  throw new Error(
+    `usage: fairness.mjs [--runs n] [--seconds >=20] [--attack ${ATTACKS.join("|")}]`,
+  );
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 let copies = 0;
@@ -60,15 +65,29 @@ function distinct(font, version) {
   return fixtures.build(tables, version);
 }
 const OTTO = 0x4f54544f;
-const slow = fixtures.nestedCalls(3, 52, true);
-const refused = [
-  { bytes: fixtures.nestedCalls(10, 60), mimeType: "font/otf" },
-  { bytes: fixtures.withSelectors(600_000, 60), mimeType: "font/ttf" },
-];
-const attack = (turn) =>
-  values.attack === "slowest"
-    ? { bytes: distinct(slow, OTTO), mimeType: "font/otf" }
-    : refused[turn % refused.length];
+/** Each returns the font for one more upload. */
+const attacks = {
+  slowest() {
+    const font = fixtures.nestedCalls(3, 52, true);
+    return () => ({ bytes: distinct(font, OTTO), mimeType: "font/otf" });
+  },
+  refused() {
+    const fonts = [
+      { bytes: fixtures.nestedCalls(10, 60), mimeType: "font/otf" },
+      { bytes: fixtures.withSelectors(600_000, 60), mimeType: "font/ttf" },
+    ];
+    return (turn) => fonts[turn % fonts.length];
+  },
+  private() {
+    const font = fixtures.sharedPrivate(256, 7_500_000);
+    return () => ({ bytes: distinct(font, OTTO), mimeType: "font/otf" });
+  },
+  layout() {
+    const font = fixtures.sharedCoverage(2000, 1000);
+    return () => ({ bytes: distinct(font), mimeType: "font/ttf" });
+  },
+};
+const attack = attacks[values.attack]();
 
 async function phase(attackers) {
   const projects = new InMemoryProjectRepository();
