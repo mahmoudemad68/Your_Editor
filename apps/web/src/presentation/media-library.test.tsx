@@ -52,6 +52,11 @@ function api(items: readonly LibraryItem[] = [ITEM], preview = PREVIEW): MediaLi
     getMediaPreview: async () => ({ ok: true, data: preview }),
   };
 }
+/** Runs every read and render that follows without a timer, however slow the machine is. */
+const settle = () =>
+  act(async () => {
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+  });
 
 test("duration uses integer microseconds, including values beyond Number's safe range", () => {
   assert.equal(formatDuration("2000000"), "0:02");
@@ -344,7 +349,8 @@ test("500 ready sources mount a bounded window and only sign visible previews, f
   }
 });
 
-test("500 pending sources only read the current inspection window and apply mapped stream events", async () => {
+test("500 pending sources only read the current inspection window and apply mapped stream events", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const items = Array.from({ length: 500 }, (_, index) => ({
     ...ITEM,
     id: `m-${index}`,
@@ -393,7 +399,8 @@ test("500 pending sources only read the current inspection window and apply mapp
     />,
   );
   try {
-    await waitFor(() => assert.equal(reads.length, 24));
+    await settle();
+    assert.equal(reads.length, 24);
     assert.equal(peak, 4);
     const event = {
       kind: "state",
@@ -413,6 +420,9 @@ test("500 pending sources only read the current inspection window and apply mapp
         notify!({ ...event, jobId: `unknown-${index}`, eventId: `unknown-${index}:2` });
     });
     assert.ok(screen.getByText("Probing video streams"));
+    // The unknown jobs start a delayed discovery, which finds a job for every source in the window.
+    await act(async () => t.mock.timers.tick(500));
+    await settle();
     assert.equal(reads.length, 24);
   } finally {
     cleanup();
@@ -841,10 +851,6 @@ function silentLibrary(
       dedicated
     />,
   );
-  const settle = () =>
-    act(async () => {
-      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
-    });
   return {
     durable,
     reads,
