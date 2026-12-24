@@ -511,6 +511,15 @@ export async function validateCommands(
         ["project.read", "asset.read", "analysis.read"],
       );
     }
+    if (command.type === "ReframeTimeline") {
+      // It changes every picture clip, so an asset that lost access during the run blocks it.
+      const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");
+      for (const asset of new Set(pictures.flatMap((t) => t.clips.map((c) => c.sourceId!))))
+        await authority.authorize({ ...call, resource: { kind: "asset", id: asset } }, [
+          "project.read",
+          "asset.read",
+        ]);
+    }
     if (
       command.type === "UpdateCaptionStyle" &&
       !timeline.captionsV1.some(
