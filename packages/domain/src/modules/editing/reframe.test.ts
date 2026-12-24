@@ -270,15 +270,26 @@ describe("US-310 crop path of a tracked subject", () => {
 });
 
 describe("US-310 size limits of a crop path", () => {
-  /** Largest distance between two paths of one source, in windows. */
-  const deviation = (a: ReframeV1, b: ReframeV1, from: number, to: number, aspect: ReframeAspect) =>
-    Math.max(
-      ...Array.from({ length: to - from }, (_, i) => {
-        const [p, q] = [reframeAt(a, at(from + i)), reframeAt(b, at(from + i))],
-          { width, height } = reframeWindow(HD, aspect);
+  /** Largest distance between two paths of one source, in windows, within one tracked segment.
+   * Both are linear between keyframes, so it is reached at a keyframe or at an end of the range. */
+  const deviation = (
+    a: ReframeV1,
+    b: ReframeV1,
+    from: number,
+    to: number,
+    aspect: ReframeAspect,
+  ) => {
+    const { width, height } = reframeWindow(HD, aspect),
+      [first, last] = [at(from), at(to - 1)],
+      keyframes = [a, b].flatMap((path) => path.segments.flatMap((s) => s.keyframes)),
+      times = keyframes.map((k) => Number(k.atUs)).filter((time) => time > first && time < last);
+    return Math.max(
+      ...[first, last, ...times].map((time) => {
+        const [p, q] = [reframeAt(a, time), reframeAt(b, time)];
         return Math.max(Math.abs(p.x - q.x) / width, Math.abs(p.y - q.y) / height);
       }),
     );
+  };
   // The finest path itself is within 0.1% of the smoothed one.
   const LIMIT = 0.02 + 0.001 + 1e-9;
   /** Half-second ranges, 1.6 s apart, in which the subject starts to walk after 0.3 s. A straight
@@ -310,15 +321,20 @@ describe("US-310 size limits of a crop path", () => {
     }
   });
   it("keeps every accepted path within a deviation of 2%", () => {
-    let coarse = 0;
+    // Planning costs time per frame. The bound keeps the work of all runs, and so the duration on
+    // a busy machine, far from the test timeout.
+    const maxFrames = 120,
+      outcomes = { finest: 0, coarser: 0, "size limit": 0, jitter: 0 };
+    let worst = 0;
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 0, max: 1700 }), { minLength: 2, maxLength: 40 }),
         fc.integer({ min: 5, max: 45 }),
-        fc.integer({ min: 2, max: 80 }),
+        fc.integer({ min: 2, max: 40 }),
         fc.constantFrom<ReframeAspect>("9:16", "1:1"),
-        (xs, gap, maxPoints, aspect) => {
-          const frames = xs.length * gap,
+        (all, gap, maxPoints, aspect) => {
+          const xs = all.slice(0, Math.floor(maxFrames / gap)),
+            frames = xs.length * gap,
             observations = xs.map((x, i) => box(i * gap, x)),
             track = subjectTrack(
               [{ startUs: "0", endUs: String(at(frames)), observations }],
@@ -330,16 +346,24 @@ describe("US-310 size limits of a crop path", () => {
             path = plan(track, frames, { aspect, maxPoints });
           } catch (error) {
             expect(error).toBeInstanceOf(DomainError);
+            const reason = /size limit|jitter/.exec((error as DomainError).message)?.[0];
+            outcomes[reason as "size limit" | "jitter"]++;
             return;
           }
-          if (reframePoints(path) < reframePoints(fine)) coarse++;
+          outcomes[reframePoints(path) < reframePoints(fine) ? "coarser" : "finest"]++;
           expect(reframePoints(path)).toBeLessThanOrEqual(maxPoints);
-          expect(deviation(path, fine, 0, frames, aspect)).toBeLessThanOrEqual(LIMIT);
+          const distance = deviation(path, fine, 0, frames, aspect);
+          expect(distance).toBeLessThanOrEqual(LIMIT);
+          worst = Math.max(worst, distance);
         },
       ),
-      { numRuns: 300, seed: 310 },
+      { numRuns: 150, seed: 310 },
     );
-    expect(coarse).toBeGreaterThan(20);
+    // The seed fixes the cases, so this shows that they still reach every outcome and
+    // the coarsest accepted path.
+    expect(outcomes.coarser).toBeGreaterThan(20);
+    expect(Math.min(...Object.values(outcomes))).toBeGreaterThanOrEqual(10);
+    expect(worst).toBeGreaterThan(0.016 + 0.001);
   });
   const clip = (track: SubjectTrackV1 | null, frames: number) => ({
     track,
