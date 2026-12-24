@@ -5,7 +5,7 @@ CREATE TABLE fonts (
   id uuid PRIMARY KEY CHECK (substring(id::text, 15, 1) = '7'),
   project_id uuid NOT NULL REFERENCES projects (id),
   display_filename text NOT NULL CHECK (length(display_filename) BETWEEN 1 AND 255),
-  source_format text NOT NULL CHECK (source_format IN ('ttf', 'otf', 'woff2')),
+  source_format text NOT NULL CHECK (source_format IN ('ttf', 'otf')),
   source_sha256 text NOT NULL CHECK (source_sha256 ~ '^[0-9a-f]{64}$'),
   format text NOT NULL CHECK (format IN ('ttf', 'otf')),
   content_sha256 text NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
@@ -27,7 +27,7 @@ CREATE TABLE fonts (
   created_at bigint NOT NULL,
   updated_at bigint NOT NULL,
   CONSTRAINT fonts_source UNIQUE (project_id, source_sha256),
-  CONSTRAINT fonts_format CHECK (source_format IN ('woff2', format)),
+  CONSTRAINT fonts_format CHECK (source_format = format),
   CONSTRAINT fonts_owned_key CHECK (
     storage_key = 'projects/' || project_id::text || '/fonts/sha256/' || content_sha256 || '.' || format
   ),

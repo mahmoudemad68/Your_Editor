@@ -199,6 +199,9 @@ test("a malformed font gets 422 and leaves nothing to list, sign or render", asy
       [damaged, "checksum_mismatch"],
       [variable, "variable_font_unsupported"],
       [Buffer.from("<html><script>alert(1)</script></html>"), "unsupported_format"],
+      // Web fonts under the name and type of a TTF.
+      [Buffer.concat([Buffer.from("wOF2"), font]), "compressed_font_unsupported"],
+      [Buffer.concat([Buffer.from("wOFF"), font]), "compressed_font_unsupported"],
     ] as const) {
       await upload(bytes);
       const refused = await call(
@@ -217,6 +220,25 @@ test("a malformed font gets 422 and leaves nothing to list, sign or render", asy
       listed.body.fonts.some((item) => item.source === "project"),
       false,
     );
+  } finally {
+    await close();
+  }
+});
+
+test("a declared web font is refused with a code before anything is signed or read", async () => {
+  const { objects, call, close } = await setup();
+  try {
+    objects.presignPut = objects.readFontUpload = () => assert.fail("storage was used");
+    for (const mimeType of ["font/woff", "font/woff2"])
+      for (const route of ["uploads", "uploads/complete"]) {
+        const refused = await call(OWNER, "POST", `${PROJECT}/fonts/${route}`, {
+          ...declare(await cairo()),
+          mimeType,
+        });
+        assert.equal(refused.status, 422);
+        assert.equal(refused.body["code"], "compressed_font_unsupported");
+        assert.match(String(refused.body["message"]), /TTF or OTF/);
+      }
   } finally {
     await close();
   }
@@ -309,7 +331,6 @@ test("declarations and stored objects that do not match are refused before valid
     const bytes = await cairo();
     const good = declare(bytes);
     for (const change of [
-      { mimeType: "font/woff" },
       { mimeType: "constructor" },
       { byteSize: 8 * 1024 * 1024 + 1 },
       { byteSize: 0 },

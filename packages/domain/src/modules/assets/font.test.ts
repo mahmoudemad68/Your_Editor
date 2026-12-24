@@ -20,8 +20,8 @@ const CONTENT = "cd".repeat(32);
 const snapshot: FontSnapshot = {
   id: "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f",
   projectId: PROJECT,
-  displayFilename: "Cairo.woff2",
-  sourceFormat: "woff2",
+  displayFilename: "Cairo.ttf",
+  sourceFormat: "ttf",
   sourceSha256: SOURCE,
   format: "ttf",
   contentSha256: CONTENT,
@@ -66,7 +66,7 @@ describe("Font", () => {
 
   it.each<Partial<Record<keyof FontSnapshot, unknown>>>([
     { displayFilename: "" },
-    { sourceFormat: "woff" },
+    { sourceFormat: "woff2" },
     { sourceFormat: "otf" },
     { format: "woff2" },
     { contentSha256: "CD".repeat(32) },
@@ -91,11 +91,14 @@ describe("Font", () => {
     expect(() => Font.restore({ ...snapshot, ...change } as FontSnapshot)).toThrow(DomainError);
   });
 
-  it("accepts only the three font MIME types", () => {
+  it("accepts only TTF and OTF, and explains why a web font is refused", () => {
     expect(fontUploadFormat("font/ttf")).toBe("ttf");
     expect(fontUploadFormat("font/otf")).toBe("otf");
-    expect(fontUploadFormat("font/woff2")).toBe("woff2");
-    for (const value of ["font/woff", "application/octet-stream", "constructor", ""])
+    for (const value of ["font/woff", "font/woff2"])
+      expect(() => fontUploadFormat(value)).toThrow(
+        expect.objectContaining({ code: "compressed_font_unsupported" }),
+      );
+    for (const value of ["application/octet-stream", "constructor", ""])
       expect(() => fontUploadFormat(value)).toThrow(DomainError);
   });
 

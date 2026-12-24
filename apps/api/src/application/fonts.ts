@@ -359,6 +359,7 @@ function policy<T>(check: () => T): T {
   try {
     return check();
   } catch (error) {
+    if (error instanceof FontRejected) throw error;
     throw new UploadPolicyError(
       error instanceof Error ? error.message : "The upload is not allowed.",
     );

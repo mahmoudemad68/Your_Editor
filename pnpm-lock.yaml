@@ -319,9 +319,6 @@ importers:
       harfbuzzjs:
         specifier: 1.6.4
         version: 1.6.4
-      wawoff2:
-        specifier: 2.0.1
-        version: 2.0.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -5128,10 +5125,6 @@ packages:
     engines: {node: ^22.13||^24||>=26}
     hasBin: true
 
-  wawoff2@2.0.1:
-    resolution: {integrity: sha512-r0CEmvpH63r4T15ebFqeOjGqU4+EgTx4I510NtK35EMciSdcTxCw3Byy3JnBonz7iyIFZ0AbVo0bbFpEVuhCYA==}
-    hasBin: true
-
   webpack-sources@3.6.0:
     resolution: {integrity: sha512-EIMmPVvNI0CYXyRPp34F2Qk7W37/BZVZIofS6LAUnrNjCVahS+hO4mxwFJDjQjODTGZDtVzLYoN2+1dYkhk9qA==}
     engines: {node: '>=10.13.0'}
@@ -9848,10 +9841,6 @@ snapshots:
       graceful-fs: 4.2.11
 
   watskeburt@6.0.0: {}
-
-  wawoff2@2.0.1:
-    dependencies:
-      argparse: 2.0.1
 
   webpack-sources@3.6.0: {}
 

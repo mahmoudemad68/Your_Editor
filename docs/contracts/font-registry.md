@@ -13,7 +13,7 @@ Viewer gets 403.
 | Route                    | Result                                                                           |
 | ------------------------ | -------------------------------------------------------------------------------- |
 | `GET /`                  | The default fonts, then the Project's fonts in creation order.                   |
-| `POST /uploads`          | A signed PUT, as for media uploads. MIME: `font/ttf`, `font/otf`, `font/woff2`.  |
+| `POST /uploads`          | A signed PUT, as for media uploads. MIME: `font/ttf` or `font/otf`.              |
 | `POST /uploads/complete` | Validates the stored object and registers it. Optional `tags`.                   |
 | `PUT /:fontId/tags`      | Replaces the tags of an uploaded font: `modern`, `clean`, `educational`.         |
 | `GET /:fontId/file`      | `{url, expiresInSeconds, mimeType, sha256}`: a temporary signed GET. Any member. |
@@ -27,6 +27,8 @@ returns the font that is already registered, with its current tags. Failures:
 - 409: the stored object is missing or does not match the declaration.
 - 422: the font was refused. The body is `{statusCode, message, code}`; the codes and messages are
   `FONT_REJECTION_MESSAGES` in `packages/domain/src/modules/assets/font.ts`. The upload is deleted.
+  `POST /uploads` gives the same answer to the MIME types `font/woff` and `font/woff2`, and signs
+  nothing. `complete` refuses those two types without reading storage.
 - 429: the account asked for more than 40 validations in one minute, over all its Projects. The
   upload was not read.
 - 503: no waiting place is free, none was reached within 30 seconds, or the validation passed its
@@ -35,9 +37,13 @@ returns the font that is already registered, with its current tags. Failures:
 
 A 429 and a 503 have `Retry-After` in seconds. The upload is kept, so the request can be repeated.
 
-The web app does not show these errors yet. US-408 maps `code` to its own copy. Proposed copy for
-`variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
-weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
+The web app has no font upload yet. US-408 adds it, with `accept=".ttf,.otf,font/ttf,font/otf"`, and
+maps `code` to its own copy. Proposed copy:
+
+- `compressed_font_unsupported`: "WOFF and WOFF2 fonts are not supported. Convert the font to TTF or
+  OTF, then upload that file." / "خطوط WOFF وWOFF2 غير مدعومة. حوّل الخط إلى TTF أو OTF، ثم ارفع الملف الناتج."
+- `variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
+  weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
 
 The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
 sets `Content-Length` itself.
@@ -76,10 +82,10 @@ completed stays in quarantine, as an uncompleted single-PUT media upload does.
 
 `packages/font-core` accepts a font in these steps and refuses it at the first failure:
 
-1. Size at most 8 MiB. The signature is TTF, OTF or WOFF2 and matches the declared type.
-   Collections, WOFF 1 and Apple `true` fonts are refused.
-2. WOFF2: the directory may declare at most 16 MiB. The Brotli stream is decompressed with the
-   declared size as a hard output limit and must fill it exactly. Only then does the decoder run.
+1. Size at most 8 MiB.
+2. The first four bytes are the signature of TTF (`0x00010000`) or OTF (`OTTO`) and match the declared
+   type. The file name is never used. WOFF and WOFF2 are refused with `compressed_font_unsupported`
+   (see below). Collections, Apple `true` fonts and everything else are `unsupported_format`.
 3. Container: at most 64 tables, in order, aligned, inside the file, listed once, not overlapping,
    each matching its checksum.
 4. The font is static (see below).
@@ -105,6 +111,14 @@ Steps 5 to 8 share one work budget of 67,108,864 units; see "Work limits and fai
 
 An accented CFF glyph (`endchar` with four operands) can name a character that the font does not have.
 
+### No web fonts
+
+WOFF and WOFF2 uploads are refused by their signature, before any decompression (Owner decision,
+2026-12-24). A limit on the decompressed size does not limit the decoder's work: a legal 8 MB WOFF2
+kept the Brotli decoder busy for 13 seconds, and Node cannot stop that native call at the deadline. No
+code here decompresses a font. The person converts the font to TTF or OTF first. This replaces the
+WOFF2 upload in the story text of US-406.
+
 ### Static fonts only
 
 An uploaded font must be static. HarfBuzz copies variation data without a full check, and damaged
@@ -124,8 +138,8 @@ has a variation offset, is refused.
 
 The one exception is a file with the SHA-256 of a default font below. Those four are variable,
 reviewed and pinned, and the API and the render worker serve their original bytes. An upload of
-exactly those bytes is accepted and lists all its weights. A name proves nothing: the same font as
-WOFF2, or with one changed byte, is refused.
+exactly those bytes is accepted and lists all its weights. A name proves nothing: the same font with
+one changed byte is refused.
 
 ### Work limits and fairness
 
@@ -145,8 +159,7 @@ minutes of work. One budget pays for all of it, and a font that spends it is ref
   adds this counter to the module when the process loads it, because a list of the tables that can
   share data would never be complete. It covers lookups, coverage lists, mark sets and colour paints
   without knowing them. The output is the same with and without the counter.
-- Outside the budget are the checksums and the WOFF2 decoder. Tables cannot overlap and the decoded
-  size is limited first, so both read each byte a fixed number of times.
+- Outside the budget are the checksums. Tables cannot overlap, so each byte is read once.
 
 The whole budget takes about two seconds on the development host. The most expensive real font measured
 (Noto Sans SC, OTF, 8.3 MB) uses 42% of it; the 19 others use less than 10%.
@@ -179,21 +192,15 @@ has no maintained npm or WebAssembly package, and building it would add a native
 the validation above are used instead: a full parse with strict limits and re-serialization, with no
 new native dependency.
 
-| Package            | License | Use                                                                  |
-| ------------------ | ------- | -------------------------------------------------------------------- |
-| `harfbuzzjs` 1.6.4 | MIT     | Official HarfBuzz build. Only `harfbuzz-subset.wasm` is loaded.      |
-| `wawoff2` 2.0.1    | MIT     | Google's WOFF2 decoder as WebAssembly. Runs only after step 2 above. |
+| Package            | License | Use                                                             |
+| ------------------ | ------- | --------------------------------------------------------------- |
+| `harfbuzzjs` 1.6.4 | MIT     | Official HarfBuzz build. Only `harfbuzz-subset.wasm` is loaded. |
 
-Both are pinned exactly and run no install script. `harfbuzzjs` has no dependencies; `wawoff2` depends
-on `argparse`, which the lockfile already had, for its command line only. OSV listed no advisory for
-either npm package on 2026-12-23. HarfBuzz itself has had CVEs in its native code; the WebAssembly
-sandbox and the limits above contain that class of fault.
+It is pinned exactly, runs no install script and has no dependencies. OSV listed no advisory for the
+npm package on 2026-12-23. HarfBuzz itself has had CVEs in its native code; the WebAssembly sandbox
+and the limits above contain that class of fault.
 
-`harfbuzzjs` is released by the HarfBuzz project, most recently in October 2026. `wawoff2` is stable
-but quiet: its last release is from January 2022. It is used widely, and its output is still treated
-as hostile and goes through steps 3 to 8. `woff2-encoder` wraps the same decoder and had a stable
-release in 2025, but it is ESM only and the repository's dependency check cannot resolve it.
-`fontkit` and `opentype.js` do not write back a complete font with its layout and variation tables.
+`harfbuzzjs` is released by the HarfBuzz project, most recently in October 2026. `fontkit` and `opentype.js` do not write back a complete font with its layout and variation tables.
 
 ## Default fonts
 

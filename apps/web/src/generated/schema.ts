@@ -1102,22 +1102,11 @@ export interface components {
       /** @example Cairo-Bold.ttf */
       filename: string;
       /** @enum {string} */
-      mimeType: "font/ttf" | "font/otf" | "font/woff2";
+      mimeType: "font/ttf" | "font/otf";
       /** @example 1234 */
       byteSize: number;
       /** @example abababababababababababababababababababababababababababababababab */
       sha256: string;
-    };
-    CompleteFontBody: {
-      /** @example Cairo-Bold.ttf */
-      filename: string;
-      /** @enum {string} */
-      mimeType: "font/ttf" | "font/otf" | "font/woff2";
-      /** @example 1234 */
-      byteSize: number;
-      /** @example abababababababababababababababababababababababababababababababab */
-      sha256: string;
-      tags?: ("modern" | "clean" | "educational")[];
     };
     FontRejectionDto: {
       /** @example 422 */
@@ -1128,15 +1117,26 @@ export interface components {
         | "empty_font"
         | "file_size_limit_exceeded"
         | "unsupported_format"
+        | "compressed_font_unsupported"
         | "format_mismatch"
         | "malformed_font"
         | "checksum_mismatch"
         | "table_limit_exceeded"
         | "missing_table"
         | "variable_font_unsupported"
-        | "decompression_limit_exceeded"
         | "resource_limit_exceeded"
         | "unusable_metadata";
+    };
+    CompleteFontBody: {
+      /** @example Cairo-Bold.ttf */
+      filename: string;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      /** @example 1234 */
+      byteSize: number;
+      /** @example abababababababababababababababababababababababababababababababab */
+      sha256: string;
+      tags?: ("modern" | "clean" | "educational")[];
     };
     FontTagsBody: {
       tags: ("modern" | "clean" | "educational")[];
@@ -1899,6 +1899,15 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description The declared type is a WOFF or WOFF2 web font. Nothing was signed. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontRejectionDto"];
+        };
       };
     };
   };

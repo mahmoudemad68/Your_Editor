@@ -69,6 +69,10 @@ export class FontsController {
   @ApiCreatedResponse({ type: BeginUploadResponseDto })
   @ApiBadRequestResponse({ description: "The filename, MIME type, size, or SHA-256 is invalid." })
   @ApiForbiddenResponse({ description: "Only an Owner or Editor can change fonts." })
+  @ApiUnprocessableEntityResponse({
+    type: FontRejectionDto,
+    description: "The declared type is a WOFF or WOFF2 web font. Nothing was signed.",
+  })
   async begin(
     @Param("projectId") project: string,
     @Body() body: FontDeclarationBody,

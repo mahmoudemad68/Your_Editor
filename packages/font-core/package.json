@@ -11,8 +11,7 @@
   },
   "dependencies": {
     "@editagent/domain": "workspace:*",
-    "harfbuzzjs": "1.6.4",
-    "wawoff2": "2.0.1"
+    "harfbuzzjs": "1.6.4"
   },
   "devDependencies": {
     "@types/node": "catalog:",

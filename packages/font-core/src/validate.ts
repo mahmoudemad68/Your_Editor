@@ -13,11 +13,13 @@ import { readMetadata, REQUIRED_TABLES } from "./metadata.js";
 import { requireStatic } from "./profile.js";
 import { harfBuzz, KEPT_TABLES, reserialize } from "./reserialize.js";
 import { dataView, OPENTYPE_CFF, parseSfnt, type Sfnt, tableView, TRUETYPE } from "./sfnt.js";
-import { decodeWoff2, WOFF2_SIGNATURE } from "./woff2.js";
 import { Work } from "./work.js";
 
 /** Changes whenever the accepted set or the written bytes change. */
-export const FONT_VALIDATOR = "font-core-4-hb-1-6-4";
+export const FONT_VALIDATOR = "font-core-5-hb-1-6-4";
+
+const WOFF = 0x774f4646;
+const WOFF2 = 0x774f4632;
 
 export interface ValidatedFont {
   readonly bytes: Uint8Array;
@@ -36,17 +38,11 @@ export async function validateFont(
 ): Promise<ValidatedFont> {
   if (input.byteLength === 0) throw new FontRejected("empty_font");
   if (input.byteLength > MAX_FONT_UPLOAD_BYTES) throw new FontRejected("file_size_limit_exceeded");
-  if (input.byteLength < 4 || signature(input) === null)
-    throw new FontRejected("unsupported_format");
   if (signature(input) !== declared) throw new FontRejected("format_mismatch");
 
   try {
     // Only the exact reviewed release of a default font can be variable. A name proves nothing.
-    return await rewrite(
-      parseSfnt(declared === "woff2" ? await decodeWoff2(input) : input),
-      isBundledFont(input),
-      code,
-    );
+    return await rewrite(parseSfnt(input), isBundledFont(input), code);
   } catch (error) {
     if (error instanceof FontRejected) throw error;
     // Out-of-range reads and WebAssembly traps are both caused by the input.
@@ -90,16 +86,19 @@ async function rewrite(
   return { bytes: written, format: result.format, metadata: readMetadata(result, work) };
 }
 
-function signature(bytes: Uint8Array): FontUploadFormat | null {
+/** The format that the first bytes name. A web font is refused here, before it is unpacked. */
+function signature(bytes: Uint8Array): FontUploadFormat {
+  if (bytes.byteLength < 4) throw new FontRejected("unsupported_format");
   switch (dataView(bytes).getUint32(0)) {
     case TRUETYPE:
       return "ttf";
     case OPENTYPE_CFF:
       return "otf";
-    case WOFF2_SIGNATURE:
-      return "woff2";
+    case WOFF:
+    case WOFF2:
+      throw new FontRejected("compressed_font_unsupported");
     default:
-      return null;
+      throw new FontRejected("unsupported_format");
   }
 }
 

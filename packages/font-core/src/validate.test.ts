@@ -5,16 +5,13 @@ import { writeFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { brotliCompressSync, constants } from "node:zlib";
 import {
   FontRejected,
   type FontRejectionCode,
   type FontUploadFormat,
-  MAX_FONT_BYTES,
   MAX_FONT_UPLOAD_BYTES,
   supportsArabic,
 } from "@editagent/domain";
-import compress from "wawoff2/compress.js";
 import { BUNDLED_FONTS, readBundledFont } from "./bundled.js";
 import { MAX_DICTIONARY_BYTES, readCff } from "./cff.js";
 import {
@@ -67,10 +64,7 @@ import {
   FontValidatorBusy,
   FontValidatorTimeout,
 } from "./validator.js";
-import { checkWoff2 } from "./woff2.js";
 import { MAX_WORK, Work } from "./work.js";
-
-const woff2 = async (bytes: Uint8Array) => (await compress(bytes)).slice();
 
 const source = (bytes: Uint8Array): FontSource => ({
   sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -150,13 +144,6 @@ test("every bundled font matches its pinned bytes, its manifest metadata and shi
   assert.equal(supportsArabic(bundled("montserrat").metadata), false);
 });
 
-test("WOFF2 is stored as the same TrueType font", async () => {
-  const direct = await validateFont(cairo, "ttf");
-  const decoded = await validateFont(await woff2(cairo), "woff2");
-  assert.equal(decoded.format, "ttf");
-  assert.deepEqual(decoded.metadata, direct.metadata);
-});
-
 test("an OpenType font with CFF outlines is accepted and stays OTF", async () => {
   const otf = openTypeCff();
   const direct = await validateFont(otf, "otf");
@@ -164,7 +151,6 @@ test("an OpenType font with CFF outlines is accepted and stays OTF", async () =>
   assert.equal(direct.metadata.variable, false);
   assert.deepEqual(direct.metadata.weights, [400]);
   assert.deepEqual(direct.metadata.scripts, ["Latn", "Arab"]);
-  assert.equal((await validateFont(await woff2(otf), "woff2")).format, "otf");
   await rejects(otf, "format_mismatch", "ttf");
   const tables = tablesOf(otf);
   tables.set("CFF ", tables.get("CFF ")!.slice(0, 60));
@@ -286,12 +272,22 @@ test("declared names are bounded plain text and only web license links are kept"
 test("files that are not the declared font format are refused", async () => {
   await rejects(new Uint8Array(0), "empty_font");
   await rejects(new Uint8Array(Buffer.from("OT")), "unsupported_format");
-  for (const magic of ["ttcf", "wOFF", "true", "%PDF", "<svg"])
+  for (const magic of ["ttcf", "true", "%PDF", "<svg"])
     await rejects(new Uint8Array(Buffer.concat([Buffer.from(magic), cairo])), "unsupported_format");
   await rejects(cairo, "format_mismatch", "otf");
-  await rejects(cairo, "format_mismatch", "woff2");
-  await rejects(await woff2(cairo), "format_mismatch", "ttf");
   await rejects(new Uint8Array(MAX_FONT_UPLOAD_BYTES + 1), "file_size_limit_exceeded");
+});
+
+test("a web font is refused by its first four bytes, whatever follows them", async () => {
+  for (const magic of ["wOFF", "wOF2"])
+    for (const declared of ["ttf", "otf"] as const)
+      // Nothing after the signature changes the answer, so nothing after it is read.
+      for (const rest of [new Uint8Array(0), cairo, new Uint8Array(MAX_FONT_UPLOAD_BYTES - 4)])
+        await rejects(
+          new Uint8Array(Buffer.concat([Buffer.from(magic), rest])),
+          "compressed_font_unsupported",
+          declared,
+        );
 });
 
 test("truncated fonts and tables are refused", async () => {
@@ -569,8 +565,6 @@ test("an uploaded variable font is refused, with intact or damaged variation dat
       edited(asset(id), (t) => t.set("zzzz", new Uint8Array(4))),
       "variable_font_unsupported",
     );
-  // The same font in another container is not the pinned file.
-  await rejects(await woff2(variableCairo), "variable_font_unsupported", "woff2");
   // Each glyph's deltas are garbage behind valid checksums.
   await rejects(
     edited(variableCairo, (t) => t.get("gvar")!.fill(0xff, 20 + (cairoGlyphs + 1) * 4)),
@@ -640,9 +634,6 @@ test("a static font with a style table is accepted, and the table is not stored"
     assert.ok(Buffer.from(stored).equals(plain.bytes));
     assert.equal(parseSfnt(stored).tables.has("STAT"), false);
   }
-  const compressed = await woff2(edited(cairo, (t) => t.set("STAT", styles)));
-  const { bytes: decoded } = await validateFont(compressed, "woff2");
-  assert.equal(parseSfnt(decoded).tables.has("STAT"), false);
   assert.equal(KEPT_TABLES.includes("STAT"), false);
   // It does not let variation data in.
   await rejects(
@@ -736,12 +727,6 @@ test("variation selectors that map nothing are charged for every encoding", asyn
     assert.throws(beforeHarfBuzz(attack), LIMIT);
     await hitsWorkLimit(attack);
   }
-  const noise = new Uint8Array(createHash("shake256", { outputLength: 120_000 }).digest());
-  // Padding that does not compress keeps the decoder's own ratio check out of the way.
-  const padded = edited(withSelectors(1_380_000, 60), (t) => t.set("zzzz", noise));
-  const compressed = await woff2(padded);
-  assert.ok(compressed.length < 256 * 1024);
-  await hitsWorkLimit(compressed, "woff2");
   // Exactly the limit: the 52 letters and four visits to each selector.
   const selectors = (MAX_CMAP_WORK - LATIN.length) / 4;
   assert.equal(beforeHarfBuzz(withSelectors(selectors, 4))().family, "Cairo");
@@ -781,17 +766,6 @@ test("dictionaries that share their bytes are paid for at every read", async () 
   // It is refused before the dictionary is read once.
   assert.ok(MAX_WORK - work.remaining < 100_000);
   await hitsWorkLimit(attack, "otf");
-  const compressed = await woff2(
-    build(
-      tablesOf(attack).set(
-        "zzzz",
-        new Uint8Array(createHash("shake256", { outputLength: 90_000 }).digest()),
-      ),
-      0x4f54544f,
-    ),
-  );
-  assert.ok(compressed.length < 128 * 1024);
-  await hitsWorkLimit(compressed, "woff2");
 
   // Real fonts with 256 dictionaries stay far below the limit, also when they share one.
   await validateFont(sharedPrivate(256, 200), "otf");
@@ -834,57 +808,6 @@ test("every check of a font takes its work from one budget", async () => {
   const work = new Work(MAX_WORK / 16);
   const font = parseSfnt(inter);
   for (const stage of Object.values(stages)) await stage(font, work);
-});
-
-/** A one-table WOFF2 whose directory declares `declared` bytes for the given stream. */
-function woff2With(declared: number, content: Uint8Array): Uint8Array {
-  const compressed = brotliCompressSync(content, {
-    params: { [constants.BROTLI_PARAM_QUALITY]: 4 },
-  });
-  const length: number[] = [declared & 0x7f];
-  for (let rest = Math.floor(declared / 128); rest > 0; rest = Math.floor(rest / 128))
-    length.unshift((rest & 0x7f) | 0x80);
-  const directory = Buffer.from([0x00, ...length]);
-  const out = Buffer.alloc(48 + directory.length + compressed.length);
-  out.write("wOF2", 0, "latin1");
-  out.writeUInt32BE(0x00010000, 4);
-  out.writeUInt32BE(out.length, 8);
-  out.writeUInt16BE(1, 12);
-  out.writeUInt32BE(Math.min(declared + 28, 0xffffffff), 16);
-  out.writeUInt32BE(compressed.length, 20);
-  directory.copy(out, 48);
-  compressed.copy(out, 48 + directory.length);
-  return new Uint8Array(out);
-}
-
-test("a WOFF2 decompression bomb is refused before it is decoded", async () => {
-  const bomb = Buffer.alloc(128 * 1024 * 1024);
-  // The stream holds 128 MiB in a few hundred bytes and the directory hides it.
-  const hidden = woff2With(1024, bomb);
-  assert.ok(hidden.byteLength < 4096);
-  const before = process.memoryUsage().arrayBuffers;
-  await rejects(hidden, "decompression_limit_exceeded", "woff2");
-  assert.ok(process.memoryUsage().arrayBuffers - before < 32 * 1024 * 1024);
-  // The directory admits it.
-  await rejects(woff2With(bomb.byteLength, bomb), "decompression_limit_exceeded", "woff2");
-  // The total is small, but one table length is not.
-  const lying = woff2With(MAX_FONT_BYTES + 1, new Uint8Array(16));
-  dataView(lying).setUint32(16, 1024);
-  await rejects(lying, "decompression_limit_exceeded", "woff2");
-});
-
-test("a damaged WOFF2 is refused", async () => {
-  const font = await woff2(inter);
-  assert.doesNotThrow(() => checkWoff2(font));
-  await rejects(font.slice(0, 40), "malformed_font", "woff2");
-  await rejects(font.slice(0, font.length - 100), "malformed_font", "woff2");
-  const flipped = font.slice();
-  flipped.fill(0xff, flipped.length >> 1, (flipped.length >> 1) + 64);
-  await rejects(flipped, "malformed_font", "woff2");
-  await rejects(woff2With(2048, new Uint8Array(1024)), "malformed_font", "woff2");
-  const collection = font.slice();
-  collection.set(Buffer.from("ttcf"), 4);
-  await rejects(collection, "unsupported_format", "woff2");
 });
 
 test("random damage behind valid checksums is a verdict, never a crash", async () => {

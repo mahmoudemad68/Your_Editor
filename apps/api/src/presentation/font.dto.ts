@@ -12,6 +12,7 @@ import {
   Min,
 } from "class-validator";
 import {
+  COMPRESSED_FONT_MIME_TYPES,
   type Font,
   FONT_REJECTION_MESSAGES,
   FONT_SCRIPTS,
@@ -23,7 +24,7 @@ import {
 } from "@editagent/domain";
 import type { DefaultFont } from "../application/fonts.js";
 
-const MIME_TYPES = ["font/ttf", "font/otf", "font/woff2"];
+const MIME_TYPES = ["font/ttf", "font/otf"];
 
 export class FontDeclarationBody {
   @ApiProperty({ example: "Cairo-Bold.ttf" })
@@ -32,7 +33,8 @@ export class FontDeclarationBody {
   filename!: string;
 
   @ApiProperty({ enum: MIME_TYPES })
-  @IsIn(MIME_TYPES)
+  // A web font passes here, so that its refusal has a code that the web app can explain.
+  @IsIn([...MIME_TYPES, ...COMPRESSED_FONT_MIME_TYPES])
   mimeType!: string;
 
   @ApiProperty({ example: 1234, maximum: MAX_FONT_UPLOAD_BYTES })

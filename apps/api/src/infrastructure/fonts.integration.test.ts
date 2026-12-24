@@ -27,8 +27,8 @@ const adminUrl =
 const snapshot: FontSnapshot = {
   id: FONT,
   projectId: PROJECT,
-  displayFilename: "Cairo.woff2",
-  sourceFormat: "woff2",
+  displayFilename: "Cairo.ttf",
+  sourceFormat: "ttf",
   sourceSha256: "ab".repeat(32),
   format: "ttf",
   contentSha256: "cd".repeat(32),

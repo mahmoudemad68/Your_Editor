@@ -8,13 +8,15 @@ import { type FontId, fontId, type ProjectId, projectId } from "../../kernel/id.
 
 /** 8 MiB. Exactly this size is accepted. */
 export const MAX_FONT_UPLOAD_BYTES = 8 * 1024 * 1024;
-/** 16 MiB. Bounds a decoded WOFF2 and every stored font. */
+/** 16 MiB. Bounds every stored font. */
 export const MAX_FONT_BYTES = 16 * 1024 * 1024;
 
 export const FONT_REJECTION_MESSAGES = {
   empty_font: "The font is empty.",
   file_size_limit_exceeded: "The font exceeds the allowed file size.",
-  unsupported_format: "The file is not a TTF, OTF or WOFF2 font.",
+  unsupported_format: "The file is not a TTF or OTF font.",
+  compressed_font_unsupported:
+    "WOFF and WOFF2 fonts are not supported. Convert the font to TTF or OTF, then upload that file.",
   format_mismatch: "The font does not match its declared format.",
   malformed_font: "The font is malformed or incomplete.",
   checksum_mismatch: "The font table checksums do not match.",
@@ -22,7 +24,6 @@ export const FONT_REJECTION_MESSAGES = {
   missing_table: "The font does not have the required tables.",
   variable_font_unsupported:
     "Variable fonts are not supported. Upload a static font file for each weight.",
-  decompression_limit_exceeded: "The font decompresses to more than the allowed size.",
   resource_limit_exceeded: "The font exceeded validation resource limits.",
   unusable_metadata: "The font does not name a usable family, weight or character map.",
 } as const;
@@ -47,11 +48,12 @@ export class FontConflict extends DomainError {
 const UPLOAD_MIME_TYPES = {
   "font/ttf": "ttf",
   "font/otf": "otf",
-  "font/woff2": "woff2",
 } as const;
+/** Web fonts. Unpacking them costs time that no limit bounds, so they are refused unread. */
+export const COMPRESSED_FONT_MIME_TYPES: readonly string[] = ["font/woff", "font/woff2"];
 export type FontMimeType = keyof typeof UPLOAD_MIME_TYPES;
 export type FontUploadFormat = (typeof UPLOAD_MIME_TYPES)[FontMimeType];
-/** Stored fonts are never compressed, so a consumer decodes nothing. */
+/** Fonts are never compressed, so nothing here or in a consumer decodes one. */
 export type FontFormat = "ttf" | "otf";
 
 export const FONT_TAGS = ["modern", "clean", "educational"] as const;
@@ -90,8 +92,10 @@ export interface FontSnapshot extends FontMetadata {
 }
 
 export function fontUploadFormat(mimeType: string): FontUploadFormat {
+  if (COMPRESSED_FONT_MIME_TYPES.includes(mimeType))
+    throw new FontRejected("compressed_font_unsupported");
   if (!Object.hasOwn(UPLOAD_MIME_TYPES, mimeType))
-    throw new DomainError("Font MIME type must be font/ttf, font/otf, or font/woff2.");
+    throw new DomainError("Font MIME type must be font/ttf or font/otf.");
   return UPLOAD_MIME_TYPES[mimeType as FontMimeType];
 }
 
@@ -137,10 +141,10 @@ export class Font {
     if (value.displayFilename.length < 1 || value.displayFilename.length > 255)
       throw new DomainError("A font display filename must be 1 to 255 characters.");
     this.displayFilename = value.displayFilename;
-    this.sourceFormat = oneOf(value.sourceFormat, ["ttf", "otf", "woff2"], "source format");
+    this.sourceFormat = oneOf(value.sourceFormat, ["ttf", "otf"], "source format");
     this.sourceSha256 = sha256(value.sourceSha256);
     this.format = oneOf(value.format, ["ttf", "otf"], "format");
-    if (this.sourceFormat !== "woff2" && this.sourceFormat !== this.format)
+    if (this.sourceFormat !== this.format)
       throw new DomainError("A stored font keeps its outline format.");
     this.contentSha256 = sha256(value.contentSha256);
     if (
