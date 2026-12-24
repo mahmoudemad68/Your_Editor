@@ -157,6 +157,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/fonts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the default fonts and the Project's validated fonts. */
+    get: operations["FontsController_index"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/uploads": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Begin a direct font upload. The browser PUTs bytes to object storage. */
+    post: operations["FontsController_begin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/uploads/complete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Validate the uploaded font and register it. The same source returns the registered font. */
+    post: operations["FontsController_complete"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/{fontId}/tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace the category tags of a Project font. */
+    put: operations["FontsController_tag"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/{fontId}/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Issue a temporary private GET URL for a validated or default font. */
+    get: operations["FontsController_file"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/agent-runs": {
     parameters: {
       query?: never;
@@ -1034,6 +1119,87 @@ export interface components {
       streams: components["schemas"]["MediaStreamDto"][] | null;
       inspectionError: string | null;
     };
+    FontDto: {
+      /** @description A UUIDv7, or the fixed name of a default font. */
+      id: string;
+      /** @enum {string} */
+      source: "project" | "default";
+      family: string;
+      /** @description CSS weights, ascending. */
+      weights: number[];
+      styles: ("normal" | "italic" | "oblique")[];
+      /** @description ISO 15924 codes. */
+      scripts: ("Latn" | "Arab" | "Cyrl" | "Grek" | "Hebr")[];
+      supportsArabic: boolean;
+      /** @description One file covers every listed weight. */
+      variable: boolean;
+      /** @description License text the font declares. It is not verified. */
+      licenseDescription: string | null;
+      licenseUrl: string | null;
+      tags: ("modern" | "clean" | "educational")[];
+      /** @enum {string} */
+      format: "ttf" | "otf";
+      /** @description Size of the served font in bytes. */
+      byteSize: number;
+      /** @description SHA-256 of the served font. */
+      sha256: string;
+      displayFilename: string | null;
+      /** @description Used for Arabic text when the chosen font lacks it. */
+      arabicFallback: boolean;
+    };
+    FontListDto: {
+      fonts: components["schemas"]["FontDto"][];
+    };
+    FontDeclarationBody: {
+      /** @example Cairo-Bold.ttf */
+      filename: string;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      /** @example 1234 */
+      byteSize: number;
+      /** @example abababababababababababababababababababababababababababababababab */
+      sha256: string;
+    };
+    FontRejectionDto: {
+      /** @example 422 */
+      statusCode: number;
+      message: string;
+      /** @enum {string} */
+      code:
+        | "empty_font"
+        | "file_size_limit_exceeded"
+        | "unsupported_format"
+        | "compressed_font_unsupported"
+        | "format_mismatch"
+        | "malformed_font"
+        | "checksum_mismatch"
+        | "table_limit_exceeded"
+        | "missing_table"
+        | "variable_font_unsupported"
+        | "resource_limit_exceeded"
+        | "unusable_metadata";
+    };
+    CompleteFontBody: {
+      /** @example Cairo-Bold.ttf */
+      filename: string;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      /** @example 1234 */
+      byteSize: number;
+      /** @example abababababababababababababababababababababababababababababababab */
+      sha256: string;
+      tags?: ("modern" | "clean" | "educational")[];
+    };
+    FontTagsBody: {
+      tags: ("modern" | "clean" | "educational")[];
+    };
+    FontFileDto: {
+      url: string;
+      expiresInSeconds: number;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      sha256: string;
+    };
     StartAgentRunDto: {
       idempotencyKey: string;
       /** Format: uuid */
@@ -1766,6 +1932,325 @@ export interface operations {
       };
       /** @description The MediaAsset is not visible to the caller. */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_index: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontListDto"];
+        };
+      };
+      /** @description The Project id is not a UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_begin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontDeclarationBody"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BeginUploadResponseDto"];
+        };
+      };
+      /** @description The filename, MIME type, size, or SHA-256 is invalid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The declared type is a WOFF or WOFF2 web font. Nothing was signed. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontRejectionDto"];
+        };
+      };
+    };
+  };
+  FontsController_complete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CompleteFontBody"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontDto"];
+        };
+      };
+      /** @description The declared upload or a tag is not allowed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The stored object is missing or mismatched. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The font was refused. The upload was discarded. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontRejectionDto"];
+        };
+      };
+      /** @description The account asked for too many validations. Retry-After has the seconds. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Object storage is unavailable. */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Font validation is busy or ran out of time. The upload is kept: repeat the request after the seconds in Retry-After. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_tag: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        fontId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontTagsBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontDto"];
+        };
+      };
+      /** @description An id is not a UUIDv7 or a tag is not allowed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        fontId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontFileDto"];
+        };
+      };
+      /** @description An id is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Object storage is unavailable. */
+      502: {
         headers: {
           [name: string]: unknown;
         };

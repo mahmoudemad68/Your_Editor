@@ -26,6 +26,7 @@ declare const agentRunIdBrand: unique symbol;
 declare const critiqueIdBrand: unique symbol;
 declare const brandKitIdBrand: unique symbol;
 declare const creativeMemoryIdBrand: unique symbol;
+declare const fontIdBrand: unique symbol;
 
 export type UserId = UuidV7 & { readonly [userIdBrand]: "UserId" };
 export type ProjectId = UuidV7 & { readonly [projectIdBrand]: "ProjectId" };
@@ -42,6 +43,7 @@ export type AgentRunId = UuidV7 & { readonly [agentRunIdBrand]: "AgentRunId" };
 export type CritiqueId = UuidV7 & { readonly [critiqueIdBrand]: "CritiqueId" };
 export type BrandKitId = UuidV7 & { readonly [brandKitIdBrand]: "BrandKitId" };
 export type CreativeMemoryId = UuidV7 & { readonly [creativeMemoryIdBrand]: "CreativeMemoryId" };
+export type FontId = UuidV7 & { readonly [fontIdBrand]: "FontId" };
 
 export function uuidV7(value: string): UuidV7 {
   if (typeof value !== "string" || !UUID_V7.test(value)) {
@@ -136,6 +138,10 @@ export function brandKitId(value: string): BrandKitId {
 
 export function creativeMemoryId(value: string): CreativeMemoryId {
   return uuidV7(value) as CreativeMemoryId;
+}
+
+export function fontId(value: string): FontId {
+  return uuidV7(value) as FontId;
 }
 
 function byteAt(value: number, shift: number): number {
