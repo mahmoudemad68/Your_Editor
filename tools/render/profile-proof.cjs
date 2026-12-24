@@ -1,5 +1,6 @@
 // US-315: real queue, S3 and executor renders of one reel in both profiles, and a refused output.
 // US-310: the same path renders a landscape source as 9:16, following a subject track and without one.
+// US-407: captions in a registered project font, fetched by signed URL, with an Arabic fallback.
 const { AbortSignal, structuredClone } = globalThis;
 const assert = require("node:assert/strict"),
   console = require("node:console"),
@@ -12,6 +13,7 @@ const {
   Timeline,
   applyCommand,
   createUuidV7,
+  fontStorageKey,
   instant,
   parseSubjectTrack,
   planReframe,
@@ -32,7 +34,9 @@ const { loadRenderWorkerConfig } = require("./dist/infrastructure/config.js"),
   { PostgresRenderAssetResolver } = require("./dist/infrastructure/asset-resolver.js"),
   { PostgresRenderValidation } = require("./dist/infrastructure/render-validation.js"),
   { outputKey } = require("./dist/infrastructure/contract.js");
-const { HeadObjectCommand } = require("@aws-sdk/client-s3");
+const { RenderFonts, signedGets } = require("./dist/infrastructure/font-staging.js");
+const { BUNDLED_FONTS, readBundledFont } = require("@editagent/font-core");
+const { HeadObjectCommand, PutObjectCommand } = require("@aws-sdk/client-s3");
 
 async function main() {
   const c = loadRenderWorkerConfig(),
@@ -59,7 +63,12 @@ async function main() {
     supervisor: new RenderJobSupervisor(
       new SelectingRenderStrategy(
         new FFmpegRenderStrategy(objects, 600000, resolver),
-        new RemotionRenderStrategy(objects, 600000, resolver),
+        new RemotionRenderStrategy(
+          objects,
+          600000,
+          resolver,
+          new RenderFonts(pool, signedGets(s3, c.objectStorage.bucket)),
+        ),
       ),
       async (id, percentage, attempt) =>
         queue.publishProgress(id, { stage: "mix", percentage, attempt }),
@@ -238,6 +247,67 @@ async function main() {
         seconds: us / 1e6,
         wallMs: result.wallMs,
       });
+    }
+    // An English-only font of the project. Its bytes are Inter, so its render has a known twin.
+    const inter = BUNDLED_FONTS.find((font) => font.id === "inter"),
+      projectFont = newId(),
+      fontKey = fontStorageKey(projectId(project), inter.sha256, "ttf"),
+      now = Date.now();
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: c.objectStorage.bucket,
+        Key: fontKey,
+        Body: await readBundledFont(inter),
+      }),
+    );
+    await pool.query(
+      `INSERT INTO fonts(id,project_id,display_filename,source_format,source_sha256,format,
+        content_sha256,byte_size,storage_key,family,weights,styles,scripts,variable,tags,validator,
+        created_at,updated_at)
+      VALUES($1,$2,'proof.ttf','ttf',$3,'ttf',$3,$4,$5,'Proof',$6,$7,$8,true,'{}','proof',$9,$9)`,
+      [
+        projectFont,
+        project,
+        inter.sha256,
+        inter.byteSize,
+        fontKey,
+        inter.metadata.weights,
+        inter.metadata.styles,
+        inter.metadata.scripts,
+        now,
+      ],
+    );
+    const captioned = (text, captions) => {
+      const input = timeline(reel, 1000000, text);
+      if (captions) input.props.timeline.fontRolesV1 = { captions };
+      return { ...input, profile: "preview" };
+    };
+    for (const [label, font] of [
+      ["fonts-project", projectFont],
+      ["fonts-inter", "inter"],
+      ["fonts-installed", null],
+    ]) {
+      const result = await run(captioned("Hello مرحبا", font));
+      assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
+      artifacts.push({
+        label,
+        key: result.key,
+        width: 540,
+        height: 960,
+        seconds: 1,
+        wallMs: result.wallMs,
+      });
+    }
+    // A Latin letter that no font has, and a font that this project does not have.
+    for (const [text, font, reason] of [
+      ["\u1d6f", "inter", "render_text_glyphs_missing"],
+      ["Hello", newId(), "Render font is unavailable."],
+    ]) {
+      const result = await run(captioned(text, font));
+      assert.deepEqual(
+        [result.job.status, result.job.failureReason, result.job.attemptCount],
+        ["Failed", reason, 1],
+      );
     }
     // AC1, on complete jobs: queue, staging, render, both validations and upload.
     const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];

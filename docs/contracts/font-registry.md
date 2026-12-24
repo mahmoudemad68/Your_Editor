@@ -2,7 +2,7 @@
 
 A Project's fonts are the default fonts plus the fonts its members uploaded. An uploaded font is
 hostile input. It becomes a registry font only after it is validated and rewritten, and only the
-rewritten bytes are ever served. Choosing a font for a text is US-407. The font library UI is US-408.
+rewritten bytes are ever served. Choosing a font for a text is described in [Font roles](#font-roles-us-407). The font library UI is US-408.
 
 ## HTTP API
 
@@ -230,13 +230,65 @@ Noto Sans Arabic is the fallback for Arabic text (`arabicFallback`). Montserrat 
 only. To update a font, replace the file and its license, then the entry in
 `packages/font-core/src/bundled.ts` and these tables. A test compares the manifest with the files.
 
-## Render worker
+## Font roles (US-407)
 
-`RenderFonts.stage` in `workers/render-worker/src/infrastructure/font-staging.ts` puts up to eight
-fonts into a render workspace. It selects rows by the Job's Project, signs a 60-second GET for each
-object, refuses redirects, and checks size and SHA-256 before it writes a file. Default fonts come
-from the worker image. The render contract has no font field yet, so no render calls it: US-407 adds
-the selection, the executor's staged-font check and the `@font-face` binding.
+A timeline can name one registry font for each role: `captions`, `titles`, `keywords` and `metadata`.
+The assignment is `fontRolesV1`, for example `{"captions": "inter", "titles": "<font UUID>"}`. A
+value is the name of a default font or the ID of a font of the Project, never a path, a URL or a
+family name. A missing role uses the font of the renderer (DejaVu Sans).
+
+The renderer draws captions and titles today. `keywords` and `metadata` are stored for later
+elements and change no picture yet.
+
+**Why on the timeline.** Undo, history and replay come from the command system. The render route and
+the agent's render step already fence the timeline by its hash, so a render cannot use a font that
+was chosen after it was requested. Render settings belong to one job and have no history.
+
+`SetFontRole {role, fontId}` is an edit command with `schemaVersion` 6; its undo restores the previous
+timeline. A document with an assignment has version 1.5.0: `project-v1_5`, `edit-history-v1_5` and
+`edit-command-v6`. Documents without one keep their earlier version. Command version 5 and document
+version 1.4.0 are reserved for the audio mix of US-314.
+
+**Tool.** `editing.set-font-role@1.0.0` returns a proposal with one command. The tool executor asks
+the Project authority whether the font belongs to the Project, before it reserves anything and again
+for the resulting command. Only a validated font has a row, so an upload that was refused or is still
+waiting cannot be chosen. No API route offers the tool, and no agent run is granted it: see the
+[agent security model](../security/agent-security-model.md). The agent context lists the fonts that
+may be chosen and the current roles: see [agent context](agent-context.md).
+
+## Fonts in a render
+
+1. **Coordinator.** It takes the project fonts of the roles that have text from the timeline of the
+   job. `RenderFonts` (`workers/render-worker/src/infrastructure/font-staging.ts`) selects their rows by
+   the Job's Project, signs a 60-second GET for each object, refuses redirects, and checks size and
+   SHA-256 before it writes a file. A font that is missing or belongs to another Project fails the job
+   without a retry. The downloads use up the time limit of the render, not extra time.
+2. **Workspace.** Project fonts count in the same 512 MiB as originals and proxies
+   ([rendering](rendering.md#fonts-us-407)). There are at most two in a render today.
+3. **Executor.** It derives the expected font IDs from the timeline again, and checks name, size, hash
+   and total for every file. The render child repeats this. Default fonts are not staged. The child
+   reads them from its image and checks their pinned hash.
+4. **Coverage.** Before the browser starts, `planFontFaces` in `packages/font-core` reads the character
+   map of each font with HarfBuzz and gives every character of every text to one font. The order is:
+   the chosen font, Inter, Montserrat, Noto Sans Arabic, Cairo, DejaVu Sans. Without a chosen font,
+   DejaVu Sans is first, so those renders do not change.
+5. **Browser.** Each planned file becomes a `FontFace` whose `unicode-range` is its part of the plan.
+   The first frame waits for all of them. A file that does not load fails the render.
+
+Rules of the plan:
+
+- A font draws a supported script (`Latn`, `Arab`, `Cyrl`, `Grek`, `Hebr`) only if the registry says
+  that it supports the whole script. For Arabic this includes joined letters.
+- All Arabic of a role comes from one font when any font of the order has all of it. Letters of two
+  fonts do not join.
+- A letter and its marks are never split between two fonts.
+- Emoji stay in Noto Color Emoji.
+- A character of a supported script that no font has, such as U+1D6F, fails the job without a retry.
+  The reason is `render_text_glyphs_missing`. Other scripts, such as Chinese, are not checked. They
+  are still drawn by whatever the browser finds, as before.
+
+Fonts are drawn at weight 400. A font with a line height of its own is laid out with fixed line
+metrics (110% above the baseline, 40% below), because an uploaded file can declare any value.
 
 ## Browser preview
 
