@@ -1231,6 +1231,94 @@ test("silent reads still queued when the stream closes are left to the reconnect
   }
 });
 
+const FAILED_ROW: LibraryItem = { ...PENDING, inspectionStatus: "failed" };
+const unavailable = async () => ({
+  ok: false as const,
+  status: 503,
+  message: "The media service is unavailable.",
+});
+/** A retried source: the row still shows the earlier failure while the new Job runs. */
+async function retriedLibrary(t: TestContext) {
+  const library = silentLibrary(t, { item: FAILED_ROW });
+  await library.settle();
+  assert.ok(screen.getByText("Probing video streams"));
+  return library;
+}
+test("a recovered retry whose row read fails once is read again without an event", async (t) => {
+  const library = await retriedLibrary(t);
+  try {
+    // Completed, but the event is lost and the row read that follows fails.
+    library.durable.job = { ...RUNNING, status: "Completed" };
+    library.durable.item = ITEM;
+    library.durable.list = unavailable;
+    await library.advance(JOB_SILENCE_MS);
+    assert.deepEqual(library.reads, { jobs: 2, rows: 2 });
+    assert.ok(within(screen.getByRole("article")).getByText("Processing"));
+    assert.ok(!screen.queryByRole("alert"));
+    delete library.durable.list;
+    await library.advance(JOB_SILENCE_MS);
+    assert.ok(within(screen.getByRole("article")).getByText("Ready"));
+    await library.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.deepEqual(library.reads, { jobs: 2, rows: 3 }, "an answered row is not read again");
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("an owed row read backs off and ends with access to the project", async (t) => {
+  const library = await retriedLibrary(t);
+  try {
+    library.durable.job = { ...RUNNING, status: "Completed" };
+    library.durable.list = unavailable;
+    await library.advance(JOB_SILENCE_MS);
+    await library.advance(JOB_SILENCE_MS);
+    assert.equal(library.reads.rows, 3);
+    await library.advance(JOB_SILENCE_MS * 2 - 1);
+    assert.equal(library.reads.rows, 3);
+    library.durable.list = async () => ({ ...(await unavailable()), status: 403 });
+    await library.advance(1);
+    assert.equal(library.reads.rows, 4);
+    assert.ok(!screen.queryByRole("article"));
+    await library.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(library.reads.rows, 4);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("an owed row read outlives an older answer, an outage and a failed reconnect read", async (t) => {
+  const library = await retriedLibrary(t);
+  try {
+    let answer: (() => void) | undefined;
+    library.durable.list = () =>
+      new Promise((done) => (answer = () => done({ ok: true, data: [FAILED_ROW] })));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await library.settle();
+    library.durable.job = { ...RUNNING, status: "Completed" };
+    library.durable.item = ITEM;
+    await library.advance(JOB_SILENCE_MS);
+    await library.connection("interrupted");
+    // This read began before the Job was found completed, so it settles nothing.
+    answer!();
+    await library.settle();
+    library.durable.list = unavailable;
+    for (let wait = 0; wait < 4; wait++) await library.advance(MAX_JOB_SILENCE_MS);
+    assert.equal(library.reads.rows, 2, "nothing is read during the outage");
+    await library.connection("reconcile");
+    await library.advance(200);
+    assert.equal(library.reads.rows, 3);
+    assert.ok(screen.getByRole("alert"));
+    delete library.durable.list;
+    await library.advance(JOB_SILENCE_MS);
+    assert.ok(within(screen.getByRole("article")).getByText("Ready"));
+    assert.ok(!screen.queryByRole("alert"));
+    await library.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(library.reads.rows, 4);
+  } finally {
+    library.view.unmount();
+  }
+});
+
 test("the library waits out a real transport outage and recovers on the reopened stream", async (t) => {
   let online = true;
   let opens = 0;

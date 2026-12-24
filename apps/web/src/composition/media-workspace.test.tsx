@@ -6,7 +6,7 @@ import { MediaDetail } from "../presentation/media/media-detail-page";
 import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "../presentation/media/silence";
 import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { MediaLibrary } from "../presentation/media-library";
@@ -374,22 +374,27 @@ test("source details distinguish a rejection from an inspection failure and clea
   }
 });
 
-test("source details recover a lost terminal event quietly and keep the page after a missed read", async (t) => {
+type InspectionRow = {
+  inspectionStatus: "pending" | "failed" | "completed";
+  validationStatus: "pending" | "validated";
+};
+const COMPLETED_ROW: InspectionRow = {
+  inspectionStatus: "completed",
+  validationStatus: "validated",
+};
+/** The source page over mutable durable state, with a controllable clock and Job stream. */
+async function liveDetail(
+  t: TestContext,
+  initial: { row?: InspectionRow; job?: Partial<InspectionJob> } = {},
+) {
   const sample = demo();
   const record = await sample.projects.getMediaDetails(PROJECT, SOURCE);
   const projects = await sample.projects.listProjects();
   const library = await sample.media.listMedia(PROJECT);
   assert.ok(record.ok && projects.ok && library.ok);
   const listed = library.data.find((item) => item.id === SOURCE)!;
-  const pending = { inspectionStatus: "pending", validationStatus: "pending" } as const;
-  const completed = { inspectionStatus: "completed", validationStatus: "validated" } as const;
-  let row: typeof pending | typeof completed = pending;
-  let ready = false;
-  let offline = false;
-  let held: Promise<void> | undefined;
-  let reads = 0;
   const listeners = new Set<Parameters<JobEventStream["subscribe"]>[1]>();
-  let job: InspectionJob = {
+  const job: InspectionJob = {
     jobId: "job",
     jobType: "media.inspect",
     status: "Running",
@@ -398,6 +403,16 @@ test("source details recover a lost terminal event quietly and keep the page aft
     createdAt: "1",
     updatedAt: "1",
     sequence: 1,
+    ...initial.job,
+  };
+  const live = {
+    row: initial.row ?? { inspectionStatus: "pending", validationStatus: "pending" },
+    job,
+    ready: false,
+    offline: false,
+    unavailable: false,
+    held: undefined as Promise<void> | undefined,
+    reads: 0,
   };
   const workspace = {
     ...sample,
@@ -411,78 +426,127 @@ test("source details recover a lost terminal event quietly and keep the page aft
     projects: {
       ...sample.projects,
       getMediaDetails: async () => {
-        reads++;
-        await held;
-        if (offline) throw new Error("offline");
-        return { ok: true as const, data: { ...record.data, ...row } };
+        live.reads++;
+        await live.held;
+        if (live.offline) throw new Error("offline");
+        if (live.unavailable) return { ok: false as const, status: 503, message: "Unavailable" };
+        return { ok: true as const, data: { ...record.data, ...live.row } };
       },
     },
     media: {
       ...sample.media,
       listMedia: async () => ({
         ok: true as const,
-        data: [{ ...listed, ...row, previews: { proxy: ready, poster: ready, sprite: ready } }],
+        data: [
+          {
+            ...listed,
+            ...live.row,
+            previews: { proxy: live.ready, poster: live.ready, sprite: live.ready },
+          },
+        ],
       }),
     },
-    jobs: { snapshot: async () => job, retry: async () => job },
+    jobs: { snapshot: async () => live.job, retry: async () => live.job },
   };
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const advance = async (ms: number) => {
-    await act(async () => t.mock.timers.tick(ms));
-    await act(async () => {
-      for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
-    });
-  };
   const view = render(
     <WorkspaceProvider capabilities={workspace}>
       <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/projects/sample" />
     </WorkspaceProvider>,
   );
+  return Object.assign(live, {
+    view,
+    async advance(ms: number) {
+      await act(async () => t.mock.timers.tick(ms));
+      await act(async () => {
+        for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
+      });
+    },
+    interrupt: () => act(() => listeners.forEach((listener) => listener.interrupted?.())),
+    reopen: () => act(() => listeners.forEach((listener) => listener.reconcile())),
+    unmount() {
+      view.unmount();
+      sample.dispose();
+    },
+  });
+}
+
+test("source details recover a lost terminal event quietly and keep the page after a missed read", async (t) => {
+  const live = await liveDetail(t);
   try {
-    await advance(0);
+    await live.advance(0);
     assert.ok(screen.getByText("Probing"));
     let mutations = 0;
     const observer = new MutationObserver((records) => (mutations += records.length));
-    observer.observe(view.container, {
+    observer.observe(live.view.container, {
       attributes: true,
       characterData: true,
       childList: true,
       subtree: true,
     });
-    offline = true;
-    await advance(JOB_SILENCE_MS);
-    offline = false;
+    live.offline = true;
+    await live.advance(JOB_SILENCE_MS);
+    live.offline = false;
     let release: (() => void) | undefined;
-    held = new Promise((resolve) => (release = resolve));
-    await advance(JOB_SILENCE_MS * 2);
-    assert.equal(reads, 3);
+    live.held = new Promise((resolve) => (release = resolve));
+    await live.advance(JOB_SILENCE_MS * 2);
+    assert.equal(live.reads, 3);
     release!();
-    held = undefined;
-    await advance(0);
+    live.held = undefined;
+    await live.advance(0);
     assert.equal(mutations, 0, "missed and unchanged reads give a live region nothing to say");
     observer.disconnect();
 
-    act(() => listeners.forEach((listener) => listener.interrupted?.()));
-    await advance(MAX_JOB_SILENCE_MS * 4);
-    assert.equal(reads, 3, "nothing is read while the stream is interrupted");
-    act(() => listeners.forEach((listener) => listener.reconcile()));
-    await advance(JOB_SILENCE_MS - 1);
-    assert.equal(reads, 4, "the reconnect reads once");
+    live.interrupt();
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, 3, "nothing is read while the stream is interrupted");
+    live.reopen();
+    await live.advance(JOB_SILENCE_MS - 1);
+    assert.equal(live.reads, 4, "the reconnect reads once");
 
-    job = { ...job, status: "Completed" };
-    row = completed;
-    await advance(JOB_SILENCE_MS * 4);
+    live.job = { ...live.job, status: "Completed" };
+    live.row = COMPLETED_ROW;
+    await live.advance(JOB_SILENCE_MS * 4);
     assert.ok(screen.getByText("Processing"));
-    await advance(0); // The sample analysis answers on a timer.
-    ready = true;
-    await advance(MAX_JOB_SILENCE_MS);
+    await live.advance(0); // The sample analysis answers on a timer.
+    live.ready = true;
+    await live.advance(MAX_JOB_SILENCE_MS);
     assert.ok(screen.getByText("Ready"));
-    const settled = reads;
-    await advance(MAX_JOB_SILENCE_MS * 4);
-    assert.equal(reads, settled);
+    const settled = live.reads;
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, settled);
   } finally {
-    view.unmount();
-    sample.dispose();
+    live.unmount();
+  }
+});
+
+test("source details recover a retry whose row read fails once after a lost terminal event", async (t) => {
+  const live = await liveDetail(t, {
+    row: { inspectionStatus: "failed", validationStatus: "pending" },
+    job: { status: "Failed", reason: "processing_failed" },
+  });
+  try {
+    await live.advance(0);
+    live.job = { ...live.job, jobId: "job-2", status: "Queued", createdAt: "2", updatedAt: "2" };
+    fireEvent.click(screen.getByRole("button", { name: "Retry inspection" }));
+    await live.advance(0);
+    assert.ok(screen.getByText("Queued"));
+
+    live.job = { ...live.job, status: "Completed" };
+    live.row = COMPLETED_ROW;
+    live.ready = true;
+    live.unavailable = true;
+    const { reads } = live;
+    await live.advance(JOB_SILENCE_MS);
+    assert.equal(live.reads, reads + 1);
+    assert.ok(screen.getByText("Processing"), "a missed read keeps the page");
+    live.unavailable = false;
+    await live.advance(JOB_SILENCE_MS);
+    assert.ok(screen.getByText("Ready"));
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, reads + 2, "an answered row is not read again");
+  } finally {
+    live.unmount();
   }
 });
 

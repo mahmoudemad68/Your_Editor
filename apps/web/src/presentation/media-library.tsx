@@ -24,7 +24,7 @@ import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
 import { demoAddSampleVideoLabel } from "./media/media-language";
 import { useLibraryInspection } from "./media/inspection";
 import { MediaRequestQueue } from "./media/request-queue";
-import { readSignal, useSilenceFallback } from "./media/silence";
+import { readSignal, useOwedRead, useSilenceFallback } from "./media/silence";
 import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
 
 const PAGE_SIZE = 24;
@@ -105,6 +105,7 @@ function ProjectMediaLibrary({
   const requestRef = useRef<AbortController | null>(null);
   const readAgain = useRef(false);
   const missedReads = useRef(0);
+  const [rowsOwed, rows] = useOwedRead();
   const load = useCallback(
     async (background = false) => {
       if (background && requestRef.current) {
@@ -116,6 +117,7 @@ function ProjectMediaLibrary({
       requestRef.current?.abort();
       const request = new AbortController();
       requestRef.current = request;
+      const answered = rows.begin();
       const fail = (message: string) => {
         // One missed background read changes nothing for the reader; the next one follows.
         if (background && ++missedReads.current < 2) return;
@@ -126,11 +128,13 @@ function ProjectMediaLibrary({
         if (request.signal.aborted) return;
         if (result.ok) {
           missedReads.current = 0;
+          answered();
           setItems(result.data);
           setError(null);
         } else {
           const message = localizeWorkspaceMessage(result.message, language);
           if ([401, 403, 404].includes(result.status)) {
+            answered();
             setItems(null);
             setError(message);
           } else fail(message);
@@ -144,11 +148,16 @@ function ProjectMediaLibrary({
         }
       }
     },
-    [api, projectId, language, copyText],
+    [api, projectId, language, copyText, rows],
   );
   const loadSilent = useCallback(() => load(true), [load]);
+  const loadRecovered = useCallback(() => {
+    // A row that still shows an earlier failure would not ask for another read by itself.
+    rows.owe();
+    void load(true);
+  }, [load, rows]);
   const silence = useSilenceFallback(
-    !demo && Boolean(items?.some((item) => libraryStatus(item) === "Processing")),
+    !demo && (rowsOwed || Boolean(items?.some((item) => libraryStatus(item) === "Processing"))),
     loadSilent,
   );
   useEffect(() => {
@@ -207,7 +216,7 @@ function ProjectMediaLibrary({
     retry,
     retrying,
     error: inspectionError,
-  } = useLibraryInspection(projectId, jobApi, stream, loadSilent);
+  } = useLibraryInspection(projectId, jobApi, stream, loadRecovered);
   const lastStatuses = useRef(new Map<string, { label: string; sampled: boolean }>());
   const pendingChanges = useRef(
     new Map<string, { id: string; name: string | null; label: string }>(),

@@ -89,3 +89,27 @@ export function useSilenceFallback(active: boolean, read: () => Promise<void>) {
   }));
   return callbacks;
 }
+
+/**
+ * Remembers that a durable row read is owed, for a change the cached rows do not show yet.
+ * `begin` marks the start of a read, and the callback it returns reports that the read got its
+ * answer. A read that began before the latest change does not cover it, and a read that fails
+ * reports nothing, so in both cases the read stays owed.
+ */
+export function useOwedRead() {
+  const [owed, setOwed] = useState(false);
+  const changes = useRef(0);
+  const [marks] = useState(() => ({
+    owe: () => {
+      changes.current += 1;
+      setOwed(true);
+    },
+    begin: () => {
+      const covered = changes.current;
+      return () => {
+        if (covered === changes.current) setOwed(false);
+      };
+    },
+  }));
+  return [owed, marks] as const;
+}

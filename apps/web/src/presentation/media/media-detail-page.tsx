@@ -23,7 +23,7 @@ import { useFocusRecovery } from "../ui/use-focus-recovery";
 import { useWorkspace } from "../workspace/workspace-provider";
 import { useLibraryInspection } from "./inspection";
 import { mediaReadiness, readinessLabels } from "./readiness";
-import { readSignal, useSilenceFallback } from "./silence";
+import { readSignal, useOwedRead, useSilenceFallback } from "./silence";
 import { Waveform } from "./waveform";
 import { displayText, displayTextOr } from "../text/display-text";
 import { demoRemovedSampleMessage, useArabicMedia } from "./media-language";
@@ -59,6 +59,7 @@ export function MediaDetail({
   const [mutating, setMutating] = useState(false);
   const active = useRef<AbortController | null>(null);
   const readAgain = useRef(false);
+  const [rowOwed, rows] = useOwedRead();
   const statusRef = useRef<HTMLParagraphElement>(null);
   const mutation = useRef<AbortController | null>(null);
   const pendingMediaRefresh = useRef(false);
@@ -75,6 +76,7 @@ export function MediaDetail({
       const request = new AbortController();
       active.current = request;
       const { signal } = request;
+      const answered = rows.begin();
       if (!background) setRefreshing(true);
       try {
         const read = readSignal(signal);
@@ -84,8 +86,9 @@ export function MediaDetail({
         ]);
         if (signal.aborted) return;
         // A missed background read keeps the page as it is, unless access has ended.
-        if (background && (source.ok ? !library.ok : ![401, 403, 404].includes(source.status)))
-          return;
+        const missed = source.ok ? !library.ok : ![401, 403, 404].includes(source.status);
+        if (background && missed) return;
+        if (!missed) answered();
         if (demo && !source.ok && source.status === 404) {
           // Keep the confirmation mounted until dismissal so its outcome can be read.
           rememberFocus();
@@ -135,13 +138,18 @@ export function MediaDetail({
         }
       }
     },
-    [demo, workspace, project.id, mediaId, rememberFocus, language, copyText],
+    [demo, workspace, project.id, mediaId, rememberFocus, language, copyText, rows],
   );
 
   const item = details?.ok ? details.data.library : undefined;
   const refreshSilent = useCallback(() => refresh(true), [refresh]);
+  const refreshRecovered = useCallback(() => {
+    // A row that still shows an earlier failure would not ask for another read by itself.
+    rows.owe();
+    void refresh(true);
+  }, [refresh, rows]);
   const silence = useSilenceFallback(
-    !demo && !missing && item !== undefined && libraryStatus(item) === "Processing",
+    !demo && !missing && (rowOwed || (item !== undefined && libraryStatus(item) === "Processing")),
     refreshSilent,
   );
 
@@ -198,7 +206,7 @@ export function MediaDetail({
     project.id,
     demo ? undefined : workspace.jobs,
     workspace.jobEvents,
-    refreshSilent,
+    refreshRecovered,
   );
   const observation =
     !missing &&

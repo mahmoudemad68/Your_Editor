@@ -122,6 +122,9 @@ inspection Job, or a source that is still processing, has had no event for 5 sec
 open stream. As in the inspection panel, these reads stop while the stream is interrupted or
 refused, and the reconnect reads each once. Reads of one source never overlap.
 Reads without news back off to one every 30 seconds, and an event restores the 5 seconds.
+When a snapshot finds that an active Job has ended, the pages owe a read of the row, also if
+the cached row looks final because it still shows an earlier failure. The same backoff repeats
+that read until one that began after the finding is answered, or access to the project ends.
 A snapshot whose sequence equals the known one is accepted when it is terminal or has a
 newer `updatedAt`, because an event dropped before numbering leaves the sequence unchanged.
 
