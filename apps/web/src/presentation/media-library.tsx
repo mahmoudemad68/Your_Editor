@@ -68,8 +68,6 @@ type MediaLibraryProps = {
   demo?: boolean;
   jobApi?: MediaJobApi;
   canRetry?: boolean;
-  /** Preparing previews again is limited to the project owner. */
-  canRetryPreparation?: boolean;
 };
 
 export function MediaLibrary(props: MediaLibraryProps) {
@@ -87,7 +85,6 @@ function ProjectMediaLibrary({
   demo = false,
   jobApi,
   canRetry = false,
-  canRetryPreparation = false,
 }: MediaLibraryProps) {
   const copyText = useMediaCopy();
   const [items, setItems] = useState<readonly LibraryItem[] | null>(null);
@@ -481,7 +478,7 @@ function ProjectMediaLibrary({
                   retryFocus={filter === "failed" ? statusFilterRef : undefined}
                   onRetry={
                     unprepared
-                      ? canRetryPreparation
+                      ? canRetry
                         ? () => void derivation.retry(item.id)
                         : undefined
                       : retryInspection

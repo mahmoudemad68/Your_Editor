@@ -71,7 +71,6 @@ export function MediaPanel({
         refreshToken={revision}
         jobApi={demo ? undefined : jobs}
         canRetry={!demo && project.role !== "viewer"}
-        canRetryPreparation={!demo && project.role === "owner"}
         dedicated
         legacyActions={inlineUpload}
         demo={demo}

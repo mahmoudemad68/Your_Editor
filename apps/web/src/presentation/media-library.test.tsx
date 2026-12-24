@@ -862,7 +862,7 @@ for (const [language, text] of [
     },
   ],
 ] as const)
-  test(`the library shows a dead preview job as failed and the owner can retry it (${language})`, async () => {
+  test(`the library shows a dead preview job as failed and lets an allowed role retry it (${language})`, async () => {
     const { publish, events } = scriptedEvents();
     let item = UNPREPARED;
     let accept = false;
@@ -894,7 +894,6 @@ for (const [language, text] of [
           }}
           dedicated
           canRetry
-          canRetryPreparation
         />
       </PreferencesProvider>,
     );
@@ -955,7 +954,6 @@ test("someone who may not retry the preparation still sees that it failed", asyn
       stream={stream}
       jobApi={{ ...noInspection, ...noDerivation, derivation: async () => derivationJob() }}
       dedicated
-      canRetry
     />,
   );
   try {

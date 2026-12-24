@@ -65,7 +65,7 @@ export function NewProjectFootage({
   const planner = agent.availability.startFromPrompt.available && !refused;
   const base = `/projects/${encodeURIComponent(project.id)}`;
   const { unprepared } = readiness;
-  const owner = project.role === "owner";
+  const canRetry = project.role !== "viewer";
 
   async function prepareAgain(id: string) {
     // The button goes away once the retry is queued.
@@ -124,9 +124,9 @@ export function NewProjectFootage({
 
   const waiting = failed
     ? unprepared
-      ? owner
+      ? canRetry
         ? copy.preparationFailed
-        : copy.preparationFailedNotOwner
+        : copy.preparationFailedViewer
       : copy.mediaFailed
     : ready
       ? copy.ready
@@ -199,7 +199,7 @@ export function NewProjectFootage({
         )}
         {failed && selected && (
           <div className="flex flex-wrap gap-ui-8">
-            {unprepared && owner && (
+            {unprepared && canRetry && (
               <Button size="md" loading={retrying} onClick={() => void prepareAgain(selected.id)}>
                 {copy.retryPreparation}
               </Button>

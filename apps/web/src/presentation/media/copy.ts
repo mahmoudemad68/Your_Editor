@@ -12,7 +12,8 @@ export const mediaArabicCopy = {
     "تعذّر تجهيز المعاينة والصوت لهذا الفيديو.",
   "The video passed its checks, but its preview and audio could not be prepared. Speech analysis may stay unavailable until this succeeds.":
     "اجتاز الفيديو الفحص، لكن تعذّر تجهيز المعاينة والصوت. قد يبقى تحليل الكلام غير متاح إلى أن ينجح التجهيز.",
-  "Ask the project owner to retry the preparation.": "اطلب من مالك المشروع إعادة التجهيز.",
+  "Ask the project owner or an editor to retry the preparation.":
+    "اطلب من مالك المشروع أو أحد المحررين إعادة التجهيز.",
   "Retry preparation": "إعادة التجهيز",
   "Job status could not be refreshed. Reconnecting will reconcile it.":
     "تعذّر تحديث حالة المهمة. ستُحدّث عند إعادة الاتصال.",

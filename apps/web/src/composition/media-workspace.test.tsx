@@ -377,7 +377,7 @@ test("source details distinguish a rejection from an inspection failure and clea
 });
 
 for (const language of ["en", "ar"] as const)
-  for (const role of ["owner", "editor"] as const)
+  for (const role of ["owner", "editor", "viewer"] as const)
     test(`source details explain a dead preview job to the ${role} (${language})`, async () => {
       const text = mediaCopyFor(language);
       const sample = demo();
@@ -445,9 +445,11 @@ for (const language of ["en", "ar"] as const)
         await screen.findByText(text("Preview preparation failed"));
         assert.ok(screen.getByText(readinessLabels.failed[language === "ar" ? 1 : 0]));
         assert.equal(screen.queryByText(text("Inspection failed")), null);
-        const ask = new RegExp(text("Ask the project owner to retry the preparation."));
+        const ask = new RegExp(
+          text("Ask the project owner or an editor to retry the preparation."),
+        );
         const retry = screen.queryByRole("button", { name: text("Retry preparation") });
-        if (role === "editor") {
+        if (role === "viewer") {
           assert.equal(retry, null);
           assert.ok(screen.getByText(ask));
           return;

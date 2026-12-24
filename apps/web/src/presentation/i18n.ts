@@ -341,8 +341,8 @@ const en = {
     openMedia: "Open media",
     preparationFailed:
       "The preview and audio for this video could not be prepared. Try again, or open it for details.",
-    preparationFailedNotOwner:
-      "The preview and audio for this video could not be prepared. Ask the project owner to try again.",
+    preparationFailedViewer:
+      "The preview and audio for this video could not be prepared. Ask the project owner or an editor to try again.",
     retryPreparation: "Prepare again",
     retryPreparationFailed: "The video could not be sent for preparation. Try again.",
     readinessFailed: "The footage status could not be refreshed. Trying again.",
@@ -936,8 +936,8 @@ const ar: Messages = {
     openMedia: "فتح الوسائط",
     preparationFailed:
       "تعذّر تجهيز المعاينة والصوت لهذا الفيديو. حاول مجددًا أو افتحه لمعرفة التفاصيل.",
-    preparationFailedNotOwner:
-      "تعذّر تجهيز المعاينة والصوت لهذا الفيديو. اطلب من مالك المشروع المحاولة مجددًا.",
+    preparationFailedViewer:
+      "تعذّر تجهيز المعاينة والصوت لهذا الفيديو. اطلب من مالك المشروع أو أحد المحررين المحاولة مجددًا.",
     retryPreparation: "إعادة التجهيز",
     retryPreparationFailed: "تعذّر إرسال الفيديو للتجهيز. حاول مجددًا.",
     readinessFailed: "تعذّر تحديث حالة اللقطات. تجري إعادة المحاولة.",

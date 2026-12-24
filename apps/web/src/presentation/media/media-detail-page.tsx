@@ -298,7 +298,6 @@ export function MediaDetail({
   );
   const unprepared =
     readiness === "failed" && derivationStopped(prepared, derivation.jobs[mediaId]);
-  const canRetryPreparation = !demo && project.role === "owner";
   const retryError = inspection.error ?? derivation.error;
   const rejected = source.validationStatus === "rejected";
   const inspectionReason = copyText(
@@ -356,7 +355,7 @@ export function MediaDetail({
                   {copyText("Retry inspection")}
                 </Button>
               )}
-            {unprepared && canRetryPreparation && (
+            {!demo && unprepared && canEdit && (
               <Button
                 size="md"
                 loading={derivation.retrying === mediaId}
@@ -390,8 +389,8 @@ export function MediaDetail({
                 {copyText(
                   "The video passed its checks, but its preview and audio could not be prepared. Speech analysis may stay unavailable until this succeeds.",
                 )}
-                {!canRetryPreparation && (
-                  <> {copyText("Ask the project owner to retry the preparation.")}</>
+                {!canEdit && (
+                  <> {copyText("Ask the project owner or an editor to retry the preparation.")}</>
                 )}
               </>
             }

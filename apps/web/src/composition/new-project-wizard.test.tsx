@@ -541,6 +541,54 @@ for (const language of ["en", "ar"] as const)
     ]);
   });
 
+for (const role of ["editor", "viewer"] as const)
+  test(`the wizard offers the preparation retry to the roles that may use it (${role})`, async () => {
+    window.localStorage.setItem(
+      draftKey(USER),
+      JSON.stringify({
+        step: 3,
+        name: "Launch",
+        prompt: PROMPT,
+        brief: { platform: "reels", aspectRatio: "9:16", durationSeconds: 30 },
+        projectId: RUN_PROJECT,
+      }),
+    );
+    open(
+      liveTransports({
+        ...library(
+          readyVideo({
+            id: ANALYSIS_MEDIA,
+            previews: { proxy: false, poster: false, sprite: false },
+          }),
+        ),
+        projects: {
+          ...liveTransports().projects,
+          listProjects: async () => ({
+            ok: true,
+            data: [{ ...liveProject(), id: RUN_PROJECT, role }],
+          }),
+        },
+        jobs: {
+          ...liveTransports().jobs,
+          derivation: async () => ({
+            jobId: RUN_ID,
+            jobType: "media.derive",
+            status: "Failed",
+            attempt: 3,
+            reason: "processing_failed",
+            createdAt: "1700000000000",
+            updatedAt: "1700000000000",
+            sequence: 6,
+          }),
+        },
+      }),
+      { agent: planner([]) },
+    );
+    const allowed = role === "editor";
+    await screen.findByText(allowed ? copy.preparationFailed : copy.preparationFailedViewer);
+    assert.equal(Boolean(screen.queryByRole("button", { name: copy.retryPreparation })), allowed);
+  });
+
 test("an uploaded video stays visible when its first job read fails", async () => {
   window.localStorage.setItem(
     draftKey(USER),
