@@ -353,7 +353,7 @@ test("a cross-tab signal only refreshes subscribers after reading the committed 
   b.history.subscribeRuns!(() => {
     void b.history.listRuns(projectId).then((result) => {
       assert.equal(result.kind, "success");
-      archive.push(result.data.flatMap(({ appliedCount }) => appliedCount ?? []));
+      archive.push(result.data.runs.flatMap(({ appliedCount }) => appliedCount ?? []));
     });
   });
   const created = await a.projects.createProject("Visible from the other tab");

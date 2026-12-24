@@ -1,5 +1,8 @@
 // US-315: real queue, S3 and executor renders of one reel in both profiles, and a refused output.
 // US-310: the same path renders a landscape source as 9:16, following a subject track and without one.
+// US-314: and it renders real speech to a loudness target, alone and over looped music.
+// US-407: captions in a registered project font, fetched by signed URL, with an Arabic fallback.
+// The ducked mix also draws such a caption, so one job has staged fonts and a soundtrack.
 const { AbortSignal, structuredClone } = globalThis;
 const assert = require("node:assert/strict"),
   console = require("node:console"),
@@ -8,12 +11,16 @@ const assert = require("node:assert/strict"),
 const { randomBytes } = require("node:crypto");
 const { Pool } = require("pg");
 const {
+  AddMusic,
   ReframeTimeline,
+  SetFontRole,
   Timeline,
   applyCommand,
   createUuidV7,
+  fontStorageKey,
   instant,
   parseSubjectTrack,
+  planMusicClips,
   planReframe,
   projectId,
 } = require("@editagent/domain");
@@ -27,17 +34,19 @@ const {
 const { loadRenderWorkerConfig } = require("./dist/infrastructure/config.js"),
   { createStorage, RenderObjects } = require("./dist/infrastructure/storage.js"),
   { FFmpegRenderStrategy, RemotionRenderStrategy } = require("./dist/infrastructure/strategy.js"),
-  { SelectingRenderStrategy } = require("./dist/application/strategy-selection.js"),
+  { SelectingRenderStrategy, renderEngine } = require("./dist/application/strategy-selection.js"),
   { RenderJobSupervisor } = require("./dist/infrastructure/render-supervisor.js"),
   { PostgresRenderAssetResolver } = require("./dist/infrastructure/asset-resolver.js"),
   { PostgresRenderValidation } = require("./dist/infrastructure/render-validation.js"),
   { outputKey } = require("./dist/infrastructure/contract.js");
-const { HeadObjectCommand } = require("@aws-sdk/client-s3");
+const { RenderFonts, signedGets } = require("./dist/infrastructure/font-staging.js");
+const { BUNDLED_FONTS, readBundledFont } = require("@editagent/font-core");
+const { HeadObjectCommand, PutObjectCommand } = require("@aws-sdk/client-s3");
 
 async function main() {
   const c = loadRenderWorkerConfig(),
     project = process.env.EDITAGENT_PROOF_PROJECT,
-    { reel, proxySha256, mislabelled, landscape } = JSON.parse(
+    { reel, proxySha256, mislabelled, landscape, voices, music } = JSON.parse(
       process.env.EDITAGENT_PROFILE_FIXTURES,
     ),
     seconds = Number(reel.durationUs) / 1e6,
@@ -59,7 +68,12 @@ async function main() {
     supervisor: new RenderJobSupervisor(
       new SelectingRenderStrategy(
         new FFmpegRenderStrategy(objects, 600000, resolver),
-        new RemotionRenderStrategy(objects, 600000, resolver),
+        new RemotionRenderStrategy(
+          objects,
+          600000,
+          resolver,
+          new RenderFonts(pool, signedGets(s3, c.objectStorage.bucket)),
+        ),
       ),
       async (id, percentage, attempt) =>
         queue.publishProgress(id, { stage: "mix", percentage, attempt }),
@@ -239,7 +253,150 @@ async function main() {
         wallMs: result.wallMs,
       });
     }
-    // AC1, on complete jobs: queue, staging, render, both validations and upload.
+    // An English-only font of the project. Its bytes are Inter, so its render has a known twin.
+    const inter = BUNDLED_FONTS.find((font) => font.id === "inter"),
+      projectFont = newId(),
+      fontKey = fontStorageKey(projectId(project), inter.sha256, "ttf"),
+      now = Date.now();
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: c.objectStorage.bucket,
+        Key: fontKey,
+        Body: await readBundledFont(inter),
+      }),
+    );
+    await pool.query(
+      `INSERT INTO fonts(id,project_id,display_filename,source_format,source_sha256,format,
+        content_sha256,byte_size,storage_key,family,weights,styles,scripts,variable,tags,validator,
+        created_at,updated_at)
+      VALUES($1,$2,'proof.ttf','ttf',$3,'ttf',$3,$4,$5,'Proof',$6,$7,$8,true,'{}','proof',$9,$9)`,
+      [
+        projectFont,
+        project,
+        inter.sha256,
+        inter.byteSize,
+        fontKey,
+        inter.metadata.weights,
+        inter.metadata.styles,
+        inter.metadata.scripts,
+        now,
+      ],
+    );
+    const captioned = (text, captions) => {
+      const input = timeline(reel, 1000000, text);
+      if (captions) input.props.timeline.fontRolesV1 = { captions };
+      return { ...input, profile: "preview" };
+    };
+    for (const [label, font] of [
+      ["fonts-project", projectFont],
+      ["fonts-inter", "inter"],
+      ["fonts-installed", null],
+    ]) {
+      const result = await run(captioned("Hello مرحبا", font));
+      assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
+      artifacts.push({
+        label,
+        key: result.key,
+        width: 540,
+        height: 960,
+        seconds: 1,
+        wallMs: result.wallMs,
+      });
+    }
+    // A Latin letter that no font has, and a font that this project does not have.
+    for (const [text, font, reason] of [
+      ["\u1d6f", "inter", "render_text_glyphs_missing"],
+      ["Hello", newId(), "Render font is unavailable."],
+    ]) {
+      const result = await run(captioned(text, font));
+      assert.deepEqual(
+        [result.job.status, result.job.failureReason, result.job.attemptCount],
+        ["Failed", reason, 1],
+      );
+    }
+    const loudness = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 },
+      mixSeconds = voices.reduce((sum, voice) => sum + voice.seconds, 0),
+      durationUs = String(mixSeconds * 1000000);
+    for (const [label, engine, separationDb] of [
+      ["mix-voice", "ffmpeg", null],
+      // The smallest separation that the story allows is the hardest one to keep.
+      ["mix-ducked", "remotion", 12],
+      ["mix-unducked", "remotion", null],
+    ]) {
+      const fontRole = label === "mix-ducked",
+        input = timeline(voices[0], voices[0].seconds * 1000000, fontRole ? "Hello مرحبا" : null),
+        { timeline: snapshot } = input.props,
+        [track] = snapshot.tracks;
+      Object.assign(snapshot.composition, { width: 320, height: 180, durationUs });
+      snapshot.sources = voices.map((v) => ({ id: v.id, kind: "video", durationUs: v.durationUs }));
+      track.clips = voices.map((voice, i) => ({
+        ...track.clips[i],
+        sourceId: voice.id,
+        inPoint: "0",
+        outPoint: voice.durationUs,
+        timelineStartUs: String(voice.at * 1000000),
+      }));
+      if (engine === "remotion") {
+        const before = Timeline.restore(snapshot);
+        const command = AddMusic(newId(), before.id, {
+          source: { id: music.id, kind: "video", durationUs: music.durationUs },
+          clips: planMusicClips({
+            sourceStartUs: 0n,
+            sourceEndUs: BigInt(music.durationUs),
+            startUs: 0n,
+            endUs: BigInt(durationUs),
+            loop: true,
+            frameRate: before.composition.frameRate,
+            identify: newId,
+          }),
+          mix: {
+            schemaVersion: "1.0.0",
+            voiceGainDb: 0,
+            music: {
+              trackId: newId(),
+              gainDb: 0,
+              fadeInUs: "200000",
+              fadeOutUs: "1000000",
+              ducking: separationDb && {
+                separationDb,
+                attackUs: "100000",
+                releaseUs: "300000",
+                speech: voices.map((voice) => ({
+                  assetId: voice.id,
+                  sourceSha256: voice.sha256,
+                  documentSha256: "d".repeat(64),
+                  regions: voice.speech.map(([from, to]) => ({
+                    startUs: String(from * 1000),
+                    endUs: String(to * 1000),
+                  })),
+                })),
+              },
+            },
+          },
+        });
+        let edited = applyCommand(before, command).timeline;
+        if (fontRole)
+          edited = applyCommand(
+            edited,
+            SetFontRole(newId(), edited.id, { role: "captions", fontId: projectFont }),
+          ).timeline;
+        input.props.timeline = edited.toSnapshot();
+      }
+      assert.equal(renderEngine(input), engine, label);
+      const result = await run({ ...input, loudness });
+      assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
+      artifacts.push({
+        label,
+        key: result.key,
+        width: 320,
+        height: 180,
+        seconds: mixSeconds,
+        wallMs: result.wallMs,
+        loudness: measured.get(result.id).loudness,
+        mix: { voices, loudness, separationDb, music: engine === "remotion" },
+      });
+    }
+    // AC1 of US-315, on complete jobs: queue, staging, render, both validations and upload.
     const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];
     assert.ok(ffmpegRatio >= 3, `Preview is only ${ffmpegRatio.toFixed(2)}x faster than final`);
     const refused = await run({ ...timeline(mislabelled, 1000000, null), profile: "preview" });

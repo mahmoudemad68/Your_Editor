@@ -2,7 +2,7 @@
 
 import Link from "../locale-link";
 import { useEffect, useRef, useState } from "react";
-import type { EditorRender, EditorTimeline } from "../../editor-contract";
+import type { EditorRender, EditorRenderFailure, EditorTimeline } from "../../editor-contract";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -48,6 +48,19 @@ export function renderStatus(status: EditorRender["status"], locale: ExportLocal
     title: string;
   };
 }
+
+/** Mostly files that the renderer finished and the output check refused. */
+const failureCopy = {
+  render_output_size_invalid: "failedSize",
+  render_output_container_invalid: "failedContainer",
+  render_output_resolution_invalid: "failedResolution",
+  render_output_frame_rate_invalid: "failedFrameRate",
+  render_output_duration_invalid: "failedDuration",
+  render_output_streams_invalid: "failedStreams",
+  render_output_loudness_invalid: "failedLoudness",
+  render_text_glyphs_missing: "failedGlyphs",
+  render_failed: "failedReason",
+} as const satisfies Record<EditorRenderFailure, keyof ReturnType<typeof exportCopy>>;
 
 export function RenderActivity(props: RenderActivityProps) {
   // A successor has a fresh subscription, request lifetime, and receipt.
@@ -143,11 +156,14 @@ function TrackedRenderActivity({
   const running = job?.status === "Running";
   const encoding = running && (demo || (progress ?? 0) > 0);
   const format = demo ? copy.sampleMp4 : copy.codec;
+  const reason = job?.failureReason;
   const failure = demo
     ? copy.demoFailure
-    : tracking.processingFailed
-      ? copy.failedReason
-      : copy.failureUnknown;
+    : reason && Object.hasOwn(failureCopy, reason)
+      ? copy[failureCopy[reason]]
+      : tracking.processingFailed
+        ? copy.failedReason
+        : copy.failureUnknown;
 
   return (
     <section aria-label={copy.jobLabel} data-export-job-id={job?.jobId} className="min-w-0">

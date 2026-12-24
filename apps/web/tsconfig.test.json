@@ -31,6 +31,8 @@
     "src/composition/new-project-wizard.test.tsx",
     "src/job-contract.ts",
     "src/composition/editor-proxy.test.ts",
+    "src/composition/silence-proxy.test.ts",
+    "src/composition/silence-review.test.tsx",
     "src/contracts/**/*.ts",
     "src/composition/workspace-mode.test.ts",
     "src/composition/demo-routes.test.tsx",

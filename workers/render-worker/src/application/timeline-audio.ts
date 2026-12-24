@@ -1,4 +1,5 @@
-import { frameTime } from "@editagent/domain";
+import { frameTime, type SpeechEvidence } from "@editagent/domain";
+import type { MusicBedRecipe, SampleRange } from "@editagent/media-core";
 import type { MappedClip, TimelinePlan } from "./timeline-mapping.js";
 
 export const AUDIO_RATE = 48000;
@@ -11,6 +12,12 @@ export interface TimelineAudioPart {
   readonly gain: number;
   readonly rampIn: boolean;
   readonly rampOut: boolean;
+  readonly music?: true;
+}
+export interface TimelineAudio {
+  readonly samples: number;
+  readonly parts: readonly TimelineAudioPart[];
+  readonly music?: MusicBedRecipe;
 }
 /** The same sound goes on across the cut, as after a plain split, so a ramp would only add a dip.
  * Both the source and the timeline have to touch exactly: a gap shorter than a frame disappears
@@ -26,6 +33,51 @@ function continues(left: MappedClip, right: MappedClip): boolean {
     left.volume === right.volume
   );
 }
+const atTime = (us: bigint) => Number((us * BigInt(AUDIO_RATE) + 500000n) / 1000000n);
+/** 100 ms, the shortest speech that our detector reports by default. */
+const MIN_SPEECH_SAMPLES = AUDIO_RATE / 10;
+/**
+ * Speech of every used clip outside the music bed, at its real place in the mix. Ranges that only
+ * touch stay apart, because the second voice can be quieter. A shorter rest that a cut left does
+ * not: its own level says nothing.
+ */
+function speechRanges(
+  parts: readonly TimelineAudioPart[],
+  evidence: readonly SpeechEvidence[],
+): SampleRange[] {
+  const regions = new Map(
+    evidence.map((s) => [
+      s.assetId,
+      s.regions.map((r) => ({
+        start: Number((BigInt(r.startUs) * BigInt(AUDIO_RATE)) / 1000000n),
+        end: Number((BigInt(r.endUs) * BigInt(AUDIO_RATE) + 999999n) / 1000000n),
+      })),
+    ]),
+  );
+  const found = parts
+    .filter((p) => !p.music)
+    .flatMap((p) =>
+      (regions.get(p.sourceId) ?? []).flatMap((r) => {
+        const start = Math.max(r.start, p.sourceStart),
+          end = Math.min(r.end, p.sourceStart + p.samples),
+          shift = p.outputStart - p.sourceStart;
+        return start < end ? [{ start: start + shift, end: end + shift }] : [];
+      }),
+    )
+    .sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const range of found) {
+    const last = merged.at(-1);
+    const short = (r: SampleRange) => r.end - r.start < MIN_SPEECH_SAMPLES;
+    if (
+      last &&
+      (range.start < last.end || (range.start === last.end && (short(last) || short(range))))
+    )
+      last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
 /**
  * Every clip edge gets a ramp, except the timeline's own ends and continuous sound. Clips start on
  * whole frames, so a cut between two frames leaves up to a frame before the right clip's sound.
@@ -35,7 +87,7 @@ function continues(left: MappedClip, right: MappedClip): boolean {
 export function timelineAudio(
   plan: TimelinePlan,
   audioSources: ReadonlySet<string>,
-): { readonly samples: number; readonly parts: readonly TimelineAudioPart[] } {
+): TimelineAudio {
   const { numerator, denominator } = plan.timing.frameRate,
     rate = { numerator: BigInt(numerator), denominator: BigInt(denominator) };
   const atFrame = (frame: number) =>
@@ -43,12 +95,13 @@ export function timelineAudio(
       (BigInt(frame) * BigInt(AUDIO_RATE) * rate.denominator + rate.numerator / 2n) /
         rate.numerator,
     );
-  const atTime = (us: bigint) => Number((us * BigInt(AUDIO_RATE) + 500000n) / 1000000n);
   const samples = atFrame(plan.timing.durationInFrames);
   const parts: TimelineAudioPart[] = [];
+  const bed = plan.audioMixV1?.music;
   let previous: MappedClip | undefined;
   for (const m of plan.clips) {
-    const { clip } = m;
+    const { clip } = m,
+      music = clip.trackId === bed?.trackId;
     if (clip.sourceId === null || !audioSources.has(clip.sourceId)) continue;
     const left = parts.at(-1),
       joined = left !== undefined && previous !== undefined && continues(previous, m),
@@ -78,8 +131,25 @@ export function timelineAudio(
       gain: m.volume,
       rampIn: outputStart > 0 && !joined,
       rampOut: outputStart + length < samples,
+      ...(music ? { music } : {}),
     });
     previous = m;
   }
-  return { samples, parts };
+  if (!bed || !parts.some((p) => p.music)) return { samples, parts };
+  const { ducking } = bed,
+    length = (us: string) => atTime(BigInt(us));
+  return {
+    samples,
+    parts,
+    music: {
+      fadeInSamples: length(bed.fadeInUs),
+      fadeOutSamples: length(bed.fadeOutUs),
+      ducking: ducking && {
+        separationDb: ducking.separationDb,
+        attackSamples: length(ducking.attackUs),
+        releaseSamples: length(ducking.releaseUs),
+        speech: speechRanges(parts, ducking.speech),
+      },
+    },
+  };
 }

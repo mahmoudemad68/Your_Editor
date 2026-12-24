@@ -21,6 +21,7 @@ import {
   registerEditingTools,
   registerHighlightTools,
   registerCaptionTools,
+  registerFontTools,
   registerReframeTool,
   ToolError,
   HIGHLIGHT_TOOL,
@@ -70,6 +71,8 @@ export async function consumeControlledWorker(
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
+  // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
+  registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.
   registerReframeTool(registry, authority, {
     async read() {

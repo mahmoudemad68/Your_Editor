@@ -340,6 +340,33 @@ test("failed render retry admits a new job with a new idempotency key", async ()
   );
 });
 
+for (const [failureReason, locale, text] of [
+  ["render_output_duration_invalid", "en", /not as long as the saved timeline/],
+  ["render_output_loudness_invalid", "ar", /كان مستوى صوت ملف MP4 خارج النطاق المسموح/],
+  ["render_text_glyphs_missing", "en", /a character that no available font can draw/],
+  ["render_text_glyphs_missing", "ar", /حرفًا لا يتوفر في أي خط متاح/],
+  ["render_failed", "en", /reported a processing failure/],
+  [null, "en", /did not provide a detailed reason/],
+  ["future_code", "en", /did not provide a detailed reason/],
+] as const) {
+  test(`failed render explains ${failureReason ?? "a missing reason"} in ${locale}`, async () => {
+    const f = fixture();
+    f.snapshot({ ...snapshot("Failed"), failureReason } as EditorRender);
+    render(
+      <WorkspaceProvider capabilities={f.capabilities}>
+        <RenderActivity
+          projectId={PROJECT}
+          projectName="Test project"
+          jobId={JOB}
+          locale={locale}
+        />
+      </WorkspaceProvider>,
+    );
+    assert.ok(await screen.findByText(text));
+    assert.doesNotMatch(document.body.textContent ?? "", /render_|future_code/);
+  });
+}
+
 test("completed receipt acquires and refreshes the authorized download link", async () => {
   let count = 0;
   const f = fixture(live, {

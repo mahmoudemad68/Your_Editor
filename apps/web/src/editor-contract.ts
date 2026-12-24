@@ -58,6 +58,7 @@ export type EditorRenderFailure =
   | "render_output_duration_invalid"
   | "render_output_streams_invalid"
   | "render_output_loudness_invalid"
+  | "render_text_glyphs_missing"
   | "render_failed";
 export interface EditorRender {
   jobId: string;

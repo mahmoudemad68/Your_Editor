@@ -44,8 +44,12 @@ export async function renderFfmpegCut(
       throw new Error("Missing cut video stream.");
     metadata.set(asset.sourceId, p.audioCodec !== null);
   }
-  // Up to one decoder per clip, each segment brings and ramps its own sound.
-  const mixed = plan.clips.length > MAX_CUT_DECODERS;
+  // Up to one decoder per clip, each segment brings and ramps its own sound, unless the levels of
+  // the whole soundtrack have to change.
+  const mixed =
+    plan.clips.length > MAX_CUT_DECODERS ||
+    plan.audioMixV1 !== undefined ||
+    input.loudness !== undefined;
   const audioMix = mixed
     ? await renderAudioMix(
         plan,
@@ -53,6 +57,7 @@ export async function renderFfmpegCut(
         new Set([...metadata].flatMap(([sourceId, audible]) => (audible ? [sourceId] : []))),
         work,
         signal,
+        input.loudness,
       )
     : null;
   const segments: CutSegment[] = [];

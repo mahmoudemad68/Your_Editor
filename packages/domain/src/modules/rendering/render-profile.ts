@@ -47,7 +47,35 @@ export function renderDimensions(
   return output;
 }
 
-/** Why a finished render was refused. These codes are the durable job failure reason. */
+/**
+ * US-314: the programme loudness that a render has to reach. The worker normalizes to it and
+ * refuses a file outside it. The fields are those of a platform preset (US-308).
+ */
+export interface LoudnessTarget {
+  readonly integratedLufs: number;
+  readonly toleranceLu: number;
+  readonly maxTruePeakDbtp: number;
+}
+export const LOUDNESS_BOUNDS: Readonly<Record<keyof LoudnessTarget, readonly [number, number]>> = {
+  integratedLufs: [-36, -5],
+  toleranceLu: [0.1, 5],
+  maxTruePeakDbtp: [-9, 0],
+};
+export function isLoudnessTarget(value: unknown): value is LoudnessTarget {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const bounds = Object.entries(LOUDNESS_BOUNDS),
+    target = value as Record<string, unknown>;
+  return (
+    Object.keys(target).length === bounds.length &&
+    bounds.every(([key, [minimum, maximum]]) => {
+      const n = Object.hasOwn(target, key) ? target[key] : undefined;
+      return typeof n === "number" && n >= minimum && n <= maximum;
+    })
+  );
+}
+
+/** Why a render was refused, before or after it ran. These codes are the durable job failure
+ * reason. */
 export const RENDER_OUTPUT_FAILURES = [
   "render_output_size_invalid",
   "render_output_container_invalid",
@@ -56,6 +84,7 @@ export const RENDER_OUTPUT_FAILURES = [
   "render_output_duration_invalid",
   "render_output_streams_invalid",
   "render_output_loudness_invalid",
+  "render_text_glyphs_missing",
 ] as const;
 export type RenderOutputFailure = (typeof RENDER_OUTPUT_FAILURES)[number];
 

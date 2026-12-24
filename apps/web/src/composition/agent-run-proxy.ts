@@ -102,7 +102,7 @@ const parsePage =
       : null;
   };
 
-/** `GET` lists the project's runs; `POST` starts one. */
+/** `GET` lists the project's runs, optionally those `before` a run; `POST` starts one. */
 export async function proxyAgentRuns(
   request: Request,
   project: string,
@@ -110,8 +110,17 @@ export async function proxyAgentRuns(
 ): Promise<Response> {
   if (!isRunId(project)) return failure(400, proxyError.AGENT_RUN_INVALID);
   const path = `/projects/${project}/agent-runs`;
-  if (request.method !== "POST")
-    return forward(request, path, undefined, parsePage(project), fetchImpl);
+  if (request.method !== "POST") {
+    const before = new URL(request.url).searchParams.get("before");
+    if (before !== null && !isRunId(before)) return failure(400, proxyError.AGENT_RUN_INVALID);
+    return forward(
+      request,
+      before === null ? path : `${path}?before=${before}`,
+      undefined,
+      parsePage(project),
+      fetchImpl,
+    );
+  }
   const body = await admissionBody(request).catch(() => null);
   if (body === null) return failure(400, proxyError.AGENT_RUN_INVALID);
   return forward(request, path, body, parseRun(project), fetchImpl);

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { projectId, userId } from "./kernel/id.js";
 import { frameRate } from "./kernel/time.js";
-import { ReframeTimeline, applyCommand } from "./modules/editing/commands.js";
+import { ReframeTimeline, SetFontRole, applyCommand } from "./modules/editing/commands.js";
 import { planReframe } from "./modules/editing/reframe-path.js";
 import { Clip, Timeline, Track } from "./modules/editing/timeline.js";
 import { Project } from "./modules/projects/project.js";
@@ -48,5 +48,21 @@ it("US-310: a project with a crop path has version 1.3.0 and no older one", () =
     reframed.toSnapshot(),
   );
   for (const schemaVersion of [1, "1.1.0", "1.2.0", "9.9.9"])
+    expect(() => deserializeProject({ ...document, schemaVersion })).toThrow();
+});
+
+it("US-407: a project with a font role has version 1.5.0 and no older one", () => {
+  const plain = new Timeline(id(1), id(2), "0"),
+    { timeline } = applyCommand(
+      plain,
+      SetFontRole(id(6), id(1), { role: "captions", fontId: "cairo" }),
+    ),
+    project = Project.create(projectId(id(2)), "Fonts", userId(id(9)), 0n),
+    document = projectDocument(project, timeline);
+  expect(document.schemaVersion).toBe("1.5.0");
+  expect(deserializeProject(JSON.stringify(document)).timeline.toSnapshot()).toEqual(
+    timeline.toSnapshot(),
+  );
+  for (const schemaVersion of [1, "1.1.0", "1.2.0", "1.3.0", "1.4.0"])
     expect(() => deserializeProject({ ...document, schemaVersion })).toThrow();
 });

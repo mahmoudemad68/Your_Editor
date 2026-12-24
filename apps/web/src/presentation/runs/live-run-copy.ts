@@ -78,3 +78,25 @@ export function runDate(createdAt: string, locale: string): string {
     Number(createdAt),
   );
 }
+
+/** Length of a finished run in words, such as "5 minutes, 27 seconds". */
+export function runDuration(durationMs: number, locale: string): string {
+  const unit = (value: number, name: "hour" | "minute" | "second", digits = 0) =>
+    new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit: name,
+      unitDisplay: "long",
+      maximumFractionDigits: digits,
+    }).format(value);
+  // Most short runs end within a second, so they keep one decimal and never read as zero.
+  if (durationMs < 9_950) return unit(Math.max(durationMs, 100) / 1000, "second", 1);
+  const seconds = Math.round(durationMs / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const parts = [
+    hours > 0 && unit(hours, "hour"),
+    minutes > 0 && unit(minutes, "minute"),
+    hours === 0 && seconds % 60 > 0 && unit(seconds % 60, "second"),
+  ].filter((part) => part !== false);
+  return new Intl.ListFormat(locale, { type: "unit", style: "long" }).format(parts);
+}

@@ -192,8 +192,10 @@ test("tools are defined and registered only in reviewed files", () => {
   // A new entry is a new agent capability. Review it against
   // docs/security/agent-security-model.md and REVIEWED_TOOLS before adding it here.
   assert.deepEqual(byFile(production, toolClasses), {
+    "packages/tool-sdk/src/audio-tools.ts": ["AudioTool"],
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
+    "packages/tool-sdk/src/font-tools.ts": ["FontRoleTool"],
     "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["IsolatedTool"],
     "packages/tool-sdk/src/reframe-tool.ts": ["ReframeTool"],
@@ -206,8 +208,10 @@ test("tools are defined and registered only in reviewed files", () => {
     "apps/web/src/composition/job-proxy.ts": ["jobStreamRegistry.register"],
     "packages/shared/src/tracing.ts": ["provider.register"],
     // Tool registries.
+    "packages/tool-sdk/src/audio-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/font-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/highlight-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/reframe-tool.ts": ["registry.register"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["registry.register"],

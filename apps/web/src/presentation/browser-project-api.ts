@@ -1,4 +1,5 @@
 import { bffErrorCode } from "../contracts/proxy-errors";
+import { isSilenceConflictCode } from "../silence-conflict";
 import { sessionClient } from "./session-client";
 
 import type {
@@ -62,6 +63,14 @@ export async function request<T>(url: string, init?: RequestInit): Promise<ApiRe
     const body: unknown = await response.json();
     if (isResult<T>(body)) {
       if (body.ok) return body;
+      const code: unknown = "code" in body ? body.code : undefined;
+      if (isSilenceConflictCode(code))
+        return {
+          ok: false,
+          status: body.status,
+          message: bffErrorCode(body.message) ?? "",
+          code,
+        };
       return {
         ok: false,
         status: body.status,

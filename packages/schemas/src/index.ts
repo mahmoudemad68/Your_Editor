@@ -19,6 +19,13 @@ export { default as editHistoryV1_1Schema } from "./edit-history-v1_1.schema.jso
 export { default as projectV1_3Schema } from "./project-v1_3.schema.json";
 export { default as editCommandV4Schema } from "./edit-command-v4.schema.json";
 export { default as editHistoryV1_3Schema } from "./edit-history-v1_3.schema.json";
+export { default as audioMixV1Schema } from "./audio-mix-v1.schema.json";
+export { default as projectV1_4Schema } from "./project-v1_4.schema.json";
+export { default as editCommandV5Schema } from "./edit-command-v5.schema.json";
+export { default as editHistoryV1_4Schema } from "./edit-history-v1_4.schema.json";
+export { default as projectV1_5Schema } from "./project-v1_5.schema.json";
+export { default as editCommandV6Schema } from "./edit-command-v6.schema.json";
+export { default as editHistoryV1_5Schema } from "./edit-history-v1_5.schema.json";
 export { default as reframeV1Schema } from "./reframe-v1.schema.json";
 export { default as subjectTrackV1Schema } from "./subject-track-v1.schema.json";
 export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";

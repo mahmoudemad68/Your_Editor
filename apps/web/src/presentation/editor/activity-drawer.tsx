@@ -46,7 +46,7 @@ function ActivityList({
     ]).then(([renderOutcome, runOutcome]) => {
       if (controller.signal.aborted) return;
       if (renderOutcome.kind === "success") setRenders(renderOutcome.data);
-      if (runOutcome.kind === "success") setRuns(runOutcome.data);
+      if (runOutcome.kind === "success") setRuns(runOutcome.data.runs);
     });
     return () => controller.abort();
   }, [history, available, projectId, refreshKey]);

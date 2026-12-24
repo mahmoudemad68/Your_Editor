@@ -1,4 +1,10 @@
-import { Timeline, uuidV7, type TimelineSnapshot } from "@editagent/domain";
+import {
+  FONT_ROLES,
+  Timeline,
+  uuidV7,
+  type FontFacts,
+  type TimelineSnapshot,
+} from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { type ToolManifest } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
@@ -31,6 +37,11 @@ export interface ContextRequest {
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
 }
+/** A font that the project may use. An upload chooses its family name, so that is untrusted. */
+export interface ContextFont extends FontFacts {
+  readonly origin: "project" | "default";
+}
+export const MAX_CONTEXT_FONTS = 128;
 export interface ContextSnapshot {
   runId: string;
   projectId: string;
@@ -38,13 +49,14 @@ export interface ContextSnapshot {
   sourceSha256: string;
   analyses: readonly { assetId: string; sourceSha256: string; document: unknown | null }[];
   tools: readonly ToolManifest[];
+  fonts: readonly ContextFont[];
 }
 /** Trusted adapter owns identity, resource and tool authorization. This callback
  * stays inside its read transaction; no caller-provided manifests are accepted. */
 export interface AgentContextSource {
   withSnapshot<T>(request: ContextRequest, read: (snapshot: ContextSnapshot) => T): Promise<T>;
 }
-type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces";
+type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces" | "fonts";
 const categories: readonly Category[] = [
   "timeline",
   "transcript",
@@ -52,14 +64,16 @@ const categories: readonly Category[] = [
   "silence",
   "scenes",
   "faces",
+  "fonts",
 ];
 const categoryShares: Record<Category, number> = {
   timeline: 20,
-  transcript: 50,
+  transcript: 45,
   speech: 10,
   silence: 5,
   scenes: 10,
   faces: 5,
+  fonts: 5,
 };
 /** Canonical JSON inputs may contain a full hour, exceeding ToolCall's 1MiB
  * payload limit. This separate read-only hash has its own strict 8MiB bound. */
@@ -186,6 +200,11 @@ function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapsho
     s.analyses.some((a) => !t.sources.some((x) => x.id === a.assetId))
   )
     throw new ContextError("invalid_analysis");
+  if (
+    s.fonts.length > MAX_CONTEXT_FONTS ||
+    new Set(s.fonts.map((x) => x.id)).size !== s.fonts.length
+  )
+    throw new ContextError("invalid_input");
   return t;
 }
 function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistry): ContextResult {
@@ -225,6 +244,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     silence: [],
     scenes: [],
     faces: [],
+    fonts: [],
   };
   const analysis = [];
   for (const a of [...s.analyses].sort((a, b) => (a.assetId < b.assetId ? -1 : 1))) {
@@ -353,6 +373,24 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
         trackId: track.id,
         frameRate: t.composition.frameRate,
       });
+  const fontRoles = Object.fromEntries(
+    FONT_ROLES.map((role) => [role, t.fontRolesV1?.[role] ?? null]),
+  );
+  const assigned = new Set(Object.values(fontRoles));
+  // An assigned font explains the timeline, so it is the last one that a small budget drops.
+  for (const f of [
+    ...s.fonts.filter((x) => assigned.has(x.id)),
+    ...s.fonts.filter((x) => !assigned.has(x.id)),
+  ])
+    candidates.fonts.push({
+      id: f.id,
+      origin: f.origin,
+      family: text(f.family),
+      scripts: f.scripts,
+      weights: f.weights,
+      styles: f.styles,
+      tags: f.tags,
+    });
   const effective = r.budget.contextWindow - r.budget.responseMargin - r.budget.toolMargin;
   if (effective < 1024) throw new ContextError("budget_exceeded");
   const selection: Record<Category, unknown[]> = {
@@ -362,6 +400,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     silence: [],
     scenes: [],
     faces: [],
+    fonts: [],
   };
   const truncation = Object.fromEntries(
     categories.map((c) => [
@@ -388,6 +427,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     source: s.sourceSha256,
     analysis: analysis.map((a) => a.documentSha256),
     tools: tools.map((x) => x.manifestSha256),
+    fonts: candidates.fonts,
     creator: r.creator,
     prompt: prompt.provenance,
     budget: r.budget,
@@ -403,6 +443,8 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       timeUnits: "integer_microseconds",
       composition: t.composition,
       assets: t.sources,
+      // IDs only. Null is the font of the renderer.
+      fontRoles,
     },
     prompt: { provenance: prompt.provenance, instructions: prompt.instructions },
     authorizedTools: tools,

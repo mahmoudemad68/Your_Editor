@@ -17,7 +17,7 @@ import {
 } from "../contracts/capability-outcome";
 import type { CaptionsPort } from "../contracts/captions-port";
 import type { ExportsPort } from "../contracts/exports-port";
-import type { HistoryPort } from "../contracts/history-port";
+import type { HistoryPort, RunHistoryEntry } from "../contracts/history-port";
 import { isDemoIdentifier } from "../contracts/identifiers";
 import type { ProjectSettingsPort } from "../contracts/project-settings-port";
 import { LIVE_WORKSPACE_MODE, type LiveWorkspaceMode } from "../contracts/workspace-mode";
@@ -25,12 +25,14 @@ import type { EditorApi } from "../editor-contract";
 import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
+import type { SilenceReviewApi } from "../silence-contract";
 
 /** Existing same-origin transports the live workspace is built from. */
 export interface LiveTransports {
   readonly projects: ProjectApi;
   readonly media: MediaLibraryApi;
   readonly editor: EditorApi;
+  readonly silence: SilenceReviewApi;
   readonly jobs: MediaJobApi;
   readonly jobEvents: JobEventStream;
   readonly agentRuns: AgentRunApi;
@@ -118,6 +120,12 @@ const EDITOR_IDS: IdentifierPositions<EditorApi> = {
   cancel: [0, 1],
   download: [0, 1],
 };
+const SILENCE_IDS: IdentifierPositions<SilenceReviewApi> = {
+  propose: [0, 1, 2],
+  history: [0, 1],
+  apply: [0, 1, 2],
+  undo: [0, 1, 2],
+};
 const JOB_IDS: IdentifierPositions<MediaJobApi> = {
   snapshot: [0, 1],
   retry: [0, 1],
@@ -146,7 +154,7 @@ const AGENT_IDS: IdentifierPositions<AgentPort> = {
   readRun: [0, 1],
   cancelRun: [0, 1],
 };
-const HISTORY_IDS: IdentifierPositions<HistoryPort> = { listRuns: [0] };
+const HISTORY_IDS: IdentifierPositions<HistoryPort> = { listRuns: [0, 1] };
 const AGENT_EVENT_IDS: IdentifierPositions<AgentRunEventStream> = { subscribe: [0, 1] };
 
 const refusedResult = () =>
@@ -245,6 +253,26 @@ function agentRunView(run: AgentRunRecord): AgentRunView {
   };
 }
 
+const TERMINAL: readonly AgentRunRecord["state"][] = ["Completed", "Failed", "Cancelled"];
+
+/** The record holds no prompt and no cost, so the entry has neither. */
+function runHistoryEntry(run: AgentRunRecord): RunHistoryEntry {
+  return {
+    runId: run.id,
+    status: agentRunStatus(run.state),
+    createdAt: String(run.createdAtMs),
+    summary: "",
+    stopReason: runStopReason(run),
+    ...runOutcome(run),
+    // The transition to a final state is the last write to a run.
+    durationMs: TERMINAL.includes(run.state)
+      ? Math.max(0, run.updatedAtMs - run.createdAtMs)
+      : null,
+    renderJobId: "planning" in run ? run.planning.renderJobId : null,
+    timelineId: run.source?.timelineId ?? null,
+  };
+}
+
 function mapSuccess<T, U>(
   outcome: CapabilityOutcome<T>,
   map: (data: T) => U,
@@ -290,16 +318,11 @@ function liveHistory({ agentRuns }: LiveTransports): HistoryPort {
     },
     listRuns: async (projectId, options) =>
       mapSuccess(
-        fromApiResult(await agentRuns.list(projectId, options?.signal), options?.signal),
-        ({ runs }) =>
-          runs.map((run) => ({
-            runId: run.id,
-            status: agentRunStatus(run.state),
-            createdAt: String(run.createdAtMs),
-            summary: "",
-            stopReason: runStopReason(run),
-            ...runOutcome(run),
-          })),
+        fromApiResult(
+          await agentRuns.list(projectId, options?.beforeRunId, options?.signal),
+          options?.signal,
+        ),
+        ({ runs, hasMore }) => ({ runs: runs.map(runHistoryEntry), hasMore }),
       ),
     listPromptSummaries: () => live("DEMO_ONLY"),
     undoRunChange: () => live("DEMO_ONLY"),
@@ -394,6 +417,7 @@ export function createLiveWorkspace(transports: LiveTransports): LiveWorkspace {
     projects: refuseDemoIds(transports.projects, PROJECT_IDS, refusedResult),
     media: refuseDemoIds(transports.media, MEDIA_IDS, refusedResult),
     editor,
+    silence: refuseDemoIds(transports.silence, SILENCE_IDS, refusedResult),
     jobs: refuseDemoIds(transports.jobs, JOB_IDS, jobRefusal),
     jobEvents: refuseDemoIds(transports.jobEvents, JOB_EVENT_IDS, () => () => undefined),
     analysis: refuseDemoIds(liveAnalysis(transports), ANALYSIS_IDS, refusedOutcome),

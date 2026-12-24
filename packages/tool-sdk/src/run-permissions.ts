@@ -1,4 +1,5 @@
 import {
+  authorizeFont,
   withAbort,
   type ToolAuthority,
   type ToolCall,
@@ -152,7 +153,8 @@ export class RunToolGuard {
       throw new ToolError("denied");
   }
   /** Every asset the call names, directly or through a clip or caption, and every asset that an
-   * unnamed change touches has to be in the run's allow-list and has to belong to the project now. */
+   * unnamed change touches has to be in the run's allow-list and has to belong to the project now.
+   * A font has to be a default one or a validated font of the project. */
   private async requireReferences(
     tool: RegisteredTool,
     call: ToolCall,
@@ -190,6 +192,7 @@ export class RunToolGuard {
         assets.add(caption.assetId);
       }
     }
+    for (const id of named.font) await withAbort(authorizeFont(this.authority, call, id), signal);
     if (assets.size && !this.covered.has("asset.read")) throw new ToolError("denied");
     for (const id of assets) {
       if (!this.grant.assetIds.includes(id)) throw new ToolError("denied");

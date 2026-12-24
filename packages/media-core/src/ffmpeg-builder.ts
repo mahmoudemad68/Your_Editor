@@ -55,7 +55,7 @@ export interface LoudnessSettings {
   };
 }
 export function loudnessFilter(settings: LoudnessSettings): string {
-  const v = `loudnorm=I=${boundedNumber(settings.targetLufs, -36, -14)}:LRA=${boundedNumber(settings.loudnessRange, 1, 20)}:TP=${boundedNumber(settings.truePeakDb, -6, -1)}`;
+  const v = `loudnorm=I=${boundedNumber(settings.targetLufs, -36, -5)}:LRA=${boundedNumber(settings.loudnessRange, 1, 20)}:TP=${boundedNumber(settings.truePeakDb, -9, 0)}`;
   if (!settings.measured) return v + ":print_format=json";
   const m = settings.measured;
   return (

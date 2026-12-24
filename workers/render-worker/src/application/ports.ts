@@ -1,5 +1,10 @@
 /** Rendering ports contain no browser, queue, SQL or object-storage SDK types. */
-import type { RenderProfile, TimelineSnapshot, SourceSnapshot } from "@editagent/domain";
+import type {
+  LoudnessTarget,
+  RenderProfile,
+  TimelineSnapshot,
+  SourceSnapshot,
+} from "@editagent/domain";
 export interface FixtureInput {
   readonly schemaVersion: 1;
   readonly renderVersion: string;
@@ -56,6 +61,8 @@ export interface TimelineInput {
   readonly compositionId: "TimelineV1";
   /** Absent only on jobs admitted before US-315; those keep their original output settings. */
   readonly profile?: RenderProfile;
+  /** Platform loudness (US-314). Absent means that the mix keeps the levels of the timeline. */
+  readonly loudness?: LoudnessTarget;
   readonly correlationId: string;
   readonly props: {
     timeline: TimelineSnapshot;
@@ -100,6 +107,26 @@ export interface VerifiedAsset {
    */
   readonly proxy?: StagedFile;
 }
+/** A project font for the text of one render. Default fonts are part of the image instead. */
+export interface VerifiedFont extends StagedFile {
+  readonly fontId: string;
+}
+export interface ResolvedFont extends VerifiedFont {
+  readonly objectKey: string;
+}
+export interface IRenderFonts {
+  /** Finds validated fonts of the project. Nothing is downloaded, so the sizes can be checked. */
+  resolve(projectId: string, fontIds: readonly string[]): Promise<ResolvedFont[]>;
+  stage(fonts: readonly ResolvedFont[], work: string, signal: AbortSignal): Promise<void>;
+}
+/** One served font file and the characters that it draws. */
+export interface TextFace {
+  readonly name: string;
+  /** A CSS `unicode-range` value. */
+  readonly unicodeRange: string;
+}
+/** The faces of each kind of text, best first. A character outside them uses the installed fonts. */
+export type TextFaces = Readonly<Record<"captions" | "titles", readonly TextFace[]>>;
 export interface ResolvedAsset extends Omit<VerifiedAsset, "proxy"> {
   readonly objectKey: string;
   readonly proxy?: StagedFile & { readonly objectKey: string };

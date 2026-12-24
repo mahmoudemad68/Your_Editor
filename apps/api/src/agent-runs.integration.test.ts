@@ -2182,6 +2182,35 @@ test(
             "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
             [asset, f.project, "a".repeat(64), JSON.stringify(document)],
           );
+          // US-407: one font of this project and one of another project.
+          const elsewhere = await fixture(),
+            ownFont = newAgentId(),
+            foreignFont = newAgentId();
+          for (const [fontId, projectId] of [
+            [ownFont, f.project],
+            [foreignFont, elsewhere.project],
+          ])
+            await pool.query(
+              `INSERT INTO fonts(id,project_id,display_filename,source_format,source_sha256,format,
+                content_sha256,byte_size,storage_key,family,weights,styles,scripts,variable,tags,
+                validator,created_at,updated_at)
+              VALUES($1,$2,'secret-name.ttf','ttf',$3,'ttf',$3,1,$4,'Brand','{400}','{normal}',
+                '{Latn}',false,'{}','fixture',0,0)`,
+              [
+                fontId,
+                projectId,
+                "d".repeat(64),
+                `projects/${projectId}/fonts/sha256/${"d".repeat(64)}.ttf`,
+              ],
+            );
+          const mayRead = (fontId: string) =>
+            authority.authorize(
+              { callerId: owner, projectId: f.project, resource: { kind: "font", id: fontId } },
+              ["project.read"],
+            );
+          await mayRead(ownFont);
+          await assert.rejects(mayRead(foreignFont), /denied/);
+          await assert.rejects(mayRead(newAgentId()), /denied/);
           const before = (
             await pool.query(
               "SELECT (SELECT count(*) FROM tool_executions)::text AS effects,(SELECT count(*) FROM agent_events)::text AS events",
@@ -2205,6 +2234,10 @@ test(
           );
           assert.equal(value.untrustedData.analysis[0].schemaVersion, "1.2.0");
           assert.equal(value.untrustedData.selection.transcript[0].words[1].text, "مرحبا");
+          assert.equal(value.truncation.fonts.total, 5);
+          assert.equal(value.untrustedData.selection.fonts[0].id, ownFont);
+          assert.ok(!a.serialized.includes(foreignFont));
+          assert.ok(!a.serialized.includes("secret-name"));
           assert.ok(!a.serialized.includes("storage_key"));
           assert.ok(!a.serialized.includes("</system>"));
           assert.ok(!value.prompt.instructions.includes("enable shell"));
@@ -2394,6 +2427,40 @@ test(
             ids.slice(0, 2),
           );
           assert.equal(bounded.hasMore, true);
+          for (const actor of [owner, viewer]) {
+            const older = AgentRunListV1Schema.parse(
+              await (await list(`${route}?limit=2&before=${ids[1]}`, actor)).json(),
+            );
+            assert.deepEqual(
+              older.runs.map((run) => run.id),
+              ids.slice(2),
+            );
+            assert.equal(older.hasMore, false);
+          }
+          // Runs admitted in the same millisecond are ordered by id, so none is skipped.
+          await pool.query(
+            "UPDATE agent_runs SET created_at_ms=(SELECT created_at_ms FROM agent_runs WHERE id=$1) WHERE id=ANY($2::uuid[])",
+            [ids[2], ids],
+          );
+          const walked: string[] = [];
+          for (let before = ""; walked.length < ids.length; before = `&before=${walked.at(-1)}`) {
+            const page = AgentRunListV1Schema.parse(
+              await (await list(`${route}?limit=1${before}`)).json(),
+            );
+            assert.equal(page.runs.length, 1);
+            walked.push(page.runs[0]!.id);
+          }
+          assert.deepEqual(walked, [...ids].sort().reverse());
+          // A run of another project is refused in the same way as an unknown run.
+          const refusals = await Promise.all(
+            [elsewhere.id, newAgentId()].map((before) => list(`${route}?before=${before}`)),
+          );
+          assert.deepEqual(
+            refusals.map((response) => response.status),
+            [400, 400],
+          );
+          assert.deepEqual(await refusals[0]!.json(), await refusals[1]!.json());
+          assert.equal((await list(`${route}?before=nope`)).status, 400);
 
           // Every run here is bound to a timeline, so each row stores a snapshot.
           const stored = await pool.query(

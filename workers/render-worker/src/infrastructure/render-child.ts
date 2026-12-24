@@ -6,8 +6,9 @@ import { parseRenderInput } from "./contract.js";
 import { startBundleServer } from "./local-bundle-server.js";
 import { validateOutput } from "./probe-output.js";
 import { mapTimeline, captionFrameBoundaries } from "../application/timeline-mapping.js";
-import type { VerifiedAsset } from "../application/ports.js";
-import { verifyStagedAssets } from "./verified-assets.js";
+import type { VerifiedAsset, VerifiedFont } from "../application/ports.js";
+import { verifyStaged } from "./verified-assets.js";
+import { planTextFaces } from "./text-faces.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { renderAudioMix } from "./audio-mix.js";
@@ -26,6 +27,7 @@ async function run(
   work: string,
   rawAssets: unknown,
   engine: "remotion" | "ffmpeg" | "media-edit",
+  rawFonts: unknown,
 ) {
   const config = loadRendererProcessConfig();
   const bundle = path.join(__dirname, "../bundle");
@@ -35,7 +37,7 @@ async function run(
   if (engine === "media-edit") {
     const input = parseMediaEdit(raw);
     if (input.renderVersion !== catalog.renderVersion) throw new Error("Render version mismatch.");
-    const assets = await verifyStagedAssets(input, rawAssets, work, controller.signal);
+    const { assets } = await verifyStaged(input, rawAssets, rawFonts, work, controller.signal);
     const output = await executeMediaEdit(input, assets, work, controller.signal, (p) =>
       process.send?.({ type: "progress", progress: p }),
     );
@@ -44,7 +46,7 @@ async function run(
   }
   const input = parseRenderInput(raw);
   if (input.renderVersion !== catalog.renderVersion) throw new Error("Render version mismatch.");
-  const assets = await verifyStagedAssets(input, rawAssets, work, controller.signal);
+  const { assets, fonts } = await verifyStaged(input, rawAssets, rawFonts, work, controller.signal);
   const timing = outputTiming(input);
   const audioSources = await stagedAudioSources(input, assets, work, controller.signal);
   const validate = () =>
@@ -70,12 +72,19 @@ async function run(
     return;
   }
   const plan = input.compositionId === "TimelineV1" ? mapTimeline(input) : undefined;
-  const audioMix = plan
-    ? await renderAudioMix(plan, assets, audioSources, work, controller.signal)
-    : null;
+  // Before the soundtrack, because a text without a font is the cheaper check.
+  const textFaces =
+    plan && input.compositionId === "TimelineV1"
+      ? await planTextFaces(input, plan, fonts, work)
+      : null;
+  const audioMix =
+    plan && input.compositionId === "TimelineV1"
+      ? await renderAudioMix(plan, assets, audioSources, work, controller.signal, input.loudness)
+      : null;
   const server = await startBundleServer(bundle, work, [
     ...assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
     ...(audioMix === null ? [] : [{ name: audioMix }]),
+    ...(textFaces ? [...textFaces.captions, ...textFaces.titles] : []),
   ]);
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   try {
@@ -101,6 +110,7 @@ async function run(
             plan,
             assets,
             audioMix,
+            textFaces,
           }),
       width: timing.width,
       height: timing.height,
@@ -160,6 +170,7 @@ process.on("message", (m: unknown) => {
     input: unknown;
     work: string;
     assets: VerifiedAsset[];
+    fonts?: VerifiedFont[];
     engine?: "remotion" | "ffmpeg" | "media-edit";
   };
   if (v.type === "abort") {
@@ -177,7 +188,7 @@ process.on("message", (m: unknown) => {
     send("failed");
     return;
   }
-  void run(v.input, v.work, v.assets, v.engine ?? "remotion").then(
+  void run(v.input, v.work, v.assets, v.engine ?? "remotion", v.fonts ?? []).then(
     () => send("completed"),
     (error: unknown) => send("failed", error),
   );

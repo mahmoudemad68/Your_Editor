@@ -75,6 +75,7 @@ export function createDemoWorkspace(
     mediaReady: media.ready,
     media: createDemoMediaAdapter(runtime, fixture, media),
     editor: createDemoEditorAdapter(runtime, fixture, timelines, exportsSimulator),
+    silence: null,
     jobs: createDemoJobStatusAdapter(runtime),
     jobEvents,
     sampleProjectId: fixture.project.id,

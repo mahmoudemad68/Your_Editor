@@ -146,6 +146,14 @@ Every 409 of these routes has a closed `code`:
 
 An ID that the current proposal does not contain, a padding out of range and a malformed body are 400.
 
+### Web app
+
+The browser reaches these routes under `/api/projects/{projectId}/editor/{timelineId}/silence-removals`.
+The web server allows only the four routes, rebuilds the query from checked values, and returns a
+closed view of each answer. It drops `confirmedIds` from the history. Of an error body it passes on
+only a known closed `code`; a 409 without one reaches the browser without a code and is shown as a
+changed timeline.
+
 ## Record
 
 `editing_silence_commands` (migration `0031`) holds one row for each confirmed edit, written in the

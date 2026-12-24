@@ -9,6 +9,7 @@ import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 import { analysisFixture, ANALYSIS_MEDIA, ANALYSIS_PROJECT } from "../analysis-test-fixture";
 import { DEMO_FIXTURES } from "../infrastructure/demo/fixtures";
+import type { SilenceReviewApi } from "../silence-contract";
 import { createLiveWorkspace, type LiveTransports } from "./live-capabilities";
 
 const PROJECT = "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f";
@@ -98,10 +99,17 @@ function recordingTransports() {
       return () => undefined;
     },
   };
+  const silence: SilenceReviewApi = {
+    propose: ok("silence.propose", {} as never),
+    history: ok("silence.history", []),
+    apply: ok("silence.apply", {} as never),
+    undo: ok("silence.undo", {} as never),
+  };
   const transports: LiveTransports = {
     projects,
     media,
     editor,
+    silence,
     jobs,
     jobEvents,
     agentRuns,
@@ -244,6 +252,32 @@ test("demo identifiers are refused by every live port without a request", async 
     refused,
   );
   assert.deepEqual(await live.editor.download(PROJECT, "demo_job_1", signal()), refused);
+  const silence = live.silence!;
+  assert.deepEqual(
+    await silence.propose(PROJECT, TIMELINE, "demo_clip_1", "100000", signal()),
+    refused,
+  );
+  assert.deepEqual(await silence.history(demoProject, demoTimeline, signal()), refused);
+  assert.deepEqual(
+    await silence.apply(
+      PROJECT,
+      TIMELINE,
+      {
+        requestId: PROJECT,
+        stateSha256: "a".repeat(64),
+        analysisSha256: "b".repeat(64),
+        clipId: "demo_clip_1",
+        paddingUs: "100000",
+        confirmedIds: ["c".repeat(64)],
+      },
+      signal(),
+    ),
+    refused,
+  );
+  assert.deepEqual(
+    await silence.undo(PROJECT, demoTimeline, PROJECT, "a".repeat(64), signal()),
+    refused,
+  );
   await assert.rejects(live.jobs.snapshot(demoProject, "demo_media_x_1", signal()));
   await assert.rejects(live.jobs.retry(demoProject, "demo_media_x_1", signal()));
   await assert.rejects(live.jobs.derivation(PROJECT, "demo_media_x_1", signal()));
@@ -262,6 +296,7 @@ test("demo identifiers are refused by every live port without a request", async 
     await live.agent.readRun(PROJECT, "demo_run_1"),
     await live.agent.cancelRun(PROJECT, "demo_run_1"),
     await live.history.listRuns(demoProject),
+    await live.history.listRuns(PROJECT, { beforeRunId: "demo_run_1" }),
     await live.analysis.readOverview(demoProject, "demo_media_x_1"),
     await live.captions.readTracks(demoProject, demoTimeline),
     await live.exports.startRender(PROJECT, {
@@ -341,7 +376,7 @@ test("live runs map backend facts and never invent a plan, stages or changes", a
   assert.equal(stopped.kind === "success" && stopped.data.status, "cancelled");
   assert.equal(stopped.kind === "success" && stopped.data.stopReason, "CANCELLED");
   const history = await live.history.listRuns(RUN_PROJECT);
-  assert.equal(history.kind === "success" && history.data[0]!.runId, agentRun().id);
+  assert.equal(history.kind === "success" && history.data.runs[0]!.runId, agentRun().id);
   assert.deepEqual(calls, ["agentRuns.start", "agentRuns.cancel", "agentRuns.list"]);
 });
 

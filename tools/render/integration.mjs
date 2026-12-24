@@ -24,6 +24,8 @@ import { verifyStorageReadiness, verifyStorageStartup } from "./readiness-proof.
 import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
+import { verifyMix } from "./audio-mix-check.mjs";
+import { verifyFontFallback } from "./font-check.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
 import { verifyBlurredReframe, verifyTrackedReframe } from "./reframe-check.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
@@ -672,7 +674,13 @@ try {
       assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
       if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
       if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
+      if (artifact.mix) artifact.sound = verifyMix(file, artifact.mix);
     }
+    profileReport.fontPixels = verifyFontFallback(
+      ...["fonts-project", "fonts-inter", "fonts-installed"].map(
+        (label) => `${artifactDir}/${label}.mp4`,
+      ),
+    );
     await writeFile(
       artifactDir + "/profile-report.json",
       JSON.stringify(profileReport, null, 2) + "\n",

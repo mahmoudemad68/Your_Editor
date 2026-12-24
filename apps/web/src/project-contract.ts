@@ -1,4 +1,5 @@
 import type { components } from "./generated/schema";
+import type { SilenceConflictCode } from "./silence-conflict";
 
 /** Project row from the generated OpenAPI schema. Do not add fields the API does not return. */
 export type ProjectRecord = components["schemas"]["ProjectResponseDto"];
@@ -7,7 +8,15 @@ export type BeginUpload = components["schemas"]["BeginUploadResponseDto"];
 export type MediaAssetRecord = components["schemas"]["MediaAssetResponseDto"];
 export type MediaDetails = components["schemas"]["MediaDetailsResponseDto"];
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; message: string };
+export type ApiResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      status: number;
+      message: string;
+      /** Closed reason of a silence review conflict, when the API gave one. */
+      code?: SilenceConflictCode;
+    };
 export type ProjectRenameResult =
   ApiResult<ProjectRecord> | { ok: true; data: ProjectRecord; unchanged: true };
 
