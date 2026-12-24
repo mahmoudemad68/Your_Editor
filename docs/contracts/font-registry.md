@@ -138,7 +138,7 @@ fault in it cannot reach the process, files or the network. Threads share its co
 - Accounts take turns. The next slot goes to the waiting account that used the least slot time lately;
   used time counts half after 30 seconds. With fonts of equal cost this is a round robin. A round
   robin that counts requests would give an account with slow fonts more time than one with quick fonts.
-- 32 accounts can run or wait at once, and each can have two requests waiting. An account's extra
+- 32 accounts can run or wait at once, and each can have five requests waiting. An account's extra
   requests never take the place of another account's first request.
 - Only a reference waits. The upload is read when its turn comes, so at most two are read at once. A
   read that takes over 10 seconds gives 502.

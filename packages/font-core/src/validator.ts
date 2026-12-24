@@ -38,7 +38,10 @@ export interface FontValidatorLimits {
   readonly concurrency: number;
   /** Accounts that can run or wait at once. Each has room for a first request. */
   readonly accounts: number;
-  /** Requests that one account can have waiting. They take no other account's place. */
+  /**
+   * Requests that one account can have waiting. They take no other account's place and hold no
+   * bytes. Five fit an upload every two seconds while each one takes up to ten.
+   */
   readonly waitingPerAccount: number;
   readonly maxWaitMs: number;
   /** After a deadline, how long the same account cannot start the same font again. */
@@ -49,7 +52,7 @@ const DEFAULTS: FontValidatorLimits = {
   timeoutMs: 10_000,
   concurrency: 2,
   accounts: 32,
-  waitingPerAccount: 2,
+  waitingPerAccount: 5,
   maxWaitMs: 30_000,
   cooldownMs: 60_000,
 };

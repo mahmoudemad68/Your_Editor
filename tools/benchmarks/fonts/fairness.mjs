@@ -35,7 +35,7 @@ const fixtures = require("../../../packages/font-core/dist/font-fixtures.js");
 const NORMAL = 10;
 const ATTACKERS = 4;
 /** All that an account can always have admitted. More would be refused and spend its rate limit. */
-const REQUESTS_PER_ATTACKER = 2;
+const REQUESTS_PER_ATTACKER = 5;
 const EVERY_MS = 2_000;
 const FLOOR = { latencyMs: 10_000, windowMs: 10_000, throughput: 0.5 };
 

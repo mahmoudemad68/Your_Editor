@@ -881,7 +881,7 @@ async function withThread(
 
 test("accounts take turns, and each has room for a first request", async () => {
   await withThread("setTimeout(answer, 20);", async (thread) => {
-    const validator = new FontValidator({}, thread);
+    const validator = new FontValidator({ waitingPerAccount: 2 }, thread);
     const order: string[] = [];
     let reading = 0;
     let mostReads = 0;
