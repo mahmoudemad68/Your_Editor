@@ -115,6 +115,25 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    "editing.select-highlights@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/clipId": "clip",
+        "/sourceSha256": "sha256",
+        "/analysisSha256": "sha256",
+        "/targetDurationUs": "time_us",
+        "/maxUnits": "number",
+        "/scores/*/unit": "number",
+        "/scores/*/relevance": "number",
+        "/scores/*/clarity": "number",
+        "/scores/*/hook": "number",
+      },
+    },
+  ],
+  [
     "editing.reframe-video@1.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],

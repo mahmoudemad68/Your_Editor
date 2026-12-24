@@ -11,6 +11,7 @@ import {
   type PromptRegistry,
   assertControlledReplayPermit,
   type ControlledReplayPermit,
+  type ContextToolPolicy,
 } from "@editagent/agent-core";
 import {
   PostgresToolAuditRepository,
@@ -18,6 +19,9 @@ import {
   ToolExecutor,
   ToolRegistry,
   registerEditingTools,
+  registerHighlightTools,
+  HIGHLIGHT_TOOL,
+  PostgresCaptionEvidence,
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
@@ -53,17 +57,26 @@ export async function consumeControlledWorker(
     if (!row || contentHash(row.snapshot) !== row.state_sha256) throw new AgentError("fenced");
     return Timeline.restore(row.snapshot);
   });
-  const registry = registerEditingTools(new ToolRegistry(), authority);
+  const evidence = new PostgresCaptionEvidence(c.pool);
+  const registry = registerHighlightTools(
+    registerEditingTools(new ToolRegistry(), authority),
+    authority,
+    evidence,
+  );
   assertReviewedToolSurface(registry);
   // Standard output carries the qualification receipt, so rejections go to standard error.
   const logger = createServiceLogger("agent-worker", process.stderr);
-  const source = new PostgresAgentContextSource(c.pool, registry, {
-    pins: [
-      { name: "editing.trim-video", version: "1.0.0" },
-      { name: "editing.split-video", version: "1.0.0" },
-    ],
-    creativity: ["conservative", "balanced", "creative"],
-  });
+  // A run is shown only the tools of its own kind. The run grant narrows them again.
+  const contextSource = (pins: ContextToolPolicy["pins"]) =>
+    new PostgresAgentContextSource(c.pool, registry, {
+      pins,
+      creativity: ["conservative", "balanced", "creative"],
+    });
+  const timedEdits = contextSource([
+    { name: "editing.trim-video", version: "1.0.0" },
+    { name: "editing.split-video", version: "1.0.0" },
+  ]);
+  const highlights = contextSource([HIGHLIGHT_TOOL]);
   const executor = new ToolExecutor(
     registry,
     authority,
@@ -71,8 +84,8 @@ export async function consumeControlledWorker(
   );
   await consumeControlledAgentRuns(runs, c.queue, signal, onError, async (_runs, id, jobSignal) => {
     const row = (
-      await c.pool.query<{ runtime_driver: string }>(
-        "SELECT runtime_driver FROM agent_runs WHERE id=$1",
+      await c.pool.query<{ runtime_driver: string; configuration_version: string | null }>(
+        "SELECT r.runtime_driver,s.configuration->>'schemaVersion' AS configuration_version FROM agent_runs r LEFT JOIN agent_loop_sessions s ON s.run_id=r.id WHERE r.id=$1",
         [id],
       )
     ).rows[0];
@@ -81,7 +94,8 @@ export async function consumeControlledWorker(
     await runControlledAgentLoop(
       {
         runs,
-        source,
+        source: row.configuration_version === "1.1.0" ? highlights : timedEdits,
+        evidence,
         registry,
         authority,
         executor,
@@ -96,6 +110,16 @@ export async function consumeControlledWorker(
               errorCode: r.code,
             },
             "agent.tool.rejected",
+          ),
+        onHighlightRefused: (r) =>
+          logger.warn(
+            {
+              jobId: r.runId,
+              subjectId: r.projectId,
+              component: `${HIGHLIGHT_TOOL.name}@${HIGHLIGHT_TOOL.version}`,
+              errorCode: `highlight_${r.code}`,
+            },
+            "agent.highlights.refused",
           ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
       },

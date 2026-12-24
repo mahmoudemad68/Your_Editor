@@ -44,20 +44,20 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
     // The initial caption qualification accepts the existing pinned Small path only.
     // Tiny Arabic and unavailable/untrustworthy alignment never become fabricated captions.
     signal.throwIfAborted();
+    const words = transcript.data.segments.flatMap((s) =>
+      s.words.map((w) => ({
+        text: w.text,
+        startUs: w.startUs,
+        endUs: w.endUs,
+        confidence: w.confidence ?? null,
+      })),
+    );
     return {
       version: document.schemaVersion,
       durationUs: row.duration,
-      words: captionWords(
-        transcript.data.segments.flatMap((s) =>
-          s.words.map((w) => ({
-            text: w.text,
-            startUs: w.startUs,
-            endUs: w.endUs,
-            confidence: w.confidence ?? null,
-          })),
-        ),
-        row.duration,
-      ),
+      // A completed analysis may have recognized no speech. That is evidence too, and each caller
+      // refuses it with its own reason; the caption validator accepts only a non-empty track.
+      words: words.length ? captionWords(words, row.duration) : [],
     };
   }
 }
