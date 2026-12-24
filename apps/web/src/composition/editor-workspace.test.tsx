@@ -1073,7 +1073,7 @@ test("demo activity drawer lists the simulated render once it exists", async () 
     const drawer = screen.getByRole("region", { name: "Activity and exports" });
     // The scenario has archived sample runs; the drawer lists only this session's activity.
     const runs = await demo.history.listRuns(scenario.projectId);
-    assert.ok(runs.kind === "success" && runs.data.some((run) => run.archived));
+    assert.ok(runs.kind === "success" && runs.data.runs.some((run) => run.archived));
     assert.ok(within(drawer).getByText("No activity in this sample workspace yet."));
     await startRender(drawer);
     const list = await within(drawer).findByRole(

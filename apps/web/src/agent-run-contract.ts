@@ -18,7 +18,12 @@ export interface AgentRunAdmission {
 
 /** Port for agent-run commands. Browser transport: presentation/agent-run-api. */
 export interface AgentRunApi {
-  list(projectId: string, signal?: AbortSignal): Promise<ApiResult<AgentRunPage>>;
+  /** Newest runs first. `before` is a run of the project; the page starts at the next older one. */
+  list(
+    projectId: string,
+    before: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<ApiResult<AgentRunPage>>;
   read(projectId: string, runId: string, signal?: AbortSignal): Promise<ApiResult<AgentRunRecord>>;
   start(
     projectId: string,

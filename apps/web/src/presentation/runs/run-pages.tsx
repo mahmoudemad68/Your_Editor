@@ -4,7 +4,7 @@ import { contentLanguage } from "../text/content-language";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRunView } from "../../contracts/agent-port";
 import type { CapabilityOutcome } from "../../contracts/capability-outcome";
-import type { RunHistoryEntry, SamplePromptSummary } from "../../contracts/history-port";
+import type { RunHistoryPage, SamplePromptSummary } from "../../contracts/history-port";
 import { useMessages } from "../i18n";
 import { displayText, displayTextOr, isolateText } from "../text/display-text";
 import { Badge } from "../ui/badge";
@@ -87,15 +87,12 @@ function RunList({ projectId, base }: { projectId: string; base: string }) {
     (signal: AbortSignal) => history.listRuns(projectId, { signal }),
     [history, projectId],
   );
-  const { outcome, reload } = useRunRequest<readonly RunHistoryEntry[]>(
-    load,
-    history.subscribeRuns,
-  );
+  const { outcome, reload } = useRunRequest<RunHistoryPage>(load, history.subscribeRuns);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const entries =
     outcome?.kind === "success"
-      ? outcome.data.filter(
+      ? outcome.data.runs.filter(
           (run) =>
             (filter === "all" || filter === run.status) &&
             run.summary.toLowerCase().includes(search.trim().toLowerCase()),

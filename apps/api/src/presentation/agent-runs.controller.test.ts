@@ -119,9 +119,11 @@ test("the project run list requires an actor, bounds its page and passes only th
   assert.deepEqual(calls, []);
   assert.deepEqual(await controller.list(id, req), page);
   await controller.list(id, req, "7");
+  await controller.list(id, req, undefined, id);
   assert.deepEqual(calls, [
-    [id, id, 50],
-    [id, id, 7],
+    [id, id, 50, undefined],
+    [id, id, 7, undefined],
+    [id, id, 50, id],
   ]);
 });
 
