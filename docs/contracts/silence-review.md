@@ -75,10 +75,36 @@ How a cut is derived:
    word beyond the clip edge. A silence with speech inside is split.
 4. Drop what is shorter than 100,000 µs.
 5. Plan with the US-309 planner. It moves both ends inward to the frame grid and drops a cut that
-   would leave a piece shorter than 100,000 µs on any media track. At rates where one frame is not a
-   whole number of microseconds a cut spans a multiple of a few frames (three at 30 fps), so it can
-   be up to that much shorter than the padded silence.
+   would leave a piece shorter than 100,000 µs on any media track. See
+   [Frame error](#frame-error).
 6. Check the final frames again: inside one measured silence, outside all padded speech.
+
+#### Frame error
+
+A cut is almost always a little shorter than the padded silence. The difference always stays in the
+video as extra silence. It never cuts into the padding or into speech.
+
+The start moves to the next frame, which costs less than one frame. The length is then rounded down
+to a whole number of steps. A step is the shortest run of frames that lasts a whole number of
+microseconds: one frame at 25 and 50 fps, three at 24, 30 and 60 fps. Rounding costs less than one
+step. Together, for each cut:
+
+| Frame rate    | Worst case          | Measured worst case  |
+| ------------- | ------------------- | -------------------- |
+| 30 fps        | just under 4 frames | about 131 ms         |
+| 24 fps        | just under 4 frames | about 166 ms         |
+| 25 and 50 fps | just under 2 frames | about 80 ms (25 fps) |
+
+The average is about half of that, and the differences of several cuts add up. A client must
+therefore show the `timeline` range of each cut and the `removedUs` of the answer, and must not
+compute a duration from the silence and the padding.
+
+#### Analysis pin
+
+`analysisSha256` is the SHA-256 of the canonical JSON of the whole stored analysis. It equals the
+hash that captions and agent runs use for the same document, but it has no size limit of its own: a
+30 minute analysis is about 3 MB, and `contentHash` of the Tool SDK refuses more than 1 MiB. The
+schema of the analysis bounds the document.
 
 ### Confirmation
 
@@ -107,17 +133,18 @@ twice. Its `timeline` is then the current one.
 
 ### Errors
 
-A 409 of the proposal and of the confirmation has a closed `code`:
+Every 409 of these routes has a closed `code`:
 
-| `code`                   | Meaning                                                                             |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `stale_proposal`         | The timeline or its analysis changed since the review. Propose again                |
-| `request_reused`         | This `requestId` belongs to another confirmation, or to one that has been undone    |
-| `analysis_unavailable`   | No current analysis of a validated source                                           |
-| `silence_not_measured`   | The analysis has no completed silence measurement from the acoustic producer        |
-| `transcript_unavailable` | No completed transcript. Without one nothing protects words, so nothing is proposed |
+| `code`                   | Meaning                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------- |
+| `stale_proposal`         | The timeline, its analysis or the caller's access changed since the review. Propose again |
+| `request_reused`         | This `requestId` belongs to another confirmation, or to one that has been undone          |
+| `analysis_unavailable`   | No current analysis of a validated source                                                 |
+| `silence_not_measured`   | The analysis has no completed silence measurement from the acoustic producer              |
+| `transcript_unavailable` | No completed transcript. Without one nothing protects words, so nothing is proposed       |
+| `not_undoable`           | Undo only: not the caller's own edit, already undone, or no longer the latest change      |
 
-An ID that the current proposal does not contain, a padding out of range and a malformed body are 400. An undo of an edit that is not the caller's own, or no longer the latest change, is a plain 409.
+An ID that the current proposal does not contain, a padding out of range and a malformed body are 400.
 
 ## Record
 
