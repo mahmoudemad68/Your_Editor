@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pool } from "pg";
-import { editingToolManifests, ToolRegistry, type ToolManifest } from "@editagent/tool-sdk";
-import { PostgresAgentContextSource } from "./context-postgres.js";
+import {
+  editingToolManifests,
+  fontRoleToolManifest,
+  ToolRegistry,
+  type ToolManifest,
+} from "@editagent/tool-sdk";
+import { DEFAULT_FONT_IDS } from "@editagent/domain";
+import { contextFonts, PostgresAgentContextSource } from "./context-postgres.js";
 import { ContextError } from "./context.js";
 
 // Constructor/policy unit tests only. The API suite separately exercises actual PG.
@@ -56,4 +62,43 @@ test("QA84-F1: reviewed identity, schema and permissions cannot be replaced by a
       () => new PostgresAgentContextSource(unusedPool, registry([variant]), policy([variant])),
       invalid,
     );
+});
+
+test("the font tool can be pinned only as the reviewed manifest", () => {
+  const tool = fontRoleToolManifest();
+  assert.doesNotThrow(
+    () => new PostgresAgentContextSource(unusedPool, registry([tool]), policy([tool])),
+  );
+  const wider = { ...tool, permissions: [...tool.permissions, "render.create" as const] };
+  assert.throws(
+    () => new PostgresAgentContextSource(unusedPool, registry([wider]), policy([wider])),
+    invalid,
+  );
+});
+
+test("a project may use its own fonts and the default fonts", () => {
+  const row = {
+    id: "019a0000-0000-7000-8000-000000000050",
+    family: "Brand",
+    weights: [400, 700],
+    styles: ["italic", "normal"],
+    scripts: ["Arab", "Latn", "Zzzz"],
+    tags: ["clean"],
+    storage_key: "projects/x/fonts/sha256/y.ttf",
+  };
+  const [own, ...defaults] = contextFonts([row]);
+  assert.deepEqual(own, {
+    id: row.id,
+    origin: "project",
+    family: "Brand",
+    weights: [400, 700],
+    styles: ["normal", "italic"],
+    scripts: ["Latn", "Arab"],
+    tags: ["clean"],
+  });
+  assert.deepEqual(
+    defaults.map((font) => [font.id, font.origin]),
+    DEFAULT_FONT_IDS.map((id) => [id, "default"]),
+  );
+  assert.ok(defaults.some((font) => font.scripts.includes("Arab")));
 });

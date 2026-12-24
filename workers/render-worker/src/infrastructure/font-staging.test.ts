@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { S3Client } from "@aws-sdk/client-s3";
-import { BUNDLED_FONTS } from "@editagent/font-core";
+import { DEFAULT_FONT_IDS } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
 import { MAX_RENDER_FONTS, RenderFonts, signedGets } from "./font-staging.js";
 
@@ -19,7 +19,6 @@ const content = Buffer.from("validated font bytes");
 const sha256 = createHash("sha256").update(content).digest("hex");
 const row = {
   id: FONT,
-  family: "Cairo",
   format: "ttf",
   content_sha256: sha256,
   byte_size: content.length,
@@ -66,13 +65,26 @@ async function setup(
     },
   } as unknown as ConstructorParameters<typeof RenderFonts>[0];
   const fonts = new RenderFonts(pool, signedGets(client, "editagent"));
-  return { fonts, work, requests, queries };
+  const stage = async (project: string, ids: readonly string[]) => {
+    const resolved = await fonts.resolve(project, ids);
+    await fonts.stage(resolved, work, signal);
+    return resolved;
+  };
+  return { fonts, stage, work, requests, queries };
 }
 
 test("a project font is fetched by signed URL and verified into the workspace", async (t) => {
-  const { fonts, work, requests } = await setup(t);
-  assert.deepEqual(await fonts.stage(PROJECT, [FONT], work, signal), [
-    { fontId: FONT, family: "Cairo", sha256, byteSize: content.length, name: `${sha256}.ttf` },
+  const { fonts, stage, work, requests } = await setup(t);
+  await fonts.resolve(PROJECT, [FONT]);
+  assert.deepEqual([requests, await readdir(work)], [[], []], "Sizes are known before a download");
+  assert.deepEqual(await stage(PROJECT, [FONT]), [
+    {
+      fontId: FONT,
+      sha256,
+      byteSize: content.length,
+      name: `${sha256}.ttf`,
+      objectKey: row.storage_key,
+    },
   ]);
   assert.deepEqual(await readFile(path.join(work, `${sha256}.ttf`)), content);
   assert.equal(requests.length, 1);
@@ -82,28 +94,28 @@ test("a project font is fetched by signed URL and verified into the workspace", 
   assert.equal(url.searchParams.get("X-Amz-Expires"), "60");
 });
 
-test("default fonts come from the image without storage or database access", async (t) => {
-  const { fonts, work, requests, queries } = await setup(t);
-  const ids = BUNDLED_FONTS.map((font) => font.id);
-  const staged = await fonts.stage(PROJECT, ids, work, signal);
-  assert.deepEqual(
-    staged.map(({ family, sha256 }) => [family, sha256]),
-    BUNDLED_FONTS.map((font) => [font.metadata.family, font.sha256]),
-  );
-  assert.equal((await readdir(work)).length, ids.length);
+test("no font and a default font cause no database or storage access", async (t) => {
+  const { fonts, requests, queries } = await setup(t);
+  assert.deepEqual(await fonts.resolve(PROJECT, []), []);
+  // The executor has the default fonts in its image, so none is ever asked for here.
+  for (const id of DEFAULT_FONT_IDS)
+    await assert.rejects(fonts.resolve(PROJECT, [id]), PermanentJobError);
   assert.deepEqual([requests, queries], [[], []]);
 });
 
 test("a font that is not a validated font of the job's Project is never fetched", async (t) => {
-  const { fonts, work, requests } = await setup(t);
+  const { stage, work, requests } = await setup(t);
   for (const [project, ids] of [
     [OTHER, [FONT]],
     [PROJECT, ["018f6b6e-7c3a-7b2d-8d3e-9c0b1a2d3e4f"]],
     [PROJECT, ["../quarantine"]],
     [PROJECT, [FONT, FONT]],
-    [PROJECT, Array.from({ length: MAX_RENDER_FONTS + 1 }, (_, index) => `font-${index}`)],
+    [
+      PROJECT,
+      Array.from({ length: MAX_RENDER_FONTS + 1 }, (_, index) => FONT.slice(0, -1) + index),
+    ],
   ] as const)
-    await assert.rejects(fonts.stage(project, ids, work, signal), PermanentJobError);
+    await assert.rejects(stage(project, ids), PermanentJobError);
   assert.deepEqual([requests, await readdir(work)], [[], []]);
 });
 
@@ -115,8 +127,8 @@ test("a row that names other storage is refused before a URL is signed", async (
     { byte_size: 0 },
     { byte_size: 64 * 1024 * 1024 },
   ]) {
-    const { fonts, work, requests } = await setup(t, { row: change });
-    await assert.rejects(fonts.stage(PROJECT, [FONT], work, signal), PermanentJobError);
+    const { stage, requests } = await setup(t, { row: change });
+    await assert.rejects(stage(PROJECT, [FONT]), PermanentJobError);
     assert.deepEqual(requests, []);
   }
 });
@@ -130,8 +142,8 @@ test("changed, oversized, missing and redirected objects leave no file", async (
     { status: 500 },
     { status: 302, location: "http://169.254.169.254/" },
   ]) {
-    const { fonts, work } = await setup(t, options);
-    await assert.rejects(fonts.stage(PROJECT, [FONT], work, signal), (error: Error) => {
+    const { stage, work } = await setup(t, options);
+    await assert.rejects(stage(PROJECT, [FONT]), (error: Error) => {
       assert.equal(error.message.includes("X-Amz"), false);
       return true;
     });

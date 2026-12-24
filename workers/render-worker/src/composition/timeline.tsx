@@ -1,6 +1,7 @@
 import React from "react";
 import { UnicodeText } from "./unicode-text.js";
 import { WordCaption } from "./word-captions.js";
+import { textStyle, WithTextFaces } from "./text-faces.js";
 import {
   AbsoluteFill,
   Sequence,
@@ -11,7 +12,12 @@ import {
   staticFile,
   useCurrentFrame,
 } from "remotion";
-import type { ComponentBinding, VerifiedAsset, TimelineInput } from "../application/ports.js";
+import type {
+  ComponentBinding,
+  TextFaces,
+  TimelineInput,
+  VerifiedAsset,
+} from "../application/ports.js";
 import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
 import { pictureLayout, type ObjectFit } from "../application/picture-layout.js";
 import type { ReframeV1 } from "@editagent/domain";
@@ -26,6 +32,8 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   /** Staged file with the finished soundtrack of all clips, or null without sound. Required, so no
    * typed caller forgets it; untyped input props that miss it are drawn without sound. */
   audioMix: string | null;
+  /** Checked font files of the captions and titles (US-407). Null draws with the installed font. */
+  textFaces: TextFaces | null;
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
@@ -67,7 +75,7 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
           justifyContent: "flex-end",
           alignItems: "center",
           padding: 16,
-          fontFamily: '"DejaVu Sans", "Noto Color Emoji", sans-serif',
+          ...textStyle(p.textFaces, "captions"),
           fontSize: p.captionStyle.fontSize,
           color: p.captionStyle.color,
         }}
@@ -96,7 +104,7 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
           style={{
             backgroundColor: b.props.background,
             color: b.props.color,
-            fontFamily: '"DejaVu Sans", "Noto Color Emoji", sans-serif',
+            ...textStyle(p.textFaces, "titles"),
             fontSize: b.props.fontSize,
             alignItems: "center",
             justifyContent: "center",
@@ -167,6 +175,11 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
   );
 };
 const Layers: React.FC<TimelineCompositionProps> = (p) => (
+  <WithTextFaces faces={p.textFaces}>
+    <Picture {...p} />
+  </WithTextFaces>
+);
+const Picture: React.FC<TimelineCompositionProps> = (p) => (
   <AbsoluteFill style={{ backgroundColor: p.background }}>
     {p.audioMix != null && <Audio src={staticFile(p.audioMix)} />}
     {p.plan.clips.map((m) => (
@@ -186,6 +199,7 @@ const Layers: React.FC<TimelineCompositionProps> = (p) => (
         key={`${caption.captionId}-${caption.sourceClipId}-${i}`}
         schemaVersion="1.0.0"
         caption={caption}
+        textFaces={p.textFaces}
         width={p.plan.timing.width}
         height={p.plan.timing.height}
         frameRate={{

@@ -333,6 +333,7 @@ function world(
         sourceSha256: contentHash(input.timeline),
         analyses,
         tools: editingToolManifests().filter((m) => m.permissions.includes("timeline.propose")),
+        fonts: [],
       }),
   };
   const reply = (mode: "structured" | "tools", request: ModelRequest, signal: AbortSignal) => {

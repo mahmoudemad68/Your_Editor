@@ -81,14 +81,28 @@ PostgresToolAuthority. The output is their intersection, not permissions extract
 from descriptions or creator text. This initial substrate binds timeline-resource
 tools only. Context contract v1 accepts only the complete reviewed SDK manifests
 for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0`,
-`editing.remove-ranges@1.0.0` and `editing.select-highlights@1.0.0`, including their
-registered identity, permission set and parameter schemas. A non-timeline,
+`editing.remove-ranges@1.0.0`, `editing.select-highlights@1.0.0`,
+`editing.reframe-video@1.0.0`, `editing.add-caption@1.0.0` and
+`editing.set-font-role@1.0.0`, including their registered identity, permission set and parameter schemas. A non-timeline,
 unreviewed or altered pin rejects the entire policy deterministically with
 `invalid_policy`; mixed valid/invalid pins never return partial authority. Manifest
 descriptions and caller text do not determine resource scope. A new manifest/version
 requires explicit scope review before this allowlist grows. Empty or role-denied
 sets remain empty. There is no SDK execution or
 EditCommand in context generation. Normal ToolExecutor checks remain mandatory.
+
+## Fonts (US-407)
+
+`source.fontRoles` gives the font ID of each role (`captions`, `titles`, `keywords`, `metadata`), or
+null for the font of the renderer. `untrustedData.selection.fonts` lists the fonts that the project
+may use: ID, origin (`project` or `default`), family, scripts, weights, styles and tags. Assigned
+fonts come first, then the 124 newest fonts of the project, then the default fonts. A small budget
+omits fonts from the end, and `truncation.fonts` counts them.
+
+The rows are read in the same transaction as the timeline, and the list is part of `inputSha256`. An
+upload chooses its family name, so the name is untrusted data and is redacted like other text. File
+name, licence text, licence link, storage key and hashes are left out. The font library of US-408 can
+narrow the list later; today every validated font of the project is allowed.
 
 ## Budget, source coordinates and privacy
 
@@ -99,8 +113,8 @@ and tool margins. Future model adapters must independently verify their tokenize
 The final serialized envelope, instructions, tools, references and omission metadata
 are included in this check. If mandatory headers cannot fit, the build fails.
 
-Remaining allowance uses fixed priority shares: Timeline 20%, transcript 50%, speech
-10%, silence 5%, scenes 10%, faces 5%. Selection is deterministic and prefix-oriented;
+Remaining allowance uses fixed priority shares: Timeline 20%, transcript 45%, speech
+10%, silence 5%, scenes 10%, faces 5%, fonts 5%. Selection is deterministic and prefix-oriented;
 unused shares are not reassigned. Transcript excerpts retain original segment/word
 indices, unchanged measured microsecond intervals and confidence, in groups of at
 most 16 words. Excerpt grouping is context-only and never rewrites a transcript.
