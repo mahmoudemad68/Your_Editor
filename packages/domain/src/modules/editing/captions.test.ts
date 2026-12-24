@@ -20,6 +20,8 @@ import {
   captionHash,
   captionWordAtFrame,
   segmentCaptionWords,
+  fitCaptionWords,
+  retainedCaptionWords,
   restoreCaptionTrack,
   safeCaptionZone,
   projectTimedCaptions,
@@ -440,4 +442,60 @@ test("all bounded readability failure reasons remain typed with sanitized messag
       },
     );
   }
+});
+
+test("a word wider than a caption line is shown in parts inside its own interval", () => {
+  const url = "https://example.com/pricing/annual?ref=اشتراك",
+    words = [
+      { text: "visit", startUs: "0", endUs: "400000", confidence: 0.9 },
+      { text: url, startUs: "400000", endUs: "3400000", confidence: 0.8 },
+    ];
+  assert.throws(() => segmentCaptionWords(words, "5000000", { ...rules, maxCharacters: 18 }));
+  const fitted = fitCaptionWords(words, 18),
+    parts = fitted.slice(1);
+  assert.equal(fitted[0], words[0]);
+  assert.equal(parts.map((p) => p.text).join(""), url);
+  assert.equal(parts.length, 3);
+  assert.ok(parts.every((p) => [...p.text].length <= 18 && p.confidence === 0.8));
+  assert.deepEqual([parts[0]!.startUs, parts.at(-1)!.endUs], ["400000", "3400000"]);
+  for (const [n, part] of parts.slice(1).entries()) assert.equal(part.startUs, parts[n]!.endUs);
+  const blocks = segmentCaptionWords(fitted, "5000000", { ...rules, maxCharacters: 18 });
+  assert.deepEqual(
+    blocks.flatMap((b) => b.lines.flat()).map((w) => w.text),
+    fitted.map((w) => w.text),
+  );
+});
+test("a split never cuts a grapheme, and words that fit or have no room stay as they are", () => {
+  const family = "👨‍👩‍👧‍👦",
+    word = (text: string, endUs: string) => ({ text, startUs: "0", endUs, confidence: null });
+  assert.deepEqual(
+    fitCaptionWords([word(family.repeat(10), "2000000")], 8).map((w) => w.text),
+    [family.repeat(5), family.repeat(5)],
+  );
+  const vocalised = "مَ".repeat(12);
+  assert.deepEqual(
+    fitCaptionWords([word(vocalised, "2000000")], 8).map((w) => w.text),
+    ["مَ".repeat(6), "مَ".repeat(6)],
+  );
+  const short = [word("x".repeat(18), "2000000"), word("x".repeat(40), "39")];
+  assert.deepEqual(fitCaptionWords(short, 18), short);
+});
+test("retained words are whole words of the clips, also across a cut that removes nothing", () => {
+  const word = (n: number) => ({
+      text: `w${n}`,
+      startUs: String(n * 1000),
+      endUs: String(n * 1000 + 900),
+      confidence: null,
+    }),
+    words = Array.from({ length: 10 }, (_, n) => word(n)),
+    kept = (...clips: [bigint, bigint][]) =>
+      retainedCaptionWords(
+        words,
+        clips.map(([startUs, endUs]) => ({ startUs, endUs })),
+      ).map((w) => w.text);
+  assert.deepEqual(kept([0n, 2000n], [5000n, 6900n]), ["w0", "w1", "w5", "w6"]);
+  assert.deepEqual(kept([100n, 1899n]), []);
+  // One clip split inside w3, listed out of order.
+  assert.deepEqual(kept([3500n, 4900n], [3000n, 3500n]), ["w3", "w4"]);
+  assert.deepEqual(kept([2000n, 2000n]), []);
 });

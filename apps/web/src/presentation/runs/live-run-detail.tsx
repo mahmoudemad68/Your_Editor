@@ -3,7 +3,7 @@
 import { ArrowLeft, Ban, CircleAlert, CircleCheck, LoaderCircle, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRunEvent } from "../../agent-run-contract";
-import { agentRunStatus, type AgentRunView } from "../../contracts/agent-port";
+import { agentRunStatus, type AgentRunView, type SkippedStage } from "../../contracts/agent-port";
 import { useMessages } from "../i18n";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -13,9 +13,9 @@ import {
   isAccessDenied,
   runDate,
   runReadError,
+  runReasonText,
   runRequestError,
   stepLabel,
-  stopReasonText,
 } from "./live-run-copy";
 import { RunBadge } from "./run-badge";
 import { RunResult } from "./run-result";
@@ -234,7 +234,7 @@ export function LiveRunDetail({
             <Banner
               variant={status === "failed" ? "error" : "info"}
               title={status === "failed" ? copy.failedTitle : copy.cancelledTitle}
-              description={shown.stopReason ? stopReasonText(shown.stopReason, copy) : undefined}
+              description={runReasonText(shown, t.language)}
             >
               <Button
                 size="md"
@@ -261,6 +261,9 @@ export function LiveRunDetail({
               renderJobId={shown.execution.renderJobId}
               timelineId={shown.execution.source?.timelineId ?? null}
             />
+          )}
+          {finished && shown.skippedStages && shown.skippedStages.length > 0 && (
+            <SkippedStages skipped={shown.skippedStages} />
           )}
           <section
             aria-labelledby="run-steps"
@@ -292,6 +295,23 @@ export function LiveRunDetail({
         </>
       )}
     </div>
+  );
+}
+
+/** What the result went without. Missing captions that were asked for need attention. */
+function SkippedStages({ skipped }: { skipped: readonly SkippedStage[] }) {
+  const copy = useMessages().liveRuns;
+  const incomplete = skipped.some((s) => s.stage === "captions" && s.reason !== "not_requested");
+  return (
+    <Banner role="status" variant={incomplete ? "warning" : "info"} title={copy.skippedTitle}>
+      <ul className="mt-ui-4 grid gap-ui-4">
+        {skipped.map(({ stage, reason }) => (
+          <li key={stage} className="ui-label font-normal">
+            {`${copy.editStages[stage]}: ${copy.skipReasons[reason]}`}
+          </li>
+        ))}
+      </ul>
+    </Banner>
   );
 }
 

@@ -1,7 +1,7 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
 import { type ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
-import { AgentError, AGENT_QUEUE, AGENT_JOB_TYPE, AGENT_DEADLINE_MS } from "./contracts.js";
+import { AgentError, AGENT_QUEUE, AGENT_JOB_TYPE, AGENT_JOB_TIMEOUT_MS } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
 /** No model, prompt, scripted plan, tool input or executable module is accepted
@@ -103,6 +103,9 @@ export async function publishAgentRun(
     )
   ).rows[0];
   if (!row) return;
+  const jobs = new PostgresJobRepository(runs.pool);
+  // A delivery published by an earlier release keeps the timeout it was stored with.
+  const published = await jobs.findById(jobId(id));
   const input = {
     id,
     queueName: AGENT_QUEUE,
@@ -110,13 +113,13 @@ export async function publishAgentRun(
     idempotencyKey: `agent.run.v1.${id}`,
     payload: { runId: id, correlationId: row.correlation_id },
     subject: { kind: "project" as const, projectId: projectId(row.project_id) },
-    timeoutMs: AGENT_DEADLINE_MS,
+    timeoutMs: published?.timeoutMs ?? AGENT_JOB_TIMEOUT_MS,
     maxAttempts: 3,
     backoffBaseMs: 400,
   };
   await enqueueJob(
     {
-      jobs: new PostgresJobRepository(runs.pool),
+      jobs,
       queue,
       now: () => instant(BigInt(Date.now())),
       newAttemptId: newAgentId,
@@ -128,7 +131,7 @@ export async function publishAgentRun(
     },
     input,
   );
-  const stored = await new PostgresJobRepository(runs.pool).findById(jobId(id));
+  const stored = await jobs.findById(jobId(id));
   if (stored?.status === "Running" || stored?.status === "Retrying")
     await queue.enqueue({ ...input, id: jobId(id) });
 }

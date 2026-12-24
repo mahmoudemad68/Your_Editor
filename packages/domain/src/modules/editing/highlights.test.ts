@@ -189,6 +189,30 @@ test("the strongest hook opens the result and the rest follows in source order",
   assert.deepEqual(result, selectHighlights(source, { targetUs, maxUnits: 240, scores }));
 });
 
+test("a maximum below the tolerance caps the result and one above it changes nothing", () => {
+  const source = sourceOf(Array.from({ length: 30 }, (_, i) => ({ words: 5 + (i % 4) })));
+  const targetUs = 20n * S;
+  const scores = unitsOf(source, targetUs).map((u) => score(u.index, 50 + ((u.index * 7) % 50)));
+  const run = (maximumUs?: bigint) =>
+    selectHighlights(source, {
+      targetUs,
+      maxUnits: 240,
+      scores,
+      ...(maximumUs === undefined ? {} : { maximumUs }),
+    });
+  const free = run();
+  assertAcceptable(source, targetUs, free);
+  assert.deepEqual(run(60n * S), free);
+  const { minUs } = highlightTolerance(targetUs);
+  for (let cap = 19n * S; cap <= 22n * S; cap += 250_000n) {
+    const capped = run(cap);
+    assertAcceptable(source, targetUs, capped);
+    assert(capped.ok && capped.durationUs <= cap, `cap ${cap}`);
+  }
+  const refused = run(minUs - 1n);
+  assert(!refused.ok && refused.refusal.code === "invalid_target");
+});
+
 test("cuts use exact frames where the gap allows and exact word boundaries where it does not", () => {
   const onGrid = (time: bigint, rate = fps) => frameTime(firstFrameFrom(time, rate), rate) === time;
   const ntsc = frameRate(30000n, 1001n);

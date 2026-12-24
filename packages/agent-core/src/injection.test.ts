@@ -214,6 +214,7 @@ function world(
     requireControlledReplay() {},
     claim: async () => ({ id: run }),
     renew: async () => undefined,
+    phaseDeadline: async () => deadline,
     get: async () => view(),
     workerView: async () => view(),
     workerActor: async () => owner,
@@ -272,7 +273,7 @@ function world(
       const resumed = renderReceipt !== null;
       renderReceipt ??= id(++sequence);
       renderOutcome = "running";
-      return { receiptId: renderReceipt, resumed };
+      return { receiptId: renderReceipt, resumed, deadlineAtMs: deadline };
     },
     renderAdmission: async <T>(
       _lease: unknown,

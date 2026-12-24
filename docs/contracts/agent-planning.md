@@ -226,7 +226,8 @@ container with `NODE_ENV=test`, `EDITAGENT_RUNTIME=development` and
 `EDITAGENT_REPLAY_QUALIFICATION=isolated-v1`. It accepts bounded ephemeral stdin,
 not API planning input or a production enablement flag. Production `index.js` and
 its Docker CMD continue to run only infrastructure admission. The 120-second
-AgentRun deadline, 600-second ASR deadline and CI budgets remain unchanged.
+AgentRun deadline of the model and tool phase, the 600-second ASR deadline and the CI budgets
+remain unchanged. The render wait has its own [budget](#render-budget).
 
 The existing worker configuration boundary reads those flags once and creates an
 in-process replay permit. Core services and worker ports receive that permit;
@@ -284,6 +285,160 @@ of a long sentence are found without scanning every word, and a unit test keeps 
 known cases below 2 seconds. That is under the 5-second lease and the 10-second tool
 timeout.
 
+## Short-form runs (US-308)
+
+A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, such as
+"45-second Reel", into one plan. It uses the same queue, leases, ledgers, executor, render
+step and replay-only gate as the other runs. `EditPlan@1.2.0` belongs to range removal
+(US-309), and no configuration has version 1.2.0. Migration
+`0030_agent_short_form_outcomes.sql` adds the render deadline, the stages that were left out
+and the refusal to the private session record.
+
+### Platform presets
+
+`packages/schemas/src/platform-presets.json` holds the presets: frame size, aspect ratio,
+longest and default duration, safe zone and loudness target. The values for TikTok, Reels
+and Shorts and the loudness target come from SRS section 9. The default duration of 30
+seconds, and the whole `square` and `landscape` presets apart from their loudness target,
+are choices of this repository.
+
+A new platform is one more entry in that file. The loop, the model's reply format and the
+checks read it from there. The frame must be one that the reframe tool can make, so a new
+aspect ratio is a code change. The web app takes the platform list of the new-project wizard
+and the safe-zone guides of the editor from the same file.
+
+### Steps
+
+1. The configuration states the audience and the capabilities. The run needs
+   `highlights`, `reframe` and `render`. `remove_ranges` and `timed_captions` are optional.
+   The timeline has to hold one plain video clip without captions or a crop path.
+2. The model reads the request once and returns a platform ID from the presets or null, a
+   whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
+   message holds the request, the preferences and the preset names. It does not hold the
+   transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
+3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
+   values, the steps, and every stage that was left out with its reason.
+4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
+   narrows the 10% tolerance, so a 60-second TikTok is never longer than 60 seconds.
+5. The other tool arguments come from the plan, the frozen context and, for cleanup, the
+   pinned transcript. The model makes no tool call.
+6. Before the render the loop checks the frame, the duration and the cap of the edited
+   timeline. The render proof then binds the file to that timeline.
+
+A resumed run builds the plan again from the stored reading. If a preset changed in the
+meantime the plans differ, and the run stops with `PLAN_INVALID`.
+
+### Stages
+
+| Stage        | Tool                              | When it is left out                                                                                    |
+| ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `highlights` | `editing.select-highlights@1.0.0` | Never                                                                                                  |
+| `cleanup`    | `editing.remove-ranges@1.0.0`     | See "Cleanup" below                                                                                    |
+| `reframe`    | `editing.reframe-video@1.0.0`     | Never                                                                                                  |
+| `captions`   | `editing.add-caption@1.0.0`       | `not_requested`, `not_granted`, `no_safe_layout`, or `tool_rejected` when the tool refuses at run time |
+| `audio`      | None yet                          | Always, as `tool_unavailable`, until US-314 gives the timeline a loudness step                         |
+
+A stage that is left out never passes in silence. The run view lists it in
+`planning.skippedStages`, and the worker logs it as `agent.stage.skipped`. A reason that is
+known before the first edit is also in the plan. `tool_rejected`, `nothing_to_remove`,
+`length_limit` and `tool_limit` are known later, so they are in the view and the log only. A
+run without its captions therefore still completes, and its view says so.
+
+To connect a stage, add its step to `STAGES` in `packages/agent-core/src/short-form.ts`, its
+arguments to `shortFormStepInput`, and the tool to the plan schema and the allow-lists.
+
+### Cleanup
+
+Cleanup cuts hesitation sounds out of the selected clips with the tool of US-309, its
+permissions and its one `RemoveRanges` command per clip. The plan has one `cleanup` step
+without a clip or a range, because the clips exist only after the selection. The loop works
+out the ranges of one clip at a time and calls the tool until nothing is left to cut. Each
+call is a tool attempt of its own, with its own receipt and undo.
+
+- **What is cut.** Only sounds: `um`, `uh`, `uhm`, `erm`, `hmm`, and `ممم` with their longer
+  spellings. Words that can carry meaning stay, such as "er", "like" and `يعني`. The words come
+  from the pinned transcript, and the model has no part in the choice.
+- **Silence is never cut.** CP2 is `NOT_MET`. No range is proposed for silence, and a cut that
+  is mostly measured silence is dropped, by the same check that refuses it in a model's plan.
+- **Length.** A cut stays out when the result would fall below 90% of the planned duration,
+  when it would leave a piece shorter than one second, or when it would make the captions of
+  a clip unreadable.
+
+| Reason                 | Meaning                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `not_granted`          | The configuration has no `remove_ranges` capability                                       |
+| `evidence_unavailable` | The source has no measured silence, so nothing shows that a cut would not be silence      |
+| `language_unsupported` | The transcript is not labelled English or Arabic. "um" is a word in other languages       |
+| `nothing_to_remove`    | No hesitation can be cut                                                                  |
+| `length_limit`         | At least one more cut would make the result too short. Earlier cuts can be there          |
+| `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
+| `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
+
+### Refusals
+
+An unsupported platform or a duration above the cap stops the run with
+`CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
+reason, and `GET .../agent-runs/{runId}` returns it in `planning.refusal` as an RFC 9457
+problem that states the cap:
+
+```json
+{
+  "type": "urn:editagent:problem:duration-above-cap",
+  "title": "Duration above the platform limit",
+  "status": 422,
+  "detail": "The requested 90 seconds is above the TikTok limit of 60 seconds.",
+  "code": "duration_above_cap",
+  "platform": "tiktok",
+  "requestedDurationUs": "90000000",
+  "maximumDurationUs": "60000000"
+}
+```
+
+An unsupported platform has the type `urn:editagent:problem:platform-unsupported` and no
+cap. The response itself is 200: the platform and the duration are known only after the
+worker has read the request. The web app shows its own English or Arabic text from the
+fields, not `detail`. The worker logs the same facts as `agent.short_form.refused`.
+
+### Captions
+
+- **Long sources.** The caption command holds at most 65,536 characters, which is about five
+  minutes of speech. The tool captions the whole source when that fits, so a later edit can
+  bring back any part of it. Otherwise it captions the words that the clips keep. A clip that
+  is made longer afterwards then has no captions in the new part.
+- **Long words.** A word wider than a caption line is split into parts of about the same
+  length that never break a letter from its marks. The parts share the time of the word.
+- **What still fails.** Captions are left out as `tool_rejected` when the kept speech alone does
+  not fit one command, or when words are spoken too fast to read at 24 characters per second.
+
+### Render budget
+
+Admission, model calls and tools share the 120 seconds of `AGENT_DEADLINE_MS`. The render
+wait does not count against them. A 45-second captioned 1080x1920 final render took 326.7
+seconds ([measurement](rendering-validation.md#us-315-preview-and-final-profiles)), so no
+such run could finish inside 120 seconds.
+
+- The budget starts when the run asks for its render, and it covers the check of the output.
+  It is stored with the request, so a restarted worker does not start it again.
+- The default is 15 minutes, a little under three times the measured render.
+  `EDITAGENT_AGENT_RENDER_BUDGET_MS` sets it for the controlled worker, from 1,000 to
+  3,600,000. The render worker's own job limit still applies.
+- Cancellation ends the wait at the next heartbeat and cancels the render job.
+- A render over the budget fails the run with `DEADLINE_EXCEEDED` and the planning stop
+  reason `RENDER_BUDGET`, and its job is cancelled.
+- The `render_result` audit event has the time that the run waited in `renderWaitMs`.
+- The worker handles one run at a time. While it waits for a render, a queued run can pass
+  its own 120-second deadline and fail.
+
+### Limits
+
+- **Loudness is not enforced.** The target is in the preset and the plan. No timeline tool
+  sets it, and `render-job/1` has no field for it. The render rejects only a broken mix or a
+  silent output; see [rendering](rendering.md).
+- There is no subject track before US-207, so `fill` crops the center and `fit` shows the
+  whole picture on a blurred background.
+- The configuration allows at most eight tool calls in one short-form run. Cleanup leaves
+  room for the later stages and can therefore stop early.
+
 ## Reproducible self-tests and evidence boundaries
 
 - Build: `pnpm --filter @editagent/api... build`,
@@ -295,9 +450,10 @@ timeout.
   concurrent admission, native cache accounting, SSRF denial and unknown outcomes.
 - Real lifecycle: existing `agent-runs.integration.test.js` uses PostgreSQL,
   Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
-  tests establish no actual-media validity. Two highlight runs go through the composition
-  that agent-worker ships (`consumeControlledWorker`): one completes and one is refused.
-  No test renders a highlight cut from actual media. Linux CI additionally retains all
+  tests establish no actual-media validity. Two highlight runs and two short-form runs go
+  through the composition that agent-worker ships (`consumeControlledWorker`): one of each
+  completes and one is refused. A third short-form run covers cleanup. No test renders a
+  highlight or short-form cut from actual media. Linux CI additionally retains all
   historical AgentRun/context authorization and recovery regressions.
 - Packaged conformance: `sh infra/scripts/verify-agent-provider.sh IMAGE` runs the
   same committed cases (only import locations change) against actual deployed

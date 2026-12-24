@@ -19,8 +19,13 @@ import {
   AgentStepV1_1Schema,
   AgentExportSchema,
   AgentAuditPageSchema,
+  SkippedStageSchema,
+  RunRefusalSchema,
+  runProblem,
   type ModelAuditV1,
   type PlanningStop,
+  type RunRefusal,
+  type SkippedStage,
   LoopConfigurationSchema,
   EditPlanSchema,
   ModelAuditV1Schema,
@@ -31,7 +36,9 @@ import {
   AgentError,
   AGENT_DEADLINE_MS,
   AGENT_MAX_STEPS,
+  AGENT_RENDER_BUDGET_MS,
   assertRun,
+  checkedRenderBudget,
   checkedUuid,
   type AgentApi,
   type AgentEvent,
@@ -40,7 +47,9 @@ import {
   type AuditPage,
   type AgentExport,
 } from "./contracts.js";
+import { exportedCommand } from "./export-commands.js";
 import { checkedStepCommands } from "./step-commands.js";
+import type { StepAttempt } from "./short-form.js";
 
 type Row = {
   id: string;
@@ -66,6 +75,10 @@ type Row = {
   planning_stop_reason: PlanningStop | null;
   tool_attempts: number;
   loop_render_job_id?: string | null;
+  loop_render_started_at_ms?: string | null;
+  loop_render_deadline_at_ms?: string | null;
+  loop_skipped_stages?: SkippedStage[] | null;
+  loop_refusal?: RunRefusal | null;
 };
 export interface RunLease {
   runId: string;
@@ -112,7 +125,31 @@ const VIEW_COLUMNS = [
   "planning_stop_reason",
   "tool_attempts",
 ] as const satisfies readonly (keyof Row)[];
-type ViewRow = Pick<Row, (typeof VIEW_COLUMNS)[number] | "loop_render_job_id">;
+type LoopColumn = Extract<keyof Row, `loop_${string}`>;
+type ViewRow = Pick<Row, (typeof VIEW_COLUMNS)[number] | LoopColumn>;
+/** Bounded columns of the loop session. An infrastructure run has none. */
+const loopColumnsSql = (
+  [
+    "loop_render_job_id",
+    "loop_render_started_at_ms",
+    "loop_render_deadline_at_ms",
+    "loop_skipped_stages",
+    "loop_refusal",
+  ] satisfies LoopColumn[]
+)
+  .map(
+    (name) =>
+      `(SELECT ${name.slice("loop_".length)} FROM agent_loop_sessions WHERE run_id=r.id) AS ${name}`,
+  )
+  .join(",");
+/** Once its render is requested, a run lives until the end of the render budget. The deadline of the
+ * admission, model and tool phase no longer applies to it. */
+const deadlineOf = (row: Row): number =>
+  Number(
+    ["Rendering", "Evaluating"].includes(row.state) && row.loop_render_deadline_at_ms
+      ? row.loop_render_deadline_at_ms
+      : row.deadline_at_ms,
+  );
 const viewColumnsSql = VIEW_COLUMNS.map((column) => `r.${column}`).join(",");
 function view(row: ViewRow): AgentRunView {
   return assertRun({
@@ -143,6 +180,8 @@ function view(row: ViewRow): AgentRunView {
             stopReason: row.planning_stop_reason,
             renderJobId: row.loop_render_job_id ?? null,
             toolAttempts: row.tool_attempts,
+            ...(row.loop_skipped_stages ? { skippedStages: row.loop_skipped_stages } : {}),
+            ...(row.loop_refusal ? { refusal: runProblem(row.loop_refusal) } : {}),
           },
         }
       : {}),
@@ -192,7 +231,7 @@ export class PostgresAgentRuns implements AgentApi {
   private async locked(db: PoolClient, id: string): Promise<Row> {
     const row = (
       await db.query<Row>(
-        "SELECT r.*,(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.id=$1 FOR UPDATE OF r",
+        `SELECT r.*,${loopColumnsSql} FROM agent_runs r WHERE r.id=$1 FOR UPDATE OF r`,
         [checkedUuid(id)],
       )
     ).rows[0];
@@ -252,6 +291,14 @@ export class PostgresAgentRuns implements AgentApi {
               ? "tool_execution"
               : "runtime",
       ...(row.runtime_driver === "controlled-loop-v1" ? { model } : {}),
+      ...(kind === "render_result" && row.loop_render_started_at_ms
+        ? {
+            renderWaitMs: Math.max(
+              0,
+              Number(row.updated_at_ms) - Number(row.loop_render_started_at_ms),
+            ),
+          }
+        : {}),
     };
     if (!AgentStepEventSchema.safeParse(event).success) throw new AgentError("invalid_input");
     await db.query(
@@ -327,7 +374,7 @@ export class PostgresAgentRuns implements AgentApi {
       ]);
       const existing = (
         await db.query<Row>(
-          "SELECT r.*,(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE project_id=$1 AND actor_id=$2 AND admission_key=$3",
+          `SELECT r.*,${loopColumnsSql} FROM agent_runs r WHERE project_id=$1 AND actor_id=$2 AND admission_key=$3`,
           [project, actor, key],
         )
       ).rows[0];
@@ -394,7 +441,7 @@ export class PostgresAgentRuns implements AgentApi {
       await this.access(db, actor, project);
       const rows = (
         await db.query<ViewRow>(
-          `SELECT ${viewColumnsSql},(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
+          `SELECT ${viewColumnsSql},${loopColumnsSql} FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
           [project, limit + 1],
         )
       ).rows;
@@ -447,10 +494,8 @@ export class PostgresAgentRuns implements AgentApi {
       const now = Number(
         (await db.query<{ now: string }>(`SELECT ${clockSql} AS now`)).rows[0]!.now,
       );
-      if (Number(row.deadline_at_ms) <= now) {
-        await this.unconfirmedStep(db, row);
-        await this.unconfirmedPlanning(db, row);
-        await this.transition(db, row, "Failed", "DEADLINE_EXCEEDED");
+      if (deadlineOf(row) <= now) {
+        await this.expire(db, row);
         return null;
       }
       if (row.lease_until !== null && row.lease_until.getTime() > now) return null;
@@ -461,6 +506,42 @@ export class PostgresAgentRuns implements AgentApi {
       return { runId: id, owner, generation: row.generation };
     });
   }
+  /** The deadline of the current phase has passed. A render over its budget has its own code. */
+  private async expire(db: PoolClient, row: Row): Promise<void> {
+    await this.unconfirmedStep(db, row);
+    if (row.state === "Rendering" && row.loop_render_deadline_at_ms) {
+      row.planning_stop_reason = "RENDER_BUDGET";
+      await db.query("UPDATE agent_runs SET planning_stop_reason=$2 WHERE id=$1", [
+        row.id,
+        row.planning_stop_reason,
+      ]);
+    }
+    await this.unconfirmedPlanning(db, row);
+    await this.transition(db, row, "Failed", "DEADLINE_EXCEEDED");
+  }
+  /** Ends a run whose render is over budget, while its worker still holds it. The worker then owns
+   * the failure and may cancel the render. Every write of a lease is fenced by then. */
+  async expireRender(lease: RunLease): Promise<void> {
+    await this.tx(async (db) => {
+      const row = await this.locked(db, lease.runId);
+      const now = Number(
+        (await db.query<{ now: string }>(`SELECT ${clockSql} AS now`)).rows[0]!.now,
+      );
+      if (
+        row.state !== "Rendering" ||
+        row.generation !== lease.generation ||
+        row.lease_owner !== lease.owner ||
+        !row.loop_render_deadline_at_ms ||
+        deadlineOf(row) > now
+      )
+        throw new AgentError("fenced");
+      await this.expire(db, row);
+    });
+  }
+  /** End of the current phase. The public `deadlineAtMs` stays the admission deadline. */
+  async phaseDeadline(lease: RunLease): Promise<number> {
+    return this.tx(async (db) => deadlineOf(await this.fenced(db, lease)));
+  }
   private async fenced(db: PoolClient, lease: RunLease): Promise<Row> {
     const row = await this.locked(db, lease.runId);
     const now = Number((await db.query<{ now: string }>(`SELECT ${clockSql} AS now`)).rows[0]!.now);
@@ -470,7 +551,7 @@ export class PostgresAgentRuns implements AgentApi {
       row.lease_owner !== lease.owner ||
       row.lease_until === null ||
       row.lease_until.getTime() <= now ||
-      Number(row.deadline_at_ms) <= now
+      deadlineOf(row) <= now
     )
       throw new AgentError("fenced");
     await this.access(db, row.actor_id, row.project_id, true);
@@ -611,10 +692,46 @@ export class PostgresAgentRuns implements AgentApi {
       if (result.rowCount !== 1) throw new AgentError("conflict");
     });
   }
-  async planningStop(lease: RunLease, code: PlanningStop): Promise<void> {
+  /** Tool attempts of the run in order, by name and outcome. */
+  async stepAttempts(lease: RunLease): Promise<StepAttempt[]> {
+    return this.tx(async (db) => {
+      await this.fenced(db, lease);
+      return (
+        await db.query<StepAttempt>(
+          "SELECT tool_name AS tool,outcome FROM agent_steps WHERE run_id=$1 ORDER BY ordinal",
+          [lease.runId],
+        )
+      ).rows;
+    });
+  }
+  /** Keeps a stage that a short-form run left out after its plan was stored. The first reason
+   * stays, so a resumed run does not report it twice. */
+  async recordSkippedStage(lease: RunLease, input: SkippedStage): Promise<boolean> {
+    const skipped = SkippedStageSchema.parse(input);
+    return this.tx(async (db) => {
+      const row = await this.fenced(db, lease);
+      if (row.state !== "Executing" || !row.loop_skipped_stages) throw new AgentError("conflict");
+      if (row.loop_skipped_stages.some((s) => s.stage === skipped.stage)) return false;
+      await db.query(
+        "UPDATE agent_loop_sessions SET skipped_stages=skipped_stages||$2::jsonb WHERE run_id=$1",
+        [row.id, JSON.stringify([skipped])],
+      );
+      return true;
+    });
+  }
+  async planningStop(
+    lease: RunLease,
+    code: PlanningStop,
+    refusal: RunRefusal | null = null,
+  ): Promise<void> {
     await this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       if (row.runtime_driver !== "controlled-loop-v1") throw new AgentError("forbidden");
+      if (refusal)
+        await db.query("UPDATE agent_loop_sessions SET refusal=$2::jsonb WHERE run_id=$1", [
+          row.id,
+          JSON.stringify(RunRefusalSchema.parse(refusal)),
+        ]);
       row.planning_stop_reason = code;
       await db.query("UPDATE agent_runs SET planning_stop_reason=$2 WHERE id=$1", [row.id, code]);
       await this.unconfirmedPlanning(db, row);
@@ -754,8 +871,13 @@ export class PostgresAgentRuns implements AgentApi {
       )
         throw new AgentError("invalid_input");
       const result = await db.query(
-        "UPDATE agent_loop_sessions SET plan=$2::jsonb,plan_sha256=$3 WHERE run_id=$1 AND plan IS NULL",
-        [row.id, JSON.stringify(plan), contentHash(plan)],
+        "UPDATE agent_loop_sessions SET plan=$2::jsonb,plan_sha256=$3,skipped_stages=$4::jsonb WHERE run_id=$1 AND plan IS NULL",
+        [
+          row.id,
+          JSON.stringify(plan),
+          contentHash(plan),
+          plan.schemaVersion === "1.3.0" ? JSON.stringify(plan.skipped) : null,
+        ],
       );
       if (result.rowCount !== 1) throw new AgentError("conflict");
       await this.event(db, row, "plan_committed");
@@ -797,7 +919,12 @@ export class PostgresAgentRuns implements AgentApi {
       return result;
     });
   }
-  async beginRender(lease: RunLease): Promise<{ receiptId: string; resumed: boolean }> {
+  /** Requests the render once. The budget starts here and a restart keeps it. */
+  async beginRender(
+    lease: RunLease,
+    budgetMs: number = AGENT_RENDER_BUDGET_MS,
+  ): Promise<{ receiptId: string; resumed: boolean; deadlineAtMs: number }> {
+    checkedRenderBudget(budgetMs);
     return this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       if (row.state !== "Rendering") throw new AgentError("conflict");
@@ -808,14 +935,25 @@ export class PostgresAgentRuns implements AgentApi {
         )
       ).rows[0];
       if (!session) throw new AgentError("conflict");
-      if (session.render_receipt_id) return { receiptId: session.render_receipt_id, resumed: true };
+      if (session.render_receipt_id)
+        return {
+          receiptId: session.render_receipt_id,
+          resumed: true,
+          deadlineAtMs: deadlineOf(row),
+        };
       const receiptId = newAgentId();
-      await db.query(
-        "UPDATE agent_loop_sessions SET render_receipt_id=$2,render_outcome='running' WHERE run_id=$1",
-        [row.id, receiptId],
-      );
+      const started = (
+        await db.query<{ started: string; deadline: string }>(
+          `UPDATE agent_loop_sessions s SET render_receipt_id=$2,render_outcome='running',
+        render_started_at_ms=c.now,render_deadline_at_ms=c.now+$3::bigint FROM (SELECT ${clockSql} AS now) c
+        WHERE run_id=$1 RETURNING render_started_at_ms AS started,render_deadline_at_ms AS deadline`,
+          [row.id, receiptId, budgetMs],
+        )
+      ).rows[0]!;
+      row.loop_render_started_at_ms = started.started;
+      row.loop_render_deadline_at_ms = started.deadline;
       await this.event(db, row, "render_intent");
-      return { receiptId, resumed: false };
+      return { receiptId, resumed: false, deadlineAtMs: deadlineOf(row) };
     });
   }
   async attachRender(lease: RunLease, id: string): Promise<void> {
@@ -863,7 +1001,9 @@ export class PostgresAgentRuns implements AgentApi {
     input: unknown,
   ): Promise<StepIntent | null> {
     if (
-      !/^editing\.(trim-video|split-video|remove-ranges|select-highlights)$/.test(name) ||
+      !/^editing\.(trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption)$/.test(
+        name,
+      ) ||
       version !== "1.0.0"
     )
       throw new AgentError("invalid_input");
@@ -1180,11 +1320,8 @@ export class PostgresAgentRuns implements AgentApi {
           [id],
         )
       ).rows[0];
-      if (Number(row.deadline_at_ms) <= now) {
-        await this.unconfirmedStep(db, row);
-        await this.unconfirmedPlanning(db, row);
-        await this.transition(db, row, "Failed", "DEADLINE_EXCEEDED");
-      } else if (job?.status === "Failed" || job?.status === "Cancelled") {
+      if (deadlineOf(row) <= now) await this.expire(db, row);
+      else if (job?.status === "Failed" || job?.status === "Cancelled") {
         await this.unconfirmedStep(db, row);
         await this.unconfirmedPlanning(db, row);
         await this.transition(
@@ -1330,7 +1467,7 @@ export class PostgresAgentRuns implements AgentApi {
             receiptId: r.receipt_id,
             basisSha256: r.basis_sha256,
             resultSha256: r.result_sha256,
-            commands: r.commands.map(parseCommand),
+            commands: r.commands.map((c) => exportedCommand(parseCommand(c))),
           })),
           effects: "never_reexecute_tools",
         },

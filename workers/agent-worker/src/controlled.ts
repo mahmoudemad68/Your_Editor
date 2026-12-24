@@ -20,6 +20,9 @@ import {
   ToolRegistry,
   registerEditingTools,
   registerHighlightTools,
+  registerCaptionTools,
+  registerReframeTool,
+  ToolError,
   HIGHLIGHT_TOOL,
   PostgresCaptionEvidence,
   assertReviewedToolSurface,
@@ -36,6 +39,8 @@ export interface ControlledWorkerComposition {
   render: AgentRenderPort;
   prompts?: PromptRegistry;
   permit: ControlledReplayPermit;
+  /** How long a run waits for its render. Default: AGENT_RENDER_BUDGET_MS. */
+  renderBudgetMs?: number;
 }
 /** Library entry for explicitly invoked isolated qualification. Normal index.ts
  * never imports/selects this function, even if environment flags are injected.
@@ -59,10 +64,18 @@ export async function consumeControlledWorker(
   });
   const evidence = new PostgresCaptionEvidence(c.pool);
   const registry = registerHighlightTools(
-    registerEditingTools(new ToolRegistry(), authority),
+    // The transcript lets the cuts of a cleanup snap to words. The cost is the default.
+    registerEditingTools(new ToolRegistry(), authority, undefined, evidence),
     authority,
     evidence,
   );
+  registerCaptionTools(registry, authority, evidence);
+  // No subject track is stored before US-207. A call that names one is refused.
+  registerReframeTool(registry, authority, {
+    async read() {
+      throw new ToolError("invalid_subject");
+    },
+  });
   assertReviewedToolSurface(registry);
   // Standard output carries the qualification receipt, so rejections go to standard error.
   const logger = createServiceLogger("agent-worker", process.stderr);
@@ -78,6 +91,12 @@ export async function consumeControlledWorker(
     { name: "editing.remove-ranges", version: "1.0.0" },
   ]);
   const highlights = contextSource([HIGHLIGHT_TOOL]);
+  const shortForm = contextSource([
+    HIGHLIGHT_TOOL,
+    { name: "editing.remove-ranges", version: "1.0.0" },
+    { name: "editing.reframe-video", version: "1.0.0" },
+    { name: "editing.add-caption", version: "1.0.0" },
+  ]);
   const executor = new ToolExecutor(
     registry,
     authority,
@@ -95,7 +114,12 @@ export async function consumeControlledWorker(
     await runControlledAgentLoop(
       {
         runs,
-        source: row.configuration_version === "1.1.0" ? highlights : timedEdits,
+        source:
+          row.configuration_version === "1.3.0"
+            ? shortForm
+            : row.configuration_version === "1.1.0"
+              ? highlights
+              : timedEdits,
         evidence,
         registry,
         authority,
@@ -122,7 +146,30 @@ export async function consumeControlledWorker(
             },
             "agent.highlights.refused",
           ),
+        onShortFormRefused: (r) =>
+          logger.warn(
+            {
+              jobId: r.runId,
+              subjectId: r.projectId,
+              component: r.platform ?? "no_platform",
+              errorCode: `short_form_${r.code}`,
+              requestedDurationUs: r.requestedDurationUs,
+              maximumDurationUs: r.maximumDurationUs,
+            },
+            "agent.short_form.refused",
+          ),
+        onStageSkipped: (s) =>
+          logger.info(
+            {
+              jobId: s.runId,
+              subjectId: s.projectId,
+              stage: s.stage,
+              errorCode: `stage_${s.reason}`,
+            },
+            "agent.stage.skipped",
+          ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
+        ...(c.renderBudgetMs === undefined ? {} : { renderBudgetMs: c.renderBudgetMs }),
       },
       id,
       jobSignal,

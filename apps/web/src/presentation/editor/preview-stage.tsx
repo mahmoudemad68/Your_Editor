@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { DemoEffect } from "../../contracts/demo-panels-port";
+import type { TargetPlatform } from "../../contracts/platform-presets";
 import type { CaptionStyle } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
 import { Button, IconButton } from "../ui/button";
@@ -30,7 +31,7 @@ import {
   type TimelineClipData,
 } from "./time";
 import type { TimelineItem } from "./track-model";
-import { safeZoneLabel, type CaptionPlatform } from "./panels/caption-model";
+import { safeZoneLabel } from "./panels/caption-model";
 import { DemoCaptionOverlay, SafeZoneFrame } from "./panels/caption-preview";
 import { DemoEffectOverlay } from "./panels/demo-preview";
 
@@ -94,7 +95,7 @@ export function PreviewStage({
   captions: readonly TimelineItem[];
   captionsHidden: boolean;
   captionStyles: ReadonlyMap<string, CaptionStyle>;
-  captionPlatform?: CaptionPlatform | undefined;
+  captionPlatform?: TargetPlatform | undefined;
   highlightCaptions: boolean;
   effects?: Partial<Record<DemoEffect["kind"], DemoEffect>> | undefined;
   muted: boolean;
@@ -385,7 +386,7 @@ export function PreviewStage({
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
-          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText)}</bdi>
+          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText, language)}</bdi>
         </p>
       ) : null}
       {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}
