@@ -1,5 +1,6 @@
 // US-315: real queue, S3 and executor renders of one reel in both profiles, and a refused output.
 // US-310: the same path renders a landscape source as 9:16, following a subject track and without one.
+// US-311: and with a zoom on that crop, a caption in a project font and a ducked mix in one job.
 // US-314: and it renders real speech to a loudness target, alone and over looped music.
 // US-407: captions in a registered project font, fetched by signed URL, with an Arabic fallback.
 // The ducked mix also draws such a caption, so one job has staged fonts and a soundtrack.
@@ -220,14 +221,119 @@ async function main() {
         });
       }
     }
+    // An English-only font of the project. Its bytes are Inter, so its render has a known twin.
+    const inter = BUNDLED_FONTS.find((font) => font.id === "inter"),
+      projectFont = newId(),
+      fontKey = fontStorageKey(projectId(project), inter.sha256, "ttf"),
+      now = Date.now();
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: c.objectStorage.bucket,
+        Key: fontKey,
+        Body: await readBundledFont(inter),
+      }),
+    );
+    await pool.query(
+      `INSERT INTO fonts(id,project_id,display_filename,source_format,source_sha256,format,
+        content_sha256,byte_size,storage_key,family,weights,styles,scripts,variable,tags,validator,
+        created_at,updated_at)
+      VALUES($1,$2,'proof.ttf','ttf',$3,'ttf',$3,$4,$5,'Proof',$6,$7,$8,true,'{}','proof',$9,$9)`,
+      [
+        projectFont,
+        project,
+        inter.sha256,
+        inter.byteSize,
+        fontKey,
+        inter.metadata.weights,
+        inter.metadata.styles,
+        inter.metadata.scripts,
+        now,
+      ],
+    );
+    const loudness = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
+    /** The music bed under the whole timeline, ducked under the given voices. */
+    const withMusic = (before, speaking, separationDb) =>
+      applyCommand(
+        before,
+        AddMusic(newId(), before.id, {
+          source: { id: music.id, kind: "video", durationUs: music.durationUs },
+          clips: planMusicClips({
+            sourceStartUs: 0n,
+            sourceEndUs: BigInt(music.durationUs),
+            startUs: 0n,
+            endUs: before.composition.durationUs,
+            loop: true,
+            frameRate: before.composition.frameRate,
+            identify: newId,
+          }),
+          mix: {
+            schemaVersion: "1.0.0",
+            voiceGainDb: 0,
+            music: {
+              trackId: newId(),
+              gainDb: 0,
+              fadeInUs: "200000",
+              fadeOutUs: "1000000",
+              ducking: separationDb && {
+                separationDb,
+                attackUs: "100000",
+                releaseUs: "300000",
+                speech: speaking.map((voice) => ({
+                  assetId: voice.id,
+                  sourceSha256: voice.sha256,
+                  documentSha256: "d".repeat(64),
+                  regions: voice.speech.map(([from, to]) => ({
+                    startUs: String(from * 1000),
+                    endUs: String(to * 1000),
+                  })),
+                })),
+              },
+            },
+          },
+        }),
+      ).timeline;
+    const withFont = (before) =>
+      applyCommand(
+        before,
+        SetFontRole(newId(), before.id, { role: "captions", fontId: projectFont }),
+      ).timeline;
     const tracked = [Number(landscape.durationUs), parseSubjectTrack(landscape.track)];
     for (const [label, us, track, zoomed] of [
       ["reframe-tracked", ...tracked, false],
       ["reframe-blurred", 1000000, null, false],
       ["zoom-tracked", ...tracked, true],
     ]) {
-      const input = timeline(landscape, us, null);
-      Object.assign(input.props.timeline.composition, { width: 1920, height: 1080 });
+      // US-311 with US-314 and US-407: the zoomed render also has a caption in the project font and
+      // music that is ducked under a voice. The caption is too dark to pass for the subject.
+      const input = timeline(landscape, us, zoomed ? "Hello مرحبا" : null),
+        [voice] = voices,
+        snapshot = input.props.timeline;
+      Object.assign(snapshot.composition, { width: 1920, height: 1080 });
+      if (zoomed) {
+        input.props.captionStyle.color = "#808080";
+        const speech = newId(),
+          [clip] = snapshot.tracks[0].clips;
+        // Only the voice is heard, not the tone of the picture.
+        for (const picture of snapshot.tracks[0].clips) picture.volumeDb = -60;
+        snapshot.sources.push({ id: voice.id, kind: "video", durationUs: voice.durationUs });
+        snapshot.tracks.push({
+          id: speech,
+          timelineId: snapshot.id,
+          kind: "audio",
+          clips: [
+            {
+              ...clip,
+              id: newId(),
+              trackId: speech,
+              kind: "audio",
+              sourceId: voice.id,
+              outPoint: String(us),
+              volumeDb: 0,
+            },
+          ],
+          transitions: [],
+        });
+      }
       const before = Timeline.restore(input.props.timeline),
         command = ReframeTimeline(newId(), before.id, {
           aspect: "9:16",
@@ -265,9 +371,10 @@ async function main() {
           after,
           AddZoom(newId(), after.id, { clipId: clip.id, effectId: newId(), zoom }),
         ).timeline;
+        after = withFont(withMusic(after, [voice], 12));
       }
       input.props.timeline = after.toSnapshot();
-      const result = await run({ ...input, profile: "final" });
+      const result = await run({ ...input, profile: "final", ...(zoomed ? { loudness } : {}) });
       assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
       assert.deepEqual([result.proof.width, result.proof.height], [1080, 1920], label);
       artifacts.push({
@@ -277,38 +384,26 @@ async function main() {
         height: 1920,
         seconds: us / 1e6,
         wallMs: result.wallMs,
-        ...(zoom ? { zoom } : {}),
+        ...(zoom
+          ? {
+              zoom,
+              mix: {
+                voices: [
+                  {
+                    at: 0,
+                    speech: voice.speech
+                      .filter(([from]) => from < us / 1000)
+                      .map(([from, to]) => [from, Math.min(to, us / 1000)]),
+                  },
+                ],
+                loudness,
+                separationDb: 12,
+                music: true,
+              },
+            }
+          : {}),
       });
     }
-    // An English-only font of the project. Its bytes are Inter, so its render has a known twin.
-    const inter = BUNDLED_FONTS.find((font) => font.id === "inter"),
-      projectFont = newId(),
-      fontKey = fontStorageKey(projectId(project), inter.sha256, "ttf"),
-      now = Date.now();
-    await s3.send(
-      new PutObjectCommand({
-        Bucket: c.objectStorage.bucket,
-        Key: fontKey,
-        Body: await readBundledFont(inter),
-      }),
-    );
-    await pool.query(
-      `INSERT INTO fonts(id,project_id,display_filename,source_format,source_sha256,format,
-        content_sha256,byte_size,storage_key,family,weights,styles,scripts,variable,tags,validator,
-        created_at,updated_at)
-      VALUES($1,$2,'proof.ttf','ttf',$3,'ttf',$3,$4,$5,'Proof',$6,$7,$8,true,'{}','proof',$9,$9)`,
-      [
-        projectFont,
-        project,
-        inter.sha256,
-        inter.byteSize,
-        fontKey,
-        inter.metadata.weights,
-        inter.metadata.styles,
-        inter.metadata.scripts,
-        now,
-      ],
-    );
     const captioned = (text, captions) => {
       const input = timeline(reel, 1000000, text);
       if (captions) input.props.timeline.fontRolesV1 = { captions };
@@ -341,8 +436,7 @@ async function main() {
         ["Failed", reason, 1],
       );
     }
-    const loudness = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 },
-      mixSeconds = voices.reduce((sum, voice) => sum + voice.seconds, 0),
+    const mixSeconds = voices.reduce((sum, voice) => sum + voice.seconds, 0),
       durationUs = String(mixSeconds * 1000000);
     for (const [label, engine, separationDb] of [
       ["mix-voice", "ffmpeg", null],
@@ -365,49 +459,8 @@ async function main() {
       }));
       if (engine === "remotion") {
         const before = Timeline.restore(snapshot);
-        const command = AddMusic(newId(), before.id, {
-          source: { id: music.id, kind: "video", durationUs: music.durationUs },
-          clips: planMusicClips({
-            sourceStartUs: 0n,
-            sourceEndUs: BigInt(music.durationUs),
-            startUs: 0n,
-            endUs: BigInt(durationUs),
-            loop: true,
-            frameRate: before.composition.frameRate,
-            identify: newId,
-          }),
-          mix: {
-            schemaVersion: "1.0.0",
-            voiceGainDb: 0,
-            music: {
-              trackId: newId(),
-              gainDb: 0,
-              fadeInUs: "200000",
-              fadeOutUs: "1000000",
-              ducking: separationDb && {
-                separationDb,
-                attackUs: "100000",
-                releaseUs: "300000",
-                speech: voices.map((voice) => ({
-                  assetId: voice.id,
-                  sourceSha256: voice.sha256,
-                  documentSha256: "d".repeat(64),
-                  regions: voice.speech.map(([from, to]) => ({
-                    startUs: String(from * 1000),
-                    endUs: String(to * 1000),
-                  })),
-                })),
-              },
-            },
-          },
-        });
-        let edited = applyCommand(before, command).timeline;
-        if (fontRole)
-          edited = applyCommand(
-            edited,
-            SetFontRole(newId(), edited.id, { role: "captions", fontId: projectFont }),
-          ).timeline;
-        input.props.timeline = edited.toSnapshot();
+        const edited = withMusic(before, voices, separationDb);
+        input.props.timeline = (fontRole ? withFont(edited) : edited).toSnapshot();
       }
       assert.equal(renderEngine(input), engine, label);
       const result = await run({ ...input, loudness });

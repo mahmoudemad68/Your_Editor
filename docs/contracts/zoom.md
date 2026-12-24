@@ -41,7 +41,7 @@ The command `AddZoom` has `schemaVersion` 7. A document that contains a zoom has
 
 The renderer evaluates the zoom at the integer source time of each composition frame, in the same composition for the preview and the final profile. The two therefore show the same picture at different sizes. A clip with a zoom always renders with Remotion. The FFmpeg renderer refuses it with `UnsupportedRenderFeatureError`.
 
-`workers/render-worker/src/infrastructure/zoom.test.ts` lays the real composition out without a browser at the start, the middle and the end of a zoom. `tools/render/integration.mjs` measures the pixels of a rendered zoom on a tracked crop, and runs in CI only.
+`workers/render-worker/src/infrastructure/zoom.test.ts` lays the real composition out without a browser at the start, the middle and the end of a zoom. `tools/render/integration.mjs` measures the pixels of a rendered zoom on a tracked crop, and runs in CI only. The same job draws a caption in a project font, which has to keep its place and size, and plays music that is ducked under a voice.
 
 ## Tool
 
