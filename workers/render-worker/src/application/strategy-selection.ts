@@ -1,5 +1,12 @@
 import { Timeline, frameTime } from "@editagent/domain";
 import type { IRenderStrategy, RenderInput } from "./ports.js";
+/** A renderer was asked for something it cannot show. It refuses instead of leaving it out. */
+export class UnsupportedRenderFeatureError extends Error {
+  constructor(readonly feature: "reframe") {
+    super(`Unsupported render feature: ${feature}.`);
+    this.name = "UnsupportedRenderFeatureError";
+  }
+}
 /** Conservative supported subset. Unsupported features retain the Remotion implementation. */
 export function renderEngine(input: RenderInput): "ffmpeg" | "remotion" {
   if (input.compositionId !== "TimelineV1" || input.props.timeline.captionsV1?.length)
