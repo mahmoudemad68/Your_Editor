@@ -35,9 +35,11 @@ import {
   AgentRunSchema,
   AgentRunListV1Schema,
   AgentExportSchema,
+  type EditPlanV1_3,
   type HighlightScoresV1,
   type LoopConfiguration,
   type LoopConfigurationV1,
+  type ShortFormReading,
 } from "@editagent/schemas";
 import {
   qualificationModel,
@@ -51,12 +53,15 @@ import {
   highlightLines,
   highlightModel,
   highlightTranscript,
+  shortFormConfiguration,
 } from "./fixtures/highlight-run.test.js";
 import {
   CommandBus,
   Timeline,
   userId,
   applyCommand,
+  parseCommand,
+  renderDimensions,
   type TimelineSnapshot,
 } from "@editagent/domain";
 import {
@@ -410,8 +415,7 @@ test(
                   audioPresent: true,
                   videoCodec: "h264",
                   audioCodec: "aac",
-                  width: 320,
-                  height: 180,
+                  ...renderDimensions(s.composition, "final"),
                   frameRate: { numerator: "25", denominator: "1" },
                   validation: "render_worker_ffprobe_v1",
                 };
@@ -1002,11 +1006,12 @@ test(
              * sources, executor and queue consumer. Only the model and the renderer are passed in. */
             const runThroughWorker = async (
               f: Awaited<ReturnType<typeof fixture>>,
-              targetDurationUs: string,
+              config: LoopConfiguration,
+              reading?: ShortFormReading,
             ) => {
-              const { model, requests } = highlightModel(f.snapshot),
+              const { model, requests } = highlightModel(f.snapshot, reading),
                 { render, starts } = await compose(f, model),
-                run = await enable(f, model, highlightConfiguration(targetDurationUs)),
+                run = await enable(f, model, config),
                 stop = new AbortController();
               const { consumeControlledWorker } = (await import(
                 pathToFileURL(
@@ -1064,7 +1069,10 @@ test(
               async () => {
                 const f = await highlightFixture(),
                   targetUs = 20_000_000,
-                  { id, result, requests, renders } = await runThroughWorker(f, String(targetUs));
+                  { id, result, requests, renders } = await runThroughWorker(
+                    f,
+                    highlightConfiguration(String(targetUs)),
+                  );
                 assert.deepEqual(
                   [result.state, result.stopReason, result.checkpoint],
                   ["Completed", null, 1],
@@ -1236,7 +1244,10 @@ test(
               "US-307 an impossible highlight duration stops in the real agent-worker without a model call or an edit",
               async () => {
                 const f = await highlightFixture(),
-                  { id, result, requests, renders } = await runThroughWorker(f, "300000000");
+                  { id, result, requests, renders } = await runThroughWorker(
+                    f,
+                    highlightConfiguration("300000000"),
+                  );
                 assert.deepEqual(
                   [result.state, result.planning?.stopReason, result.checkpoint],
                   ["Failed", "CAPABILITY_UNAVAILABLE", 0],
@@ -1252,6 +1263,87 @@ test(
                       .rowCount,
                     0,
                   );
+                assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+              },
+            );
+            await loopTest.test(
+              "US-308 a short-form run through the real agent-worker stores one plan and three undoable steps",
+              async () => {
+                const f = await highlightFixture(),
+                  { id, result, renders } = await runThroughWorker(
+                    f,
+                    shortFormConfiguration("A 30-second Reel about pricing"),
+                    { platform: "reels", durationSeconds: 30, captions: true, framing: "fill" },
+                  );
+                assert.deepEqual(
+                  [result.state, result.stopReason, result.checkpoint, renders],
+                  ["Completed", null, 3, 1],
+                );
+                const { snapshot, state_sha256 } = await storedTimeline(f),
+                  { width, height, durationUs } = snapshot.composition;
+                assert.deepEqual([width, height], [1080, 1920]);
+                assert(Math.abs(Number(durationUs) - 30_000_000) <= 3_000_000, durationUs);
+                assert.equal(Timeline.restore(snapshot).captionsV1.length, 1);
+                const { plan } = (
+                  await pool.query<{ plan: EditPlanV1_3 }>(
+                    "SELECT plan FROM agent_loop_sessions WHERE run_id=$1",
+                    [id],
+                  )
+                ).rows[0]!;
+                assert.deepEqual(
+                  [plan.schemaVersion, plan.constraints.platform, plan.skipped],
+                  [
+                    "1.3.0",
+                    "reels",
+                    [
+                      { stage: "cleanup", reason: "tool_unavailable" },
+                      { stage: "audio", reason: "tool_unavailable" },
+                    ],
+                  ],
+                );
+                const steps = (
+                  await pool.query<{ tool_name: string; outcome: string; commands: unknown[] }>(
+                    "SELECT tool_name,outcome,commands FROM agent_steps WHERE run_id=$1 ORDER BY ordinal",
+                    [id],
+                  )
+                ).rows;
+                assert.deepEqual(
+                  steps.map((s) => [s.tool_name, s.outcome]),
+                  [
+                    ["editing.select-highlights", "succeeded"],
+                    ["editing.reframe-video", "succeeded"],
+                    ["editing.add-caption", "succeeded"],
+                  ],
+                );
+                const page = await runs.export(owner, f.project, id, undefined, 100);
+                assert(AgentExportSchema.safeParse(page).success);
+                assert.equal(page.nextCursor, null);
+                assert.equal(
+                  contentHash(replayAgentCommands(f.snapshot, [page]).toSnapshot()),
+                  state_sha256,
+                );
+                const bus = new CommandBus(Timeline.restore(f.snapshot));
+                for (const { commands } of steps)
+                  for (const command of commands) bus.apply(parseCommand(command));
+                assert.equal(contentHash(bus.timeline.toSnapshot()), state_sha256);
+                while (bus.canUndo) bus.undo();
+                assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
+              },
+            );
+            await loopTest.test(
+              "US-308 a duration above the platform cap stops in the real agent-worker without an edit",
+              async () => {
+                const f = await highlightFixture(),
+                  { result, requests, renders } = await runThroughWorker(
+                    f,
+                    shortFormConfiguration("A two-minute Reel"),
+                    { platform: "reels", durationSeconds: 120, captions: true, framing: "fill" },
+                  );
+                assert.deepEqual(
+                  [result.state, result.planning?.stopReason, result.checkpoint],
+                  ["Failed", "CAPABILITY_UNAVAILABLE", 0],
+                );
+                assert.deepEqual([requests, renders], [1, 0]);
                 assert.equal((await storedTimeline(f)).state_sha256, f.hash);
               },
             );

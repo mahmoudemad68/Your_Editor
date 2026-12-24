@@ -1,4 +1,4 @@
-/** US-307 fixture for the PostgreSQL highlight run: a constructed interview, its analysis document
+/** US-307 and US-308 fixture for the PostgreSQL highlight and short-form runs: a constructed interview, its analysis document
  * and a synthetic cassette. No reply was recorded from a provider and none is language
  * understanding. Replies go through the real replay port and the real validators. */
 import { createHash } from "node:crypto";
@@ -13,7 +13,13 @@ import {
   type ModelRequest,
   type ProviderCapabilities,
 } from "@editagent/agent-core";
-import type { EditPlanV1_1, HighlightScoresV1, LoopConfigurationV1_1 } from "@editagent/schemas";
+import type {
+  EditPlanV1_1,
+  HighlightScoresV1,
+  LoopConfigurationV1_1,
+  LoopConfigurationV1_3,
+  ShortFormReading,
+} from "@editagent/schemas";
 import { qualificationCapabilities } from "./agent-loop-provider.test.js";
 
 /** One sentence each, with the relevance, clarity and hook score in the cassette. */
@@ -96,14 +102,28 @@ export const highlightConfiguration = (targetDurationUs: string): LoopConfigurat
     maxOutputTokens: 1024,
   },
 });
+export const shortFormConfiguration = (request: string): LoopConfigurationV1_3 => ({
+  schemaVersion: "1.3.0",
+  creator: { request, preferences: "", creativity: "balanced" },
+  requiredCapabilities: ["highlights", "reframe", "timed_captions", "render"],
+  analysisRequirement: "transcript",
+  shortForm: { audience: "owners of small food shops" },
+  limits: {
+    maxIterations: 8,
+    maxTools: 4,
+    reservedTokens: 2_000_000,
+    reservedCostMicros: 0,
+    maxOutputTokens: 1024,
+  },
+});
 const capabilities: ProviderCapabilities = {
   ...qualificationCapabilities,
   modelId: "highlight-replay",
   contextWindow: 131_072,
 };
 
-/** Answers the plan request and every scoring request. `requests` counts what was asked. */
-export function highlightModel(snapshot: TimelineSnapshot) {
+/** Answers the plan or reading request and every scoring request. `requests` counts them. */
+export function highlightModel(snapshot: TimelineSnapshot, reading?: ShortFormReading) {
   let requests = 0;
   const structured = (request: ModelRequest, signal: AbortSignal) => {
     requests++;
@@ -159,7 +179,12 @@ export function highlightModel(snapshot: TimelineSnapshot) {
       {
         mode: "structured",
         requestSha256: requestHash("structured", request),
-        reply: { text: null, structured: message.task ? scores() : plan(), calls: [] },
+        reply: {
+          text: null,
+          structured:
+            message.task === "read_short_form_request" ? reading : message.task ? scores() : plan(),
+          calls: [],
+        },
         syntheticUsage: { inputTokens: 17, outputTokens: 23 },
       },
     ]).structured(request, signal);

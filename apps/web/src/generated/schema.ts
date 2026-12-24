@@ -2480,7 +2480,9 @@ export interface operations {
                         name:
                           | "editing.trim-video"
                           | "editing.split-video"
-                          | "editing.select-highlights";
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -2616,7 +2618,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim, split and select-highlights command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned command receipts. The caption command of a short-form run holds the spoken words with their times. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2981,7 +2983,9 @@ export interface operations {
                         name:
                           | "editing.trim-video"
                           | "editing.split-video"
-                          | "editing.select-highlights";
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -3181,6 +3185,100 @@ export interface operations {
                             startUs: string;
                             endUs: string;
                             fragments: unknown[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 4;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "ReframeTimeline";
+                          payload: {
+                            /** @enum {string} */
+                            aspect: "9:16" | "1:1" | "16:9";
+                            clips: {
+                              clipId: string;
+                              effectId: string;
+                              reframe: {
+                                /** @enum {string} */
+                                schemaVersion: "1.0.0";
+                                /** @enum {string} */
+                                aspect: "9:16" | "1:1" | "16:9";
+                                source?: {
+                                  width: number;
+                                  height: number;
+                                };
+                                segments: {
+                                  startUs: string;
+                                  endUs: string;
+                                  /** @enum {string} */
+                                  layout: "track" | "center" | "blur";
+                                  keyframes: {
+                                    atUs: string;
+                                    x: number;
+                                    y: number;
+                                  }[];
+                                }[];
+                              };
+                            }[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 2;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "AddTimedCaption";
+                          payload: {
+                            caption: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              id: string;
+                              createdBy: string;
+                              assetId: string;
+                              sourceSha256: string;
+                              sourceDurationUs: string;
+                              evidence: {
+                                /** @enum {string} */
+                                kind: "media-analysis" | "human-timed";
+                                documentSha256: string;
+                                version: string;
+                              };
+                              style: {
+                                color: string;
+                                background: string;
+                                highlight: string;
+                                outline: string;
+                                outlinePx: number;
+                                shadowPx: number;
+                                /** @enum {string} */
+                                font: "DejaVu Sans";
+                                fontSize: number;
+                                /** @enum {string} */
+                                direction: "auto" | "ltr" | "rtl";
+                                /** @enum {string} */
+                                preset: "vertical" | "square" | "landscape";
+                                marginPermille: number;
+                              };
+                              rules: {
+                                maxCharacters: number;
+                                maxLines: number;
+                                maxCharactersPerSecond: number;
+                                minDurationUs: string;
+                              };
+                              blocks: {
+                                startUs: string;
+                                endUs: string;
+                                lines: {
+                                  text: string;
+                                  startUs: string;
+                                  endUs: string;
+                                  confidence: number | null;
+                                }[][];
+                              }[];
+                            };
                           };
                         }
                     )[];
