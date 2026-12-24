@@ -117,6 +117,12 @@ words, excessive speed or impossible layout are refused rather than truncated.
 Source-domain input is bounded to 60 minutes, 36,000 words, 2,000 blocks, 16 caption
 tracks. The unchanged Tool SDK additionally bounds serialized command size to
 65,536 characters and canonical JSON to 1 MiB; oversized tool requests fail.
+
+The caption tool works around two of these limits before it fails. A word wider than a
+line is split into parts of similar length at grapheme boundaries, and the parts share the
+interval of the word. A source whose captions do not fit one command, or that has speech
+outside the clips with no readable layout, gets captions only for the words that its clips
+keep. The blocks then hold those words, not the whole source.
 The existing production renderer's 30-minute/frame/resource admission is retained;
 60-minute domain tests do not claim a 60-minute production render qualification.
 
