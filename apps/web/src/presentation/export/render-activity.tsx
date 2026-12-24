@@ -49,7 +49,7 @@ export function renderStatus(status: EditorRender["status"], locale: ExportLocal
   };
 }
 
-/** The renderer finished these files, but the output check refused them. */
+/** Mostly files that the renderer finished and the output check refused. */
 const failureCopy = {
   render_output_size_invalid: "failedSize",
   render_output_container_invalid: "failedContainer",
@@ -58,6 +58,7 @@ const failureCopy = {
   render_output_duration_invalid: "failedDuration",
   render_output_streams_invalid: "failedStreams",
   render_output_loudness_invalid: "failedLoudness",
+  render_text_glyphs_missing: "failedGlyphs",
   render_failed: "failedReason",
 } as const satisfies Record<EditorRenderFailure, keyof ReturnType<typeof exportCopy>>;
 
