@@ -23,7 +23,8 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   durationInFrames: number;
   plan: TimelinePlan;
   assets: VerifiedAsset[];
-  /** Staged file with the finished soundtrack of all clips, or null without sound. */
+  /** Staged file with the finished soundtrack of all clips, or null without sound. Required, so no
+   * typed caller forgets it; untyped input props that miss it are drawn without sound. */
   audioMix: string | null;
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
@@ -167,7 +168,7 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
 };
 const Layers: React.FC<TimelineCompositionProps> = (p) => (
   <AbsoluteFill style={{ backgroundColor: p.background }}>
-    {p.audioMix !== null && <Audio src={staticFile(p.audioMix)} />}
+    {p.audioMix != null && <Audio src={staticFile(p.audioMix)} />}
     {p.plan.clips.map((m) => (
       <React.Fragment key={m.clip.id}>
         <Sequence from={m.from} durationInFrames={m.durationInFrames} name={m.clip.id}>
