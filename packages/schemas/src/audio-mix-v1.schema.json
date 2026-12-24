@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/audio-mix-v1.schema.json",
+  "title": "Audio mix 1.0.0",
+  "description": "Voice level, music bed and ducking (US-314). Pure data. The domain additionally validates time bounds, region order, the music track and speech sources, and the total number of regions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "voiceGainDb", "music"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0.0"
+    },
+    "voiceGainDb": {
+      "type": "number",
+      "minimum": -60,
+      "maximum": 12
+    },
+    "music": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["trackId", "gainDb", "fadeInUs", "fadeOutUs", "ducking"],
+          "properties": {
+            "trackId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "gainDb": {
+              "type": "number",
+              "minimum": -60,
+              "maximum": 12
+            },
+            "fadeInUs": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+              "maxLength": 10
+            },
+            "fadeOutUs": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+              "maxLength": 10
+            },
+            "ducking": {
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["separationDb", "attackUs", "releaseUs", "speech"],
+                  "properties": {
+                    "separationDb": {
+                      "type": "number",
+                      "minimum": 12,
+                      "maximum": 40
+                    },
+                    "attackUs": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+                      "maxLength": 10
+                    },
+                    "releaseUs": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+                      "maxLength": 10
+                    },
+                    "speech": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 16,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["assetId", "sourceSha256", "documentSha256", "regions"],
+                        "properties": {
+                          "assetId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                            "minLength": 36,
+                            "maxLength": 36
+                          },
+                          "sourceSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$",
+                            "minLength": 64,
+                            "maxLength": 64
+                          },
+                          "documentSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$",
+                            "minLength": 64,
+                            "maxLength": 64
+                          },
+                          "regions": {
+                            "type": "array",
+                            "maxItems": 700,
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["startUs", "endUs"],
+                              "properties": {
+                                "startUs": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+                                  "maxLength": 10
+                                },
+                                "endUs": {
+                                  "type": "string",
+                                  "pattern": "^(0|[1-9][0-9]{0,9})$(?![\\s\\S])",
+                                  "maxLength": 10
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

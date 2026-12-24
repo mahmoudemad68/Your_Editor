@@ -16,6 +16,9 @@ import {
   deserializeProject,
   AddTimedCaption,
   ReframeTimeline,
+  AddMusic,
+  SetAudioMix,
+  planMusicClips,
   planReframe,
   proposeRangeRemoval,
   parseSubjectTrack,
@@ -332,6 +335,134 @@ function document(kind = "video") {
   });
   return JSON.parse(serializeProject(p, t));
 }
+test("US-314 mix documents validate as 1.4.0 and are rejected by every older schema", () => {
+  const names = [
+    "project",
+    "project-v1_1",
+    "project-v1_3",
+    "project-v1_4",
+    "reframe-v1",
+    "audio-mix-v1",
+    "edit-command",
+    "edit-command-v2",
+    "edit-command-v3",
+    "edit-command-v4",
+    "edit-command-v5",
+    "edit-history-v1_1",
+    "edit-history-v1_2",
+    "edit-history-v1_3",
+    "edit-history-v1_4",
+  ];
+  const schemas = Object.fromEntries(
+    names.map((name) => [
+      name,
+      JSON.parse(
+        readFileSync(
+          new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url),
+          "utf8",
+        ),
+      ),
+    ]),
+  );
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema(
+    Object.values(schemas),
+  );
+  const accepts = (name, value) => ajv.validate(schemas[name].$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText());
+  const project = Project.create(projectId(id(1)), "Mixed project", userId(id(2)), 0n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: frameRate(25n, 1n), durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const mix = {
+    schemaVersion: "1.0.0",
+    voiceGainDb: 0,
+    music: {
+      trackId: id(9),
+      gainDb: -6.5,
+      fadeInUs: "0",
+      fadeOutUs: "1000000",
+      ducking: {
+        separationDb: 18,
+        attackUs: "100000",
+        releaseUs: "400000",
+        speech: [
+          {
+            assetId: id(4),
+            sourceSha256: "a".repeat(64),
+            documentSha256: "b".repeat(64),
+            regions: [{ startUs: "0", endUs: "2000000" }],
+          },
+        ],
+      },
+    },
+  };
+  valid("audio-mix-v1", mix);
+  const add = AddMusic(id(11), t.id, {
+      source: { id: id(10), kind: "audio", durationUs: "3000000" },
+      clips: planMusicClips({
+        sourceStartUs: 0n,
+        sourceEndUs: 3000000n,
+        startUs: 0n,
+        endUs: 8000000n,
+        loop: true,
+        frameRate: frameRate(25n, 1n),
+        identify: (n) => id(20 + n),
+      }),
+      mix,
+    }),
+    set = SetAudioMix(id(12), t.id, { mix: { ...mix, voiceGainDb: 3 } });
+  const bus = new CommandBus(t);
+  bus.apply(captionCommand(t));
+  for (const command of [add, set]) {
+    valid("edit-command-v5", command);
+    for (const older of ["", "-v2", "-v3", "-v4"])
+      assert.equal(accepts(`edit-command${older}`, command), false);
+    bus.apply(command);
+  }
+  const json = JSON.parse(serializeProject(project, bus.timeline)),
+    history = JSON.parse(bus.serializeHistory());
+  assert.deepEqual([json.schemaVersion, history.schemaVersion], ["1.4.0", "1.4.0"]);
+  valid("project-v1_4", json);
+  valid("edit-history-v1_4", history);
+  for (const [name, schemaVersion] of [
+    ["project", 1],
+    ["project-v1_1", "1.1.0"],
+    ["project-v1_3", "1.3.0"],
+  ]) {
+    assert.equal(accepts(name, json), false);
+    assert.equal(accepts(name, { ...json, schemaVersion }), false);
+  }
+  for (const schemaVersion of ["1.1.0", "1.2.0", "1.3.0"])
+    assert.equal(
+      accepts(`edit-history-v${schemaVersion.slice(0, 3).replace(".", "_")}`, {
+        ...history,
+        schemaVersion,
+      }),
+      false,
+    );
+  assert.deepEqual(
+    deserializeProject(JSON.stringify(json)).timeline.toSnapshot(),
+    bus.timeline.toSnapshot(),
+  );
+  // The schema and the domain refuse the same unsafe or out-of-range settings.
+  for (const change of [
+    (m) => (m.filter = "volume=20"),
+    (m) => (m.voiceGainDb = 12.5),
+    (m) => (m.music.ducking.separationDb = 11),
+    (m) => (m.music.fadeInUs = "01"),
+    (m) => (m.music.ducking.speech = []),
+    (m) => delete m.music.ducking.releaseUs,
+  ]) {
+    const bad = structuredClone(set);
+    change(bad.payload.mix);
+    assert.equal(accepts("edit-command-v5", bad), false);
+    assert.throws(() => parseCommand(bad));
+  }
+});
 test("project.json schema agrees with all five canonical track variants and domain round-trip", () => {
   for (const kind of ["video", "overlay", "graphics", "caption", "audio"]) {
     const d = document(kind);
