@@ -72,6 +72,67 @@ def noisy_png(seed=NOISY_PIXEL_SEED, trailing=b""):
     return png(image_data=zlib.compress(rows, 1), size=(200, 200), trailing=trailing)
 
 
+# The same as PROJECTION_ONLY, but legal in the scans of jpeg().
+JPEG_PROJECTION_ONLY = b"mo\x83ck:\x90//recording@frame/"
+# The random image data of noisy_jpeg() that forms "scheme://user@" in the projection.
+NOISY_JPEG_SEED = 361
+JPEG_START = b"\xff\xd8"
+JPEG_END = b"\xff\xd9"
+
+
+def jpeg_segment(marker, payload):
+    return bytes((0xFF, marker)) + struct.pack(">H", len(payload) + 2) + payload
+
+
+JPEG_QUANTIZATION = jpeg_segment(0xDB, b"\0" + b"\1" * 64)
+
+
+def jpeg_huffman(table, symbols=bytes((7, 6, 5, 4, 3, 2, 1))):
+    """Codes 0, 10, 110 and so on. With their values, each fills exactly one byte."""
+    counts = b"\1" * len(symbols) + bytes(16 - len(symbols))
+    return jpeg_segment(0xC4, bytes((table,)) + counts + symbols)
+
+
+def jpeg_frame(width, height=8, sampling=0x11, precision=8, components=1):
+    header = struct.pack(">BHHB", precision, height, width, components)
+    return jpeg_segment(
+        0xC0, header + b"".join(bytes((i + 1, sampling, 0)) for i in range(components))
+    )
+
+
+JPEG_TABLES = (JPEG_QUANTIZATION, jpeg_huffman(0x00), jpeg_huffman(0x10))
+JPEG_SCAN = jpeg_segment(0xDA, b"\1\1\0\0\x3f\0")
+
+
+def jpeg(data, *extra, tables=JPEG_TABLES, frame=None, scan=JPEG_SCAN, end=JPEG_END):
+    """A gray JPEG whose image data is `data`, of which every 64 bytes are one block.
+
+    Bytes above 0xFD are not legal in it. Without a frame, zeros fill the last block.
+    """
+    if frame is None:
+        data = data.ljust(-(-len(data) // 64) * 64, b"\0")
+        frame = jpeg_frame(len(data) // 8)
+    return b"".join((JPEG_START, *extra, *tables, frame, scan, data, end))
+
+
+# 33 by 17 pixels in color with 4:2:0 sampling, written by libjpeg-turbo.
+COLOR_JPEG = base64.b64decode(
+    "/9j/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6j"
+    "q62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSk"
+    "pKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAARACEDASIAAhEBAxEB/8QAGAABAQEBAQAA"
+    "AAAAAAAAAAAAAAECAwT/xAAuEAABAwEDCQkBAAAAAAAAAAABAAIRMQMSISJBUWFxgbHB4TNDUlNy"
+    "c5GS0fD/xAAYAQADAQEAAAAAAAAAAAAAAAAAAQMCBP/EABoRAQACAwEAAAAAAAAAAAAAAAARQTFh"
+    "8EL/2gAMAwEAAhEDEQA/AMyWHJiAJvAZqTH9RJDCQQ0GkRsUDi4EgzjGynJR1y8dGYzMY9EZCiXT"
+    "Mm7R0aqqscSC5xbd05uGFELSS5oDo1YqSSSMoY12cUVJJftPMtPjqit4+M/Z34izHQpC21Xb+a0O"
+    "79k8ERO+0l47blZVHqPNLPtd4RFtWnlRESdj/9k="
+)
+
+
+def noisy_jpeg(seed=NOISY_JPEG_SEED, size=64 * 1024):
+    source = random.Random(seed)
+    return jpeg(bytes(source.choices(range(0xFE), k=size)))
+
+
 def archive(name, body):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
@@ -585,6 +646,305 @@ class ArtifactAuditRegression(unittest.TestCase):
         budget = [module.MAX_PNG_PIXEL_BYTES]
         self.assertFalse(accepted(bytes(40 * 1024 * 1024), budget))
         self.assertLess(module.MAX_PNG_PIXEL_BYTES - budget[0], 5 * 1024 * 1024)
+
+    def test_random_jpeg_without_credentials_passes(self):
+        for label, payload in (
+            ("random", noisy_jpeg()),
+            ("crafted", jpeg(JPEG_PROJECTION_ONLY)),
+        ):
+            with self.subTest(pixels=label):
+                self.assert_passes("frame.jpeg", payload)
+                self.assert_passes("trace.zip", archive("resources/0123", payload))
+                # The same bytes outside a JPEG are still reported.
+                report = self.assert_blocked("frame.jpeg", b"\n" + payload)
+                self.assertEqual(
+                    [(f["detector"], f["scanPath"]) for f in report["findings"]],
+                    [("url_userinfo", "ascii_projection")],
+                )
+        for seed in range(5):
+            with self.subTest(seed=seed):
+                self.assert_passes("frame.jpeg", noisy_jpeg(seed))
+
+    def test_jpeg_metadata_credentials_are_found(self):
+        uri = URI.encode()
+        xmp = (
+            b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta><rdf:li>%s</rdf:li></x:xmpmeta>"
+        )
+        exif = b"Exif\0\0II*\0\x08\0\0\0"
+        cases = {
+            "comment": (0xFE, uri),
+            "exif": (0xE1, exif + uri),
+            "exif utf-16-le": (0xE1, exif + URI.encode("utf-16-le")),
+            "exif utf-16-be": (0xE1, exif + URI.encode("utf-16-be")),
+            "xmp": (0xE1, xmp % uri),
+            "icc profile": (0xE2, b"ICC_PROFILE\0\1\1" + uri),
+            "photoshop": (0xED, b"Photoshop 3.0\0" + uri),
+            "private segment": (0xEF, uri),
+            "projection only": (0xFE, PROJECTION_ONLY),
+        }
+        for label, (marker, content) in cases.items():
+            segment = jpeg_segment(marker, content)
+            clean = noisy_jpeg()
+            scan = clean.index(JPEG_SCAN)
+            for place, payload in (
+                ("first", clean[:2] + segment + clean[2:]),
+                ("before the scan", clean[:scan] + segment + clean[scan:]),
+            ):
+                with self.subTest(segment=label, place=place):
+                    report = self.assert_blocked(
+                        "frame.jpeg", payload, redacted=(URI, USERINFO)
+                    )
+                    self.assertGreater(report["db_credentials"], 0)
+                    self.assertEqual(
+                        {finding["detector"] for finding in report["findings"]},
+                        {"url_userinfo"},
+                    )
+                    self.assertIn(
+                        "jpeg_metadata_projection",
+                        {finding["scanPath"] for finding in report["findings"]},
+                    )
+
+    def test_jpeg_metadata_gets_every_check(self):
+        for secret, known in (
+            (KNOWN, (KNOWN,)),
+            ("password=fake-audit-value", ()),
+            ("Bearer fake-audit-value", ()),
+        ):
+            for encoding in ("utf-8", "utf-16-le"):
+                with self.subTest(known=bool(known), encoding=encoding):
+                    segment = jpeg_segment(0xFE, (" " + secret).encode(encoding))
+                    payload = JPEG_START + segment + noisy_jpeg()[2:]
+                    self.assert_blocked("frame.jpeg", payload, known, (secret,))
+
+    def test_jpeg_trailing_data_is_found(self):
+        for label, trailing in (
+            ("plain", URI.encode()),
+            ("utf-16-le", URI.encode("utf-16-le")),
+            ("projection only", PROJECTION_ONLY),
+            ("second image", jpeg(b"", jpeg_segment(0xFE, URI.encode()))),
+        ):
+            with self.subTest(trailing=label):
+                self.assert_blocked(
+                    "frame.jpeg",
+                    noisy_jpeg() + b"\n" + trailing,
+                    redacted=(URI, USERINFO, "recording@frame"),
+                )
+
+    def test_jpeg_image_data_is_still_checked(self):
+        for label, pixels, known in (
+            ("plain url", URI.encode(), ()),
+            ("utf-16 url", URI.encode("utf-16-le"), ()),
+            ("known secret", KNOWN.encode(), (KNOWN,)),
+            ("assignment", b"password=fake-audit-value", ()),
+            ("split assignment", b"pass\x83word=\x90fake-audit-value", ()),
+        ):
+            with self.subTest(pixels=label):
+                # A match that the image data explains does not hide the others.
+                payload = jpeg(JPEG_PROJECTION_ONLY + b"\n" + pixels)
+                self.assert_blocked(
+                    "frame.jpeg", payload, known, (URI, USERINFO, "fake-audit-value")
+                )
+
+    def test_malformed_jpeg_keeps_every_check(self):
+        # The image data is the same as in a passing image. Only validity decides.
+        data = JPEG_PROJECTION_ONLY.ljust(64, b"\0") + bytes(64)
+        valid = jpeg(data)
+        self.assert_passes("frame.jpeg", valid)
+        quantization, dc, ac = JPEG_TABLES
+        color = jpeg_segment(0xDA, b"\3\1\0\2\0\3\0\0\x3f\0")
+        block, last_block = data[:64], data[64:]
+        same_component = struct.pack(">BHHB", 8, 8, 8, 3) + b"\1\x11\0" * 3
+
+        def tables(*replacement):
+            return jpeg(data, tables=replacement)
+
+        cases = {
+            "no end": valid[:-2],
+            "half an end": valid[:-1],
+            "truncated": valid[:-70],
+            "truncated, then ended": valid[:-3] + JPEG_END,
+            "one block short": valid[:-66] + JPEG_END,
+            "one byte long": valid[:-2] + b"\0" + JPEG_END,
+            "one block long": valid[:-2] + bytes(64) + JPEG_END,
+            "unused level code": jpeg(
+                b"\x83" + data[1:63],
+                tables=(quantization, jpeg_huffman(0x00, b"\7"), ac),
+                frame=jpeg_frame(8),
+            ),
+            "unused coefficient code": jpeg(data[:-1] + b"\xfe"),
+            "marker in the scan": jpeg(data[:-2] + b"\xff\xfe"),
+            "second scan": valid[:-2] + JPEG_SCAN + data + JPEG_END,
+            "no start": b"\xff\xd9" + valid[2:],
+            "byte between segments": valid[:2] + b"\0" + valid[2:],
+            "segment prefix": valid[:2] + b"\0\xfe\0\2" + valid[2:],
+            "segment length": valid[:2] + b"\xff\xfe\0\1" + valid[2:],
+            "segment past the end": valid[:2] + b"\xff\xfe\xff\xff" + valid[2:],
+            "unknown segment": jpeg(data, jpeg_segment(0xC8, b"")),
+            "progressive": valid.replace(b"\xff\xc0", b"\xff\xc2"),
+            "no frame": jpeg(data, frame=b""),
+            "two frames": jpeg(data, jpeg_frame(16)),
+            "zero width": jpeg(data, frame=jpeg_frame(0)),
+            "zero height": jpeg(data, frame=jpeg_frame(16, 0)),
+            "too wide": jpeg(data, frame=jpeg_frame(17)),
+            "too high": jpeg(data, frame=jpeg_frame(16, 9)),
+            "too small": jpeg(data, frame=jpeg_frame(8)),
+            "largest size": jpeg(data, frame=jpeg_frame(65535, 65535)),
+            "12 bits": jpeg(data, frame=jpeg_frame(16, precision=12)),
+            "no sampling": jpeg(data, frame=jpeg_frame(16, sampling=0x01)),
+            "sampling above 4": jpeg(data, frame=jpeg_frame(16, sampling=0x51)),
+            "two components": jpeg(
+                data,
+                frame=jpeg_frame(8, components=2),
+                scan=jpeg_segment(0xDA, b"\2\1\0\2\0\0\x3f\0"),
+            ),
+            "same component": jpeg(
+                block * 3,
+                frame=jpeg_segment(0xC0, same_component),
+                scan=jpeg_segment(0xDA, b"\3" + b"\1\0" * 3 + b"\0\x3f\0"),
+            ),
+            "frame without its scan": jpeg(data, frame=jpeg_frame(8, components=3)),
+            "scan without its frame": jpeg(data, scan=color),
+            "too many blocks": jpeg(
+                data.ljust(12 * 64, b"\0"),
+                frame=jpeg_frame(16, 16, 0x22, components=3),
+                scan=color,
+            ),
+            "scan count": jpeg(data, scan=jpeg_segment(0xDA, b"\2\1\0\0\x3f\0")),
+            "long scan header": jpeg(
+                data, scan=jpeg_segment(0xDA, b"\1\1\0\0\0\x3f\0")
+            ),
+            "other component": jpeg(data, scan=jpeg_segment(0xDA, b"\1\2\0\0\x3f\0")),
+            "partial spectrum": jpeg(data, scan=jpeg_segment(0xDA, b"\1\1\0\0\x3e\0")),
+            "missing level table": jpeg(
+                data, scan=jpeg_segment(0xDA, b"\1\1\x10\0\x3f\0")
+            ),
+            "missing coefficient table": jpeg(
+                data, scan=jpeg_segment(0xDA, b"\1\1\1\0\x3f\0")
+            ),
+            "coefficient past the block": jpeg(
+                data[:33],
+                tables=(quantization, dc, jpeg_huffman(0x10, b"\x17\x16")),
+                frame=jpeg_frame(8),
+            ),
+            "no quantization": tables(dc, ac),
+            "16-bit quantization": tables(
+                *JPEG_TABLES, jpeg_segment(0xDB, b"\x10" + b"\1" * 64)
+            ),
+            "zero quantization": tables(jpeg_segment(0xDB, bytes(65)), dc, ac),
+            "short quantization": tables(
+                quantization, jpeg_segment(0xDB, b"\1"), dc, ac
+            ),
+            "no code table": tables(quantization, dc),
+            "repeated code table": tables(quantization, dc, ac, ac),
+            "code table number": tables(quantization, dc, ac, jpeg_huffman(0x02)),
+            "short code table": tables(
+                quantization, dc, ac, jpeg_segment(0xC4, b"\1\1")
+            ),
+            "too many codes": tables(
+                quantization, dc, ac, jpeg_segment(0xC4, b"\1\3" + bytes(18))
+            ),
+            "level of 12 bits": tables(quantization, dc, ac, jpeg_huffman(1, b"\x0c")),
+            "coefficient of 11 bits": tables(
+                quantization, dc, ac, jpeg_huffman(0x11, b"\x0b")
+            ),
+            "run without a coefficient": tables(
+                quantization, dc, ac, jpeg_huffman(0x11, b"\x10")
+            ),
+            "restart without an interval": jpeg(
+                block + b"\xff\xd0" + last_block, frame=jpeg_frame(16)
+            ),
+            "interval length": jpeg(data, jpeg_segment(0xDD, b"\0\0\2")),
+        }
+        interval = jpeg_segment(0xDD, b"\0\1")
+        for label, scan in (
+            ("no restart", data),
+            ("missing interval", block),
+            ("restart number", block + b"\xff\xd1" + last_block),
+            ("restart position", data[:32] + b"\xff\xd0" + data[32:]),
+            ("late restart", block + b"\xff\xd0" + last_block + b"\xff\xd1"),
+        ):
+            cases[label] = jpeg(scan, interval, frame=jpeg_frame(16))
+        for label, payload in cases.items():
+            with self.subTest(damage=label):
+                report = self.assert_blocked(
+                    "frame.jpeg", payload, redacted=("recording@frame",)
+                )
+                self.assertEqual(
+                    {(f["detector"], f["scanPath"]) for f in report["findings"]},
+                    {("url_userinfo", "ascii_projection")},
+                )
+
+    def test_legal_jpeg_scans_are_exempt(self):
+        block = JPEG_PROJECTION_ONLY.ljust(64, b"\0")
+        color = jpeg_segment(0xDA, b"\3\1\0\2\0\3\0\0\x3f\0")
+        restarts = b"".join(
+            block + bytes((0xFF, 0xD0 + index % 8)) for index in range(9)
+        )
+        cases = {
+            "gray with any sampling": jpeg(block, frame=jpeg_frame(8, sampling=0x22)),
+            "4:4:4": jpeg(block * 3, frame=jpeg_frame(8, components=3), scan=color),
+            "restarts": jpeg(
+                restarts + block,
+                jpeg_segment(0xDD, b"\0\1"),
+                frame=jpeg_frame(80),
+            ),
+            "short last interval": jpeg(
+                block * 2 + b"\xff\xd0" + block,
+                jpeg_segment(0xDD, b"\0\2"),
+                frame=jpeg_frame(24),
+            ),
+        }
+        for label, payload in cases.items():
+            with self.subTest(scan=label):
+                self.assert_passes("frame.jpeg", payload)
+
+    def test_real_jpeg_scan_is_checked_to_its_last_bit(self):
+        module = load_audit()
+        end = len(COLOR_JPEG) - 2
+
+        def spans(raw, budget=1024):
+            return module.jpeg_image_data(raw, [budget])
+
+        start = COLOR_JPEG.index(b"\xff\xda") + 14
+        self.assertEqual(spans(COLOR_JPEG), [(start, end)])
+        self.assertEqual(spans(COLOR_JPEG, end - start), [(start, end)])
+        self.assertEqual(spans(COLOR_JPEG, end - start - 1), [])
+        # Padding must be ones.
+        self.assertEqual(COLOR_JPEG[end - 1] & 1, 1)
+        padding = COLOR_JPEG[: end - 1] + bytes((COLOR_JPEG[end - 1] ^ 1,)) + JPEG_END
+        self.assertEqual(spans(padding), [])
+        for size in range(end):
+            self.assertEqual(spans(COLOR_JPEG[:size]), [])
+            if size >= start:
+                self.assertEqual(spans(COLOR_JPEG[:size] + JPEG_END), [])
+
+    def test_jpeg_scan_ends_with_its_last_block(self):
+        module = load_audit()
+        # Codes of one bit, so ones, also those past the end, are blocks of two bits.
+        table = module.jpeg_huffman_table(1, b"\2" + bytes(15), b"\7\0")
+        for data, units, complete in (
+            (b"\xff\0", 3, True),
+            (b"\xff\0", 4, True),
+            (b"\xff\0", 5, False),
+            (b"\xff\0\xff\0", 5, True),
+            (b"\xff\0\xff\0", 4, False),
+            (b"", 1, False),
+        ):
+            with self.subTest(data=data, units=units):
+                self.assertEqual(
+                    module.is_complete_scan(data, [(table, table)], units), complete
+                )
+
+    def test_jpeg_scans_share_a_size_limit(self):
+        frames = io.BytesIO()
+        with zipfile.ZipFile(frames, "w") as z:
+            z.writestr("resources/1", noisy_jpeg())
+            z.writestr("resources/2", noisy_jpeg())
+        self.assert_passes("trace.zip", frames.getvalue())
+        report = self.audit_with_limit(
+            "MAX_JPEG_SCAN_BYTES", 100_000, frames.getvalue()
+        )
+        self.assertEqual(report, [("url_userinfo", "ascii_projection")])
 
     def test_unreadable_png_compressed_chunks_fail_closed(self):
         packed = zlib.compress(b"synthetic comment")
