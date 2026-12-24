@@ -1244,6 +1244,26 @@ async function retriedLibrary(t: TestContext) {
   assert.ok(screen.getByText("Probing video streams"));
   return library;
 }
+/** Answers each Job read by hand, with the state from when it was requested. */
+function heldSnapshots(library: ReturnType<typeof silentLibrary>) {
+  const answers: (() => void)[] = [];
+  const held = { active: 0, most: 0, answer: async () => {} };
+  library.durable.snapshot = (_project, _id, signal) => {
+    held.most = Math.max(held.most, ++held.active);
+    const { job } = library.durable;
+    return new Promise<InspectionJob>((resolve, reject) => {
+      answers.push(() => resolve(job));
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }).finally(() => held.active--);
+  };
+  held.answer = async () => {
+    assert.ok(answers.length, "a Job read is waiting");
+    for (const answer of answers.splice(0)) answer();
+    await library.settle();
+  };
+  return held;
+}
+
 test("a recovered retry whose row read fails once is read again without an event", async (t) => {
   const library = await retriedLibrary(t);
   try {
@@ -1314,6 +1334,109 @@ test("an owed row read outlives an older answer, an outage and a failed reconnec
     assert.ok(!screen.queryByRole("alert"));
     await library.advance(MAX_JOB_SILENCE_MS * 4);
     assert.equal(library.reads.rows, 4);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("a reconnect during the previous reconnect's follow-up still reads an ended Job once", async (t) => {
+  const ended: InspectionJob = { ...RUNNING, status: "Failed", reason: "processing_failed" };
+  const library = silentLibrary(t, { item: FAILED_ROW, job: ended });
+  try {
+    await library.settle();
+    const held = heldSnapshots(library);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await library.settle();
+    await library.connection("interrupted");
+    await library.connection("reconcile");
+    await library.advance(300);
+    assert.equal(library.reads.jobs, 2);
+    await held.answer();
+    assert.equal(library.reads.jobs, 3, "the first reconnect's follow-up is under way");
+
+    await library.connection("interrupted");
+    // Retried elsewhere during the outage. No timer watches an ended Job.
+    library.durable.job = { ...RUNNING, jobId: "job-2", createdAt: "2", updatedAt: "2" };
+    await library.connection("reconcile");
+    await library.advance(300);
+    assert.equal(library.reads.jobs, 3);
+    await held.answer();
+    assert.equal(library.reads.jobs, 4, "the latest open gets its own read");
+    await held.answer();
+    assert.ok(screen.getByText("Probing video streams"));
+    await library.advance(JOB_SILENCE_MS - 1);
+    assert.equal(library.reads.jobs, 4);
+    assert.equal(held.most, 1);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("a follow-up that has not started when the stream closes waits for the next open", async (t) => {
+  const ended: InspectionJob = { ...RUNNING, status: "Failed", reason: "processing_failed" };
+  const library = silentLibrary(t, { item: FAILED_ROW, job: ended });
+  try {
+    await library.settle();
+    const held = heldSnapshots(library);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await library.settle();
+    await library.connection("interrupted");
+    await library.connection("reconcile");
+    await library.advance(300);
+    await library.connection("interrupted");
+    await held.answer();
+    await library.advance(MAX_JOB_SILENCE_MS);
+    assert.equal(library.reads.jobs, 2, "nothing is read during the outage");
+    library.durable.job = { ...RUNNING, jobId: "job-2", createdAt: "2", updatedAt: "2" };
+    await library.connection("reconcile");
+    await library.advance(300);
+    assert.equal(library.reads.jobs, 3);
+    await held.answer();
+    assert.ok(screen.getByText("Probing video streams"));
+    assert.equal(library.reads.jobs, 3);
+    assert.equal(held.most, 1);
+  } finally {
+    library.view.unmount();
+  }
+});
+
+test("a reconnect read cut off by a changed window is made in the next one", async (t) => {
+  const other: LibraryItem = { ...PENDING, id: "other", displayFilename: "other.mp4" };
+  let rows: LibraryItem[] = [FAILED_ROW, other];
+  const jobs: Record<string, InspectionJob> = {
+    media: { ...RUNNING, status: "Failed", reason: "processing_failed" },
+    other: { ...RUNNING, jobId: "job-other" },
+  };
+  const requested: string[] = [];
+  let hold = false;
+  const library = silentLibrary(t, {
+    list: async () => ({ ok: true, data: rows }),
+    snapshot: (_project, id, signal) => {
+      requested.push(id);
+      const job = jobs[id]!;
+      if (!hold) return Promise.resolve(job);
+      return new Promise((_resolve, reject) =>
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }),
+      );
+    },
+  });
+  try {
+    await library.settle();
+    await library.connection("interrupted");
+    jobs.media = { ...RUNNING, jobId: "job-2", createdAt: "2", updatedAt: "2" };
+    await library.connection("reconcile");
+    requested.length = 0;
+    hold = true;
+    await library.advance(250);
+    assert.deepEqual(requested.sort(), ["media", "other"]);
+    hold = false;
+    requested.length = 0;
+    // The other row leaves the window, which ends every read of the old one.
+    rows = [FAILED_ROW, { ...ITEM, id: "other", displayFilename: "other.mp4" }];
+    fireEvent.click(screen.getByRole("button", { name: "Refresh library" }));
+    await library.settle();
+    assert.ok(screen.getByText("Probing video streams"));
+    assert.deepEqual(requested, ["media"]);
   } finally {
     library.view.unmount();
   }

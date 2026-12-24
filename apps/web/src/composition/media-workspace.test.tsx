@@ -412,7 +412,9 @@ async function liveDetail(
     offline: false,
     unavailable: false,
     held: undefined as Promise<void> | undefined,
+    snapshot: undefined as (() => Promise<InspectionJob>) | undefined,
     reads: 0,
+    jobReads: 0,
   };
   const workspace = {
     ...sample,
@@ -446,7 +448,13 @@ async function liveDetail(
         ],
       }),
     },
-    jobs: { snapshot: async () => live.job, retry: async () => live.job },
+    jobs: {
+      snapshot: async () => {
+        live.jobReads++;
+        return live.snapshot?.() ?? live.job;
+      },
+      retry: async () => live.job,
+    },
   };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const view = render(
@@ -545,6 +553,45 @@ test("source details recover a retry whose row read fails once after a lost term
     assert.ok(screen.getByText("Ready"));
     await live.advance(MAX_JOB_SILENCE_MS * 4);
     assert.equal(live.reads, reads + 2, "an answered row is not read again");
+  } finally {
+    live.unmount();
+  }
+});
+
+test("source details read an ended Job once for the latest of two reconnects", async (t) => {
+  const live = await liveDetail(t, {
+    row: { inspectionStatus: "failed", validationStatus: "pending" },
+    job: { status: "Failed", reason: "processing_failed" },
+  });
+  try {
+    await live.advance(0);
+    const answers: (() => void)[] = [];
+    live.snapshot = () => {
+      const { job } = live;
+      return new Promise((resolve) => answers.push(() => resolve(job)));
+    };
+    live.interrupt();
+    live.reopen();
+    await live.advance(300);
+    assert.equal(live.jobReads, 2);
+    // Two more opens while that read is under way, the second during its follow-up.
+    live.interrupt();
+    live.reopen();
+    await live.advance(300);
+    answers.shift()!();
+    await live.advance(0);
+    assert.equal(live.jobReads, 3);
+    live.interrupt();
+    live.job = { ...live.job, jobId: "job-2", status: "Running", createdAt: "2", updatedAt: "2" };
+    live.reopen();
+    await live.advance(300);
+    answers.shift()!();
+    await live.advance(0);
+    assert.equal(live.jobReads, 4);
+    answers.shift()!();
+    await live.advance(0);
+    assert.ok(screen.getByText("Probing"));
+    assert.equal(live.jobReads, 4);
   } finally {
     live.unmount();
   }

@@ -9,12 +9,13 @@ import { readSignal, SilenceTimer } from "./silence";
 const UNMATCHED_EVENT_DELAY_MS = 500;
 const INITIAL_DISCOVERY_BACKOFF_MS = 2_000;
 const MAX_DISCOVERY_BACKOFF_MS = 30_000;
-type ReadMode = "unsampled" | "unbound" | "silent" | "all";
+type ReadMode = "unsampled" | "unbound" | "silent" | "reconnect" | "all";
+/** `connection` is the one its latest snapshot request started under, once there is one. */
+type Flight = { read: Promise<void>; connection?: AbortSignal };
 type InspectionWindow = {
   key: string;
   controller: AbortController;
-  /** Each read, with the connection it started under. */
-  inFlight: Map<string, { read: Promise<void>; connection: AbortSignal }>;
+  inFlight: Map<string, Flight>;
   discoveryPending: Set<string>;
   backoff: Map<string, { delay: number; nextReadAt: number }>;
   silence: Map<string, SilenceTimer>;
@@ -82,6 +83,8 @@ export function useLibraryInspection(
   const observed = useRef<InspectionWindow | null>(null);
   // Aborted while the stream is interrupted. A listener that joins an open stream hears nothing.
   const connection = useRef(new AbortController());
+  // The latest connection each source still has to be read under.
+  const owed = useRef(new Map<string, AbortSignal>());
   const sampled = useRef(new Set<string>());
   const known = useRef<Readonly<Record<string, InspectionJob>>>({});
   const sourceByJob = useRef(new Map<string, string>());
@@ -104,18 +107,18 @@ export function useLibraryInspection(
       const current = observed.current;
       if (!api || !current?.key) return;
       const { signal } = current.controller;
-      const { signal: connected } = connection.current;
-      if (mode === "all") current.backoff.clear();
-      const snapshot = (entry: string, id: string) =>
-        queue
-          .run(signal, async () =>
-            // A silent read that was still queued when the stream closed is left to the reconnect.
-            mode === "silent" && connected.aborted
-              ? known.current[id]!
-              : api.snapshot(projectId, id, readSignal(signal)),
-          )
+      if (mode === "all" || mode === "reconnect") current.backoff.clear();
+      const snapshot = (entry: string, id: string, mode: ReadMode, flight: Flight) => {
+        const { signal: connected } = connection.current;
+        return queue
+          .run(signal, async () => {
+            // One of these that was still queued when the stream closed is left to the next open.
+            if ((mode === "silent" || mode === "reconnect") && connected.aborted) return undefined;
+            flight.connection = connection.current.signal;
+            return api.snapshot(projectId, id, readSignal(signal));
+          })
           .then((job) => {
-            if (signal.aborted) return;
+            if (signal.aborted || job === undefined) return;
             sampled.current.add(entry);
             if (job) {
               current.backoff.delete(entry);
@@ -137,38 +140,26 @@ export function useLibraryInspection(
               : INITIAL_DISCOVERY_BACKOFF_MS;
             current.backoff.set(entry, { delay, nextReadAt: Date.now() + delay });
           });
-      for (const entry of current.key.split(",")) {
-        const id = entry.split(":")[0]!;
-        if (
-          (only !== undefined && id !== only) ||
-          (mode === "unsampled" && sampled.current.has(entry)) ||
-          (mode === "unbound" &&
-            (Object.hasOwn(known.current, id) ||
-              (current.backoff.get(entry)?.nextReadAt ?? 0) > Date.now()))
-        )
-          continue;
-        const inFlight = current.inFlight.get(entry);
-        // A read from before a reconnect may have missed what the interruption hid.
-        const outdated = mode === "all" && inFlight?.connection !== connected;
-        if (inFlight && ((mode !== "unbound" && !outdated) || current.discoveryPending.has(entry)))
-          continue;
-
-        // An earlier read may have started before job creation. Wait for it and check once
-        // more if it found no job or is outdated. Only an event batch or a reconnect can
-        // schedule this follow-up.
+      };
+      const isOwed = (id: string) => {
+        const { signal: connected } = connection.current;
+        return !connected.aborted && owed.current.get(id) === connected;
+      };
+      const start = (entry: string, id: string, mode: ReadMode) => {
         const before = known.current[id];
-        let request: Promise<void>;
-        if (inFlight) {
-          current.discoveryPending.add(entry);
-          request = inFlight.read.then(async () => {
-            if (!signal.aborted && (outdated || !Object.hasOwn(known.current, id)))
-              await snapshot(entry, id);
-          });
-        } else {
-          request = snapshot(entry, id);
-        }
-        const tracked = request.finally(() => {
-          if (current.inFlight.get(entry)?.read !== tracked) return;
+        const flight: Flight = { read: Promise.resolve() };
+        const inFlight = current.inFlight.get(entry);
+        // An earlier read may have started before job creation. Wait for it and check once
+        // more if it found no job. Only an event batch can schedule this follow-up.
+        if (inFlight) current.discoveryPending.add(entry);
+        const request = inFlight
+          ? inFlight.read.then(async () => {
+              if (!signal.aborted && !Object.hasOwn(known.current, id))
+                await snapshot(entry, id, mode, flight);
+            })
+          : snapshot(entry, id, mode, flight);
+        flight.read = request.finally(() => {
+          if (current.inFlight.get(entry) !== flight) return;
           current.inFlight.delete(entry);
           current.discoveryPending.delete(entry);
           watchSilence(
@@ -178,8 +169,33 @@ export function useLibraryInspection(
             known.current[id] !== before,
             connection.current.signal.aborted,
           );
+          // A window that has ended leaves the read owed, for the next window with this source.
+          if (signal.aborted) return;
+          // A read from before the latest open may have missed what the interruption hid. If the
+          // stream has closed again, the next open asks for the read itself.
+          if (isOwed(id) && flight.connection !== owed.current.get(id))
+            start(entry, id, "reconnect");
+          else owed.current.delete(id);
         });
-        current.inFlight.set(entry, { read: tracked, connection: connected });
+        current.inFlight.set(entry, flight);
+      };
+      for (const entry of current.key.split(",")) {
+        const id = entry.split(":")[0]!;
+        if (
+          (only !== undefined && id !== only) ||
+          (mode === "unsampled" && sampled.current.has(entry) && !isOwed(id)) ||
+          (mode === "unbound" &&
+            (Object.hasOwn(known.current, id) ||
+              (current.backoff.get(entry)?.nextReadAt ?? 0) > Date.now()))
+        )
+          continue;
+        if (mode === "all" || mode === "reconnect") owed.current.set(id, connection.current.signal);
+        if (
+          current.inFlight.has(entry) &&
+          (mode !== "unbound" || current.discoveryPending.has(entry))
+        )
+          continue;
+        start(entry, id, mode);
       }
     },
     [api, projectId, queue, record],
@@ -190,6 +206,7 @@ export function useLibraryInspection(
     sourceByJob.current.clear();
     setJobs(known.current);
     sampled.current.clear();
+    owed.current.clear();
     setSampledIds(new Set());
     setRetrying(null);
     setError(null);
@@ -209,7 +226,7 @@ export function useLibraryInspection(
         for (const timer of observed.current?.silence.values() ?? []) timer.resume();
         if (connected) {
           clearTimeout(reconnect);
-          reconnect = setTimeout(() => readWindow("all"), 250);
+          reconnect = setTimeout(() => readWindow("reconnect"), 250);
         }
         connected = true;
       },

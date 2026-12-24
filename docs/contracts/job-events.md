@@ -125,6 +125,9 @@ Reads without news back off to one every 30 seconds, and an event restores the 5
 When a snapshot finds that an active Job has ended, the pages owe a read of the row, also if
 the cached row looks final because it still shows an earlier failure. The same backoff repeats
 that read until one that began after the finding is answered, or access to the project ends.
+Each open of the stream owes every source in view one snapshot that starts under it. If a read
+from before that open is under way, one follow-up runs when it ends. If the stream has closed
+by then, the next open asks instead.
 A snapshot whose sequence equals the known one is accepted when it is terminal or has a
 newer `updatedAt`, because an event dropped before numbering leaves the sequence unchanged.
 
