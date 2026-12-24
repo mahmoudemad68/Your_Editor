@@ -60,14 +60,7 @@ export class MediaInspectionJobs {
     return this.jobs.latest(media);
   }
   async retry(actor: UserId, project: ProjectId, media: MediaAssetId, correlation: string) {
-    // The established media read predicate provides non-disclosure before role checks.
-    await this.details.execute(actor, project, media);
-    const loaded = await this.projects.findById(project);
-    if (!loaded || !loaded.project.isListed() || loaded.project.roleOf(actor) === null) {
-      throw new ProjectNotFoundError();
-    }
-    if (!["owner", "editor"].includes(loaded.project.roleOf(actor)!))
-      throw new ProjectForbiddenError("Only an Owner or Editor can retry an inspection.");
+    await this.authorizeRetry(actor, project, media, "an inspection");
     const previous = await this.jobs.latest(media);
     if (!previous || !["Failed", "Cancelled"].includes(previous.status))
       throw new InspectionRetryConflict();
@@ -83,13 +76,7 @@ export class MediaInspectionJobs {
     media: MediaAssetId,
     correlation: string,
   ) {
-    // The same non-disclosing read predicate as the inspection retry, before the role check.
-    const source = await this.details.execute(actor, project, media);
-    const loaded = await this.projects.findById(project);
-    const role = loaded?.project.isListed() ? loaded.project.roleOf(actor) : null;
-    if (role === null) throw new ProjectNotFoundError();
-    if (role !== "owner")
-      throw new ProjectForbiddenError("Only an Owner can retry the preview preparation.");
+    const source = await this.authorizeRetry(actor, project, media, "the preview preparation");
     const previous = await this.jobs.latestDerivation(media);
     if (
       source.validation.status !== "validated" ||
@@ -98,5 +85,21 @@ export class MediaInspectionJobs {
     )
       throw new DerivationRetryConflict();
     return this.jobs.retryDerivation(project, media, previous.jobId, correlation);
+  }
+  /** One rule for every retry of a source's processing: its Owner and Editors. */
+  private async authorizeRetry(
+    actor: UserId,
+    project: ProjectId,
+    media: MediaAssetId,
+    work: string,
+  ) {
+    // The established media read predicate provides non-disclosure before role checks.
+    const source = await this.details.execute(actor, project, media);
+    const loaded = await this.projects.findById(project);
+    const role = loaded?.project.isListed() ? loaded.project.roleOf(actor) : null;
+    if (role === null) throw new ProjectNotFoundError();
+    if (!["owner", "editor"].includes(role))
+      throw new ProjectForbiddenError(`Only an Owner or Editor can retry ${work}.`);
+    return source;
   }
 }

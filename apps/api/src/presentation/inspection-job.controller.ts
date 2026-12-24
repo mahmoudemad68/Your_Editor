@@ -111,7 +111,7 @@ export class InspectionJobController {
       "Queue a successor of the latest failed/cancelled derivation. History remains immutable.",
   })
   @ApiCreatedResponse({ type: DerivationJobDto })
-  @ApiForbiddenResponse({ description: "Only the project Owner can retry." })
+  @ApiForbiddenResponse({ description: "Viewer cannot retry." })
   @ApiConflictResponse({ description: "No failed/cancelled derivation is eligible." })
   async retryDerivation(
     @Param("projectId") project: string,

@@ -3923,7 +3923,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Only the project Owner can retry. */
+      /** @description Viewer cannot retry. */
       403: {
         headers: {
           [name: string]: unknown;

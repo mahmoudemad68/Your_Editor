@@ -62,13 +62,17 @@ function harness() {
     },
   } as unknown as JobQueue;
   const pool = {
-    async query(sql: string, [key]: [string]) {
+    async query(sql: string, [key, type]: [string, string?]) {
       const all = [...rows.values()];
       const job = sql.includes("WHERE id = $1")
         ? rows.get(key)
         : [...all]
             .reverse()
-            .find((row) => !all.some((next) => next.idempotencyKey?.endsWith(`.after.${row.id}`)));
+            .find(
+              (row) =>
+                row.jobType === type &&
+                !all.some((next) => next.idempotencyKey?.endsWith(`.after.${row.id}`)),
+            );
       return {
         rows: job
           ? [
@@ -164,7 +168,7 @@ function validated(asset: MediaAsset) {
   }).recordValidation("cd".repeat(32), null, NOW);
 }
 
-test("derivation job: the read and the retry disclose nothing and only the owner can retry", async () => {
+test("derivation job: the read and the retry disclose nothing and share the inspection roles", async () => {
   const ledger = harness();
   const projects = new InMemoryProjectRepository(),
     media = new InMemoryMediaAssetRepository();
@@ -252,9 +256,27 @@ test("derivation job: the read and the retry disclose nothing and only the owner
         assert.equal((await call(existing, actor, project, asset)).status, status, label);
       }
     }
-    for (const actor of [EDITOR, VIEWER])
-      assert.equal((await call("derivation/retry", actor)).status, 403);
-    assert.equal((await call("derivation/retry", OWNER, PROJECT, UNCHECKED)).status, 409);
+    // The role matrix of the inspection retry. No inspection has failed here, so an allowed role
+    // passes the role check and gets 409 there, as it does for the unchecked source.
+    for (const [actor, status] of [
+      [OWNER, 409],
+      [EDITOR, 409],
+      [VIEWER, 403],
+      [STRANGER, 404],
+    ] as const) {
+      const label = `${actor} ${status}`;
+      assert.equal(
+        (await call("inspection/retry", actor, PROJECT, UNCHECKED)).status,
+        status,
+        label,
+      );
+      assert.equal(
+        (await call("derivation/retry", actor, PROJECT, UNCHECKED)).status,
+        status,
+        label,
+      );
+    }
+    assert.equal((await call("derivation/retry", VIEWER)).status, 403);
     assert.equal(ledger.queued.length, 0, "a refused retry queues nothing");
 
     const accepted = await call("derivation/retry", OWNER);
@@ -265,9 +287,23 @@ test("derivation job: the read and the retry disclose nothing and only the owner
     assert.equal(ledger.queued.length, 1);
     assert.equal(JSON.parse((await call("derivation-job", OWNER)).body).job.jobId, successor.jobId);
 
-    const again = await call("derivation/retry", OWNER);
-    assert.equal(again.status, 409, "refused while the successor is active");
+    for (const actor of [OWNER, EDITOR])
+      assert.equal(
+        (await call("derivation/retry", actor)).status,
+        409,
+        "refused while the successor is active",
+      );
     assert.equal(ledger.queued.length, 1);
+
+    const ended = ledger.put(101, "Failed");
+    const byEditor = await call("derivation/retry", EDITOR);
+    assert.equal(byEditor.status, 201, "an editor can retry as well");
+    assert.equal(ledger.queued.length, 2);
+    assert.ok(
+      ledger.rows
+        .get((JSON.parse(byEditor.body) as { jobId: string }).jobId)!
+        .idempotencyKey!.endsWith(`.after.${ended.id}`),
+    );
   } finally {
     await app.close();
   }

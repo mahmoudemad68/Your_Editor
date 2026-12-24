@@ -413,7 +413,6 @@ test(
         "UPDATE media_assets SET validation_status='validated',validation_policy_signature=$2,validation_source_sha256=content_sha256,validation_checked_at=updated_at WHERE id=$1",
         [media, "c".repeat(64)],
       );
-      assert.equal((await retryDerivation(editor)).status, 403);
       assert.equal((await retryDerivation(viewer)).status, 403);
       assert.equal((await retryDerivation(stranger)).status, 404);
       const withoutCsrf = await headers();
@@ -423,7 +422,7 @@ test(
         403,
       );
       const deriveSnapshot = (await jobs.findById(jobId(deriveId)))!.toSnapshot();
-      const accepted = await retryDerivation();
+      const accepted = await retryDerivation(editor);
       assert.equal(accepted.status, 201);
       const derivation = (await accepted.json()) as { jobId: string; status: string };
       assert.equal(derivation.status, "Queued");
