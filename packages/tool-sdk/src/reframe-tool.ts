@@ -4,7 +4,6 @@ import {
   REFRAME_ASPECTS,
   ReframeTimeline,
   applyCommand,
-  parseSubjectTrack,
   planReframes,
   type ReframeAspect,
   type SubjectTrackV1,
@@ -12,33 +11,19 @@ import {
 import { fragmentId } from "./editing-tools.js";
 import { withAbort, type ToolAuthority } from "./executor.js";
 import type { ITool, ToolContext, ToolManifest, ToolRegistry, ToolResult } from "./registry.js";
+import {
+  readSubjectTrack,
+  type SubjectReference,
+  type SubjectTrackReader,
+} from "./subject-evidence.js";
 import { ToolError, contentHash, type JsonSchema } from "./validation.js";
 
-/** Port to the persisted subject tracks that US-207 will produce. An implementation checks that
- * the asset still has this source hash and that the stored document has this track hash. */
-export interface SubjectTrackReader {
-  read(
-    project: string,
-    asset: string,
-    sourceSha256: string,
-    trackSha256: string,
-    signal: AbortSignal,
-  ): Promise<{
-    /** Display size from the validated media inspection, not from the track. */
-    readonly width: number;
-    readonly height: number;
-    /** Untrusted detector output. */
-    readonly track: unknown;
-  }>;
-}
+export type { SubjectTrackReader } from "./subject-evidence.js";
+
 interface ReframeInput {
   readonly aspectRatio: ReframeAspect;
   readonly noSubject: "center-crop" | "blurred-background";
-  readonly subjects: readonly {
-    readonly assetId: string;
-    readonly sourceSha256: string;
-    readonly trackSha256: string;
-  }[];
+  readonly subjects: readonly SubjectReference[];
 }
 const hex = (n: number) => "[0-9a-f]".repeat(n);
 const id = {
@@ -187,25 +172,17 @@ class ReframeTool implements ITool {
       const source = timeline.sources.find((s) => s.id === subject.assetId);
       if (tracks.has(subject.assetId) || !shown.has(subject.assetId) || source?.kind !== "video")
         throw new ToolError("invalid_input");
-      await withAbort(
-        this.authority.authorize({ ...context, resource: { kind: "asset", id: subject.assetId } }, [
-          "project.read",
-          "asset.read",
-          "analysis.read",
-        ]),
-        signal,
-      );
-      const evidence = await withAbort(
-        this.tracks.read(
-          context.projectId,
-          subject.assetId,
-          subject.sourceSha256,
-          subject.trackSha256,
+      tracks.set(
+        subject.assetId,
+        await readSubjectTrack(
+          this.authority,
+          this.tracks,
+          context,
+          subject,
+          String(source.durationUs),
           signal,
         ),
-        signal,
       );
-      tracks.set(subject.assetId, boundTrack(evidence, subject, String(source.durationUs)));
     }
     const paths = planReframes(
         clips.map((clip) => ({
@@ -237,28 +214,6 @@ class ReframeTool implements ITool {
       },
     };
   }
-}
-/** The track has to describe exactly the source that the timeline shows. */
-function boundTrack(
-  evidence: Awaited<ReturnType<SubjectTrackReader["read"]>>,
-  subject: ReframeInput["subjects"][number],
-  durationUs: string,
-): SubjectTrackV1 {
-  let track: SubjectTrackV1;
-  try {
-    track = parseSubjectTrack(evidence.track);
-  } catch {
-    throw new ToolError("invalid_subject");
-  }
-  if (
-    track.assetId !== subject.assetId ||
-    track.sourceSha256 !== subject.sourceSha256 ||
-    track.sourceDurationUs !== durationUs ||
-    track.width !== evidence.width ||
-    track.height !== evidence.height
-  )
-    throw new ToolError("invalid_subject");
-  return track;
 }
 export function registerReframeTool(
   registry: ToolRegistry,

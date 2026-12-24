@@ -21,9 +21,12 @@ import {
   planMusicClips,
   SetFontRole,
   planReframe,
+  AddZoom,
+  planZoom,
   proposeRangeRemoval,
   parseSubjectTrack,
   CommandBus,
+  replay,
   DEFAULT_CAPTION_STYLE,
   segmentCaptionWords,
   applyCommand,
@@ -413,6 +416,138 @@ test("US-407 font role documents validate as 1.5.0 and are rejected by every old
       false,
     );
 });
+test("US-311 zoom documents validate as 1.6.0 and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
+    );
+  const olderCommands = ["", "-v2", "-v3", "-v4", "-v5", "-v6"].map((v) => `edit-command${v}`);
+  const names = [
+    ...["1", "3", "4", "5", "6"].map((v) => `project-v1_${v}`),
+    ...["1", "2", "3", "4", "5", "6"].map((v) => `edit-history-v1_${v}`),
+    ...[...olderCommands, "edit-command-v7", "reframe-v1", "zoom-v1", "audio-mix-v1"],
+  ];
+  const schemas = Object.fromEntries(names.map((name) => [name, load(name)]));
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    ...Object.values(schemas),
+  ]);
+  const accepts = (name, value) => ajv.validate(schemas[name].$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText()),
+    json = (timeline) => JSON.parse(serializeProject(project, timeline));
+  const project = Project.create(projectId(id(1)), "Zoom project", userId(id(2)), 0n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: frameRate(25n, 1n), durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const plan = (startUs, reframe = null) =>
+    planZoom({
+      startUs: String(startUs),
+      endUs: String(startUs + 1000000),
+      easeInUs: "300000",
+      easeOutUs: "0",
+      easing: "ease-out",
+      intensity: 1.25,
+      track: null,
+      reframe,
+      composition: t.composition,
+      point: { x: 0.9, y: 0.1 },
+    });
+  const zoom = (n, clipId, startUs, reframe) =>
+    AddZoom(id(n), t.id, { clipId, effectId: id(n + 1), zoom: plan(startUs, reframe) });
+  const command = zoom(7, id(6), 1000000);
+  valid("zoom-v1", command.payload.zoom);
+  valid("edit-command-v7", command);
+  for (const older of olderCommands) assert.equal(accepts(older, command), false);
+  const bus = new CommandBus(t);
+  bus.apply(command);
+  valid("project-v1_6", json(bus.timeline));
+  assert.equal(json(bus.timeline).schemaVersion, "1.6.0");
+  for (const v of ["1", "3", "4", "5"])
+    assert.equal(
+      accepts(`project-v1_${v}`, { ...json(bus.timeline), schemaVersion: `1.${v}.0` }),
+      false,
+    );
+  assert.equal(validate({ ...json(bus.timeline), schemaVersion: 1 }), false);
+  // A timeline without a zoom has exactly one representation, the older one.
+  assert.equal(accepts("project-v1_6", { ...json(t), schemaVersion: "1.6.0" }), false);
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    valid("edit-history-v1_6", document);
+    for (const version of ["1", "2", "3", "4", "5"])
+      assert.equal(
+        accepts(`edit-history-v1_${version}`, { ...document, schemaVersion: `1.${version}.0` }),
+        false,
+      );
+  }
+
+  // Every earlier command that may come before a zoom joins the same history, and undo goes back.
+  const mixed = new CommandBus(t),
+    reframe = planReframe({
+      track: null,
+      inPoint: 0n,
+      outPoint: 8000000n,
+      aspect: "16:9",
+      frameRate: frameRate(25n, 1n),
+      noSubject: "blur",
+    });
+  let next = 40;
+  mixed.apply(captionCommand(t));
+  mixed.apply(
+    ReframeTimeline(id(20), t.id, {
+      aspect: "16:9",
+      clips: [{ clipId: id(6), effectId: id(21), reframe }],
+    }),
+  );
+  mixed.apply(
+    proposeRangeRemoval(mixed.timeline, {
+      commandId: id(22),
+      clipId: id(6),
+      ranges: [{ startUs: 6000000n, endUs: 7000000n, source: "filler" }],
+      words: null,
+      paddingUs: 0n,
+      minimumClipUs: 200000n,
+      identify: () => id(next++),
+    }),
+  );
+  const before = mixed.timeline;
+  mixed.apply(zoom(24, before.tracks[0].clips[0].id, 3000000, reframe));
+  valid("project-v1_6", json(mixed.timeline));
+  const history = JSON.parse(mixed.serializeHistory());
+  assert.equal(history.schemaVersion, "1.6.0");
+  assert.deepEqual(
+    history.entries.map((e) => e.command.schemaVersion),
+    [2, 4, 3, 7],
+  );
+  valid("edit-history-v1_6", history);
+  valid("edit-history-v1_6", mixed.commandLog());
+  assert.deepEqual(CommandBus.restoreHistory(history).timeline, mixed.timeline);
+  assert.throws(() => CommandBus.restoreHistory({ ...history, schemaVersion: "1.3.0" }));
+  assert.deepEqual(mixed.undo(), before);
+  assert.equal(json(mixed.timeline).schemaVersion, "1.3.0");
+
+  for (const mutate of [
+    (c) => (c.schemaVersion = 6),
+    (c) => (c.payload.zoom.easing = "bounce"),
+    (c) => (c.payload.zoom.intensity = 3.5),
+    (c) => (c.payload.zoom.startUs = 1000000),
+    (c) => (c.payload.zoom.window.size = 0),
+    (c) => (c.payload.zoom.window.x = 0.5),
+    (c) => (c.payload.zoom.css = "scale(9)"),
+    (c) => delete c.payload.zoom.window,
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts("edit-command-v7", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+});
 function document(kind = "video") {
   const p = Project.create(projectId(id(1)), "Project", userId(id(2)), 0n);
   const options = {
@@ -601,6 +736,203 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     later.apply(font);
     valid("edit-history-v1_5", JSON.parse(later.serializeHistory()));
   }
+});
+test("US-311 with US-314 and US-407: every order of five edits and a cut validates, with undo", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
+    );
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema(
+    [
+      ...["", "-v1_1", "-v1_3", "-v1_4", "-v1_5", "-v1_6"].map((v) => `project${v}`),
+      ...["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7"].map((v) => `edit-command${v}`),
+      ...["1", "2", "3", "4", "5", "6"].map((v) => `edit-history-v1_${v}`),
+      ...["reframe-v1", "zoom-v1", "audio-mix-v1"],
+    ].map(load),
+  );
+  const accepts = (kind, d, version = d.schemaVersion) =>
+    ajv.validate(
+      `https://editagent.local/schemas/${kind}${version === 1 ? "" : `-v${version.slice(0, 3).replace(".", "_")}`}.schema.json`,
+      { ...d, schemaVersion: version },
+    );
+  const valid = (kind, d) => assert.equal(accepts(kind, d), true, ajv.errorsText());
+  const project = Project.create(projectId(id(1)), "All edits", userId(id(2)), 0n),
+    rate = frameRate(25n, 1n),
+    T = id(3);
+  const empty = new Timeline(T, project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: rate, durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), T, "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const pictures = (t) => t.tracks.find((track) => track.kind === "video").clips;
+  // The clip that holds a source time, because a cut can come first.
+  const at = (t, us) => pictures(t).find((c) => c.inPoint <= us && c.outPoint > us);
+  let next;
+  const fresh = () => id(next++);
+  /** Each edit with the oldest document version that can hold its result. */
+  const edits = {
+    caption: ["1.1.0", (t) => captionCommand(t)],
+    cut: [
+      1,
+      (t) =>
+        proposeRangeRemoval(t, {
+          commandId: fresh(),
+          clipId: at(t, 6000000n).id,
+          ranges: [{ startUs: 6000000n, endUs: 6500000n, source: "filler" }],
+          words: null,
+          paddingUs: 0n,
+          minimumClipUs: 200000n,
+          identify: fresh,
+        }),
+    ],
+    reframe: [
+      "1.3.0",
+      (t) =>
+        ReframeTimeline(fresh(), T, {
+          aspect: "16:9",
+          clips: pictures(t).map((clip) => ({
+            clipId: clip.id,
+            effectId: fresh(),
+            reframe: planReframe({
+              track: null,
+              inPoint: clip.inPoint,
+              outPoint: clip.outPoint,
+              aspect: "16:9",
+              frameRate: rate,
+              noSubject: "blur",
+            }),
+          })),
+        }),
+    ],
+    music: [
+      "1.4.0",
+      (t) =>
+        AddMusic(fresh(), T, {
+          source: { id: id(30), kind: "audio", durationUs: "3000000" },
+          clips: planMusicClips({
+            sourceStartUs: 0n,
+            sourceEndUs: 3000000n,
+            startUs: 0n,
+            endUs: t.composition.durationUs,
+            loop: true,
+            frameRate: rate,
+            identify: fresh,
+          }),
+          mix: {
+            schemaVersion: "1.0.0",
+            voiceGainDb: 0,
+            music: {
+              trackId: id(31),
+              gainDb: -6,
+              fadeInUs: "0",
+              fadeOutUs: "1000000",
+              ducking: {
+                separationDb: 18,
+                attackUs: "100000",
+                releaseUs: "400000",
+                speech: [
+                  {
+                    assetId: id(4),
+                    sourceSha256: "a".repeat(64),
+                    documentSha256: "b".repeat(64),
+                    regions: [{ startUs: "1000000", endUs: "2500000" }],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+    ],
+    font: ["1.5.0", () => SetFontRole(fresh(), T, { role: "captions", fontId: id(40) })],
+    zoom: [
+      "1.6.0",
+      (t) => {
+        const clip = at(t, 3000000n),
+          reframe = clip.effects.find((e) => e.reframe)?.reframe ?? null;
+        return AddZoom(fresh(), T, {
+          clipId: clip.id,
+          effectId: fresh(),
+          zoom: planZoom({
+            startUs: "3000000",
+            endUs: "4000000",
+            easeInUs: "300000",
+            easeOutUs: "300000",
+            easing: "ease-in-out",
+            intensity: 1.5,
+            track: null,
+            reframe,
+            composition: t.composition,
+            point: { x: 0.4, y: 0.4 },
+          }),
+        });
+      },
+    ],
+  };
+  const orders = (names) =>
+    names.length < 2
+      ? [names]
+      : names.flatMap((name, i) =>
+          orders(names.filter((_, other) => other !== i)).map((rest) => [name, ...rest]),
+        );
+  const versions = [1, "1.1.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"],
+    newest = (list) => versions[Math.max(...list.map((v) => versions.indexOf(v)))],
+    text = (timeline) => serializeProject(project, timeline);
+  let checked = 0;
+  const { cut, ...others } = edits;
+  assert.ok(cut);
+  for (const [i, uncut] of orders(Object.keys(others)).entries()) {
+    // The cut takes every place in turn. All 720 orders pass as well, but take over a minute.
+    const order = uncut.toSpliced(i % 6, 0, "cut");
+    next = 100;
+    let bus = new CommandBus(empty);
+    const states = [text(empty)],
+      name = order.join();
+    // Reframing after a zoom stays refused, whatever else the timeline holds.
+    const last = order.indexOf("reframe"),
+      late = order.indexOf("zoom") < last;
+    for (const [n, edit] of order.entries()) {
+      const command = edits[edit][1](bus.timeline);
+      if (late && n === last) {
+        assert.throws(() => bus.apply(command), /zoom/i, name);
+        break;
+      }
+      bus.apply(command);
+      const document = JSON.parse(text(bus.timeline)),
+        version = newest(order.slice(0, n + 1).map((done) => edits[done][0]));
+      states.push(text(bus.timeline));
+      // Exactly one version holds the state, and reading it back changes no byte.
+      assert.equal(document.schemaVersion, version, name);
+      for (const other of versions)
+        assert.equal(accepts("project", document, other), other === version, `${name} ${other}`);
+      const read = deserializeProject(states.at(-1));
+      assert.equal(serializeProject(read.project, read.timeline), states.at(-1));
+    }
+    if (late) {
+      assert.equal(text(bus.timeline), states.at(-1), "A refused command changes nothing");
+      continue;
+    }
+    assert.deepEqual(JSON.parse(states.at(-1)).timeline.fontRolesV1, { captions: id(40) });
+    const complete = JSON.parse(bus.serializeHistory());
+    assert.equal(complete.schemaVersion, "1.6.0");
+    assert.deepEqual(replay(empty, bus.commandLog()).toSnapshot(), bus.timeline.toSnapshot());
+    valid("edit-history", complete);
+    valid("edit-history", bus.commandLog());
+    assert.equal(accepts("edit-history", complete, "1.5.0"), false);
+    // The history is stored and read before every step of undo and redo.
+    const reopen = () => (bus = CommandBus.restoreHistory(bus.serializeHistory()));
+    for (let i = order.length - 1; i >= 0; i--) {
+      reopen().undo();
+      assert.equal(text(bus.timeline), states[i], `${name}: undo to ${i}`);
+    }
+    for (let i = 1; i <= order.length; i++) {
+      reopen().redo();
+      assert.equal(text(bus.timeline), states[i], `${name}: redo to ${i}`);
+    }
+    checked++;
+  }
+  assert.equal(checked, 60);
 });
 test("project.json schema agrees with all five canonical track variants and domain round-trip", () => {
   for (const kind of ["video", "overlay", "graphics", "caption", "audio"]) {

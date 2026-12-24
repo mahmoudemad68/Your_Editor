@@ -1,4 +1,5 @@
-/** US-310: a landscape source with a moving subject, and a pixel check of its reframed renders. */
+/** US-310, US-311: a landscape source with a moving subject, and pixel checks of its reframed and
+ * zoomed renders. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
@@ -93,4 +94,71 @@ export function verifyBlurredReframe(file) {
   }
   assert.ok(total > 0);
   return { frames: total };
+}
+const show = (value) => JSON.stringify(value);
+/** The box of the caption and the brightest value in it. Nothing else in the picture is black, and
+ * the gray text is darker than the subject. */
+function captionBox({ width, height, value }) {
+  const box = { left: width, right: -1, top: height, bottom: -1, text: 0 };
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      if (value(x, y) < 30) {
+        box.left = Math.min(box.left, x);
+        box.right = Math.max(box.right, x);
+        box.top = Math.min(box.top, y);
+        box.bottom = Math.max(box.bottom, y);
+      }
+  for (let y = box.top; y <= box.bottom; y++)
+    for (let x = box.left; x <= box.right; x++) box.text = Math.max(box.text, value(x, y));
+  return box;
+}
+/** US-311: the whole subject in every frame, at the size of the crop before and after the zoom, at
+ * the planned size while it holds, and between the two while it moves. The caption is there all
+ * the time, and keeps its place and size. */
+export function verifyTrackedZoom(file, zoom) {
+  const [start, end, easeIn, easeOut] = [
+      zoom.startUs,
+      zoom.endUs,
+      zoom.easeInUs,
+      zoom.easeOutUs,
+    ].map(Number),
+    peak = 1e6 / zoom.window.size,
+    base = (SUBJECT.width * 480) / 1080,
+    seen = { outside: 0, moving: 0, held: 0 };
+  let caption = null;
+  assert.ok(peak > 1.2, `The zoom is only ${peak}x`);
+  let n = 0;
+  for (const frame of frames(file)) {
+    const { width, height, value } = frame,
+      at = (n * 1000000) / 30,
+      box = captionBox(frame);
+    caption ??= box;
+    assert.ok(box.right - box.left > 40 && box.text > 100, `no caption in ${n}: ${show(box)}`);
+    for (const side of ["left", "right", "top", "bottom"])
+      assert.ok(Math.abs(box[side] - caption[side]) <= 1, `caption moved in ${n}: ${show(box)}`);
+    let [left, right, top, bottom] = [width, -1, height, -1];
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        if (value(x, y) > 160) {
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+    assert.ok(left > 0 && right < width - 1 && top > 0 && bottom < height - 1, `cropped in ${n}`);
+    const scale = (right - left + 1) / base,
+      phase =
+        at < start || at >= end
+          ? "outside"
+          : at >= start + easeIn && at < end - easeOut
+            ? "held"
+            : "moving";
+    // Two and a half pixels of the subject, which is about 98 pixels wide.
+    const [low, high] = { outside: [1, 1], held: [peak, peak], moving: [1, peak] }[phase];
+    assert.ok(scale >= low - 0.025 && scale <= high + 0.025, `${phase} frame ${n}: ${scale}x`);
+    seen[phase]++;
+    n++;
+  }
+  assert.ok(Object.values(seen).every((count) => count > 0));
+  return { frames: n, peak, ...seen, caption };
 }
