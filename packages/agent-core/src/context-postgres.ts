@@ -1,5 +1,6 @@
 import { type Pool } from "pg";
 import {
+  DEFAULT_FONTS,
   FONT_SCRIPTS,
   FONT_STYLES,
   FONT_TAGS,
@@ -8,7 +9,6 @@ import {
   type FontStyle,
   type FontTag,
 } from "@editagent/domain";
-import { BUNDLED_FONTS } from "@editagent/font-core";
 import {
   contentHash,
   PostgresToolAuthority,
@@ -79,15 +79,7 @@ export function contextFonts(rows: readonly FontRow[]): ContextFont[] {
       scripts: known<FontScript>(FONT_SCRIPTS, row.scripts),
       tags: known<FontTag>(FONT_TAGS, row.tags),
     })),
-    ...BUNDLED_FONTS.map(({ id, metadata: { family, weights, styles, scripts }, tags }) => ({
-      id,
-      origin: "default" as const,
-      family,
-      weights,
-      styles,
-      scripts,
-      tags,
-    })),
+    ...DEFAULT_FONTS.map((font) => ({ ...font, origin: "default" as const })),
   ];
 }
 export interface ContextToolPolicy {
@@ -166,7 +158,7 @@ export class PostgresAgentContextSource implements AgentContextSource {
       // Only validated fonts have a row, and their content never changes.
       const fonts = await db.query<FontRow>(
         "SELECT id::text,family,weights,styles,scripts,tags FROM fonts WHERE project_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2",
-        [r.projectId, MAX_CONTEXT_FONTS - BUNDLED_FONTS.length],
+        [r.projectId, MAX_CONTEXT_FONTS - DEFAULT_FONTS.length],
       );
       if (!this.policy.creativity.includes(r.creator.creativity))
         throw new ContextError("invalid_policy");

@@ -2,8 +2,7 @@ import {
   FONT_ROLES,
   Timeline,
   uuidV7,
-  type FontMetadata,
-  type FontTag,
+  type FontFacts,
   type TimelineSnapshot,
 } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
@@ -38,15 +37,9 @@ export interface ContextRequest {
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
 }
-/** A font that the project may use. No file name, storage key, licence text or link: an upload
- * controls those, and choosing a font does not need them. */
-export interface ContextFont extends Pick<
-  FontMetadata,
-  "family" | "weights" | "styles" | "scripts"
-> {
-  readonly id: string;
+/** A font that the project may use. An upload chooses its family name, so that is untrusted. */
+export interface ContextFont extends FontFacts {
   readonly origin: "project" | "default";
-  readonly tags: readonly FontTag[];
 }
 export const MAX_CONTEXT_FONTS = 128;
 export interface ContextSnapshot {

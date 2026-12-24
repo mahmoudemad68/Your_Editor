@@ -1,16 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_FONT_IDS } from "@editagent/domain";
+import { DEFAULT_FONT_IDS, DEFAULT_FONTS } from "@editagent/domain";
 import { BUNDLED_FONTS, readBundledFont } from "./bundled.js";
 import { readCoverage } from "./coverage.js";
 import { MissingGlyphs, planFontFaces, type PlannedFont } from "./font-plan.js";
 
 const bundled = new Map<string, PlannedFont>();
 test("the coverage of every default font is read from its bytes", async () => {
-  // The domain cannot import this package, so its list of IDs is compared here.
+  // The domain cannot import this package, so its facts are compared here.
   assert.deepEqual(
     BUNDLED_FONTS.map((font) => font.id),
     [...DEFAULT_FONT_IDS],
+  );
+  assert.deepEqual(
+    BUNDLED_FONTS.map(({ id, metadata: { family, weights, styles, scripts }, tags }) => ({
+      id,
+      family,
+      weights,
+      styles,
+      scripts,
+      tags,
+    })),
+    DEFAULT_FONTS,
   );
   for (const font of BUNDLED_FONTS) {
     const coverage = await readCoverage(await readBundledFont(font));
