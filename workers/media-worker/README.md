@@ -92,7 +92,7 @@ Independent QA on `ac701f21d7cda3f321916cebe56e587c596f5bba` failed: **F-1** spr
 
 The following findings remain unresolved tracked debt, not fixes in this repair:
 
-- **F-3 (Medium, non-blocking):** no supported operator re-enqueue after a terminal media.derive failure for the same source/version. US-129/job idempotency is unchanged.
+- **F-3 (Medium, non-blocking): resolved by FU-BOT1-2.** The project Owner can queue a successor of a Failed or Cancelled media.derive Job with `POST /projects/:projectId/media/:mediaAssetId/derivation/retry`; the web app offers it in the media library, the source details and the project wizard. The successor copies the version, timeout and attempts of its predecessor and uses the key `media.derive.<project>.<media>.<version>.after.<predecessor>`, so US-129 idempotency and Job history are unchanged and `scheduleDerivations` still creates only the first Job. The operator command `enqueue-derive` still cannot repeat a finished Job. See [the contract](../../docs/contracts/media-inspection-jobs.md#preview-and-audio-derivation-jobs).
 - **F-4:** no forced input demuxer. QA's shipped pinned runtime blocked local-file escape; US-127 now forces byte-selected validation demuxers and a durable gate; derivation commands themselves remain unchanged.
 - **F-5:** outside the shipped image, default FFmpeg/FFprobe can resolve from PATH. The shipped image sets absolute pinned executable paths. Host development paths remain an explicit testing distinction.
 - **F-6:** canonical JSON sorts with localeCompare; QA found 138/138 signatures consistent, with no demonstrated current defect.
