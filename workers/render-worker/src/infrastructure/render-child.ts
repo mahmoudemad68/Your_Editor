@@ -10,6 +10,7 @@ import type { VerifiedAsset } from "../application/ports.js";
 import { verifyStagedAssets } from "./verified-assets.js";
 import { exactEncoderTiming } from "./encoder-timing.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
+import { renderAudioMix } from "./audio-mix.js";
 import { parseMediaEdit, executeMediaEdit } from "./media-edit.js";
 import { MediaEditInputError } from "./media-edit-error.js";
 import { stagedAudioSources, expectedTimelineAudio } from "./audio-contract.js";
@@ -68,11 +69,14 @@ async function run(
     });
     return;
   }
-  const server = await startBundleServer(
-    bundle,
-    work,
-    assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
-  );
+  const plan = input.compositionId === "TimelineV1" ? mapTimeline(input) : undefined;
+  const audioMix = plan
+    ? await renderAudioMix(plan, assets, audioSources, work, controller.signal)
+    : null;
+  const server = await startBundleServer(bundle, work, [
+    ...assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
+    ...(audioMix === null ? [] : [{ name: audioMix }]),
+  ]);
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   try {
     controller.signal.throwIfAborted();
@@ -82,7 +86,6 @@ async function run(
       logLevel: "error",
     });
     controller.signal.throwIfAborted();
-    const plan = input.compositionId === "TimelineV1" ? mapTimeline(input) : undefined;
     const componentBoundaries = [
       ...(plan ? captionFrameBoundaries(plan) : []),
       ...(plan?.clips
@@ -96,7 +99,8 @@ async function run(
         : {
             ...input.props,
             plan,
-            assets: assets.map((a) => ({ ...a, audioPresent: audioSources.has(a.sourceId) })),
+            assets,
+            audioMix,
           }),
       width: timing.width,
       height: timing.height,

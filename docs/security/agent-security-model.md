@@ -24,12 +24,28 @@ There is no permission for a shell, a process, a host path, the network, deletio
 | ----------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `trim`                        | `media.read`, `project.write`                          | `editing.trim-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `split`                       | `media.read`, `project.write`                          | `editing.split-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `remove_ranges`               | `media.read`, `project.write`                          | `editing.remove-ranges@1.0.0`. See below.                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `highlights`                  | `media.read`, `project.write`                          | `editing.select-highlights@1.0.0`. Proposes a cut of the one clip on the timeline from persisted word timings. It takes a clip ID, two hashes, a duration, a unit limit and whole-number scores, and no text and no cut time. The model scores numbered transcript units and makes no tool call: the loop checks the scores and builds the arguments. A hijacked model can change which units rank higher, but not the duration, cut or order rules. |
 | `render`                      | `render`                                               | None. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `captions`, `remove_silences` | None                                                   | None. The run stops with `CAPABILITY_UNAVAILABLE`.                                                                                                                                                                                                                                                                                                                                                                                                   |
 | No capability maps to it yet  | None. The tool needs `media.read` and `project.write`. | `editing.reframe-video@1.0.0` is reviewed but not granted to any run. It changes every picture clip. Clips that the call does not name skip the run's `assetIds` allow-list: the tool authorizes each shown asset itself, and only with the project authority. `RunToolGuard` has to check them all before a run gets this tool.                                                                                                                     |
 
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
+
+### Range removal
+
+`remove_ranges` lets a run cut filler words, repetitions and explicitly requested ranges out of one clip. The cut ripples through every track, and the whole step is one `RemoveRanges` command with one undo. `remove_silences` is a different capability and still grants nothing: automatic silence removal is not qualified ([CP2](../evaluation/CP2_SILENCE_QUALIFICATION.md) is `NOT_MET`).
+
+The source label of a range is a claim of the model. `validateEditPlan` therefore checks it against the frozen analysis before any tool attempt, and refuses the plan when:
+
+| Condition                                                                                                                         | Logged code                    | Stop reason              |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------ |
+| A range is labelled `silence`                                                                                                     | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+| The asset has no analysis document, or its audio section is missing, failed, has no silence result or comes from another producer | `silence_evidence_unavailable` | `ANALYSIS_UNAVAILABLE`   |
+| More than half of a cut is acoustic silence, whatever its label. Overlapping ranges are judged as the one cut they form           | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+| A cut ends after the last silence that fitted the context, when some did not fit                                                  | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+
+The refusal is final for the run. The model call is stored as failed, and the worker logs `agent.tool.rejected` with the code above. The tool itself does not judge silence: a caller other than the loop has to do that.
 
 ## Argument allow-lists
 
@@ -52,7 +68,7 @@ Arguments are limited to 16 KiB for each call. The SDK also limits every call to
 
 | Step | Check                                                                                                       | Where                                       |
 | ---- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 1    | The plan matches the closed schema, the run's project, timeline and capabilities                            | `validateEditPlan`                          |
+| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence                | `validateEditPlan`                          |
 | 2    | The model's tool call equals the planned step                                                               | Agent loop                                  |
 | 3    | Call shape and size, exact tool, permission set, caller, project, timeline                                  | `RunToolGuard`                              |
 | 4    | Closed input schema                                                                                         | `RunToolGuard`                              |
@@ -133,5 +149,7 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
 - `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
 - An asset can leave the project after the check. The render worker authorizes every asset again before it reads media.
+- The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
+- An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.
 - The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.
 - Assets derived during a run are not added to its allow-list. A future tool chain that consumes them needs a reviewed rule.

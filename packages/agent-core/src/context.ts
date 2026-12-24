@@ -261,6 +261,10 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
               status: "measured",
               provenanceSha256: contentHash(section.provenance),
               provenance: section.provenance,
+              // An audio section without this field says nothing about silence.
+              ...(key === "audio" && !("silence" in section.data)
+                ? { silence: "not_measured" }
+                : {}),
             }
           : {
               status: "unavailable",

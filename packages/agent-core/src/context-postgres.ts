@@ -23,9 +23,12 @@ const timelineManifests = new Map(
   [...editingToolManifests(), highlightToolManifest()]
     .filter(
       (m) =>
-        ["editing.trim-video", "editing.split-video", "editing.select-highlights"].includes(
-          m.name,
-        ) && m.version === "1.0.0",
+        [
+          "editing.trim-video",
+          "editing.split-video",
+          "editing.remove-ranges",
+          "editing.select-highlights",
+        ].includes(m.name) && m.version === "1.0.0",
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );

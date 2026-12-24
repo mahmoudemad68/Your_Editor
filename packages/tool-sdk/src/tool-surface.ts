@@ -92,6 +92,26 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    // US-309. The source label is a closed literal and the caller's claim, not evidence: an
+    // automatic caller has to refuse silence itself while CP2 is NOT_MET.
+    "editing.remove-ranges@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/clipId": "clip",
+        "/ranges/*/startUs": "time_us",
+        "/ranges/*/endUs": "time_us",
+        "/ranges/*/source": "literal",
+        "/paddingUs": "time_us",
+        "/minimumClipUs": "time_us",
+        "/sourceSha256": "sha256",
+        "/analysisSha256": "sha256",
+      },
+    },
+  ],
+  [
     "editing.add-caption@1.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],

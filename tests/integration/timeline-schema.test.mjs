@@ -17,6 +17,7 @@ import {
   AddTimedCaption,
   ReframeTimeline,
   planReframe,
+  proposeRangeRemoval,
   parseSubjectTrack,
   CommandBus,
   DEFAULT_CAPTION_STYLE,
@@ -115,18 +116,31 @@ test("US-310 reframe documents validate as 1.3.0 and are rejected by every older
     JSON.parse(
       readFileSync(new URL(`../../packages/schemas/src/${name}`, import.meta.url), "utf8"),
     );
-  const [project11, project13, path, command1, command2, command4, history11, history13, subject] =
-    [
-      "project-v1_1",
-      "project-v1_3",
-      "reframe-v1",
-      "edit-command",
-      "edit-command-v2",
-      "edit-command-v4",
-      "edit-history-v1_1",
-      "edit-history-v1_3",
-      "subject-track-v1",
-    ].map((name) => load(`${name}.schema.json`));
+  const [
+    project11,
+    project13,
+    path,
+    command1,
+    command2,
+    command3,
+    command4,
+    history11,
+    history12,
+    history13,
+    subject,
+  ] = [
+    "project-v1_1",
+    "project-v1_3",
+    "reframe-v1",
+    "edit-command",
+    "edit-command-v2",
+    "edit-command-v3",
+    "edit-command-v4",
+    "edit-history-v1_1",
+    "edit-history-v1_2",
+    "edit-history-v1_3",
+    "subject-track-v1",
+  ].map((name) => load(`${name}.schema.json`));
   const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
     schema,
     project11,
@@ -134,8 +148,10 @@ test("US-310 reframe documents validate as 1.3.0 and are rejected by every older
     path,
     command1,
     command2,
+    command3,
     command4,
     history11,
+    history12,
     history13,
     subject,
   ]);
@@ -249,6 +265,25 @@ test("US-310 reframe documents validate as 1.3.0 and are rejected by every older
   assert.deepEqual(CommandBus.restoreHistory(history).timeline, mixed.timeline);
   // 1.2.0 cannot hold a crop path, whether or not the build knows it.
   assert.throws(() => CommandBus.restoreHistory({ ...history, schemaVersion: "1.2.0" }));
+  // A range removal (command 3) joins the same 1.3.0 history, which only its schema accepts.
+  const cut = CommandBus.restoreHistory(history);
+  let next = 20;
+  cut.apply(
+    proposeRangeRemoval(cut.timeline, {
+      commandId: id(11),
+      clipId: id(6),
+      ranges: [{ startUs: 2000000n, endUs: 3000000n, source: "filler" }],
+      words: null,
+      paddingUs: 0n,
+      minimumClipUs: 200000n,
+      identify: () => id(next++),
+    }),
+  );
+  for (const document of [JSON.parse(cut.serializeHistory()), cut.commandLog()]) {
+    assert.equal(document.schemaVersion, "1.3.0");
+    valid(history13, document);
+    assert.equal(accepts(history12, { ...document, schemaVersion: "1.2.0" }), false);
+  }
   assert.deepEqual(mixed.undo(), captioned);
   assert.equal(JSON.parse(serializeProject(project, mixed.timeline)).schemaVersion, "1.1.0");
   for (const mutate of [

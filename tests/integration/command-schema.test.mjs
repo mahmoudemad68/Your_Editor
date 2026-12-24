@@ -17,12 +17,21 @@ import {
   InsertClip,
   SetProperty,
   AddCaption,
+  proposeRangeRemoval,
   replay,
 } from "../../packages/domain/dist/index.js";
 const require = createRequire(new URL("../../packages/job-queue/package.json", import.meta.url));
 const Ajv = require("ajv/dist/2020.js");
 const ajv = new Ajv({ strict: true, strictRequired: false, allErrors: true });
-for (const filename of ["project", "edit-command"])
+for (const filename of [
+  "project",
+  "project-v1_1",
+  "edit-command",
+  "edit-command-v2",
+  "edit-command-v3",
+  "edit-history-v1_1",
+  "edit-history-v1_2",
+])
   ajv.addSchema(
     JSON.parse(
       readFileSync(
@@ -76,6 +85,66 @@ test("command schema and domain agree on all seven variants, portable inverses a
     assert.deepEqual(replay(t, bus.commandLog()), bus.timeline);
   }
 });
+const validateV3 = ajv.getSchema("https://editagent.local/schemas/edit-command-v3.schema.json"),
+  validateV1_1 = ajv.getSchema("https://editagent.local/schemas/edit-history-v1_1.schema.json"),
+  validateV1_2 = ajv.getSchema("https://editagent.local/schemas/edit-history-v1_2.schema.json");
+const wide = new Timeline(id(1), id(2), 0n, {
+  sources: [{ id: id(3), kind: "video", durationUs: 1000000n }],
+  composition: {
+    width: 1920,
+    height: 1080,
+    frameRate: { numerator: 25n, denominator: 1n },
+    durationUs: 1000000n,
+  },
+  tracks: [
+    new Track(id(4), id(1), "video", [new Clip(id(5), id(4), 0n, 1000000n, { sourceId: id(3) })]),
+  ],
+});
+const removal = proposeRangeRemoval(wide, {
+  commandId: id(17),
+  clipId: id(5),
+  ranges: [
+    { startUs: 200000n, endUs: 320000n, source: "filler" },
+    { startUs: 600000n, endUs: 720000n, source: "explicit" },
+  ],
+  words: null,
+  paddingUs: 0n,
+  minimumClipUs: 40000n,
+  identify: (label) => id(30 + Number(label.split(":")[1])),
+});
+test("RemoveRanges agrees between schema v3, history 1.2.0 and the domain", () => {
+  assert.equal(validateV3(removal), true, JSON.stringify(validateV3.errors));
+  assert.deepEqual(parseCommand(JSON.parse(JSON.stringify(removal))), removal);
+  const bus = new CommandBus(wide);
+  bus.apply(removal);
+  bus.apply(SetProperty(id(18), wide.id, { clipId: id(5), key: "opacity", value: 0.5 }));
+  bus.undo();
+  for (const value of [bus.commandLog(), JSON.parse(bus.serializeHistory())]) {
+    assert.equal(value.schemaVersion, "1.2.0");
+    assert.equal(validateV1_2(value), true, JSON.stringify(validateV1_2.errors));
+    // A 1 or 1.1.0 reader refuses the record instead of misreading it.
+    assert.equal(validate(value), false);
+    assert.equal(validateV1_1(value), false);
+  }
+  const restored = CommandBus.restoreHistory(JSON.parse(bus.serializeHistory()));
+  assert.deepEqual(restored.timeline, bus.timeline);
+  assert.deepEqual(replay(wide, bus.commandLog()), bus.timeline);
+});
+for (const mutate of [
+  (c) => (c.schemaVersion = 1),
+  (c) => (c.extra = true),
+  (c) => (c.payload.removals = []),
+  (c) => (c.payload.removals[0].requested = []),
+  (c) => (c.payload.removals[0].requested[0].source = "automatic"),
+  (c) => (c.payload.removals[0].startUs = 200000),
+  (c) => delete c.payload.skipped,
+])
+  test("malicious RemoveRanges fails schema and domain", () => {
+    const c = JSON.parse(JSON.stringify(removal));
+    mutate(c);
+    assert.equal(validateV3(c), false);
+    assert.throws(() => parseCommand(c));
+  });
 for (const mutate of [
   (c) => (c.type = "Run"),
   (c) => (c.schemaVersion = 2),

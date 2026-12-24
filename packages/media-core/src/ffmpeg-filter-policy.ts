@@ -148,7 +148,15 @@ function validate(part: string) {
       return;
     }
     case "select":
-      if (!/^'eq\(n,[0-9]{1,6}\)(?:\+eq\(n,[0-9]{1,6}\)){0,19}'$/.test(v)) bad();
+      if (/^'eq\(n,[0-9]{1,6}\)(?:\+eq\(n,[0-9]{1,6}\)){0,19}'$/.test(v)) return;
+      // Kept frame ranges of one cut decoder. Numbers only, in bounded groups.
+      if (
+        v.length > 28000 ||
+        !/^'\(between\(n,[0-9]{1,6},[0-9]{1,6}\)(?:\+between\(n,[0-9]{1,6},[0-9]{1,6}\)){0,31}\)(?:\+\(between\(n,[0-9]{1,6},[0-9]{1,6}\)(?:\+between\(n,[0-9]{1,6},[0-9]{1,6}\)){0,31}\)){0,31}'$/.test(
+          v,
+        )
+      )
+        bad();
       return;
     case "tile":
       if (!/^[1-5]x(?:[1-9]|1[0-9]|20):nb_frames=(?:[1-9]|1[0-9]|20)$/.test(v)) bad();

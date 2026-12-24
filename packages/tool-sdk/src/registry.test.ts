@@ -280,9 +280,13 @@ test("a validation charge is a positive, bounded, remote-only declaration", () =
   );
 });
 test("media edits declare a nonzero validation charge; proposals and free tools do not", () => {
-  const charges = (cost: number) => editingToolManifests(cost).map((m) => m.validationCostMicros);
-  assert.deepEqual(charges(1000).slice(0, 2), [undefined, undefined]);
-  assert.ok(charges(1000).slice(2).length > 0);
+  const proposals = ["editing.trim-video", "editing.split-video", "editing.remove-ranges"];
+  const charges = (cost: number, proposal = false) =>
+    editingToolManifests(cost)
+      .filter((m) => proposals.includes(m.name) === proposal)
+      .map((m) => m.validationCostMicros);
+  assert.deepEqual(charges(1000, true), [undefined, undefined, undefined]);
+  assert.ok(charges(1000).length > 0);
   // ceil(F/10): a positive cost never rounds to a free rejection and never exceeds itself.
   for (const [cost, charge] of [
     [1, 1],
@@ -292,8 +296,8 @@ test("media edits declare a nonzero validation charge; proposals and free tools 
     [1000, 100],
     [1000000, 100000],
   ] as const)
-    assert.deepEqual([cost, new Set(charges(cost).slice(2))], [cost, new Set([charge])]);
-  assert.ok(charges(0).every((c) => c === undefined));
+    assert.deepEqual([cost, new Set(charges(cost))], [cost, new Set([charge])]);
+  assert.ok([...charges(0), ...charges(0, true)].every((c) => c === undefined));
 });
 test("the fingerprint binds the validation charge, so another default is another binding", () => {
   const remote = { mode: "remote", target: "media" } as const;
