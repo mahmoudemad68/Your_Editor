@@ -57,6 +57,9 @@ async function main(): Promise<void> {
       async start() {
         throw new Error("Document generation only.");
       },
+      async list() {
+        throw new Error("Document generation only.");
+      },
       async get() {
         throw new Error("Document generation only.");
       },

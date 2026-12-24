@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "version": "1.0.0",
+  "metrics": {
+    "render_success_rate": {
+      "maxRegression": 0,
+      "rationale": "One video either renders or not. A render that stops working is always a regression."
+    },
+    "duration_accuracy": {
+      "maxRegression": 0.005,
+      "rationale": "Half a percent: 150 ms on a 30 second reel. Container rounding and AAC padding stay far below it."
+    },
+    "silence_removal_accuracy": {
+      "maxRegression": 0.02,
+      "rationale": "Two F1 points. The fixture planner is deterministic, so any larger change is a changed edit."
+    },
+    "caption_wer": {
+      "maxRegression": 0.02,
+      "rationale": "Two points of word error, about three words in a one minute scope."
+    },
+    "caption_sync_error": {
+      "maxRegression": 20,
+      "rationale": "20 ms, a fifth of the 100 ms CP2 limit and less than one frame at 30 fps."
+    },
+    "content_retention": {
+      "maxRegression": 0.05,
+      "rationale": "Five points of the required content."
+    }
+  }
+}

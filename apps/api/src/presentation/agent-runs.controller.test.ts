@@ -102,6 +102,28 @@ test("a disconnect during SSE headers cannot exhaust the actor stream quota", as
   await controller.events(id, id, req, healthy);
   assert.equal(written, true);
 });
+test("the project run list requires an actor, bounds its page and passes only the scoped identity", async () => {
+  const calls: unknown[][] = [];
+  const page = { schemaVersion: "1.0.0", runs: [], hasMore: false };
+  const controller = new AgentRunsController({
+    list: async (...args: unknown[]) => {
+      calls.push(args);
+      return page;
+    },
+  } as unknown as AgentApi);
+  assert.throws(() => controller.list(id, {}));
+  const req = {};
+  bindActor(req, userId(id));
+  for (const limit of ["0", "101", "-1", "2.5", "NaN", "10000000", ""])
+    assert.throws(() => controller.list(id, req, limit), /Page size/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await controller.list(id, req), page);
+  await controller.list(id, req, "7");
+  assert.deepEqual(calls, [
+    [id, id, 50],
+    [id, id, 7],
+  ]);
+});
 
 test("AgentRun SSE resets before the next event once its session is revoked", async () => {
   const event = (sequence: number) => ({ id, sequence });

@@ -29,7 +29,12 @@ import {
   type LanguageModel,
   createControlledReplayPermit,
 } from "@editagent/agent-core";
-import { AgentRunSchema, AgentExportSchema, type LoopConfigurationV1 } from "@editagent/schemas";
+import {
+  AgentRunSchema,
+  AgentRunListV1Schema,
+  AgentExportSchema,
+  type LoopConfigurationV1,
+} from "@editagent/schemas";
 import {
   qualificationModel,
   qualificationCapabilities,
@@ -1821,6 +1826,99 @@ test(
           );
           assert.equal((await post(`${route}/${run.id}/cancel`, {}, viewer)).status, 403);
           assert.equal((await post(`${route}/${run.id}/cancel`, {}, editor)).status, 201);
+        },
+      );
+      await t.test(
+        "project run list is member-scoped, newest first, bounded and non-disclosing",
+        async () => {
+          const f = await fixture(),
+            other = await fixture(),
+            route = `/${f.project}/agent-runs`;
+          const list = async (path: string, actor = owner) =>
+            fetch(root + path, { headers: await headers(actor) });
+          assert.deepEqual(await (await list(route)).json(), {
+            schemaVersion: "1.0.0",
+            runs: [],
+            hasMore: false,
+          });
+          const elsewhere = await other.start();
+          const ids: string[] = [];
+          for (let n = 0; n < 3; n++) {
+            ids.unshift((await f.start()).id);
+            await sleep(2);
+          }
+          for (const actor of [owner, editor, viewer]) {
+            const response = await list(route, actor);
+            assert.equal(response.status, 200);
+            const page = AgentRunListV1Schema.parse(await response.json());
+            assert.deepEqual(
+              page.runs.map((run) => run.id),
+              ids,
+            );
+            assert.equal(page.hasMore, false);
+            assert.ok(page.runs.every((run) => run.id !== elsewhere.id));
+          }
+          const bounded = AgentRunListV1Schema.parse(await (await list(`${route}?limit=2`)).json());
+          assert.deepEqual(
+            bounded.runs.map((run) => run.id),
+            ids.slice(0, 2),
+          );
+          assert.equal(bounded.hasMore, true);
+
+          // Every run here is bound to a timeline, so each row stores a snapshot.
+          const stored = await pool.query(
+            "SELECT id FROM agent_runs WHERE project_id=$1 AND source_snapshot IS NOT NULL",
+            [f.project],
+          );
+          assert.equal(stored.rowCount, ids.length);
+          const reads: { text: string; fields: string[] }[] = [];
+          const observed = {
+            async connect() {
+              const db = await pool.connect();
+              return {
+                async query(text: string, values?: unknown[]) {
+                  const result = await db.query(text, values);
+                  reads.push({ text, fields: (result.fields ?? []).map((field) => field.name) });
+                  return result;
+                },
+                release: () => db.release(),
+              };
+            },
+          } as unknown as Pool;
+          assert.equal(
+            (await new PostgresAgentRuns(observed).list(owner, f.project)).runs.length,
+            3,
+          );
+          const history = reads.filter((read) => read.text.includes("FROM agent_runs"));
+          assert.equal(history.length, 1);
+          assert.ok(history[0]!.fields.includes("source_sha256"));
+          assert.ok(!history[0]!.fields.includes("source_snapshot"));
+          // With other plans disabled, the index must serve both the filter and the order.
+          const planner = await pool.connect();
+          try {
+            await planner.query("BEGIN");
+            await planner.query("SET LOCAL enable_seqscan=off");
+            await planner.query("SET LOCAL enable_bitmapscan=off");
+            await planner.query("SET LOCAL enable_sort=off");
+            const plan = JSON.stringify(
+              (await planner.query(`EXPLAIN (FORMAT JSON) ${history[0]!.text}`, [f.project, 51]))
+                .rows,
+            );
+            assert.match(plan, /"Index Name":"agent_runs_project_history"/);
+            assert.doesNotMatch(plan, /"Node Type":"(?:Incremental )?Sort"/);
+          } finally {
+            await planner.query("ROLLBACK");
+            planner.release();
+          }
+          assert.equal((await fetch(root + route)).status, 401);
+          for (const limit of ["0", "101", "x"])
+            assert.equal((await list(`${route}?limit=${limit}`)).status, 400);
+          const hidden = await list(route, foreign),
+            unknown = await list(`/${newAgentId()}/agent-runs`, foreign);
+          assert.equal(hidden.status, 404);
+          assert.deepEqual(await hidden.json(), await unknown.json());
+          for (const id of ids) await runs.cancel(owner, f.project, id);
+          await runs.cancel(owner, other.project, elsewhere.id);
         },
       );
       await t.test(

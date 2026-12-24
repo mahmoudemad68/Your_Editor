@@ -43,6 +43,11 @@ HTTPS Wikimedia representations, checks exact sizes and SHA-256, and reuses exis
 files. External content is untrusted; it is never executed. Downloads are bounded; decoder commands
 allow local files and approved container formats, never remote FFmpeg fetching or playlists.
 
+`--source ID` (repeatable) downloads only the named sources. `--keep-going` tries every source before
+it fails. The script waits as long as Wikimedia asks after HTTP 429 or 503. On 2026-12-23 the pinned
+files of `commons-98650286` and `commons-98579899` returned HTTP 404: only the private storage still
+has them.
+
 Configure through environment, never chat, command-line credentials or checked-in files:
 
 ```sh
@@ -318,6 +323,9 @@ dataset/schema version, manifest commit/SHA, gold artifact hashes, scorer/tool v
 sample/coverage counts and missing inputs. US-201 consumes word gold for WER/timing; US-202 and US-204
 consume silence gold. Later editing/render stories consume reference specs/reels and metric contracts.
 This story does not implement production ASR/VAD, a timeline, rendering services or an AI editing agent.
+
+[harness.md](harness.md) describes the evaluation harness (US-320): it edits, renders and scores dataset
+videos, flags regressions and runs every night. It also explains how to add a metric or a video.
 
 Security scan attribution and the 342 → 343 HIGH-row advisory drift are recorded in
 [SECURITY_BASELINE.md](SECURITY_BASELINE.md); absolute scanner totals and PR-attributable changes
