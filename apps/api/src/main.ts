@@ -48,6 +48,13 @@ import { PostgresSilenceEdits } from "./infrastructure/postgres-silence-edits.js
 import { TimelineSilence } from "./application/timeline-silence.js";
 import { TimelineExports } from "./application/timeline-exports.js";
 import { GetMediaDetails } from "./application/media-details.js";
+import { FontRegistry } from "./application/fonts.js";
+import {
+  bundledFonts,
+  NodeFontIdGenerator,
+  ThreadFontInspector,
+} from "./infrastructure/font-inspector.js";
+import { PostgresFontRepository } from "./infrastructure/postgres-font-repository.js";
 
 export async function bootstrap(): Promise<void> {
   startNoopTracing("api");
@@ -126,6 +133,16 @@ export async function bootstrap(): Promise<void> {
     config.renderVersion,
   );
   const app = await createApiApplication({
+    fonts: new FontRegistry(
+      projects,
+      new PostgresFontRepository(pool),
+      objects,
+      new ThreadFontInspector(),
+      bundledFonts,
+      new NodeFontIdGenerator(),
+      clock,
+      config.objectStorage.presignTtlSeconds,
+    ),
     timelineCaptions: new TimelineCaptions(new PostgresCaptionEdits(pool)),
     timelineSilence: new TimelineSilence(projects, timelines, new PostgresSilenceEdits(pool), () =>
       createUuidV7(Date.now(), randomBytes(10)),
