@@ -25,7 +25,8 @@ import {
   type CaptionUndoTarget,
 } from "./caption-undo";
 
-const uuid = () => {
+/** A UUIDv7 that identifies one request, so the server can recognise a repeat of it. */
+export const requestIdentity = () => {
   const stamp = Date.now().toString(16).padStart(12, "0"),
     r = crypto.randomUUID().replaceAll("-", "");
   return `${stamp.slice(0, 8)}-${stamp.slice(8)}-7${r.slice(13, 16)}-${r.slice(16, 20)}-${r.slice(20)}`;
@@ -171,10 +172,15 @@ export function useCaptionControls({
             ),
             true,
           );
-          body = { ...source, stateSha256: stored.stateSha256, requestId: uuid(), style };
+          body = {
+            ...source,
+            stateSha256: stored.stateSha256,
+            requestId: requestIdentity(),
+            style,
+          };
         } else if (operation === "style" && existing) {
           path += `/${encodeURIComponent(existing.id)}/style`;
-          body = { stateSha256: stored.stateSha256, requestId: uuid(), style };
+          body = { stateSha256: stored.stateSha256, requestId: requestIdentity(), style };
         } else {
           if (!undoCommand) throw new Error("No caption command is available to undo.");
           path += `/${encodeURIComponent(undoCommand)}/undo`;
@@ -250,7 +256,7 @@ export type LiveCaptionControls = ReturnType<typeof useCaptionControls>;
  * A language switch or `ANNOUNCEMENT_MS` empties the region, and assistive technology does not
  * announce a removal, so a switch never repeats a message. The visible text stays accessible.
  */
-function useAnnouncement(event: object | null, text: string | null, language: Language) {
+export function useAnnouncement(event: object | null, text: string | null, language: Language) {
   const [announcement, setAnnouncement] = useState({
     event,
     language,

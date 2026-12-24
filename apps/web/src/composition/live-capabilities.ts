@@ -25,12 +25,14 @@ import type { EditorApi } from "../editor-contract";
 import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
+import type { SilenceReviewApi } from "../silence-contract";
 
 /** Existing same-origin transports the live workspace is built from. */
 export interface LiveTransports {
   readonly projects: ProjectApi;
   readonly media: MediaLibraryApi;
   readonly editor: EditorApi;
+  readonly silence: SilenceReviewApi;
   readonly jobs: MediaJobApi;
   readonly jobEvents: JobEventStream;
   readonly agentRuns: AgentRunApi;
@@ -117,6 +119,12 @@ const EDITOR_IDS: IdentifierPositions<EditorApi> = {
   job: [0, 1],
   cancel: [0, 1],
   download: [0, 1],
+};
+const SILENCE_IDS: IdentifierPositions<SilenceReviewApi> = {
+  propose: [0, 1, 2],
+  history: [0, 1],
+  apply: [0, 1, 2],
+  undo: [0, 1, 2],
 };
 const JOB_IDS: IdentifierPositions<MediaJobApi> = {
   snapshot: [0, 1],
@@ -394,6 +402,7 @@ export function createLiveWorkspace(transports: LiveTransports): LiveWorkspace {
     projects: refuseDemoIds(transports.projects, PROJECT_IDS, refusedResult),
     media: refuseDemoIds(transports.media, MEDIA_IDS, refusedResult),
     editor,
+    silence: refuseDemoIds(transports.silence, SILENCE_IDS, refusedResult),
     jobs: refuseDemoIds(transports.jobs, JOB_IDS, jobRefusal),
     jobEvents: refuseDemoIds(transports.jobEvents, JOB_EVENT_IDS, () => () => undefined),
     analysis: refuseDemoIds(liveAnalysis(transports), ANALYSIS_IDS, refusedOutcome),
