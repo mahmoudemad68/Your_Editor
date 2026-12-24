@@ -1,6 +1,8 @@
 import { proxyError } from "../contracts/proxy-errors";
 import { loadWebConfig } from "../infrastructure/config";
+import { isSilenceConflictCode, type SilenceConflictCode } from "../silence-conflict";
 import { correlationIdFromRequest } from "./project-actions";
+import { silenceAnswer, silenceRoute } from "./silence-proxy";
 
 const uuid = (id: string) =>
   id.length === 36 &&
@@ -33,6 +35,19 @@ async function json(body: ReadableStream<Uint8Array> | null, limit: number) {
   }
 }
 
+/** The closed reason of a silence 409, or nothing. No other part of the error body is read. */
+async function silenceConflict(
+  body: ReadableStream<Uint8Array> | null,
+): Promise<{ code?: SilenceConflictCode }> {
+  try {
+    const error = await json(body, 4096);
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    return isSilenceConflictCode(code) ? { code } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Fixed operations only. Browser input cannot choose routing, executables or object keys. */
 export async function proxyEditor(
   request: Request,
@@ -40,9 +55,10 @@ export async function proxyEditor(
   parts: string[],
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const fail = (status: number, message: string) =>
-    Response.json({ ok: false, status, message }, { status, headers });
+  const fail = (status: number, message: string, reason?: { code?: SilenceConflictCode }) =>
+    Response.json({ ok: false, status, message, ...reason }, { status, headers });
   if (!uuid(project)) return fail(400, proxyError.EDITOR_INVALID_PROJECT);
+  const silence = silenceRoute(request, parts);
   let path: string | undefined;
   if (parts.length === 0 && request.method === "POST") path = "timelines";
   else if (parts.length === 1 && uuid(parts[0]!) && request.method === "GET")
@@ -75,7 +91,7 @@ export async function proxyEditor(
       request.method === "POST"
     )
       path = `timelines/${parts[0]}/captions/${parts[2]}/${parts[3]}`;
-  }
+  } else if (silence) path = silence.path;
   if (!path) return fail(400, proxyError.EDITOR_INVALID_OPERATION);
   try {
     const forwarded = new Headers({ "x-request-id": correlationIdFromRequest(request) });
@@ -99,6 +115,8 @@ export async function proxyEditor(
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
     });
     if (!response.ok) {
+      if (silence && response.status === 409)
+        return fail(409, proxyError.EDITOR_CONFLICT, await silenceConflict(response.body));
       await response.body?.cancel();
       const message =
         response.status === 409
@@ -107,12 +125,13 @@ export async function proxyEditor(
             ? proxyError.EDITOR_ACCESS
             : response.status === 400
               ? proxyError.EDITOR_INVALID_EDIT
-              : response.status === 503
+              : response.status === 503 && !silence
                 ? proxyError.EDITOR_RENDER_UNAVAILABLE
                 : proxyError.EDITOR_REQUEST_FAILED;
       return fail(response.status, message);
     }
-    let data = await json(response.body, 524288);
+    // One hundred past silence edits can list ten thousand IDs, which the answer below drops.
+    let data = await json(response.body, silence?.kind === "history" ? 1_048_576 : 524_288);
     if (!data || typeof data !== "object") throw new Error("Invalid editing response");
     const record = data as Record<string, unknown>;
     const expectsHistory = path.endsWith("/captions/history");
@@ -123,7 +142,9 @@ export async function proxyEditor(
       !path.endsWith("/render") &&
       !expectsHistory &&
       !expectsUndoTarget &&
-      !expectsCaptionSource;
+      !expectsCaptionSource &&
+      silence?.kind !== "proposal" &&
+      silence?.kind !== "history";
     if (expectsUndoTarget) {
       // Caller-specific and closed: only the revision and the caller's own command id.
       const commandId = record.commandId;
@@ -167,6 +188,7 @@ export async function proxyEditor(
         throw new Error("Timeline identity mismatch");
     }
     if (
+      !silence &&
       !expectsTimeline &&
       !expectsHistory &&
       !expectsUndoTarget &&
@@ -184,6 +206,7 @@ export async function proxyEditor(
           throw new Error("Invalid export URL");
       }
     }
+    if (silence) data = silenceAnswer(silence, parts[0]!, data);
     return Response.json({ ok: true, data }, { headers });
   } catch {
     return fail(502, proxyError.EDITOR_REQUEST_FAILED);

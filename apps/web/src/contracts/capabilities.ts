@@ -6,6 +6,7 @@ import type { EditorApi } from "../editor-contract";
 import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ProjectApi } from "../project-contract";
+import type { SilenceReviewApi } from "../silence-contract";
 import type { AgentPort } from "./agent-port";
 import type { AnalysisPort } from "./analysis-port";
 import type { AssetsPort } from "./assets-port";
@@ -44,6 +45,8 @@ export interface WorkspaceCapabilities {
   readonly media: MediaLibraryApi;
   readonly demoMedia?: DemoMediaPort;
   readonly editor: EditorApi;
+  /** Creator-reviewed silence removal. Null in the demo, which has no measured silence. */
+  readonly silence: SilenceReviewApi | null;
   readonly jobs: MediaJobApi;
   readonly jobEvents: JobEventStream;
   readonly analysis: AnalysisPort;
