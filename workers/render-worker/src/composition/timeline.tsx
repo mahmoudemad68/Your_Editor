@@ -19,8 +19,8 @@ import type {
   VerifiedAsset,
 } from "../application/ports.js";
 import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
-import { pictureLayout, type ObjectFit } from "../application/picture-layout.js";
-import type { ReframeV1 } from "@editagent/domain";
+import { pictureLayout, zoomTransform, type ObjectFit } from "../application/picture-layout.js";
+import type { ReframeV1, ZoomV1 } from "@editagent/domain";
 export interface TimelineCompositionProps extends Record<string, unknown> {
   /** Pixel size of the encoded file; `plan.timing` holds the composition size. */
   width: number;
@@ -66,6 +66,25 @@ const Reframed: React.FC<{
     </AbsoluteFill>
   );
 };
+/** One frame of a zoomed clip (US-311). It wraps the finished picture, so it works the same on a
+ * plain and a reframed clip, and in every output size. */
+const Zoomed: React.FC<{
+  zooms: readonly ZoomV1[];
+  mapped: MappedClip;
+  timing: TimelinePlan["timing"];
+  children: React.ReactNode;
+}> = ({ zooms, mapped, timing, children }) => (
+  <AbsoluteFill style={{ overflow: "hidden" }}>
+    <AbsoluteFill
+      style={{
+        transform: zoomTransform(zooms, mapped, useCurrentFrame(), timing.frameRate),
+        transformOrigin: "0 0",
+      }}
+    >
+      {children}
+    </AbsoluteFill>
+  </AbsoluteFill>
+);
 function content(m: MappedClip, p: TimelineCompositionProps) {
   const c = m.clip;
   if (c.kind === "caption")
@@ -122,12 +141,20 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
   const src = staticFile(a.name);
-  const picture = (media: Media) =>
-    m.reframe ? (
+  const picture = (media: Media) => {
+    const framed = m.reframe ? (
       <Reframed path={m.reframe} mapped={m} timing={p.plan.timing} media={media} />
     ) : (
       media("contain")
     );
+    return m.zooms ? (
+      <Zoomed zooms={m.zooms} mapped={m} timing={p.plan.timing}>
+        {framed}
+      </Zoomed>
+    ) : (
+      framed
+    );
+  };
   if (a.kind === "image")
     return picture((objectFit) => (
       <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />

@@ -248,7 +248,8 @@ was chosen after it was requested. Render settings belong to one job and have no
 timeline. A document with an assignment has version 1.5.0: `project-v1_5`, `edit-history-v1_5` and
 `edit-command-v6`. Documents without one keep their earlier version. A 1.5.0 document may also hold
 an [audio mix](audio-mix.md). A mix without font roles stays 1.4.0, and an undo that removes the last
-font role gives back the 1.4.0 document.
+font role gives back the 1.4.0 document. A document with a [zoom](zoom.md) is 1.6.0 and keeps its font
+roles.
 
 **Tool.** `editing.set-font-role@1.0.0` returns a proposal with one command. The tool executor asks
 the Project authority whether the font belongs to the Project, before it reserves anything and again
