@@ -11,6 +11,7 @@ export {
   critiqueId,
   derivedAssetId,
   effectId,
+  fontId,
   jobId,
   mediaAssetId,
   projectId,
@@ -29,6 +30,7 @@ export type {
   CritiqueId,
   DerivedAssetId,
   EffectId,
+  FontId,
   JobId,
   MediaAssetId,
   ProjectId,
@@ -197,6 +199,7 @@ export type {
 } from "./modules/media/index.js";
 
 export * from "./modules/media/media-validation.js";
+export * from "./modules/assets/font.js";
 export * from "./modules/editing/captions.js";
 export * from "./modules/rendering/render-profile.js";
 
