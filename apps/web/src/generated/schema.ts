@@ -594,6 +594,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/media/{mediaAssetId}/derivation-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the persisted preview and audio derivation Job, without payload or failure details. */
+    get: operations["InspectionJobController_showDerivation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/media/{mediaAssetId}/derivation/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Queue a successor of the latest failed/cancelled derivation. History remains immutable. */
+    post: operations["InspectionJobController_retryDerivation"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/jobs/events": {
     parameters: {
       query?: never;
@@ -1003,7 +1037,25 @@ export interface components {
       /** Format: uuid */
       jobId: string;
       /** @enum {string} */
+      status: "Queued" | "Running" | "Retrying" | "Completed" | "Failed" | "Cancelled";
+      attempt: number;
+      /** @enum {string|null} */
+      reason: "processing_failed" | "cancelled" | null;
+      /** @description Persisted creation time in epoch milliseconds, decimal string. */
+      createdAt: string;
+      /** @description Persisted update time in epoch milliseconds, decimal string. */
+      updatedAt: string;
+      /** @description Last allocated live event sequence; no replay is implied. */
+      sequence: number;
+      /** @enum {string} */
       jobType: "media.inspect";
+    };
+    InspectionJobResponseDto: {
+      job: components["schemas"]["InspectionJobDto"] | null;
+    };
+    DerivationJobDto: {
+      /** Format: uuid */
+      jobId: string;
       /** @enum {string} */
       status: "Queued" | "Running" | "Retrying" | "Completed" | "Failed" | "Cancelled";
       attempt: number;
@@ -1015,9 +1067,11 @@ export interface components {
       updatedAt: string;
       /** @description Last allocated live event sequence; no replay is implied. */
       sequence: number;
+      /** @enum {string} */
+      jobType: "media.derive";
     };
-    InspectionJobResponseDto: {
-      job: components["schemas"]["InspectionJobDto"] | null;
+    DerivationJobResponseDto: {
+      job: components["schemas"]["DerivationJobDto"] | null;
     };
     UploadPartResponseDto: {
       partNumber: number;
@@ -3934,6 +3988,106 @@ export interface operations {
         content?: never;
       };
       /** @description No failed/cancelled inspection is eligible. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  InspectionJobController_showDerivation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        mediaAssetId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DerivationJobResponseDto"];
+        };
+      };
+      /** @description Identifiers must be UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The media is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  InspectionJobController_retryDerivation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        mediaAssetId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DerivationJobDto"];
+        };
+      };
+      /** @description Identifiers must be UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Viewer cannot retry. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The media is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No failed/cancelled derivation is eligible. */
       409: {
         headers: {
           [name: string]: unknown;

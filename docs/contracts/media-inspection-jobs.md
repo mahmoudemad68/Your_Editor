@@ -45,6 +45,37 @@ winner. A request that starts after the successor becomes active gets 409.
 Old terminal history is immutable. Timeout remains 300000 ms and max attempts 2.
 No derivative signatures or validation policy are changed.
 
+## Preview and audio derivation Jobs
+
+A validated video gets its proxy, poster, sprite and analysis audio from a separate
+`media.derive` Job. When that Job ends without success, the media row stays
+`completed`/`validated` without previews, so only the Job records the failure.
+
+`GET /projects/:projectId/media/:mediaAssetId/derivation-job` returns `{job: null}` or the
+same public fields as the inspection snapshot, with `jobType: "media.derive"`. Authorization,
+400/401/404 answers and the exclusion of `failure_reason` and `payload` are those of the
+inspection read. Chain leaves are selected in the same way, except that an unfinished Job
+comes before any finished one.
+
+`POST /projects/:projectId/media/:mediaAssetId/derivation/retry` takes no body and returns the
+successor snapshot (201). Authorization is that of the inspection retry: Owner and Editor can
+retry, Viewer gets 403, non-members and wrong pairs get 404, and the CSRF requirement is
+unchanged. The source must be validated and its Job Failed or Cancelled; Queued, Running,
+Retrying, Completed or absent Jobs return 409. The successor copies the version, timeout and maximum attempts of its predecessor
+and has the key `media.derive.<project>.<media>.<version>.after.<predecessor UUID>`, so
+concurrent requests share one successor and history stays immutable. If the broker misses the
+message, the worker publishes the Queued row again from `analysis_derivation_publications`.
+Like the inspection retry, it has no request rate limit of its own: each ended Job allows
+one successor.
+
+The web app reads this Job only for a validated video without previews. Failed and Cancelled
+are shown as a failure with a retry for the Owner and Editors, in the project wizard, the media
+library and the source details. Job events update the state. Because events are best effort, the
+library and the details recover an active Job from lost events as
+[for an inspection](job-events.md#media-library-recovery-from-lost-events). A source whose Job
+does not exist yet is checked every 15 seconds while the stream is open. The wizard keeps its
+5-second poll.
+
 ## Live transport and reconciliation
 
 Browser routes mirror these JSON paths under `/api`. The fixed same-origin
