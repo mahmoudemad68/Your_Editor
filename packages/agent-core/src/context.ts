@@ -162,6 +162,7 @@ function text(value: string): string {
     "[REDACTED]",
   );
 }
+export { text as redactText };
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {
   if (s.runId !== r.runId || s.projectId !== r.projectId) throw new ContextError("not_found");
   if (s.sourceSha256 !== r.expectedSourceSha256 || contentHash(s.timeline) !== s.sourceSha256)

@@ -35,7 +35,7 @@ export async function runInfrastructure(
 }
 /** Shared guarded primitive for controlled ToolExecutor conformance harnesses.
  * The agent loop passes a RunToolGuard, never a bare ToolExecutor.
- * Only registered trim/split proposals are supported; no arbitrary external effects.
+ * Only registered timeline proposals are supported; no arbitrary external effects.
  * A started intent without an atomic checkpoint is never executed a second time. */
 export async function executeAgentTool(
   runs: PostgresAgentRuns,

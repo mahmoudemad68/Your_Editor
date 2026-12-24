@@ -48,7 +48,8 @@ export const AgentRunV1Schema = z.strictObject({
     planner: z.literal("not_configured"),
   }),
 });
-const tool = z.strictObject({
+/** Export for the versioned 1.1 contract. The 1.0 shape stays trim/split only. */
+export const agentToolReceiptV1Schema = z.strictObject({
   name: z.enum(["editing.trim-video", "editing.split-video"]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
@@ -77,7 +78,7 @@ export const AgentStepEventV1Schema = z.strictObject({
   correlationId: id,
   requestCorrelationSha256: hash,
   stopReason: stop,
-  tool: tool.nullable(),
+  tool: agentToolReceiptV1Schema.nullable(),
   tokens: z.null(),
   tokenMeasurement: z.literal("not_applicable"),
   decision: z.literal("no_llm"),
@@ -88,7 +89,7 @@ export const AgentStepV1Schema = z.strictObject({
   runId: id,
   ordinal: count.max(63),
   receiptId: id,
-  name: z.enum(["editing.trim-video", "editing.split-video"]),
+  name: z.enum(["editing.trim-video", "editing.split-video", "editing.select-highlights"]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });
@@ -106,15 +107,15 @@ export const AgentAuditPageV1Schema = z.strictObject({
   throughSequence: count.max(256),
 });
 const us = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
-const commandBase = { schemaVersion: z.literal(1), id, timelineId: id };
-const safeCommand = z.discriminatedUnion("type", [
+export const agentCommandBase = { schemaVersion: z.literal(1), id, timelineId: id };
+export const agentEditCommands = [
   z.strictObject({
-    ...commandBase,
+    ...agentCommandBase,
     type: z.literal("TrimClip"),
     payload: z.strictObject({ clipId: id, startUs: us, endUs: us }),
   }),
   z.strictObject({
-    ...commandBase,
+    ...agentCommandBase,
     type: z.literal("SplitClip"),
     payload: z.strictObject({
       clipId: id,
@@ -123,7 +124,8 @@ const safeCommand = z.discriminatedUnion("type", [
       rightEffectIds: z.array(id).max(32),
     }),
   }),
-]);
+] as const;
+const safeCommand = z.discriminatedUnion("type", agentEditCommands);
 export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
   replay: z.strictObject({
     mode: z.literal("apply_commands_to_original_snapshot_only"),
