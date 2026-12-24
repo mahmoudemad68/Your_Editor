@@ -49,11 +49,23 @@ export interface CaptionTrack {
     lines: { text: string; startUs: string; endUs: string; confidence: number | null }[][];
   }[];
 }
+/** Closed codes of the API. `render_failed` stands for every failure without its own code. */
+export type EditorRenderFailure =
+  | "render_output_size_invalid"
+  | "render_output_container_invalid"
+  | "render_output_resolution_invalid"
+  | "render_output_frame_rate_invalid"
+  | "render_output_duration_invalid"
+  | "render_output_streams_invalid"
+  | "render_output_loudness_invalid"
+  | "render_failed";
 export interface EditorRender {
   jobId: string;
   status: "Queued" | "Running" | "Retrying" | "Completed" | "Failed" | "Cancelled";
   attempt: number;
   updatedAt: string;
+  /** Set only on a failed render. The API sends null otherwise; demo and older data omit it. */
+  failureReason?: EditorRenderFailure | null;
 }
 export interface EditorDownload {
   previewUrl: string;
