@@ -3,6 +3,7 @@
  * splitting a clip never rewrites a keyframe. */
 import { DomainError } from "../../kernel/error.js";
 import { microseconds } from "../../kernel/time.js";
+import { lastAt } from "./sorted.js";
 import { object, list, numeric } from "./validation.js";
 
 /** Target ratio and the exact composition it selects. */
@@ -126,18 +127,7 @@ export function sliceReframe(value: ReframeV1, inPoint: bigint, outPoint: bigint
     });
   return { ...value, segments };
 }
-/** Index of the last item that starts at or before the time; 0 when none does. */
-function lastAt<T>(items: readonly T[], timeUs: number, start: (item: T) => string): number {
-  let low = 0,
-    high = items.length - 1;
-  while (low < high) {
-    const middle = (low + high + 1) >> 1;
-    if (Number(start(items[middle]!)) <= timeUs) low = middle;
-    else high = middle - 1;
-  }
-  return low;
-}
-/** The picture layout at a source time. Media times are far below 2^53, so doubles are exact. */
+/** The picture layout at a source time. */
 export function reframeAt(
   value: ReframeV1,
   timeUs: number,

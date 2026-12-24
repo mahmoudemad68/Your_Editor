@@ -164,6 +164,8 @@ export interface Options {
   /** Every tool, or the one with this name, is refused before it starts. */
   readonly toolFails?: boolean | string;
   readonly extraClip?: boolean;
+  /** The clip already has a zoom. */
+  readonly zoomed?: boolean;
   readonly size?: { readonly width: number; readonly height: number };
   /** Runs the US-308 loop instead. `reading` is the reply to each reading request. */
   readonly shortForm?: {
@@ -223,6 +225,21 @@ export function world(options: Options = {}, saved = persisted()) {
     volumeDb: 0,
     effects: [],
   });
+  const zoom: TimelineSnapshot["tracks"][number]["clips"][number]["effects"][number] = {
+    id: id(9),
+    clipId: clip,
+    kind: "zoom",
+    value: {
+      schemaVersion: "1.0.0",
+      startUs: "0",
+      endUs: "1000000",
+      easeInUs: "0",
+      easeOutUs: "0",
+      easing: "linear",
+      intensity: 2,
+      window: { x: 250000, y: 250000, size: 500000 },
+    },
+  };
   const half = String(Math.floor(Number(durationUs) / 80_000) * 40_000);
   const snapshot: TimelineSnapshot = {
     id: timelineId,
@@ -243,7 +260,7 @@ export function world(options: Options = {}, saved = persisted()) {
         transitions: [],
         clips: options.extraClip
           ? [clipSnapshot(clip, "0", half), clipSnapshot(id(8), half, durationUs)]
-          : [clipSnapshot(clip, "0", durationUs)],
+          : [{ ...clipSnapshot(clip, "0", durationUs), effects: options.zoomed ? [zoom] : [] }],
       },
     ],
   };

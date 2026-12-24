@@ -85,12 +85,12 @@ const STAGES: readonly {
 ];
 
 /** A short-form run starts from one plain video clip. Captions block a change of orientation, and
- * a cut cannot carry an earlier crop path, so both are refused before a model call. */
+ * a cut cannot carry an earlier crop path or zoom, so all are refused before a model call. */
 export function shortFormClip(original: Timeline): { clipId: string; assetId: string } {
   const clip = original.tracks.flatMap((t) => t.clips)[0];
   try {
     const { sourceId } = highlightClip(original, String(clip?.id));
-    if (original.captionsV1.length || clip!.effects.some((e) => e.kind === "reframe")) throw 0;
+    if (original.captionsV1.length || clip!.effects.some((e) => e.reframe || e.zoom)) throw 0;
     return { clipId: String(clip!.id), assetId: sourceId };
   } catch {
     throw new PlanningError("CAPABILITY_UNAVAILABLE");
