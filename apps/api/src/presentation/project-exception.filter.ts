@@ -1,6 +1,7 @@
 import { DerivationRetryConflict, InspectionRetryConflict } from "../application/inspection-job.js";
 import { AgentError } from "@editagent/agent-core";
 import { TimelineConflict } from "../application/timeline-editor.js";
+import { SilenceReviewConflict } from "../application/silence-review.js";
 import { RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
@@ -85,6 +86,11 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     }
     if (exception instanceof ProjectForbiddenError) {
       response.status(403).json({ statusCode: 403, message: exception.message });
+      return;
+    }
+    if (exception instanceof SilenceReviewConflict) {
+      const { code, message } = exception;
+      response.status(409).json({ statusCode: 409, code, message });
       return;
     }
     if (

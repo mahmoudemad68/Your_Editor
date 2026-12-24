@@ -409,3 +409,45 @@ test("agent code executes a tool only through the shared primitive and the run g
     ["RunToolGuard"],
   );
 });
+
+test("reviewed silence removal is reachable only through the authenticated API", () => {
+  // US-223: a creator confirms the cuts over HTTP. The edit is not a tool, and no package or worker
+  // that an agent run uses may name its use case, its rules or its table. Automatic silence removal
+  // stays behind CP2 (docs/contracts/silence-review.md).
+  assert.deepEqual(
+    filesThatMention(
+      production,
+      "TimelineSilence",
+      "PostgresSilenceEdits",
+      "reviewSilence",
+      "confirmSilence",
+    ),
+    [
+      "apps/api/src/app.module.ts",
+      "apps/api/src/application/silence-review.ts",
+      "apps/api/src/application/timeline-silence.ts",
+      "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      "apps/api/src/main.ts",
+      "apps/api/src/presentation/timeline-silence.controller.ts",
+    ],
+  );
+  assert.deepEqual(
+    production
+      .filter(({ source }) => /editing_silence_commands|silence-removals/.test(source))
+      .map(({ file }) => file)
+      .filter((file) => !file.startsWith("apps/web/")),
+    [
+      "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      "apps/api/src/presentation/timeline-silence.controller.ts",
+    ],
+  );
+  // The one agent-side client of the API carries the actor's session, so its paths are pinned.
+  const agent = within("packages/agent-core/src", "workers/agent-worker/src");
+  const port = "workers/agent-worker/src/render-port.ts";
+  assert.deepEqual(filesThatMention(agent, "fetch"), [port]);
+  assert.deepEqual(agent.find(({ file }) => file === port).source.match(/`\/[^`]*`/g), [
+    "`/projects/${input.projectId}/timelines/${input.timeline.id}/render`",
+    "`/projects/${project}/exports/${id}`",
+    "`/projects/${project}/exports/${id}/validation`",
+  ]);
+});

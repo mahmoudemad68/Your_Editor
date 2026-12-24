@@ -88,6 +88,7 @@ test("0007 preserves historical memberships without creating accounts", async ()
       "0027_analysis_reuse_identity.sql",
       "0028_agent_run_history.sql",
       "0030_agent_short_form_outcomes.sql",
+      "0031_reviewed_silence_commands.sql",
     ]);
 
     const project = await pool.query<{ name: string }>("SELECT name FROM projects WHERE id = $1", [
