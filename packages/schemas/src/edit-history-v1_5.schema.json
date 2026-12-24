@@ -19,6 +19,9 @@
           "$ref": "https://editagent.local/schemas/edit-command-v4.schema.json"
         },
         {
+          "$ref": "https://editagent.local/schemas/edit-command-v5.schema.json"
+        },
+        {
           "$ref": "https://editagent.local/schemas/edit-command-v6.schema.json"
         }
       ]
@@ -46,6 +49,9 @@
               "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline"
             },
             {
+              "$ref": "https://editagent.local/schemas/project-v1_4.schema.json#/$defs/timeline"
+            },
+            {
               "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/timeline"
             }
           ]
@@ -60,6 +66,9 @@
             },
             {
               "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline"
+            },
+            {
+              "$ref": "https://editagent.local/schemas/project-v1_4.schema.json#/$defs/timeline"
             },
             {
               "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/timeline"
@@ -86,6 +95,9 @@
             },
             {
               "$ref": "https://editagent.local/schemas/edit-history-v1_3.schema.json#/$defs/inverse"
+            },
+            {
+              "$ref": "https://editagent.local/schemas/edit-history-v1_4.schema.json#/$defs/inverse"
             },
             {
               "$ref": "#/$defs/inverse"
@@ -133,6 +145,9 @@
             },
             {
               "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline"
+            },
+            {
+              "$ref": "https://editagent.local/schemas/project-v1_4.schema.json#/$defs/timeline"
             },
             {
               "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/timeline"

@@ -3,6 +3,7 @@ import {
   Timeline,
   type IObjectStorage,
   type JobStatus,
+  type LoudnessTarget,
   type ProjectId,
   type ProjectRepository,
   type RenderOutputFailure,
@@ -39,6 +40,7 @@ export interface TimelineRenderJobs {
     timeline: Timeline,
     requestId: string,
     profile: RenderProfile,
+    loudness?: LoudnessTarget,
   ): Promise<TimelineRenderSnapshot>;
   read(
     project: ProjectId,
@@ -81,11 +83,19 @@ export class TimelineExports {
     expectedSha256: string,
     requestId: string,
     profile: RenderProfile = "final",
+    /** Without a target the export keeps the levels of the timeline. */
+    loudness?: LoudnessTarget,
   ) {
     await this.access(actor, project, true);
     const stored = await this.editor.read(actor, project, timeline);
     if (stored.stateSha256 !== expectedSha256) throw new TimelineConflict();
-    return this.jobs.enqueue(actor, Timeline.restore(stored.timeline), requestId, profile);
+    return this.jobs.enqueue(
+      actor,
+      Timeline.restore(stored.timeline),
+      requestId,
+      profile,
+      loudness,
+    );
   }
 
   async read(actor: UserId, project: ProjectId, id: string) {

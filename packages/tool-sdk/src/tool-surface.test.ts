@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { audioToolManifests, registerAudioTools } from "./audio-tools.js";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
@@ -22,10 +23,14 @@ const evidence = {
 };
 const shipped = () =>
   registerFontTools(
-    registerReframeTool(
-      registerHighlightTools(
-        registerCaptionTools(
-          registerEditingTools(new ToolRegistry(), authority),
+    registerAudioTools(
+      registerReframeTool(
+        registerHighlightTools(
+          registerCaptionTools(
+            registerEditingTools(new ToolRegistry(), authority),
+            authority,
+            evidence,
+          ),
           authority,
           evidence,
         ),
@@ -33,7 +38,7 @@ const shipped = () =>
         evidence,
       ),
       authority,
-      evidence,
+      { music: evidence.read, speech: evidence.read },
     ),
     authority,
   );
@@ -63,6 +68,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
     registry.discover().length,
     editingToolManifests().length +
       captionToolManifests().length +
+      audioToolManifests().length +
       [highlightToolManifest(), reframeToolManifest(), fontRoleToolManifest()].length,
   );
 });

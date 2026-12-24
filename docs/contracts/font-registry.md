@@ -246,8 +246,9 @@ was chosen after it was requested. Render settings belong to one job and have no
 
 `SetFontRole {role, fontId}` is an edit command with `schemaVersion` 6; its undo restores the previous
 timeline. A document with an assignment has version 1.5.0: `project-v1_5`, `edit-history-v1_5` and
-`edit-command-v6`. Documents without one keep their earlier version. Command version 5 and document
-version 1.4.0 are reserved for the audio mix of US-314.
+`edit-command-v6`. Documents without one keep their earlier version. A 1.5.0 document may also hold
+an [audio mix](audio-mix.md). A mix without font roles stays 1.4.0, and an undo that removes the last
+font role gives back the 1.4.0 document.
 
 **Tool.** `editing.set-font-role@1.0.0` returns a proposal with one command. The tool executor asks
 the Project authority whether the font belongs to the Project, before it reserves anything and again

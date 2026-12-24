@@ -7,6 +7,7 @@ import {
   projectTimedCaptions,
   type ProjectedCaptionV1,
   type ReframeV1,
+  type AudioMixV1,
 } from "@editagent/domain";
 import type { RenderInput, TimelineInput } from "./ports.js";
 /** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
@@ -53,6 +54,8 @@ export interface MappedClip {
   reframe?: ReframeV1;
 }
 export interface TimelinePlan {
+  /** Voice level, music bed and ducking (US-314). Clip volumes include its gains. */
+  audioMixV1?: AudioMixV1;
   captionsV1?: ProjectedCaptionV1[];
   clips: MappedClip[];
   timing: ReturnType<typeof compositionTiming>;
@@ -105,9 +108,12 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
     const bindings = new Map(input.props.components.map((b) => [b.componentId, b]));
     if (bindings.size !== input.props.components.length)
       throw new Error("Duplicate component binding.");
-    const clips: MappedClip[] = [];
+    const clips: MappedClip[] = [],
+      mix = snapshot.audioMixV1;
     stage = "clip_mapping";
     snapshot.tracks.forEach((track, layer) => {
+      const trackGain =
+        (track.id === mix?.music?.trackId ? mix.music.gainDb : mix?.voiceGainDb) ?? 0;
       for (const clip of track.clips) {
         if (clip.text !== null && clip.text.length > 1000)
           throw new Error("Caption render budget exceeded.");
@@ -125,7 +131,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
         const reframe = clip.effects.find((e) => e.kind === "reframe")?.value;
         const gain = clip.effects
           .filter((e) => e.kind === "gain")
-          .reduce((v, e) => v + e.value, clip.volumeDb);
+          .reduce((v, e) => v + e.value, clip.volumeDb + trackGain);
         const incoming = track.transitions.find(
           (t) => t.toClipId === clip.id && t.kind === "dissolve",
         );
@@ -161,7 +167,12 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
       captionFrameBoundaries({ clips, timing, captionsV1 }).length > 4096
     )
       throw new Error("Caption frame budget exceeded.");
-    return { clips, timing, ...(captionsV1.length ? { captionsV1 } : {}) };
+    return {
+      clips,
+      timing,
+      ...(captionsV1.length ? { captionsV1 } : {}),
+      ...(mix ? { audioMixV1: mix } : {}),
+    };
   } catch (cause) {
     throw new TimelineMappingError(stage, cause);
   }

@@ -22,6 +22,8 @@ Routes under `/projects/:projectId`:
 - `GET /timelines/:timelineId`: canonical snapshot and `stateSha256`.
 - `POST /timelines/:timelineId/trim`: hash, clip ID and `startUs`/`endUs`.
 - `POST /timelines/:timelineId/split`: hash, clip ID and `atUs`.
+- `/timelines/:timelineId/silence-removals`: silences proposed for review and cut only when
+  the creator confirms them; see [Creator-reviewed silence removal](silence-review.md).
 - `POST /timelines/:timelineId/render`: hash, stable `req_` request identity and an
   optional `profile` (`preview` or `final`, default `final`). Repeating a request
   identity with another profile is a conflict.

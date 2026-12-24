@@ -498,6 +498,58 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals/proposal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Propose silences of one clip for review. Changes nothing. */
+    get: operations["TimelineSilenceController_propose"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Confirmed silence edits of the timeline, newest first, at most 100. */
+    get: operations["TimelineSilenceController_history"];
+    put?: never;
+    /** Remove the silences the creator confirmed, as one undoable edit. */
+    post: operations["TimelineSilenceController_apply"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals/{commandId}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo the caller's own edit while it is the latest timeline change. */
+    post: operations["TimelineSilenceController_undo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/timelines/{timelineId}/render": {
     parameters: {
       query?: never;
@@ -1190,6 +1242,101 @@ export interface components {
     UndoCaptionDto: {
       stateSha256: string;
     };
+    SilenceSpanDto: {
+      /** @description Decimal microseconds, inclusive. */
+      startUs: string;
+      /** @description Decimal microseconds, exclusive. */
+      endUs: string;
+    };
+    SilenceCutDto: {
+      /** @description Confirm the cut with this ID. */
+      id: string;
+      /** @description What the edit removes, in time of the current timeline. */
+      timeline: components["schemas"]["SilenceSpanDto"];
+      /** @description The same cut in the source media. */
+      source: components["schemas"]["SilenceSpanDto"];
+      /** @description The measured silence that contains the cut, in the source media. */
+      silence: components["schemas"]["SilenceSpanDto"];
+      /** @description Loudest measured level inside the cut, or null. It is not a confidence. */
+      loudestRmsDbfs: number | null;
+    };
+    SilenceProposalDto: {
+      /** @enum {string} */
+      mode: "creator-reviewed";
+      /** Format: uuid */
+      timelineId: string;
+      /** Format: uuid */
+      clipId: string;
+      stateSha256: string;
+      analysisSha256: string;
+      /** @description Decimal microseconds, 50000 to 1000000: sound kept at each end of a silence and around speech. */
+      paddingUs: string;
+      cuts: components["schemas"]["SilenceCutDto"][];
+      /** @description Later silences of the clip that do not fit one edit. */
+      remaining: number;
+    };
+    SilenceReceiptDto: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      status: "committed" | "undone";
+      /** Format: date-time */
+      createdAt: string;
+      confirmedIds: string[];
+      cutCount: number;
+      /** @description Decimal microseconds. */
+      removedUs: string;
+      /** @description The caller's own edit, and still the latest timeline change. */
+      undoable: boolean;
+    };
+    ConfirmSilenceDto: {
+      /**
+       * Format: uuid
+       * @description A repeat with this ID returns the same edit.
+       */
+      requestId: string;
+      stateSha256: string;
+      analysisSha256: string;
+      /** Format: uuid */
+      clipId: string;
+      /** @description The paddingUs of the proposal. */
+      paddingUs: string;
+      /** @description IDs of the proposed cuts that the creator confirmed. */
+      confirmedIds: string[];
+    };
+    ConfirmedSilenceDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+      /**
+       * Format: uuid
+       * @description Undo the edit with this ID.
+       */
+      commandId: string;
+      cutCount: number;
+      /** @description Decimal microseconds. */
+      removedUs: string;
+    };
+    UndoSilenceDto: {
+      stateSha256: string;
+    };
+    SilenceTimelineDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+    };
+    LoudnessTargetDto: {
+      /** @example -14 */
+      integratedLufs: number;
+      /** @example 1 */
+      toleranceLu: number;
+      /** @example -1 */
+      maxTruePeakDbtp: number;
+    };
     RenderTimelineDto: {
       stateSha256: string;
       requestId: string;
@@ -1198,6 +1345,8 @@ export interface components {
        * @enum {string}
        */
       profile?: "preview" | "final";
+      /** @description Normalizes the sound to this programme loudness; an export that misses it fails. Without it the levels of the timeline stay. */
+      loudness?: components["schemas"]["LoudnessTargetDto"];
     };
     InspectionJobDto: {
       /** Format: uuid */
@@ -4318,6 +4467,171 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineSilenceController_propose: {
+    parameters: {
+      query: {
+        /** @description Decimal microseconds, 50000 to 1000000: sound kept at each end of a silence and around speech. Default 100000. */
+        paddingUs?: string;
+        clipId: string;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceProposalDto"];
+        };
+      };
+      /** @description Closed `code` values: analysis_unavailable, silence_not_measured, transcript_unavailable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "analysis_unavailable" | "silence_not_measured" | "transcript_unavailable";
+            message: string;
+          };
+        };
+      };
+    };
+  };
+  TimelineSilenceController_history: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceReceiptDto"][];
+        };
+      };
+    };
+  };
+  TimelineSilenceController_apply: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmSilenceDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmedSilenceDto"];
+        };
+      };
+      /** @description Closed `code` values: stale_proposal, request_reused, analysis_unavailable, silence_not_measured, transcript_unavailable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code:
+              | "stale_proposal"
+              | "request_reused"
+              | "analysis_unavailable"
+              | "silence_not_measured"
+              | "transcript_unavailable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineSilenceController_undo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        commandId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UndoSilenceDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceTimelineDto"];
+        };
+      };
+      /** @description Closed `code` values: not_undoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "not_undoable";
+            message: string;
+          };
+        };
       };
       /** @description The request body exceeds 102400 bytes. */
       413: {

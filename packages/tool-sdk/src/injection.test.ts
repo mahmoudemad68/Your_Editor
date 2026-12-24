@@ -14,6 +14,7 @@ import {
   frameRate,
 } from "@editagent/domain";
 import type { Pool } from "pg";
+import { registerAudioTools } from "./audio-tools.js";
 import { registerCaptionTools } from "./caption-tools.js";
 import { registerEditingTools } from "./editing-tools.js";
 import { registerFontTools } from "./font-tools.js";
@@ -94,6 +95,16 @@ const registry = registerHighlightTools(
   ports,
   evidence,
 );
+registerAudioTools(registry, ports, {
+  async music() {
+    ports.evidenceReads++;
+    return { kind: "video", durationUs: "2000000" };
+  },
+  async speech() {
+    ports.evidenceReads++;
+    return { durationUs: "2000000", regions: [{ startUs: "0", endUs: "500000" }] };
+  },
+});
 registerReframeTool(registry, ports, {
   async read(_project, assetId, sourceSha256) {
     ports.evidenceReads++;
@@ -271,6 +282,37 @@ const reframe = (...assets: string[]): ToolCall => ({
       sourceSha256: "a".repeat(64),
       trackSha256: "b".repeat(64),
     })),
+  },
+});
+const mixAudio = (...speech: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.mix-audio",
+  input: {
+    voiceGainDb: 0,
+    musicGainDb: -6,
+    fadeInUs: "0",
+    fadeOutUs: "1000000",
+    separationDb: 18,
+    attackUs: "100000",
+    releaseUs: "400000",
+    speech: speech.map((assetId) => ({
+      assetId,
+      sourceSha256: "a".repeat(64),
+      analysisSha256: "b".repeat(64),
+    })),
+  },
+});
+const addMusic = (assetId: string, ...speech: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.add-music",
+  input: {
+    ...(mixAudio(...speech).input as object),
+    assetId,
+    sourceStartUs: "0",
+    sourceEndUs: "2000000",
+    startUs: "0",
+    endUs: "6000000",
+    fit: "loop",
   },
 });
 const fontRole = (fontId: unknown, change: Record<string, unknown> = {}): ToolCall => ({
@@ -644,6 +686,8 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
     ],
     ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
     ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
+    ["music from a foreign asset", addMusic(foreignAsset, ownAsset)],
+    ["ducking, one foreign source among allowed ones", mixAudio(ownAsset, foreignAsset)],
     ["font role", fontRole(foreignFont)],
   ];
   // Every reviewed tool that takes an asset or a font has a case.
@@ -707,6 +751,8 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: trimWith({ clipId: value }), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ startUs: value }), code: "invalid_input" });
       await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
+      await assertInert({ name, call: addMusic(value), code: "invalid_input" });
+      await assertInert({ name, call: mixAudio(ownAsset, value), code: "invalid_input" });
       await assertInert({ name, call: fontRole(value), code: "invalid_input" });
       await assertInert({
         name,

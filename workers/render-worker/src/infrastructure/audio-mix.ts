@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { writeAudioMix } from "@editagent/media-core";
+import type { LoudnessTarget } from "@editagent/domain";
+import { writeSoundtrack } from "@editagent/media-core";
 import type { VerifiedAsset } from "../application/ports.js";
 import { timelineAudio } from "../application/timeline-audio.js";
 import type { TimelinePlan } from "../application/timeline-mapping.js";
@@ -15,14 +16,20 @@ export async function renderAudioMix(
   audioSources: ReadonlySet<string>,
   work: string,
   signal: AbortSignal,
+  loudness?: LoudnessTarget,
 ): Promise<string | null> {
   const mix = timelineAudio(plan, audioSources);
   if (mix.parts.length === 0) return null;
   const files = new Map(assets.map((a) => [a.sourceId, a.name]));
-  const name = `${createHash("sha256").update("timeline-audio-mix\0").update(JSON.stringify(mix)).digest("hex")}.wav`;
-  await writeAudioMix(
+  const target = loudness ? { loudness } : {},
+    name = `${createHash("sha256")
+      .update("timeline-audio-mix\0")
+      .update(JSON.stringify({ ...mix, ...target }))
+      .digest("hex")}.wav`;
+  await writeSoundtrack(
     {
-      samples: mix.samples,
+      ...mix,
+      ...target,
       output: path.join(work, name),
       parts: mix.parts.map(({ sourceId, ...part }) => {
         const file = files.get(sourceId);

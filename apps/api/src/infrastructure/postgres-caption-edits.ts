@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import {
-  Timeline,
   createUuidV7,
   uuidV7,
   applyCommand,
@@ -24,6 +23,7 @@ import { TimelineConflict } from "../application/timeline-editor.js";
 import { eligibleCaptionUndo } from "../application/caption-undo-eligibility.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { PostgresTimelineStore } from "./postgres-timeline-store.js";
+import { lockTimeline } from "./timeline-lock.js";
 import {
   ExecutorAudit,
   ExecutorAuthority,
@@ -115,18 +115,9 @@ export class PostgresCaptionEdits implements CaptionEditPort {
     timeline: string,
     expected: string,
   ) {
-    await client.query("SET LOCAL lock_timeout='3s'");
-    const row = (
-      await client.query<{ snapshot: unknown; state_sha256: string }>(
-        `SELECT t.snapshot,t.state_sha256 FROM editing_timelines t JOIN projects p ON p.id=t.project_id
-       JOIN project_memberships m ON m.project_id=p.id WHERE t.id=$1 AND p.id=$2 AND p.deleted_at IS NULL
-       AND m.user_id=$3 AND m.role IN ('owner','editor') FOR UPDATE OF t FOR SHARE OF p,m`,
-        [timeline, project, actor],
-      )
-    ).rows[0];
-    if (!row || row.state_sha256 !== expected || contentHash(row.snapshot) !== expected)
-      throw new TimelineConflict();
-    return Timeline.restore(row.snapshot);
+    const stored = await lockTimeline(client, actor, project, timeline);
+    if (stored.stateSha256 !== expected) throw new TimelineConflict();
+    return stored.timeline;
   }
   async execute(actor: UserId, project: ProjectId, timeline: string, request: CaptionEditRequest) {
     uuidV7(request.requestId);

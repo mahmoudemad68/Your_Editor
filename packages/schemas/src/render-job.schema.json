@@ -110,6 +110,29 @@
         "profile": {
           "enum": ["preview", "final"]
         },
+        "loudness": {
+          "description": "Platform loudness target (US-314). The worker normalizes to it and refuses a result outside it.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["integratedLufs", "toleranceLu", "maxTruePeakDbtp"],
+          "properties": {
+            "integratedLufs": {
+              "type": "number",
+              "minimum": -36,
+              "maximum": -5
+            },
+            "toleranceLu": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 5
+            },
+            "maxTruePeakDbtp": {
+              "type": "number",
+              "minimum": -9,
+              "maximum": 0
+            }
+          }
+        },
         "props": {
           "type": "object",
           "additionalProperties": false,
@@ -415,6 +438,9 @@
                 },
                 {
                   "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline"
+                },
+                {
+                  "$ref": "https://editagent.local/schemas/project-v1_4.schema.json#/$defs/timeline"
                 },
                 {
                   "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/timeline"

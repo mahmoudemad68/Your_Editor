@@ -12,3 +12,4 @@ export * from "./reframe-path.js";
 export * from "./subject-track.js";
 export * from "./range-removal.js";
 export * from "./range-removal-command.js";
+export * from "./audio-mix.js";

@@ -16,6 +16,8 @@ export type EditIntent =
   | "caption"
   | "panel"
   | "audio"
+  /** Confirm or undo reviewed silence cuts. */
+  | "silence"
   | "cancel"
   | "download"
   | "reload";
@@ -56,6 +58,7 @@ const SAVES = new Set<EditIntent>([
   "caption",
   "panel",
   "audio",
+  "silence",
 ]);
 const CHANGES_TIMELINE = new Set<EditIntent>([
   "draft",
@@ -66,8 +69,9 @@ const CHANGES_TIMELINE = new Set<EditIntent>([
   "caption",
   "panel",
   "audio",
+  "silence",
 ]);
-const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel"]);
+const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel", "silence"]);
 
 /** Why `intent` cannot run now, or null when it can. The first matching reason wins. */
 export function editBlockReason(intent: EditIntent, state: EditGuardState): string | null {

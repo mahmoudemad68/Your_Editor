@@ -537,6 +537,20 @@ export async function validateCommands(
         ["project.read", "asset.read", "analysis.read"],
       );
     }
+    if (command.type === "AddMusic" || command.type === "SetAudioMix") {
+      const { mix } = command.payload,
+        read = ["project.read", "asset.read"] as const;
+      if (command.type === "AddMusic")
+        await authority.authorize(
+          { ...call, resource: { kind: "asset", id: command.payload.source.id } },
+          read,
+        );
+      for (const { assetId } of mix.music?.ducking?.speech ?? [])
+        await authority.authorize({ ...call, resource: { kind: "asset", id: assetId } }, [
+          ...read,
+          "analysis.read",
+        ]);
+    }
     if (command.type === "SetFontRole")
       await authorizeFont(authority, call, command.payload.fontId);
     if (command.type === "ReframeTimeline") {

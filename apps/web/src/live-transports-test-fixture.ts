@@ -3,6 +3,7 @@ import { RUN_PROJECT, RUN_RENDER, RUN_TIMELINE } from "./agent-run-test-fixture"
 import type { LiveTransports } from "./composition/live-capabilities";
 import type { LibraryItem } from "./media-library-contract";
 import type { ProjectApi, ProjectRecord } from "./project-contract";
+import type { SilenceReviewApi } from "./silence-contract";
 
 export const LIVE_MEDIA = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e40";
 
@@ -31,6 +32,15 @@ export const readyVideo = (change: Partial<LibraryItem> = {}): LibraryItem =>
     previews: { proxy: true, poster: true, sprite: true },
     ...change,
   }) as unknown as LibraryItem;
+
+/** Silence review without a network. Every call fails unless a test replaces it. */
+export const silenceTransport = (change: Partial<SilenceReviewApi> = {}): SilenceReviewApi => ({
+  propose: refuse,
+  history: refuse,
+  apply: refuse,
+  undo: refuse,
+  ...change,
+});
 
 /** Agent-run event stream whose events the test sends itself. */
 export function scriptedRunEvents() {
@@ -114,6 +124,7 @@ export function liveTransports({
         expiresInSeconds: 60,
       }),
     },
+    silence: silenceTransport(),
     jobs: {
       snapshot: async () => null,
       retry: async () => {

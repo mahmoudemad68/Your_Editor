@@ -7,6 +7,7 @@ import { useEditorCopy } from "./copy";
 
 import {
   AudioLines,
+  AudioWaveform,
   Captions,
   FileText,
   Film,
@@ -28,11 +29,13 @@ import { SearchField } from "../ui/fields";
 import { useOptionalWorkspace } from "../workspace/workspace-provider";
 import { timecode, type FrameRate, type TimelineClipData } from "./time";
 
-export type ResourceKind = "media" | "analysis" | "captions" | "effects" | "audio" | "graphics";
+export type ResourceKind =
+  "media" | "analysis" | "silences" | "captions" | "effects" | "audio" | "graphics";
 
 export const RESOURCES: { kind: ResourceKind; label: string; icon: typeof Film }[] = [
   { kind: "media", label: "Media", icon: Film },
   { kind: "analysis", label: "Analysis", icon: FileText },
+  { kind: "silences", label: "Silences", icon: AudioWaveform },
   { kind: "captions", label: "Captions", icon: Captions },
   { kind: "effects", label: "Effects", icon: Sparkles },
   { kind: "audio", label: "Audio", icon: Music },

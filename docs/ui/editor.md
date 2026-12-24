@@ -41,6 +41,7 @@ The live column lists only what the live `EditorApi` and existing routes do. Eve
 | Duplicate, delete, ripple, speed     | Shown disabled: "The live editor has no command for this yet."                                                                                                                         | Shown disabled: "This sample has no prepared result for that edit."                                                       |
 | Undo / redo                          | Disabled: `NO_BACKEND_API`                                                                                                                                                             | One-step Undo and Redo for sample trims, AI changes and panel edits, with a state hash check                              |
 | Captions add / style / undo          | Yes (existing `CaptionControls`, exact-hash)                                                                                                                                           | Sample cue correction and style, with source evidence preserved                                                           |
+| Silence review                       | Yes: proposal, preview, selection, confirm, undo and history through `silence-removals`. Viewers read and listen only                                                                  | Not available: the demo has no measured silence                                                                           |
 | Render, cancel, download             | Yes                                                                                                                                                                                    | Simulated job and sample result                                                                                           |
 | AI assistant                         | Unavailable: `PLANNER_NOT_CONFIGURED`; links to `/demo` only when the server enabled the demo (`DemoLinkProvider` from the editor route reads `isDemoModeEnabled`), so no link can 404 | Scripted plan with approval gate, apply, revise, undo; labelled simulated                                                 |
 | Source preview                       | Load on demand through `media.getMediaPreview`                                                                                                                                         | Illustrative CSS frame. Audio tools have prepared sample previews.                                                        |
@@ -51,6 +52,17 @@ The live column lists only what the live `EditorApi` and existing routes do. Eve
 | Project name and role                | `listProjects()`; viewer role makes the editor read-only                                                                                                                               | Sample project, role from the fixture                                                                                     |
 
 Port changes (additive, in `apps/web/src/contracts/`): `AgentPort.approveRun` plus `awaiting-approval` / `needs-approval` statuses and `requireApproval` on prompts; `HistoryPort.undoTimeline` / `redoTimeline`. Live implementations return typed `unavailable`. No live API or BFF behaviour changed.
+
+## Silence review (US-224)
+
+**Silences** in the tool rail or mobile tabs reviews the silences of the selected clip on top of the [creator-reviewed contract](../contracts/silence-review.md). There is no Figma frame for it; it uses the existing panel cards, checkboxes, banners and dialog.
+
+- `use-silence-review.ts` reads a proposal for exactly the saved state on screen and again after every change of the state, clip or padding. It sends only cut IDs and the pins of that proposal. It never derives a cut or a time, and saves nothing until the creator confirms in the dialog.
+- Every cut starts selected, as in the contract ("the IDs the creator left selected"). Preview plays exactly the range that would be removed, in the existing preview stage, and loads the source first when needed.
+- A confirmation without an answer keeps its `requestId`, so an identical retry cannot remove anything twice.
+- A 409 with `analysis_unavailable`, `silence_not_measured` or `transcript_unavailable` says what is missing. Every other 409, also one without a `code`, and a 400 offer **Refresh silences**, which reads the saved timeline and then proposes again.
+- Saving runs under the editor guard as `silence`: it is refused while an export runs, offline, in conflict, with a locked video track, or during another save. Viewers see no selection, remove or undo control. The API decides the role on every request.
+- The live preview plays the source, so the success message points to Export for the edited video.
 
 ## UI-05 caption and tool panels
 

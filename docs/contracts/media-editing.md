@@ -96,7 +96,9 @@ labelled `silence`, `filler`, `repetition` or `explicit`. It merges them, keeps
 ranges to words. It returns one `RemoveRanges` command, which ripples all tracks and names
 the requested ranges behind each cut and those it skipped. The label is the caller's claim:
 the tool does not check that a silence is silent. It needs `project.read`,
-`timeline.propose`, `asset.read` and `analysis.read`.
+`timeline.propose`, `asset.read` and `analysis.read`. The
+[creator-reviewed silence removal](silence-review.md) of the API uses the same planner and
+command, but not this tool.
 
 Media tools require current Owner/Editor `render.create` and asset ownership for every
 input. They use the existing `tool.execute.v1` / `tools-render-v1` BullMQ infrastructure,
