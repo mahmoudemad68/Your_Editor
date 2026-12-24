@@ -40,6 +40,13 @@ export function compositionTiming(input: RenderInput) {
     durationInFrames: firstFrameAt(BigInt(c.durationUs), rate),
   };
 }
+/** Linear gain of a clip with that of its track. */
+export function clipVolume(clip: ClipSnapshot, trackGainDb: number): number {
+  const gain = clip.effects
+    .filter((e) => e.kind === "gain")
+    .reduce((v, e) => v + e.value, clip.volumeDb + trackGainDb);
+  return Math.pow(10, Math.min(12, Math.max(-60, gain)) / 20);
+}
 export interface MappedClip {
   clip: ClipSnapshot;
   from: number;
@@ -129,9 +136,6 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           .filter((e) => e.kind === "opacity")
           .reduce((v, e) => v * e.value, clip.opacity);
         const reframe = clip.effects.find((e) => e.kind === "reframe")?.value;
-        const gain = clip.effects
-          .filter((e) => e.kind === "gain")
-          .reduce((v, e) => v + e.value, clip.volumeDb + trackGain);
         const incoming = track.transitions.find(
           (t) => t.toClipId === clip.id && t.kind === "dissolve",
         );
@@ -150,7 +154,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           durationInFrames: until - from,
           sourceOffsetFrames: (Number(sourceOffsetUs) * fps) / 1000000,
           opacity,
-          volume: Math.pow(10, Math.min(12, Math.max(-60, gain)) / 20),
+          volume: clipVolume(clip, trackGain),
           fadeInFrames,
           holdFrames,
           layer,

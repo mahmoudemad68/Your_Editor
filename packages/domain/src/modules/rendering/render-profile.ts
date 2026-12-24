@@ -83,6 +83,7 @@ export const RENDER_OUTPUT_FAILURES = [
   "render_output_duration_invalid",
   "render_output_streams_invalid",
   "render_output_loudness_invalid",
+  "render_output_music_level_invalid",
 ] as const;
 export type RenderOutputFailure = (typeof RENDER_OUTPUT_FAILURES)[number];
 

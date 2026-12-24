@@ -343,6 +343,8 @@ test("failed render retry admits a new job with a new idempotency key", async ()
 for (const [failureReason, locale, text] of [
   ["render_output_duration_invalid", "en", /not as long as the saved timeline/],
   ["render_output_loudness_invalid", "ar", /كان مستوى صوت ملف MP4 خارج النطاق المسموح/],
+  ["render_output_music_level_invalid", "en", /music stayed too loud under the speech/],
+  ["render_output_music_level_invalid", "ar", /بقيت الموسيقى عالية جدًا تحت الكلام/],
   ["render_failed", "en", /reported a processing failure/],
   [null, "en", /did not provide a detailed reason/],
   ["future_code", "en", /did not provide a detailed reason/],

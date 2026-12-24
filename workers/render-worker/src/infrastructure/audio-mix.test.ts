@@ -5,13 +5,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AudioMixV1, LoudnessTarget } from "@editagent/domain";
-import { parseLoudnessSummary } from "@editagent/media-core";
+import { MusicDistanceError, parseLoudnessSummary } from "@editagent/media-core";
 import type { TimelineInput, VerifiedAsset } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { timelineAudio } from "../application/timeline-audio.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
-import { renderAudioMix } from "./audio-mix.js";
+import { musicDistanceFailure, renderAudioMix } from "./audio-mix.js";
 import { parseRenderInput } from "./contract.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { assertLoudnessTarget } from "./output-loudness.js";
@@ -147,6 +147,12 @@ test("gains reach the right tracks, and speech follows its clips through cuts", 
       ],
     },
   });
+  // The voice level also stands by itself, for a loudness target that sets the level of the voice.
+  assert.equal(audio.voiceGainDb, 6);
+  assert.deepEqual(
+    audio.parts.map((p) => p.ownGain),
+    [1, 1, undefined],
+  );
   // Without a sounding bed there is nothing to duck, and a plain timeline is untouched.
   assert.equal(timelineAudio(plan, new Set([VOICE])).music, undefined);
   assert.deepEqual(Object.keys(mapTimeline(input([[0, 0, 2000]], null))), ["clips", "timing"]);
@@ -306,6 +312,60 @@ test(
     }
   },
 );
+
+test(
+  "a voice gain that used to mute the voice keeps speech at the target and music below it",
+  { timeout: 120000 },
+  async (t) => {
+    const work = await mkdtemp(path.join(tmpdir(), "render-voice-gain-")),
+      at = (name: string) => path.join(work, name);
+    try {
+      make(
+        ...["-i", path.join(FIXTURES, "en.wav"), "-af"],
+        ...["aresample=48000,pan=stereo|c0=c0|c1=0*c0", "-c:a", "pcm_s16le", at("voice.wav")],
+      );
+      make(
+        ...["-f", "lavfi", "-i", "aevalsrc='0|0.3*(sin(2*PI*220*t)+sin(2*PI*554*t))':s=48000:d=10"],
+        ...["-c:a", "pcm_s16le", at("music.wav")],
+      );
+      const value = input([[1000, 0, 7000]], [[0, 7000000]]),
+        mixV1 = value.props.timeline.audioMixV1!;
+      mixV1.music!.ducking!.separationDb = 12;
+      for (const voiceGainDb of [-60, -22, 12]) {
+        value.props.timeline.audioMixV1 = { ...mixV1, voiceGainDb };
+        const name = await renderAudioMix(
+          mapTimeline(value),
+          [
+            { sourceId: VOICE, name: "voice.wav" },
+            { sourceId: MUSIC, name: "music.wav" },
+          ],
+          new Set([VOICE, MUSIC]),
+          work,
+          signal,
+          TARGET,
+        );
+        make("-i", at(name!), "-c:a", "aac", "-b:a", "192k", at("mix.m4a"));
+        const speech = channelLevel(at("mix.m4a"), "FL", 1, 8),
+          music = channelLevel(at("mix.m4a"), "FR", 1, 8),
+          { integratedLufs } = loudnessOf(at("mix.m4a"));
+        t.diagnostic(`${voiceGainDb} dB: speech ${speech}, music ${music}, ${integratedLufs} LUFS`);
+        assert.ok(speech > -24, `speech at ${speech} dBFS`);
+        assert.ok(speech - music >= 12, `only ${speech - music} dB`);
+        assert.ok(Math.abs(integratedLufs - TARGET.integratedLufs) <= 1);
+      }
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  },
+);
+
+test("music that stays too loud fails the job with its own code, and other errors pass", () => {
+  const failure = musicDistanceFailure(new MusicDistanceError(3.2));
+  assert.ok(failure instanceof RenderOutputError);
+  assert.equal(failure.code, "render_output_music_level_invalid");
+  const other = new Error("Missing verified source.");
+  assert.equal(musicDistanceFailure(other), other);
+});
 
 test("an encoded file outside its loudness target is refused with the loudness code", () => {
   const check = (integratedLufs: number | null, truePeakDbtp: number) => () =>

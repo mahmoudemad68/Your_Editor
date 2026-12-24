@@ -58,6 +58,7 @@ const failureCopy = {
   render_output_duration_invalid: "failedDuration",
   render_output_streams_invalid: "failedStreams",
   render_output_loudness_invalid: "failedLoudness",
+  render_output_music_level_invalid: "failedMusicLevel",
   render_failed: "failedReason",
 } as const satisfies Record<EditorRenderFailure, keyof ReturnType<typeof exportCopy>>;
 
