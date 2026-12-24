@@ -17,7 +17,7 @@ import {
 } from "../contracts/capability-outcome";
 import type { CaptionsPort } from "../contracts/captions-port";
 import type { ExportsPort } from "../contracts/exports-port";
-import type { HistoryPort } from "../contracts/history-port";
+import type { HistoryPort, RunHistoryEntry } from "../contracts/history-port";
 import { isDemoIdentifier } from "../contracts/identifiers";
 import type { ProjectSettingsPort } from "../contracts/project-settings-port";
 import { LIVE_WORKSPACE_MODE, type LiveWorkspaceMode } from "../contracts/workspace-mode";
@@ -154,7 +154,7 @@ const AGENT_IDS: IdentifierPositions<AgentPort> = {
   readRun: [0, 1],
   cancelRun: [0, 1],
 };
-const HISTORY_IDS: IdentifierPositions<HistoryPort> = { listRuns: [0] };
+const HISTORY_IDS: IdentifierPositions<HistoryPort> = { listRuns: [0, 1] };
 const AGENT_EVENT_IDS: IdentifierPositions<AgentRunEventStream> = { subscribe: [0, 1] };
 
 const refusedResult = () =>
@@ -253,6 +253,26 @@ function agentRunView(run: AgentRunRecord): AgentRunView {
   };
 }
 
+const TERMINAL: readonly AgentRunRecord["state"][] = ["Completed", "Failed", "Cancelled"];
+
+/** The record holds no prompt and no cost, so the entry has neither. */
+function runHistoryEntry(run: AgentRunRecord): RunHistoryEntry {
+  return {
+    runId: run.id,
+    status: agentRunStatus(run.state),
+    createdAt: String(run.createdAtMs),
+    summary: "",
+    stopReason: runStopReason(run),
+    ...runOutcome(run),
+    // The transition to a final state is the last write to a run.
+    durationMs: TERMINAL.includes(run.state)
+      ? Math.max(0, run.updatedAtMs - run.createdAtMs)
+      : null,
+    renderJobId: "planning" in run ? run.planning.renderJobId : null,
+    timelineId: run.source?.timelineId ?? null,
+  };
+}
+
 function mapSuccess<T, U>(
   outcome: CapabilityOutcome<T>,
   map: (data: T) => U,
@@ -298,16 +318,11 @@ function liveHistory({ agentRuns }: LiveTransports): HistoryPort {
     },
     listRuns: async (projectId, options) =>
       mapSuccess(
-        fromApiResult(await agentRuns.list(projectId, options?.signal), options?.signal),
-        ({ runs }) =>
-          runs.map((run) => ({
-            runId: run.id,
-            status: agentRunStatus(run.state),
-            createdAt: String(run.createdAtMs),
-            summary: "",
-            stopReason: runStopReason(run),
-            ...runOutcome(run),
-          })),
+        fromApiResult(
+          await agentRuns.list(projectId, options?.beforeRunId, options?.signal),
+          options?.signal,
+        ),
+        ({ runs, hasMore }) => ({ runs: runs.map(runHistoryEntry), hasMore }),
       ),
     listPromptSummaries: () => live("DEMO_ONLY"),
     undoRunChange: () => live("DEMO_ONLY"),
