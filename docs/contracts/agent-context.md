@@ -80,8 +80,9 @@ from the existing ToolRegistry; each candidate is checked through the existing
 PostgresToolAuthority. The output is their intersection, not permissions extracted
 from descriptions or creator text. This initial substrate binds timeline-resource
 tools only. Context contract v1 accepts only the complete reviewed SDK manifests
-for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and
-`editing.remove-ranges@1.0.0`, including their registered identity, permission set and parameter schemas. A non-timeline,
+for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0`,
+`editing.remove-ranges@1.0.0` and `editing.select-highlights@1.0.0`, including their
+registered identity, permission set and parameter schemas. A non-timeline,
 unreviewed or altered pin rejects the entire policy deterministically with
 `invalid_policy`; mixed valid/invalid pins never return partial authority. Manifest
 descriptions and caller text do not determine resource scope. A new manifest/version

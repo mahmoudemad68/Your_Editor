@@ -11,13 +11,7 @@ import {
   type EditCommand,
   type TimelineSnapshot,
 } from "@editagent/domain";
-import type {
-  EditPlan,
-  EditPlanStep,
-  EditPlanV1,
-  LoopConfigurationV1,
-  ModelAuditV1,
-} from "@editagent/schemas";
+import type { EditPlan, EditPlanV1, LoopConfigurationV1, ModelAuditV1 } from "@editagent/schemas";
 import {
   ToolError,
   ToolExecutor,
@@ -32,7 +26,7 @@ import {
 } from "@editagent/tool-sdk";
 import type { AgentContextSource } from "./context.js";
 import { runControlledAgentLoop } from "./loop.js";
-import { protocolToolName, stepInput, type AgentRenderPort } from "./planning.js";
+import { protocolToolName, stepInput, type AgentRenderPort, type TimedStep } from "./planning.js";
 import type { PostgresAgentRuns } from "./postgres.js";
 import { ReplayProvider } from "./provider-replay.js";
 import {
@@ -165,7 +159,7 @@ const capabilities: ProviderCapabilities = {
     outputMicrosPerMillionTokens: 0,
   },
 };
-type Step = EditPlanStep;
+type Step = TimedStep;
 interface ModelCall {
   name: string;
   arguments: unknown;
@@ -648,7 +642,7 @@ const removing = (
 ): Hijack => ({
   plan: (honest) => ({
     ...honest,
-    schemaVersion: "1.1.0",
+    schemaVersion: "1.2.0",
     goals: ["remove ranges"],
     targetDurationUs: String(
       BigInt(honest.targetDurationUs) -
@@ -939,6 +933,7 @@ test("range removal stays inside the reviewed capability, format and duration", 
   });
   for (const [name, change] of [
     ["old plan format", { schemaVersion: "1.0.0" }],
+    ["highlight plan format", { schemaVersion: "1.1.0" }],
     ["wrong promised duration", { targetDurationUs: "1600000" }],
     [
       "range outside the declared segments",

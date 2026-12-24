@@ -25,6 +25,7 @@ import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
+import { verifyBlurredReframe, verifyTrackedReframe } from "./reframe-check.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
@@ -669,6 +670,8 @@ try {
       assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
       assert.equal(Number(video.nb_frames), artifact.seconds * 30);
       assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+      if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
+      if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
     }
     await writeFile(
       artifactDir + "/profile-report.json",
@@ -878,7 +881,7 @@ try {
       seccomp,
     };
     // Independent process-identity proof after cancellation, in the browser's PID namespace.
-    const check = `const fs=require('node:fs');const ids=${JSON.stringify([...report.cancellationProcesses, ...report.timeoutProcesses])};for(const p of ids){try{const f=fs.readFileSync('/proc/'+p.pid+'/stat','utf8').split(') ')[1].split(' ');if(f[19]===p.start)throw new Error('Browser/renderer PID survives cancellation');}catch(e){if(e.code!=='ENOENT')throw e;}}if(fs.readdirSync('/tmp').some(x=>x.startsWith('render-')))throw new Error('Temporary workspace leaked');`;
+    const check = `const fs=require('node:fs');const ids=${JSON.stringify([...report.cancellationProcesses, ...report.timeoutProcesses])};for(const p of ids){try{const f=fs.readFileSync('/proc/'+p.pid+'/stat','utf8').split(') ')[1].split(' ');if(f[19]===p.start)throw new Error('Browser/renderer PID survives cancellation');}catch(e){if(e.code!=='ENOENT'&&e.code!=='ESRCH')throw e;}}if(fs.readdirSync('/tmp').some(x=>x.startsWith('render-')))throw new Error('Temporary workspace leaked');`;
     docker(["exec", executor, "node", "-e", check]);
     const dir = root + ".local/render-batch";
     await mkdir(dir, { recursive: true });

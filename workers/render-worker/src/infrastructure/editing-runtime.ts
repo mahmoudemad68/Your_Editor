@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import {
   ToolRegistry,
   ToolExecutor,
+  assertReviewedToolSurface,
   registerEditingTools,
   editingToolManifests,
   PostgresToolAuthority,
@@ -38,6 +39,7 @@ export function createEditingRuntime(
     authority = new PostgresToolAuthority(pool, (project, id) => timelines.load(project, id));
   const registry = new ToolRegistry();
   registerEditingTools(registry, authority, options.costMicros, new PostgresCaptionEvidence(pool));
+  assertReviewedToolSurface(registry);
   const audit = new PostgresToolAuditRepository(pool, options.projectBudgetMicros),
     calls = new PostgresRemoteCallStore(pool),
     jobs = new PostgresJobRepository(pool);

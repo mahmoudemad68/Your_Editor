@@ -291,7 +291,7 @@ export function editingToolManifests(costMicros = 1000): readonly ToolManifest[]
   });
 }
 /** Stable identities supplied by the execution lease; replay never generates random IDs. */
-function fragmentId(executionId: string, label: string): string {
+export function fragmentId(executionId: string, label: string): string {
   const stamp = Number(BigInt("0x" + executionId.replaceAll("-", "").slice(0, 12)));
   return createUuidV7(
     stamp,

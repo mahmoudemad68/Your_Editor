@@ -12,6 +12,7 @@ export {
   agentEventCurrentOpenApiSchema as agentStepEventOpenApiSchema,
   agentAuditCurrentOpenApiSchema as agentAuditPageOpenApiSchema,
   agentExportCurrentOpenApiSchema as agentExportOpenApiSchema,
+  agentRunListOpenApiSchema,
 } from "@editagent/schemas";
 
 export const AGENT_QUEUE = "agent-runs-v1";
@@ -109,6 +110,12 @@ export interface AuditPage {
   nextCursor: string | null;
   throughSequence: number;
 }
+/** Bounded newest-first history of one project. */
+export interface AgentRunList {
+  schemaVersion: "1.0.0";
+  runs: AgentRunView[];
+  hasMore: boolean;
+}
 export interface AgentExport extends AuditPage {
   replay: {
     mode: "apply_commands_to_original_snapshot_only";
@@ -130,6 +137,7 @@ export interface AgentApi {
     input: unknown,
     correlationId: string,
   ): Promise<AgentRunView>;
+  list(actor: string, project: string, limit?: number): Promise<AgentRunList>;
   get(actor: string, project: string, id: string): Promise<AgentRunView>;
   cancel(actor: string, project: string, id: string): Promise<AgentRunView>;
   audit(

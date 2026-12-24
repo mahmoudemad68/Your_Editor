@@ -9,7 +9,7 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
-import { REVIEWED_TOOLS, argumentReferences } from "./tool-surface.js";
+import { REVIEWED_TOOLS, argumentReferences, requireReviewedTool } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
 export interface ToolCall {
@@ -259,6 +259,7 @@ export class ToolExecutor {
       )
         throw new ToolError("denied");
       const tool = this.registry.lookup(call.name, call.version);
+      requireReviewedTool(this.registry, tool);
       timeout = setTimeout(
         () => controller.abort(new ToolError("timed_out")),
         Math.max(0, startedAtMs + tool.manifest.timeoutMs - Date.now()),
@@ -366,7 +367,8 @@ export class ToolExecutor {
     throw new ToolError(code, `Tool execution ${id}: ${code}`);
   }
   /** Refuses an asset of another project before anything is reserved, started or queued. The
-   * argument paths come from the reviewed list, so a tool outside it is not covered here. */
+   * argument paths come from the reviewed list. Only an exempt test registry can bring a tool
+   * outside it this far. */
   private async authorizeAssets(
     tool: RegisteredTool,
     call: ToolCall,
@@ -508,6 +510,15 @@ export async function validateCommands(
         { ...call, resource: { kind: "asset", id: command.payload.caption.assetId } },
         ["project.read", "asset.read", "analysis.read"],
       );
+    }
+    if (command.type === "ReframeTimeline") {
+      // It changes every picture clip, so an asset that lost access during the run blocks it.
+      const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");
+      for (const asset of new Set(pictures.flatMap((t) => t.clips.map((c) => c.sourceId!))))
+        await authority.authorize({ ...call, resource: { kind: "asset", id: asset } }, [
+          "project.read",
+          "asset.read",
+        ]);
     }
     if (
       command.type === "UpdateCaptionStyle" &&

@@ -194,7 +194,9 @@ test("tools are defined and registered only in reviewed files", () => {
   assert.deepEqual(byFile(production, toolClasses), {
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
+    "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["IsolatedTool"],
+    "packages/tool-sdk/src/reframe-tool.ts": ["ReframeTool"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["MediaEditingTool"],
   });
   assert.deepEqual(byFile(production, registrations), {
@@ -206,6 +208,8 @@ test("tools are defined and registered only in reviewed files", () => {
     // Tool registries.
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/highlight-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/reframe-tool.ts": ["registry.register"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["registry.register"],
   });
 });
@@ -340,6 +344,24 @@ test("no production composition uses the generic isolated-module tool", () => {
     "packages/tool-sdk/src/index.ts",
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts",
   ]);
+});
+
+test("no production file can switch off the reviewed-tool check of an executor", () => {
+  // The exemption is for the proof tools of the SDK tests. `index.ts` must not export it either.
+  assert.deepEqual(filesThatMention(production, "UNREVIEWED_TEST_TOOLS"), [
+    "packages/tool-sdk/src/tool-surface.ts",
+    "packages/tool-sdk/src/unreviewed-tools.ts",
+  ]);
+  const loads = (source, file) =>
+    runtimeNodes(parse(source, file))
+      .filter((n) => ts.isStringLiteralLike(n) && /(?:^|\/)unreviewed-tools(?:\.js)?$/.test(n.text))
+      .map((n) => n.text);
+  assert.deepEqual(byFile(production, loads), {
+    // The registry imports only the type.
+    "packages/tool-sdk/src/registry.ts": ["./unreviewed-tools.js"],
+    "packages/tool-sdk/src/tool-surface.ts": ["./unreviewed-tools.js"],
+  });
+  assert.deepEqual(loads("export * from './unreviewed-tools.js';"), ["./unreviewed-tools.js"]);
 });
 
 test("an executor is created only in reviewed files", () => {

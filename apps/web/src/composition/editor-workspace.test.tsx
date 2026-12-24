@@ -14,6 +14,7 @@ import {
 } from "@testing-library/react";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, JobStatusApi } from "../job-contract";
+import { liveTransports } from "../live-transports-test-fixture";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
@@ -116,6 +117,8 @@ function liveWorkspace(
     editor,
     jobs,
     jobEvents,
+    agentRuns: liveTransports().agentRuns,
+    agentRunEvents: liveTransports().agentRunEvents,
     loadAnalysis: async () => ({ ok: false, status: 404, message: "Analysis is not available." }),
   });
   return { workspace, edits, reads };

@@ -16,6 +16,7 @@ export function LiveProjectRoute({
   demoEditorHref,
   deepLink,
   mediaId,
+  runId,
   renderJobId,
   renderTimelineId,
 }: {
@@ -24,6 +25,7 @@ export function LiveProjectRoute({
   demoEditorHref: string | null;
   deepLink?: string;
   mediaId?: string;
+  runId?: string;
   renderJobId?: string;
   renderTimelineId?: string;
 }) {
@@ -50,7 +52,7 @@ export function LiveProjectRoute({
             />
           )
         }
-        runs={<RunPanel projectId={id} />}
+        runs={<RunPanel projectId={id} runId={runId?.toLowerCase()} />}
         renderRenders={(project) => (
           <RenderWorkspace
             key={`${project.id}:${renderJobId ?? ""}:${renderTimelineId ?? ""}`}

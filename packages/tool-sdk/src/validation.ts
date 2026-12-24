@@ -274,6 +274,13 @@ export function safeErrorCode(code: unknown): string {
     "invalid_subject",
     "invalid_commands",
     "invalid_cost",
+    // US-307 refusals. The code is the explanation, because messages are not kept.
+    "highlight_invalid_target",
+    "highlight_no_transcript",
+    "highlight_source_too_short",
+    "highlight_source_too_long",
+    "highlight_too_many_cuts",
+    "highlight_no_feasible_selection",
     "cancelled",
     "timed_out",
     "remote_unavailable",

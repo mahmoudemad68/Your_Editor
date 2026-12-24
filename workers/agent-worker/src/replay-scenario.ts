@@ -1,5 +1,5 @@
 import { contentHash } from "@editagent/tool-sdk";
-import { EditPlanSchema, type EditPlan, type EditPlanStep } from "@editagent/schemas";
+import { EditPlanSchema, type EditPlanV1, type EditPlanV1_2 } from "@editagent/schemas";
 import {
   ReplayProvider,
   ProviderError,
@@ -13,13 +13,14 @@ import {
   type ModelReply,
   assertControlledReplayPermit,
   type ControlledReplayPermit,
+  type TimedStep,
 } from "@editagent/agent-core";
 
 /** Explicit deterministic fixture, not language understanding. The approved
  * isolated runner supplies a fixed grounded plan, never a production request. */
 export class ControlledReplayScenario implements LanguageModel {
   readonly capabilities: ProviderCapabilities;
-  private readonly plan: EditPlan;
+  private readonly plan: EditPlanV1 | EditPlanV1_2;
   constructor(capabilities: ProviderCapabilities, plan: unknown, permit: ControlledReplayPermit) {
     assertControlledReplayPermit(permit);
     this.capabilities = checkedCapabilities(capabilities);
@@ -29,7 +30,9 @@ export class ControlledReplayScenario implements LanguageModel {
     )
       throw new ProviderError("invalid_request");
     const parsed = EditPlanSchema.safeParse(plan);
-    if (!parsed.success) throw new ProviderError("invalid_request");
+    // Highlight runs (plan 1.1.0) need scores, which this fixture does not supply.
+    if (!parsed.success || parsed.data.schemaVersion === "1.1.0")
+      throw new ProviderError("invalid_request");
     this.plan = parsed.data;
   }
   async chat(_r: ModelRequest, _s: AbortSignal): Promise<ModelReply> {
@@ -50,7 +53,7 @@ export class ControlledReplayScenario implements LanguageModel {
     s: AbortSignal,
   ): Promise<ModelReply> {
     const envelope = JSON.parse(r.messages.at(-1)!.content) as {
-      trustedRuntime: { plannedStep: EditPlanStep | null };
+      trustedRuntime: { plannedStep: TimedStep | null };
     };
     const proposed = envelope.trustedRuntime.plannedStep;
     const step = mode === "tools" ? this.plan.steps.find((t) => t.id === proposed?.id) : null;

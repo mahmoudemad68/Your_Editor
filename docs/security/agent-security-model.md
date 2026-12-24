@@ -20,13 +20,15 @@ There is no permission for a shell, a process, a host path, the network, deletio
 
 `runToolGrant` (`packages/agent-core/src/run-grant.ts`) derives the grant from the durable run: the capabilities stored at admission, the run's actor, and the frozen source timeline. A resumed run gets the same grant. Model output is not an input.
 
-| Stored capability             | Permission sets               | Tool                                               |
-| ----------------------------- | ----------------------------- | -------------------------------------------------- |
-| `trim`                        | `media.read`, `project.write` | `editing.trim-video@1.0.0`                         |
-| `split`                       | `media.read`, `project.write` | `editing.split-video@1.0.0`                        |
-| `remove_ranges`               | `media.read`, `project.write` | `editing.remove-ranges@1.0.0`. See below.          |
-| `render`                      | `render`                      | None. See below.                                   |
-| `captions`, `remove_silences` | None                          | None. The run stops with `CAPABILITY_UNAVAILABLE`. |
+| Stored capability             | Permission sets                                        | Tool                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trim`                        | `media.read`, `project.write`                          | `editing.trim-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `split`                       | `media.read`, `project.write`                          | `editing.split-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `remove_ranges`               | `media.read`, `project.write`                          | `editing.remove-ranges@1.0.0`. See below.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `highlights`                  | `media.read`, `project.write`                          | `editing.select-highlights@1.0.0`. Proposes a cut of the one clip on the timeline from persisted word timings. It takes a clip ID, two hashes, a duration, a unit limit and whole-number scores, and no text and no cut time. The model scores numbered transcript units and makes no tool call: the loop checks the scores and builds the arguments. A hijacked model can change which units rank higher, but not the duration, cut or order rules. |
+| `render`                      | `render`                                               | None. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `captions`, `remove_silences` | None                                                   | None. The run stops with `CAPABILITY_UNAVAILABLE`.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| No capability maps to it yet  | None. The tool needs `media.read` and `project.write`. | `editing.reframe-video@1.0.0` is reviewed but not granted to any run. It changes every picture clip. Clips that the call does not name skip the run's `assetIds` allow-list: the tool authorizes each shown asset itself, and only with the project authority. `RunToolGuard` has to check them all before a run gets this tool.                                                                                                                     |
 
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
 
@@ -49,6 +51,8 @@ The refusal is final for the run. The model call is stored as failed, and the wo
 
 `REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
 
+The list names an argument by its path, such as `/clips/*/assetId`, where `*` stands for an array index. A property name that contains `/` or is `*` could spell the path of another argument and hide behind its review, so the review refuses every schema with such a name.
+
 A call can refer to an asset in three ways: as its resource, as an argument, or through a clip or caption. All three are resolved to asset IDs, and each asset has to pass two checks:
 
 1. It is in the run's `assetIds`, the sources of the frozen timeline.
@@ -62,16 +66,17 @@ Arguments are limited to 16 KiB for each call. The SDK also limits every call to
 
 `RunToolGuard` stands in front of `ToolExecutor`. The agent loop calls it twice for each tool call: before it stores the step intent, and again at execution. The second check does not trust the first. The executor receives the checked, frozen copy of the call.
 
-| Step | Check                                                                                        | Where                                       |
-| ---- | -------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence | `validateEditPlan`                          |
-| 2    | The model's tool call equals the planned step                                                | Agent loop                                  |
-| 3    | Call shape and size, exact tool, permission set, caller, project, timeline                   | `RunToolGuard`                              |
-| 4    | Closed input schema                                                                          | `RunToolGuard`                              |
-| 5    | Live membership and role, then every referenced asset                                        | `RunToolGuard`, using the project authority |
-| 6    | Authorization, schema, asset arguments, budget, deadline and audit, independently of the run | `ToolExecutor`                              |
-| 7    | Clip source and caption ownership, and the resulting commands                                | The tool and `validateCommands`             |
-| 8    | Lease, generation, membership and source hash when the edit is committed                     | `PostgresAgentRuns`                         |
+| Step | Check                                                                                                       | Where                                       |
+| ---- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence                | `validateEditPlan`                          |
+| 2    | The model's tool call equals the planned step                                                               | Agent loop                                  |
+| 3    | Call shape and size, exact tool, permission set, caller, project, timeline                                  | `RunToolGuard`                              |
+| 4    | Closed input schema                                                                                         | `RunToolGuard`                              |
+| 5    | Live membership and role, then every referenced asset                                                       | `RunToolGuard`, using the project authority |
+| 6    | Reviewed tool, authorization, schema, asset arguments, budget, deadline and audit, independently of the run | `ToolExecutor`                              |
+| 6a   | For a media tool: reviewed tool, stored call, authorization and schema again, in the worker that runs it    | `RemoteToolConsumer`                        |
+| 7    | Clip source and caption ownership, and the resulting commands                                               | The tool and `validateCommands`             |
+| 8    | Lease, generation, membership and source hash when the edit is committed                                    | `PostgresAgentRuns`                         |
 
 The guard narrows what the project authority allows. It never widens it.
 
@@ -85,21 +90,24 @@ The guard narrows what the project authority allows. It never widens it.
 
 An `unconfirmed` step normally means that the outcome of a tool is unknown. A step that the second check refused has that status although the tool never ran. The two can be told apart: without a row in `tool_executions` for the receipt ID of the step, no tool started. The worker also logged `agent.tool.rejected` with the run ID.
 
-`ToolExecutor` makes its own decision for callers without a guard. It authorizes the caller and every asset argument of a reviewed tool before it reserves budget, starts the tool or queues a job. A refusal there is audited as `rejected` with no cost.
+`ToolExecutor` makes its own decision for callers without a guard. It refuses a tool that differs from its entry in `REVIEWED_TOOLS`, or has none, with `denied`. Then it authorizes the caller and every asset argument. All of this happens before it reserves budget, starts the tool or queues a job. A refusal there is audited as `rejected` with no cost.
+
+`RemoteToolConsumer` runs in the worker and does not rely on the coordinator that queued the call. It refuses an unreviewed tool with `denied` before it calls the implementation or accepts a stored result. The job then fails permanently. No start marker was written, so settlement releases the reservation.
 
 **Logging.** The agent worker logs `agent.tool.rejected` to standard error with the run ID, project ID, tool name and version, and a code. The values come from the grant and the registry. Arguments are never logged, and an unregistered name is reported as `unregistered_tool` because the requested text is model output.
 
 ## No shell, file or network tool
 
-| Check                                                         | Where                                            | Fails when                                                        |
-| ------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------- |
-| The registry equals the reviewed list                         | `tool-surface.test.ts`                           | A tool, permission, binding or argument is added without a review |
-| `assertReviewedToolSurface`                                   | Agent worker composition, before it takes a run  | The process would start with an unreviewed tool                   |
-| `RunToolGuard` constructor                                    | Every run                                        | A grant names an unregistered or unreviewed tool                  |
-| `tool-sdk-no-host-access`, `tool-sdk-adapters-no-host-access` | `pnpm architecture`                              | Tool SDK code imports a process, file or network module           |
-| Source scan                                                   | `tests/architecture/agent-tool-surface.test.mjs` | See below                                                         |
+| Check                                                         | Where                                               | Fails when                                                        |
+| ------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------- |
+| The registry equals the reviewed list                         | `tool-surface.test.ts`                              | A tool, permission, binding or argument is added without a review |
+| `assertReviewedToolSurface`                                   | Agent worker and render worker composition          | The process would start with an unreviewed tool                   |
+| `requireReviewedTool`                                         | `ToolExecutor` and `RemoteToolConsumer`, every call | A call names a registered tool that is not reviewed as it is      |
+| `RunToolGuard` constructor                                    | Every run                                           | A grant names an unregistered or unreviewed tool                  |
+| `tool-sdk-no-host-access`, `tool-sdk-adapters-no-host-access` | `pnpm architecture`                                 | Tool SDK code imports a process, file or network module           |
+| Source scan                                                   | `tests/architecture/agent-tool-surface.test.mjs`    | See below                                                         |
 
-`assertReviewedToolSurface` and the guard limit what a run can do. The source scan is only a tripwire: it makes some changes fail CI until someone reviews them and updates the list in the test. It fails when:
+`assertReviewedToolSurface`, `requireReviewedTool` and the guard limit what a run can do. The source scan is only a tripwire: it makes some changes fail CI until someone reviews them and updates the list in the test. It fails when:
 
 - a file under `apps`, `packages` or `workers` newly declares a class that names a tool interface in its `implements` clause, or takes a member named `register` with `r.register`, `r["register"]` or a destructuring declaration or parameter;
 - a file newly names `ToolExecutor` or `IsolatedTool` in run-time code;
@@ -115,12 +123,14 @@ The scan reads names and does not follow values. It does not see a name that is 
 
 The scan is not a sandbox, and it does not replace review of the change.
 
+The tests of the SDK itself use small proof tools that are not reviewed. They create their registry with `UNREVIEWED_TEST_TOOLS`, which switches off `requireReviewedTool` for that registry only. The guard and `assertReviewedToolSurface` ignore it. The package entry point does not export it, and the source scan fails when a production file names it or loads its module.
+
 The media tools (crop, resize, concat, speed, loudness) do read files and run FFmpeg. They do it inside the render worker, on objects that the worker resolved from authorized asset IDs, with argument arrays built by `media-core`. No path, filter or option comes from a tool argument. They are not granted to any agent run today.
 
 ## Adding a tool
 
 1. Give it the narrowest permissions and only closed arguments. Refer to media by asset ID.
-2. Add it to `REVIEWED_TOOLS`, with a security review of the change.
+2. Add it to `REVIEWED_TOOLS`, with a security review of the change. Until then no executor or worker runs it.
 3. If agent runs should use it, map a stored capability to it in `run-grant.ts`.
 4. Add injection cases for its arguments, including an asset of another project.
 
@@ -137,7 +147,7 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 
 - The two injection suites use in-memory ports. `apps/api/src/agent-runs.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
-- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It cannot check the arguments of a tool that is not listed there. It also does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
+- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
 - An asset can leave the project after the check. The render worker authorizes every asset again before it reads media.
 - The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
 - An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.

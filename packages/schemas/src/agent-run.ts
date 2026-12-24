@@ -48,7 +48,8 @@ export const AgentRunV1Schema = z.strictObject({
     planner: z.literal("not_configured"),
   }),
 });
-const tool = z.strictObject({
+/** Export for the versioned 1.1 contract. The 1.0 shape stays trim/split only. */
+export const agentToolReceiptV1Schema = z.strictObject({
   name: z.enum(["editing.trim-video", "editing.split-video"]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
@@ -77,7 +78,7 @@ export const AgentStepEventV1Schema = z.strictObject({
   correlationId: id,
   requestCorrelationSha256: hash,
   stopReason: stop,
-  tool: tool.nullable(),
+  tool: agentToolReceiptV1Schema.nullable(),
   tokens: z.null(),
   tokenMeasurement: z.literal("not_applicable"),
   decision: z.literal("no_llm"),
@@ -88,7 +89,7 @@ export const AgentStepV1Schema = z.strictObject({
   runId: id,
   ordinal: count.max(63),
   receiptId: id,
-  name: z.enum(["editing.trim-video", "editing.split-video"]),
+  name: z.enum(["editing.trim-video", "editing.split-video", "editing.select-highlights"]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });
@@ -97,6 +98,7 @@ export const agentToolNameV1_1 = z.enum([
   "editing.trim-video",
   "editing.split-video",
   "editing.remove-ranges",
+  "editing.select-highlights",
 ]);
 export const AgentStepV1_1Schema = AgentStepV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
@@ -116,15 +118,15 @@ export const AgentAuditPageV1Schema = z.strictObject({
   throughSequence: count.max(256),
 });
 const us = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
-const commandBase = { schemaVersion: z.literal(1), id, timelineId: id };
-const trimOrSplit = [
+export const agentCommandBase = { schemaVersion: z.literal(1), id, timelineId: id };
+export const agentEditCommands = [
   z.strictObject({
-    ...commandBase,
+    ...agentCommandBase,
     type: z.literal("TrimClip"),
     payload: z.strictObject({ clipId: id, startUs: us, endUs: us }),
   }),
   z.strictObject({
-    ...commandBase,
+    ...agentCommandBase,
     type: z.literal("SplitClip"),
     payload: z.strictObject({
       clipId: id,
@@ -139,8 +141,9 @@ const requestedRange = z.strictObject({
   endUs: us,
   source: z.enum(["silence", "filler", "repetition", "explicit"]),
 });
-const removeRanges = z.strictObject({
-  ...commandBase,
+/** US-309: one step removes all its ranges with one command. */
+export const agentRemoveRangesCommand = z.strictObject({
+  ...agentCommandBase,
   schemaVersion: z.literal(3),
   type: z.literal("RemoveRanges"),
   payload: z.strictObject({
@@ -167,8 +170,9 @@ const removeRanges = z.strictObject({
     skipped: z.array(requestedRange).max(100),
   }),
 });
-const replayOf = <T extends z.ZodType>(command: T) =>
-  z.strictObject({
+const safeCommand = z.discriminatedUnion("type", agentEditCommands);
+export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
+  replay: z.strictObject({
     mode: z.literal("apply_commands_to_original_snapshot_only"),
     source: AgentRunV1Schema.shape.source,
     commands: z
@@ -178,18 +182,13 @@ const replayOf = <T extends z.ZodType>(command: T) =>
           receiptId: id,
           basisSha256: hash,
           resultSha256: hash,
-          commands: z.array(command).length(1),
+          commands: z.array(safeCommand).length(1),
         }),
       )
       .max(64),
     effects: z.literal("never_reexecute_tools"),
-  });
-export const AgentExportV1Schema = AgentAuditPageV1Schema.extend({
-  replay: replayOf(z.discriminatedUnion("type", trimOrSplit)),
+  }),
 });
-export const agentReplayV1_1 = replayOf(
-  z.discriminatedUnion("type", [...trimOrSplit, removeRanges]),
-);
 export const agentAuditPageOpenApiSchema = z.toJSONSchema(AgentAuditPageV1Schema, {
   target: "openapi-3.0",
 });

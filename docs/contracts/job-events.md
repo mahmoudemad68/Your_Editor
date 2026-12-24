@@ -101,12 +101,35 @@ State tokens suppress duplicate transition observations; they do not constitute
 replay of an observation lost during an outage. Consumers must not infer the
 ledger's current status solely from an incomplete live stream.
 
+A lost **terminal** event has no successor, so a sequence gap never reveals it. The
+inspection panel (`InspectionJobState`) therefore reads the durable Job again when an
+active Job has been silent for `JOB_SILENCE_MS` (5 seconds) on an open stream. Silence on a
+closed stream carries no information, so the re-read stops when the connection is lost or
+refused. Recovery then belongs to the reconnect, which reads the snapshot once on opening.
+A read that is already under way is not repeated, and it fails after 15 seconds.
+
 Timers are cleared on terminal reporting and close. Pending latest progress is
 flushed before durable completion/retry/failure transitions without waiting for
 the throttle deadline. Media child publishers flush before normal exit. API
 shutdown closes client streams/subscriptions and Redis; worker shutdown releases
 observer connections, stops consuming, aborts lost reservations and reaps handlers.
 API shutdown also stops outbox recovery before closing pools.
+
+### Media library recovery from lost events
+
+The media library and source detail pages read durable state again when an active
+inspection Job, or a source that is still processing, has had no event for 5 seconds on an
+open stream. As in the inspection panel, these reads stop while the stream is interrupted or
+refused, and the reconnect reads each once. Reads of one source never overlap.
+Reads without news back off to one every 30 seconds, and an event restores the 5 seconds.
+When a snapshot finds that an active Job has ended, the pages owe a read of the row, also if
+the cached row looks final because it still shows an earlier failure. The same backoff repeats
+that read until one that began after the finding is answered, or access to the project ends.
+Each open of the stream owes every source in view one snapshot that starts under it. If a read
+from before that open is under way, one follow-up runs when it ends. If the stream has closed
+by then, the next open asks instead.
+A snapshot whose sequence equals the known one is accepted when it is terminal or has a
+newer `updatedAt`, because an event dropped before numbering leaves the sequence unchanged.
 
 ## Throttle and stages
 

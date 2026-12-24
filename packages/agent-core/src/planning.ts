@@ -13,11 +13,12 @@ import {
 } from "@editagent/domain";
 import { contentHash, validateEditingParameters, type ToolRegistry } from "@editagent/tool-sdk";
 import {
-  EditPlanSchema,
+  EditPlanV1Schema,
+  EditPlanV1_2Schema,
   RenderValidationV1Schema,
   type RenderValidationV1,
-  type EditPlan,
-  type EditPlanStep,
+  type EditPlanV1,
+  type EditPlanV1_2,
   type PlanningStop,
   type LoopConfigurationV1,
 } from "@editagent/schemas";
@@ -45,7 +46,9 @@ export class SilenceRemovalRefused extends PlanningError {
 export type SuccessfulContext = Extract<ContextResult, { ok: true }>;
 export const protocolToolName = (name: string): string =>
   name.replaceAll(".", "__").replaceAll("-", "_") + "__1_0_0";
-export function stepInput(step: EditPlanStep): Record<string, unknown> {
+/** A step whose times the model proposes. Plan 1.0.0 knows a subset of these. */
+export type TimedStep = EditPlanV1_2["steps"][number];
+export function stepInput(step: TimedStep): Record<string, unknown> {
   if (step.tool === "editing.remove-ranges")
     return {
       clipId: step.clipId,
@@ -63,7 +66,7 @@ const toolCapability = {
   "editing.split-video": "split",
   "editing.remove-ranges": "remove_ranges",
 } as const;
-type RemoveRangesStep = Extract<EditPlanStep, { tool: "editing.remove-ranges" }>;
+type RemoveRangesStep = Extract<TimedStep, { tool: "editing.remove-ranges" }>;
 interface ContextFacts {
   authorizedTools: { name: string; version: string; manifestSha256: string }[];
   untrustedData: {
@@ -147,8 +150,13 @@ export function validateEditPlan(
   context: SuccessfulContext,
   registry: ToolRegistry,
   configuration: LoopConfigurationV1,
-): EditPlan {
-  const parsed = EditPlanSchema.safeParse(raw);
+): EditPlanV1 | EditPlanV1_2 {
+  // Each format is refused in a run of the other kind.
+  const parsed = (
+    configuration.requiredCapabilities.includes("remove_ranges")
+      ? EditPlanV1_2Schema
+      : EditPlanV1Schema
+  ).safeParse(raw);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
   const p = parsed.data,
     s = original.toSnapshot(),
@@ -161,8 +169,7 @@ export function validateEditPlan(
     p.provenance.promptId !== provenance.promptId ||
     p.provenance.promptVersion !== provenance.promptVersion ||
     p.provenance.templateHash !== provenance.templateHash ||
-    p.stopCriteria.afterSteps !== p.steps.length ||
-    (p.schemaVersion === "1.1.0") !== configuration.requiredCapabilities.includes("remove_ranges")
+    p.stopCriteria.afterSteps !== p.steps.length
   )
     throw new PlanningError("PLAN_INVALID");
   if (p.steps.length > configuration.limits.maxTools) throw new PlanningError("TOOL_BUDGET");

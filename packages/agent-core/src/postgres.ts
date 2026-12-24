@@ -5,7 +5,6 @@ import {
   createUuidV7,
   Timeline,
   parseCommand,
-  type EditCommand,
   applyCommand,
   type AgentState,
   type AgentStopReason,
@@ -22,10 +21,10 @@ import {
   AgentAuditPageSchema,
   type ModelAuditV1,
   type PlanningStop,
-  LoopConfigurationV1Schema,
+  LoopConfigurationSchema,
   EditPlanSchema,
   ModelAuditV1Schema,
-  type LoopConfigurationV1,
+  type LoopConfiguration,
   type EditPlan,
 } from "@editagent/schemas";
 import {
@@ -36,10 +35,12 @@ import {
   checkedUuid,
   type AgentApi,
   type AgentEvent,
+  type AgentRunList,
   type AgentRunView,
   type AuditPage,
   type AgentExport,
 } from "./contracts.js";
+import { checkedStepCommands } from "./step-commands.js";
 
 type Row = {
   id: string;
@@ -80,7 +81,7 @@ export interface StepIntent {
   inputSha256: string;
 }
 export interface LoopSession {
-  configuration: LoopConfigurationV1;
+  configuration: LoopConfiguration;
   profile_sha256: string;
   context_snapshot: Extract<ContextResult, { ok: true }> | null;
   plan: EditPlan | null;
@@ -91,14 +92,29 @@ export interface LoopSession {
   render_output: unknown;
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
-/** The steps a run can commit, and the one command each of them may return. */
-const stepCommands: Readonly<Record<string, EditCommand["type"]>> = {
-  "editing.trim-video": "TrimClip",
-  "editing.split-video": "SplitClip",
-  "editing.remove-ranges": "RemoveRanges",
-};
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
-function view(row: Row): AgentRunView {
+/** Columns of the public view. Lists select only these: a snapshot can hold megabytes of JSON. */
+const VIEW_COLUMNS = [
+  "id",
+  "project_id",
+  "state",
+  "revision",
+  "sequence",
+  "checkpoint",
+  "generation",
+  "stop_reason",
+  "source_timeline_id",
+  "source_sha256",
+  "created_at_ms",
+  "updated_at_ms",
+  "deadline_at_ms",
+  "runtime_driver",
+  "planning_stop_reason",
+  "tool_attempts",
+] as const satisfies readonly (keyof Row)[];
+type ViewRow = Pick<Row, (typeof VIEW_COLUMNS)[number] | "loop_render_job_id">;
+const viewColumnsSql = VIEW_COLUMNS.map((column) => `r.${column}`).join(",");
+function view(row: ViewRow): AgentRunView {
   return assertRun({
     schemaVersion: row.runtime_driver === "controlled-loop-v1" ? "1.1.0" : "1.0.0",
     id: row.id,
@@ -370,6 +386,25 @@ export class PostgresAgentRuns implements AgentApi {
       return view(row);
     });
   }
+  /** Project history for any current member. Reads one extra row to report `hasMore`. */
+  async list(actor: string, project: string, limit = 50): Promise<AgentRunList> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new AgentError("invalid_input");
+    return this.tx(async (db) => {
+      await this.access(db, actor, project);
+      const rows = (
+        await db.query<ViewRow>(
+          `SELECT ${viewColumnsSql},(SELECT render_job_id FROM agent_loop_sessions WHERE run_id=r.id) AS loop_render_job_id FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
+          [project, limit + 1],
+        )
+      ).rows;
+      return {
+        schemaVersion: "1.0.0",
+        runs: rows.slice(0, limit).map(view),
+        hasMore: rows.length > limit,
+      };
+    });
+  }
   async get(actor: string, project: string, id: string): Promise<AgentRunView> {
     return this.tx(async (db) => {
       await this.access(db, actor, project);
@@ -514,7 +549,7 @@ export class PostgresAgentRuns implements AgentApi {
   ): Promise<void> {
     this.requireControlledReplay();
     if (!/^[a-f0-9]{64}$/.test(profileSha256)) throw new AgentError("forbidden");
-    const configuration = LoopConfigurationV1Schema.parse(input);
+    const configuration = LoopConfigurationSchema.parse(input);
     await this.tx(async (db) => {
       await this.access(db, actor, project, true);
       const row = await this.locked(db, id);
@@ -550,7 +585,7 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<LoopSession>("SELECT * FROM agent_loop_sessions WHERE run_id=$1", [row.id])
       ).rows[0];
       if (!result) throw new AgentError("conflict");
-      LoopConfigurationV1Schema.parse(result.configuration);
+      LoopConfigurationSchema.parse(result.configuration);
       if (result.plan !== null) EditPlanSchema.parse(result.plan);
       return result;
     });
@@ -827,7 +862,10 @@ export class PostgresAgentRuns implements AgentApi {
     version: string,
     input: unknown,
   ): Promise<StepIntent | null> {
-    if (!Object.hasOwn(stepCommands, name) || version !== "1.0.0")
+    if (
+      !/^editing\.(trim-video|split-video|remove-ranges|select-highlights)$/.test(name) ||
+      version !== "1.0.0"
+    )
       throw new AgentError("invalid_input");
     const inputSha256 = contentHash(input);
     return this.tx(async (db) => {
@@ -951,12 +989,7 @@ export class PostgresAgentRuns implements AgentApi {
       )
         throw new AgentError("conflict");
       const output = result.output as { basisSha256?: unknown };
-      if (
-        !row.source_timeline_id ||
-        !output ||
-        typeof output.basisSha256 !== "string" ||
-        result.commands.length !== 1
-      )
+      if (!row.source_timeline_id || !output || typeof output.basisSha256 !== "string")
         throw new AgentError("invalid_input");
       const stored = (
         await db.query<{ snapshot: unknown; state_sha256: string }>(
@@ -972,13 +1005,9 @@ export class PostgresAgentRuns implements AgentApi {
       )
         throw new AgentError("conflict");
       let timeline = Timeline.restore(stored.snapshot);
-      const commands = result.commands.map(parseCommand);
+      const commands = checkedStepCommands(step.name, step.receiptId, result.commands);
       for (const command of commands) {
-        if (
-          command.timelineId !== row.source_timeline_id ||
-          command.type !== stepCommands[step.name]
-        )
-          throw new AgentError("invalid_input");
+        if (command.timelineId !== row.source_timeline_id) throw new AgentError("invalid_input");
         timeline = applyCommand(timeline, command).timeline;
       }
       const snapshot = timeline.toSnapshot(),
@@ -1109,7 +1138,7 @@ export class PostgresAgentRuns implements AgentApi {
       await this.transition(db, row, "Failed", "TOOL_FAILED");
     });
   }
-  /** Only confirmed failed/rejected, cleaned-up trim/split proposals may be
+  /** Only confirmed failed/rejected, cleaned-up timeline proposals may be
    * retried with a NEW receipt. Successful or uncertain effects never qualify. */
   async rejectToolAndContinue(lease: RunLease): Promise<boolean> {
     return this.tx(async (db) => {

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
+import { highlightToolManifest, registerHighlightTools } from "./highlight-tools.js";
+import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
 import { authority, manifest, tool } from "./test-support.js";
 import {
@@ -12,12 +14,25 @@ import {
 } from "./tool-surface.js";
 
 const implementation = tool((i) => ({ output: i, costMicros: 0 }));
+const evidence = {
+  read: async () => {
+    throw new Error("not used");
+  },
+};
 const shipped = () =>
-  registerCaptionTools(registerEditingTools(new ToolRegistry(), authority), authority, {
-    read: async () => {
-      throw new Error("not used");
-    },
-  });
+  registerReframeTool(
+    registerHighlightTools(
+      registerCaptionTools(
+        registerEditingTools(new ToolRegistry(), authority),
+        authority,
+        evidence,
+      ),
+      authority,
+      evidence,
+    ),
+    authority,
+    evidence,
+  );
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
   registry.register(m, { mode: "in-process", tool: implementation });
@@ -42,7 +57,9 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
   );
   assert.equal(
     registry.discover().length,
-    editingToolManifests().length + captionToolManifests().length,
+    editingToolManifests().length +
+      captionToolManifests().length +
+      [highlightToolManifest(), reframeToolManifest()].length,
   );
 });
 
@@ -128,6 +145,36 @@ test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect
   );
   assert.match(review(crop, true), /binding differs/);
   assert.match(review({ ...crop, version: "1.0.1" }), /not a reviewed tool/);
+});
+
+test("US-319: a property name cannot spell the path of a reviewed argument", () => {
+  const concat = editingToolManifests(0).find((m) => m.name === "editing.concat-clips")!;
+  const { clips } = concat.inputSchema.properties as {
+    clips: { items: ToolManifest["inputSchema"] };
+  };
+  const item = clips.items.properties as Record<string, unknown>;
+  const review = (properties: Record<string, unknown>) => {
+    const registry = new ToolRegistry();
+    registry.register(
+      { ...concat, inputSchema: object(properties) },
+      { mode: "remote", target: "render" },
+    );
+    return reviewToolSurface(registry);
+  };
+  const problem = (path: string) =>
+    `editing.concat-clips@1.0.0: ${path} has an ambiguous property name`;
+  assert.deepEqual(review({ clips }), []);
+  for (const [properties, path] of [
+    // Each of these has the same paths and kinds as the reviewed schema.
+    [{ clips, "clips/*/assetId": item.assetId }, "/clips/*/assetId"],
+    [{ clips: object({ "*": clips.items }) }, "/clips/*"],
+    [{ clips, "clips/*": clips.items }, "/clips/*"],
+  ] as const)
+    assert.deepEqual(review(properties), [problem(path)]);
+  // Also below the root, and where the name holds no value.
+  assert.deepEqual(review({ clips: { ...clips, items: object({ ...item, "a/b": object({}) }) } }), [
+    problem("/clips/*/a/b"),
+  ]);
 });
 
 test("argument references are found by reviewed path, including inside arrays", () => {

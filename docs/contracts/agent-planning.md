@@ -14,10 +14,11 @@ execution path in isolated non-production qualification. No hosted call, key req
 paid inference or production enablement is authorized.
 
 The executable scope is original-source observation, validated trim, split and
-range-removal plans, fenced timeline command effects, existing render-job orchestration and verified MP4
-output. Full US-305 AC1 (remove silences and add captions) remains
-`NOT_MET_DEPENDENCY`: US-312/313 and US-223 are unavailable. US-309 adds the removal
-of filler, repetition and explicit ranges, not of silence. CP1 remains
+range-removal plans (US-309, see "Range removal" below), highlight plans (US-307, see
+"Highlight runs" below), fenced timeline command effects, existing render-job
+orchestration and verified MP4 output. Full US-305 AC1 (remove silences and add captions)
+remains `NOT_MET_DEPENDENCY`: US-312/313 and US-223 are unavailable. US-309 adds the
+removal of filler, repetition and explicit ranges, not of silence. CP1 remains
 NOT_VERIFIED, CP2 NOT_MET and Tiny Arabic NOT_QUALIFIED. Unsupported requested
 capabilities must stop explicitly before effects; they are not silently substituted.
 
@@ -100,14 +101,15 @@ identity does not assert that an unknown-outcome request reached that provider.
 reviewed tool manifest hashes, sequential dependencies and pinned prompt/context
 hashes. Validation uses pure domain commands and exact frame coordinates. Existing
 trim/split tools preserve composition duration; a request to resize it fails with
-`CAPABILITY_UNAVAILABLE`. No model has render, storage, shell or network authority.
+`CAPABILITY_UNAVAILABLE`. Only range-removal and highlight runs change the
+duration. No model has render, storage, shell or network authority.
 
 ### Range removal (US-309)
 
 A run whose stored configuration has the `remove_ranges` capability uses
-`EditPlan@1.1.0` and prompt `agent-plan@1.1.0`. Every other run keeps plan and
-prompt 1.0.0, and each format is refused in a run of the other kind. Version 1.1.0
-adds one step, `editing.remove-ranges@1.0.0`:
+`EditPlan@1.2.0` and prompt `agent-plan@1.1.0`. Trim and split runs keep plan and prompt
+1.0.0, highlight runs use `EditPlan@1.1.0`, and each format is refused in a run of another
+kind. Version 1.2.0 extends 1.0.0 with one step, `editing.remove-ranges@1.0.0`:
 
 | Field           | Meaning                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------- |
@@ -232,6 +234,56 @@ they never read environment variables. Default API/production repositories have
 no permit and refuse controlled activation. A serialized copy cannot grant
 authority. The architecture rule and its allowlist remain unchanged.
 
+## Highlight runs (US-307)
+
+A run whose stored configuration is `LoopConfiguration@1.1.0` turns one video clip into
+a shorter cut. It uses the same queue, leases, ledgers, tool executor, render step and
+replay-only gate as a trim or split run, and it needs no migration. It is granted only
+`editing.select-highlights@1.0.0`, with the permissions that trim and split already use.
+
+1. The configuration states the target duration (3 to 600 seconds), the audience and the
+   capabilities `highlights` and `render`. A transcript is required.
+2. The loop reads the persisted word timings of the clip's source and divides them into
+   numbered sentence units. An impossible request stops with `CAPABILITY_UNAVAILABLE`
+   before any model call. The reason code goes to the worker log. A completed analysis
+   without a recognized word is refused as `no_transcript`.
+3. `EditPlan@1.1.0` has exactly one step. It names the clip, the stored duration and the
+   tool, and it has no time field. The plan request holds the run context, which includes
+   word timings.
+4. The model scores the units in batches: relevance, clarity and hook from 0 to 100, with
+   a short rationale. A scoring request holds unit numbers, text and lengths, and no
+   timestamps. A reply that does not cover exactly the requested units is refused whole.
+   A batch is limited by the reply size and by the provider's context window, with the same
+   byte estimate that the provider port checks. When the calls left after one plan and one
+   repair cannot cover every batch, the run is refused as `source_too_long` in step 2.
+5. Deterministic code selects the units. The result is within 10% of the target, opens
+   with one of the five strongest hooks, keeps the other units in source order and cuts
+   only between words. Each piece begins on a composition frame, so the renderer trims
+   nothing from its first word, and it grows into the silence beside it to last a whole
+   number of frames. Without that room the timeline has a gap of less than one frame
+   before the next piece. The renderer shows no blank frame there, but a render through
+   Remotion can play that part of a frame past the cut. A unit is shortened at a word
+   boundary only when no set of whole units fits. When no result meets these rules, the run stops with the same code as in
+   step 2.
+6. The tool repeats that selection from the scores. It proposes one or more `InsertClip`
+   commands followed by one `DeleteRange` from zero. `finishStep` accepts no other shape
+   from this tool and commits all commands, the receipt and the checkpoint in one
+   transaction.
+
+The commands are in `agent_steps.commands` and in the AgentExport 1.1 receipt. Applying
+them to the original snapshot gives the published timeline, and each one has a domain
+inverse. The agent-run API has no undo operation.
+
+Scores and rationales are stored in `agent_model_calls.validated_result`. The last scoring
+reply also holds the decision: the pieces, their units and roles, or the refusal. Audit
+pages and exports do not return them. Treat a rationale as untrusted model text.
+
+Selection runs without yielding, so its cost is bounded for the largest accepted input:
+240 units, 99 pieces and 54,000 words. The last word of a shortened unit and the split
+of a long sentence are found without scanning every word, and a unit test keeps the worst
+known cases below 2 seconds. That is under the 5-second lease and the 10-second tool
+timeout.
+
 ## Reproducible self-tests and evidence boundaries
 
 - Build: `pnpm --filter @editagent/api... build`,
@@ -243,7 +295,9 @@ authority. The architecture rule and its allowlist remain unchanged.
   concurrent admission, native cache accounting, SSRF denial and unknown outcomes.
 - Real lifecycle: existing `agent-runs.integration.test.js` uses PostgreSQL,
   Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
-  tests establish no actual-media validity. Linux CI additionally retains all
+  tests establish no actual-media validity. Two highlight runs go through the composition
+  that agent-worker ships (`consumeControlledWorker`): one completes and one is refused.
+  No test renders a highlight cut from actual media. Linux CI additionally retains all
   historical AgentRun/context authorization and recovery regressions.
 - Packaged conformance: `sh infra/scripts/verify-agent-provider.sh IMAGE` runs the
   same committed cases (only import locations change) against actual deployed

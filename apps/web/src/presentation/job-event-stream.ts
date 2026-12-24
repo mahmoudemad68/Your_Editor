@@ -1,5 +1,5 @@
 import { validateJobEvent, type JobEvent } from "@editagent/schemas";
-import type { JobEventStream } from "../job-contract";
+import type { JobEventListener, JobEventStream } from "../job-contract";
 import { SseParser } from "./sse-parser";
 import { sessionClient, type SessionClient } from "./session-client";
 export function parseJobEvent(data: string, project: string): JobEvent | null {
@@ -15,7 +15,7 @@ export function parseJobEvent(data: string, project: string): JobEvent | null {
   }
 }
 export const JOB_RECONNECT_BACKOFF_MS = [250, 500, 1000, 2000, 5000] as const;
-function wait(ms: number, signal: AbortSignal) {
+export function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -27,28 +27,31 @@ function wait(ms: number, signal: AbortSignal) {
     if (signal.aborted) done();
   });
 }
+interface ProjectConnection {
+  abort: AbortController;
+  listeners: Set<JobEventListener>;
+  open: boolean;
+}
 /** Ref-counted project connections. Many cards share one fetch and one reconnect timer. */
 export class ProjectJobEventStream implements JobEventStream {
-  private readonly projects = new Map<
-    string,
-    { abort: AbortController; listeners: Set<Parameters<JobEventStream["subscribe"]>[1]> }
-  >();
+  private readonly projects = new Map<string, ProjectConnection>();
   constructor(
     private readonly session: Pick<
       SessionClient,
       "authenticatedFetch" | "subscribe" | "getSnapshot"
     > = sessionClient,
   ) {}
-  subscribe(project: string, listener: Parameters<JobEventStream["subscribe"]>[1]) {
+  subscribe(project: string, listener: JobEventListener) {
     let connection = this.projects.get(project);
     if (!connection) {
-      connection = { abort: new AbortController(), listeners: new Set() };
+      connection = { abort: new AbortController(), listeners: new Set(), open: false };
       this.projects.set(project, connection);
       // Defer until this listener is registered.
       const current = connection;
       void Promise.resolve().then(() => this.run(project, current));
     }
     connection.listeners.add(listener);
+    if (!connection.open) listener.interrupted?.();
     return () => {
       connection.listeners.delete(listener);
       if (!connection.listeners.size) {
@@ -57,13 +60,7 @@ export class ProjectJobEventStream implements JobEventStream {
       }
     };
   }
-  private async run(
-    project: string,
-    connection: {
-      abort: AbortController;
-      listeners: Set<Parameters<JobEventStream["subscribe"]>[1]>;
-    },
-  ) {
+  private async run(project: string, connection: ProjectConnection) {
     const signal = connection.abort.signal;
     const unsubscribe = this.session.subscribe(() => {
       if (this.session.getSnapshot().status === "unauthenticated") connection.abort.abort();
@@ -89,6 +86,7 @@ export class ProjectJobEventStream implements JobEventStream {
             await response.body?.cancel();
             throw new Error("Stream unavailable.");
           }
+          connection.open = true;
           for (const listener of connection.listeners) listener.reconcile();
           const parser = new SseParser((frame) => {
             if (frame.event !== "job" || signal.aborted) return;
@@ -111,6 +109,10 @@ export class ProjectJobEventStream implements JobEventStream {
         } catch {
           /* Reconcile after transport gaps; pub/sub has no replay. */
         } finally {
+          if (connection.open) {
+            connection.open = false;
+            for (const listener of connection.listeners) listener.interrupted?.();
+          }
           await reader?.cancel().catch(() => {});
           reader?.releaseLock();
         }

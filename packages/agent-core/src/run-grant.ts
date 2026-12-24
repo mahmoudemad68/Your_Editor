@@ -1,8 +1,8 @@
 import type { Timeline } from "@editagent/domain";
-import type { LoopConfigurationV1 } from "@editagent/schemas";
+import type { LoopConfiguration } from "@editagent/schemas";
 import type { RunPermission, RunToolGrant } from "@editagent/tool-sdk";
 
-type Capability = LoopConfigurationV1["requiredCapabilities"][number];
+type Capability = LoopConfiguration["requiredCapabilities"][number];
 /** Permissions follow the capabilities stored with the run at admission. A capability without
  * an entry grants nothing. Rendering is a permission of the trusted orchestrator and has no
  * tool: no model reply can request it. */
@@ -14,6 +14,10 @@ const capabilities: Partial<
   // Filler words, repetitions and explicit ranges. `remove_silences` has no entry while CP2 is
   // NOT_MET, and validateEditPlan refuses silence ranges inside this tool as well.
   remove_ranges: { permissions: ["media.read", "project.write"], tool: "editing.remove-ranges" },
+  highlights: {
+    permissions: ["media.read", "project.write"],
+    tool: "editing.select-highlights",
+  },
   render: { permissions: ["render"] },
 };
 /** Derived only from the durable run, its stored configuration and its frozen source timeline,
@@ -22,10 +26,10 @@ export function runToolGrant(
   runId: string,
   callerId: string,
   target: { projectId: string; timelineId: string },
-  configuration: Pick<LoopConfigurationV1, "requiredCapabilities">,
+  configuration: Pick<LoopConfiguration, "requiredCapabilities">,
   source: Timeline,
 ): RunToolGrant {
-  const granted = [...new Set(configuration.requiredCapabilities)].flatMap(
+  const granted = [...new Set<Capability>(configuration.requiredCapabilities)].flatMap(
     (c) => capabilities[c] ?? [],
   );
   return {

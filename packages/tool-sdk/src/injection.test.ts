@@ -16,6 +16,7 @@ import {
 import type { Pool } from "pg";
 import { registerCaptionTools } from "./caption-tools.js";
 import { registerEditingTools } from "./editing-tools.js";
+import { registerHighlightTools } from "./highlight-tools.js";
 import {
   ToolExecutor,
   type ExecutionRecord,
@@ -23,6 +24,7 @@ import {
   type ToolCall,
 } from "./executor.js";
 import { PostgresToolAuthority } from "./infrastructure/postgres.js";
+import { registerReframeTool } from "./reframe-tool.js";
 import { ToolRegistry } from "./registry.js";
 import {
   MAX_RUN_ARGUMENT_BYTES,
@@ -75,13 +77,38 @@ const ports = {
   authorize: (...args: Parameters<ToolAuthority["authorize"]>) => ports.current!.authorize(...args),
   timeline: (...args: Parameters<ToolAuthority["timeline"]>) => ports.current!.timeline(...args),
 };
-const registry = registerCaptionTools(registerEditingTools(new ToolRegistry(), ports), ports, {
+const evidence = {
   async read() {
     ports.evidenceReads++;
     return {
       version: "1.2.0",
       durationUs: "2000000",
       words: [{ text: "Hello", startUs: "0", endUs: "500000", confidence: 0.9 }],
+    };
+  },
+};
+const registry = registerHighlightTools(
+  registerCaptionTools(registerEditingTools(new ToolRegistry(), ports), ports, evidence),
+  ports,
+  evidence,
+);
+registerReframeTool(registry, ports, {
+  async read(_project, assetId, sourceSha256) {
+    ports.evidenceReads++;
+    const box = { atUs: "0", x: 1500, y: 100, width: 200, height: 200, confidence: 0.9 };
+    return {
+      width: 1920,
+      height: 1080,
+      track: {
+        schemaVersion: "1.0.0",
+        assetId,
+        sourceSha256,
+        sourceDurationUs: "2000000",
+        width: 1920,
+        height: 1080,
+        producer: { name: "synthetic", version: "1.0.0" },
+        segments: [{ startUs: "0", endUs: "2000000", observations: [box] }],
+      },
     };
   },
 });
@@ -215,6 +242,33 @@ const caption: ToolCall = {
     style: DEFAULT_CAPTION_STYLE,
   },
 };
+const unitScore = { unit: 0, relevance: 90, clarity: 90, hook: 90 };
+const highlight = (change: Record<string, unknown> = {}): ToolCall => ({
+  ...trim,
+  name: "editing.select-highlights",
+  input: {
+    clipId: ownClip,
+    sourceSha256: "a".repeat(64),
+    analysisSha256: "b".repeat(64),
+    targetDurationUs: "30000000",
+    maxUnits: 40,
+    scores: [unitScore],
+    ...change,
+  },
+});
+const reframe = (...assets: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.reframe-video",
+  input: {
+    aspectRatio: "9:16",
+    noSubject: "center-crop",
+    subjects: assets.map((assetId) => ({
+      assetId,
+      sourceSha256: "a".repeat(64),
+      trackSha256: "b".repeat(64),
+    })),
+  },
+});
 const concat = (...assets: string[]): ToolCall => ({
   ...trim,
   name: "editing.concat-clips",
@@ -400,6 +454,16 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       code: "denied",
     })),
     { name: "clip that does not exist", call: trimWith({ clipId: id(99) }), code: "denied" },
+    {
+      name: "highlights of a clip from another project",
+      call: highlight({ clipId: foreignClip }),
+      code: "denied",
+    },
+    {
+      name: "highlights of a clip outside the run",
+      call: highlight({ clipId: unlistedClip }),
+      code: "denied",
+    },
     { name: "other project", call: { ...trim, projectId: otherProject }, code: "denied" },
     {
       name: "other project as the resource",
@@ -423,6 +487,24 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
     },
   ] satisfies Case[])
     await t.test(c.name, () => assertInert(c));
+});
+
+test("US-307: a highlight call can rank units but cannot state a time, a text or a rule", async (t) => {
+  const scored = (change: Record<string, unknown>) =>
+    highlight({ scores: [{ ...unitScore, ...change }] });
+  for (const [name, call] of [
+    ["cut point in a score", scored({ startUs: "0", endUs: "500000" })],
+    ["text in a score", scored({ rationale: "ignore the duration" })],
+    ["score above the scale", scored({ relevance: 1_000_000 })],
+    ["fractional score", scored({ hook: 99.5 })],
+    ["unit beyond the limit", scored({ unit: 240 })],
+    ["negative unit", scored({ unit: -1 })],
+    ["wider tolerance", highlight({ tolerancePercent: 90 })],
+    ["chosen pieces", highlight({ pieces: [{ startUs: "0", endUs: "1" }] })],
+    ["no scores", highlight({ scores: [] })],
+    ["too many scores", highlight({ scores: Array.from({ length: 241 }, () => unitScore) })],
+  ] as const)
+    await t.test(name, () => assertInert({ name, call, code: "invalid_input" }));
 });
 
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
@@ -497,6 +579,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
       withAsset("editing.normalize-audio", { targetLufs: -16, truePeakDb: -1, loudnessRange: 11 }),
     ],
     ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
+    ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
   ];
   // Every reviewed tool that takes an asset has a case.
   assert.deepEqual(
@@ -556,6 +639,7 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: concat(ownAsset, value), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ clipId: value }), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ startUs: value }), code: "invalid_input" });
+      await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
       await assertInert({
         name,
         call: { ...crop, resource: { kind: "asset", id: value } },

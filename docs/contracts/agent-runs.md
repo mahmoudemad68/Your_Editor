@@ -52,7 +52,7 @@ project deletion. Durable cancellation increments generation and immediately mak
 the run terminal. The database admission trigger orders stable ToolExecutor receipt
 creation with cancellation/revocation. The guarded primitive admits only
 `editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and, in the controlled loop,
-`editing.remove-ranges@1.0.0`. Records of the `infrastructure-v1` driver stay at 1.0.0
+`editing.remove-ranges@1.0.0` and `editing.select-highlights@1.0.0`. Records of the `infrastructure-v1` driver stay at 1.0.0
 and refuse range removal; 1.1.0 step, event and export records can name it.
 Production does not select or execute any of them without a future qualified planner.
 
@@ -70,6 +70,15 @@ images. No request or environment configuration enables them in the production
 composition root. SQL and Redis transport failures are not reported as successful
 agent work. A completed Job means its infrastructure driver finished, not that its
 AgentRun succeeded; consumers must read AgentRun state and stopReason.
+
+## Project run history
+
+`GET /projects/{projectId}/agent-runs` returns
+`{ schemaVersion: "1.0.0", runs, hasMore }` (`AgentRunListV1Schema`): the project's
+runs, newest first by server admission time, in the same view as `GET .../{runId}`.
+`limit` defaults to 50, maximum 100. `hasMore` reports that older runs exist; there
+is no cursor yet. Any current member can read it. A foreign, deleted or unknown
+project produces the same 404. The page contains no events, prompts or snapshots.
 
 ## Audit, export and replay
 

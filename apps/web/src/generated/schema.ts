@@ -164,7 +164,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    get: operations["AgentRunsController_list"];
     put?: never;
     post: operations["AgentRunsController_start"];
     delete?: never;
@@ -1580,6 +1580,151 @@ export interface operations {
       };
     };
   };
+  AgentRunsController_list: {
+    parameters: {
+      query?: {
+        limit?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Newest-first run history of the project for current members. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            schemaVersion: "1.0.0";
+            runs: (
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.0.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "infrastructure-v1";
+                    /** @enum {string} */
+                    planner: "not_configured";
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.1.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "controlled-loop-v1";
+                    /** @enum {string} */
+                    planner: "replay_only";
+                  };
+                  planning: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    /** @enum {string|null} */
+                    stopReason:
+                      | "PROVIDER_INVALID_RESPONSE"
+                      | "PROVIDER_UNAVAILABLE"
+                      | "PROVIDER_OUTCOME_UNCONFIRMED"
+                      | "PROVIDER_REFUSED"
+                      | "PLAN_INVALID"
+                      | "CAPABILITY_UNAVAILABLE"
+                      | "ITERATION_BUDGET"
+                      | "TOOL_BUDGET"
+                      | "TOKEN_BUDGET"
+                      | "COST_BUDGET"
+                      | "RENDER_FAILED"
+                      | "RENDER_UNCONFIRMED"
+                      | "OUTPUT_INVALID"
+                      | "ANALYSIS_UNAVAILABLE"
+                      | null;
+                    renderJobId: string | null;
+                    toolAttempts: number;
+                  };
+                }
+            )[];
+            hasMore: boolean;
+          };
+        };
+      };
+    };
+  };
   AgentRunsController_start: {
     parameters: {
       query?: never;
@@ -2333,7 +2478,10 @@ export interface operations {
                       tool: {
                         /** @enum {string} */
                         name:
-                          "editing.trim-video" | "editing.split-video" | "editing.remove-ranges";
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.remove-ranges"
+                          | "editing.select-highlights";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -2469,7 +2617,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim/split command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges and select-highlights command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2832,7 +2980,10 @@ export interface operations {
                       tool: {
                         /** @enum {string} */
                         name:
-                          "editing.trim-video" | "editing.split-video" | "editing.remove-ranges";
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.remove-ranges"
+                          | "editing.select-highlights";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -3018,6 +3169,52 @@ export interface operations {
                               /** @enum {string} */
                               source: "silence" | "filler" | "repetition" | "explicit";
                             }[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "InsertClip";
+                          payload: {
+                            clip: {
+                              id: string;
+                              trackId: string;
+                              /** @enum {string} */
+                              kind: "video";
+                              inPoint: string;
+                              outPoint: string;
+                              timelineStartUs: string;
+                              sourceId: string;
+                              /** @enum {string|null} */
+                              text: null;
+                              /** @enum {string|null} */
+                              componentId: null;
+                              opacity: number;
+                              volumeDb: number;
+                              effects: {
+                                id: string;
+                                clipId: string;
+                                /** @enum {string} */
+                                kind: "opacity" | "gain";
+                                value: number;
+                              }[];
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "DeleteRange";
+                          payload: {
+                            startUs: string;
+                            endUs: string;
+                            fragments: unknown[];
                           };
                         }
                     )[];

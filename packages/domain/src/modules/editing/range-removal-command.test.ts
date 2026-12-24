@@ -5,6 +5,7 @@ import { createUuidV7 } from "../../kernel/id.js";
 import {
   AddTimedCaption,
   CommandBus,
+  ReframeTimeline,
   RemoveRanges,
   SetProperty,
   applyCommand,
@@ -15,6 +16,8 @@ import {
 } from "./commands.js";
 import { DEFAULT_CAPTION_STYLE, segmentCaptionWords } from "./captions.js";
 import { proposeRangeRemoval } from "./range-removal-command.js";
+import { planReframe } from "./reframe-path.js";
+import { reframeCovers } from "./reframe.js";
 import type { RangeRemovalSource } from "./range-removal.js";
 import { Timeline, type ClipSnapshot, type TimelineSnapshot } from "./timeline.js";
 
@@ -167,7 +170,7 @@ test("histories without a range removal keep their version, and older versions r
   const history = JSON.parse(continued.serializeHistory());
   assert.equal(history.schemaVersion, "1.2.0");
   assert.deepEqual(CommandBus.restoreHistory(history).timeline, continued.timeline);
-  for (const schemaVersion of [1, "1.1.0", "1.3.0", 3]) {
+  for (const schemaVersion of [1, "1.1.0", "9.9.9", 3]) {
     assert.throws(() => CommandBus.restoreHistory({ ...history, schemaVersion }));
     assert.throws(() => parseCommandLog({ ...continued.commandLog(), schemaVersion }));
   }
@@ -193,6 +196,63 @@ test("histories without a range removal keep their version, and older versions r
   const mixed = continued.serializeHistory();
   assert.equal(JSON.parse(mixed).schemaVersion, "1.2.0");
   assert.deepEqual(CommandBus.restoreHistory(mixed).timeline, continued.timeline);
+});
+
+test("a history with a removal and a crop path is 1.3.0 in either order, and undo returns", () => {
+  const start = Timeline.restore(snapshot());
+  const reframe = (timeline: Timeline) =>
+    ReframeTimeline(id(500), timeline.id, {
+      aspect: "9:16",
+      clips: timeline.tracks
+        .flatMap((t) => t.clips)
+        .filter((c) => c.kind === "video")
+        .map((c, i) => ({
+          clipId: c.id,
+          effectId: id(501 + i),
+          reframe: planReframe({
+            track: null,
+            inPoint: c.inPoint,
+            outPoint: c.outPoint,
+            aspect: "9:16",
+            frameRate: timeline.composition.frameRate,
+            noSubject: "blur",
+          }),
+        })),
+    });
+  const remove = (timeline: Timeline) => propose(timeline, three);
+  for (const [steps, first] of [
+    [[remove, reframe], "1.2.0"],
+    [[reframe, remove], "1.3.0"],
+  ] as const) {
+    const bus = new CommandBus(start);
+    bus.apply(steps[0](bus.timeline));
+    assert.equal(bus.commandLog().schemaVersion, first);
+    const between = bus.timeline.toSnapshot();
+    bus.apply(steps[1](bus.timeline));
+    const edited = bus.timeline.toSnapshot(),
+      video = edited.tracks[0]!.clips;
+    // Every piece keeps exactly one path, which covers its part of the source.
+    assert.equal(video.length, 4);
+    for (const c of video) {
+      const paths = c.effects.flatMap((e) => (e.kind === "reframe" ? [e.value] : []));
+      assert.equal(paths.length, 1);
+      assert.ok(reframeCovers(paths[0]!, BigInt(c.inPoint), BigInt(c.outPoint)));
+    }
+    const history = JSON.parse(bus.serializeHistory()),
+      log = JSON.parse(JSON.stringify(bus.commandLog()));
+    assert.deepEqual([history.schemaVersion, log.schemaVersion], ["1.3.0", "1.3.0"]);
+    for (const schemaVersion of [1, "1.1.0", "1.2.0", "9.9.9"]) {
+      assert.throws(() => CommandBus.restoreHistory({ ...history, schemaVersion }));
+      assert.throws(() => parseCommandLog({ ...log, schemaVersion }));
+    }
+    assert.deepEqual(replay(start, log).toSnapshot(), edited);
+    const restored = CommandBus.restoreHistory(history);
+    assert.equal(restored.serializeHistory(), bus.serializeHistory());
+    assert.deepEqual(restored.undo().toSnapshot(), between);
+    assert.deepEqual(restored.undo().toSnapshot(), snapshot());
+    restored.redo();
+    assert.deepEqual(restored.redo().toSnapshot(), edited);
+  }
 });
 
 test("malformed or impossible removals are rejected without changing anything", () => {

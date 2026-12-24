@@ -4,8 +4,11 @@ import {
   AgentStepEventV1Schema,
   AgentAuditPageV1Schema,
   AgentExportV1Schema,
-  agentReplayV1_1,
+  agentCommandBase,
+  agentEditCommands,
+  agentRemoveRangesCommand,
   agentToolNameV1_1,
+  agentToolReceiptV1Schema,
 } from "./agent-run.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -120,6 +123,7 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
 export const AgentRunSchema = z.union([AgentRunV1Schema, AgentRunV1_1Schema]);
 export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
+  tool: agentToolReceiptV1Schema.extend({ name: agentToolNameV1_1 }).nullable(),
   kind: z.enum([
     "admitted",
     "transition",
@@ -146,7 +150,6 @@ export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
     "RENDER_STARTED",
     "RENDER_FINISHED",
   ]),
-  tool: AgentStepEventV1Schema.shape.tool.unwrap().extend({ name: agentToolNameV1_1 }).nullable(),
   tokens: z.strictObject({ input: count.nullable(), output: count.nullable() }).nullable(),
   tokenMeasurement: z.enum([
     "not_applicable",
@@ -164,14 +167,84 @@ export const AgentAuditPageV1_1Schema = AgentAuditPageV1Schema.extend({
   run: AgentRunV1_1Schema,
   events: z.array(AgentStepEventSchema).max(100),
 });
+const microseconds = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
+/** US-307: a highlight step inserts its pieces and then removes the original material. */
+const highlightCommands = [
+  z.strictObject({
+    ...agentCommandBase,
+    type: z.literal("InsertClip"),
+    payload: z.strictObject({
+      clip: z.strictObject({
+        id,
+        trackId: id,
+        kind: z.literal("video"),
+        inPoint: microseconds,
+        outPoint: microseconds,
+        timelineStartUs: microseconds,
+        sourceId: id,
+        text: z.null(),
+        componentId: z.null(),
+        opacity: z.number().min(0).max(1),
+        volumeDb: z.number().min(-60).max(12),
+        effects: z
+          .array(
+            z.strictObject({
+              id,
+              clipId: id,
+              kind: z.enum(["opacity", "gain"]),
+              value: z.number().min(-60).max(12),
+            }),
+          )
+          .max(10_000),
+      }),
+    }),
+  }),
+  z.strictObject({
+    ...agentCommandBase,
+    type: z.literal("DeleteRange"),
+    payload: z.strictObject({
+      startUs: microseconds,
+      endUs: microseconds,
+      fragments: z.array(z.never()).max(0),
+    }),
+  }),
+] as const;
+const receiptV1 = AgentExportV1Schema.shape.replay.shape.commands.element;
 export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   run: AgentRunV1_1Schema,
   events: z.array(AgentStepEventSchema).max(100),
-  replay: agentReplayV1_1,
+  replay: AgentExportV1Schema.shape.replay.extend({
+    commands: z
+      .array(
+        receiptV1.extend({
+          commands: z
+            .array(
+              z.discriminatedUnion("type", [
+                ...agentEditCommands,
+                agentRemoveRangesCommand,
+                ...highlightCommands,
+              ]),
+            )
+            .min(1)
+            .max(100),
+        }),
+      )
+      .max(64),
+  }),
 });
 export const AgentAuditPageSchema = z.union([AgentAuditPageV1Schema, AgentAuditPageV1_1Schema]);
 export const AgentExportSchema = z.union([AgentExportV1Schema, AgentExportV1_1Schema]);
+/** Newest-first bounded run history of one project. No events, prompts or snapshots. */
+export const AgentRunListV1Schema = z.strictObject({
+  schemaVersion: z.literal("1.0.0"),
+  runs: z.array(AgentRunSchema).max(100),
+  /** True when older runs exist beyond this bounded page. */
+  hasMore: z.boolean(),
+});
+export const agentRunListOpenApiSchema = z.toJSONSchema(AgentRunListV1Schema, {
+  target: "openapi-3.0",
+});
 export const agentRunCurrentOpenApiSchema = z.toJSONSchema(AgentRunSchema, {
   target: "openapi-3.0",
 });
@@ -186,7 +259,7 @@ export const agentExportCurrentOpenApiSchema = z.toJSONSchema(AgentExportSchema,
 });
 export type ModelAuditV1 = z.infer<typeof ModelAuditV1Schema>;
 
-const us = z.string().regex(/^(0|[1-9][0-9]{0,9})$/);
+const us = microseconds;
 const planStep = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
   tool: z.enum(["editing.trim-video", "editing.split-video"]),
@@ -225,6 +298,34 @@ export const EditPlanV1Schema = z.strictObject({
   }),
 });
 export type EditPlanV1 = z.infer<typeof EditPlanV1Schema>;
+/** US-307. The plan names the one clip and the requested duration. It has no time fields: the
+ * tool derives every cut from the persisted transcript. */
+export const EditPlanV1_1Schema = z.strictObject({
+  schemaVersion: z.literal("1.1.0"),
+  projectId: id,
+  timelineId: id,
+  sourceSha256: hash,
+  goals: z.array(z.string().min(1).max(120)).min(1).max(8),
+  targetDurationUs: us,
+  selectedMedia: z.array(id).length(1),
+  steps: z
+    .array(
+      z.strictObject({
+        id: planStep.shape.id,
+        tool: z.literal("editing.select-highlights"),
+        version: z.literal("1.0.0"),
+        clipId: id,
+      }),
+    )
+    .length(1),
+  provenance: EditPlanV1Schema.shape.provenance,
+  stopCriteria: z.strictObject({
+    afterSteps: z.literal(1),
+    render: z.literal(true),
+    validateOutput: z.literal(true),
+  }),
+});
+export type EditPlanV1_1 = z.infer<typeof EditPlanV1_1Schema>;
 /** Ranges are source-media microseconds. Every source label parses, so a silence proposal gets
  * its own refusal instead of a generic invalid plan. Hashes and padding are not the model's. */
 const removeRangesStep = z.strictObject({
@@ -245,22 +346,26 @@ const removeRangesStep = z.strictObject({
     .max(100),
   minimumClipUs: us,
 });
-/** Used only by runs with the remove_ranges capability; other runs keep 1.0.0. */
-export const EditPlanV1_1Schema = EditPlanV1Schema.extend({
-  schemaVersion: z.literal("1.1.0"),
+/** Used only by runs with the remove_ranges capability; other timed runs keep 1.0.0. */
+export const EditPlanV1_2Schema = EditPlanV1Schema.extend({
+  schemaVersion: z.literal("1.2.0"),
   steps: z
     .array(z.union([planStep, removeRangesStep]))
     .min(1)
     .max(8),
 });
-export type EditPlanV1_1 = z.infer<typeof EditPlanV1_1Schema>;
-export const EditPlanSchema = z.union([EditPlanV1Schema, EditPlanV1_1Schema]);
-export type EditPlan = EditPlanV1 | EditPlanV1_1;
-export type EditPlanStep = EditPlan["steps"][number];
+export type EditPlanV1_2 = z.infer<typeof EditPlanV1_2Schema>;
+export const EditPlanSchema = z.discriminatedUnion("schemaVersion", [
+  EditPlanV1Schema,
+  EditPlanV1_1Schema,
+  EditPlanV1_2Schema,
+]);
+export type EditPlan = z.infer<typeof EditPlanSchema>;
+export const highlightPlanJsonSchema = z.toJSONSchema(EditPlanV1_1Schema);
 // Provider JSON schema uses the same closed Zod schema; runtime parse remains
 // mandatory even for providers advertising constrained output.
 export const editPlanJsonSchema = z.toJSONSchema(EditPlanV1Schema);
-export const editPlanV1_1JsonSchema = z.toJSONSchema(EditPlanV1_1Schema);
+export const editPlanV1_2JsonSchema = z.toJSONSchema(EditPlanV1_2Schema);
 export const LoopConfigurationV1Schema = z.strictObject({
   schemaVersion: z.literal("1.0.0"),
   creator: z.strictObject({
@@ -282,6 +387,50 @@ export const LoopConfigurationV1Schema = z.strictObject({
   }),
 });
 export type LoopConfigurationV1 = z.infer<typeof LoopConfigurationV1Schema>;
+/** US-307. One plan call and at least one scoring call are needed; the rest are for repairs. */
+export const LoopConfigurationV1_1Schema = LoopConfigurationV1Schema.extend({
+  schemaVersion: z.literal("1.1.0"),
+  requiredCapabilities: z
+    .array(z.enum(["highlights", "render"]))
+    .min(1)
+    .max(2)
+    .refine((c) => c.includes("highlights")),
+  analysisRequirement: z.literal("transcript"),
+  highlights: z.strictObject({ targetDurationUs: us, audience: z.string().max(256) }),
+  limits: LoopConfigurationV1Schema.shape.limits.extend({
+    maxIterations: z.number().int().min(3).max(8),
+    maxOutputTokens: count.min(1024).max(4096),
+  }),
+});
+export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
+export const LoopConfigurationSchema = z.discriminatedUnion("schemaVersion", [
+  LoopConfigurationV1Schema,
+  LoopConfigurationV1_1Schema,
+]);
+export type LoopConfiguration = z.infer<typeof LoopConfigurationSchema>;
+const points = z.number().int().min(0).max(100);
+/** One scoring reply. The model rates units by number. It has no field for a time, a duration, an
+ * order or a tool. The rationale is audit text: no control or direction-override characters. */
+export const HighlightScoresV1Schema = z.strictObject({
+  scores: z
+    .array(
+      z.strictObject({
+        unit: z.number().int().min(0).max(239),
+        relevance: points,
+        clarity: points,
+        hook: points,
+        rationale: z
+          .string()
+          .min(1)
+          .max(160)
+          .regex(/^[^\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]+$/u),
+      }),
+    )
+    .min(1)
+    .max(64),
+});
+export type HighlightScoresV1 = z.infer<typeof HighlightScoresV1Schema>;
+export const highlightScoresJsonSchema = z.toJSONSchema(HighlightScoresV1Schema);
 export const RenderValidationV1Schema = z.strictObject({
   schemaVersion: z.literal("1.0.0"),
   jobId: id,

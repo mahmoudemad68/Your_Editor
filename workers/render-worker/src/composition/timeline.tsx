@@ -13,6 +13,8 @@ import {
 } from "remotion";
 import type { ComponentBinding, VerifiedAsset, TimelineInput } from "../application/ports.js";
 import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
+import { pictureLayout, type ObjectFit } from "../application/picture-layout.js";
+import type { ReframeV1 } from "@editagent/domain";
 export interface TimelineCompositionProps extends Record<string, unknown> {
   /** Pixel size of the encoded file; `plan.timing` holds the composition size. */
   width: number;
@@ -27,6 +29,34 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
 }
+type Media = (objectFit: ObjectFit) => React.ReactElement;
+/** One frame of a reframed clip (US-310). The picture element keeps its place in the tree while
+ * the layout changes, so its sound is never split or doubled. */
+const Reframed: React.FC<{
+  path: ReframeV1;
+  mapped: MappedClip;
+  timing: TimelinePlan["timing"];
+  media: Media;
+}> = ({ path, mapped, timing, media }) => {
+  const layout = pictureLayout(path, mapped, useCurrentFrame(), timing.frameRate),
+    radius = Math.round(Math.min(timing.width, timing.height) / 30);
+  return (
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      {layout.backdrop && (
+        <AbsoluteFill
+          key="backdrop"
+          // Larger than the frame, because a blur fades out towards the edge of its element.
+          style={{ filter: `blur(${radius}px) brightness(0.6)`, transform: "scale(1.2)" }}
+        >
+          {media("cover")}
+        </AbsoluteFill>
+      )}
+      <div key="picture" style={{ position: "absolute", ...layout.box }}>
+        {media(layout.objectFit)}
+      </div>
+    </AbsoluteFill>
+  );
+};
 function content(m: MappedClip, p: TimelineCompositionProps) {
   const c = m.clip;
   if (c.kind === "caption")
@@ -83,16 +113,24 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
   const src = staticFile(a.name);
+  const picture = (media: Media) =>
+    m.reframe ? (
+      <Reframed path={m.reframe} mapped={m} timing={p.plan.timing} media={media} />
+    ) : (
+      media("contain")
+    );
   if (a.kind === "image")
-    return <Img src={src} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
-  return (
+    return picture((objectFit) => (
+      <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />
+    ));
+  return picture((objectFit) => (
     <OffthreadVideo
       src={a.proxy ? staticFile(a.proxy.name) : src}
       trimBefore={m.sourceOffsetFrames}
       muted
-      style={{ width: "100%", height: "100%", objectFit: "contain" }}
+      style={{ width: "100%", height: "100%", objectFit }}
     />
-  );
+  ));
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
   mapped: m,

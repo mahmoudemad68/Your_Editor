@@ -17,6 +17,8 @@ import {
 import {
   AgentRunSchema,
   AgentRunV1Schema,
+  AgentExportV1Schema,
+  AgentExportV1_1Schema,
   AgentStepEventV1Schema,
   AgentStepEventSchema,
   type EditPlanV1,
@@ -32,6 +34,7 @@ import {
   type AgentRenderProof,
 } from "./planning.js";
 import { boundedOperation } from "./loop.js";
+import { checkedStepCommands } from "./step-commands.js";
 
 test("a provider ignoring abort cannot outlive the controlled deadline or replay an unknown effect", async () => {
   const stop = new AbortController();
@@ -294,7 +297,7 @@ function validateRemoval(
   facts.truncation.silence.omitted = omitted;
   const plan = {
     ...f.plan,
-    schemaVersion: "1.1.0",
+    schemaVersion: "1.2.0",
     targetDurationUs,
     steps: [
       {
@@ -526,4 +529,44 @@ test("AgentRun v1 remains strict and unchanged while additive v1.1 identifies co
   assert(!AgentStepEventV1Schema.safeParse(current).success);
   assert(AgentStepEventSchema.safeParse(current).success);
   assert.equal(event.decision, "no_llm");
+});
+
+test("US-309: a removal step publishes and exports exactly one RemoveRanges command", async () => {
+  const f = await fixture(),
+    receiptId = id(20),
+    command = proposeRangeRemoval(f.timeline, {
+      commandId: receiptId,
+      clipId: id(5),
+      ranges: [{ startUs: 400000n, endUs: 800000n, source: "filler" }],
+      words: null,
+      paddingUs: 0n,
+      minimumClipUs: 200000n,
+      identify: () => id(21),
+    });
+  assert.deepEqual(checkedStepCommands("editing.remove-ranges", receiptId, [command]), [command]);
+  for (const [tool, commands] of [
+    ["editing.trim-video", [command]],
+    ["editing.select-highlights", [command]],
+    ["editing.reframe-video", [command]],
+    ["editing.remove-ranges", []],
+    ["editing.remove-ranges", [command, { ...command, id: id(22) }]],
+    ["editing.remove-ranges", [{ ...command, id: id(22) }]],
+  ] as const)
+    assert.throws(() => checkedStepCommands(tool, receiptId, commands));
+  const replay = {
+    mode: "apply_commands_to_original_snapshot_only",
+    source: { timelineId: id(1), stateSha256: contentHash(f.snapshot) },
+    commands: [
+      {
+        stepId: id(23),
+        receiptId,
+        basisSha256: "a".repeat(64),
+        resultSha256: "b".repeat(64),
+        commands: [command],
+      },
+    ],
+    effects: "never_reexecute_tools",
+  };
+  assert.ok(AgentExportV1_1Schema.shape.replay.safeParse(replay).success);
+  assert.ok(!AgentExportV1Schema.shape.replay.safeParse(replay).success);
 });

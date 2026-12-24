@@ -1,5 +1,12 @@
 import { Timeline, frameTime, type ClipSnapshot } from "@editagent/domain";
 import type { IRenderStrategy, RenderInput } from "./ports.js";
+/** A renderer was asked for something it cannot show. It refuses instead of leaving it out. */
+export class UnsupportedRenderFeatureError extends Error {
+  constructor(readonly feature: "reframe") {
+    super(`Unsupported render feature: ${feature}.`);
+    this.name = "UnsupportedRenderFeatureError";
+  }
+}
 /** A cut command has at most this many decoders; clips that move forward through one source share
  * one. A longer clip list than MAX_CLIPS does not fit in one filter graph. */
 const MAX_DECODERS = 8,
