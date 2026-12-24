@@ -117,6 +117,8 @@ words, excessive speed or impossible layout are refused rather than truncated.
 Source-domain input is bounded to 60 minutes, 36,000 words, 2,000 blocks, 16 caption
 tracks. The unchanged Tool SDK additionally bounds serialized command size to
 65,536 characters and canonical JSON to 1 MiB; oversized tool requests fail.
+The stored analysis is not a tool request. Its pin, `analysisSha256`, is the SHA-256 of its
+canonical JSON without that size limit, so sources up to the 30 minute media limit can be captioned.
 
 The caption tool works around two of these limits before it fails. A word wider than a
 line is split into parts of similar length at grapheme boundaries, and the parts share the
