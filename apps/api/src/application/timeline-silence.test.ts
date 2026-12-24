@@ -234,7 +234,7 @@ test("editors confirm, viewers only read, strangers learn nothing", async () => 
   await assert.rejects(undo(VIEWER), ProjectForbiddenError);
   await assert.rejects(undo(STRANGER), ProjectNotFoundError);
   // Undo is personal, as for captions.
-  await assert.rejects(undo(OWNER), TimelineConflict);
+  await assert.rejects(undo(OWNER), refusal("not_undoable"));
   assert.equal((await w.silence.history(VIEWER, PROJECT, TIMELINE))[0]!.undoable, false);
   await undo(EDITOR);
 });

@@ -4069,7 +4069,7 @@ export interface operations {
           "application/json": components["schemas"]["ConfirmedSilenceDto"];
         };
       };
-      /** @description Closed `code` values: stale_proposal, request_reused. */
+      /** @description Closed `code` values: stale_proposal, request_reused, analysis_unavailable, silence_not_measured, transcript_unavailable. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -4079,7 +4079,12 @@ export interface operations {
             /** @enum {integer} */
             statusCode: 409;
             /** @enum {string} */
-            code: "stale_proposal" | "request_reused";
+            code:
+              | "stale_proposal"
+              | "request_reused"
+              | "analysis_unavailable"
+              | "silence_not_measured"
+              | "transcript_unavailable";
             message: string;
           };
         };
@@ -4118,12 +4123,20 @@ export interface operations {
           "application/json": components["schemas"]["SilenceTimelineDto"];
         };
       };
-      /** @description The edit is not the caller's latest timeline change. */
+      /** @description Closed `code` values: not_undoable. */
       409: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "not_undoable";
+            message: string;
+          };
+        };
       };
       /** @description The request body exceeds 102400 bytes. */
       413: {

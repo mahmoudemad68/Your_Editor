@@ -8,7 +8,11 @@ import {
   type UserId,
 } from "@editagent/domain";
 import { contentHash } from "@editagent/tool-sdk";
-import { SilenceReviewConflict, type SilenceEvidence } from "../application/silence-review.js";
+import {
+  SilenceReviewConflict,
+  analysisHash,
+  type SilenceEvidence,
+} from "../application/silence-review.js";
 import { TimelineConflict, type StoredTimeline } from "../application/timeline-editor.js";
 import type {
   SilenceConfirmation,
@@ -53,7 +57,7 @@ export class PostgresSilenceEdits implements SilenceEditPort {
       ? {
           document: parseMediaAnalysis(row.document),
           sourceSha256: row.source_sha256,
-          analysisSha256: contentHash(row.document),
+          analysisSha256: analysisHash(row.document),
         }
       : null;
   }
