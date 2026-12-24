@@ -1,8 +1,20 @@
-import { jobId, type MediaAssetId } from "@editagent/domain";
-import { requestMediaRevalidation, type RunJobDeps } from "@editagent/job-queue";
+import { jobId, type MediaAssetId, type ProjectId } from "@editagent/domain";
+import {
+  enqueueJob,
+  IdempotencyConflictError,
+  requestMediaRevalidation,
+  type RunJobDeps,
+} from "@editagent/job-queue";
 import type { ValidationPolicy } from "@editagent/shared";
 import type { Pool } from "pg";
-import type { InspectionJobs, InspectionJobSnapshot } from "../application/inspection-job.js";
+import {
+  DerivationRetryConflict,
+  type DerivationJobSnapshot,
+  type InspectionJobs,
+  type InspectionJobSnapshot,
+  type MediaJobSnapshot,
+  type MediaJobType,
+} from "../application/inspection-job.js";
 
 export class PostgresInspectionJobs implements InspectionJobs {
   constructor(
@@ -14,15 +26,25 @@ export class PostgresInspectionJobs implements InspectionJobs {
       newJobId: () => string;
     },
   ) {}
-  async latest(mediaId: MediaAssetId): Promise<InspectionJobSnapshot | null> {
-    const result = await this.pool.query<InspectionJobSnapshot>(
-      `${SELECT} WHERE subject_kind = 'media-asset' AND subject_id = $1 AND job_type = 'media.inspect'
+  latest(mediaId: MediaAssetId) {
+    return this.latestOfType(mediaId, "media.inspect");
+  }
+  latestDerivation(mediaId: MediaAssetId) {
+    return this.latestOfType(mediaId, "media.derive");
+  }
+  private async latestOfType<T extends MediaJobType>(
+    mediaId: MediaAssetId,
+    type: T,
+  ): Promise<MediaJobSnapshot<T> | null> {
+    const result = await this.pool.query<MediaJobSnapshot<T>>(
+      `${SELECT} WHERE subject_kind = 'media-asset' AND subject_id = $1 AND job_type = $2
        AND NOT EXISTS (SELECT 1 FROM jobs successor
          WHERE successor.subject_kind = jobs.subject_kind AND successor.subject_id = jobs.subject_id
            AND successor.job_type = jobs.job_type
            AND right(successor.idempotency_key, 43) = '.after.' || jobs.id::text)
-       ORDER BY created_at DESC, id DESC LIMIT 1`,
-      [mediaId],
+       ORDER BY ($2 = 'media.derive' AND status IN ('Queued', 'Running', 'Retrying')) DESC,
+         created_at DESC, id DESC LIMIT 1`,
+      [mediaId, type],
     );
     return result.rows[0] ?? null;
   }
@@ -43,6 +65,56 @@ export class PostgresInspectionJobs implements InspectionJobs {
       jobId(result.jobId),
     ]);
     if (!saved.rows[0]) throw new Error("The inspection retry was not persisted.");
+    return saved.rows[0];
+  }
+
+  async retryDerivation(
+    project: ProjectId,
+    mediaId: MediaAssetId,
+    predecessorId: string,
+    correlationId: string,
+  ): Promise<DerivationJobSnapshot> {
+    const previous = await this.deps.jobs.findById(jobId(predecessorId));
+    const version = previous?.payload["version"];
+    if (
+      previous?.jobType !== "media.derive" ||
+      !["Failed", "Cancelled"].includes(previous.status) ||
+      previous.subject.kind !== "media-asset" ||
+      previous.subject.mediaAssetId !== mediaId ||
+      previous.payload["projectId"] !== project ||
+      previous.payload["mediaAssetId"] !== mediaId ||
+      typeof version !== "string" ||
+      previous.timeoutMs === null ||
+      previous.maxAttempts === null
+    )
+      throw new DerivationRetryConflict();
+
+    const input = {
+      id: this.config.newJobId(),
+      queueName: this.config.queueName,
+      jobType: "media.derive",
+      idempotencyKey: `media.derive.${project}.${mediaId}.${version}.after.${previous.id}`,
+      subject: previous.subject,
+      payload: { projectId: project, mediaAssetId: mediaId, version, correlationId },
+      timeoutMs: previous.timeoutMs,
+      maxAttempts: previous.maxAttempts,
+      backoffBaseMs: 1000,
+    };
+    // Requests for one predecessor share one successor: a later caller adopts the correlation of
+    // the first. If Redis misses the message, the worker's derivation recovery publishes the row.
+    const result = await enqueueJob(this.deps, input).catch(async (error: unknown) => {
+      if (!(error instanceof IdempotencyConflictError)) throw error;
+      const winner = await this.deps.jobs.findByIdempotencyKey(input.idempotencyKey);
+      if (!winner) throw error;
+      return enqueueJob(this.deps, {
+        ...input,
+        payload: { ...input.payload, correlationId: winner.payload["correlationId"] },
+      });
+    });
+    const saved = await this.pool.query<DerivationJobSnapshot>(`${SELECT} WHERE id = $1`, [
+      jobId(result.jobId),
+    ]);
+    if (!saved.rows[0]) throw new Error("The derivation retry was not persisted.");
     return saved.rows[0];
   }
 }
