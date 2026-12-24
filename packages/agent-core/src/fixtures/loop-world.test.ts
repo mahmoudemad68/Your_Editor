@@ -175,6 +175,8 @@ export interface Options {
   /** Measured silence of the source, by the qualified analyzer. Without it there is no audio
    * section, so nothing can be cut out of the speech. */
   readonly silence?: readonly { readonly startUs: string; readonly endUs: string }[];
+  /** Loudness every 50 ms. In a long source it is most of the analysis. */
+  readonly levels?: boolean;
   readonly language?: string;
   /** The render never finishes, or finishes after this many polls. */
   readonly renderPolls?: number;
@@ -276,18 +278,29 @@ export function world(options: Options = {}, saved = persisted()) {
                   model: { name: "faster-whisper-small", version: "1", sha256: "c".repeat(64) },
                 },
               },
-        audio: options.silence
-          ? {
-              status: "completed",
-              data: { silence: options.silence },
-              provenance: {
-                analyzer: "ffmpeg-audio",
-                analyzerVersion: "us204-v1",
-                sourceSha256: sha,
-                configurationSha256: "b".repeat(64),
-              },
-            }
-          : { status: "not_available" },
+        audio:
+          options.silence || options.levels
+            ? {
+                status: "completed",
+                data: {
+                  ...(options.silence ? { silence: options.silence } : {}),
+                  ...(options.levels
+                    ? {
+                        energyCurve: Array.from(
+                          { length: Math.floor(Number(durationUs) / 50_000) },
+                          (_, i) => ({ atUs: String(i * 50_000), rmsDbfs: -20 - (i % 7) / 3 }),
+                        ),
+                      }
+                    : {}),
+                },
+                provenance: {
+                  analyzer: "ffmpeg-audio",
+                  analyzerVersion: "us204-v1",
+                  sourceSha256: sha,
+                  configurationSha256: "b".repeat(64),
+                },
+              }
+            : { status: "not_available" },
         scenes: { status: "not_available" },
         faces: { status: "not_available" },
         objects: { status: "not_available" },

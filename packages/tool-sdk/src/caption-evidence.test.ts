@@ -1,0 +1,143 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseMediaAnalysis } from "@editagent/schemas";
+import { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
+import { ToolError, analysisDocumentHash, contentHash } from "./validation.js";
+import { ids } from "./test-support.js";
+
+const LIMIT = 1_048_576,
+  SECONDS = 1800,
+  sourceSha = "a".repeat(64),
+  durationUs = String(SECONDS * 1_000_000);
+const size = (document: unknown) => Buffer.byteLength(JSON.stringify(document));
+const failsWith = (code: string) => (error: unknown) =>
+  error instanceof ToolError && error.code === code;
+
+/** Two words a second, with the given number of energy points and extra letters in segment text. */
+function analysis(energyPoints: number, letters = 0) {
+  const absent = { status: "not_available" },
+    provenance = {
+      analyzer: "constructed-fixture",
+      analyzerVersion: "1",
+      sourceSha256: sourceSha,
+      configurationSha256: "b".repeat(64),
+    };
+  let left = letters;
+  const segments = Array.from({ length: SECONDS / 4 }, (_, s) => {
+    const words = Array.from({ length: 8 }, (_, w) => ({
+        text: w % 2 ? "word" : "كلمة",
+        startUs: String(s * 4_000_000 + w * 500_000),
+        endUs: String(s * 4_000_000 + w * 500_000 + 400_000),
+      })),
+      padding = Math.min(left, 16_000);
+    left -= padding;
+    return {
+      id: `s${s}`,
+      text: "-" + "a".repeat(padding),
+      startUs: words[0]!.startUs,
+      endUs: words.at(-1)!.endUs,
+      words,
+    };
+  });
+  return parseMediaAnalysis({
+    schemaVersion: "1.2.0",
+    mediaAssetId: ids.tool,
+    source: { sha256: sourceSha, durationUs },
+    provenance: { producer: "constructed-fixture", producerVersion: "1" },
+    sections: {
+      metadata: absent,
+      transcript: {
+        status: "completed",
+        data: { language: "en", segments },
+        provenance: {
+          ...provenance,
+          model: { name: "faster-whisper-small", version: "1", sha256: "c".repeat(64) },
+        },
+      },
+      audio: {
+        status: "completed",
+        data: {
+          energyCurve: Array.from({ length: energyPoints }, (_, i) => ({
+            atUs: String(i * 50_000),
+            rmsDbfs: -20 - (i % 7) / 3,
+          })),
+        },
+        provenance,
+      },
+      scenes: absent,
+      faces: absent,
+      objects: absent,
+    },
+  });
+}
+const read = (document: unknown, documentSha: string, sha = sourceSha) =>
+  new PostgresCaptionEvidence({
+    query: async (_sql: string, values: unknown[]) => ({
+      rows: values[2] === sourceSha ? [{ document, duration: durationUs }] : [],
+    }),
+  } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]).read(
+    ids.project,
+    ids.tool,
+    sha,
+    documentSha,
+    new AbortController().signal,
+  );
+
+test("the evidence of a 30 minute analysis is read, and only for its exact pin", async () => {
+  const document = analysis(36_000),
+    pin = analysisDocumentHash(document);
+  // Without this the test would not cover the limit that it is about.
+  assert.ok(size(document) > 1.5 * LIMIT, String(size(document)));
+  assert.throws(() => contentHash(document), failsWith("invalid_json"));
+  const evidence = await read(document, pin);
+  assert.equal(evidence.durationUs, durationUs);
+  assert.equal(evidence.words.length, 3600);
+
+  // Only the last measurement or the last word differs, far beyond the first MiB.
+  const quieter = structuredClone(document),
+    reworded = structuredClone(document),
+    { audio } = quieter.sections,
+    { transcript } = reworded.sections;
+  assert.ok(audio.status === "completed" && transcript.status === "completed");
+  audio.data.energyCurve!.at(-1)!.rmsDbfs -= 0.01;
+  transcript.data.segments.at(-1)!.words.at(-1)!.text = "other";
+  for (const changed of [quieter, reworded])
+    await assert.rejects(read(changed, pin), failsWith("invalid_subject"));
+  await assert.rejects(read(document, "e".repeat(64)), failsWith("invalid_subject"));
+  await assert.rejects(read(document, pin, "e".repeat(64)), failsWith("invalid_subject"));
+});
+
+test("a stored analysis is pinned the same way on both sides of 1 MiB", async () => {
+  const base = size(analysis(8_000)),
+    pins = new Set<string>();
+  for (const bytes of [LIMIT - 1, LIMIT, LIMIT + 1]) {
+    const document = analysis(8_000, bytes - base),
+      pin = analysisDocumentHash(document);
+    assert.equal(size(document), bytes);
+    // Up to the limit it is the value that existing captions hold.
+    if (bytes <= LIMIT) assert.equal(pin, contentHash(document));
+    else assert.throws(() => contentHash(document), failsWith("invalid_json"));
+    // Key order is not content: PostgreSQL returns jsonb keys in its own order.
+    const stored = Object.fromEntries(Object.entries(document).reverse());
+    assert.equal((await read(stored, pin)).words.length, 3600);
+    pins.add(pin);
+  }
+  assert.equal(pins.size, 3);
+});
+
+test("the analysis pin equals contentHash for JSON values and refuses anything else", () => {
+  for (const value of [
+    null,
+    true,
+    -0,
+    1.5e-7,
+    'a" \u0001',
+    "مَرْحَبًا 👋",
+    [],
+    {},
+    [[1], { b: 1, a: [null], "": "" }],
+  ])
+    assert.equal(analysisDocumentHash(value), contentHash(value));
+  for (const value of [undefined, NaN, Infinity, 1n, () => 1, { a: undefined }, [Symbol("a")]])
+    assert.throws(() => analysisDocumentHash(value), failsWith("invalid_json"));
+});
