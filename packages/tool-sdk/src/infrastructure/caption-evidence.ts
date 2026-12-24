@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { captionWords } from "@editagent/domain";
-import { ToolError, contentHash, checkedId } from "../validation.js";
+import { ToolError, analysisDocumentHash, checkedId } from "../validation.js";
 import type { CaptionEvidenceReader } from "../caption-tools.js";
 
 /** Read persisted, current source-bound evidence. No inference, network or caller words. */
@@ -25,7 +25,8 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
         [project, asset, sha],
       )
     ).rows[0];
-    if (!row || contentHash(row.document) !== documentSha) throw new ToolError("invalid_subject");
+    if (!row || analysisDocumentHash(row.document) !== documentSha)
+      throw new ToolError("invalid_subject");
     let document;
     try {
       document = parseMediaAnalysis(row.document);
