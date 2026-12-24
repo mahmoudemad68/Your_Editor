@@ -122,15 +122,15 @@ export interface ToolExecution {
   readonly output: unknown;
   readonly commands: readonly EditCommand[];
 }
-/** Default fonts belong to every project. Any other font has to be a validated font of this one. */
+/** The authority answers for every font, default ones too, because a project can leave any of them
+ * out of the fonts the AI may use (US-408). */
 export async function authorizeFont(
   authority: ToolAuthority,
   { callerId, projectId }: Pick<ToolCall, "callerId" | "projectId">,
   id: string,
 ): Promise<void> {
-  if (isDefaultFont(id)) return;
   try {
-    uuidV7(id);
+    if (!isDefaultFont(id)) uuidV7(id);
   } catch {
     throw new ToolError("denied");
   }
@@ -390,9 +390,9 @@ export class ToolExecutor {
     const code = closed.code ?? "execution_failed";
     throw new ToolError(code, `Tool execution ${id}: ${code}`);
   }
-  /** Refuses an asset or a font of another project before anything is reserved, started or queued. The
-   * argument paths come from the reviewed list. Only an exempt test registry can bring a tool
-   * outside it this far. */
+  /** Refuses an asset of another project or a font the AI may not use before anything is reserved,
+   * started or queued. The argument paths come from the reviewed list. Only an exempt test registry
+   * can bring a tool outside it this far. */
   private async authorizeReferences(
     tool: RegisteredTool,
     call: ToolCall,

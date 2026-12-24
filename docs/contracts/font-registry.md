@@ -244,21 +244,37 @@ what the person has the font in mind for. It is a hint for the AI and never a pe
 is unknown or belongs to another Project gives 404 for the whole request, and nothing is saved. The
 last save wins.
 
-**A selected font is an authorization rule for the agent.** `allowedFonts(fonts, selection)` in
-`packages/domain` is that rule. On this branch no agent code reads fonts yet, so nothing calls it
-there. Code that gives fonts to the agent must do all three:
+**A selected font is an authorization rule for the agent.** The server applies it in three places.
+What the page shows is no protection.
 
-1. Apply the rule to the uploaded fonts in the query, before `LIMIT`:
+1. **Project fonts in the agent context.** `PostgresAgentContextSource` reads the selection once and
+   selects only those rows, before the limit of 124 fonts. Otherwise newer fonts that are not selected
+   could push out a selected one.
+2. **Default fonts in the agent context.** They have no row in `fonts`. `allowedFonts(fonts, selection)`
+   in `packages/domain` filters them by the same choice. The description of the font tool names no font.
+3. **Tool authority.** A model can name a font that it was not given. `PostgresToolAuthority` checks the
+   selection for every font that a call or a command names, default fonts too. A font that is not
+   selected gets the same `denied` as an unknown font or a font of another Project.
 
-   ```sql
-   SELECT f.* FROM fonts f
-   LEFT JOIN project_font_selections s ON s.project_id = f.project_id
-   WHERE f.project_id = $1 AND (s.project_id IS NULL OR s.fonts ? f.id::text)
-   ```
+The hints in `roles` are stored and shown, but the agent does not get them yet.
 
-2. Apply `allowedFonts` to the default fonts too. They have no row in `fonts`.
-3. Check the selection again when a tool call names a font. A model can name a font that it was not
-   given.
+**A font that is unticked while a timeline uses it.** The timeline does not change:
+
+- The role keeps its font. Renders still use it, and characters that it does not have still come from
+  the fallback fonts. The renderer does not read the selection, so a video never changes its look, or
+  fails, because somebody changed a tick box.
+- The AI cannot assign the font again. Its next `set-font-role` with that font is `denied`, for every
+  role. All other edits still work, and so does another font for the same role.
+- Undo and redo can bring the assignment back. They restore an earlier state and choose nothing new.
+- The agent context keeps the ID in `source.fontRoles`, because it describes the timeline. The font is
+  not in the font list, so its name and other facts are not given.
+
+To remove such a font from a timeline, assign another font to the role or undo the assignment. No page
+and no agent run assigns fonts yet.
+
+**Fallback fonts are not a choice of the AI.** The renderer draws characters that the font of a role
+does not have with the default fonts, also when they are not selected. Without this, Arabic text would
+be boxes in a Project that selected only an English font.
 
 ## Font roles (US-407)
 
@@ -281,8 +297,9 @@ an [audio mix](audio-mix.md). A mix without font roles stays 1.4.0, and an undo 
 font role gives back the 1.4.0 document.
 
 **Tool.** `editing.set-font-role@1.0.0` returns a proposal with one command. The tool executor asks
-the Project authority whether the font belongs to the Project, before it reserves anything and again
-for the resulting command. Only a validated font has a row, so an upload that was refused or is still
+the Project authority whether the AI may use the font in the Project
+([Fonts the AI may use](#fonts-the-ai-may-use)), before it reserves anything and again for the
+resulting command. Only a validated font has a row, so an upload that was refused or is still
 waiting cannot be chosen. No API route offers the tool, and no agent run is granted it: see the
 [agent security model](../security/agent-security-model.md). The agent context lists the fonts that
 may be chosen and the current roles: see [agent context](agent-context.md).

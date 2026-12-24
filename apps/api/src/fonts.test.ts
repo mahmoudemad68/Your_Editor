@@ -333,6 +333,34 @@ test("members read the font selection, and only an Owner or Editor replaces it",
   }
 });
 
+test("a font uploaded after a choice was saved is not selected, and before that it is allowed", async () => {
+  const { call, upload, close } = await setup();
+  try {
+    const route = `${PROJECT}/fonts/selection`;
+    const [first, second] = [await cairo(), await readBundledFont(BUNDLED_FONTS.at(-1)!)];
+    const add = async (bytes: Buffer) => {
+      await upload(bytes);
+      const added = await call<FontDto>(
+        OWNER,
+        "POST",
+        `${PROJECT}/fonts/uploads/complete`,
+        declare(bytes),
+      );
+      assert.equal(added.status, 201);
+      return added.body.id;
+    };
+    const before = await add(first);
+    assert.deepEqual((await call(OWNER, "GET", route)).body, { fonts: null });
+    const chosen = { fonts: [{ fontId: before, roles: [] }] };
+    assert.equal((await call(OWNER, "PUT", route, chosen)).status, 200);
+    const later = await add(second);
+    assert.notEqual(later, before);
+    assert.deepEqual((await call(OWNER, "GET", route)).body, chosen);
+  } finally {
+    await close();
+  }
+});
+
 test("a selection cannot name a font of another Project or an invalid entry", async () => {
   const { call, upload, close } = await setup();
   try {
