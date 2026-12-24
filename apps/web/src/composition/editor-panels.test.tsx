@@ -275,9 +275,7 @@ test("live captions display source intervals and bidi text, with exact-hash styl
             {
               startUs: "33367",
               endUs: "2000000",
-              lines: [
-                [{ text: "مرحبًا Cairo", startUs: "33367", endUs: "2000000", confidence: 1 }],
-              ],
+              lines: [[{ text: "مرحبًا Cairo", startUs: "33367", endUs: "2000000", confidence: 1 }]],
             },
           ],
         },

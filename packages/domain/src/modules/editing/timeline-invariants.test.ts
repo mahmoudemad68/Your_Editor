@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createUuidV7, userId, projectId } from "../../kernel/id.js";
 import { frameRate, frameTime, snapToFrame, microseconds, frameIndex } from "../../kernel/time.js";
 import {
@@ -65,8 +65,8 @@ for (const kind of trackKinds)
     assert.ok(Object.isFrozen(timeline.tracks));
     assert.ok(Object.isFrozen(timeline.tracks[0]!.clips[0]));
   });
-test("arbitrary valid generated timelines survive project.json as equal values", () => {
-  fc.assert(
+test("arbitrary valid generated timelines survive project.json as equal values", async () => {
+  await fc.assert(
     fc.property(
       fc.array(
         fc.record({
@@ -221,7 +221,7 @@ test("project schema/version, Project invariants and project identity cannot be 
   const deleted = project.deleteProject(userId(id(2)), 1n);
   assert.deepEqual(deserializeProject(serializeProject(deleted, fixture())).project, deleted);
 });
-test("frame snapping uses rational absolute arithmetic, half ties go forward, very large times remain exact", () => {
+test("frame snapping uses rational absolute arithmetic, half ties go forward, very large times remain exact", async () => {
   assert.equal(snapToFrame(250000n, frameRate(2n, 1n)), 500000n);
   assert.equal(snapToFrame(249999n, frameRate(2n, 1n)), 0n);
   assert.equal(frameTime(30000n, frameRate(30000n, 1001n)), 1001000000n);
@@ -237,7 +237,7 @@ test("frame snapping uses rational absolute arithmetic, half ties go forward, ve
     assert.throws(() => frameIndex(bad as unknown as bigint));
     assert.throws(() => frameRate(bad as unknown as bigint, 1n));
   }
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.bigInt({ min: 0n, max: 10000000000000000n }),
       fc.constantFrom(frameRate(30n, 1n), frameRate(30000n, 1001n), frameRate(24000n, 1001n)),

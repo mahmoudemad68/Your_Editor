@@ -1,4 +1,4 @@
-import { sha256 } from "@noble/hashes/sha2";
+import { sha256 } from "@noble/hashes/sha2.js";
 
 const DEFAULT_CHUNK_BYTES = 1024 * 1024;
 

@@ -17,7 +17,7 @@
   "dependencies": {
     "@editagent/domain": "workspace:*",
     "@editagent/schemas": "workspace:*",
-    "ajv": "8.17.1",
+    "ajv": "8.20.0",
     "pg": "8.23.1"
   }
 }

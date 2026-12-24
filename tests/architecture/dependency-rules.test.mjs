@@ -10,6 +10,11 @@ const cruiseOptions = {
   ruleSet: { forbidden },
   validate: true,
   tsPreCompilationDeps: true,
+  // Follow package "exports" maps as Node does. Some packages have no "main".
+  enhancedResolveOptions: {
+    exportsFields: ["exports"],
+    conditionNames: ["import", "require", "node", "default", "types"],
+  },
   doNotFollow: { path: "node_modules" },
   exclude: {
     path: "(^|/)(dist|dist-test|\\.next|coverage)/",

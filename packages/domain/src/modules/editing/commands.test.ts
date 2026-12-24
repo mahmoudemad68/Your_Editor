@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { createUuidV7 } from "../../kernel/id.js";
 import { Timeline, Track, Clip, Caption, Effect, Transition } from "./timeline.js";
 import {
@@ -441,8 +441,8 @@ function generatedCommand(t: Timeline, kind: number, n: number, amount: number):
   });
 }
 for (const seed of [215214, 215215, 215216])
-  test(`generated mixed sequences (seed ${seed}): undo all, replay, redo, invalidation and atomicity`, () => {
-    fc.assert(
+  test(`generated mixed sequences (seed ${seed}): undo all, replay, redo, invalidation and atomicity`, async () => {
+    await fc.assert(
       fc.property(
         fc.array(
           fc.record({

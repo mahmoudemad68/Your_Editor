@@ -1135,8 +1135,7 @@ const ar: Messages = {
     filter: "حالة التشغيل",
     all: "جميع الحالات",
     untitled: "تشغيل بلا عنوان",
-    count: (count: number) =>
-      `عدد التغييرات المطبّقة: ${new Intl.NumberFormat("ar").format(count)}`,
+    count: (count: number) => `عدد التغييرات المطبّقة: ${new Intl.NumberFormat("ar").format(count)}`,
     noMatches: "لا توجد تشغيلات مطابقة",
     filterHint: "غيّر عبارة البحث أو عامل تصفية الحالة.",
     back: "العودة إلى سجل التشغيلات",

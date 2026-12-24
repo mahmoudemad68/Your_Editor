@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { AGENT_STATES, assertAgentTransition, agentTerminal } from "./lifecycle.js";
 
 test("AgentRun transitions reject every illegal edge and terminal resurrection", () => {
@@ -28,8 +28,8 @@ test("AgentRun transitions reject every illegal edge and terminal resurrection",
       else assert.throws(invoke);
     }
 });
-test("AgentRun stop reasons cannot masquerade as a successful checkpoint", () => {
-  fc.assert(
+test("AgentRun stop reasons cannot masquerade as a successful checkpoint", async () => {
+  await fc.assert(
     fc.property(fc.constantFrom(...AGENT_STATES), (state) => {
       assert.throws(() => assertAgentTransition(state, "Completed", "INTERNAL"));
       assert.throws(() => assertAgentTransition(state, "Cancelled", null));
