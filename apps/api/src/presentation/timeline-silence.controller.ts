@@ -192,7 +192,15 @@ export class TimelineSilenceController {
   @ApiOperation({ summary: "Remove the silences the creator confirmed, as one undoable edit." })
   @ApiBody({ type: ConfirmSilenceDto })
   @ApiOkResponse({ type: ConfirmedSilenceDto })
-  @ApiConflictResponse(conflict("stale_proposal", "request_reused"))
+  @ApiConflictResponse(
+    conflict(
+      "stale_proposal",
+      "request_reused",
+      "analysis_unavailable",
+      "silence_not_measured",
+      "transcript_unavailable",
+    ),
+  )
   apply(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
@@ -208,7 +216,7 @@ export class TimelineSilenceController {
   @ApiOperation({ summary: "Undo the caller's own edit while it is the latest timeline change." })
   @ApiBody({ type: UndoSilenceDto })
   @ApiOkResponse({ type: SilenceTimelineDto })
-  @ApiConflictResponse({ description: "The edit is not the caller's latest timeline change." })
+  @ApiConflictResponse(conflict("not_undoable"))
   undo(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,

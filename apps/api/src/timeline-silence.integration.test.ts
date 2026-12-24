@@ -318,13 +318,13 @@ test(
       const undo = (stateSha256: string, actor: typeof owner) =>
         post(`${route}/${applied.commandId}/undo`, { stateSha256 }, actor);
       assert.equal((await undo(applied.stateSha256, viewer)).status, 403);
-      assert.equal((await undo(applied.stateSha256, owner)).status, 409);
-      assert.equal((await undo(initial.stateSha256, editor)).status, 409);
+      assert.deepEqual(await code(await undo(applied.stateSha256, owner)), [409, "not_undoable"]);
+      assert.deepEqual(await code(await undo(initial.stateSha256, editor)), [409, "not_undoable"]);
       const undone = await undo(applied.stateSha256, editor);
       assert.equal(undone.status, 200);
       assert.deepEqual(await undone.json(), initial);
       assert.equal(await state(), initial.stateSha256);
-      assert.equal((await undo(initial.stateSha256, editor)).status, 409);
+      assert.deepEqual(await code(await undo(initial.stateSha256, editor)), [409, "not_undoable"]);
       assert.equal((await history(editor))[0]!.status, "undone");
       assert.deepEqual(await code(await post(route, body, editor)), [409, "request_reused"]);
     } finally {

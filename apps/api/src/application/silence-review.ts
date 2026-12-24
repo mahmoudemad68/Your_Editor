@@ -7,6 +7,7 @@
 import {
   ACOUSTIC_SILENCE_PRODUCER,
   SILENCE_WORD_PADDING_US,
+  configurationHash,
   type AnalysisDocument,
 } from "@editagent/analysis-core";
 import {
@@ -37,6 +38,7 @@ const CONFLICTS = {
   analysis_unavailable: "The analysis of this video is not available.",
   silence_not_measured: "Silence has not been measured for this video.",
   transcript_unavailable: "A completed transcript is needed to protect speech.",
+  not_undoable: "Only your own edit can be undone, while it is the latest change of the timeline.",
 } as const;
 export type SilenceConflictCode = keyof typeof CONFLICTS;
 /** A 409 with a closed code, so the client can tell a stale review from missing analysis. */
@@ -45,6 +47,13 @@ export class SilenceReviewConflict extends Error {
     super(CONFLICTS[code]);
   }
 }
+
+/**
+ * Pins a review to one stored analysis. It is the value `contentHash` gives, without its 1 MiB and
+ * 100,000 value limits: the document is written by our own workers, its schema bounds it, and the
+ * audio measurements alone pass 1 MiB before 15 minutes. Validate the document first.
+ */
+export const analysisHash = (document: unknown): string => configurationHash(document);
 
 interface Span {
   readonly startUs: bigint;

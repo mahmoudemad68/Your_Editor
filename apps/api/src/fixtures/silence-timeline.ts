@@ -2,7 +2,7 @@
 import { Timeline, createUuidV7, type TimelineSnapshot } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { contentHash } from "@editagent/tool-sdk";
-import type { SilenceEvidence } from "../application/silence-review.js";
+import { analysisHash, type SilenceEvidence } from "../application/silence-review.js";
 import type { StoredTimeline } from "../application/timeline-editor.js";
 
 export const SOURCE_SHA = "a".repeat(64);
@@ -130,9 +130,63 @@ function speechAnalysis(regions: Ranges, durationUs: number) {
     },
   };
 }
+/**
+ * What the real analyzers store for a talking-head video: an energy point and a waveform peak every
+ * 100 ms, a loudness point every second, 2.5 words a second and one second of silence in every four.
+ */
+export function longSilenceDocument(asset: string, seconds: number) {
+  const document = silenceDocument({
+    asset,
+    durationUs: seconds * 1_000_000,
+    ...longRanges(seconds),
+  });
+  const { audio } = document.sections;
+  if (audio.status !== "completed") throw new Error("Unexpected fixture.");
+  const points = (count: number, stepUs: number) =>
+    Array.from({ length: count }, (_, i) => ({ i, atUs: String(i * stepUs) }));
+  // Full-precision levels, as the analyzer writes them. One second in every four is quiet.
+  const amplitude = (i: number) => (i % 40 < 10 ? 0.0002 : 0.1) * (1 + Math.sin(i) / 3);
+  return parseMediaAnalysis({
+    ...document,
+    schemaVersion: "1.2.0",
+    sections: {
+      ...document.sections,
+      audio: {
+        ...audio,
+        data: {
+          ...audio.data,
+          energyCurve: points(seconds * 10, 100_000).map(({ i, atUs }) => ({
+            atUs,
+            rmsDbfs: 20 * Math.log10(amplitude(i)),
+          })),
+          waveformPeaks: points(seconds * 10, 100_000).map(({ i, atUs }) => ({
+            atUs,
+            minimum: -amplitude(i) * 1.5,
+            maximum: amplitude(i) * 1.4,
+          })),
+          shortTermLoudness: points(seconds, 1_000_000).map(({ i, atUs }) => ({
+            atUs,
+            lufs: -20 + Math.sin(i),
+          })),
+        },
+      },
+    },
+  });
+}
+function longRanges(seconds: number) {
+  const silence: [number, number][] = [],
+    words: [number, number][] = [];
+  for (let start = 0; start + 4 <= seconds; start += 4) {
+    const at = start * 1_000_000;
+    silence.push([at, at + 1_000_000]);
+    for (let word = 0; word < 10; word++)
+      words.push([at + 1_050_000 + word * 290_000, at + 1_050_000 + word * 290_000 + 250_000]);
+  }
+  return { silence, words };
+}
 export function silenceEvidence(options: SilenceDocumentOptions): SilenceEvidence {
   const document = silenceDocument(options);
-  return { document, sourceSha256: SOURCE_SHA, analysisSha256: contentHash(document) };
+  return { document, sourceSha256: SOURCE_SHA, analysisSha256: analysisHash(document) };
 }
 
 export const CLIP = fixtureId(10);

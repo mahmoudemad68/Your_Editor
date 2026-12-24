@@ -13,10 +13,11 @@ import {
   reviewSilence,
   silenceClip,
   silencePadding,
+  type SilenceConflictCode,
   type ProposedSilenceCut,
   type SilenceEvidence,
 } from "./silence-review.js";
-import type { StoredTimeline, TimelineStore } from "./timeline-editor.js";
+import { TimelineConflict, type StoredTimeline, type TimelineStore } from "./timeline-editor.js";
 
 export interface SilenceProposalRequest {
   readonly clipId: string;
@@ -108,6 +109,13 @@ const editor = (stored: StoredTimeline): { timeline: TimelineSnapshot; stateSha2
   stateSha256: stored.stateSha256,
 });
 
+/** Gives the shared, uncoded timeline conflict the closed code of this route. */
+const conflictAs =
+  (code: SilenceConflictCode) =>
+  (error: unknown): never => {
+    throw error instanceof TimelineConflict ? new SilenceReviewConflict(code) : error;
+  };
+
 /**
  * US-223, creator-reviewed silence removal. The application proposes, a signed-in Owner or Editor
  * confirms, and only then is the timeline edited. No tool, agent run or job calls this class.
@@ -171,49 +179,51 @@ export class TimelineSilence {
     const paddingUs = silencePadding(request.paddingUs),
       confirmedIds = [...request.confirmedIds].sort(),
       commandId = this.newId();
-    const result = await this.edits.commit(
-      {
-        actor,
-        project,
-        timeline,
-        commandId,
-        requestId: request.requestId,
-        inputSha256: contentHash({
+    const result = await this.edits
+      .commit(
+        {
+          actor,
+          project,
           timeline,
-          stateSha256: request.stateSha256,
-          analysisSha256: request.analysisSha256,
-          clipId: request.clipId,
-          paddingUs: String(paddingUs),
-          confirmedIds,
-        }),
-      },
-      async (stored, read) => {
-        if (stored.stateSha256 !== request.stateSha256)
-          throw new SilenceReviewConflict("stale_proposal");
-        const evidence = await read(silenceClip(stored.timeline, request.clipId).sourceId);
-        if (evidence?.analysisSha256 !== request.analysisSha256)
-          throw new SilenceReviewConflict("stale_proposal");
-        const { command, cuts } = confirmSilence(
-          stored,
-          request.clipId,
-          paddingUs,
-          evidence,
-          confirmedIds,
           commandId,
-        );
-        return {
-          command,
-          confirmation: {
-            mode: "creator-reviewed",
+          requestId: request.requestId,
+          inputSha256: contentHash({
+            timeline,
+            stateSha256: request.stateSha256,
+            analysisSha256: request.analysisSha256,
             clipId: request.clipId,
             paddingUs: String(paddingUs),
-            sourceSha256: evidence.sourceSha256,
-            analysisSha256: evidence.analysisSha256,
-            cuts: cuts.map((c) => ({ id: c.id, ...wire(c.timeline) })),
-          },
-        };
-      },
-    );
+            confirmedIds,
+          }),
+        },
+        async (stored, read) => {
+          if (stored.stateSha256 !== request.stateSha256)
+            throw new SilenceReviewConflict("stale_proposal");
+          const evidence = await read(silenceClip(stored.timeline, request.clipId).sourceId);
+          if (evidence?.analysisSha256 !== request.analysisSha256)
+            throw new SilenceReviewConflict("stale_proposal");
+          const { command, cuts } = confirmSilence(
+            stored,
+            request.clipId,
+            paddingUs,
+            evidence,
+            confirmedIds,
+            commandId,
+          );
+          return {
+            command,
+            confirmation: {
+              mode: "creator-reviewed",
+              clipId: request.clipId,
+              paddingUs: String(paddingUs),
+              sourceSha256: evidence.sourceSha256,
+              analysisSha256: evidence.analysisSha256,
+              cuts: cuts.map((c) => ({ id: c.id, ...wire(c.timeline) })),
+            },
+          };
+        },
+      )
+      .catch(conflictAs("stale_proposal"));
     await this.access(actor, project, false);
     return {
       ...editor(result.stored),
@@ -231,7 +241,9 @@ export class TimelineSilence {
   ) {
     await this.access(actor, project, true);
     await this.timelines.load(project, timeline);
-    const stored = await this.edits.undo(actor, project, timeline, commandId, stateSha256);
+    const stored = await this.edits
+      .undo(actor, project, timeline, commandId, stateSha256)
+      .catch(conflictAs("not_undoable"));
     await this.access(actor, project, false);
     return editor(stored);
   }
