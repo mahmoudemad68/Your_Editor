@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/edit-command-v6.schema.json",
+  "title": "Font role edit command v6",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "timelineId", "type", "payload"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 6
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "timelineId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "type": {
+      "type": "string",
+      "const": "SetFontRole"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "fontId"],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["captions", "titles", "keywords", "metadata"]
+        },
+        "fontId": {
+          "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/fontId"
+        }
+      }
+    }
+  }
+}

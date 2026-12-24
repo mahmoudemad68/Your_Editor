@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_5.schema.json",
+  "title": "Canonical project.json 1.5.0",
+  "description": "Adds the font of each kind of text (US-407). It may also hold an audio mix (US-314). A document without font roles keeps its earlier version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.5.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "fontId": {
+      "description": "A default font by name, or a registered font of the project by ID. Never a path or a URL.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": ["cairo", "inter", "montserrat", "noto-sans-arabic"]
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        }
+      ]
+    },
+    "fontRoles": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "captions": {
+          "$ref": "#/$defs/fontId"
+        },
+        "titles": {
+          "$ref": "#/$defs/fontId"
+        },
+        "keywords": {
+          "$ref": "#/$defs/fontId"
+        },
+        "metadata": {
+          "$ref": "#/$defs/fontId"
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "createdAt",
+        "composition",
+        "sources",
+        "tracks",
+        "fontRolesV1"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/composition"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/source"
+          }
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track"
+          }
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/audio-mix-v1.schema.json"
+        },
+        "fontRolesV1": {
+          "$ref": "#/$defs/fontRoles"
+        }
+      }
+    }
+  }
+}

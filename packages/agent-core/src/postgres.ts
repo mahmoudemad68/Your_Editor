@@ -434,15 +434,29 @@ export class PostgresAgentRuns implements AgentApi {
     });
   }
   /** Project history for any current member. Reads one extra row to report `hasMore`. */
-  async list(actor: string, project: string, limit = 50): Promise<AgentRunList> {
+  async list(actor: string, project: string, limit = 50, before?: string): Promise<AgentRunList> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new AgentError("invalid_input");
+    if (before !== undefined) checkedUuid(before);
     return this.tx(async (db) => {
       await this.access(db, actor, project);
+      const anchor: string[] = [];
+      if (before !== undefined) {
+        // A run of another project gets the same answer as an unknown one.
+        const found = (
+          await db.query<{ created_at_ms: string }>(
+            "SELECT created_at_ms FROM agent_runs WHERE id=$1 AND project_id=$2",
+            [before, project],
+          )
+        ).rows[0];
+        if (!found) throw new AgentError("invalid_input");
+        anchor.push(found.created_at_ms, before);
+      }
+      const older = anchor.length ? " AND (r.created_at_ms,r.id)<($3::bigint,$4::uuid)" : "";
       const rows = (
         await db.query<ViewRow>(
-          `SELECT ${viewColumnsSql},${loopColumnsSql} FROM agent_runs r WHERE r.project_id=$1 ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
-          [project, limit + 1],
+          `SELECT ${viewColumnsSql},${loopColumnsSql} FROM agent_runs r WHERE r.project_id=$1${older} ORDER BY r.created_at_ms DESC,r.id DESC LIMIT $2`,
+          [project, limit + 1, ...anchor],
         )
       ).rows;
       return {

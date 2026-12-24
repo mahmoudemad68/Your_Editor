@@ -1,7 +1,7 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { AgentRunAdmission, AgentRunEvent, AgentRunRecord } from "../agent-run-contract";
 import {
@@ -19,6 +19,7 @@ import { liveTransports, scriptedRunEvents } from "../live-transports-test-fixtu
 import { messagesFor } from "../presentation/i18n";
 import { PreferencesProvider } from "../presentation/preferences-provider";
 import { LiveRunDetail } from "../presentation/runs/live-run-detail";
+import { runDuration } from "../presentation/runs/live-run-copy";
 import { LiveRunList } from "../presentation/runs/live-run-list";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { createLiveWorkspace, type LiveTransports } from "./live-capabilities";
@@ -420,6 +421,8 @@ test("the run list shows real runs, their stop reason and the planner notice", a
   assert.equal(items.length, 2);
   assert.ok(items[0]!.textContent!.includes(en.status.planning));
   assert.ok(items[1]!.textContent!.includes(en.reasons.PLANNER_NOT_CONFIGURED));
+  assert.equal(document.body.textContent?.includes("PLANNER_NOT_CONFIGURED"), false);
+  assert.equal(screen.queryByRole("button", { name: en.older }), null);
   assert.equal(
     items[0]!.querySelector("a")?.getAttribute("href"),
     `/projects/${RUN_PROJECT}/runs/${NEXT}`,
@@ -450,4 +453,147 @@ test("the run list has empty, error and retry states in Arabic", async () => {
   fireEvent.click(screen.getByRole("button", { name: messagesFor("ar").common.retry }));
   await screen.findByText(ar.empty);
   assert.ok(screen.getByText(ar.emptyBody));
+});
+
+/** Value of one fact of a run in the list. */
+const fact = (item: HTMLElement, label: string) =>
+  within(item).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+const STARTED = agentRun().createdAtMs;
+const runPage = (runs: readonly AgentRunRecord[], hasMore = false) =>
+  ok({ schemaVersion: "1.0.0" as const, runs: [...runs], hasMore });
+const olderRunId = (n: number) => `018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d4${String(n).padStart(3, "0")}`;
+
+for (const language of ["en", "ar"] as const) {
+  const { liveRuns: copy, locale } = messagesFor(language);
+
+  test(`${language}: every run shows its facts and links to its audit trail and render`, async () => {
+    mount(
+      liveTransports({
+        agentRuns: {
+          list: async () =>
+            runPage([
+              agentRun({ id: olderRunId(1), state: "Planning", updatedAtMs: STARTED + 5_000 }),
+              plannedRun({
+                state: "Completed",
+                renderJobId: RUN_RENDER,
+                updatedAtMs: STARTED + 327_000,
+              }),
+              plannedRun({
+                id: olderRunId(2),
+                state: "Failed",
+                stopReason: "DEADLINE_EXCEEDED",
+                updatedAtMs: STARTED + 1_020_000,
+                planning: {
+                  schemaVersion: "1.0.0",
+                  stopReason: "RENDER_BUDGET",
+                  renderJobId: null,
+                  toolAttempts: 1,
+                },
+              }),
+              plannedRun({ id: olderRunId(3), state: "Completed" }),
+            ]),
+        },
+      }),
+      <LiveRunList projectId={RUN_PROJECT} />,
+      language,
+    );
+    const [active, completed, failed, unrendered] = await screen.findAllByRole("listitem");
+    const link = (item: HTMLElement, label: string) =>
+      within(item).queryByRole("link", { name: (name) => name.startsWith(label) });
+
+    assert.ok(within(completed!).getByText(copy.status.completed));
+    assert.equal(
+      link(completed!, copy.audit)?.getAttribute("href"),
+      `/projects/${RUN_PROJECT}/runs/${RUN_ID}`,
+    );
+    assert.equal(
+      link(completed!, copy.openRender)?.getAttribute("href"),
+      `/projects/${RUN_PROJECT}/renders?job=${RUN_RENDER}&timeline=${RUN_TIMELINE}`,
+    );
+    assert.equal(fact(completed!, copy.duration), runDuration(327_000, locale));
+
+    // Nothing records a prompt or a cost, so neither is a blank, a zero or a guess.
+    for (const item of [active!, completed!, failed!]) {
+      assert.equal(fact(item, copy.prompt), copy.promptHidden);
+      assert.equal(fact(item, copy.cost), copy.costUnavailable);
+    }
+
+    assert.equal(fact(active!, copy.duration), copy.stepStatus.running);
+    assert.ok(within(failed!).getByText(copy.reasons.RENDER_BUDGET));
+    assert.ok(link(failed!, copy.audit));
+    assert.equal(link(failed!, copy.openRender), null);
+    assert.equal(link(unrendered!, copy.openRender), null);
+    assert.ok(within(unrendered!).getByText(copy.noResult));
+    assert.doesNotMatch(document.body.textContent!, /RENDER_BUDGET|DEADLINE_EXCEEDED/);
+  });
+
+  test(`${language}: older runs are added below, and focus moves to the first of them`, async () => {
+    const asked: (string | undefined)[] = [];
+    let fail = true;
+    mount(
+      liveTransports({
+        agentRuns: {
+          list: async (_project, before) => {
+            asked.push(before);
+            if (before === undefined) return runPage([agentRun()], true);
+            if (fail) return refused(502, "AGENT_RUN_REQUEST_FAILED");
+            return before === RUN_ID
+              ? runPage([agentRun({ id: olderRunId(1) }), agentRun({ id: olderRunId(2) })], true)
+              : runPage([agentRun({ id: olderRunId(3) })]);
+          },
+        },
+      }),
+      <LiveRunList projectId={RUN_PROJECT} />,
+      language,
+    );
+    const more = () => screen.getByRole("button", { name: copy.older });
+    fireEvent.click(await screen.findByRole("button", { name: copy.older }));
+    await screen.findByText(copy.olderFailed);
+    assert.equal(screen.getAllByRole("listitem").length, 1);
+
+    fail = false;
+    fireEvent.click(more());
+    await waitFor(() => assert.equal(screen.getAllByRole("listitem").length, 3));
+    assert.equal(screen.queryByText(copy.olderFailed), null);
+    assert.ok(screen.getAllByRole("listitem")[1]!.contains(document.activeElement));
+    fireEvent.click(more());
+    await waitFor(() => assert.equal(screen.getAllByRole("listitem").length, 4));
+    assert.ok(screen.getAllByRole("listitem")[3]!.contains(document.activeElement));
+    assert.equal(screen.queryByRole("button", { name: copy.older }), null);
+    assert.ok(screen.getByText(copy.shown(new Intl.NumberFormat(locale).format(4))));
+    assert.deepEqual(asked, [undefined, RUN_ID, RUN_ID, olderRunId(2)]);
+
+    // A refresh starts again from the newest page.
+    fireEvent.click(screen.getByRole("button", { name: copy.refresh }));
+    await waitFor(() => assert.equal(screen.getAllByRole("listitem").length, 1));
+    assert.ok(more());
+  });
+}
+
+test("losing access while older runs load hides the list", async () => {
+  let lost = false;
+  mount(
+    liveTransports({
+      agentRuns: {
+        list: async (_project, before) => {
+          if (before !== undefined) lost = true;
+          return lost ? refused(404, "AGENT_RUN_ACCESS") : runPage([agentRun()], true);
+        },
+      },
+    }),
+    <LiveRunList projectId={RUN_PROJECT} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: en.older }));
+  await screen.findByText(en.loadFailed);
+  assert.equal(screen.queryByRole("listitem"), null);
+});
+
+test("a run duration reads as words in both languages", () => {
+  assert.equal(runDuration(40, "en-US"), "0.1 seconds");
+  assert.equal(runDuration(1_000, "en-US"), "1 second");
+  assert.equal(runDuration(9_960, "en-US"), "10 seconds");
+  assert.equal(runDuration(60_000, "en-US"), "1 minute");
+  assert.equal(runDuration(327_400, "en-US"), "5 minutes, 27 seconds");
+  assert.equal(runDuration(3_725_000, "en-US"), "1 hour, 2 minutes");
+  assert.match(runDuration(327_400, "ar"), /دقائق.*ثانية/);
 });

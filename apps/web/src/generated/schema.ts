@@ -2272,6 +2272,8 @@ export interface operations {
     parameters: {
       query?: {
         limit?: number;
+        /** @description A run of this project. The page starts at the next older run. */
+        before?: string;
       };
       header?: never;
       path: {

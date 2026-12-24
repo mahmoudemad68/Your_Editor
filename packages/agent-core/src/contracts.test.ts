@@ -232,5 +232,48 @@ test("run history checks membership before reading, bounds the page and reports 
   queries.length = 0;
   for (const limit of [0, 101, 1.5, Number.NaN])
     await assert.rejects(runs.list(id, id, limit), { code: "invalid_input" });
+  await assert.rejects(runs.list(id, id, 2, "1; DROP TABLE agent_runs"), {
+    code: "invalid_input",
+  });
   assert.deepEqual(queries, []);
+});
+
+test("an older history page starts after a run of the same project", async () => {
+  const queries: { text: string; values: unknown[] | undefined }[] = [];
+  let member = true;
+  let anchored = true;
+  const db = {
+    async query(text: string, values?: unknown[]) {
+      queries.push({ text, values });
+      if (text.includes("project_memberships")) return { rows: member ? [{ role: "viewer" }] : [] };
+      if (text.startsWith("SELECT created_at_ms"))
+        return { rows: anchored ? [{ created_at_ms: "7" }] : [] };
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const runs = new PostgresAgentRuns({ connect: async () => db } as unknown as Pool);
+  const reads = () => queries.filter((query) => query.text.includes("FROM agent_runs"));
+  assert.deepEqual(await runs.list(id, id, 2, id), {
+    schemaVersion: "1.0.0",
+    runs: [],
+    hasMore: false,
+  });
+  const [anchor, history] = reads();
+  // The anchor is looked up in this project only.
+  assert.match(anchor!.text, /WHERE id=\$1 AND project_id=\$2$/);
+  assert.match(
+    history!.text,
+    /WHERE r\.project_id=\$1 AND \(r\.created_at_ms,r\.id\)<\(\$3::bigint,\$4::uuid\) ORDER BY/,
+  );
+  assert.deepEqual(history!.values, [id, 3, "7", id]);
+
+  queries.length = 0;
+  anchored = false;
+  await assert.rejects(runs.list(id, id, 2, id), { code: "invalid_input" });
+  assert.equal(reads().length, 1);
+  queries.length = 0;
+  member = false;
+  await assert.rejects(runs.list(id, id, 2, id), { code: "not_found" });
+  assert.deepEqual(reads(), []);
 });
