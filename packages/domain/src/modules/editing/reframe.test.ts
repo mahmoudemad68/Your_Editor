@@ -1,5 +1,5 @@
 import fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { DomainError } from "../../kernel/error.js";
 import { frameRate, frameTime } from "../../kernel/time.js";
 import {
@@ -187,17 +187,6 @@ describe("US-310 crop path of a tracked subject", () => {
     const track = subjectTrack([{ startUs: "0", endUs: String(at(90)), observations: [wide] }], 90);
     expect(plan(track, 90).segments[0]!.keyframes).toEqual([{ atUs: "0", x: 546.25, y: 0 }]);
   });
-  it("plans a one-hour track of 108000 observations inside the size limit", () => {
-    const observations = Array.from({ length: MAX_SUBJECT_OBSERVATIONS }, (_, i) =>
-      box(i, 860 + 800 * Math.sin(i / 40)),
-    );
-    const frames = MAX_SUBJECT_OBSERVATIONS,
-      track = subjectTrack([{ startUs: "0", endUs: String(at(frames)), observations }], frames);
-    // A path that cannot fit is refused; it is never cut short.
-    expect(() => plan(track, frames)).toThrow(/size limit/);
-    const part = plan(track, 3000, { maxPoints: 400 });
-    expect(part.segments[0]!.keyframes.length).toBeLessThan(400);
-  });
   it("never emits a path above the configured jitter threshold", () => {
     const frames = 300,
       track = subjectTrack(
@@ -269,6 +258,54 @@ describe("US-310 crop path of a tracked subject", () => {
   });
 });
 
+describe("US-310 the largest subject track: one hour with a box in each of its 108000 frames", () => {
+  const hour = MAX_SUBJECT_OBSERVATIONS;
+  let segment: SubjectSegment;
+  // Generated once: both tests only read it.
+  beforeAll(() => {
+    segment = {
+      startUs: "0",
+      endUs: String(at(hour)),
+      observations: Array.from({ length: hour }, (_, i) =>
+        box(i, Math.round(860 + 800 * Math.sin(i / 40))),
+      ),
+    };
+  });
+  /** A track that counts how often an observation is read. Reading them again and again is what
+   * would make a long track slow, and the count shows it on a machine of any speed. */
+  const counted = (track: SubjectTrackV1) => {
+    const reads = { count: 0 },
+      watch = (observations: SubjectSegment["observations"]) =>
+        new Proxy(observations, {
+          get(target, key) {
+            if (key !== "length") reads.count++;
+            return Reflect.get(target, key) as unknown;
+          },
+        }),
+      segments = track.segments.map((s) => ({ ...s, observations: watch(s.observations) }));
+    return { reads, track: { ...track, segments } };
+  };
+  it("accepts a one-hour track and reads only the part a clip needs", () => {
+    const parsed = subjectTrack([segment], hour);
+    expect(parsed.segments[0]!.observations).toHaveLength(108_000);
+    const { reads, track } = counted(parsed),
+      // From the middle, so that a scan from either end shows.
+      [from, to] = [54_000, 57_000],
+      part = plan(track, to, { inPoint: BigInt(at(from)), maxPoints: 400 });
+    expect(part.segments[0]!.keyframes.length).toBeLessThan(400);
+    // The clip's own frames, a neighbour on each side, and a binary search for the first one.
+    expect(reads.count).toBeLessThanOrEqual(to - from + 2 + Math.ceil(Math.log2(hour)));
+  });
+  it("refuses the path of a one-hour track in one pass, and never cuts it short", () => {
+    // The test above parses the same track. This one is about planning, so it does not parse again.
+    const empty = subjectTrack([], hour),
+      { reads, track } = counted({ ...empty, segments: [segment] });
+    expect(() => plan(track, hour)).toThrow(/size limit/);
+    expect(reads.count).toBeGreaterThanOrEqual(hour);
+    expect(reads.count).toBeLessThanOrEqual(hour + 1 + Math.ceil(Math.log2(hour)));
+  });
+});
+
 describe("US-310 size limits of a crop path", () => {
   /** Largest distance between two paths of one source, in windows, within one tracked segment.
    * Both are linear between keyframes, so it is reached at a keyframe or at an end of the range. */
@@ -319,6 +356,24 @@ describe("US-310 size limits of a crop path", () => {
         fine = plan(track, to, { inPoint: BigInt(at(from)) });
       expect(deviation(path, fine, from, to, "9:16")).toBeLessThanOrEqual(LIMIT);
     }
+  });
+  it("accepts a path that fills its limit exactly with keyframes, and coarsens it for one less", () => {
+    // One pan, then rest: the path needs no closing keyframe, so its last turn takes the last point.
+    const track = subjectTrack(
+        [
+          {
+            startUs: "0",
+            endUs: String(at(150)),
+            observations: [...boxes(0, 30, 300), ...boxes(30, 150, 1300)],
+          },
+        ],
+        150,
+      ),
+      fine = plan(track, 150),
+      points = reframePoints(fine);
+    expect(Number(fine.segments[0]!.keyframes.at(-1)!.atUs)).toBeLessThan(at(149));
+    expect(plan(track, 150, { maxPoints: points })).toEqual(fine);
+    expect(reframePoints(plan(track, 150, { maxPoints: points - 1 }))).toBeLessThan(points);
   });
   it("keeps every accepted path within a deviation of 2%", () => {
     // Planning costs time per frame. The bound keeps the work of all runs, and so the duration on
