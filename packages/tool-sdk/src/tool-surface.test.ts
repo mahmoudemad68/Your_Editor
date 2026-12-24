@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { audioToolManifests, registerAudioTools } from "./audio-tools.js";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
+import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
 import { highlightToolManifest, registerHighlightTools } from "./highlight-tools.js";
 import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
@@ -21,11 +22,15 @@ const evidence = {
   },
 };
 const shipped = () =>
-  registerAudioTools(
-    registerReframeTool(
-      registerHighlightTools(
-        registerCaptionTools(
-          registerEditingTools(new ToolRegistry(), authority),
+  registerFontTools(
+    registerAudioTools(
+      registerReframeTool(
+        registerHighlightTools(
+          registerCaptionTools(
+            registerEditingTools(new ToolRegistry(), authority),
+            authority,
+            evidence,
+          ),
           authority,
           evidence,
         ),
@@ -33,10 +38,9 @@ const shipped = () =>
         evidence,
       ),
       authority,
-      evidence,
+      { music: evidence.read, speech: evidence.read },
     ),
     authority,
-    { music: evidence.read, speech: evidence.read },
   );
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
@@ -65,7 +69,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
     editingToolManifests().length +
       captionToolManifests().length +
       audioToolManifests().length +
-      [highlightToolManifest(), reframeToolManifest()].length,
+      [highlightToolManifest(), reframeToolManifest(), fontRoleToolManifest()].length,
   );
 });
 
@@ -153,6 +157,23 @@ test("US-319 T2: a reviewed tool cannot widen its arguments, permissions, effect
   assert.match(review({ ...crop, version: "1.0.1" }), /not a reviewed tool/);
 });
 
+test("US-407: a font argument is only an ID, never a path, a URL or a family name", () => {
+  const manifest = fontRoleToolManifest(),
+    { role, fontId } = manifest.inputSchema.properties as Record<string, object>;
+  const review = (font: unknown) => {
+    const registry = new ToolRegistry();
+    registry.register(
+      { ...manifest, inputSchema: object({ role, fontId: font }) },
+      { mode: "in-process", tool: implementation },
+    );
+    return reviewToolSurface(registry).join("; ");
+  };
+  assert.equal(review(fontId), "");
+  for (const change of [{ maxLength: 256 }, { pattern: "^[a-z0-9-/.]+$(?![\\s\\S])" }])
+    assert.match(review({ ...fontId, ...change }), /\/fontId is not a closed font/);
+  assert.match(review({ type: "string", maxLength: 36 }), /\/fontId is not a closed font/);
+});
+
 test("US-319: a property name cannot spell the path of a reviewed argument", () => {
   const concat = editingToolManifests(0).find((m) => m.name === "editing.concat-clips")!;
   const { clips } = concat.inputSchema.properties as {
@@ -194,7 +215,14 @@ test("argument references are found by reviewed path, including inside arrays", 
         { assetId: id(1), startUs: "1", endUs: "2" },
       ],
     }),
-    { asset: [id(1), id(2)], clip: [], caption: [] },
+    { asset: [id(1), id(2)], clip: [], caption: [], font: [] },
+  );
+  assert.deepEqual(
+    argumentReferences(registry.lookup("editing.set-font-role", "1.0.0"), {
+      role: "captions",
+      fontId: id(3),
+    }),
+    { asset: [], clip: [], caption: [], font: [id(3)] },
   );
   assert.throws(
     () => argumentReferences(registry.lookup("editing.concat-clips", "1.0.0"), { clips: "x" }),

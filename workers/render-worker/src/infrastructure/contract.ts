@@ -6,6 +6,7 @@ import {
   projectV1_3Schema,
   projectV1_4Schema,
   audioMixV1Schema,
+  projectV1_5Schema,
   reframeV1Schema,
 } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
@@ -30,6 +31,7 @@ function renderValidator() {
       projectV1_3Schema,
       projectV1_4Schema,
       audioMixV1Schema,
+      projectV1_5Schema,
       reframeV1Schema,
     ])
     .compile(renderJobSchema));
