@@ -83,9 +83,16 @@ AgentRun succeeded; consumers must read AgentRun state and stopReason.
 `GET /projects/{projectId}/agent-runs` returns
 `{ schemaVersion: "1.0.0", runs, hasMore }` (`AgentRunListV1Schema`): the project's
 runs, newest first by server admission time, in the same view as `GET .../{runId}`.
-`limit` defaults to 50, maximum 100. `hasMore` reports that older runs exist; there
-is no cursor yet. Any current member can read it. A foreign, deleted or unknown
-project produces the same 404. The page contains no events, prompts or snapshots.
+`limit` defaults to 50, maximum 100. `hasMore` reports that older runs exist. To read them,
+send the id of the last run as `before`; the page then starts at the next older run. A `before`
+that is not a run of this project is 400, also when the run exists in another project. Any
+current member can read the history. A foreign, deleted or unknown project produces the same 404. The page contains no events, prompts or snapshots, and no cost: model providers report no
+billed cost, so there is no total to give.
+
+The web app lists these runs in the Runs tab of a project (US-318). Each run links to its
+recorded steps and, when it requested one, to its render. The duration is the time from
+admission to the final state, `updatedAtMs - createdAtMs`. The tab says that prompts are not
+shown and that the cost is not available.
 
 ## Audit, export and replay
 

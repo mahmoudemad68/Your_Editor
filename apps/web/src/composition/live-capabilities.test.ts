@@ -296,6 +296,7 @@ test("demo identifiers are refused by every live port without a request", async 
     await live.agent.readRun(PROJECT, "demo_run_1"),
     await live.agent.cancelRun(PROJECT, "demo_run_1"),
     await live.history.listRuns(demoProject),
+    await live.history.listRuns(PROJECT, { beforeRunId: "demo_run_1" }),
     await live.analysis.readOverview(demoProject, "demo_media_x_1"),
     await live.captions.readTracks(demoProject, demoTimeline),
     await live.exports.startRender(PROJECT, {
@@ -375,7 +376,7 @@ test("live runs map backend facts and never invent a plan, stages or changes", a
   assert.equal(stopped.kind === "success" && stopped.data.status, "cancelled");
   assert.equal(stopped.kind === "success" && stopped.data.stopReason, "CANCELLED");
   const history = await live.history.listRuns(RUN_PROJECT);
-  assert.equal(history.kind === "success" && history.data[0]!.runId, agentRun().id);
+  assert.equal(history.kind === "success" && history.data.runs[0]!.runId, agentRun().id);
   assert.deepEqual(calls, ["agentRuns.start", "agentRuns.cancel", "agentRuns.list"]);
 });
 

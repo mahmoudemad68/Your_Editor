@@ -226,14 +226,17 @@ test("run titles in the Runs tab cannot be bidi-spoofed and blank titles get a n
       async listRuns(...args: Parameters<typeof listRuns>) {
         const result = await listRuns(...args);
         if (result.kind !== "success") return result;
-        const [first, second, ...rest] = result.data;
+        const [first, second, ...rest] = result.data.runs;
         return {
           ...result,
-          data: [
-            { ...first!, summary: "Reel\u2069\u202Egnp.exe" },
-            { ...second!, summary: "\u200B\u2060" },
-            ...rest,
-          ],
+          data: {
+            ...result.data,
+            runs: [
+              { ...first!, summary: "Reel\u2069\u202Egnp.exe" },
+              { ...second!, summary: "\u200B\u2060" },
+              ...rest,
+            ],
+          },
         };
       },
     },
