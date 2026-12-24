@@ -1,5 +1,10 @@
 /** Rendering ports contain no browser, queue, SQL or object-storage SDK types. */
-import type { RenderProfile, TimelineSnapshot, SourceSnapshot } from "@editagent/domain";
+import type {
+  LoudnessTarget,
+  RenderProfile,
+  TimelineSnapshot,
+  SourceSnapshot,
+} from "@editagent/domain";
 export interface FixtureInput {
   readonly schemaVersion: 1;
   readonly renderVersion: string;
@@ -56,6 +61,8 @@ export interface TimelineInput {
   readonly compositionId: "TimelineV1";
   /** Absent only on jobs admitted before US-315; those keep their original output settings. */
   readonly profile?: RenderProfile;
+  /** Platform loudness (US-314). Absent means that the mix keeps the levels of the timeline. */
+  readonly loudness?: LoudnessTarget;
   readonly correlationId: string;
   readonly props: {
     timeline: TimelineSnapshot;
