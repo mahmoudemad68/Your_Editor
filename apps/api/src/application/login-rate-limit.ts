@@ -1,6 +1,6 @@
 /**
- * Process-local limit for credential endpoints. It does not coordinate across
- * API processes. Account lockout is the cross-process control and lives in the
+ * Process-local limit for credential endpoints, and per account for font
+ * validation. It does not coordinate across API processes. Account lockout is the cross-process control and lives in the
  * user repository as one conditional SQL update. Entries are kept in least
  * recently used order, including denied attempts. Capacity evicts an old bucket
  * rather than denying every new credential identity. Eviction can forget a
@@ -32,6 +32,12 @@ export class LoginRateLimit {
     recent.push(now);
     this.hits.set(key, recent);
     return true;
+  }
+
+  /** How long until `allow` can accept this key again. Zero when it can now. */
+  retryAfterMs(key: string, now: number): number {
+    const recent = (this.hits.get(key) ?? []).filter((at) => now - at < this.windowMs);
+    return recent.length < this.limit ? 0 : recent[0]! + this.windowMs - now;
   }
 
   size(): number {

@@ -10,6 +10,8 @@ export interface PresignPutRequest {
   readonly expiresInSeconds: number;
   /** When true, the upload must fail if an object already exists at the key. */
   readonly onlyIfAbsent: boolean;
+  /** When set, the store refuses a body of any other size. */
+  readonly byteSize?: number;
 }
 
 export interface PresignedPut {

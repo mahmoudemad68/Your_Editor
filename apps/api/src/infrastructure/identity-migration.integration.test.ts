@@ -87,6 +87,7 @@ test("0007 preserves historical memberships without creating accounts", async ()
       "0026_refresh_session_lineage.sql",
       "0027_analysis_reuse_identity.sql",
       "0028_agent_run_history.sql",
+      "0029_fonts.sql",
       "0030_agent_short_form_outcomes.sql",
     ]);
 
