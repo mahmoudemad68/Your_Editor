@@ -58,10 +58,10 @@ inspection read. Chain leaves are selected in the same way, except that an unfin
 comes before any finished one.
 
 `POST /projects/:projectId/media/:mediaAssetId/derivation/retry` takes no body and returns the
-successor snapshot (201). Only the project Owner can retry: Editor and Viewer get 403,
-non-members and wrong pairs get 404, and the CSRF requirement is unchanged. The source must be
-validated and its Job Failed or Cancelled; Queued, Running, Retrying, Completed or absent Jobs
-return 409. The successor copies the version, timeout and maximum attempts of its predecessor
+successor snapshot (201). Authorization is that of the inspection retry: Owner and Editor can
+retry, Viewer gets 403, non-members and wrong pairs get 404, and the CSRF requirement is
+unchanged. The source must be validated and its Job Failed or Cancelled; Queued, Running,
+Retrying, Completed or absent Jobs return 409. The successor copies the version, timeout and maximum attempts of its predecessor
 and has the key `media.derive.<project>.<media>.<version>.after.<predecessor UUID>`, so
 concurrent requests share one successor and history stays immutable. If the broker misses the
 message, the worker publishes the Queued row again from `analysis_derivation_publications`.
@@ -69,9 +69,9 @@ Like the inspection retry, it has no request rate limit of its own: each ended J
 one successor.
 
 The web app reads this Job only for a validated video without previews. Failed and Cancelled
-are shown as a failure with a retry for the Owner, in the project wizard, the media library and
-the source details. Job events update the state. Because events are best effort, the library
-and the details read an unfinished Job again every 15 seconds, and the wizard keeps its
+are shown as a failure with a retry for the Owner and Editors, in the project wizard, the media
+library and the source details. Job events update the state. Because events are best effort, the
+library and the details read an unfinished Job again every 15 seconds, and the wizard keeps its
 5-second poll.
 
 ## Live transport and reconciliation

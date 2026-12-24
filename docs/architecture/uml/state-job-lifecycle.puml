@@ -9,7 +9,7 @@
 ' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:75,
 ' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_history.py:259,
 ' workers/ai-worker/src/editagent_ai_worker/infrastructure/job_queue.py:269,
-' apps/api/src/application/inspection-job.ts:62, apps/api/src/application/inspection-job.ts:80,
+' apps/api/src/application/inspection-job.ts:62, apps/api/src/application/inspection-job.ts:73,
 ' docs/contracts/job-events.md:57,
 ' docs/contracts/media-inspection-jobs.md:36
 !pragma layout smetana
@@ -44,7 +44,7 @@ legend bottom right
   execution leaves settlement to recovery. Terminal rows precede the
   broker acknowledgement. BullMQ backs off retries exponentially.
   Inspection retry (inspection-job.ts:62) and derivation retry
-  (inspection-job.ts:80) accept a Failed or Cancelled latest Job and
+  (inspection-job.ts:73) accept a Failed or Cancelled latest Job and
   create a successor Job; old rows stay unchanged.
 endlegend
 @enduml
