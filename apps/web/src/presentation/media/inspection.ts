@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
+import type { JobEventStream, MediaJobApi, MediaJob } from "../../job-contract";
 import { useMediaCopy } from "./copy";
 import { MediaRequestQueue } from "./request-queue";
 import { readSignal, SilenceTimer } from "./silence";
@@ -9,6 +9,8 @@ import { readSignal, SilenceTimer } from "./silence";
 const UNMATCHED_EVENT_DELAY_MS = 500;
 const INITIAL_DISCOVERY_BACKOFF_MS = 2_000;
 const MAX_DISCOVERY_BACKOFF_MS = 30_000;
+/** Covers a derivation whose job is not created yet, so that no event or silence reveals it. */
+const MISSING_JOB_RECHECK_MS = 15_000;
 type ReadMode = "unsampled" | "unbound" | "silent" | "reconnect" | "all";
 /** `connection` is the one its latest snapshot request started under, once there is one. */
 type Flight = { read: Promise<void>; connection?: AbortSignal };
@@ -22,11 +24,25 @@ type InspectionWindow = {
   readSilent: (id: string) => void;
 };
 
-const isTerminal = (job: InspectionJob) =>
+type JobSource = Parameters<MediaJobApi["snapshot"]>;
+const jobKinds = {
+  "media.inspect": {
+    read: (api: MediaJobApi, ...source: JobSource) => api.snapshot(...source),
+    retry: (api: MediaJobApi, ...source: JobSource) => api.retry(...source),
+    retryFailed: "Inspection could not be retried.",
+  },
+  "media.derive": {
+    read: (api: MediaJobApi, ...source: JobSource) => api.derivation(...source),
+    retry: (api: MediaJobApi, ...source: JobSource) => api.retryDerivation(...source),
+    retryFailed: "Preview preparation could not be retried.",
+  },
+} as const;
+
+const isTerminal = (job: MediaJob) =>
   job.status === "Completed" || job.status === "Failed" || job.status === "Cancelled";
 
 /** Whether `next` is newer than the known state. A terminal state is final for its job. */
-function supersedes(next: InspectionJob, known: InspectionJob) {
+function supersedes(next: MediaJob, known: MediaJob) {
   if (next.jobId !== known.jobId) return BigInt(next.createdAt) >= BigInt(known.createdAt);
   if (isTerminal(known)) return false;
   if (next.sequence !== known.sequence) return next.sequence > known.sequence;
@@ -41,7 +57,7 @@ function supersedes(next: InspectionJob, known: InspectionJob) {
 function watchSilence(
   current: InspectionWindow | null,
   id: string,
-  job: InspectionJob | undefined,
+  job: MediaJob | undefined,
   news: boolean,
   interrupted: boolean,
 ) {
@@ -69,12 +85,14 @@ function watchSilence(
  */
 export function useLibraryInspection(
   projectId: string,
-  api: JobStatusApi | undefined,
+  api: MediaJobApi | undefined,
   stream: JobEventStream,
-  onRecovered: () => void,
+  /** `null` when nothing but the job itself has to be read again. */
+  onRecovered: (() => void) | null,
+  jobType: MediaJob["jobType"] = "media.inspect",
 ) {
   const copyText = useMediaCopy();
-  const [jobs, setJobs] = useState<Readonly<Record<string, InspectionJob>>>({});
+  const [jobs, setJobs] = useState<Readonly<Record<string, MediaJob>>>({});
   const [sampledIds, setSampledIds] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -86,14 +104,14 @@ export function useLibraryInspection(
   // The latest connection each source still has to be read under.
   const owed = useRef(new Map<string, AbortSignal>());
   const sampled = useRef(new Set<string>());
-  const known = useRef<Readonly<Record<string, InspectionJob>>>({});
+  const known = useRef<Readonly<Record<string, MediaJob>>>({});
   const sourceByJob = useRef(new Map<string, string>());
   const recovered = useRef(onRecovered);
   useEffect(() => {
     recovered.current = onRecovered;
   }, [onRecovered]);
 
-  const record = useCallback((id: string, job: InspectionJob) => {
+  const record = useCallback((id: string, job: MediaJob) => {
     const existing = known.current[id];
     if (existing && !supersedes(job, existing)) return;
     if (existing) sourceByJob.current.delete(existing.jobId);
@@ -111,11 +129,11 @@ export function useLibraryInspection(
       const snapshot = (entry: string, id: string, mode: ReadMode, flight: Flight) => {
         const { signal: connected } = connection.current;
         return queue
-          .run(signal, async () => {
+          .run<MediaJob | null | undefined>(signal, async () => {
             // One of these that was still queued when the stream closed is left to the next open.
             if ((mode === "silent" || mode === "reconnect") && connected.aborted) return undefined;
             flight.connection = connection.current.signal;
-            return api.snapshot(projectId, id, readSignal(signal));
+            return jobKinds[jobType].read(api, projectId, id, readSignal(signal));
           })
           .then((job) => {
             if (signal.aborted || job === undefined) return;
@@ -125,7 +143,7 @@ export function useLibraryInspection(
               const previous = known.current[id];
               record(id, job);
               if (previous && !isTerminal(previous) && isTerminal(known.current[id]!))
-                recovered.current();
+                recovered.current?.();
             }
             setSampledIds((previous) => (previous.has(id) ? previous : new Set([...previous, id])));
           })
@@ -198,7 +216,7 @@ export function useLibraryInspection(
         start(entry, id, mode);
       }
     },
-    [api, projectId, queue, record],
+    [api, jobType, projectId, queue, record],
   );
 
   useEffect(() => {
@@ -238,7 +256,7 @@ export function useLibraryInspection(
         for (const timer of observed.current?.silence.values() ?? []) timer.pause();
       },
       event(event) {
-        if (event.jobType !== "media.inspect") return;
+        if (event.jobType !== jobType) return;
         const id = sourceByJob.current.get(event.jobId);
         const job = id === undefined ? undefined : known.current[id];
         if (!id || !job) {
@@ -263,7 +281,7 @@ export function useLibraryInspection(
       stop();
       action.current?.abort();
     };
-  }, [api, projectId, readWindow, record, stream]);
+  }, [api, jobType, projectId, readWindow, record, stream]);
 
   const observeWindow = useCallback(
     (key: string) => {
@@ -298,7 +316,7 @@ export function useLibraryInspection(
       setRetrying(id);
       setError(null);
       try {
-        const job = await api.retry(projectId, id, request.signal);
+        const job = await jobKinds[jobType].retry(api, projectId, id, request.signal);
         if (request.signal.aborted) return false;
         record(id, job);
         watchSilence(
@@ -310,15 +328,53 @@ export function useLibraryInspection(
         );
         return true;
       } catch {
-        if (!request.signal.aborted) setError(copyText("Inspection could not be retried."));
+        if (!request.signal.aborted) setError(copyText(jobKinds[jobType].retryFailed));
         return false;
       } finally {
         action.current = null;
         if (!request.signal.aborted) setRetrying(null);
       }
     },
-    [api, projectId, record, copyText],
+    [api, jobType, projectId, record, copyText],
   );
   const refreshWindow = useCallback(() => readWindow("all"), [readWindow]);
-  return { jobs, sampledIds, retry, retrying, error, observeWindow, refreshWindow };
+  /** Reads one source again, unless the stream is interrupted: then the reconnect reads it. */
+  const recheck = useCallback((id: string) => readWindow("silent", id), [readWindow]);
+  return { jobs, sampledIds, retry, retrying, error, observeWindow, refreshWindow, recheck };
+}
+
+/**
+ * Keeps the derivation jobs of `waiting` sources current until each one ends. `onPrepared` reloads
+ * the sources, whose previews appear only in their own rows.
+ */
+export function useDerivationWatch(
+  derivation: Pick<ReturnType<typeof useLibraryInspection>, "jobs" | "observeWindow" | "recheck">,
+  waiting: readonly string[],
+  onPrepared: () => void,
+) {
+  const { jobs, observeWindow, recheck } = derivation;
+  const status = (id: string) => jobs[id]?.status;
+  const key = waiting
+    .map((id) => `${id}:derive`)
+    .sort()
+    .join(",");
+  const prepared = waiting
+    .filter((id) => status(id) === "Completed")
+    .sort()
+    .join(",");
+  const missing = waiting
+    .filter((id) => !jobs[id])
+    .sort()
+    .join(",");
+  const reload = useRef(onPrepared);
+  reload.current = onPrepared;
+  useEffect(() => observeWindow(key), [observeWindow, key]);
+  useEffect(() => {
+    if (!missing) return;
+    const timer = setInterval(() => missing.split(",").forEach(recheck), MISSING_JOB_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [missing, recheck]);
+  useEffect(() => {
+    if (prepared) reload.current();
+  }, [prepared]);
 }

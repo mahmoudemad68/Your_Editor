@@ -1,4 +1,4 @@
-import type { InspectionJob } from "../../job-contract";
+import type { MediaJob } from "../../job-contract";
 import type { LibraryItem } from "../../media-library-contract";
 
 export type MediaReadiness =
@@ -13,9 +13,28 @@ export const readinessLabels = {
   ready: ["Ready", "جاهز"],
 } as const;
 
+type JobState = Pick<MediaJob, "status"> | null | undefined;
+type PreparedItem = Pick<LibraryItem, "validationStatus" | "inspectionStatus" | "previews">;
+
+const hasPreviews = ({ previews }: PreparedItem) =>
+  previews.proxy && previews.poster && previews.sprite;
+
+/** Checked and accepted, but its previews are missing: only the derivation job tells why. */
+export const awaitsDerivation = (item: PreparedItem) =>
+  item.inspectionStatus === "completed" &&
+  item.validationStatus === "validated" &&
+  !hasPreviews(item);
+
+/** The previews and speech audio will not appear unless someone retries their job. */
+export const derivationStopped = (item: PreparedItem, derivation: JobState) =>
+  awaitsDerivation(item) && (derivation?.status === "Failed" || derivation?.status === "Cancelled");
+
 export function mediaReadiness(
-  item: Pick<LibraryItem, "validationStatus" | "inspectionStatus" | "previews" | "demoStage">,
-  job?: InspectionJob | null,
+  item: PreparedItem & Pick<LibraryItem, "demoStage">,
+  {
+    inspection: job,
+    derivation,
+  }: { readonly inspection?: JobState; readonly derivation?: JobState } = {},
   demo = false,
 ): MediaReadiness {
   if (item.validationStatus === "rejected") return "failed";
@@ -34,10 +53,6 @@ export function mediaReadiness(
   )
     return "failed";
   if (item.inspectionStatus === "pending") return "queued";
-  if (
-    item.validationStatus === "validated" &&
-    (demo || (item.previews.proxy && item.previews.poster && item.previews.sprite))
-  )
-    return "ready";
-  return "processing";
+  if (item.validationStatus === "validated" && (demo || hasPreviews(item))) return "ready";
+  return derivationStopped(item, derivation) ? "failed" : "processing";
 }

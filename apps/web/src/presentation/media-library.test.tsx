@@ -4,7 +4,13 @@ import { test, type TestContext } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../media-library-contract";
 import type { JobEvent } from "@editagent/schemas";
-import type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
+import type {
+  DerivationJob,
+  InspectionJob,
+  JobEventStream,
+  JobStatusApi,
+  MediaJobApi,
+} from "../job-contract";
 import {
   formatDuration,
   libraryStatus,
@@ -12,6 +18,7 @@ import {
   MediaLibrary,
   spriteFrame,
 } from "./media-library";
+import { derivationStopped, mediaReadiness } from "./media/readiness";
 import { ProjectJobEventStream } from "./job-event-stream";
 import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "./media/silence";
 import { PreferencesProvider } from "./preferences-provider";
@@ -46,6 +53,25 @@ const PREVIEW: MediaPreview = {
   },
 };
 const stream: JobEventStream = { subscribe: () => () => {} };
+const noDerivation: Pick<MediaJobApi, "derivation" | "retryDerivation"> = {
+  derivation: async () => null,
+  retryDerivation: async () => {
+    throw new Error("not used");
+  },
+};
+/** A stream whose events the test sends itself, to every listener as the real one does. */
+function scriptedEvents() {
+  const listeners = new Set<Parameters<JobEventStream["subscribe"]>[1]>();
+  return {
+    publish: (event: JobEvent) => listeners.forEach((listener) => listener.event(event)),
+    events: {
+      subscribe(_project, listener) {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    } satisfies JobEventStream,
+  };
+}
 function api(items: readonly LibraryItem[] = [ITEM], preview = PREVIEW): MediaLibraryApi {
   return {
     listMedia: async () => ({ ok: true, data: items }),
@@ -360,7 +386,7 @@ test("500 pending sources only read the current inspection window and apply mapp
   const reads: string[] = [];
   let inFlight = 0;
   let peak = 0;
-  let notify: ((event: JobEvent) => void) | undefined;
+  const { publish: notify, events } = scriptedEvents();
   const inspectionJob = (id: string): InspectionJob => ({
     jobId: `job-${id}`,
     jobType: "media.inspect",
@@ -371,7 +397,8 @@ test("500 pending sources only read the current inspection window and apply mapp
     updatedAt: "1",
     sequence: 1,
   });
-  const service: JobStatusApi = {
+  const service: MediaJobApi = {
+    ...noDerivation,
     async snapshot(_project, id) {
       reads.push(id);
       peak = Math.max(peak, ++inFlight);
@@ -381,12 +408,6 @@ test("500 pending sources only read the current inspection window and apply mapp
     },
     async retry(_project, id) {
       return inspectionJob(id);
-    },
-  };
-  const events: JobEventStream = {
-    subscribe(_project, listener) {
-      notify = listener.event;
-      return () => {};
     },
   };
   render(
@@ -415,9 +436,9 @@ test("500 pending sources only read the current inspection window and apply mapp
       status: "Running",
     } as const;
     await act(async () => {
-      notify!(event);
+      notify(event);
       for (let index = 0; index < 50; index++)
-        notify!({ ...event, jobId: `unknown-${index}`, eventId: `unknown-${index}:2` });
+        notify({ ...event, jobId: `unknown-${index}`, eventId: `unknown-${index}:2` });
     });
     assert.ok(screen.getByText("Probing video streams"));
     // The unknown jobs start a delayed discovery, which finds a job for every source in the window.
@@ -443,7 +464,7 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     inspectionStatus: "pending" as const,
   }));
   const reads: string[] = [];
-  let publish: ((event: JobEvent) => void) | undefined;
+  const { publish, events } = scriptedEvents();
   let resolveInitial: (() => void) | undefined;
   const makeJob = (id: string, status: InspectionJob["status"]): InspectionJob => ({
     jobId: `job-${id}`,
@@ -455,7 +476,8 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     updatedAt: "1",
     sequence: status === "Running" ? 2 : 1,
   });
-  const inspection: JobStatusApi = {
+  const inspection: MediaJobApi = {
+    ...noDerivation,
     async snapshot(_project, id) {
       const first = !reads.includes(id);
       reads.push(id);
@@ -471,12 +493,6 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     },
     async retry(_project, id) {
       return makeJob(id, "Queued");
-    },
-  };
-  const events: JobEventStream = {
-    subscribe(_project, listener) {
-      publish = listener.event;
-      return () => {};
     },
   };
   render(
@@ -507,7 +523,7 @@ test("an unmatched burst discovers only current-page sources without a job", asy
       percentage: 25,
     } as const;
     await act(async () => {
-      for (let index = 0; index < 12; index++) publish!(event);
+      for (let index = 0; index < 12; index++) publish(event);
     });
     await advance(550);
     assert.deepEqual(reads.slice(24), ["m-1"], "discovery waits for the active request");
@@ -519,7 +535,7 @@ test("an unmatched burst discovers only current-page sources without a job", asy
     // A steady stream of unknown jobs must not re-read job-less sources each burst (QA-UIB5R-1).
     await act(async () => {
       for (let index = 0; index < 12; index++)
-        publish!({ ...event, jobId: `job-unknown-${index}`, eventId: `job-unknown-${index}:2` });
+        publish({ ...event, jobId: `job-unknown-${index}`, eventId: `job-unknown-${index}:2` });
     });
     await advance(550);
     assert.deepEqual(reads.slice(24), ["m-1", "m-0"], "job-less sources back off");
@@ -541,7 +557,8 @@ test("retry keeps focus on the source status, or the filter when the card stops 
     updatedAt: "1",
     sequence: 1,
   };
-  const jobs: JobStatusApi = {
+  const jobs: MediaJobApi = {
+    ...noDerivation,
     snapshot: async () => job,
     retry: async () => ({
       ...job,
@@ -598,6 +615,7 @@ test("the card drops the old inspection error once a retry is accepted", async (
       api={api([failed])}
       stream={stream}
       jobApi={{
+        ...noDerivation,
         snapshot: async () => job,
         retry: async () => ({
           ...job,
@@ -725,7 +743,7 @@ test("a late inspection baseline is silent and batches two real inspection updat
     previews: { proxy: false, poster: false, sprite: false },
   }));
   const snapshots = new Map<string, (job: InspectionJob) => void>();
-  let notify: ((event: JobEvent) => void) | undefined;
+  const { publish: notify, events } = scriptedEvents();
   const job = (id: string): InspectionJob => ({
     jobId: `job-${id}`,
     jobType: "media.inspect",
@@ -736,15 +754,10 @@ test("a late inspection baseline is silent and batches two real inspection updat
     updatedAt: "1",
     sequence: 1,
   });
-  const jobs: JobStatusApi = {
+  const jobs: MediaJobApi = {
+    ...noDerivation,
     snapshot: (_project, id) => new Promise((resolve) => snapshots.set(id, resolve)),
     retry: async (_project, id) => job(id),
-  };
-  const events: JobEventStream = {
-    subscribe(_project, handlers) {
-      notify = handlers.event;
-      return () => {};
-    },
   };
   const myApi = api(items);
   const view = render(
@@ -773,7 +786,7 @@ test("a late inspection baseline is silent and batches two real inspection updat
 
     await act(async () => {
       for (const { id } of items) {
-        notify!({
+        notify({
           kind: "state",
           projectId: "first",
           jobId: `job-${id}`,
@@ -793,6 +806,246 @@ test("a late inspection baseline is silent and batches two real inspection updat
         ["one.mp4: تعذّرت المعالجة", "two.mp4: تعذّرت المعالجة"],
       ),
     );
+  } finally {
+    view.unmount();
+  }
+});
+
+const UNPREPARED: LibraryItem = {
+  ...ITEM,
+  previews: { proxy: false, poster: false, sprite: false },
+};
+const derivationJob = (change: Partial<DerivationJob> = {}): DerivationJob => ({
+  jobId: "derive-1",
+  jobType: "media.derive",
+  status: "Failed",
+  attempt: 3,
+  reason: "processing_failed",
+  createdAt: "1",
+  updatedAt: "2",
+  sequence: 6,
+  ...change,
+});
+const noInspection: Pick<MediaJobApi, "snapshot" | "retry"> = {
+  snapshot: async () => null,
+  retry: async () => {
+    throw new Error("not used");
+  },
+};
+
+test("readiness reports an ended derivation job only while the previews are missing", () => {
+  for (const [status, expected] of [
+    [undefined, "processing"],
+    ["Queued", "processing"],
+    ["Running", "processing"],
+    ["Retrying", "processing"],
+    ["Completed", "processing"],
+    ["Failed", "failed"],
+    ["Cancelled", "failed"],
+  ] as const) {
+    const derivation = status && { status };
+    assert.equal(mediaReadiness(UNPREPARED, { derivation }), expected, String(status));
+    assert.equal(mediaReadiness(ITEM, { derivation }), "ready", String(status));
+  }
+  // The derivation job says nothing about a source that is still being checked, or was rejected.
+  const derivation = { status: "Failed" } as const;
+  const pending = {
+    ...UNPREPARED,
+    inspectionStatus: "pending",
+    validationStatus: "pending",
+  } as const;
+  assert.equal(mediaReadiness(pending, { derivation }), "queued");
+  assert.equal(derivationStopped(pending, derivation), false);
+  assert.equal(
+    derivationStopped({ ...UNPREPARED, validationStatus: "rejected" }, derivation),
+    false,
+  );
+});
+
+for (const [language, text] of [
+  [
+    "en",
+    {
+      failed: "Failed",
+      reason: "The preview and audio for this video could not be prepared.",
+      retry: "Retry preparation",
+      retryFailed: "Preview preparation could not be retried.",
+      processing: "Preparing preview",
+      ready: "Ready",
+    },
+  ],
+  [
+    "ar",
+    {
+      failed: "تعذّرت المعالجة",
+      reason: "تعذّر تجهيز المعاينة والصوت لهذا الفيديو.",
+      retry: "إعادة التجهيز",
+      retryFailed: "تعذّرت إعادة تجهيز المعاينة.",
+      processing: "جارٍ إعداد المعاينة",
+      ready: "جاهز",
+    },
+  ],
+] as const)
+  test(`the library shows a dead preview job as failed and lets an allowed role retry it (${language})`, async () => {
+    const { publish, events } = scriptedEvents();
+    let item = UNPREPARED;
+    let accept = false;
+    const retries: string[] = [];
+    const reads: string[] = [];
+    const view = render(
+      <PreferencesProvider language={language}>
+        <MediaLibrary
+          projectId="project"
+          api={{ ...api(), listMedia: async () => ({ ok: true, data: [item] }) }}
+          stream={events}
+          jobApi={{
+            ...noInspection,
+            derivation: async (_project, id) => {
+              reads.push(id);
+              return derivationJob({ status: "Running", reason: null, sequence: 4 });
+            },
+            retryDerivation: async (_project, id) => {
+              retries.push(id);
+              if (!accept) throw new Error("refused");
+              return derivationJob({
+                jobId: "derive-2",
+                status: "Queued",
+                reason: null,
+                createdAt: "3",
+                sequence: 1,
+              });
+            },
+          }}
+          dedicated
+          canRetry
+        />
+      </PreferencesProvider>,
+    );
+    const state = (status: "Failed" | "Completed", jobId: string, sequence: number) =>
+      act(async () => {
+        publish({
+          kind: "state",
+          projectId: "project",
+          jobId,
+          jobType: "media.derive",
+          schemaVersion: 1,
+          eventId: `${jobId}:${sequence}`,
+          sequence,
+          attempt: 3,
+          occurredAt: "2026-12-24T00:00:00Z",
+          status,
+        });
+      });
+    try {
+      const card = await screen.findByRole("article", { name: "clip.mp4" });
+      await waitFor(() => assert.deepEqual(reads, ["media"]));
+      assert.ok(within(card).getByText(text.processing));
+      assert.equal(within(card).queryByRole("button", { name: text.retry }), null);
+
+      // The final failure arrives as a live event; the media row does not change.
+      await state("Failed", "derive-1", 6);
+      assert.ok(within(card).getByText(text.failed));
+      assert.ok(within(card).getByText(text.reason));
+      assert.equal(within(card).queryByText(text.processing), null);
+
+      fireEvent.click(within(card).getByRole("button", { name: text.retry }));
+      assert.equal((await screen.findByRole("alert")).textContent, text.retryFailed);
+      assert.ok(within(card).getByText(text.failed));
+
+      accept = true;
+      const retry = within(card).getByRole("button", { name: text.retry });
+      retry.focus();
+      fireEvent.click(retry);
+      await within(card).findByText(text.processing);
+      assert.equal(screen.queryByRole("alert"), null);
+      assert.equal(within(card).queryByText(text.reason), null);
+      assert.ok(card.contains(document.activeElement), "focus stays on the source");
+      assert.deepEqual(retries, ["media", "media"]);
+
+      item = ITEM;
+      await state("Completed", "derive-2", 5);
+      await within(card).findByText(text.ready);
+    } finally {
+      view.unmount();
+    }
+  });
+
+test("someone who may not retry the preparation still sees that it failed", async () => {
+  const view = render(
+    <MediaLibrary
+      projectId="project"
+      api={api([UNPREPARED])}
+      stream={stream}
+      jobApi={{ ...noInspection, ...noDerivation, derivation: async () => derivationJob() }}
+      dedicated
+    />,
+  );
+  try {
+    await screen.findByText("The preview and audio for this video could not be prepared.");
+    assert.equal(screen.queryByRole("button", { name: /^Retry/ }), null);
+  } finally {
+    view.unmount();
+  }
+});
+
+test("a late derivation job and its lost final event are found by bounded reads", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const listeners = new Set<Parameters<JobEventStream["subscribe"]>[1]>();
+  let job: DerivationJob | null = null;
+  let reads = 0;
+  const view = render(
+    <MediaLibrary
+      projectId="project"
+      api={api([UNPREPARED, { ...ITEM, id: "ready", displayFilename: "ready.mp4" }])}
+      stream={{
+        subscribe(_project, listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      }}
+      jobApi={{
+        ...noInspection,
+        ...noDerivation,
+        derivation: async (_project, id) => {
+          assert.equal(id, "media", "a prepared source needs no job read");
+          reads++;
+          return job;
+        },
+      }}
+      dedicated
+    />,
+  );
+  const advance = async (ms: number) => {
+    await act(async () => t.mock.timers.tick(ms));
+    await act(async () => {
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setImmediate(resolve));
+    });
+  };
+  const connection = (change: "interrupted" | "reconcile") =>
+    act(async () => listeners.forEach((listener) => listener[change]?.()));
+  try {
+    await advance(0);
+    const card = screen.getByRole("article", { name: "clip.mp4" });
+    assert.equal(reads, 1, "no job exists yet");
+
+    await connection("interrupted");
+    await advance(30_000);
+    assert.equal(reads, 1, "nothing is read while the stream is interrupted");
+    await connection("reconcile");
+    await advance(250);
+    assert.equal(reads, 2, "the reconnect reads once");
+
+    job = derivationJob({ status: "Running", reason: null, sequence: 4 });
+    await advance(15_000);
+    assert.equal(reads, 3, "the missing job is looked for again");
+    assert.ok(within(card).getByText("Preparing preview"));
+
+    job = derivationJob();
+    await advance(JOB_SILENCE_MS);
+    assert.equal(reads, 4, "a silent active job is read again");
+    assert.ok(within(card).getByText("Failed"));
+    await advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(reads, 4, "an ended job is not read again");
   } finally {
     view.unmount();
   }
@@ -839,6 +1092,7 @@ function silentLibrary(
       projectId="project"
       api={media}
       jobApi={{
+        ...noDerivation,
         snapshot: (project, id, signal) => {
           reads.jobs++;
           return durable.snapshot?.(project, id, signal) ?? Promise.resolve(durable.job);

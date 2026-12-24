@@ -1,7 +1,7 @@
 @startuml activity_edit_to_export
 ' Sources: apps/api/src/application/uploads.ts:118, apps/api/src/application/uploads.ts:149,
 ' workers/media-worker/src/handlers/media-jobs.ts:79, workers/media-worker/src/handlers/media-jobs.ts:106,
-' apps/api/src/application/inspection-job.ts:45, apps/web/src/presentation/job-progress.tsx:65,
+' apps/api/src/application/inspection-job.ts:62, apps/web/src/presentation/job-progress.tsx:65,
 ' docs/contracts/media-inspection-jobs.md:30, docs/contracts/transcription-analysis.md:13,
 ' apps/api/src/presentation/media-analysis.controller.ts:78, docs/ui/discovery.md:228,
 ' apps/api/src/presentation/timeline-editor.controller.ts:24, apps/api/src/presentation/timeline-captions.controller.ts:37,

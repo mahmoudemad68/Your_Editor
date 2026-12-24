@@ -1,4 +1,4 @@
-import { InspectionRetryConflict } from "../application/inspection-job.js";
+import { DerivationRetryConflict, InspectionRetryConflict } from "../application/inspection-job.js";
 import { AgentError } from "@editagent/agent-core";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { RenderUnavailable } from "../application/timeline-exports.js";
@@ -89,6 +89,7 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     }
     if (
       exception instanceof InspectionRetryConflict ||
+      exception instanceof DerivationRetryConflict ||
       exception instanceof TimelineConflict ||
       exception instanceof ProjectConflict ||
       exception instanceof MediaAssetConflict
