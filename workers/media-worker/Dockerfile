@@ -18,6 +18,7 @@ COPY packages/schemas/package.json packages/schemas/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/tool-sdk/package.json packages/tool-sdk/package.json
 COPY packages/media-core/package.json packages/media-core/package.json
+COPY packages/font-core/package.json packages/font-core/package.json
 COPY packages/job-queue/package.json packages/job-queue/package.json
 COPY packages/analysis-core/package.json packages/analysis-core/package.json
 COPY packages/agent-core/package.json packages/agent-core/package.json
