@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   AUDIO_MIX_LIMITS,
   Clip,
+  CommandBus,
   Timeline,
   Track,
   applyCommand,
@@ -15,7 +16,8 @@ import {
 } from "@editagent/domain";
 import type { Pool } from "pg";
 import { registerAudioTools, type AudioEvidenceReader } from "./audio-tools.js";
-import { ToolExecutor, type ToolAuthority, type ToolCall } from "./executor.js";
+import { ToolExecutor, validateCommands, type ToolAuthority, type ToolCall } from "./executor.js";
+import { registerFontTools } from "./font-tools.js";
 import { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";
 import { ToolRegistry } from "./registry.js";
 import { MemoryAudit, ids } from "./test-support.js";
@@ -96,10 +98,15 @@ function setup(
       };
     },
   };
-  const registry = registerAudioTools(new ToolRegistry(), authority, evidence);
+  const registry = registerFontTools(
+    registerAudioTools(new ToolRegistry(), authority, evidence),
+    authority,
+  );
   return {
     denied,
     asked,
+    authority,
+    registry,
     executor: new ToolExecutor(registry, authority, new MemoryAudit()),
     timeline: () => timeline,
     commit: (command: EditCommand) => (timeline = applyCommand(timeline, command).timeline),
@@ -214,6 +221,42 @@ test("mix-audio changes the current bed, and without one only the voice", async 
     voiceGainDb: 1.5,
     music: null,
   });
+});
+
+test("the audio tools and the font tool edit one timeline, and undo crosses both", async () => {
+  const s = setup(),
+    font = id(50),
+    bus = new CommandBus(s.timeline()),
+    states = [s.timeline().toSnapshot()];
+  const setFont: ToolCall = {
+    ...base,
+    name: "editing.set-font-role",
+    version: "1.0.0",
+    input: { role: "captions", fontId: font },
+  };
+  const commands: EditCommand[] = [];
+  for (const [n, call] of [addMusic(), setFont, mixAudio({ musicGainDb: -20 })].entries()) {
+    const [command] = (await s.executor.executeWithIdentity(id(100 + n), call)).commands;
+    commands.push(command!);
+    s.commit(command!);
+    states.push(bus.apply(command).toSnapshot());
+  }
+  assert.deepEqual(bus.timeline.toSnapshot(), s.timeline().toSnapshot());
+  assert.equal(bus.timeline.audioMixV1?.music?.gainDb, -20);
+  assert.deepEqual(bus.timeline.fontRolesV1, { captions: font });
+  for (const state of states.slice(0, -1).reverse())
+    assert.deepEqual(bus.undo().toSnapshot(), state);
+
+  // One proposal with both kinds of command is checked for the font and for every asset.
+  const tool = s.registry.lookup("editing.set-font-role", "1.0.0"),
+    fresh = setup();
+  const check = () => validateCommands(tool, { commands }, setFont, fresh.authority);
+  assert.equal((await check()).length, 3);
+  for (const lost of [font, song, speaker]) {
+    fresh.denied.add(lost);
+    await assert.rejects(check(), refused("denied"));
+    fresh.denied.delete(lost);
+  }
 });
 
 test("the busiest speech and the shortest loop still fit one command", async () => {

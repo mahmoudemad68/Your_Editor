@@ -49,6 +49,7 @@ import {
   type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
+import { contextInputHash } from "./context.js";
 import type { ContextFacts } from "./planning.js";
 import { packagedPrompts } from "./prompts.js";
 import { exportedCommand, type PinnedTranscripts } from "./export-commands.js";
@@ -955,6 +956,20 @@ test("captions survive a long source and a word wider than a line", async (t) =>
     // The command keeps to the words of the cut, and the replay finds the same ones.
     const replayed = replayAgentCommands(w.snapshot, [exportOf(w)], transcriptOf(w));
     assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+  });
+  await t.test("a source of 30 minutes, with an analysis above 1 MiB", async () => {
+    const w = shortForm(
+      { config: { limits: { ...shortFormConfiguration.limits, maxOutputTokens: 4096 } } },
+      { script: Array.from({ length: 32 }, () => lines).flat(), levels: true },
+    );
+    assert.ok(Number(w.snapshot.composition.durationUs) >= 1800e6);
+    assert.throws(() => contentHash(w.document), { code: "invalid_json" });
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    // The highlights and the captions both read the analysis that the context pins.
+    assert.deepEqual(w.saved.skipped, unavailable);
+    const [caption] = w.timeline().captionsV1;
+    assert.equal(caption!.evidence.documentSha256, contextInputHash(w.document));
   });
   for (const word of ["internationalization", "telecommunications", "فسيستخدمونهاللمحاسبة"])
     await t.test(word, async () => {

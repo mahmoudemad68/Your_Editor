@@ -74,7 +74,8 @@ export function isLoudnessTarget(value: unknown): value is LoudnessTarget {
   );
 }
 
-/** Why a finished render was refused. These codes are the durable job failure reason. */
+/** Why a render was refused, before or after it ran. These codes are the durable job failure
+ * reason. */
 export const RENDER_OUTPUT_FAILURES = [
   "render_output_size_invalid",
   "render_output_container_invalid",
@@ -84,6 +85,7 @@ export const RENDER_OUTPUT_FAILURES = [
   "render_output_streams_invalid",
   "render_output_loudness_invalid",
   "render_output_music_level_invalid",
+  "render_text_glyphs_missing",
 ] as const;
 export type RenderOutputFailure = (typeof RENDER_OUTPUT_FAILURES)[number];
 

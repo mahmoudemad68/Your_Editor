@@ -20,7 +20,7 @@ export async function startBundleServer(
   await scan(bundle);
   routes.set("/", path.join(bundle, "index.html"));
   for (const { name } of assets)
-    if (/^[a-f0-9]{64}\.(mp4|wav|png|jpg)$/.test(name)) {
+    if (/^[a-f0-9]{64}\.(mp4|wav|png|jpg|ttf|otf)$/.test(name)) {
       const file = path.join(work, name);
       if ((await realpath(file)) !== file) throw new Error("Unsafe staged asset.");
       routes.set(`/public/${name}`, file);
@@ -76,7 +76,9 @@ export async function startBundleServer(
                     ? "image/png"
                     : ext === ".jpg"
                       ? "image/jpeg"
-                      : "application/octet-stream";
+                      : ext === ".ttf" || ext === ".otf"
+                        ? `font/${ext.slice(1)}`
+                        : "application/octet-stream";
       res.writeHead(status, {
         "Content-Type": mime,
         "Content-Length": end - start + 1,

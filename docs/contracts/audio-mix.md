@@ -23,7 +23,7 @@ Times are integer microseconds as canonical decimal strings (ADR-008). Speech us
 - `AddMusic` adds the source, one audio track with the bed and the mix, or replaces the current bed.
 - `SetAudioMix` changes only the mix.
 
-Both are command version 5. Undo restores the previous timeline. A document that contains a mix has version 1.4.0: `project-v1_4`, `edit-history-v1_4` and `edit-command-v5`. Documents without one keep their earlier version, and an older version with a mix is rejected.
+Both are command version 5. Undo restores the previous timeline. A document that contains a mix has version 1.4.0: `project-v1_4`, `edit-history-v1_4` and `edit-command-v5`. Documents without one keep their earlier version, and an older version with a mix is rejected. A document that also has [font roles](font-registry.md#font-roles-us-407) has version 1.5.0, with or without a mix.
 
 `planMusicClips` lays the bed on whole frames. `loop` repeats the used part of the source, at most 128 times, and trims the last repetition. `once` plays it one time.
 

@@ -6,7 +6,7 @@ import {
   type ExecutionOutcome,
   type ToolAuditRepository,
   type ToolAuthority,
-  type ToolCall,
+  type AuthorityRequest,
   type CleanupStatus,
   type CostBasis,
   type AuditSettlement,
@@ -506,10 +506,7 @@ export class PostgresToolAuthority implements ToolAuthority {
     private readonly pool: Pool,
     private readonly loadTimeline: (projectId: string, timelineId: string) => Promise<Timeline>,
   ) {}
-  async authorize(
-    call: Pick<ToolCall, "callerId" | "projectId" | "resource">,
-    permissions: readonly ToolPermission[],
-  ): Promise<void> {
+  async authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void> {
     if (
       !Array.isArray(permissions) ||
       permissions.some(
@@ -522,7 +519,7 @@ export class PostgresToolAuthority implements ToolAuthority {
             "render.create",
           ].includes(p),
       ) ||
-      !["project", "asset", "timeline"].includes(call.resource.kind)
+      !["project", "asset", "timeline", "font"].includes(call.resource.kind)
     )
       throw new ToolError("denied");
     checkedId(call.callerId);
@@ -550,6 +547,13 @@ export class PostgresToolAuthority implements ToolAuthority {
         [call.resource.id, call.projectId],
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
+    } else if (call.resource.kind === "font") {
+      // A row exists only for a font that passed validation (US-406).
+      const f = await this.pool.query("SELECT id FROM fonts WHERE id=$1 AND project_id=$2", [
+        call.resource.id,
+        call.projectId,
+      ]);
+      if (f.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "timeline") {
       const t = await this.timeline(call.projectId, call.resource.id);
       if (t.projectId !== call.projectId || t.id !== call.resource.id)

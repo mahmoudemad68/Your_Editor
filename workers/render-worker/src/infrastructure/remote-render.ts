@@ -9,6 +9,7 @@ import type {
   RenderInput,
   RenderProgress,
   VerifiedAsset,
+  VerifiedFont,
 } from "../application/ports.js";
 const socketPath = "/run/render/control.sock";
 export async function executorReady(): Promise<boolean> {
@@ -47,6 +48,7 @@ async function remoteWork(
   progress: (p: RenderProgress) => void,
   assets: readonly VerifiedAsset[] = [],
   engine: "remotion" | "ffmpeg" | "media-edit" = "remotion",
+  fonts: readonly VerifiedFont[] = [],
 ) {
   signal.throwIfAborted();
   try {
@@ -113,7 +115,7 @@ async function remoteWork(
         req.destroy(signal.reason instanceof Error ? signal.reason : new Error("Render aborted."));
       signal.addEventListener("abort", abort, { once: true });
       req.once("error", (e) => finish(e));
-      req.end(JSON.stringify({ token, input, timeoutMs, assets, engine }));
+      req.end(JSON.stringify({ token, input, timeoutMs, assets, engine, fonts }));
       if (signal.aborted) abort();
     });
     signal.throwIfAborted();
@@ -144,8 +146,9 @@ export function remoteRender(
   progress: (p: RenderProgress) => void,
   assets: readonly VerifiedAsset[] = [],
   engine: "remotion" | "ffmpeg" = "remotion",
+  fonts: readonly VerifiedFont[] = [],
 ) {
-  return remoteWork(token, input, timeoutMs, signal, progress, assets, engine);
+  return remoteWork(token, input, timeoutMs, signal, progress, assets, engine, fonts);
 }
 export function remoteEdit(
   token: string,

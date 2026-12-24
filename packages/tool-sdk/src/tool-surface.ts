@@ -4,9 +4,10 @@ import { ToolError, type JsonSchema } from "./validation.js";
 
 /** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
  * URL, a storage key, a command or a list of bytes: a tool that needs one cannot pass this
- * review. `number` is a bounded integer or decimal. */
+ * review. `number` is a bounded integer or decimal. `font` is the ID of a registered font or the
+ * name of a default one. */
 export type ArgumentKind =
-  "asset" | "clip" | "caption" | "time_us" | "sha256" | "color" | "literal" | "number";
+  "asset" | "clip" | "caption" | "font" | "time_us" | "sha256" | "color" | "literal" | "number";
 export interface ReviewedTool {
   readonly permissions: readonly ToolPermission[];
   readonly mutating: boolean;
@@ -212,11 +213,24 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       arguments: mix,
     },
   ],
+  [
+    // US-407. The guard and the executor check that the project has the font.
+    "editing.set-font-role@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: { "/role": "literal", "/fontId": "font" },
+    },
+  ],
 ]);
 
 const END = "$(?![\\s\\S])";
 const hex = (n: number) => "[a-f0-9]".repeat(n);
 const UUID = `^${hex(8)}-${hex(4)}-7${hex(3)}-[89ab]${hex(3)}-${hex(12)}$`;
+/** A default name and a UUID both fit, a path, a URL and a family name do not. `authorizeFont`
+ * then refuses everything that is not a default font or a font of the project. */
+const FONT = `^[a-z0-9-]+${END}`;
 const TIME = `^0${END}|^[1-9]${END}|^[1-9][0-9]+${END}`;
 const COLOR = `^#${hex(6)}${END}`;
 /** The declared kind has to be what the schema enforces, not only what the entry claims. */
@@ -229,6 +243,8 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
     case "clip":
     case "caption":
       return exactly(36) && pattern === UUID;
+    case "font":
+      return pattern === FONT && node.maxLength === 36;
     case "time_us":
       return pattern === TIME && (node.maxLength as number) <= 16;
     case "sha256":
@@ -311,8 +327,13 @@ export const changesEveryPictureClip = (tool: RegisteredTool): boolean =>
 export function argumentReferences(
   tool: RegisteredTool,
   input: unknown,
-): Readonly<Record<"asset" | "clip" | "caption", readonly string[]>> {
-  const found = { asset: new Set<string>(), clip: new Set<string>(), caption: new Set<string>() };
+): Readonly<Record<"asset" | "clip" | "caption" | "font", readonly string[]>> {
+  const found = {
+    asset: new Set<string>(),
+    clip: new Set<string>(),
+    caption: new Set<string>(),
+    font: new Set<string>(),
+  };
   const collect = (value: unknown, path: readonly string[], kind: keyof typeof found): void => {
     const [head, ...rest] = path;
     if (head === undefined) {
@@ -326,7 +347,12 @@ export function argumentReferences(
   const reviewed = REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`);
   if (!reviewed) throw new ToolError("denied");
   for (const [path, kind] of Object.entries(reviewed.arguments))
-    if (kind === "asset" || kind === "clip" || kind === "caption")
+    if (kind === "asset" || kind === "clip" || kind === "caption" || kind === "font")
       collect(input, path.split("/").slice(1), kind);
-  return { asset: [...found.asset], clip: [...found.clip], caption: [...found.caption] };
+  return {
+    asset: [...found.asset],
+    clip: [...found.clip],
+    caption: [...found.caption],
+    font: [...found.font],
+  };
 }
