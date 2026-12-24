@@ -17,7 +17,11 @@ import {
   type ReframeSegment,
   type ReframeV1,
 } from "./reframe.js";
-import type { SubjectObservation, SubjectTrackV1 } from "./subject-track.js";
+import {
+  MIN_SUBJECT_CONFIDENCE,
+  type SubjectObservation,
+  type SubjectTrackV1,
+} from "./subject-track.js";
 
 /** Lengths are shares of the crop window along the pan axis, so they hold at every resolution. */
 export interface ReframeMotion {
@@ -53,7 +57,7 @@ export const REFRAME_MOTION: ReframeMotion = Object.freeze({
   reversalHoldUs: 700_000,
   easeUs: 400_000,
   maxJitter: 0.005,
-  minConfidence: 0.5,
+  minConfidence: MIN_SUBJECT_CONFIDENCE,
   bridgeUs: 1_000_000,
   minSubjectUs: 500_000,
 });

@@ -57,6 +57,15 @@ The source label of a range is a claim of the model. `validateEditPlan` therefor
 
 The refusal is final for the run. The model call is stored as failed, and the worker logs `agent.tool.rejected` with the code above. The tool itself does not judge silence: a caller other than the loop has to do that.
 
+### Zoom
+
+`editing.add-zoom@1.0.0` ([contract](../contracts/zoom.md)) is reviewed, but no capability maps to it, so no agent run can call it. The agent worker does not register it. The reasons:
+
+- A run cannot promise that the zoom keeps the face in the picture. That needs a subject track, and nothing produces one before US-207. Without a track the tool only knows a point or the center of the frame.
+- The short-form run has no step that decides where an emphasis belongs. `EditPlan@1.3.0` is closed, and its stages are fixed. A grant without a stage would add reach for an injected instruction and nothing for the creator.
+
+The tool is ready for a later grant. It takes no text, path or window, only closed values. The executor and `RunToolGuard` check the source of the named clip and the asset of the named subject, and the tool refuses a subject of another source. A hijacked call could at most propose an unwanted zoom of up to 3x on a clip of the run, which one undo removes. To grant it, follow [Adding a tool](#adding-a-tool) from step 3.
+
 ### Silence review is not a tool
 
 A creator can remove silences that the application proposed and they confirmed ([contract](../contracts/silence-review.md)). An agent run cannot, for these reasons:

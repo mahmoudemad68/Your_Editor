@@ -33,6 +33,8 @@ export interface SubjectTrackV1 {
 }
 export const MAX_SUBJECT_OBSERVATIONS = 108000;
 export const MAX_SUBJECT_SEGMENTS = 4096;
+/** Consumers ignore observations below this. */
+export const MIN_SUBJECT_CONFIDENCE = 0.5;
 /** Bounds the frames that planning visits. */
 const MAX_DURATION_US = 3_600_000_000n;
 /** Normalized detector boxes can leave the picture by a rounding error, not by more. */
