@@ -119,6 +119,7 @@ function liveWorkspace(
     projects,
     media,
     editor,
+    silence: liveTransports().silence,
     jobs,
     jobEvents,
     agentRuns: liveTransports().agentRuns,

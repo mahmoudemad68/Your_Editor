@@ -53,6 +53,7 @@ import { AssetsPanel } from "./panels/assets-panel";
 import { AudioPanel } from "./panels/audio-panel";
 import { CaptionsPanel } from "./panels/captions-panel";
 import { EffectsPanel } from "./panels/effects-panel";
+import { SilencePanel } from "./panels/silence-panel";
 import { demoCaptionView } from "./panels/caption-model";
 import { demoToolLanes } from "./panels/demo-preview";
 import { PanelPortal } from "./panels/panel-ui";
@@ -68,6 +69,7 @@ import {
   type TrackKind,
 } from "./track-model";
 import { useEditorController } from "./use-editor-controller";
+import { useSilenceReview } from "./use-silence-review";
 
 export type EditorLayout = "wide" | "desktop" | "compact" | "mobile";
 
@@ -77,6 +79,7 @@ const QUERIES: readonly [EditorLayout, string][] = [
   ["compact", "(min-width: 48rem)"],
 ];
 const PANEL_TOOLS = [
+  { kind: "silences", label: "Silences" },
   { kind: "captions", label: "Captions" },
   { kind: "effects", label: "Effects" },
   { kind: "audio", label: "Audio" },
@@ -408,6 +411,23 @@ export function EditorWorkspace({
     onUnavailable: controller.clearProtected,
     onFailure: controller.onCaptionFailure,
     run: (action) => controller.runPanelAction("caption", action),
+  });
+
+  const silences = useSilenceReview({
+    api: workspace?.silence ?? null,
+    projectId,
+    stored,
+    clipId: clip?.sourceId ? clip.id : null,
+    open: activeTool === "silences",
+    run: (action) => controller.runPanelAction("silence", action),
+    reload: async () => {
+      if (stored && !controller.blockReason("reload")) await controller.load(stored.timeline.id);
+    },
+    onSaved: controller.onSaved,
+    onDenied: (message) => {
+      controller.setError({ code: message });
+      controller.clearProtected();
+    },
   });
 
   async function saveDemoEdit(edit: DemoPanelEdit) {
@@ -853,6 +873,22 @@ export function EditorWorkspace({
       : copyText("the whole timeline");
   function renderTool(kind: ResourceKind) {
     switch (kind) {
+      case "silences":
+        return (
+          <SilencePanel
+            review={silences}
+            mode={mode}
+            rate={rate}
+            clipLabel={clip && stored ? clipLabel(stored, clip.id, copyText) : null}
+            canEdit={!readOnly && !(projects && !currentProjectLookup)}
+            blocked={guard("silence")}
+            reloadBlocked={guard("reload")}
+            onPreview={async (startUs, endUs) =>
+              (await playback.current?.playRange(startUs, endUs)) ?? false
+            }
+            onSelectClip={controller.setSelected}
+          />
+        );
       case "captions":
         return (
           <CaptionsPanel
