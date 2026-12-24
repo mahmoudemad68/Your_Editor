@@ -89,7 +89,13 @@ export const AgentStepV1Schema = z.strictObject({
   runId: id,
   ordinal: count.max(63),
   receiptId: id,
-  name: z.enum(["editing.trim-video", "editing.split-video", "editing.select-highlights"]),
+  name: z.enum([
+    "editing.trim-video",
+    "editing.split-video",
+    "editing.select-highlights",
+    "editing.reframe-video",
+    "editing.add-caption",
+  ]),
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });

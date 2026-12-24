@@ -8,6 +8,7 @@ import {
   agentEditCommands,
   agentToolReceiptV1Schema,
 } from "./agent-run.js";
+import { PlatformOutputSchema, platformPresetId, type PlatformPreset } from "./platform-presets.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z
@@ -123,7 +124,12 @@ export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   tool: agentToolReceiptV1Schema
     .extend({
-      name: z.enum([...agentToolReceiptV1Schema.shape.name.options, "editing.select-highlights"]),
+      name: z.enum([
+        ...agentToolReceiptV1Schema.shape.name.options,
+        "editing.select-highlights",
+        "editing.reframe-video",
+        "editing.add-caption",
+      ]),
     })
     .nullable(),
   kind: z.enum([
@@ -211,6 +217,115 @@ const highlightCommands = [
     }),
   }),
 ] as const;
+const sourceTime = z.string().regex(/^(0|[1-9][0-9]{0,15})$/);
+const pixel = z.number().min(0).max(16_384);
+const sourceSide = z.number().int().min(2).max(16_384);
+const reframeAspect = z.enum(["9:16", "1:1", "16:9"]);
+const captionColor = z.string().regex(/^#[a-f0-9]{6}$/);
+const whole = (minimum: number, maximum: number) => z.number().int().min(minimum).max(maximum);
+/** US-308: one reframe command and one timed caption command, in the shapes of
+ * edit-command-v4 and edit-command-v2. The caption holds the spoken words that it shows. */
+const shortFormCommands = [
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(4),
+    type: z.literal("ReframeTimeline"),
+    payload: z.strictObject({
+      aspect: reframeAspect,
+      clips: z
+        .array(
+          z.strictObject({
+            clipId: id,
+            effectId: id,
+            reframe: z.strictObject({
+              schemaVersion: z.literal("1.0.0"),
+              aspect: reframeAspect,
+              source: z.strictObject({ width: sourceSide, height: sourceSide }).optional(),
+              segments: z
+                .array(
+                  z.strictObject({
+                    startUs: sourceTime,
+                    endUs: sourceTime,
+                    layout: z.enum(["track", "center", "blur"]),
+                    keyframes: z
+                      .array(z.strictObject({ atUs: sourceTime, x: pixel, y: pixel }))
+                      .max(2000),
+                  }),
+                )
+                .min(1)
+                .max(2000),
+            }),
+          }),
+        )
+        .min(1)
+        .max(2048),
+    }),
+  }),
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(2),
+    type: z.literal("AddTimedCaption"),
+    payload: z.strictObject({
+      caption: z.strictObject({
+        schemaVersion: z.literal("1.0.0"),
+        id,
+        createdBy: id,
+        assetId: id,
+        sourceSha256: hash,
+        sourceDurationUs: microseconds,
+        evidence: z.strictObject({
+          kind: z.enum(["media-analysis", "human-timed"]),
+          documentSha256: hash,
+          version: z.string().max(32),
+        }),
+        style: z.strictObject({
+          color: captionColor,
+          background: captionColor,
+          highlight: captionColor,
+          outline: captionColor,
+          outlinePx: whole(0, 2),
+          shadowPx: whole(0, 4),
+          font: z.literal("DejaVu Sans"),
+          fontSize: whole(8, 96),
+          direction: z.enum(["auto", "ltr", "rtl"]),
+          preset: z.enum(["vertical", "square", "landscape"]),
+          marginPermille: whole(0, 100),
+        }),
+        rules: z.strictObject({
+          maxCharacters: whole(8, 42),
+          maxLines: whole(1, 2),
+          maxCharactersPerSecond: whole(8, 30),
+          minDurationUs: microseconds,
+        }),
+        blocks: z
+          .array(
+            z.strictObject({
+              startUs: microseconds,
+              endUs: microseconds,
+              lines: z
+                .array(
+                  z
+                    .array(
+                      z.strictObject({
+                        text: z.string().min(1).max(256),
+                        startUs: microseconds,
+                        endUs: microseconds,
+                        confidence: z.number().min(0).max(1).nullable(),
+                      }),
+                    )
+                    .min(1)
+                    .max(42),
+                )
+                .min(1)
+                .max(2),
+            }),
+          )
+          .min(1)
+          .max(2000),
+      }),
+    }),
+  }),
+] as const;
 const receiptV1 = AgentExportV1Schema.shape.replay.shape.commands.element;
 export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
@@ -221,7 +336,13 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
       .array(
         receiptV1.extend({
           commands: z
-            .array(z.discriminatedUnion("type", [...agentEditCommands, ...highlightCommands]))
+            .array(
+              z.discriminatedUnion("type", [
+                ...agentEditCommands,
+                ...highlightCommands,
+                ...shortFormCommands,
+              ]),
+            )
             .min(1)
             .max(100),
         }),
@@ -322,9 +443,70 @@ export const EditPlanV1_1Schema = z.strictObject({
   }),
 });
 export type EditPlanV1_1 = z.infer<typeof EditPlanV1_1Schema>;
+/** US-308. What the model may say about a short-form request: one of the configured presets, a
+ * whole number of seconds and two closed style choices. It has no field for text, a time, a tool
+ * or a setting. `null` means that the request does not say. */
+const shortFormReading = {
+  durationSeconds: z.number().int().min(1).max(3600).nullable(),
+  captions: z.boolean(),
+  /** `fill` crops the picture to the frame. `fit` shows all of it over a blurred copy. */
+  framing: z.enum(["fill", "fit"]),
+};
+export type ShortFormReading = z.infer<z.ZodObject<typeof shortFormReading>> & {
+  platform: string | null;
+};
+export function shortFormReadingSchema(presets: readonly Pick<PlatformPreset, "id">[]) {
+  return z.strictObject({
+    platform: z.enum(presets.map((p) => p.id)).nullable(),
+    ...shortFormReading,
+  });
+}
+/** The same closed shape for a provider. The runtime parse stays mandatory. */
+export const shortFormReadingJsonSchema = (presets: readonly Pick<PlatformPreset, "id">[]) =>
+  z.toJSONSchema(shortFormReadingSchema(presets));
+const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "audio"]);
+export type ShortFormStage = z.infer<typeof shortFormStage>;
+const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, tool: T) =>
+  z.strictObject({ id: z.literal(stage), tool: z.literal(tool), version: z.literal("1.0.0") });
+/** US-308. Trusted code builds this plan from the checked reading and the chosen preset, so the
+ * steps carry no arguments. Every stage is either a step or listed in `skipped` with a reason.
+ * Version 1.2.0 is left to range removal (US-309), as for the project and history versions. */
+export const EditPlanV1_3Schema = z.strictObject({
+  schemaVersion: z.literal("1.3.0"),
+  projectId: id,
+  timelineId: id,
+  sourceSha256: hash,
+  clipId: id,
+  constraints: z.strictObject({ platform: platformPresetId, ...shortFormReading }),
+  output: PlatformOutputSchema,
+  targetDurationUs: us,
+  selectedMedia: z.array(id).length(1),
+  steps: z
+    .array(
+      z.discriminatedUnion("tool", [
+        shortFormStep("highlights", "editing.select-highlights"),
+        shortFormStep("reframe", "editing.reframe-video"),
+        shortFormStep("captions", "editing.add-caption"),
+      ]),
+    )
+    .min(2)
+    .max(8),
+  skipped: z
+    .array(
+      z.strictObject({
+        stage: shortFormStage,
+        reason: z.enum(["tool_unavailable", "not_granted", "not_requested", "no_safe_layout"]),
+      }),
+    )
+    .max(5),
+  provenance: EditPlanV1Schema.shape.provenance,
+  stopCriteria: EditPlanV1Schema.shape.stopCriteria,
+});
+export type EditPlanV1_3 = z.infer<typeof EditPlanV1_3Schema>;
 export const EditPlanSchema = z.discriminatedUnion("schemaVersion", [
   EditPlanV1Schema,
   EditPlanV1_1Schema,
+  EditPlanV1_3Schema,
 ]);
 export type EditPlan = z.infer<typeof EditPlanSchema>;
 export const highlightPlanJsonSchema = z.toJSONSchema(EditPlanV1_1Schema);
@@ -368,9 +550,26 @@ export const LoopConfigurationV1_1Schema = LoopConfigurationV1Schema.extend({
   }),
 });
 export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
+/** US-308. The platform, the duration and the style come from the creator's request, so they are
+ * not here. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing. */
+export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
+  schemaVersion: z.literal("1.3.0"),
+  requiredCapabilities: z
+    .array(z.enum(["highlights", "reframe", "timed_captions", "render"]))
+    .min(1)
+    .max(4)
+    .refine((c) => c.includes("highlights") && c.includes("reframe")),
+  analysisRequirement: z.literal("transcript"),
+  shortForm: z.strictObject({ audience: z.string().max(256) }),
+  limits: LoopConfigurationV1_1Schema.shape.limits.extend({
+    maxTools: z.number().int().min(3).max(8),
+  }),
+});
+export type LoopConfigurationV1_3 = z.infer<typeof LoopConfigurationV1_3Schema>;
 export const LoopConfigurationSchema = z.discriminatedUnion("schemaVersion", [
   LoopConfigurationV1Schema,
   LoopConfigurationV1_1Schema,
+  LoopConfigurationV1_3Schema,
 ]);
 export type LoopConfiguration = z.infer<typeof LoopConfigurationSchema>;
 const points = z.number().int().min(0).max(100);
