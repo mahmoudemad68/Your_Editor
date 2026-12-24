@@ -441,6 +441,9 @@
                 },
                 {
                   "$ref": "https://editagent.local/schemas/project-v1_4.schema.json#/$defs/timeline"
+                },
+                {
+                  "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/timeline"
                 }
               ]
             },

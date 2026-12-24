@@ -5,7 +5,7 @@ import { JobExecutionUnconfirmedError } from "@editagent/job-queue";
 import { assertRenderIsolation } from "./security.js";
 import { parseRenderInput } from "./contract.js";
 import { runRenderChild } from "./process-tree.js";
-import { verifyStagedAssets } from "./verified-assets.js";
+import { verifyStaged } from "./verified-assets.js";
 import { parseMediaEdit } from "./media-edit.js";
 import { MediaEditInputError } from "./media-edit-error.js";
 import { RenderOutputError } from "../application/render-output-error.js";
@@ -64,13 +64,16 @@ export async function startExecutor() {
           input: unknown;
           timeoutMs: number;
           assets: unknown;
+          fonts?: unknown;
           engine?: "remotion" | "ffmpeg" | "media-edit";
         };
         if (
           !body ||
-          !["assets,input,timeoutMs,token", "assets,engine,input,timeoutMs,token"].includes(
-            Object.keys(body).sort().join(","),
-          ) ||
+          ![
+            "assets,input,timeoutMs,token",
+            "assets,engine,input,timeoutMs,token",
+            "assets,engine,fonts,input,timeoutMs,token",
+          ].includes(Object.keys(body).sort().join(",")) ||
           (req.url === "/edit"
             ? body.engine !== "media-edit"
             : body.engine !== undefined &&
@@ -91,7 +94,13 @@ export async function startExecutor() {
         const work = path.join(ROOT, body.token);
         if ((await realpath(work)) !== work || (await lstat(work)).isSymbolicLink())
           throw new Error("Unsafe render workspace.");
-        const assets = await verifyStagedAssets(input, body.assets, work, abort.signal);
+        const { assets, fonts } = await verifyStaged(
+          input,
+          body.assets,
+          body.fonts ?? [],
+          work,
+          abort.signal,
+        );
         temp = await mkdtemp("/tmp/render-");
         if (res.destroyed || req.aborted) abort.abort();
         abort.signal.throwIfAborted();
@@ -108,6 +117,7 @@ export async function startExecutor() {
             },
             assets,
             body.engine ?? "remotion",
+            fonts,
           );
           abort.signal.throwIfAborted();
           res.end(JSON.stringify({ type: "completed", proof }) + "\n");

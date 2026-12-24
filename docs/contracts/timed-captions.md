@@ -142,7 +142,11 @@ an incompatible style update is rejected before a Timeline effect. These are
 documented conservative project presets, not a guarantee against every platform
 UI revision. Placement is bottom-center within that rectangle. No qualified face
 tracks are available to this caption path; no face/speaker avoidance is claimed.
-Known installed DejaVu Sans/Noto Color Emoji fonts are used. Styles accept only
+Known installed DejaVu Sans/Noto Color Emoji fonts are used, unless the timeline assigns a
+font to the `captions` role ([font roles](font-registry.md#font-roles-us-407)). The `font`
+field of a style stays `DejaVu Sans` and does not choose a font. Line length is limited for
+1.2 em per character, so a chosen font that is wider than that on average can fail the safe-zone
+check of the renderer. Styles accept only
 bounded hex colors, 8–96 pixel fonts, 0–2 pixel outline, 0–4 pixel shadow and known
 direction/preset enums. Foreground, background and highlight colors must differ.
 The editor defaults to 4% of composition width, clamped to 14–48 pixels (28 at

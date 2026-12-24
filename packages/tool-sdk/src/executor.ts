@@ -1,4 +1,11 @@
-import { applyCommand, parseCommand, type Timeline, type EditCommand } from "@editagent/domain";
+import {
+  applyCommand,
+  isDefaultFont,
+  parseCommand,
+  uuidV7,
+  type Timeline,
+  type EditCommand,
+} from "@editagent/domain";
 import { randomBytes } from "node:crypto";
 import { createUuidV7, DomainError } from "@editagent/domain";
 import {
@@ -20,11 +27,12 @@ export interface ToolCall {
   readonly resource: ToolContext["resource"];
   readonly input: unknown;
 }
+/** What an authority is asked about. A font is never the subject of a call, only named by one. */
+export interface AuthorityRequest extends Pick<ToolCall, "callerId" | "projectId"> {
+  readonly resource: ToolCall["resource"] | { readonly kind: "font"; readonly id: string };
+}
 export interface ToolAuthority {
-  authorize(
-    call: Pick<ToolCall, "callerId" | "projectId" | "resource">,
-    permissions: readonly ToolPermission[],
-  ): Promise<void>;
+  authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void>;
   timeline(projectId: string, timelineId: string): Promise<Timeline>;
 }
 export type ExecutionOutcome =
@@ -113,6 +121,22 @@ export interface ToolExecution {
   readonly record: ExecutionRecord;
   readonly output: unknown;
   readonly commands: readonly EditCommand[];
+}
+/** Default fonts belong to every project. Any other font has to be a validated font of this one. */
+export async function authorizeFont(
+  authority: ToolAuthority,
+  { callerId, projectId }: Pick<ToolCall, "callerId" | "projectId">,
+  id: string,
+): Promise<void> {
+  if (isDefaultFont(id)) return;
+  try {
+    uuidV7(id);
+  } catch {
+    throw new ToolError("denied");
+  }
+  await authority.authorize({ callerId, projectId, resource: { kind: "font", id } }, [
+    "project.read",
+  ]);
 }
 const idOrNull = (s: string): string | null => {
   try {
@@ -275,7 +299,7 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
-      await withAbort(this.authorizeAssets(tool, call, input), controller.signal);
+      await withAbort(this.authorizeReferences(tool, call, input), controller.signal);
       if (controller.signal.aborted) throw controller.signal.reason;
       if (this.active >= this.maximumConcurrency) throw new ToolError("capacity_exceeded");
       this.active++;
@@ -366,16 +390,18 @@ export class ToolExecutor {
     const code = closed.code ?? "execution_failed";
     throw new ToolError(code, `Tool execution ${id}: ${code}`);
   }
-  /** Refuses an asset of another project before anything is reserved, started or queued. The
+  /** Refuses an asset or a font of another project before anything is reserved, started or queued. The
    * argument paths come from the reviewed list. Only an exempt test registry can bring a tool
    * outside it this far. */
-  private async authorizeAssets(
+  private async authorizeReferences(
     tool: RegisteredTool,
     call: ToolCall,
     input: unknown,
   ): Promise<void> {
     if (!REVIEWED_TOOLS.has(`${tool.manifest.name}@${tool.manifest.version}`)) return;
-    for (const id of argumentReferences(tool, input).asset)
+    const { asset, font } = argumentReferences(tool, input);
+    for (const id of font) await authorizeFont(this.authority, call, id);
+    for (const id of asset)
       await this.authority.authorize(
         {
           callerId: call.callerId,
@@ -525,6 +551,8 @@ export async function validateCommands(
           "analysis.read",
         ]);
     }
+    if (command.type === "SetFontRole")
+      await authorizeFont(authority, call, command.payload.fontId);
     if (command.type === "ReframeTimeline") {
       // It changes every picture clip, so an asset that lost access during the run blocks it.
       const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");

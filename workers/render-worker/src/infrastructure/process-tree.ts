@@ -2,7 +2,12 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync, fork } from "node:child_process";
 import path from "node:path";
 import { JobExecutionUnconfirmedError } from "@editagent/job-queue";
-import type { RendererWorkInput, RenderProgress, VerifiedAsset } from "../application/ports.js";
+import type {
+  RendererWorkInput,
+  RenderProgress,
+  VerifiedAsset,
+  VerifiedFont,
+} from "../application/ports.js";
 import { loadRendererProcessConfig } from "./config.js";
 import { isRenderOutputFailure } from "@editagent/domain";
 import { RenderOutputError } from "../application/render-output-error.js";
@@ -52,6 +57,7 @@ export async function runRenderChild(
   onProgress: (p: RenderProgress) => void,
   assets: readonly VerifiedAsset[] = [],
   engine: "remotion" | "ffmpeg" | "media-edit" = "remotion",
+  fonts: readonly VerifiedFont[] = [],
 ): Promise<{ processes: ProcessIdentity[]; pid: number }> {
   signal.throwIfAborted();
   const config = loadRendererProcessConfig();
@@ -234,7 +240,7 @@ export async function runRenderChild(
     hard = setTimeout(() => kill("SIGKILL"), 600);
   };
   signal.addEventListener("abort", abort, { once: true });
-  child.send({ type: "start", input, work, assets, engine });
+  child.send({ type: "start", input, work, assets, engine, fonts });
   if (signal.aborted) abort();
   let outcome: unknown;
   let unconfirmed = false;

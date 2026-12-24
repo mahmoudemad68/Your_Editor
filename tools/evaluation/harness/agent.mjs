@@ -149,6 +149,7 @@ export async function runAgent({ suite, item, source, planner, prompts, audit })
             { assetId: snapshot.sources[0].id, sourceSha256: source.sha256, document: null },
           ],
           tools: editingToolManifests().filter((m) => TOOLS.includes(m.name)),
+          fonts: [],
         }),
     },
     prompts,

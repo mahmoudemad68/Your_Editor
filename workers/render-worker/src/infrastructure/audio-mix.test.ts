@@ -1,27 +1,34 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AudioMixV1, LoudnessTarget } from "@editagent/domain";
+import { BUNDLED_FONTS, readBundledFont } from "@editagent/font-core";
 import { parseLoudnessSummary } from "@editagent/media-core";
-import type { TimelineInput, VerifiedAsset } from "../application/ports.js";
+import type { ResolvedFont, TimelineInput, VerifiedAsset } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
+import { projectFontIds } from "../application/render-text.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { timelineAudio } from "../application/timeline-audio.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
+import { fitWorkspace } from "./asset-staging.js";
 import { renderAudioMix } from "./audio-mix.js";
 import { parseRenderInput } from "./contract.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { assertLoudnessTarget } from "./output-loudness.js";
 import { validateOutput } from "./probe-output.js";
+import { fileSha } from "./storage.js";
+import { planTextFaces } from "./text-faces.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
+import { MAX_STAGED_BYTES, stagedBytes, verifyStaged } from "./verified-assets.js";
 
 const uuid = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const VOICE = timelineFixture().props.timeline.sources[0]!.id,
   MUSIC = uuid(800),
-  BED = uuid(801);
+  BED = uuid(801),
+  FONT = uuid(802);
 const TARGET: LoudnessTarget = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
 const FIXTURES = path.join(__dirname, "../../../../tests/fixtures/asr");
 const mix = (regions: readonly (readonly [number, number])[]): AudioMixV1 => ({
@@ -106,6 +113,122 @@ test("a mix and a loudness target pass the job contract, and unknown fields do n
   const unsafe = structuredClone(good);
   unsafe.props.timeline.audioMixV1!.music!.ducking!.separationDb = 3;
   assert.throws(() => parseRenderInput(unsafe));
+});
+
+/** A mixed timeline that also draws a caption in a font of the project (US-407). */
+function captioned(): TimelineInput {
+  const value = input([[0, 0, 2000]], [[0, 1000000]]),
+    { timeline } = value.props,
+    track = uuid(810);
+  timeline.tracks.push({
+    id: track,
+    timelineId: timeline.id,
+    kind: "caption",
+    transitions: [],
+    clips: [
+      {
+        ...timeline.tracks[0]!.clips[0]!,
+        id: uuid(811),
+        trackId: track,
+        kind: "caption",
+        sourceId: null,
+        text: "Hello مرحبا",
+      },
+    ],
+  });
+  timeline.fontRolesV1 = { captions: FONT };
+  return { ...value, loudness: TARGET };
+}
+
+test("one render job takes font roles, an audio mix and a loudness target", () => {
+  const good = captioned();
+  assert.deepEqual(parseRenderInput(good), good);
+  assert.equal(renderEngine(good), "remotion");
+  assert.deepEqual(projectFontIds(good), [FONT]);
+  // Neither part loses its own checks next to the other.
+  const badMix = structuredClone(good),
+    badFont = structuredClone(good);
+  badMix.props.timeline.audioMixV1!.music!.ducking!.separationDb = 3;
+  badFont.props.timeline.fontRolesV1 = { captions: "../a.ttf" };
+  for (const bad of [badMix, badFont]) assert.throws(() => parseRenderInput(bad));
+});
+
+test("the staging limit counts music and fonts once each, and not the files of the mix", async () => {
+  const work = await mkdtemp(path.join(tmpdir(), "render-fonts-mix-"));
+  try {
+    const value = captioned(),
+      bundled = BUNDLED_FONTS.find((font) => font.id === "inter")!;
+    const staged = async (
+      sourceId: string,
+      frequency: number,
+    ): Promise<Omit<VerifiedAsset, "proxy">> => {
+      const file = path.join(work, "source.wav");
+      make("-f", "lavfi", "-i", `sine=f=${frequency}:r=48000:d=2`, "-ac", "2", file);
+      const sha256 = await fileSha(file, signal),
+        name = `${sha256}.wav`;
+      await rename(file, path.join(work, name));
+      return {
+        sourceId,
+        kind: "video",
+        durationUs: "60000000",
+        sha256,
+        byteSize: (await stat(path.join(work, name))).size,
+        name,
+      };
+    };
+    const assets = [await staged(VOICE, 300), await staged(MUSIC, 500)];
+    const font = {
+      fontId: FONT,
+      sha256: bundled.sha256,
+      byteSize: bundled.byteSize,
+      name: `${bundled.sha256}.ttf`,
+    };
+    await writeFile(path.join(work, font.name), await readBundledFont(bundled));
+    const all = [...assets, font];
+    // Exactly the files that staging wrote.
+    const sizes = await Promise.all(
+      (await readdir(work)).map(async (name) => (await stat(path.join(work, name))).size),
+    );
+    assert.equal(
+      stagedBytes(all),
+      sizes.reduce((sum, size) => sum + size, 0),
+    );
+    assert.deepEqual(await verifyStaged(value, assets, [font], work, signal), {
+      assets,
+      fonts: [font],
+    });
+
+    const installed = path.join(work, "installed.ttf");
+    await writeFile(installed, await readBundledFont(bundled));
+    const plan = mapTimeline(value),
+      faces = await planTextFaces(value, plan, [font], work, installed),
+      mixed = await renderAudioMix(plan, assets, new Set([VOICE, MUSIC]), work, signal, TARGET);
+    const written = await readdir(work);
+    assert.equal(faces.captions[0]!.name, font.name);
+    assert.ok(mixed && written.includes(mixed));
+    // The render child wrote more files, but what is staged is still the same.
+    assert.ok(written.length > all.length);
+    await verifyStaged(value, assets, [font], work, signal);
+
+    // The coordinator applies the same sum before the first download.
+    const resolved = (byteSize: number, asset: Omit<VerifiedAsset, "proxy">) => ({
+        ...asset,
+        byteSize,
+        objectKey: "original",
+        audioPresent: true,
+      }),
+      fonts: ResolvedFont[] = [{ ...font, objectKey: "font" }],
+      music = resolved(1000, assets[1]!),
+      room = MAX_STAGED_BYTES - music.byteSize - font.byteSize;
+    const fitting = [resolved(room, assets[0]!), music];
+    assert.deepEqual(fitWorkspace(fitting, fonts), fitting);
+    assert.throws(
+      () => fitWorkspace([resolved(room + 1, assets[0]!), music], fonts),
+      /exceed the workspace limit/,
+    );
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 });
 
 test("gains reach the right tracks, and speech follows its clips through cuts", () => {

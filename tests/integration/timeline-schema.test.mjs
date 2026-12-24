@@ -19,6 +19,7 @@ import {
   AddMusic,
   SetAudioMix,
   planMusicClips,
+  SetFontRole,
   planReframe,
   proposeRangeRemoval,
   parseSubjectTrack,
@@ -315,6 +316,103 @@ test("US-310 reframe documents validate as 1.3.0 and are rejected by every older
     assert.throws(() => parseSubjectTrack(d));
   }
 });
+test("US-407 font role documents validate as 1.5.0 and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(
+        new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url),
+        "utf8",
+      ),
+    );
+  const names = [
+    "project-v1_1",
+    "project-v1_3",
+    "project-v1_4",
+    "project-v1_5",
+    "reframe-v1",
+    "audio-mix-v1",
+    "edit-command",
+    "edit-command-v2",
+    "edit-command-v3",
+    "edit-command-v4",
+    "edit-command-v5",
+    "edit-command-v6",
+    "edit-history-v1_1",
+    "edit-history-v1_2",
+    "edit-history-v1_3",
+    "edit-history-v1_4",
+    "edit-history-v1_5",
+  ];
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    ...names.map(load),
+  ]);
+  const accepts = (name, value) => ajv.validate(load(name).$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText());
+  const project = Project.create(projectId(id(1)), "Font project", userId(id(2)), 0n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: frameRate(25n, 1n), durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const command = SetFontRole(id(9), t.id, { role: "captions", fontId: id(20) });
+  valid("edit-command-v6", command);
+  for (const older of ["", "-v2", "-v3", "-v4", "-v5"])
+    assert.equal(accepts(`edit-command${older}`, command), false);
+  // Captions first: the history goes from 1.1.0 to 1.5.0, and undo goes back.
+  const bus = new CommandBus(t);
+  bus.apply(captionCommand(t));
+  bus.apply(command);
+  bus.apply(SetFontRole(id(10), t.id, { role: "titles", fontId: "noto-sans-arabic" }));
+  const json = JSON.parse(serializeProject(project, bus.timeline));
+  assert.equal(json.schemaVersion, "1.5.0");
+  valid("project-v1_5", json);
+  for (const [older, schemaVersion] of [
+    ["project", 1],
+    ["project-v1_1", "1.1.0"],
+    ["project-v1_3", "1.3.0"],
+    ["project-v1_4", "1.4.0"],
+  ])
+    assert.equal(accepts(older, { ...json, schemaVersion }), false);
+  const plain = JSON.parse(serializeProject(project, t));
+  assert.equal(accepts("project-v1_5", { ...plain, schemaVersion: "1.5.0" }), false);
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    valid("edit-history-v1_5", document);
+    for (const [older, schemaVersion] of [
+      ["edit-history-v1_3", "1.3.0"],
+      ["edit-history-v1_4", "1.4.0"],
+    ])
+      assert.equal(accepts(older, { ...document, schemaVersion }), false);
+  }
+  bus.undo();
+  bus.undo();
+  assert.equal(JSON.parse(serializeProject(project, bus.timeline)).schemaVersion, "1.1.0");
+  for (const mutate of [
+    (c) => (c.schemaVersion = 4),
+    (c) => (c.payload.role = "body"),
+    (c) => (c.payload.fontId = "/usr/share/fonts/evil.ttf"),
+    (c) => (c.payload.fontId = "https://example.com/font.woff2"),
+    (c) => (c.payload.fontId += "\n"),
+    (c) => (c.payload.family = "Cairo"),
+    (c) => delete c.payload.fontId,
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts("edit-command-v6", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+  for (const fontRolesV1 of [{}, { body: "cairo" }, { captions: "Cairo" }])
+    assert.equal(
+      accepts("project-v1_5", { ...json, timeline: { ...json.timeline, fontRolesV1 } }),
+      false,
+    );
+});
 function document(kind = "video") {
   const p = Project.create(projectId(id(1)), "Project", userId(id(2)), 0n);
   const options = {
@@ -341,6 +439,7 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     "project-v1_1",
     "project-v1_3",
     "project-v1_4",
+    "project-v1_5",
     "reframe-v1",
     "audio-mix-v1",
     "edit-command",
@@ -348,10 +447,12 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     "edit-command-v3",
     "edit-command-v4",
     "edit-command-v5",
+    "edit-command-v6",
     "edit-history-v1_1",
     "edit-history-v1_2",
     "edit-history-v1_3",
     "edit-history-v1_4",
+    "edit-history-v1_5",
   ];
   const schemas = Object.fromEntries(
     names.map((name) => [
@@ -461,6 +562,44 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     change(bad.payload.mix);
     assert.equal(accepts("edit-command-v5", bad), false);
     assert.throws(() => parseCommand(bad));
+  }
+  // US-407: with font roles the same mix is a 1.5.0 document, in either order of the commands.
+  const font = SetFontRole(id(13), t.id, { role: "captions", fontId: id(40) });
+  for (const [commands, inverses] of [
+    [
+      [add, font, set],
+      ["1.4.0", "1.5.0", "1.5.0"],
+    ],
+    [
+      [font, add, set],
+      ["1.5.0", "1.5.0", "1.5.0"],
+    ],
+  ]) {
+    const both = new CommandBus(t);
+    for (const command of commands) both.apply(command);
+    const document = JSON.parse(serializeProject(project, both.timeline)),
+      stored = JSON.parse(both.serializeHistory());
+    assert.deepEqual([document.schemaVersion, stored.schemaVersion], ["1.5.0", "1.5.0"]);
+    assert.deepEqual(document.timeline.audioMixV1, set.payload.mix);
+    assert.deepEqual(document.timeline.fontRolesV1, { captions: id(40) });
+    valid("project-v1_5", document);
+    assert.equal(accepts("project-v1_4", { ...document, schemaVersion: "1.4.0" }), false);
+    assert.deepEqual(
+      stored.entries.map((e) => e.inverse.schemaVersion),
+      inverses,
+    );
+    for (const value of [stored, both.commandLog(), stored.entries.at(-1).inverse]) {
+      valid("edit-history-v1_5", value);
+      assert.equal(accepts("edit-history-v1_4", { ...value, schemaVersion: "1.4.0" }), false);
+    }
+    assert.deepEqual(CommandBus.restoreHistory(stored).timeline, both.timeline);
+    // The mix keeps its own bounds inside the newer document.
+    document.timeline.audioMixV1.music.ducking.separationDb = 11;
+    assert.equal(accepts("project-v1_5", document), false);
+    // A history that starts from a stored mix: the baseline is a 1.4.0 timeline.
+    const later = new CommandBus(bus.timeline);
+    later.apply(font);
+    valid("edit-history-v1_5", JSON.parse(later.serializeHistory()));
   }
 });
 test("project.json schema agrees with all five canonical track variants and domain round-trip", () => {

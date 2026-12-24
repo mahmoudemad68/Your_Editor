@@ -6,6 +6,7 @@ export * from "./timeline.js";
 export * from "./commands.js";
 export * from "./captions.js";
 export * from "./highlights.js";
+export * from "./font-roles.js";
 export * from "./reframe.js";
 export * from "./reframe-path.js";
 export * from "./subject-track.js";

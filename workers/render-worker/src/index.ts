@@ -17,6 +17,7 @@ import { createRenderReadiness, storageReady } from "./infrastructure/readiness.
 import { RemotionRenderStrategy, FFmpegRenderStrategy } from "./infrastructure/strategy.js";
 import { SelectingRenderStrategy } from "./application/strategy-selection.js";
 import { RenderJobSupervisor } from "./infrastructure/render-supervisor.js";
+import { RenderFonts, signedGets } from "./infrastructure/font-staging.js";
 import { PostgresRenderAssetResolver } from "./infrastructure/asset-resolver.js";
 import { createEditingRuntime } from "./infrastructure/editing-runtime.js";
 import { toolQueueName } from "@editagent/tool-sdk";
@@ -50,10 +51,11 @@ export async function main() {
   );
   const health = startHealthServer(3200, { ready });
   const objects = new RenderObjects(s3, config.objectStorage.bucket),
-    assets = new PostgresRenderAssetResolver(pool);
+    assets = new PostgresRenderAssetResolver(pool),
+    fonts = new RenderFonts(pool, signedGets(s3, config.objectStorage.bucket));
   const strategy = new SelectingRenderStrategy(
     new FFmpegRenderStrategy(objects, config.renderTimeoutMs, assets),
-    new RemotionRenderStrategy(objects, config.renderTimeoutMs, assets),
+    new RemotionRenderStrategy(objects, config.renderTimeoutMs, assets, fonts),
   );
   const editing = createEditingRuntime(pool, queue, objects, {
     costMicros: config.editingCostMicros,
