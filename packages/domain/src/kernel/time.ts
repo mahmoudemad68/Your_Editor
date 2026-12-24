@@ -28,7 +28,7 @@ export function frameIndex(value: bigint): FrameIndex {
   return value;
 }
 
-export function frameRate(numerator: bigint, denominator: bigint): FrameRate {
+function checkFrameRate(numerator: bigint, denominator: bigint): void {
   if (
     typeof numerator !== "bigint" ||
     typeof denominator !== "bigint" ||
@@ -37,6 +37,10 @@ export function frameRate(numerator: bigint, denominator: bigint): FrameRate {
   ) {
     throw new RangeError("Frame rate numerator and denominator must be positive integers.");
   }
+}
+
+export function frameRate(numerator: bigint, denominator: bigint): FrameRate {
+  checkFrameRate(numerator, denominator);
   return Object.freeze({ numerator, denominator });
 }
 
@@ -53,8 +57,10 @@ function rounded(numerator: bigint, denominator: bigint): bigint {
 }
 
 export function frameTime(index: FrameIndex, rate: FrameRate): Microseconds {
-  const fps = frameRate(rate.numerator, rate.denominator);
-  return rounded(frameIndex(index) * 1000000n * fps.denominator, fps.numerator);
+  // Called for every frame of a clip, so it checks the rate without building a new one.
+  const { numerator, denominator } = rate;
+  checkFrameRate(numerator, denominator);
+  return rounded(frameIndex(index) * 1000000n * denominator, numerator);
 }
 
 export function snapToFrame(time: Microseconds | string, rate: FrameRate): Microseconds {

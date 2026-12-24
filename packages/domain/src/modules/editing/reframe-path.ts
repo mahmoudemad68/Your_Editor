@@ -194,7 +194,7 @@ function restingRange(
 }
 /** Window offsets per frame, in windows: One Euro, dead zone, reversal hold and pan speed. */
 function follow(
-  subject: readonly Extent[],
+  subject: (at: number) => Extent,
   times: readonly number[],
   seconds: number,
   slack: number,
@@ -202,9 +202,10 @@ function follow(
 ): number[] {
   const center = oneEuro(motion, seconds),
     half = oneEuro(motion, seconds),
-    ranges = subject.map((s) =>
-      restingRange({ center: center(s.center), half: half(s.half) }, slack, motion),
-    ),
+    ranges = times.map((time) => {
+      const s = subject(time);
+      return restingRange({ center: center(s.center), half: half(s.half) }, slack, motion);
+    }),
     step = motion.maxPanPerSecond * seconds;
   // Start where the window can rest longest, not on the first and possibly noisy box.
   let [low, high] = ranges[0]!;
@@ -236,12 +237,14 @@ function ease(values: readonly number[], width: number): number[] {
     return (sums[i + reach + 1]! - sums[i - reach]!) / (2 * reach + 1);
   });
 }
-/** Fewest samples whose linear interpolation stays within the tolerance (swinging door). */
+/** Fewest samples whose linear interpolation stays within the tolerance (swinging door); null as
+ * soon as there are more than `most`. */
 function simplify(
   times: readonly number[],
   values: readonly number[],
   tolerance: number,
-): number[] {
+  most: number,
+): number[] | null {
   const kept = [0];
   let anchor = 0,
     low = -Infinity,
@@ -252,6 +255,7 @@ function simplify(
     if (slope(0) < low || slope(0) > high) {
       anchor = i - 1;
       kept.push(anchor);
+      if (kept.length > most) return null;
       [low, high] = [-Infinity, Infinity];
     }
     low = Math.max(low, slope(-tolerance));
@@ -295,51 +299,66 @@ function pathOptions(input: ReframePlanInput, motion: ReframeMotion): ReframeV1[
       if (time >= run.end) break;
       times.push(time);
     }
-    const subject = times.map(at).map((s) => ({ center: s.center / size, half: s.half / size })),
+    const subject = (time: number) => {
+        const { center, half } = at(time);
+        return { center: center / size, half: half / size };
+      },
       path = follow(subject, times, seconds, slack / size, motion),
       values = ease(path, motion.easeUs / 1e6 / seconds).map(
         (v) => Math.round(Math.min(slack, Math.max(0, v * size)) * 100) / 100,
       );
     return { run, times, values };
   });
-  const build = (tolerance: number): ReframeSegment[] => {
+  /** Null when the path has more points than the limit. A long track can miss it many times over, so
+   * the rest of such a path is not built. */
+  const build = (tolerance: number, limit: number): ReframeSegment[] | null => {
     const segments: ReframeSegment[] = [];
-    let cursor = start;
+    let cursor = start,
+      points = 0;
     for (const { run, times, values } of paths) {
-      if (run.start > cursor) segments.push(plain(cursor, run.start));
+      if (run.start > cursor) {
+        segments.push(plain(cursor, run.start));
+        points++;
+      }
+      const kept = simplify(times, values, tolerance, limit - points - 1);
+      if (!kept) return null;
+      points += 1 + kept.length;
       segments.push({
         startUs: String(run.start),
         endUs: String(run.end),
         layout: "track",
-        keyframes: simplify(times, values, tolerance).map((i): ReframeKeyframe => {
+        keyframes: kept.map((i): ReframeKeyframe => {
           const value = values[i]!;
           return { atUs: String(times[i]), x: vertical ? 0 : value, y: vertical ? value : 0 };
         }),
       });
       cursor = run.end;
     }
-    if (cursor < end) segments.push(plain(cursor, end));
-    return segments;
+    if (cursor < end) {
+      segments.push(plain(cursor, end));
+      points++;
+    }
+    return points > limit ? null : segments;
   };
   const options: ReframeV1[] = [];
   let limit = maxPoints,
     jitters = false;
   for (const tolerance of TOLERANCES) {
-    const path: ReframeV1 = {
-        schemaVersion: "1.0.0",
-        aspect,
-        ...(paths.length ? { source } : {}),
-        segments: build(size * tolerance),
-      },
-      points = reframePoints(path);
     // A coarser path is only worth it when it is smaller.
-    if (points > limit) continue;
+    const segments = build(size * tolerance, limit);
+    if (!segments) continue;
+    const path: ReframeV1 = {
+      schemaVersion: "1.0.0",
+      aspect,
+      ...(paths.length ? { source } : {}),
+      segments,
+    };
     if (reframeJitter(path, input.frameRate, motion) > motion.maxJitter) {
       jitters = true;
       continue;
     }
     options.push(path);
-    limit = points - 1;
+    limit = reframePoints(path) - 1;
   }
   if (options.length === 0)
     throw new DomainError(
