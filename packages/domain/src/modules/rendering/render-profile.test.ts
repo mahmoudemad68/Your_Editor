@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLoudnessTarget,
   isRenderOutputFailure,
   isRenderProfile,
   renderDimensions,
@@ -65,5 +66,24 @@ describe("render profiles", () => {
       expect(isRenderProfile(value)).toBe(false);
     expect(RENDER_OUTPUT_FAILURES.every(isRenderOutputFailure)).toBe(true);
     expect(isRenderOutputFailure("Rendered MP4 does not match /render-work/x")).toBe(false);
+  });
+
+  it("accepts only a closed, bounded loudness target", () => {
+    const target = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
+    expect(isLoudnessTarget(target)).toBe(true);
+    for (const value of [
+      null,
+      [],
+      "-14",
+      {},
+      { ...target, integratedLufs: -4.9 },
+      { ...target, integratedLufs: "-14" },
+      { ...target, toleranceLu: 0 },
+      { ...target, maxTruePeakDbtp: 0.1 },
+      { ...target, maxTruePeakDbtp: Number.NaN },
+      { ...target, filter: "volume=20" },
+      { integratedLufs: -14, toleranceLu: 1 },
+    ])
+      expect(isLoudnessTarget(value)).toBe(false);
   });
 });

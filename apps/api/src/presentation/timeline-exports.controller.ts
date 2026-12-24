@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Param, Post, Req } from "@nestjs/common";
 import {
   ApiBody,
   ApiProperty,
@@ -8,17 +8,40 @@ import {
   type ApiResponseSchemaHost,
 } from "@nestjs/swagger";
 import { renderValidationOpenApiSchema } from "@editagent/schemas";
-import { projectId, RENDER_PROFILES, type RenderProfile, uuidV7 } from "@editagent/domain";
+import {
+  isLoudnessTarget,
+  LOUDNESS_BOUNDS,
+  projectId,
+  RENDER_PROFILES,
+  type LoudnessTarget,
+  type RenderProfile,
+  uuidV7,
+} from "@editagent/domain";
 import { TimelineExports } from "../application/timeline-exports.js";
 import { requireActor } from "./actor.js";
 import { editingBody, EDITING_HASH, EDITING_REQUEST } from "./editing-body.js";
 
 const RENDER_PROFILE = new RegExp(`^(?:${RENDER_PROFILES.join("|")})$`);
+const bounds = (key: keyof LoudnessTarget) => ({
+  minimum: LOUDNESS_BOUNDS[key][0],
+  maximum: LOUDNESS_BOUNDS[key][1],
+});
+export class LoudnessTargetDto implements LoudnessTarget {
+  @ApiProperty({ ...bounds("integratedLufs"), example: -14 }) integratedLufs!: number;
+  @ApiProperty({ ...bounds("toleranceLu"), example: 1 }) toleranceLu!: number;
+  @ApiProperty({ ...bounds("maxTruePeakDbtp"), example: -1 }) maxTruePeakDbtp!: number;
+}
 export class RenderTimelineDto {
   @ApiProperty() stateSha256!: string;
   @ApiProperty() requestId!: string;
   @ApiPropertyOptional({ enum: RENDER_PROFILES, description: "Defaults to final." })
   profile?: RenderProfile;
+  @ApiPropertyOptional({
+    type: LoudnessTargetDto,
+    description:
+      "Normalizes the sound to this programme loudness; an export that misses it fails. Without it the levels of the timeline stay.",
+  })
+  loudness?: LoudnessTargetDto;
 }
 @ApiTags("editing")
 @Controller("projects/:projectId")
@@ -34,7 +57,11 @@ export class TimelineExportsController {
   ) {
     const actor = requireActor(request);
     const chosen = raw !== null && typeof raw === "object" && Object.hasOwn(raw, "profile");
-    const body = editingBody(raw, {
+    const { loudness, ...fields } = { ...(raw as Partial<RenderTimelineDto> | null) },
+      normalized = raw !== null && typeof raw === "object" && Object.hasOwn(raw, "loudness");
+    if (normalized && !isLoudnessTarget(loudness))
+      throw new BadRequestException("Invalid editing parameters.");
+    const body = editingBody(normalized ? fields : raw, {
       stateSha256: EDITING_HASH,
       requestId: EDITING_REQUEST,
       ...(chosen ? { profile: RENDER_PROFILE } : {}),
@@ -46,6 +73,7 @@ export class TimelineExportsController {
       body.stateSha256!,
       body.requestId!,
       (body.profile as RenderProfile | undefined) ?? "final",
+      loudness,
     );
   }
   @Get("exports/:jobId")

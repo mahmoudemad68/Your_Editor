@@ -511,6 +511,20 @@ export async function validateCommands(
         ["project.read", "asset.read", "analysis.read"],
       );
     }
+    if (command.type === "AddMusic" || command.type === "SetAudioMix") {
+      const { mix } = command.payload,
+        read = ["project.read", "asset.read"] as const;
+      if (command.type === "AddMusic")
+        await authority.authorize(
+          { ...call, resource: { kind: "asset", id: command.payload.source.id } },
+          read,
+        );
+      for (const { assetId } of mix.music?.ducking?.speech ?? [])
+        await authority.authorize({ ...call, resource: { kind: "asset", id: assetId } }, [
+          ...read,
+          "analysis.read",
+        ]);
+    }
     if (command.type === "ReframeTimeline") {
       // It changes every picture clip, so an asset that lost access during the run blocks it.
       const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");

@@ -1,5 +1,11 @@
 import path from "node:path";
-import { buildFfmpegArgs, FfmpegExecutor, parseLoudnessSummary } from "@editagent/media-core";
+import type { LoudnessTarget } from "@editagent/domain";
+import {
+  buildFfmpegArgs,
+  FfmpegExecutor,
+  parseLoudnessSummary,
+  QUIET_PROGRAMME_LUFS,
+} from "@editagent/media-core";
 import type { ProgrammeLoudness, RenderInput, VerifiedAsset } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
 import { mapTimeline } from "../application/timeline-mapping.js";
@@ -9,7 +15,6 @@ export const LOUDNESS_LOG_BYTES = 16777216;
 /**
  * The loudest signal that fits in full scale, a clipped 3 kHz square wave on both channels, measures
  * about 6 LUFS. Loud but valid material stays below that; twice full scale is a broken mix.
- * Platform targets are not checked here.
  */
 const MAX_INTEGRATED_LUFS = 12;
 /** BS.1770 integrated loudness needs one whole 400 ms block. FFmpeg prints -70 LUFS without one. */
@@ -50,9 +55,30 @@ export async function assertLoudness(
     );
 }
 
+/**
+ * The encoded file has to meet the requested platform loudness. Sound that is too short to have
+ * an integrated loudness, or too quiet to be normalized, has none to check. Its peak is checked.
+ */
+export function assertLoudnessTarget(loudness: ProgrammeLoudness, target: LoudnessTarget): void {
+  const { integratedLufs, truePeakDbtp } = loudness;
+  // Measurements have one decimal place; the second term only absorbs binary rounding.
+  const missed =
+    integratedLufs !== null &&
+    integratedLufs > QUIET_PROGRAMME_LUFS + 1 &&
+    Math.abs(integratedLufs - target.integratedLufs) > target.toleranceLu + 1e-9;
+  if (missed || truePeakDbtp > target.maxTruePeakDbtp)
+    throw new RenderOutputError(
+      "render_output_loudness_invalid",
+      `Rendered loudness ${integratedLufs} LUFS and ${truePeakDbtp} dBTP miss the target.`,
+    );
+}
+
 /** The loudness rules came with profiles: a payload without one keeps its earlier validation. */
 export function hasLoudnessRules(input: RenderInput): boolean {
-  return input.compositionId === "TimelineV1" && input.profile !== undefined;
+  return (
+    input.compositionId === "TimelineV1" &&
+    (input.profile !== undefined || input.loudness !== undefined)
+  );
 }
 
 /** True when any used source range is clearly audible after the clip's own gain. */

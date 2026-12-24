@@ -1,11 +1,12 @@
 /** Sources for profile-proof.cjs: a 1080p portrait reel with its real US-128 proxy, a row that lies,
- * and the US-310 landscape source with its subject track. */
+ * the US-310 landscape source with its subject track, and the US-314 voices and music. */
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { URL } from "node:url";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { MUSIC_SECONDS, createMixSources } from "./audio-mix-check.mjs";
 import { createReframeSource } from "./reframe-check.mjs";
 
 const { buildDerivativePreset } = createRequire(
@@ -94,8 +95,18 @@ export async function prepareProfileFixtures({ pool, s3, project, newId, directo
   const landscapeFile = directory + "/reframe-source.mp4",
     { track, size } = createReframeSource(landscapeFile);
   const landscape = await register(landscapeFile, "aac", size, track.sourceDurationUs);
+  const mix = createMixSources(directory),
+    sound = (file, seconds) => register(file, "aac", [320, 180], String(seconds * 1000000));
+  const voices = [];
+  for (const { file, ...voice } of mix.voices)
+    voices.push({ ...voice, ...(await sound(file, voice.seconds)) });
+  const music = await sound(mix.music, MUSIC_SECONDS);
   // Only the renders are evidence; the sources would double the uploaded artifact.
-  for (const file of [reelFile, proxyFile, mislabelledFile, landscapeFile]) await rm(file);
+  for (const file of [
+    ...[reelFile, proxyFile, mislabelledFile, landscapeFile, mix.music],
+    ...mix.voices.map((voice) => voice.file),
+  ])
+    await rm(file);
   return {
     reel,
     proxySha256,
@@ -104,5 +115,7 @@ export async function prepareProfileFixtures({ pool, s3, project, newId, directo
       ...landscape,
       track: { ...track, assetId: landscape.id, sourceSha256: landscape.sha256 },
     },
+    voices,
+    music,
   };
 }

@@ -9,6 +9,7 @@ import {
   requireVersion,
   timelineVersion,
   type ClipSnapshot,
+  type SourceSnapshot,
   type TimelineDocumentVersion,
   type TimelineSnapshot,
 } from "./timeline.js";
@@ -32,8 +33,9 @@ import {
   RANGE_REMOVAL_SOURCES,
   type RangeRemovalSource,
 } from "./range-removal.js";
+import { AUDIO_MIX_LIMITS, restoreAudioMix, type AudioMixV1, type MusicClip } from "./audio-mix.js";
 
-type CommandVersion = 1 | 2 | 3 | 4;
+type CommandVersion = 1 | 2 | 3 | 4 | 5;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -65,6 +67,16 @@ export interface RangeRemoval {
 }
 export type EditCommand = Base &
   (
+    | {
+        /** Adds the music source, its own audio track and the mix. Replaces an earlier bed. */
+        readonly type: "AddMusic";
+        readonly payload: { source: SourceSnapshot; clips: MusicClip[]; mix: AudioMixV1 };
+      }
+    | {
+        /** Replaces levels, fades and ducking. The music track stays the same. */
+        readonly type: "SetAudioMix";
+        readonly payload: { mix: AudioMixV1 };
+      }
     | {
         /** Selects the output ratio and replaces the crop path of every picture clip. */
         readonly type: "ReframeTimeline";
@@ -207,6 +219,7 @@ const requestedRemovals = (value: unknown): RequestedRemoval[] => {
   return requested;
 };
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddMusic" || type === "SetAudioMix") return 5;
   if (type === "ReframeTimeline") return 4;
   if (type === "RemoveRanges") return 3;
   return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
@@ -217,6 +230,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   2: "1.1.0",
   3: "1.2.0",
   4: "1.3.0",
+  5: "1.4.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -237,6 +251,42 @@ export function parseCommand(value: unknown): EditCommand {
   };
   let command: EditCommand;
   switch (d.type) {
+    case "AddMusic": {
+      const p = object(d.payload, ["source", "clips", "mix"]),
+        source = object(p.source, ["id", "kind", "durationUs"]),
+        mix = restoreAudioMix(p.mix),
+        clips = list(p.clips).map((item) => {
+          const c = object(item, ["clipId", "inPoint", "outPoint", "timelineStartUs"]),
+            inPoint = time(c.inPoint),
+            outPoint = time(c.outPoint);
+          range(inPoint, outPoint);
+          return {
+            clipId: id(c.clipId),
+            inPoint,
+            outPoint,
+            timelineStartUs: time(c.timelineStartUs),
+          };
+        });
+      if (source.kind !== "video" && source.kind !== "audio")
+        throw new DomainError("Music needs a source with sound.");
+      if (!mix.music || clips.length < 1 || clips.length > AUDIO_MIX_LIMITS.maxMusicClips)
+        throw new DomainError("Adding music needs its settings and a bounded clip list.");
+      command = {
+        ...base,
+        type: d.type,
+        payload: {
+          source: { id: id(source.id), kind: source.kind, durationUs: time(source.durationUs) },
+          clips,
+          mix,
+        },
+      };
+      break;
+    }
+    case "SetAudioMix": {
+      const p = object(d.payload, ["mix"]);
+      command = { ...base, type: d.type, payload: { mix: restoreAudioMix(p.mix) } };
+      break;
+    }
     case "ReframeTimeline": {
       const p = object(d.payload, ["aspect", "clips"]),
         aspect = reframeAspect(p.aspect);
@@ -419,6 +469,10 @@ export const ReframeTimeline = (
   timeline: string,
   payload: Payload<"ReframeTimeline">,
 ) => make("ReframeTimeline", id, timeline, payload);
+export const AddMusic = (id: string, timeline: string, payload: Payload<"AddMusic">) =>
+  make("AddMusic", id, timeline, payload);
+export const SetAudioMix = (id: string, timeline: string, payload: Payload<"SetAudioMix">) =>
+  make("SetAudioMix", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -459,9 +513,24 @@ function crop(
     }),
   };
 }
+const musicEnd = (c: MusicClip) =>
+  BigInt(c.timelineStartUs) + BigInt(c.outPoint) - BigInt(c.inPoint);
 function extend(snapshot: TimelineSnapshot, clip: ClipSnapshot): void {
   if (end(clip) > BigInt(snapshot.composition.durationUs))
     snapshot.composition.durationUs = String(end(clip));
+}
+/** Takes the current music bed out, with its source when nothing else uses it. */
+function removeMusic(s: TimelineSnapshot): void {
+  const trackId = s.audioMixV1?.music?.trackId,
+    track = s.tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  s.tracks = s.tracks.filter((t) => t !== track);
+  const old = new Set(track.clips.map((c) => c.sourceId)),
+    used = new Set<string | null>([
+      ...s.tracks.flatMap((t) => t.clips.map((c) => c.sourceId)),
+      ...(s.captionsV1 ?? []).map((c) => c.assetId),
+    ]);
+  s.sources = s.sources.filter((source) => !old.has(source.id) || used.has(source.id));
 }
 /** Removes one composition window from every track and closes the gap. */
 function rippleDelete(
@@ -522,6 +591,46 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const before = timeline.toSnapshot(),
     s = timeline.toSnapshot();
   switch (command.type) {
+    case "AddMusic": {
+      const { source, clips, mix } = command.payload,
+        trackId = mix.music!.trackId;
+      removeMusic(s);
+      const known = s.sources.find((v) => v.id === source.id);
+      if (known && (known.kind !== source.kind || known.durationUs !== source.durationUs))
+        throw new DomainError("Music source differs from the timeline's own.");
+      if (!known) s.sources.push(source);
+      if (clips.some((c) => musicEnd(c) > BigInt(s.composition.durationUs)))
+        throw new DomainError("Music cannot outlast the composition.");
+      s.tracks.push({
+        id: trackId,
+        timelineId: s.id,
+        kind: "audio",
+        clips: clips.map((c) => ({
+          id: c.clipId,
+          trackId,
+          kind: "audio",
+          inPoint: c.inPoint,
+          outPoint: c.outPoint,
+          timelineStartUs: c.timelineStartUs,
+          sourceId: source.id,
+          text: null,
+          componentId: null,
+          opacity: 1,
+          volumeDb: 0,
+          effects: [],
+        })),
+        transitions: [],
+      });
+      s.audioMixV1 = mix;
+      break;
+    }
+    case "SetAudioMix": {
+      const { mix } = command.payload;
+      if (mix.music?.trackId !== s.audioMixV1?.music?.trackId)
+        throw new DomainError("The mix has to keep the current music track.");
+      s.audioMixV1 = mix;
+      break;
+    }
     case "ReframeTimeline": {
       const { aspect, clips } = command.payload,
         paths = new Map(clips.map((c) => [c.clipId, c]));

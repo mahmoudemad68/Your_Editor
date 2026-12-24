@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_4.schema.json",
+  "title": "Canonical project.json 1.4.0",
+  "description": "Adds the audio mix (US-314). A document without one keeps its earlier version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.4.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "createdAt",
+        "composition",
+        "sources",
+        "tracks",
+        "audioMixV1"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "projectId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/composition"
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/source"
+          }
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track"
+          }
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/audio-mix-v1.schema.json"
+        }
+      }
+    }
+  }
+}

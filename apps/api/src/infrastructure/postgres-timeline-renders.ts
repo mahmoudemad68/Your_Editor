@@ -3,6 +3,7 @@ import {
   createUuidV7,
   isRenderProfile,
   jobId,
+  type LoudnessTarget,
   type RenderProfile,
   type Timeline,
   type UserId,
@@ -47,6 +48,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
     timeline: Timeline,
     requestId: string,
     profile: RenderProfile,
+    loudness?: LoudnessTarget,
   ): Promise<TimelineRenderSnapshot> {
     if (!this.renderVersion) throw new RenderUnavailable();
     if (requestId.length !== 36 || !/^req_[a-f0-9]{32}$/.test(requestId))
@@ -56,6 +58,7 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
       schemaVersion: 1,
       compositionId: "TimelineV1",
       profile,
+      ...(loudness ? { loudness } : {}),
       renderVersion: this.renderVersion,
       correlationId: requestId,
       props: {
