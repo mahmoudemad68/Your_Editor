@@ -16,6 +16,7 @@ import {
   deserializeProject,
   AddTimedCaption,
   ReframeTimeline,
+  SetFontRole,
   planReframe,
   proposeRangeRemoval,
   parseSubjectTrack,
@@ -311,6 +312,94 @@ test("US-310 reframe documents validate as 1.3.0 and are rejected by every older
     assert.equal(accepts(subject, d), false);
     assert.throws(() => parseSubjectTrack(d));
   }
+});
+test("US-407 font role documents validate as 1.5.0 and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(
+        new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url),
+        "utf8",
+      ),
+    );
+  const names = [
+    "project-v1_1",
+    "project-v1_3",
+    "project-v1_5",
+    "reframe-v1",
+    "edit-command",
+    "edit-command-v2",
+    "edit-command-v3",
+    "edit-command-v4",
+    "edit-command-v6",
+    "edit-history-v1_1",
+    "edit-history-v1_2",
+    "edit-history-v1_3",
+    "edit-history-v1_5",
+  ];
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    ...names.map(load),
+  ]);
+  const accepts = (name, value) => ajv.validate(load(name).$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText());
+  const project = Project.create(projectId(id(1)), "Font project", userId(id(2)), 0n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1920, height: 1080, frameRate: frameRate(25n, 1n), durationUs: 8000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+    ],
+  });
+  const command = SetFontRole(id(9), t.id, { role: "captions", fontId: id(20) });
+  valid("edit-command-v6", command);
+  for (const older of ["edit-command", "edit-command-v2", "edit-command-v3", "edit-command-v4"])
+    assert.equal(accepts(older, command), false);
+  // Captions first: the history goes from 1.1.0 to 1.5.0, and undo goes back.
+  const bus = new CommandBus(t);
+  bus.apply(captionCommand(t));
+  bus.apply(command);
+  bus.apply(SetFontRole(id(10), t.id, { role: "titles", fontId: "noto-sans-arabic" }));
+  const json = JSON.parse(serializeProject(project, bus.timeline));
+  assert.equal(json.schemaVersion, "1.5.0");
+  valid("project-v1_5", json);
+  for (const [older, schemaVersion] of [
+    ["project", 1],
+    ["project-v1_1", "1.1.0"],
+    ["project-v1_3", "1.3.0"],
+  ])
+    assert.equal(accepts(older, { ...json, schemaVersion }), false);
+  const plain = JSON.parse(serializeProject(project, t));
+  assert.equal(accepts("project-v1_5", { ...plain, schemaVersion: "1.5.0" }), false);
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    valid("edit-history-v1_5", document);
+    assert.equal(accepts("edit-history-v1_3", { ...document, schemaVersion: "1.3.0" }), false);
+  }
+  bus.undo();
+  bus.undo();
+  assert.equal(JSON.parse(serializeProject(project, bus.timeline)).schemaVersion, "1.1.0");
+  for (const mutate of [
+    (c) => (c.schemaVersion = 4),
+    (c) => (c.payload.role = "body"),
+    (c) => (c.payload.fontId = "/usr/share/fonts/evil.ttf"),
+    (c) => (c.payload.fontId = "https://example.com/font.woff2"),
+    (c) => (c.payload.fontId += "\n"),
+    (c) => (c.payload.family = "Cairo"),
+    (c) => delete c.payload.fontId,
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts("edit-command-v6", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+  for (const fontRolesV1 of [{}, { body: "cairo" }, { captions: "Cairo" }])
+    assert.equal(
+      accepts("project-v1_5", { ...json, timeline: { ...json.timeline, fontRolesV1 } }),
+      false,
+    );
 });
 function document(kind = "video") {
   const p = Project.create(projectId(id(1)), "Project", userId(id(2)), 0n);

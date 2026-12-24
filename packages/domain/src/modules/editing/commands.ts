@@ -27,13 +27,15 @@ import {
   type ReframeAspect,
   type ReframeV1,
 } from "./reframe.js";
+import { fontRole, restoreFontRoles, roleFontId, type FontRole } from "./font-roles.js";
 import {
   MAX_RANGE_REMOVALS,
   RANGE_REMOVAL_SOURCES,
   type RangeRemovalSource,
 } from "./range-removal.js";
 
-type CommandVersion = 1 | 2 | 3 | 4;
+/** 5 is reserved for the audio mix (US-314). */
+type CommandVersion = 1 | 2 | 3 | 4 | 6;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -69,6 +71,11 @@ export type EditCommand = Base &
         /** Selects the output ratio and replaces the crop path of every picture clip. */
         readonly type: "ReframeTimeline";
         readonly payload: { aspect: ReframeAspect; clips: ClipReframe[] };
+      }
+    | {
+        /** Chooses the font of one kind of text by its registry ID. */
+        readonly type: "SetFontRole";
+        readonly payload: { role: FontRole; fontId: string };
       }
     | { readonly type: "AddTimedCaption"; readonly payload: { caption: CaptionTrackV1 } }
     | {
@@ -207,6 +214,7 @@ const requestedRemovals = (value: unknown): RequestedRemoval[] => {
   return requested;
 };
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "SetFontRole") return 6;
   if (type === "ReframeTimeline") return 4;
   if (type === "RemoveRanges") return 3;
   return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
@@ -217,6 +225,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   2: "1.1.0",
   3: "1.2.0",
   4: "1.3.0",
+  6: "1.5.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -252,6 +261,15 @@ export function parseCommand(value: unknown): EditCommand {
       if (clips.length === 0 || clips.some((c) => c.reframe.aspect !== aspect))
         throw new DomainError("Reframing needs clips, and paths of its own aspect.");
       command = { ...base, type: d.type, payload: { aspect, clips } };
+      break;
+    }
+    case "SetFontRole": {
+      const p = object(d.payload, ["role", "fontId"]);
+      command = {
+        ...base,
+        type: d.type,
+        payload: { role: fontRole(p.role), fontId: roleFontId(p.fontId) },
+      };
       break;
     }
     case "AddTimedCaption": {
@@ -419,6 +437,8 @@ export const ReframeTimeline = (
   timeline: string,
   payload: Payload<"ReframeTimeline">,
 ) => make("ReframeTimeline", id, timeline, payload);
+export const SetFontRole = (id: string, timeline: string, payload: Payload<"SetFontRole">) =>
+  make("SetFontRole", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -539,6 +559,11 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
         }
       }
       if (paths.size) throw new DomainError("Reframing refers to a missing picture clip.");
+      break;
+    }
+    case "SetFontRole": {
+      const { role, fontId } = command.payload;
+      s.fontRolesV1 = restoreFontRoles({ ...s.fontRolesV1, [role]: fontId });
       break;
     }
     case "AddTimedCaption": {
