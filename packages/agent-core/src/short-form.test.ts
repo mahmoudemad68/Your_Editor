@@ -534,6 +534,7 @@ test("a restarted run keeps its plan and never repeats a committed step", async 
 test("a timeline or a run that cannot be used stops before a model call", async (t) => {
   for (const [name, change, options, stop] of [
     ["more than one clip", {}, { extraClip: true }, "CAPABILITY_UNAVAILABLE"],
+    ["a clip with a zoom", {}, { zoomed: true }, "CAPABILITY_UNAVAILABLE"],
     ["no evidence reader", {}, { evidence: null }, "CAPABILITY_UNAVAILABLE"],
     ["no transcript", {}, { transcript: "missing" }, "ANALYSIS_UNAVAILABLE"],
     [

@@ -9,5 +9,7 @@ export * from "./highlights.js";
 export * from "./reframe.js";
 export * from "./reframe-path.js";
 export * from "./subject-track.js";
+export * from "./zoom.js";
+export * from "./zoom-plan.js";
 export * from "./range-removal.js";
 export * from "./range-removal-command.js";

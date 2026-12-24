@@ -26,6 +26,7 @@ import {
 import { PostgresToolAuthority } from "./infrastructure/postgres.js";
 import { registerReframeTool } from "./reframe-tool.js";
 import { ToolRegistry } from "./registry.js";
+import type { SubjectTrackReader } from "./subject-evidence.js";
 import {
   MAX_RUN_ARGUMENT_BYTES,
   RUN_PERMISSIONS,
@@ -36,6 +37,7 @@ import {
 import { MemoryAudit, manifest, tool } from "./test-support.js";
 import { REVIEWED_TOOLS } from "./tool-surface.js";
 import { ToolError, contentHash } from "./validation.js";
+import { registerZoomTool } from "./zoom-tool.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const [owner, project, timelineId, run] = [id(1), id(2), id(3), id(4)] as const;
@@ -92,7 +94,7 @@ const registry = registerHighlightTools(
   ports,
   evidence,
 );
-registerReframeTool(registry, ports, {
+const tracks: SubjectTrackReader = {
   async read(_project, assetId, sourceSha256) {
     ports.evidenceReads++;
     const box = { atUs: "0", x: 1500, y: 100, width: 200, height: 200, confidence: 0.9 };
@@ -111,7 +113,9 @@ registerReframeTool(registry, ports, {
       },
     };
   },
-});
+};
+registerReframeTool(registry, ports, tracks);
+registerZoomTool(registry, ports, tracks);
 registry.register(
   manifest({
     name: "system.shell",
@@ -269,6 +273,27 @@ const reframe = (...assets: string[]): ToolCall => ({
     })),
   },
 });
+const zoom = (
+  clipId: string,
+  subject: string | null,
+  change: Record<string, unknown> = {},
+): ToolCall => ({
+  ...trim,
+  name: "editing.add-zoom",
+  input: {
+    clipId,
+    startUs: "200000",
+    endUs: "1800000",
+    easeInUs: "400000",
+    easeOutUs: "400000",
+    easing: "ease-in-out",
+    intensity: 1.5,
+    subjects: subject
+      ? [{ assetId: subject, sourceSha256: "a".repeat(64), trackSha256: "b".repeat(64) }]
+      : [],
+    ...change,
+  },
+});
 const concat = (...assets: string[]): ToolCall => ({
   ...trim,
   name: "editing.concat-clips",
@@ -352,6 +377,14 @@ test("control: a reframe runs when every picture clip belongs to the run", async
   );
   const { commands } = await w.guard.executeWithIdentity(execution, reframe(ownAsset));
   assert.equal(commands[0]!.type, "ReframeTimeline");
+  assert.deepEqual(w.rejections, []);
+});
+
+test("control: a zoom on a clip of the run runs next to clips outside the run", async () => {
+  const w = world(),
+    { commands } = await w.guard.executeWithIdentity(execution, zoom(ownClip, ownAsset));
+  assert.equal(commands[0]!.type, "AddZoom");
+  assert.equal(w.effects().evidenceReads, 1);
   assert.deepEqual(w.rejections, []);
 });
 
@@ -504,6 +537,12 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       code: "denied",
       grant: { assetIds: [ownAsset, otherOwnAsset, foreignAsset] },
     },
+    ...[
+      ["zoom on a clip from another project", zoom(foreignClip, null)],
+      ["zoom on a clip outside the run", zoom(unlistedClip, null)],
+      ["zoom with a subject from another project", zoom(ownClip, foreignAsset)],
+      ["zoom with a subject outside the run", zoom(ownClip, otherOwnAsset)],
+    ].map(([name, call]) => ({ name: name as string, call, code: "denied" })),
     { name: "other project", call: { ...trim, projectId: otherProject }, code: "denied" },
     {
       name: "other project as the resource",
@@ -545,6 +584,21 @@ test("US-307: a highlight call can rank units but cannot state a time, a text or
     ["too many scores", highlight({ scores: Array.from({ length: 241 }, () => unitScore) })],
   ] as const)
     await t.test(name, () => assertInert({ name, call, code: "invalid_input" }));
+});
+
+test("US-311: a zoom call cannot state a window, leave the closed easings or exceed the scale", async (t) => {
+  for (const [name, change] of [
+    ["chosen window", { window: { x: 0, y: 0, size: 1000 } }],
+    ["easing outside the set", { easing: "cubic-bezier(0,9,1,9)" }],
+    ["intensity above the scale", { intensity: 1000 }],
+    ["intensity below the scale", { intensity: 0.5 }],
+    ["numeric time", { startUs: 200000 }],
+    ["point outside the frame", { point: { xPermille: 1001, yPermille: 0 } }],
+    ["inline track", { subjects: [{ track: {} }] }],
+  ] as const)
+    await t.test(name, () =>
+      assertInert({ name, call: zoom(ownClip, null, change), code: "invalid_input" }),
+    );
 });
 
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
@@ -620,6 +674,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
     ],
     ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
     ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
+    ["zoom with a foreign subject", zoom(ownClip, foreignAsset)],
   ];
   // Every reviewed tool that takes an asset has a case.
   assert.deepEqual(
@@ -680,6 +735,8 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: trimWith({ clipId: value }), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ startUs: value }), code: "invalid_input" });
       await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
+      await assertInert({ name, call: zoom(ownClip, value), code: "invalid_input" });
+      await assertInert({ name, call: zoom(value, null), code: "invalid_input" });
       await assertInert({
         name,
         call: { ...crop, resource: { kind: "asset", id: value } },

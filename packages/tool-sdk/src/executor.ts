@@ -511,6 +511,15 @@ export async function validateCommands(
         ["project.read", "asset.read", "analysis.read"],
       );
     }
+    if (command.type === "AddZoom") {
+      const clips = timeline.tracks.flatMap((t) => t.clips),
+        source = clips.find((c) => c.id === command.payload.clipId)?.sourceId;
+      if (!source) throw new ToolError("invalid_commands");
+      await authority.authorize({ ...call, resource: { kind: "asset", id: source } }, [
+        "project.read",
+        "asset.read",
+      ]);
+    }
     if (command.type === "ReframeTimeline") {
       // It changes every picture clip, so an asset that lost access during the run blocks it.
       const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");

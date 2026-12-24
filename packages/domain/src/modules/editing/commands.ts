@@ -27,13 +27,15 @@ import {
   type ReframeAspect,
   type ReframeV1,
 } from "./reframe.js";
+import { restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
 import {
   MAX_RANGE_REMOVALS,
   RANGE_REMOVAL_SOURCES,
   type RangeRemovalSource,
 } from "./range-removal.js";
 
-type CommandVersion = 1 | 2 | 3 | 4;
+/** 5 belongs to the audio mix commands (US-314). */
+type CommandVersion = 1 | 2 | 3 | 4 | 6;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -65,6 +67,11 @@ export interface RangeRemoval {
 }
 export type EditCommand = Base &
   (
+    | {
+        /** Adds one zoom to a picture clip. The clip keeps its other zooms and its crop path. */
+        readonly type: "AddZoom";
+        readonly payload: { clipId: string; effectId: string; zoom: ZoomV1 };
+      }
     | {
         /** Selects the output ratio and replaces the crop path of every picture clip. */
         readonly type: "ReframeTimeline";
@@ -207,6 +214,7 @@ const requestedRemovals = (value: unknown): RequestedRemoval[] => {
   return requested;
 };
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddZoom") return 6;
   if (type === "ReframeTimeline") return 4;
   if (type === "RemoveRanges") return 3;
   return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
@@ -217,6 +225,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   2: "1.1.0",
   3: "1.2.0",
   4: "1.3.0",
+  6: "1.5.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -237,6 +246,15 @@ export function parseCommand(value: unknown): EditCommand {
   };
   let command: EditCommand;
   switch (d.type) {
+    case "AddZoom": {
+      const p = object(d.payload, ["clipId", "effectId", "zoom"]);
+      command = {
+        ...base,
+        type: d.type,
+        payload: { clipId: id(p.clipId), effectId: id(p.effectId), zoom: restoreZoom(p.zoom) },
+      };
+      break;
+    }
     case "ReframeTimeline": {
       const p = object(d.payload, ["aspect", "clips"]),
         aspect = reframeAspect(p.aspect);
@@ -335,6 +353,8 @@ export function parseCommand(value: unknown): EditCommand {
       const clip = Clip.restore(p.clip).toSnapshot();
       if (clip.effects.some((e) => e.kind === "reframe"))
         throw new DomainError("Reframe paths enter a timeline only through ReframeTimeline.");
+      if (clip.effects.some((e) => e.kind === "zoom"))
+        throw new DomainError("Zooms enter a timeline only through AddZoom.");
       command = { ...base, type: d.type, payload: { clip } };
       break;
     }
@@ -419,6 +439,8 @@ export const ReframeTimeline = (
   timeline: string,
   payload: Payload<"ReframeTimeline">,
 ) => make("ReframeTimeline", id, timeline, payload);
+export const AddZoom = (id: string, timeline: string, payload: Payload<"AddZoom">) =>
+  make("AddZoom", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -522,9 +544,20 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const before = timeline.toSnapshot(),
     s = timeline.toSnapshot();
   switch (command.type) {
+    case "AddZoom": {
+      const { clipId, effectId, zoom } = command.payload,
+        { clip } = locate(s, clipId);
+      if (BigInt(zoom.startUs) < BigInt(clip.inPoint) || BigInt(zoom.endUs) > BigInt(clip.outPoint))
+        throw new DomainError("Zoom is outside the source range of its clip.");
+      clip.effects.push({ id: effectId, clipId, kind: "zoom", value: zoom });
+      break;
+    }
     case "ReframeTimeline": {
       const { aspect, clips } = command.payload,
         paths = new Map(clips.map((c) => [c.clipId, c]));
+      // A zoom was planned for what the old frame shows, so in a new one it could cut the subject.
+      if (s.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.kind === "zoom"))))
+        throw new DomainError("Reframe the timeline before adding zooms.");
       Object.assign(s.composition, REFRAME_ASPECTS[aspect]);
       for (const track of s.tracks) {
         if (track.kind !== "video" && track.kind !== "overlay") continue;
@@ -634,6 +667,13 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       break;
     }
   }
+  // Only now: a cut names the effects of the original clips, also the ones it leaves unused.
+  const shown = (clip: ClipSnapshot) => (e: ClipSnapshot["effects"][number]) =>
+    e.kind !== "zoom" || zoomOverlaps(e.value, clip.inPoint, clip.outPoint);
+  for (const track of s.tracks)
+    track.clips = track.clips.map((c) =>
+      c.effects.every(shown(c)) ? c : { ...c, effects: c.effects.filter(shown(c)) },
+    );
   // Construct everything before returning or updating a bus: failures cannot publish partial state.
   const result = Timeline.restore(s);
   return Object.freeze({

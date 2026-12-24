@@ -4,6 +4,7 @@ import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { highlightToolManifest, registerHighlightTools } from "./highlight-tools.js";
 import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
+import { registerZoomTool, zoomToolManifest } from "./zoom-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
 import { authority, manifest, tool } from "./test-support.js";
 import {
@@ -19,20 +20,13 @@ const evidence = {
     throw new Error("not used");
   },
 };
-const shipped = () =>
-  registerReframeTool(
-    registerHighlightTools(
-      registerCaptionTools(
-        registerEditingTools(new ToolRegistry(), authority),
-        authority,
-        evidence,
-      ),
-      authority,
-      evidence,
-    ),
-    authority,
-    evidence,
-  );
+const shipped = () => {
+  const registry = registerEditingTools(new ToolRegistry(), authority);
+  registerCaptionTools(registry, authority, evidence);
+  registerHighlightTools(registry, authority, evidence);
+  registerReframeTool(registry, authority, evidence);
+  return registerZoomTool(registry, authority, evidence);
+};
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
   registry.register(m, { mode: "in-process", tool: implementation });
@@ -59,7 +53,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
     registry.discover().length,
     editingToolManifests().length +
       captionToolManifests().length +
-      [highlightToolManifest(), reframeToolManifest()].length,
+      [highlightToolManifest(), reframeToolManifest(), zoomToolManifest()].length,
   );
 });
 

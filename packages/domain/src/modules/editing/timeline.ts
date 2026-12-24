@@ -34,6 +34,7 @@ import {
   restoreReframe,
   type ReframeV1,
 } from "./reframe.js";
+import { MAX_TIMELINE_ZOOMS, restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
 
 export const trackKinds = Object.freeze([
   "video",
@@ -68,7 +69,9 @@ type EffectParameters =
   | { kind: "opacity"; value: number }
   | { kind: "gain"; value: number }
   /** Keyframed crop path (US-310). Needs project, log and history version 1.3.0. */
-  | { kind: "reframe"; value: ReframeV1 };
+  | { kind: "reframe"; value: ReframeV1 }
+  /** Zoom or punch-in (US-311). Needs project, log and history version 1.5.0. */
+  | { kind: "zoom"; value: ZoomV1 };
 export interface TransitionSnapshot {
   id: string;
   fromClipId: string;
@@ -116,30 +119,36 @@ export class Effect {
   readonly id: EffectId;
   readonly clipId: ClipId;
   readonly kind: EffectSnapshot["kind"];
-  readonly value: number | ReframeV1;
+  readonly value: EffectSnapshot["value"];
   constructor(
     id: string,
     clip: string,
     kind: EffectSnapshot["kind"] = "opacity",
-    value: number | ReframeV1 = 1,
+    value: EffectSnapshot["value"] = 1,
   ) {
     this.id = effectId(id);
     this.clipId = clipId(clip);
-    if (kind !== "opacity" && kind !== "gain" && kind !== "reframe")
+    if (kind !== "opacity" && kind !== "gain" && kind !== "reframe" && kind !== "zoom")
       throw new DomainError("Unsupported effect kind.");
     this.kind = kind;
     this.value =
       kind === "reframe"
         ? freeze(restoreReframe(value))
-        : numeric(value, kind === "opacity" ? 0 : -60, kind === "opacity" ? 1 : 12);
+        : kind === "zoom"
+          ? freeze(restoreZoom(value))
+          : numeric(value, kind === "opacity" ? 0 : -60, kind === "opacity" ? 1 : 12);
     Object.freeze(this);
   }
   static create(id: EffectId, clip: ClipId): Effect {
     return new Effect(id, clip);
   }
-  /** The crop path, or null for a scalar effect. */
+  /** The crop path, or null for another effect. */
   get reframe(): ReframeV1 | null {
-    return typeof this.value === "number" ? null : this.value;
+    return this.kind === "reframe" ? (this.value as ReframeV1) : null;
+  }
+  /** The zoom, or null for another effect. */
+  get zoom(): ZoomV1 | null {
+    return this.kind === "zoom" ? (this.value as ZoomV1) : null;
   }
   toSnapshot(): EffectSnapshot {
     return {
@@ -251,6 +260,15 @@ export class Clip {
       paths.some((path) => !reframeCovers(path, this.inPoint, this.outPoint))
     )
       throw new DomainError("A picture clip takes one reframe path that covers its source range.");
+    const zooms = this.effects.flatMap((effect) => effect.zoom ?? []);
+    if (
+      (zooms.length && this.kind !== "video" && this.kind !== "overlay") ||
+      zooms.some((zoom) => !zoomOverlaps(zoom, this.inPoint, this.outPoint)) ||
+      zooms
+        .sort((a, b) => Number(BigInt(a.startUs) - BigInt(b.startUs)))
+        .some((zoom, i) => i > 0 && zoomOverlaps(zoom, zooms[i - 1]!.startUs, zooms[i - 1]!.endUs))
+    )
+      throw new DomainError("Zooms need a picture clip that shows them, one at a time.");
     Object.freeze(this);
   }
   get durationUs(): Microseconds {
@@ -485,6 +503,8 @@ export class Track {
     );
   }
 }
+const zoomCount = (tracks: readonly Track[]) =>
+  tracks.flatMap((t) => t.clips.flatMap((c) => c.effects.filter((e) => e.zoom))).length;
 export interface TimelineOptions {
   captionsV1?: readonly CaptionTrackV1[];
   composition?: Composition;
@@ -568,6 +588,8 @@ export class Timeline {
       })
     )
       throw new DomainError("Reframe paths exceed their bound or differ from the composition.");
+    if (zoomCount(this.tracks) > MAX_TIMELINE_ZOOMS)
+      throw new DomainError("Zooms exceed their explicit bound.");
     const ids: string[] = [this.id];
     for (const track of this.tracks) {
       ids.push(track.id);
@@ -673,11 +695,13 @@ export class Timeline {
  * Version of every document that carries a timeline snapshot. 1.2.0 is only needed by logs and
  * histories with range removals (US-309): a project keeps the result, not the command.
  */
-export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0" | "1.3.0";
-/** Oldest first. Only the order counts, so numbers may be missing. */
-const documentVersions: readonly unknown[] = [1, "1.1.0", "1.2.0", "1.3.0"];
-/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing. */
+export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.5.0";
+/** Oldest first. Only the order counts, so numbers may be missing: 1.4.0 is the audio mix (US-314). */
+const documentVersions: readonly unknown[] = [1, "1.1.0", "1.2.0", "1.3.0", "1.5.0"];
+/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing,
+ * 1.5.0 for a zoom. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (zoomCount(timeline.tracks)) return "1.5.0";
   if (timeline.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.reframe))))
     return "1.3.0";
   return timeline.captionsV1.length ? "1.1.0" : 1;
