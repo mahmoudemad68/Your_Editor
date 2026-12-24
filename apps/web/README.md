@@ -69,7 +69,7 @@ Inspection stays pending until a worker records it. Automatic inspection is US-1
 
 Leaving the page aborts the browser hash and the direct PUT. Begin and Complete may already have been accepted by the API. Cancelling those browser requests does not delete the stored object and does not retry Complete, because a successful Complete may already have recorded the MediaAsset.
 
-SeaweedFS accepts the signed PUT preflight for `content-type`, `x-amz-checksum-sha256`, and `if-none-match`. A production S3 bucket needs an explicit CORS rule for those headers and PUT. Font previews need GET for the same origin. The local and staging gateway allows the origins in `AUTH_TRUSTED_ORIGINS`. CORS does not make objects public. Anonymous reads stay denied.
+SeaweedFS accepts the signed PUT preflight for `content-type`, `x-amz-checksum-sha256`, and `if-none-match`. A production S3 bucket needs an explicit CORS rule for those headers and PUT. Font previews need GET for the same origin. The local and staging gateway allows only the origins in `AUTH_TRUSTED_ORIGINS`. For local development, open the app at a listed address: with the default list, uploads and font previews work at `http://localhost:3000` and fail at `http://127.0.0.1:3000`. To use another address, add it to the list and recreate the `api` and `seaweed-s3` containers. CORS does not make objects public. Anonymous reads stay denied.
 
 Pages have the policy `font-src 'self' <origin of S3_PUBLIC_ENDPOINT>`. Set `S3_PUBLIC_ENDPOINT` for the web app to the same value as for the API. Without it uploads work, and font previews do not load.
 

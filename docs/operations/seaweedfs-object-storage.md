@@ -128,7 +128,8 @@ The gateway answers CORS requests for the origins in `AUTH_TRUSTED_ORIGINS` only
 (`-allowedOrigins` in `compose.yaml`). Without that option SeaweedFS allows every
 origin. The list is separated by commas without spaces. A web address that is missing from it cannot
 upload and cannot load font previews, for example `http://127.0.0.1:3000` when
-only `http://localhost:3000` is listed. For these origins the gateway supports
+only `http://localhost:3000` is listed. Do not put `*` in the list: the gateway
+would allow every origin again. For these origins the gateway supports
 OPTIONS, PUT and GET, and exposes ETag. A CORS rule set on the bucket replaces
 this list for that bucket. Do not broaden bucket access. Presigned requests and
 CORS do not grant anonymous GET. Operational/integration tests retain anonymous
