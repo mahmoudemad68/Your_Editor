@@ -94,7 +94,15 @@ export class FontsController {
     description: "The font was refused. The upload was discarded.",
   })
   @ApiResponse({ status: 502, description: "Object storage is unavailable." })
-  @ApiResponse({ status: 503, description: "Font validation is busy. Repeat the request." })
+  @ApiResponse({
+    status: 429,
+    description: "The account asked for too many validations. Retry-After has the seconds.",
+  })
+  @ApiResponse({
+    status: 503,
+    description:
+      "Font validation is busy or ran out of time. The upload is kept: repeat the request after the seconds in Retry-After.",
+  })
   async complete(
     @Param("projectId") project: string,
     @Body() body: CompleteFontBody,

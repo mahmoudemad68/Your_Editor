@@ -27,8 +27,22 @@ returns the font that is already registered, with its current tags. Failures:
 - 409: the stored object is missing or does not match the declaration.
 - 422: the font was refused. The body is `{statusCode, message, code}`; the codes and messages are
   `FONT_REJECTION_MESSAGES` in `packages/domain/src/modules/assets/font.ts`. The upload is deleted.
-- 503: no validation slot is free for this account, or the validation passed its deadline. Neither is
-  a verdict on the font. The upload is kept, so the request can be repeated.
+- 429: the account asked for more than 40 validations in one minute, over all its Projects. The
+  upload was not read.
+- 503: no waiting place is free, none was reached within 30 seconds, or the validation passed its
+  deadline. None is a verdict on the font. After a deadline, the same account cannot validate the same
+  file for 60 seconds; then the next request is one new attempt.
+
+A 429 and a 503 have `Retry-After` in seconds. The upload is kept, so the request can be repeated.
+
+The web app does not show these errors yet. US-408 maps `code` to its own copy. Proposed copy for the
+two codes of the static profile:
+
+- `variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
+  weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
+- `style_attributes_unsupported`: "Fonts with style axes (a STAT table) are not supported. Upload a
+  static font without them." / "الخطوط التي تحتوي على محاور أنماط (جدول STAT) غير مدعومة. ارفع خطًا
+  ثابتًا بدونها."
 
 The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
 sets `Content-Length` itself.
@@ -38,8 +52,8 @@ If the signed PUT answers 412, the same file is already waiting. Call `complete`
 ## Font fields
 
 - `family`: typographic family (name ID 16), else family (name ID 1).
-- `weights`: CSS weights. A static font has one. A variable font lists every hundred that its
-  `wght` axis reaches; one file covers them all.
+- `weights`: CSS weights. A static font has one, so every uploaded font has one. A variable default
+  font lists every hundred that its `wght` axis reaches; one file covers them all.
 - `styles`: `normal`, `italic`, `oblique`. A `slnt` or `ital` axis adds the style it reaches.
 - `scripts`: ISO 15924 codes from the character map. A script counts only when the font maps every
   letter of its basic alphabet to a real glyph. Fonts that map most letters to one placeholder
@@ -73,35 +87,79 @@ completed stays in quarantine, as an uncompleted single-PUT media upload does.
    declared size as a hard output limit and must fill it exactly. Only then does the decoder run.
 3. Container: at most 64 tables, in order, aligned, inside the file, listed once, not overlapping,
    each matching its checksum.
-4. Required tables, names, axes and character map are read with bounds checks. Limits come before the
+4. The font is static (see below).
+5. Required tables, names, axes and character map are read with bounds checks. Limits come before the
    work: 4,096 name records with 1 MiB of text in total, 64 character map encodings, and 2,228,224
-   mapped characters over all of them.
-5. Every glyph outline is walked. The font has TrueType or CFF outlines, not both.
+   visits to mapped characters and variation selectors. Each encoding pays for its subtable, also
+   when it shares it, and a selector counts even when it maps nothing.
+6. Every glyph outline is walked. The font has TrueType or CFF outlines, not both.
    - TrueType: glyph offsets stay in order. Contour ends rise. Instructions, flags and coordinates
      fit the glyph. Component glyphs exist and never form a loop. A composite is at most 16 levels
      deep and expands to at most 1,024 components and 65,535 points.
    - CFF and CFF2: every charstring is executed without drawing. Operand counts, the stack,
-     subroutine calls (10 deep), hint masks and variation blends must be valid. A font can execute
-     at most 16,777,216 operators and numbers. `div` is the only arithmetic operator accepted.
-6. HarfBuzz parses the tables and writes a new font. Only 28 known tables are kept. TrueType
-   bytecode, SVG, bitmaps, AAT tables, signatures and unknown tables are dropped. A required or
-   `fvar` table, or a layout table with lookups, that HarfBuzz cannot parse refuses the font.
-7. The new font passes steps 3 to 5 again, and each glyph has as many contours as before, so a glyph
+     subroutine calls (10 deep) and hint masks must be valid. A font can execute at most 16,777,216
+     operators and numbers. `div` is the only arithmetic operator accepted.
+7. HarfBuzz parses the tables and writes a new font. Only 27 known tables are kept. TrueType
+   bytecode, SVG, bitmaps, AAT tables, `STAT`, signatures and unknown tables are dropped. A required
+   table, or a layout table with lookups, that HarfBuzz cannot parse refuses the font.
+8. The new font passes steps 3 to 6 again, and each glyph has as many contours as before, so a glyph
    that HarfBuzz emptied refuses the font. The metadata is read from the new font.
 
-HarfBuzz copies the deltas in `gvar` without checking each one, and an accented CFF glyph (`endchar`
-with four operands) can name a character that the font does not have.
+An accented CFF glyph (`endchar` with four operands) can name a character that the font does not have.
+
+### Static fonts only
+
+An uploaded font must be static. HarfBuzz copies variation data without a full check, and damaged
+data makes every glyph fail at any weight but the default, so an upload with variation data is
+refused with `variable_font_unsupported`, damaged or not. This holds without an `fvar` table too:
+
+- any `fvar`, `gvar`, `avar`, `cvar`, `HVAR`, `VVAR`, `MVAR` or `VARC` table;
+- a variation offset in `GDEF`, `GSUB`, `GPOS`, `BASE` or `COLR`;
+- a variation store, `vsindex` or `blend` in `CFF2`.
+
+A `STAT` table with style axes or axis values is refused with `style_attributes_unsupported`. One
+without them is dropped. This also refuses some truly static fonts: tools that cut a static instance
+from a variable font often leave its `STAT` in place. A static file that a tool made by only deleting
+the tables above, and that still has a variation offset, is refused too.
+
+The one exception is a file with the SHA-256 of a default font below. Those four are variable,
+reviewed and pinned, and the API and the render worker serve their original bytes. An upload of
+exactly those bytes is accepted and lists all its weights. A name proves nothing: the same font as
+WOFF2, or with one changed byte, is refused.
+
+### Work limits and fairness
 
 Each validation runs in its own thread with no environment, a 128 MiB JavaScript heap and a
-10-second deadline. HarfBuzz is a WebAssembly module with no imports and a fixed 65 MiB memory, so a
-fault in it cannot reach the process, files or the network. Two validations run at once and eight
-wait. One account runs one at a time and has at most two waiting. Chromium's own OpenType Sanitizer still checks each font it loads.
+10-second deadline. At the deadline the thread is terminated, which also stops WebAssembly, and its
+slot is free again. HarfBuzz is a WebAssembly module with no imports and a fixed 65 MiB memory, so a
+fault in it cannot reach the process, files or the network. Threads share its compiled code only.
+
+- Two validations run at once, at most one of them for one account.
+- Accounts take turns. The next slot goes to the waiting account that used the least slot time lately;
+  used time counts half after 30 seconds. With fonts of equal cost this is a round robin. A round
+  robin that counts requests would give an account with slow fonts more time than one with quick fonts.
+- 32 accounts can run or wait at once, and each can have two requests waiting. An account's extra
+  requests never take the place of another account's first request.
+- Only a reference waits. The upload is read when its turn comes, so at most two are read at once. A
+  read that takes over 10 seconds gives 502.
+
+These counts are in the memory of one API process. Two API replicas each allow the full amount and
+forget it on a restart; a service-wide limit needs shared state. More than 32 hostile accounts at
+once can still fill the waiting places, and registration is open. A font that reaches the deadline
+by a way that the limits do not know holds a slot for 10 seconds, and a changed copy of it is not in
+the cooldown.
+
+`tools/benchmarks/fonts/fairness.mjs` measures this: ten normal accounts, each with one upload every
+two seconds, alone and then beside four accounts that keep slow fonts waiting. It needs no service.
+
+Chromium's own OpenType Sanitizer still checks each font it loads.
 
 ## Dependency decision
 
-The roadmap names the OpenType Sanitizer (OTS). It has no maintained npm or WebAssembly package, and
-building it would add a native binary. The approved alternative is a full parse with strict limits
-and re-serialization:
+The story text of US-406 names the OpenType Sanitizer (OTS). The implementation does not use it. OTS
+has no maintained npm or WebAssembly package, and building it would add a native binary. HarfBuzz and
+the validation above are used instead: a full parse with strict limits and re-serialization, with no
+new native dependency.
 
 | Package            | License | Use                                                                  |
 | ------------------ | ------- | -------------------------------------------------------------------- |
@@ -115,7 +173,7 @@ sandbox and the limits above contain that class of fault.
 
 `harfbuzzjs` is released by the HarfBuzz project, most recently in October 2026. `wawoff2` is stable
 but quiet: its last release is from January 2022. It is used widely, and its output is still treated
-as hostile and goes through steps 3 to 7. `woff2-encoder` wraps the same decoder and had a stable
+as hostile and goes through steps 3 to 8. `woff2-encoder` wraps the same decoder and had a stable
 release in 2025, but it is ESM only and the repository's dependency check cannot resolve it.
 `fontkit` and `opentype.js` do not write back a complete font with its layout and variation tables.
 

@@ -1,10 +1,13 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createServer, type RequestListener } from "node:http";
+import { type AddressInfo } from "node:net";
 import { test } from "node:test";
 import { instant, Project, projectId, userId } from "@editagent/domain";
 import { BUNDLED_FONTS, FontValidator, readBundledFont } from "@editagent/font-core";
 import {
+  FONT_VALIDATIONS_PER_MINUTE,
   FontInspectionBusy,
   type FontInspector,
   FontRegistry,
@@ -14,6 +17,7 @@ import { InMemoryFontRepository } from "./application/in-memory-fonts.js";
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "./application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
+import { UploadObjectMismatch } from "./application/upload-errors.js";
 import { createApiApplication } from "./create-api-application.js";
 import {
   bundledFonts,
@@ -42,18 +46,23 @@ const declare = (bytes: Uint8Array) => ({
   sha256: sha256(bytes),
 });
 
-async function setup(inspector: FontInspector = new ThreadFontInspector()) {
+async function setup(
+  inspector: FontInspector = new ThreadFontInspector(),
+  clock = { now: () => NOW },
+) {
   const projects = new InMemoryProjectRepository();
   const objects = new MemoryObjectStorage();
   const fonts = new InMemoryFontRepository();
-  const clock = { now: () => NOW };
   await projects.save(
     Project.create(PROJECT, "Launch", OWNER, NOW)
       .grantMembership(OWNER, EDITOR, "editor", NOW)
       .grantMembership(OWNER, VIEWER, "viewer", NOW),
     null,
   );
-  await projects.save(Project.create(OTHER, "Other", STRANGER, NOW), null);
+  await projects.save(
+    Project.create(OTHER, "Other", STRANGER, NOW).grantMembership(STRANGER, EDITOR, "editor", NOW),
+    null,
+  );
   const app = await createApiApplication(
     {
       projects,
@@ -99,7 +108,11 @@ async function setup(inspector: FontInspector = new ThreadFontInspector()) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    return { status: response.status, body: (await response.json()) as T };
+    return {
+      status: response.status,
+      body: (await response.json()) as T,
+      retryAfter: response.headers.get("retry-after"),
+    };
   };
   /** Declares the font, then stores it the way the browser's signed PUT does. */
   const upload = async (bytes: Uint8Array, project: string = PROJECT, actor: string = OWNER) => {
@@ -175,9 +188,16 @@ test("a malformed font gets 422 and leaves nothing to list, sign or render", asy
     const font = await cairo();
     const damaged = Buffer.from(font);
     damaged[damaged.length - 5]! ^= 0xff;
+    // One changed byte in `head` that no table checksum covers. Not the pinned release now.
+    const variable = Buffer.from(font);
+    const head = Array.from({ length: font.readUInt16BE(4) }, (_, index) => 12 + index * 16).find(
+      (record) => font.toString("latin1", record, record + 4) === "head",
+    )!;
+    variable[font.readUInt32BE(head + 8) + 8]! ^= 1;
     for (const [bytes, code] of [
       [font.subarray(0, font.length >> 1), "malformed_font"],
       [damaged, "checksum_mismatch"],
+      [variable, "variable_font_unsupported"],
       [Buffer.from("<html><script>alert(1)</script></html>"), "unsupported_format"],
     ] as const) {
       await upload(bytes);
@@ -279,9 +299,10 @@ test("declarations and stored objects that do not match are refused before valid
   const inspected: string[] = [];
   const { objects, call, upload, close } = await setup({
     validator: "test",
-    async inspect(_bytes, _format, account): Promise<InspectedFont> {
+    async inspect(upload, account): Promise<InspectedFont> {
+      await upload.read();
       inspected.push(account);
-      throw new FontInspectionBusy();
+      throw new FontInspectionBusy(5);
     },
   });
   try {
@@ -316,7 +337,9 @@ test("declarations and stored objects that do not match are refused before valid
 
     // A busy validator keeps the upload, so the same request can be repeated.
     await upload(bytes);
-    assert.equal((await complete()).status, 503);
+    const busy = await complete();
+    assert.equal(busy.status, 503);
+    assert.equal(busy.retryAfter, "5");
     // Validation slots are shared fairly between accounts.
     assert.deepEqual(inspected, [OWNER]);
     assert.ok(objects.objects.has(key));
@@ -325,17 +348,105 @@ test("declarations and stored objects that do not match are refused before valid
   }
 });
 
-test("a validation that runs out of time keeps the upload and can be repeated", async () => {
-  const slow = new ThreadFontInspector(new FontValidator({ timeoutMs: 1 }));
+test("a validation that runs out of time keeps the upload and rests before a retry", async () => {
+  const slow = new ThreadFontInspector(new FontValidator({ timeoutMs: 1, cooldownMs: 60_000 }));
   const { objects, fonts, call, upload, close } = await setup(slow);
   try {
     const bytes = await cairo();
     const key = await upload(bytes);
-    const refused = await call(OWNER, "POST", `${PROJECT}/fonts/uploads/complete`, declare(bytes));
-    assert.equal(refused.status, 503);
-    assert.equal(refused.body["code"], undefined);
+    let reads = 0;
+    const read = objects.readFontUpload.bind(objects);
+    objects.readFontUpload = async (...args) => {
+      reads++;
+      return read(...args);
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const refused = await call(
+        OWNER,
+        "POST",
+        `${PROJECT}/fonts/uploads/complete`,
+        declare(bytes),
+      );
+      assert.equal(refused.status, 503);
+      const wait = Number(refused.retryAfter);
+      assert.ok(wait > 0 && wait <= 60, String(refused.retryAfter));
+      // It is not a verdict on the font.
+      assert.equal(refused.body["code"], undefined);
+      assert.ok(objects.objects.has(key));
+      assert.equal(fonts.rows.size, 0);
+    }
+    // The upload was read and validated once.
+    assert.equal(reads, 1);
+  } finally {
+    await close();
+  }
+});
+
+test("one account has one validation budget for all its Projects", async () => {
+  let now = NOW;
+  const { objects, call, upload, close } = await setup(new ThreadFontInspector(), {
+    now: () => now,
+  });
+  try {
+    let reads = 0;
+    const read = objects.readFontUpload.bind(objects);
+    objects.readFontUpload = async (...args) => {
+      reads++;
+      return read(...args);
+    };
+    const bytes = Buffer.from("not a font");
+    const complete = (actor: string, project: string) =>
+      call(actor, "POST", `${project}/fonts/uploads/complete`, declare(bytes));
+    for (let request = 0; request < FONT_VALIDATIONS_PER_MINUTE; request++)
+      assert.equal((await complete(EDITOR, request % 2 === 0 ? PROJECT : OTHER)).status, 409);
+    assert.equal(reads, FONT_VALIDATIONS_PER_MINUTE);
+
+    const key = await upload(bytes, PROJECT, EDITOR);
+    now = instant(NOW + 15_000n);
+    for (const project of [PROJECT, OTHER]) {
+      const refused = await complete(EDITOR, project);
+      assert.equal(refused.status, 429);
+      assert.equal(refused.retryAfter, "45");
+    }
+    // Nothing was read, and the upload waits.
+    assert.equal(reads, FONT_VALIDATIONS_PER_MINUTE);
     assert.ok(objects.objects.has(key));
-    assert.equal(fonts.rows.size, 0);
+    // Another account of the same Project has its own budget, and the first one gets a new one.
+    assert.equal((await complete(OWNER, PROJECT)).status, 422);
+    now = instant(NOW + 60_000n);
+    assert.equal((await complete(EDITOR, PROJECT)).status, 409);
+  } finally {
+    await close();
+  }
+});
+
+test("a completion that loses the upload to another one returns the registered font", async () => {
+  const { objects, fonts, call, upload, close } = await setup();
+  try {
+    const bytes = await cairo();
+    const key = await upload(bytes);
+    const complete = () =>
+      call<FontDto>(OWNER, "POST", `${PROJECT}/fonts/uploads/complete`, declare(bytes));
+    const read = objects.readFontUpload.bind(objects);
+    let first: Awaited<ReturnType<typeof complete>> | undefined;
+    objects.readFontUpload = async (...args) => {
+      // The other request ends after this one looked for a registered font and before it reads.
+      if (args[0] === key && first === undefined) {
+        objects.readFontUpload = read;
+        first = await call<FontDto>(
+          EDITOR,
+          "POST",
+          `${PROJECT}/fonts/uploads/complete`,
+          declare(bytes),
+        );
+      }
+      return read(...args);
+    };
+    const second = await complete();
+    assert.equal(first?.status, 201);
+    assert.equal(second.status, 201);
+    assert.equal(second.body.id, first.body.id);
+    assert.equal(fonts.rows.size, 1);
   } finally {
     await close();
   }
@@ -367,6 +478,57 @@ test("the signed upload accepts only the declared number of bytes", async () => 
     assert.equal("Content-Length" in begun.body.requiredHeaders, false);
   } finally {
     await close();
+  }
+});
+
+test("an upload is read once, never past its declared size, and the read can be aborted", async () => {
+  const body = Buffer.from("twelve bytes");
+  let requests = 0;
+  let answer: RequestListener = () => undefined;
+  const server = createServer((request, response) => {
+    requests++;
+    answer(request, response);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const s3 = new S3ObjectStorage({
+    endpoint,
+    publicEndpoint: endpoint,
+    bucket: "fonts",
+    accessKeyId: "test",
+    secretAccessKey: "test-secret",
+    region: "us-east-1",
+  });
+  const read = (signal = AbortSignal.timeout(30_000)) =>
+    s3.readFontUpload("key", body.length, "font/ttf", signal);
+  const stored =
+    (bytes: Uint8Array, type = "font/ttf"): RequestListener =>
+    (_request, response) =>
+      response.writeHead(200, { "content-type": type, "content-length": bytes.length }).end(bytes);
+  try {
+    answer = stored(body);
+    assert.deepEqual(Buffer.from((await read())!), body);
+    assert.equal(requests, 1);
+    for (const other of [stored(Buffer.alloc(13)), stored(Buffer.alloc(11)), stored(body, "a/b")]) {
+      answer = other;
+      await assert.rejects(read(), UploadObjectMismatch);
+    }
+    answer = (_request, response) =>
+      response
+        .writeHead(404, { "content-type": "application/xml" })
+        .end("<Error><Code>NoSuchKey</Code></Error>");
+    assert.equal(await read(), null);
+
+    // The store stops in the middle of the body.
+    const stop = new AbortController();
+    answer = (_request, response) => {
+      response.writeHead(200, { "content-type": "font/ttf", "content-length": body.length });
+      response.write(body.subarray(0, 4), () => setTimeout(() => stop.abort(), 50));
+    };
+    await assert.rejects(read(stop.signal), { name: "AbortError" });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   }
 });
 

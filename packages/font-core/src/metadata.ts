@@ -214,25 +214,32 @@ function joinsArabic(font: Sfnt): boolean {
 /** Real fonts have fewer than ten encodings. */
 const MAX_ENCODINGS = 64;
 /** Two full Unicode ranges. Real fonts map each character once or twice. */
-const MAX_MAPPED_CHARACTERS = 2 * 0x110000;
+export const MAX_CMAP_WORK = 2 * 0x110000;
 
 /**
  * Segments and groups can overlap, and encodings can share a subtable, so a small table can name
- * billions of characters. HarfBuzz visits each one. This adds them up without visiting them.
+ * billions of characters. HarfBuzz visits each one, and each variation selector even when it maps
+ * nothing. Every encoding pays for its visits, including when it shares another's subtable.
  */
 function checkCmapSize(view: DataView): void {
+  let budget = MAX_CMAP_WORK;
   const encodings = view.getUint16(2);
   if (encodings > MAX_ENCODINGS) throw new FontRejected("resource_limit_exceeded");
-  let total = 0;
+  const charge = (visits: number) => {
+    if (visits > budget) throw new FontRejected("resource_limit_exceeded");
+    budget -= visits;
+  };
   const add = (first: number, last: number) => {
     if (last < first) throw new FontRejected("malformed_font");
-    total += last - first + 1;
-    if (total > MAX_MAPPED_CHARACTERS) throw new FontRejected("resource_limit_exceeded");
+    charge(last - first + 1);
   };
   for (let index = 0; index < encodings; index++) {
     const at = view.getUint32(4 + index * 8 + 4);
     const format = view.getUint16(at);
-    if (format === 4) {
+    if (format === 0) charge(256);
+    else if (format === 6) charge(view.getUint16(at + 8));
+    else if (format === 10) charge(view.getUint32(at + 16));
+    else if (format === 4) {
       const doubled = view.getUint16(at + 6);
       for (let i = 0; i < doubled; i += 2)
         add(view.getUint16(at + 16 + doubled + i), view.getUint16(at + 14 + i));
@@ -243,19 +250,39 @@ function checkCmapSize(view: DataView): void {
         add(view.getUint32(group), view.getUint32(group + 4));
       }
     } else if (format === 14) {
-      const selectors = view.getUint32(at + 6);
-      for (let i = 0; i < selectors; i++) {
-        const record = at + 10 + i * 11;
-        const defaults = view.getUint32(record + 3);
-        const others = view.getUint32(record + 7);
-        // Both offsets are optional. A default range is one character and the number after it.
-        const ranges = defaults === 0 ? 0 : view.getUint32(at + defaults);
-        for (let range = 0; range < ranges; range++)
-          add(0, view.getUint8(at + defaults + 4 + range * 4 + 3));
-        const mappings = others === 0 ? 0 : view.getUint32(at + others);
-        if (mappings > 0) add(1, mappings);
-      }
+      chargeVariationSelectors(view, at, charge);
     }
+  }
+}
+
+function chargeVariationSelectors(
+  cmap: DataView,
+  at: number,
+  charge: (visits: number) => void,
+): void {
+  const selectors = cmap.getUint32(at + 6);
+  charge(selectors);
+  const length = cmap.getUint32(at + 2);
+  const recordsEnd = 10 + selectors * 11;
+  if (length < recordsEnd || length > cmap.byteLength - at)
+    throw new FontRejected("malformed_font");
+  const view = new DataView(cmap.buffer, cmap.byteOffset + at, length);
+
+  const mappingCount = (offset: number, recordSize: number) => {
+    if (offset === 0) return 0;
+    if (offset < recordsEnd || offset + 4 > length) throw new FontRejected("malformed_font");
+    const count = view.getUint32(offset);
+    if (count > (length - offset - 4) / recordSize) throw new FontRejected("malformed_font");
+    return count;
+  };
+  for (let index = 0; index < selectors; index++) {
+    const record = 10 + index * 11;
+    const defaults = view.getUint32(record + 3);
+    const others = view.getUint32(record + 7);
+    const ranges = mappingCount(defaults, 4);
+    for (let range = 0; range < ranges; range++)
+      charge(1 + view.getUint8(defaults + 4 + range * 4 + 3));
+    charge(mappingCount(others, 5));
   }
 }
 

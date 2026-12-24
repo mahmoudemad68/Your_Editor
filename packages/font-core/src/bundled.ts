@@ -105,6 +105,12 @@ export const BUNDLED_FONTS: readonly BundledFont[] = [
   },
 ];
 
+/** Whether these are the reviewed bytes of a default font. */
+export function isBundledFont(bytes: Uint8Array): boolean {
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return BUNDLED_FONTS.some((font) => font.sha256 === sha256);
+}
+
 const assets = path.join(__dirname, "../assets");
 
 /** The bytes of a default font, refused when they are not the pinned release. */

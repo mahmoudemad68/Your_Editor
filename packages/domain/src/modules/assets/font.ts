@@ -20,6 +20,10 @@ export const FONT_REJECTION_MESSAGES = {
   checksum_mismatch: "The font table checksums do not match.",
   table_limit_exceeded: "The font has too many tables.",
   missing_table: "The font does not have the required tables.",
+  variable_font_unsupported:
+    "Variable fonts are not supported. Upload a static font file for each weight.",
+  style_attributes_unsupported:
+    "Fonts with style axes (a STAT table) are not supported. Upload a static font without them.",
   decompression_limit_exceeded: "The font decompresses to more than the allowed size.",
   resource_limit_exceeded: "The font exceeded validation resource limits.",
   unusable_metadata: "The font does not name a usable family, weight or character map.",

@@ -23,6 +23,7 @@ import {
   type UserId,
 } from "@editagent/domain";
 import { type Clock } from "./clock.js";
+import { LoginRateLimit } from "./login-rate-limit.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
 import {
   ObjectStorageUnavailable,
@@ -38,11 +39,29 @@ export interface InspectedFont {
   readonly metadata: FontMetadata;
 }
 
+/** An upload that is read only when its inspection starts. */
+export interface FontUpload {
+  readonly sha256: string;
+  readonly format: FontUploadFormat;
+  /** Resolves to the bytes with this digest, or throws. */
+  read(): Promise<Uint8Array>;
+}
+
 /** Validates hostile bytes and rewrites them. Throws FontRejected for a font it does not accept. */
 export interface FontInspector {
   readonly validator: string;
-  /** Inspections are shared between accounts, so one account cannot hold all of them. */
-  inspect(bytes: Uint8Array, format: FontUploadFormat, account: UserId): Promise<InspectedFont>;
+  /** Accounts take turns, and few uploads are read or inspected at once. */
+  inspect(upload: FontUpload, account: UserId): Promise<InspectedFont>;
+}
+
+/** A single, abortable read of an upload with its declared size and type. */
+export interface FontObjectStorage extends IObjectStorage {
+  readFontUpload(
+    key: string,
+    byteSize: number,
+    mimeType: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null>;
 }
 
 /** A default font every Project can use. Its id is a fixed name, not a UUID. */
@@ -66,15 +85,28 @@ export interface FontIdGenerator {
 }
 
 /**
- * No validation slot was free, or the host was too slow for a verdict. The upload is unchanged
- * and the same request can be repeated.
+ * No validation slot was free, or there was no verdict in time. The upload is unchanged and the
+ * same request can be repeated after the given time.
  */
 export class FontInspectionBusy extends Error {
-  constructor() {
+  constructor(readonly retryAfterSeconds: number) {
     super("Font validation is busy. Try again shortly.");
     this.name = "FontInspectionBusy";
   }
 }
+
+/** The account asked for too many validations. Nothing was read and the upload is unchanged. */
+export class FontRateLimited extends Error {
+  constructor(readonly retryAfterSeconds: number) {
+    super("Too many font validations. Try again shortly.");
+    this.name = "FontRateLimited";
+  }
+}
+
+/** Of one account in all its Projects. A family of 18 fonts fits twice. */
+export const FONT_VALIDATIONS_PER_MINUTE = 40;
+/** An unresponsive object store must not hold a validation slot. */
+const READ_TIMEOUT_MS = 10_000;
 
 export interface SignedFont {
   readonly url: string;
@@ -89,11 +121,13 @@ export interface SignedFont {
  */
 export class FontRegistry {
   private readonly published = new Map<string, Promise<string>>();
+  /** Counts in this process only, like the validation slots. */
+  private readonly validations = new LoginRateLimit(FONT_VALIDATIONS_PER_MINUTE, 60_000);
 
   constructor(
     private readonly projects: ProjectRepository,
     private readonly fonts: FontRepository,
-    private readonly objects: IObjectStorage,
+    private readonly objects: FontObjectStorage,
     private readonly inspector: FontInspector,
     private readonly defaults: DefaultFonts,
     private readonly ids: FontIdGenerator,
@@ -145,19 +179,25 @@ export class FontRegistry {
     const existing = await this.fonts.findBySource(project, checked.sha256);
     if (existing !== null) return existing;
 
+    this.limitValidations(actor);
     const quarantined = fontQuarantineKey(project, checked.sha256);
-    const bytes = await this.readUpload(quarantined, checked);
-    if (bytes === null) {
-      // A concurrent request for the same source consumes the upload after it saves the row.
-      const registered = await this.fonts.findBySource(project, checked.sha256);
-      if (registered === null) throw new UploadObjectMissing();
-      return registered;
-    }
     let inspected: InspectedFont;
     try {
-      inspected = await this.inspector.inspect(bytes, checked.format, actor);
+      inspected = await this.inspector.inspect(
+        {
+          sha256: checked.sha256,
+          format: checked.format,
+          read: () => this.readUpload(quarantined, checked),
+        },
+        actor,
+      );
     } catch (error) {
       if (error instanceof FontRejected) await this.discard(quarantined);
+      if (error instanceof UploadObjectMissing || error instanceof ObjectStorageUnavailable) {
+        // A concurrent request for the same source consumes the upload after it saves the row.
+        const registered = await this.fonts.findBySource(project, checked.sha256);
+        if (registered !== null) return registered;
+      }
       throw error;
     }
     const now = this.clock.now();
@@ -246,18 +286,27 @@ export class FontRegistry {
       throw new ProjectForbiddenError("Only an Owner or Editor can change fonts.");
   }
 
-  /** Reads into memory only after the stored size matches the bounded declaration. */
-  private async readUpload(key: string, declared: CheckedFont): Promise<Uint8Array | null> {
-    const stat = await storage(() => this.objects.stat(key));
-    if (stat === null) return null;
-    if (
-      stat.byteSize !== BigInt(declared.byteSize) ||
-      stat.contentType !== declared.mimeType ||
-      stat.checksumSha256Hex !== declared.sha256
-    )
-      throw new UploadObjectMismatch();
-    const bytes = await storage(() => this.objects.get(key));
-    // These exact bytes are inspected, whatever the object holds by now.
+  private limitValidations(actor: UserId): void {
+    const now = Number(this.clock.now());
+    if (!this.validations.allow(actor, now))
+      throw new FontRateLimited(Math.ceil(this.validations.retryAfterMs(actor, now) / 1000));
+  }
+
+  /** Reads and verifies the exact bytes the validator will see. */
+  private async readUpload(key: string, declared: CheckedFont): Promise<Uint8Array> {
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await this.objects.readFontUpload(
+        key,
+        declared.byteSize,
+        declared.mimeType,
+        AbortSignal.timeout(READ_TIMEOUT_MS),
+      );
+    } catch (error) {
+      if (error instanceof UploadObjectMismatch) throw error;
+      throw new ObjectStorageUnavailable();
+    }
+    if (bytes === null) throw new UploadObjectMissing();
     if (bytes.byteLength !== declared.byteSize || sha256(bytes) !== declared.sha256)
       throw new UploadObjectMismatch();
     return bytes;

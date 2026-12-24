@@ -1,6 +1,6 @@
 import { InspectionRetryConflict } from "../application/inspection-job.js";
 import { AgentError } from "@editagent/agent-core";
-import { FontInspectionBusy } from "../application/fonts.js";
+import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
@@ -17,6 +17,7 @@ import {
 } from "../application/upload-errors.js";
 
 interface HttpReply {
+  setHeader?(name: string, value: string): void;
   status(code: number): {
     json(body: unknown): void;
     type?(value: string): void;
@@ -111,9 +112,16 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(409).json({ statusCode: 409, message: exception.message });
       return;
     }
+    if (exception instanceof FontRateLimited) {
+      response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
+      response.status(429).json({ statusCode: 429, message: exception.message });
+      return;
+    }
     // Not 409: here that means the upload cannot succeed as declared, and the browser
     // stops. It retries a 503.
     if (exception instanceof UploadSessionBusy || exception instanceof FontInspectionBusy) {
+      if (exception instanceof FontInspectionBusy)
+        response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
       response.status(503).json({ statusCode: 503, message: exception.message });
       return;
     }

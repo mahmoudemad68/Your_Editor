@@ -6,15 +6,17 @@ import {
   MAX_FONT_BYTES,
   MAX_FONT_UPLOAD_BYTES,
 } from "@editagent/domain";
+import { isBundledFont } from "./bundled.js";
 import { readCff } from "./cff.js";
 import { readGlyf } from "./glyf.js";
 import { readMetadata, REQUIRED_TABLES } from "./metadata.js";
-import { KEPT_TABLES, reserialize } from "./reserialize.js";
+import { requireStatic } from "./profile.js";
+import { harfBuzz, KEPT_TABLES, reserialize } from "./reserialize.js";
 import { dataView, OPENTYPE_CFF, parseSfnt, type Sfnt, tableView, TRUETYPE } from "./sfnt.js";
 import { decodeWoff2, WOFF2_SIGNATURE } from "./woff2.js";
 
 /** Changes whenever the accepted set or the written bytes change. */
-export const FONT_VALIDATOR = "font-core-2-hb-1-6-4";
+export const FONT_VALIDATOR = "font-core-3-hb-1-6-4";
 
 export interface ValidatedFont {
   readonly bytes: Uint8Array;
@@ -29,6 +31,7 @@ export interface ValidatedFont {
 export async function validateFont(
   input: Uint8Array,
   declared: FontUploadFormat,
+  code?: WebAssembly.Module,
 ): Promise<ValidatedFont> {
   if (input.byteLength === 0) throw new FontRejected("empty_font");
   if (input.byteLength > MAX_FONT_UPLOAD_BYTES) throw new FontRejected("file_size_limit_exceeded");
@@ -37,7 +40,12 @@ export async function validateFont(
   if (signature(input) !== declared) throw new FontRejected("format_mismatch");
 
   try {
-    return await rewrite(parseSfnt(declared === "woff2" ? await decodeWoff2(input) : input));
+    // Only the exact reviewed release of a default font can be variable. A name proves nothing.
+    return await rewrite(
+      parseSfnt(declared === "woff2" ? await decodeWoff2(input) : input),
+      isBundledFont(input),
+      code,
+    );
   } catch (error) {
     if (error instanceof FontRejected) throw error;
     // Out-of-range reads and WebAssembly traps are both caused by the input.
@@ -47,13 +55,19 @@ export async function validateFont(
   }
 }
 
-async function rewrite(source: Sfnt): Promise<ValidatedFont> {
+async function rewrite(
+  source: Sfnt,
+  reviewed: boolean,
+  code?: WebAssembly.Module,
+): Promise<ValidatedFont> {
+  if (!reviewed) requireStatic(source);
   // The original must be usable by itself. HarfBuzz would otherwise repair some of it.
   readMetadata(source);
   const outlines = readOutlines(source);
-  const written = await reserialize(source);
+  const written = await reserialize(source, code ?? (await harfBuzz()));
   if (written.byteLength > MAX_FONT_BYTES) throw new FontRejected("resource_limit_exceeded");
   const result = parseSfnt(written);
+  if (!reviewed) requireStatic(result);
   if (
     result.format !== source.format ||
     [...result.tables.keys()].some((tag) => !KEPT_TABLES.includes(tag)) ||

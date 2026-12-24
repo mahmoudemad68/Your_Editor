@@ -3,9 +3,10 @@ import { FontRejected } from "@editagent/domain";
 import type { Sfnt } from "./sfnt.js";
 
 /**
- * The only tables a stored font can hold. HarfBuzz parses and rewrites each one. TrueType
- * bytecode (`fpgm`, `prep`, `cvt `), SVG documents, embedded bitmaps, AAT state machines,
- * signatures and unknown tables never reach a consumer.
+ * The only tables a rewritten font can hold. TrueType bytecode (`fpgm`, `prep`, `cvt `), SVG
+ * documents, embedded bitmaps, AAT state machines, signatures, `STAT` and unknown tables never
+ * reach a consumer. HarfBuzz copies variation tables without a full check, so only a pinned
+ * bundled font gets here with them: see `profile.ts`.
  */
 export const KEPT_TABLES: readonly string[] = [
   "CFF ",
@@ -18,7 +19,6 @@ export const KEPT_TABLES: readonly string[] = [
   "HVAR",
   "MVAR",
   "OS/2",
-  "STAT",
   "VORG",
   "VVAR",
   "avar",
@@ -66,18 +66,27 @@ interface HarfBuzzSubset {
   hb_subset_or_fail(face: number, input: number): number;
 }
 
+let compiled: Promise<WebAssembly.Module> | undefined;
+
+/** Compiling takes longer than validating a font, so a process does it once for all its threads. */
+export function harfBuzz(): Promise<WebAssembly.Module> {
+  return (compiled ??= readFile(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm"))
+    .then((bytes) => WebAssembly.compile(bytes))
+    .catch((error: unknown) => {
+      compiled = undefined;
+      throw error;
+    }));
+}
+
 /**
  * Writes a new font from HarfBuzz's bounds-checked reading of the old one. HarfBuzz copies glyph
- * outlines and variation deltas without a full check, so `glyf.ts` and `cff.ts` check every
- * outline before and after this step. The module imports nothing and its memory is fixed at 65 MiB, so
+ * outlines without a full check, so `glyf.ts` and `cff.ts` check every outline before and after
+ * this step. The module imports nothing and its memory is fixed at 65 MiB, so
  * a fault or an allocation failure ends here as a trap or a null result. The instance is
- * dropped with the call; nothing is freed one by one.
+ * dropped with the call; nothing is freed one by one. Only the compiled code is shared.
  */
-export async function reserialize(font: Sfnt): Promise<Uint8Array> {
-  const module = await WebAssembly.compile(
-    await readFile(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm")),
-  );
-  const hb = (await WebAssembly.instantiate(module, {})).exports as unknown as HarfBuzzSubset;
+export async function reserialize(font: Sfnt, code: WebAssembly.Module): Promise<Uint8Array> {
+  const hb = (await WebAssembly.instantiate(code, {})).exports as unknown as HarfBuzzSubset;
   hb._initialize();
   const data = hb.malloc(font.bytes.byteLength);
   if (data === 0) throw new FontRejected("resource_limit_exceeded");

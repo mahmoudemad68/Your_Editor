@@ -1,12 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  createUuidV7,
-  type FontId,
-  fontId,
-  type FontUploadFormat,
-  type Instant,
-  type UserId,
-} from "@editagent/domain";
+import { createUuidV7, type FontId, fontId, type Instant, type UserId } from "@editagent/domain";
 import {
   BUNDLED_FONTS,
   type BundledFont,
@@ -20,6 +13,7 @@ import {
   type DefaultFonts,
   FontInspectionBusy,
   type FontInspector,
+  type FontUpload,
   type InspectedFont,
 } from "../application/fonts.js";
 
@@ -28,16 +22,12 @@ export class ThreadFontInspector implements FontInspector {
   readonly validator = FONT_VALIDATOR;
   constructor(private readonly fonts = new FontValidator()) {}
 
-  async inspect(
-    bytes: Uint8Array,
-    format: FontUploadFormat,
-    account: UserId,
-  ): Promise<InspectedFont> {
+  async inspect(upload: FontUpload, account: UserId): Promise<InspectedFont> {
     try {
-      return await this.fonts.validate(bytes, format, account);
+      return await this.fonts.validate(upload, upload.format, account);
     } catch (error) {
       if (error instanceof FontValidatorBusy || error instanceof FontValidatorTimeout)
-        throw new FontInspectionBusy();
+        throw new FontInspectionBusy(Math.ceil(error.retryAfterMs / 1000));
       throw error;
     }
   }

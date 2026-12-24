@@ -23,15 +23,14 @@ type Dict = ReadonlyMap<number, readonly number[]>;
 
 interface Program {
   readonly subroutines: Index;
-  readonly variationData: number;
 }
 
 // Dictionary operators. A two-byte operator is 0x0c00 plus its second byte.
 const CHAR_STRINGS = 17;
 const PRIVATE = 18;
 const SUBROUTINES = 19;
-const VARIATION_DATA = 22;
-const VARIATION_STORE = 24;
+/** Variation data in CFF2: `vsindex` and `blend` in a dictionary, and the store itself. */
+const VARIATIONS = [22, 23, 24];
 const CHAR_STRING_TYPE = 0x0c06;
 const FONT_DICTS = 0x0c24;
 const FONT_DICT_SELECT = 0x0c25;
@@ -39,9 +38,9 @@ const FONT_DICT_SELECT = 0x0c25;
 /**
  * Executes every charstring once, without drawing, and returns its contour count. The operand
  * stack, subroutine calls and hint masks must all be valid. Reads outside a structure throw
- * RangeError; every other defect throws FontRejected.
+ * RangeError; every other defect throws FontRejected. CFF2 is accepted without variation data only.
  */
-export function readCff(font: Sfnt): Int32Array {
+export function readCff(font: Sfnt, maxSteps = MAX_STEPS): Int32Array {
   const second = font.tables.has("CFF2");
   if (second && font.tables.has("CFF ")) malformed();
   const view = requiredTable(font, second ? "CFF2" : "CFF ");
@@ -79,12 +78,12 @@ export function readCff(font: Sfnt): Int32Array {
     : null;
   if (select === null && programs.length > 1) malformed();
 
-  const regions = second && top.has(VARIATION_STORE) ? readRegions(view, top) : [];
+  if (second) for (const dict of [top, ...programs]) refuseVariations(dict);
   const run = interpreter(
     second,
     global,
     programs.map((dict) => readProgram(view, dict, second)),
-    regions,
+    maxSteps,
   );
   const contours = new Int32Array(count);
   for (let glyph = 0; glyph < count; glyph++)
@@ -96,7 +95,7 @@ function interpreter(
   second: boolean,
   global: Index,
   programs: readonly Program[],
-  regions: readonly number[],
+  maxSteps: number,
 ): (code: DataView, program: number) => number {
   const limit = second ? STACK.cff2 : STACK.cff;
   const stack = new Float64Array(limit);
@@ -110,8 +109,6 @@ function interpreter(
     let contours = 0;
     // The first operator that clears the stack can carry the advance width. CFF2 has none.
     let widthKnown = second;
-    let blended = false;
-    let variationData = program!.variationData;
 
     const push = (value: number) => {
       if (size === limit) malformed();
@@ -152,7 +149,7 @@ function interpreter(
       const end = code.byteLength;
       let at = 0;
       while (at < end) {
-        if (++steps > MAX_STEPS) throw new FontRejected("resource_limit_exceeded");
+        if (++steps > maxSteps) throw new FontRejected("resource_limit_exceeded");
         const op = code.getUint8(at++);
         if (op >= 32) {
           if (op < 247) push(op - 139);
@@ -233,21 +230,9 @@ function interpreter(
             return true;
           }
           case 15: // vsindex
-            if (!second || blended) malformed();
-            variationData = pop();
-            if (size !== 0) malformed();
-            break;
-          case 16: {
-            // blend: `values` defaults, then one delta per region for each. The defaults stay.
-            const deltas = regions[variationData];
-            if (!second || deltas === undefined) malformed();
-            const values = pop();
-            if (!Number.isInteger(values) || values < 0 || values * (deltas! + 1) > size)
-              malformed();
-            size -= values * deltas!;
-            blended = true;
-            break;
-          }
+          case 16: // blend
+            if (!second) malformed();
+            throw new FontRejected("variable_font_unsupported");
           case 12:
             switch (code.getUint8(at++)) {
               case 12: {
@@ -362,18 +347,17 @@ function readDict(view: DataView): Dict {
 function readProgram(view: DataView, font: Dict, second: boolean): Program {
   const none: Program = {
     subroutines: { count: 0, end: 0, item: malformed },
-    variationData: 0,
   };
   const range = font.get(PRIVATE);
   if (range === undefined) return none;
   const [size, start] = range;
   if (range.length !== 2 || !isOffset(size) || !isOffset(start)) malformed();
   const dict = readDict(slice(view, start!, size!));
+  if (second) refuseVariations(dict);
   return {
     subroutines: dict.has(SUBROUTINES)
       ? readIndex(view, start! + offset(dict, SUBROUTINES), second)
       : none.subroutines,
-    variationData: dict.has(VARIATION_DATA) ? offset(dict, VARIATION_DATA) : 0,
   };
 }
 
@@ -403,14 +387,9 @@ function readSelect(view: DataView, at: number, count: number): Uint16Array {
   return selected;
 }
 
-/** How many regions each variation data block has: the deltas of one blended value. */
-function readRegions(view: DataView, top: Dict): number[] {
-  // The store follows its own two-byte length.
-  const start = offset(top, VARIATION_STORE) + 2;
-  if (view.getUint16(start) !== 1) malformed();
-  return Array.from({ length: view.getUint16(start + 6) }, (_, index) =>
-    view.getUint16(start + view.getUint32(start + 8 + index * 4) + 4),
-  );
+function refuseVariations(dict: Dict): void {
+  if (VARIATIONS.some((operator) => dict.has(operator)))
+    throw new FontRejected("variable_font_unsupported");
 }
 
 function offset(dict: Dict, operator: number): number {

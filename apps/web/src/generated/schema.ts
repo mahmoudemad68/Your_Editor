@@ -1099,6 +1099,8 @@ export interface components {
         | "checksum_mismatch"
         | "table_limit_exceeded"
         | "missing_table"
+        | "variable_font_unsupported"
+        | "style_attributes_unsupported"
         | "decompression_limit_exceeded"
         | "resource_limit_exceeded"
         | "unusable_metadata";
@@ -1921,6 +1923,13 @@ export interface operations {
           "application/json": components["schemas"]["FontRejectionDto"];
         };
       };
+      /** @description The account asked for too many validations. Retry-After has the seconds. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
         headers: {
@@ -1928,7 +1937,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Font validation is busy. Repeat the request. */
+      /** @description Font validation is busy or ran out of time. The upload is kept: repeat the request after the seconds in Retry-After. */
       503: {
         headers: {
           [name: string]: unknown;
