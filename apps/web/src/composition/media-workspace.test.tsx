@@ -1,11 +1,12 @@
 import "../presentation/dom-setup";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
-import type { DerivationJob, InspectionJob } from "../job-contract";
+import type { DerivationJob, InspectionJob, JobEventStream } from "../job-contract";
 import { LIVE_WORKSPACE_MODE } from "../contracts/workspace-mode";
 import { MediaDetail } from "../presentation/media/media-detail-page";
+import { JOB_SILENCE_MS, MAX_JOB_SILENCE_MS } from "../presentation/media/silence";
 import { LiveWorkspaceClient } from "./workspace-client";
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { afterEach, test, type TestContext } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { mediaCopyFor } from "../presentation/media/copy";
@@ -467,6 +468,230 @@ for (const language of ["en", "ar"] as const)
         sample.dispose();
       }
     });
+
+type InspectionRow = {
+  inspectionStatus: "pending" | "failed" | "completed";
+  validationStatus: "pending" | "validated";
+};
+const COMPLETED_ROW: InspectionRow = {
+  inspectionStatus: "completed",
+  validationStatus: "validated",
+};
+/** The source page over mutable durable state, with a controllable clock and Job stream. */
+async function liveDetail(
+  t: TestContext,
+  initial: { row?: InspectionRow; job?: Partial<InspectionJob> } = {},
+) {
+  const sample = demo();
+  const record = await sample.projects.getMediaDetails(PROJECT, SOURCE);
+  const projects = await sample.projects.listProjects();
+  const library = await sample.media.listMedia(PROJECT);
+  assert.ok(record.ok && projects.ok && library.ok);
+  const listed = library.data.find((item) => item.id === SOURCE)!;
+  const listeners = new Set<Parameters<JobEventStream["subscribe"]>[1]>();
+  const job: InspectionJob = {
+    jobId: "job",
+    jobType: "media.inspect",
+    status: "Running",
+    attempt: 1,
+    reason: null,
+    createdAt: "1",
+    updatedAt: "1",
+    sequence: 1,
+    ...initial.job,
+  };
+  const live = {
+    row: initial.row ?? { inspectionStatus: "pending", validationStatus: "pending" },
+    job,
+    ready: false,
+    offline: false,
+    unavailable: false,
+    held: undefined as Promise<void> | undefined,
+    snapshot: undefined as (() => Promise<InspectionJob>) | undefined,
+    reads: 0,
+    jobReads: 0,
+  };
+  const workspace = {
+    ...sample,
+    mode: LIVE_WORKSPACE_MODE,
+    jobEvents: {
+      subscribe(_project: string, listener: Parameters<JobEventStream["subscribe"]>[1]) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    projects: {
+      ...sample.projects,
+      getMediaDetails: async () => {
+        live.reads++;
+        await live.held;
+        if (live.offline) throw new Error("offline");
+        if (live.unavailable) return { ok: false as const, status: 503, message: "Unavailable" };
+        return { ok: true as const, data: { ...record.data, ...live.row } };
+      },
+    },
+    media: {
+      ...sample.media,
+      listMedia: async () => ({
+        ok: true as const,
+        data: [
+          {
+            ...listed,
+            ...live.row,
+            previews: { proxy: live.ready, poster: live.ready, sprite: live.ready },
+          },
+        ],
+      }),
+    },
+    jobs: {
+      ...sample.jobs,
+      snapshot: async () => {
+        live.jobReads++;
+        return live.snapshot?.() ?? live.job;
+      },
+      retry: async () => live.job,
+    },
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const view = render(
+    <WorkspaceProvider capabilities={workspace}>
+      <MediaDetail project={projects.data[0]!} mediaId={SOURCE} base="/projects/sample" />
+    </WorkspaceProvider>,
+  );
+  return Object.assign(live, {
+    view,
+    async advance(ms: number) {
+      await act(async () => t.mock.timers.tick(ms));
+      await act(async () => {
+        for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
+      });
+    },
+    interrupt: () => act(() => listeners.forEach((listener) => listener.interrupted?.())),
+    reopen: () => act(() => listeners.forEach((listener) => listener.reconcile())),
+    unmount() {
+      view.unmount();
+      sample.dispose();
+    },
+  });
+}
+
+test("source details recover a lost terminal event quietly and keep the page after a missed read", async (t) => {
+  const live = await liveDetail(t);
+  try {
+    await live.advance(0);
+    assert.ok(screen.getByText("Probing"));
+    let mutations = 0;
+    const observer = new MutationObserver((records) => (mutations += records.length));
+    observer.observe(live.view.container, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    live.offline = true;
+    await live.advance(JOB_SILENCE_MS);
+    live.offline = false;
+    let release: (() => void) | undefined;
+    live.held = new Promise((resolve) => (release = resolve));
+    await live.advance(JOB_SILENCE_MS * 2);
+    assert.equal(live.reads, 3);
+    release!();
+    live.held = undefined;
+    await live.advance(0);
+    assert.equal(mutations, 0, "missed and unchanged reads give a live region nothing to say");
+    observer.disconnect();
+
+    live.interrupt();
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, 3, "nothing is read while the stream is interrupted");
+    live.reopen();
+    await live.advance(JOB_SILENCE_MS - 1);
+    assert.equal(live.reads, 4, "the reconnect reads once");
+
+    live.job = { ...live.job, status: "Completed" };
+    live.row = COMPLETED_ROW;
+    await live.advance(JOB_SILENCE_MS * 4);
+    assert.ok(screen.getByText("Processing"));
+    await live.advance(0); // The sample analysis answers on a timer.
+    live.ready = true;
+    await live.advance(MAX_JOB_SILENCE_MS);
+    assert.ok(screen.getByText("Ready"));
+    const settled = live.reads;
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, settled);
+  } finally {
+    live.unmount();
+  }
+});
+
+test("source details recover a retry whose row read fails once after a lost terminal event", async (t) => {
+  const live = await liveDetail(t, {
+    row: { inspectionStatus: "failed", validationStatus: "pending" },
+    job: { status: "Failed", reason: "processing_failed" },
+  });
+  try {
+    await live.advance(0);
+    live.job = { ...live.job, jobId: "job-2", status: "Queued", createdAt: "2", updatedAt: "2" };
+    fireEvent.click(screen.getByRole("button", { name: "Retry inspection" }));
+    await live.advance(0);
+    assert.ok(screen.getByText("Queued"));
+
+    live.job = { ...live.job, status: "Completed" };
+    live.row = COMPLETED_ROW;
+    live.ready = true;
+    live.unavailable = true;
+    const { reads } = live;
+    await live.advance(JOB_SILENCE_MS);
+    assert.equal(live.reads, reads + 1);
+    assert.ok(screen.getByText("Processing"), "a missed read keeps the page");
+    live.unavailable = false;
+    await live.advance(JOB_SILENCE_MS);
+    assert.ok(screen.getByText("Ready"));
+    await live.advance(MAX_JOB_SILENCE_MS * 4);
+    assert.equal(live.reads, reads + 2, "an answered row is not read again");
+  } finally {
+    live.unmount();
+  }
+});
+
+test("source details read an ended Job once for the latest of two reconnects", async (t) => {
+  const live = await liveDetail(t, {
+    row: { inspectionStatus: "failed", validationStatus: "pending" },
+    job: { status: "Failed", reason: "processing_failed" },
+  });
+  try {
+    await live.advance(0);
+    const answers: (() => void)[] = [];
+    live.snapshot = () => {
+      const { job } = live;
+      return new Promise((resolve) => answers.push(() => resolve(job)));
+    };
+    live.interrupt();
+    live.reopen();
+    await live.advance(300);
+    assert.equal(live.jobReads, 2);
+    // Two more opens while that read is under way, the second during its follow-up.
+    live.interrupt();
+    live.reopen();
+    await live.advance(300);
+    answers.shift()!();
+    await live.advance(0);
+    assert.equal(live.jobReads, 3);
+    live.interrupt();
+    live.job = { ...live.job, jobId: "job-2", status: "Running", createdAt: "2", updatedAt: "2" };
+    live.reopen();
+    await live.advance(300);
+    answers.shift()!();
+    await live.advance(0);
+    assert.equal(live.jobReads, 4);
+    answers.shift()!();
+    await live.advance(0);
+    assert.ok(screen.getByText("Probing"));
+    assert.equal(live.jobReads, 4);
+  } finally {
+    live.unmount();
+  }
+});
 
 test("the sample removal dialog describes the source using an isolated filename", async () => {
   const sample = demo();

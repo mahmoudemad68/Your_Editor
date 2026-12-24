@@ -71,7 +71,9 @@ one successor.
 The web app reads this Job only for a validated video without previews. Failed and Cancelled
 are shown as a failure with a retry for the Owner and Editors, in the project wizard, the media
 library and the source details. Job events update the state. Because events are best effort, the
-library and the details read an unfinished Job again every 15 seconds, and the wizard keeps its
+library and the details recover an active Job from lost events as
+[for an inspection](job-events.md#media-library-recovery-from-lost-events). A source whose Job
+does not exist yet is checked every 15 seconds while the stream is open. The wizard keeps its
 5-second poll.
 
 ## Live transport and reconciliation
