@@ -80,6 +80,23 @@ test("run routes call fixed upstream paths and forward only the session headers"
   }
 });
 
+test("older runs are read before a valid run, and no other query reaches the API", async () => {
+  const list = upstream({ schemaVersion: "1.0.0", runs: [], hasMore: false });
+  const page = (query: string) =>
+    proxyAgentRuns(
+      new Request(`http://web.test/api/ignored?${query}`),
+      RUN_PROJECT,
+      list.fetchImpl,
+    );
+  assert.equal((await page(`before=${RUN_ID}&limit=100&actor=evil`)).status, 200);
+  const { pathname, search } = new URL(list.calls[0]!.url);
+  assert.ok(pathname.endsWith(`/projects/${RUN_PROJECT}/agent-runs`));
+  assert.equal(search, `?before=${RUN_ID}`);
+  for (const before of ["", "demo_run_1", `${RUN_ID}%26limit=1`, RUN_ID.toUpperCase()])
+    assert.equal((await page(`before=${before}`)).status, 400);
+  assert.equal(list.calls.length, 1);
+});
+
 test("a start admits a key with an optional saved timeline and nothing else", async () => {
   const sha = "a".repeat(64);
   const accepted = upstream(agentRun());

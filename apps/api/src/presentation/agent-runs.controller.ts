@@ -61,13 +61,24 @@ export class AgentRunsController {
   }
   @Get()
   @ApiQuery({ name: "limit", required: false, type: Number })
+  @ApiQuery({
+    name: "before",
+    required: false,
+    type: String,
+    description: "A run of this project. The page starts at the next older run.",
+  })
   @ApiResponse({
     status: 200,
     schema: agentRunListOpenApiSchema as SchemaObject,
     description: "Newest-first run history of the project for current members.",
   })
-  list(@Param("projectId") project: string, @Req() req: object, @Query("limit") limit?: string) {
-    return this.runs.list(requireActor(req), project, pageSize(limit));
+  list(
+    @Param("projectId") project: string,
+    @Req() req: object,
+    @Query("limit") limit?: string,
+    @Query("before") before?: string,
+  ) {
+    return this.runs.list(requireActor(req), project, pageSize(limit), before);
   }
   @Get(":runId")
   @ApiResponse({ status: 200, schema: agentRunOpenApiSchema as SchemaObject })

@@ -2427,6 +2427,40 @@ test(
             ids.slice(0, 2),
           );
           assert.equal(bounded.hasMore, true);
+          for (const actor of [owner, viewer]) {
+            const older = AgentRunListV1Schema.parse(
+              await (await list(`${route}?limit=2&before=${ids[1]}`, actor)).json(),
+            );
+            assert.deepEqual(
+              older.runs.map((run) => run.id),
+              ids.slice(2),
+            );
+            assert.equal(older.hasMore, false);
+          }
+          // Runs admitted in the same millisecond are ordered by id, so none is skipped.
+          await pool.query(
+            "UPDATE agent_runs SET created_at_ms=(SELECT created_at_ms FROM agent_runs WHERE id=$1) WHERE id=ANY($2::uuid[])",
+            [ids[2], ids],
+          );
+          const walked: string[] = [];
+          for (let before = ""; walked.length < ids.length; before = `&before=${walked.at(-1)}`) {
+            const page = AgentRunListV1Schema.parse(
+              await (await list(`${route}?limit=1${before}`)).json(),
+            );
+            assert.equal(page.runs.length, 1);
+            walked.push(page.runs[0]!.id);
+          }
+          assert.deepEqual(walked, [...ids].sort().reverse());
+          // A run of another project is refused in the same way as an unknown run.
+          const refusals = await Promise.all(
+            [elsewhere.id, newAgentId()].map((before) => list(`${route}?before=${before}`)),
+          );
+          assert.deepEqual(
+            refusals.map((response) => response.status),
+            [400, 400],
+          );
+          assert.deepEqual(await refusals[0]!.json(), await refusals[1]!.json());
+          assert.equal((await list(`${route}?before=nope`)).status, 400);
 
           // Every run here is bound to a timeline, so each row stores a snapshot.
           const stored = await pool.query(
