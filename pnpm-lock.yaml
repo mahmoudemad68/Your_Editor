@@ -99,6 +99,9 @@ importers:
       '@editagent/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@editagent/font-core':
+        specifier: workspace:*
+        version: link:../../packages/font-core
       '@editagent/job-queue':
         specifier: workspace:*
         version: link:../../packages/job-queue
@@ -308,6 +311,22 @@ importers:
         specifier: 5.0.3
         version: 5.0.3(@opentelemetry/api@1.9.0)(@types/node@22.20.4)(@vitest/coverage-v8@5.0.3)(happy-dom@21.0.4)(vite@8.3.7(@types/node@22.20.4)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
 
+  packages/font-core:
+    dependencies:
+      '@editagent/domain':
+        specifier: workspace:*
+        version: link:../domain
+      harfbuzzjs:
+        specifier: 1.6.4
+        version: 1.6.4
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.4
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   packages/job-queue:
     dependencies:
       '@editagent/domain':
@@ -505,9 +524,15 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1144.0
         version: 3.1144.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: 3.1144.0
+        version: 3.1144.0
       '@editagent/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@editagent/font-core':
+        specifier: workspace:*
+        version: link:../../packages/font-core
       '@editagent/job-queue':
         specifier: workspace:*
         version: link:../../packages/job-queue
@@ -3469,6 +3494,9 @@ packages:
   happy-dom@21.0.4:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
+
+  harfbuzzjs@1.6.4:
+    resolution: {integrity: sha512-T/PyfhVt1gGR2Tkf5KJUj1DQFkVBXHw552lS1iLEEDhV1Lukb3eq1pk2ov85kgbT2YUiZtJBTak9w+M7YgzUEQ==}
 
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
@@ -8281,6 +8309,8 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  harfbuzzjs@1.6.4: {}
 
   has-flag@4.0.0: {}
 
