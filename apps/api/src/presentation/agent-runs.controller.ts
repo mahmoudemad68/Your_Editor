@@ -114,7 +114,7 @@ export class AgentRunsController {
     status: 200,
     schema: agentExportOpenApiSchema as SchemaObject,
     description:
-      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges and select-highlights command receipts. See agent-runs.md.",
+      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video and add-caption command receipts. See agent-runs.md.",
   })
   export(
     @Param("projectId") project: string,

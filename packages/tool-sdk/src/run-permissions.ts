@@ -6,7 +6,7 @@ import {
   type ToolExecutor,
 } from "./executor.js";
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
-import { argumentReferences, reviewTool } from "./tool-surface.js";
+import { argumentReferences, changesEveryPictureClip, reviewTool } from "./tool-surface.js";
 import {
   ToolError,
   canonicalJson,
@@ -151,8 +151,8 @@ export class RunToolGuard {
     )
       throw new ToolError("denied");
   }
-  /** Every asset the call names, directly or through a clip or caption, has to be in the run's
-   * allow-list and has to belong to the project now. */
+  /** Every asset the call names, directly or through a clip or caption, and every asset that an
+   * unnamed change touches has to be in the run's allow-list and has to belong to the project now. */
   private async requireReferences(
     tool: RegisteredTool,
     call: ToolCall,
@@ -160,9 +160,10 @@ export class RunToolGuard {
     signal: AbortSignal,
   ): Promise<void> {
     const named = argumentReferences(tool, input),
-      assets = new Set(named.asset);
+      assets = new Set(named.asset),
+      everyPicture = changesEveryPictureClip(tool);
     if (call.resource.kind === "asset") assets.add(call.resource.id);
-    if (named.clip.length || named.caption.length) {
+    if (named.clip.length || named.caption.length || everyPicture) {
       if (call.resource.kind !== "timeline") throw new ToolError("denied");
       const timeline = await withAbort(
         this.authority.timeline(call.projectId, call.resource.id),
@@ -171,6 +172,11 @@ export class RunToolGuard {
       if (timeline.projectId !== call.projectId || timeline.id !== call.resource.id)
         throw new ToolError("denied");
       const clips = timeline.tracks.flatMap((t) => t.clips);
+      if (everyPicture)
+        for (const clip of timeline.tracks
+          .filter((t) => t.kind === "video" || t.kind === "overlay")
+          .flatMap((t) => t.clips))
+          if (clip.sourceId) assets.add(clip.sourceId);
       for (const id of named.clip) {
         const clip = clips.find((c) => c.id === id);
         if (!clip) throw new ToolError("denied");

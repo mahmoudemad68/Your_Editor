@@ -1,4 +1,4 @@
-/** US-307 fixture for the PostgreSQL highlight run: a constructed interview, its analysis document
+/** US-307 and US-308 fixture for the PostgreSQL highlight and short-form runs: a constructed interview, its analysis document
  * and a synthetic cassette. No reply was recorded from a provider and none is language
  * understanding. Replies go through the real replay port and the real validators. */
 import { createHash } from "node:crypto";
@@ -13,7 +13,13 @@ import {
   type ModelRequest,
   type ProviderCapabilities,
 } from "@editagent/agent-core";
-import type { EditPlanV1_1, HighlightScoresV1, LoopConfigurationV1_1 } from "@editagent/schemas";
+import type {
+  EditPlanV1_1,
+  HighlightScoresV1,
+  LoopConfigurationV1_1,
+  LoopConfigurationV1_3,
+  ShortFormReading,
+} from "@editagent/schemas";
 import { qualificationCapabilities } from "./agent-loop-provider.test.js";
 
 /** One sentence each, with the relevance, clarity and hook score in the cassette. */
@@ -35,11 +41,16 @@ export const highlightLines = [
 export const OPENING_LINE = 3;
 export const RATIONALE = { kept: "Concrete pricing advice.", other: "Not about pricing." } as const;
 
-/** 0.3 s per word, 40 ms between words and 0.5 s between sentences, off the frame grid. */
-export function highlightTranscript() {
+const HESITATION = "um";
+/** 0.3 s per word, 40 ms between words and 0.5 s between sentences, off the frame grid. A hesitant
+ * speaker says "um" after four words of every sentence. */
+export function highlightTranscript(hesitant = false) {
   let at = 13_000;
-  const segments = highlightLines.map(([text], n) => {
-    const words = text.split(" ").map((word) => {
+  const segments = highlightLines.map(([line], n) => {
+    const spoken: string[] = line.split(" ");
+    if (hesitant) spoken.splice(4, 0, HESITATION);
+    const text = spoken.join(" ");
+    const words = spoken.map((word) => {
       const w = { text: word, startUs: String(at), endUs: String(at + 300_000) };
       at += 340_000;
       return w;
@@ -49,8 +60,9 @@ export function highlightTranscript() {
   });
   return { segments, durationUs: String(Math.ceil(at / 40_000) * 40_000) };
 }
-export function highlightAnalysis(asset: string, sourceSha256: string) {
-  const { segments, durationUs } = highlightTranscript(),
+/** A hesitant speaker also has measured silence, which the cleanup stage needs. */
+export function highlightAnalysis(asset: string, sourceSha256: string, hesitant = false) {
+  const { segments, durationUs } = highlightTranscript(hesitant),
     absent = { status: "not_available" };
   return {
     schemaVersion: "1.2.0",
@@ -71,7 +83,18 @@ export function highlightAnalysis(asset: string, sourceSha256: string) {
           model: { name: "faster-whisper-small", version: "constructed", sha256: "c".repeat(64) },
         },
       },
-      audio: absent,
+      audio: hesitant
+        ? {
+            status: "completed",
+            data: { silence: [{ startUs: "0", endUs: "13000" }] },
+            provenance: {
+              analyzer: "ffmpeg-audio",
+              analyzerVersion: "us204-v1",
+              sourceSha256,
+              configurationSha256: "b".repeat(64),
+            },
+          }
+        : absent,
       scenes: absent,
       faces: absent,
       objects: absent,
@@ -96,14 +119,28 @@ export const highlightConfiguration = (targetDurationUs: string): LoopConfigurat
     maxOutputTokens: 1024,
   },
 });
+export const shortFormConfiguration = (request: string): LoopConfigurationV1_3 => ({
+  schemaVersion: "1.3.0",
+  creator: { request, preferences: "", creativity: "balanced" },
+  requiredCapabilities: ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
+  analysisRequirement: "transcript",
+  shortForm: { audience: "owners of small food shops" },
+  limits: {
+    maxIterations: 8,
+    maxTools: 8,
+    reservedTokens: 2_000_000,
+    reservedCostMicros: 0,
+    maxOutputTokens: 1024,
+  },
+});
 const capabilities: ProviderCapabilities = {
   ...qualificationCapabilities,
   modelId: "highlight-replay",
   contextWindow: 131_072,
 };
 
-/** Answers the plan request and every scoring request. `requests` counts what was asked. */
-export function highlightModel(snapshot: TimelineSnapshot) {
+/** Answers the plan or reading request and every scoring request. `requests` counts them. */
+export function highlightModel(snapshot: TimelineSnapshot, reading?: ShortFormReading) {
   let requests = 0;
   const structured = (request: ModelRequest, signal: AbortSignal) => {
     requests++;
@@ -117,7 +154,9 @@ export function highlightModel(snapshot: TimelineSnapshot) {
     };
     const scores = (): HighlightScoresV1 => ({
       scores: message.untrustedData.units.map(({ unit, text }) => {
-        const [, relevance, clarity, hook] = highlightLines.find(([line]) => line === text)!;
+        const [, relevance, clarity, hook] = highlightLines.find(
+          ([line]) => line === text.replace(` ${HESITATION} `, " "),
+        )!;
         return {
           unit,
           relevance,
@@ -159,7 +198,12 @@ export function highlightModel(snapshot: TimelineSnapshot) {
       {
         mode: "structured",
         requestSha256: requestHash("structured", request),
-        reply: { text: null, structured: message.task ? scores() : plan(), calls: [] },
+        reply: {
+          text: null,
+          structured:
+            message.task === "read_short_form_request" ? reading : message.task ? scores() : plan(),
+          calls: [],
+        },
         syntheticUsage: { inputTokens: 17, outputTokens: 23 },
       },
     ]).structured(request, signal);

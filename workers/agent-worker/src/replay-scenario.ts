@@ -30,8 +30,13 @@ export class ControlledReplayScenario implements LanguageModel {
     )
       throw new ProviderError("invalid_request");
     const parsed = EditPlanSchema.safeParse(plan);
-    // Highlight runs (plan 1.1.0) need scores, which this fixture does not supply.
-    if (!parsed.success || parsed.data.schemaVersion === "1.1.0")
+    // Highlight and short-form runs (plans 1.1.0 and 1.3.0) need scores, which this fixture does
+    // not supply.
+    if (
+      !parsed.success ||
+      parsed.data.schemaVersion === "1.1.0" ||
+      parsed.data.schemaVersion === "1.3.0"
+    )
       throw new ProviderError("invalid_request");
     this.plan = parsed.data;
   }

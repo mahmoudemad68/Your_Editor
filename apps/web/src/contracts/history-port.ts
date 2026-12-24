@@ -1,5 +1,5 @@
 import type { EditorRender, EditorTimeline } from "../editor-contract";
-import type { AgentRunStatus, AgentRunView, SampleRunAudit } from "./agent-port";
+import type { AgentRunStatus, AgentRunView, RunRefusal, SampleRunAudit } from "./agent-port";
 import type { CallOptions, CapabilityAvailability, CapabilityOutcome } from "./capability-outcome";
 
 export interface RunHistoryEntry {
@@ -14,6 +14,7 @@ export interface RunHistoryEntry {
   readonly appliedCount?: number;
   /** Stop code of a failed or cancelled live run. */
   readonly stopReason?: string | null;
+  readonly refusal?: RunRefusal;
 }
 
 export interface RenderHistoryEntry {

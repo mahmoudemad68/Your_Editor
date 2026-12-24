@@ -43,12 +43,21 @@ export const isHighlightRun = (c: LoopConfiguration): c is LoopConfigurationV1_1
   c.schemaVersion === "1.1.0";
 
 type ScoredUnit = HighlightScoresV1["scores"][number];
+/** What scoring and selection need. A highlight run stores it, and a short-form run (US-308)
+ * derives it from its plan. */
+export type HighlightRequest = Pick<LoopConfigurationV1_1, "creator" | "limits"> & {
+  readonly highlights: LoopConfigurationV1_1["highlights"] & {
+    /** Hard limit of the result, below the usual tolerance. */
+    readonly maximumDurationUs?: string;
+  };
+};
 export interface HighlightRun {
-  readonly config: LoopConfigurationV1_1;
+  readonly config: HighlightRequest;
   readonly clipId: string;
   readonly sourceSha256: string;
   readonly analysisSha256: string;
   readonly targetUs: bigint;
+  readonly maximumUs: bigint | null;
   readonly maxUnits: number;
   readonly source: HighlightSource;
   readonly batches: readonly (readonly HighlightUnit[])[];
@@ -81,6 +90,21 @@ const refused = (r: HighlightRefusal) => ({
   availableDurationUs: r.availableUs === null ? null : String(r.availableUs),
 });
 
+/** The source and analysis hashes of an asset in the frozen context. */
+export function pinnedAnalysis(
+  context: SuccessfulContext,
+  asset: string,
+): { readonly sourceSha256: string; readonly documentSha256: string } {
+  const envelope = JSON.parse(context.serialized) as {
+    untrustedData: {
+      analysis: { assetId: string; sourceSha256: string; documentSha256: string | null }[];
+    };
+  };
+  const pinned = envelope.untrustedData.analysis.find((a) => a.assetId === asset);
+  if (!pinned?.documentSha256) throw new PlanningError("ANALYSIS_UNAVAILABLE");
+  return { sourceSha256: pinned.sourceSha256, documentSha256: pinned.documentSha256 };
+}
+
 /** Reads the authorized transcript and divides it into units and scoring batches. The limits come
  * from the stored configuration and the pinned provider profile, so a resumed run asks the same
  * questions. An impossible request is refused here, before a model is called. */
@@ -92,7 +116,7 @@ export async function prepareHighlights(
     instructions: string;
   },
   guard: RunToolGuard,
-  config: LoopConfigurationV1_1,
+  config: HighlightRequest,
   original: Timeline,
   context: SuccessfulContext,
   signal: AbortSignal,
@@ -117,13 +141,7 @@ export async function prepareHighlights(
     ]),
     signal,
   );
-  const envelope = JSON.parse(context.serialized) as {
-    untrustedData: {
-      analysis: { assetId: string; sourceSha256: string; documentSha256: string | null }[];
-    };
-  };
-  const pinned = envelope.untrustedData.analysis.find((a) => a.assetId === asset);
-  if (!pinned?.documentSha256) throw new PlanningError("ANALYSIS_UNAVAILABLE");
+  const pinned = pinnedAnalysis(context, asset);
   let source: HighlightSource;
   try {
     source = highlightSource(
@@ -173,6 +191,10 @@ export async function prepareHighlights(
     sourceSha256: pinned.sourceSha256,
     analysisSha256: pinned.documentSha256,
     targetUs,
+    maximumUs:
+      config.highlights.maximumDurationUs === undefined
+        ? null
+        : BigInt(config.highlights.maximumDurationUs),
     maxUnits,
     source,
     batches,
@@ -237,7 +259,7 @@ export const highlightScoreRequest = (
     deadlineAtMs,
   );
 function scoreRequest(
-  config: LoopConfigurationV1_1,
+  config: HighlightRequest,
   units: readonly HighlightUnit[],
   batch: { readonly index: number; readonly count: number },
   instructions: string,
@@ -307,6 +329,7 @@ export function decideHighlights(
     targetUs: run.targetUs,
     maxUnits: run.maxUnits,
     scores,
+    ...(run.maximumUs === null ? {} : { maximumUs: run.maximumUs }),
   });
   if (!result.ok) return refused(result.refusal);
   return {
@@ -328,6 +351,7 @@ export function highlightToolInput(run: HighlightRun, scores: readonly ScoredUni
     sourceSha256: run.sourceSha256,
     analysisSha256: run.analysisSha256,
     targetDurationUs: String(run.targetUs),
+    ...(run.maximumUs === null ? {} : { maximumDurationUs: String(run.maximumUs) }),
     maxUnits: run.maxUnits,
     scores: scores.map(({ unit, relevance, clarity, hook }) => ({
       unit,
