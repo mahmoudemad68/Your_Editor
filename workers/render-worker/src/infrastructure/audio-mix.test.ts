@@ -1,0 +1,331 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { AudioMixV1, LoudnessTarget } from "@editagent/domain";
+import { parseLoudnessSummary } from "@editagent/media-core";
+import type { TimelineInput, VerifiedAsset } from "../application/ports.js";
+import { RenderOutputError } from "../application/render-output-error.js";
+import { renderEngine } from "../application/strategy-selection.js";
+import { timelineAudio } from "../application/timeline-audio.js";
+import { mapTimeline } from "../application/timeline-mapping.js";
+import { renderAudioMix } from "./audio-mix.js";
+import { parseRenderInput } from "./contract.js";
+import { renderFfmpegCut } from "./ffmpeg-render.js";
+import { assertLoudnessTarget } from "./output-loudness.js";
+import { validateOutput } from "./probe-output.js";
+import { timelineFixture } from "./timeline-mapping.test.js";
+
+const uuid = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
+const VOICE = timelineFixture().props.timeline.sources[0]!.id,
+  MUSIC = uuid(800),
+  BED = uuid(801);
+const TARGET: LoudnessTarget = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
+const FIXTURES = path.join(__dirname, "../../../../tests/fixtures/asr");
+const mix = (regions: readonly (readonly [number, number])[]): AudioMixV1 => ({
+  schemaVersion: "1.0.0",
+  voiceGainDb: 6,
+  music: {
+    trackId: BED,
+    gainDb: -6,
+    fadeInUs: "500000",
+    fadeOutUs: "1000000",
+    ducking: {
+      separationDb: 18,
+      attackUs: "100000",
+      releaseUs: "300000",
+      speech: [
+        {
+          assetId: VOICE,
+          sourceSha256: "a".repeat(64),
+          documentSha256: "b".repeat(64),
+          regions: regions.map(([a, b]) => ({ startUs: String(a), endUs: String(b) })),
+        },
+      ],
+    },
+  },
+});
+/** Voice clips as [timeline start, source start, length] in ms, and a bed under all of them. */
+function input(
+  spans: readonly (readonly [number, number, number])[],
+  regions: readonly (readonly [number, number])[] | null,
+): TimelineInput {
+  const value = structuredClone(timelineFixture()),
+    timeline = value.props.timeline,
+    track = timeline.tracks[0]!,
+    model = track.clips[0]!,
+    end = Math.max(...spans.map(([at, , length]) => at + length)) * 1000;
+  timeline.composition.durationUs = String(end);
+  timeline.sources[0]!.durationUs = "60000000";
+  track.transitions = [];
+  track.clips = spans.map(([at, from, length], i) => ({
+    ...model,
+    id: uuid(1000 + i),
+    timelineStartUs: String(at * 1000),
+    inPoint: String(from * 1000),
+    outPoint: String((from + length) * 1000),
+  }));
+  if (!regions) return value;
+  timeline.sources.push({ id: MUSIC, kind: "video", durationUs: "60000000" });
+  timeline.tracks.push({
+    id: BED,
+    timelineId: timeline.id,
+    kind: "audio",
+    transitions: [],
+    clips: [
+      {
+        ...model,
+        id: uuid(900),
+        trackId: BED,
+        kind: "audio",
+        sourceId: MUSIC,
+        inPoint: "0",
+        outPoint: String(end),
+        timelineStartUs: "0",
+      },
+    ],
+  });
+  timeline.audioMixV1 = mix(regions);
+  return value;
+}
+const db = (value: number) => 10 ** (value / 20);
+const signal = new AbortController().signal;
+
+test("a mix and a loudness target pass the job contract, and unknown fields do not", () => {
+  const good = { ...input([[0, 0, 2000]], [[0, 1000000]]), loudness: TARGET };
+  assert.deepEqual(parseRenderInput(good), good);
+  assert.equal(renderEngine(good), "remotion");
+  for (const loudness of [
+    { ...TARGET, integratedLufs: 0 },
+    { ...TARGET, filter: "volume=9" },
+    { integratedLufs: -14 },
+  ])
+    assert.throws(() => parseRenderInput({ ...good, loudness }));
+  const unsafe = structuredClone(good);
+  unsafe.props.timeline.audioMixV1!.music!.ducking!.separationDb = 3;
+  assert.throws(() => parseRenderInput(unsafe));
+});
+
+test("gains reach the right tracks, and speech follows its clips through cuts", () => {
+  // The source is cut from 2 s to 4 s; its second part comes one second later than it would.
+  const plan = mapTimeline(
+      input(
+        [
+          [0, 0, 2000],
+          [3000, 4000, 2000],
+        ],
+        [
+          [500000, 2500000],
+          [3000000, 3500000],
+          [3900000, 4500000],
+          [5000000, 9000000],
+        ],
+      ),
+    ),
+    audio = timelineAudio(plan, new Set([VOICE, MUSIC]));
+  assert.deepEqual(
+    audio.parts.map((p) => [p.sourceId, p.music ?? false, p.gain.toFixed(4)]),
+    [
+      [VOICE, false, db(6).toFixed(4)],
+      [VOICE, false, db(6).toFixed(4)],
+      [MUSIC, true, db(-6).toFixed(4)],
+    ],
+  );
+  assert.deepEqual(audio.music, {
+    fadeInSamples: 24000,
+    fadeOutSamples: 48000,
+    ducking: {
+      separationDb: 18,
+      attackSamples: 4800,
+      releaseSamples: 14400,
+      speech: [
+        { start: 24000, end: 96000 },
+        { start: 144000, end: 168000 },
+        { start: 192000, end: 240000 },
+      ],
+    },
+  });
+  // Without a sounding bed there is nothing to duck, and a plain timeline is untouched.
+  assert.equal(timelineAudio(plan, new Set([VOICE])).music, undefined);
+  assert.deepEqual(Object.keys(mapTimeline(input([[0, 0, 2000]], null))), ["clips", "timing"]);
+});
+
+test("speech that a cut puts side by side keeps two levels, unless one is only a rest", () => {
+  const ranges = (second: readonly [number, number]) =>
+    timelineAudio(
+      mapTimeline(
+        input(
+          [
+            [0, 0, 2000],
+            [2000, 4000, 2000],
+          ],
+          [[500000, 2500000], second],
+        ),
+      ),
+      new Set([VOICE, MUSIC]),
+    ).music?.ducking?.speech;
+  assert.deepEqual(ranges([3500000, 5000000]), [
+    { start: 24000, end: 96000 },
+    { start: 96000, end: 144000 },
+  ]);
+  assert.deepEqual(ranges([3500000, 4050000]), [{ start: 24000, end: 98400 }]);
+});
+
+/** Loudness from a separate FFmpeg run. */
+const loudnessOf = (file: string) =>
+  parseLoudnessSummary(
+    spawnSync(
+      "ffmpeg",
+      ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128=peak=true", "-f", "null", "-"],
+      { encoding: "utf8" },
+    ).stderr,
+  );
+/** RMS level of one channel over [from, to) seconds, from astats. */
+function channelLevel(file: string, channel: "FL" | "FR", from: number, to: number): number {
+  const { stderr } = spawnSync(
+    "ffmpeg",
+    [
+      ...["-hide_banner", "-nostats", "-i", file, "-af"],
+      `pan=mono|c0=${channel},atrim=${from}:${to},astats=measure_perchannel=none`,
+      ...["-f", "null", "-"],
+    ],
+    { encoding: "utf8" },
+  );
+  return Number(/RMS level dB: (-?[\d.]+)/.exec(stderr)![1]);
+}
+const make = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+
+test(
+  "real speech in both languages reaches the target after encoding (AC1)",
+  { timeout: 120000 },
+  async (t) => {
+    const work = await mkdtemp(path.join(tmpdir(), "render-loudness-")),
+      at = (name: string) => path.join(work, name);
+    try {
+      for (const name of ["en", "ar"]) {
+        make(
+          ...["-f", "lavfi", "-i", "testsrc2=s=128x72:r=30:d=8"],
+          ...["-i", path.join(FIXTURES, `${name}.wav`), "-c:v", "libx264", "-preset", "ultrafast"],
+          ...["-pix_fmt", "yuv420p", "-ar", "48000", "-c:a", "aac", at(`${name}.mp4`)],
+        );
+        const value: TimelineInput = {
+          ...input([[0, 0, 8000]], null),
+          profile: "final",
+          loudness: TARGET,
+        };
+        value.props.timeline.sources[0]!.durationUs = "8000000";
+        const asset: VerifiedAsset = {
+          sourceId: VOICE,
+          kind: "video",
+          durationUs: "8000000",
+          sha256: "a".repeat(64),
+          byteSize: 1,
+          name: `${name}.mp4`,
+        };
+        await renderFfmpegCut(value, [asset], work, signal, () => undefined);
+        const { loudness } = await validateOutput(
+          at("output.mp4"),
+          value,
+          signal,
+          true,
+          undefined,
+          async () => true,
+        );
+        const before = loudnessOf(at(`${name}.mp4`)),
+          after = loudnessOf(at("output.mp4"));
+        t.diagnostic(
+          `${name}: ${before.integratedLufs} -> ${after.integratedLufs} LUFS, ${after.truePeakDbtp} dBTP`,
+        );
+        assert.equal(loudness!.integratedLufs, after.integratedLufs);
+        assert.ok(Math.abs(after.integratedLufs - TARGET.integratedLufs) <= 1);
+        assert.ok(after.truePeakDbtp < TARGET.maxTruePeakDbtp);
+        assert.ok(Math.abs(before.integratedLufs - TARGET.integratedLufs) > 1, "nothing to prove");
+        await rm(at("output.mp4"));
+      }
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "music stays 12 dB below real speech after normalization and encoding (AC2)",
+  { timeout: 120000 },
+  async (t) => {
+    const work = await mkdtemp(path.join(tmpdir(), "render-ducking-")),
+      at = (name: string) => path.join(work, name);
+    try {
+      // Voice on the left and music on the right channel, so that both can be measured in the mix.
+      make(
+        ...["-i", path.join(FIXTURES, "en.wav"), "-af"],
+        ...["aresample=48000,pan=stereo|c0=c0|c1=0*c0", "-c:a", "pcm_s16le", at("voice.wav")],
+      );
+      make(
+        ...["-f", "lavfi", "-i"],
+        "aevalsrc='0.25*(sin(2*PI*220*t)+sin(2*PI*554*t)+sin(2*PI*880*t))*(0.7+0.3*sin(2*PI*2*t))':s=48000:d=14",
+        ...["-af", "pan=stereo|c0=0*c0|c1=c0", "-c:a", "pcm_s16le", at("music.wav")],
+      );
+      const value = input([[3000, 0, 8000]], [[0, 8000000]]);
+      // The least separation leaves no room for loudnorm, which lifted the music by up to 8 dB here.
+      value.props.timeline.audioMixV1!.music!.ducking!.separationDb = 12;
+      const plan = mapTimeline(value);
+      const assets = [
+        { sourceId: VOICE, name: "voice.wav" },
+        { sourceId: MUSIC, name: "music.wav" },
+      ];
+      const name = await renderAudioMix(
+        plan,
+        assets,
+        new Set([VOICE, MUSIC]),
+        work,
+        signal,
+        TARGET,
+      );
+      make("-i", at(name!), "-c:a", "aac", "-b:a", "192k", at("mix.m4a"));
+      const speech = channelLevel(at("mix.m4a"), "FL", 3, 11),
+        music = channelLevel(at("mix.m4a"), "FR", 3, 11),
+        open = channelLevel(at("mix.m4a"), "FR", 1, 2.5),
+        loudness = loudnessOf(at("mix.m4a"));
+      t.diagnostic(
+        `speech ${speech} dBFS, music ${music} under it and ${open} before it, ${loudness.integratedLufs} LUFS, ${loudness.truePeakDbtp} dBTP`,
+      );
+      assert.ok(speech - music >= 12, `only ${speech - music} dB`);
+      assert.ok(open - music > 6, "the bed is audible between the speech");
+      assertLoudnessTarget(
+        {
+          integratedLufs: loudness.integratedLufs,
+          loudnessRangeLu: 0,
+          truePeakDbtp: loudness.truePeakDbtp,
+        },
+        TARGET,
+      );
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  },
+);
+
+test("an encoded file outside its loudness target is refused with the loudness code", () => {
+  const check = (integratedLufs: number | null, truePeakDbtp: number) => () =>
+    assertLoudnessTarget({ integratedLufs, truePeakDbtp, loudnessRangeLu: 0 }, TARGET);
+  for (const [lufs, peak] of [
+    [-13, -1],
+    [-15, -1],
+    // Nothing to normalize: too short to measure, or as good as silent.
+    [null, -20],
+    [-65, -40],
+  ] as const)
+    assert.doesNotThrow(check(lufs, peak));
+  for (const [lufs, peak] of [
+    [-12.9, -2],
+    [-15.1, -2],
+    [-14, -0.9],
+    [null, -0.5],
+  ] as const)
+    assert.throws(
+      check(lufs, peak),
+      (e) => e instanceof RenderOutputError && e.code === "render_output_loudness_invalid",
+    );
+});

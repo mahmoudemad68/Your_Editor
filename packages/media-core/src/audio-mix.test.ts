@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { writeAudioMix, type AudioMixPart } from "./audio-mix.js";
+import { writeAudioMix, type AudioMixPart, type MusicBedRecipe } from "./audio-mix.js";
 import { FfmpegError } from "./ffmpeg-executor.js";
 
 const RATE = 48000;
@@ -154,5 +155,258 @@ test("a mix refuses unsafe or unbounded recipes, an existing file and a cancelle
         { signal: stop.signal, timeoutMs: 1000 },
       ),
       (error) => error instanceof FfmpegError && error.code === "cancelled",
+    );
+  }));
+
+/** 16-bit stereo WAV with separate channels, full scale 1. */
+function stereo(samples: number, value: (n: number) => readonly [number, number]): Buffer {
+  const data = wav(samples, () => 0);
+  for (let n = 0; n < samples; n++)
+    value(n).forEach((v, channel) =>
+      data.writeInt16LE(Math.round(v * 32767), 44 + n * 4 + channel * 2),
+    );
+  return data;
+}
+/** Mean level of one channel over [from, to) in dBFS. */
+function level(mix: Buffer, channel: 0 | 1, from: number, to: number): number {
+  let sum = 0;
+  for (let n = from; n < to; n++) sum += (mix.readInt16LE(44 + n * 4 + channel * 2) / 32768) ** 2;
+  return 10 * Math.log10(sum / (to - from));
+}
+const tone = (n: number, hz: number, peak: number) =>
+  peak * Math.sin((2 * Math.PI * hz * n) / RATE);
+/** Speech on the left channel from 2 s to 4 s and 6 s to 7 s, music on the right one, 10 s. */
+const LENGTH = 10 * RATE,
+  SPEECH = [
+    { start: 2 * RATE, end: 4 * RATE },
+    { start: 6 * RATE, end: 7 * RATE },
+  ];
+async function ducked(
+  file: (name: string) => string,
+  change: Partial<MusicBedRecipe>,
+  voice = 0.1,
+  music = 0.5,
+): Promise<Buffer> {
+  await writeFile(
+    file("voice.wav"),
+    stereo(LENGTH, (n) => [
+      SPEECH.some((s) => n >= s.start && n < s.end) ? tone(n, 300, voice) : 0,
+      0,
+    ]),
+  );
+  await writeFile(
+    file("music.wav"),
+    stereo(LENGTH, (n) => [0, tone(n, 1000, music)]),
+  );
+  const name = `${crypto.randomUUID()}.wav`;
+  await writeAudioMix(
+    {
+      samples: LENGTH,
+      output: file(name),
+      parts: [
+        // The bed comes first in the list: the writer still measures it against the voice.
+        part({ path: file("music.wav"), samples: LENGTH, music: true }),
+        part({ path: file("voice.wav"), samples: LENGTH }),
+      ],
+      music: {
+        fadeInSamples: 0,
+        fadeOutSamples: 0,
+        ducking: {
+          separationDb: 12,
+          attackSamples: RATE / 10,
+          releaseSamples: RATE / 2,
+          speech: SPEECH,
+        },
+        ...change,
+      },
+    },
+    { signal: new AbortController().signal, timeoutMs: 20000 },
+  );
+  return readFile(file(name));
+}
+
+test("ducking keeps music at least the separation below speech, whatever the levels are", () =>
+  run(async ({ file }) => {
+    for (const [voice, music, separationDb] of [
+      [0.1, 0.5, 12],
+      [0.02, 0.9, 20],
+      [0.4, 0.4, 12],
+    ] as const) {
+      const out = await ducked(
+        file,
+        { ducking: { separationDb, attackSamples: 4800, releaseSamples: 24000, speech: SPEECH } },
+        voice,
+        music,
+      );
+      for (const { start, end } of SPEECH) {
+        const distance = level(out, 0, start, end) - level(out, 1, start, end);
+        assert.ok(
+          distance >= separationDb && distance < separationDb + 1.5,
+          `${distance} dB for ${separationDb}`,
+        );
+      }
+      // Away from speech the bed has its own level.
+      const own = 20 * Math.log10(music) - 3.01;
+      assert.ok(Math.abs(level(out, 1, 0, RATE) - own) < 0.1);
+      assert.ok(Math.abs(level(out, 1, 8 * RATE, 9 * RATE) - own) < 0.1);
+    }
+  }));
+
+test("ducking falls over the attack, is down at the first word and rises over the release", () =>
+  run(async ({ file }) => {
+    const out = await ducked(file, {}),
+      ms = (from: number, to: number) => level(out, 1, (from * RATE) / 1000, (to * RATE) / 1000),
+      open = ms(0, 1000),
+      down = ms(2500, 3500);
+    assert.ok(Math.abs(ms(1850, 1895) - open) < 0.2);
+    assert.ok(ms(1945, 1955) < open - 5 && ms(1945, 1955) > down + 5);
+    assert.ok(Math.abs(ms(2000, 2010) - down) < 0.2);
+    assert.ok(Math.abs(ms(3990, 4000) - down) < 0.2);
+    assert.ok(ms(4245, 4255) < open - 5 && ms(4245, 4255) > down + 5);
+    assert.ok(Math.abs(ms(4510, 4600) - open) < 0.2);
+  }));
+
+test("every speech range keeps its own distance, and close ones do not let the music up", () =>
+  run(async ({ file }) => {
+    // A loud voice, a quiet one right behind it, and the quiet one again after a short pause.
+    const ms = (value: number) => (value * RATE) / 1000,
+      speech = [
+        { start: ms(1000), end: ms(2000), peak: 0.4 },
+        { start: ms(2000), end: ms(3000), peak: 0.05 },
+        { start: ms(3300), end: ms(4000), peak: 0.05 },
+        { start: ms(6000), end: ms(7000), peak: 0.4, separationDb: 20 },
+      ];
+    await writeFile(
+      file("voices.wav"),
+      stereo(LENGTH, (n) => [
+        tone(n, 300, speech.find((s) => n >= s.start && n < s.end)?.peak ?? 0),
+        0,
+      ]),
+    );
+    await writeFile(
+      file("bed.wav"),
+      stereo(LENGTH, (n) => [0, tone(n, 1000, 0.5)]),
+    );
+    await writeAudioMix(
+      {
+        samples: LENGTH,
+        output: file("close.wav"),
+        parts: [
+          part({ path: file("voices.wav"), samples: LENGTH }),
+          part({ path: file("bed.wav"), samples: LENGTH, music: true }),
+        ],
+        music: {
+          fadeInSamples: 0,
+          fadeOutSamples: 0,
+          ducking: {
+            separationDb: 12,
+            attackSamples: ms(100),
+            releaseSamples: ms(400),
+            speech: speech.map(({ peak: _, ...range }) => range),
+          },
+        },
+      },
+      { signal: new AbortController().signal, timeoutMs: 20000 },
+    );
+    const out = await readFile(file("close.wav")),
+      distances = speech.map((s) => level(out, 0, s.start, s.end) - level(out, 1, s.start, s.end));
+    // The first range also holds the attack towards the quiet voice behind it.
+    assert.ok(
+      distances.every((d, i) => {
+        const wanted = speech[i]!.separationDb ?? 12;
+        return d >= wanted && d < wanted + 2;
+      }),
+      String(distances),
+    );
+    const quiet = level(out, 1, ms(2100), ms(2900));
+    assert.ok(Math.abs(level(out, 1, ms(3000), ms(3300)) - quiet) < 0.2);
+  }));
+
+test("music that is quiet enough and speech that is not audible change nothing", () =>
+  run(async ({ file }) => {
+    const plain = await ducked(file, { ducking: null }, 0.5, 0.05);
+    assert.ok((await ducked(file, {}, 0.5, 0.05)).equals(plain));
+    const silent = await ducked(file, { ducking: null }, 0, 0.5);
+    assert.ok((await ducked(file, {}, 0, 0.5)).equals(silent));
+  }));
+
+test("fades cover the ends of the whole bed, across its repetitions", () =>
+  run(async ({ file }) => {
+    await writeFile(
+      file("a.wav"),
+      stereo(10000, () => [0.5, 0.5]),
+    );
+    const repeat = [0, 1, 2].map((n) =>
+      part({ path: file("a.wav"), samples: 10000, outputStart: 5000 + n * 10000, music: true }),
+    );
+    await writeAudioMix(
+      {
+        samples: 40000,
+        parts: repeat,
+        output: file("faded.wav"),
+        music: { fadeInSamples: 12000, fadeOutSamples: 8000, ducking: null },
+      },
+      { signal: new AbortController().signal, timeoutMs: 20000 },
+    );
+    const out = await readFile(file("faded.wav")),
+      at = (n: number) => left(out, n) / 16384;
+    for (const [n, expected] of [
+      [4999, 0],
+      [5000, 0],
+      [11000, 0.5],
+      [17000, 1],
+      [26000, 1],
+      [30999, 0.5],
+      [34999, 0],
+      [35000, 0],
+    ] as const)
+      assert.ok(Math.abs(at(n) - expected) < 0.01, `${n}: ${at(n)}`);
+  }));
+
+test("a float mix keeps what 16 bits would clip", () =>
+  run(async ({ file }) => {
+    await writeFile(
+      file("a.wav"),
+      stereo(4000, () => [0.9, 0.9]),
+    );
+    await writeAudioMix(
+      {
+        samples: 4000,
+        float: true,
+        output: file("float.wav"),
+        parts: [
+          part({ path: file("a.wav"), samples: 4000 }),
+          part({ path: file("a.wav"), samples: 4000 }),
+        ],
+      },
+      { signal: new AbortController().signal, timeoutMs: 20000 },
+    );
+    const decoded = execFileSync("ffmpeg", [
+      ...["-v", "error", "-i", file("float.wav"), "-f", "f32le", "pipe:1"],
+    ]);
+    assert.equal(decoded.length, 4000 * 8);
+    assert.ok(Math.abs(decoded.readFloatLE(2000 * 8) - 1.8) < 0.001);
+  }));
+
+test("a bed refuses unbounded or unordered settings", () =>
+  run(async ({ file }) => {
+    const ducking = { separationDb: 12, attackSamples: 480, releaseSamples: 480 };
+    for (const change of [
+      { fadeInSamples: -1 },
+      { fadeOutSamples: 1.5 },
+      { ducking: { ...ducking, speech: [{ start: 5, end: 5 }] } },
+      { ducking: { ...ducking, speech: [{ start: 0, end: LENGTH + 1 }] } },
+      { ducking: { ...ducking, speech: [...SPEECH].reverse() } },
+      { ducking: { ...ducking, separationDb: Number.NaN, speech: SPEECH } },
+      { ducking: { ...ducking, attackSamples: 0, speech: SPEECH } },
+      { ducking: { ...ducking, speech: [{ ...SPEECH[0]!, separationDb: 61 }] } },
+    ])
+      await assert.rejects(ducked(file, change));
+    await assert.rejects(
+      writeAudioMix(
+        { samples: 1000, parts: [part({ path: file("a"), music: true })], output: file("o") },
+        { signal: new AbortController().signal, timeoutMs: 1000 },
+      ),
+      /settings of their bed/,
     );
   }));

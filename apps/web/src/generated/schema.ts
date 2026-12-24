@@ -1329,6 +1329,14 @@ export interface components {
       };
       stateSha256: string;
     };
+    LoudnessTargetDto: {
+      /** @example -14 */
+      integratedLufs: number;
+      /** @example 1 */
+      toleranceLu: number;
+      /** @example -1 */
+      maxTruePeakDbtp: number;
+    };
     RenderTimelineDto: {
       stateSha256: string;
       requestId: string;
@@ -1337,6 +1345,8 @@ export interface components {
        * @enum {string}
        */
       profile?: "preview" | "final";
+      /** @description Normalizes the sound to this programme loudness; an export that misses it fails. Without it the levels of the timeline stay. */
+      loudness?: components["schemas"]["LoudnessTargetDto"];
     };
     InspectionJobDto: {
       /** Format: uuid */
