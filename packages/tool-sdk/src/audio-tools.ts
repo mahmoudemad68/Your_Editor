@@ -215,7 +215,7 @@ class AudioTool implements ITool {
     await this.allowed(context, asset, ["project.read", "asset.read"], signal);
     return withAbort(this.evidence.music(context.projectId, asset, signal), signal);
   }
-  /** Speech of the named sources, merged so that the music does not flutter between words. */
+  /** Speech of the named sources, bounded for one command. */
   async mix(
     input: MixInput,
     trackId: string | null,
@@ -240,7 +240,6 @@ class AudioTool implements ITool {
         documentSha256: analysisSha256,
         regions: mergeSpeechRegions(
           regions,
-          BigInt(input.attackUs) + BigInt(input.releaseUs),
           Math.floor(AUDIO_MIX_LIMITS.maxSpeechRegions / input.speech.length),
         ),
       });

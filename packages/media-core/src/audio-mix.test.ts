@@ -266,6 +266,58 @@ test("ducking falls over the attack, is down at the first word and rises over th
     assert.ok(Math.abs(ms(4510, 4600) - open) < 0.2);
   }));
 
+test("every speech range keeps its own distance, and close ones do not let the music up", () =>
+  run(async ({ file }) => {
+    // A loud voice, a quiet one right behind it, and the quiet one again after a short pause.
+    const ms = (value: number) => (value * RATE) / 1000,
+      speech = [
+        { start: ms(1000), end: ms(2000), peak: 0.4 },
+        { start: ms(2000), end: ms(3000), peak: 0.05 },
+        { start: ms(3300), end: ms(4000), peak: 0.05 },
+      ];
+    await writeFile(
+      file("voices.wav"),
+      stereo(LENGTH, (n) => [
+        tone(n, 300, speech.find((s) => n >= s.start && n < s.end)?.peak ?? 0),
+        0,
+      ]),
+    );
+    await writeFile(
+      file("bed.wav"),
+      stereo(LENGTH, (n) => [0, tone(n, 1000, 0.5)]),
+    );
+    await writeAudioMix(
+      {
+        samples: LENGTH,
+        output: file("close.wav"),
+        parts: [
+          part({ path: file("voices.wav"), samples: LENGTH }),
+          part({ path: file("bed.wav"), samples: LENGTH, music: true }),
+        ],
+        music: {
+          fadeInSamples: 0,
+          fadeOutSamples: 0,
+          ducking: {
+            separationDb: 12,
+            attackSamples: ms(100),
+            releaseSamples: ms(400),
+            speech: speech.map(({ start, end }) => ({ start, end })),
+          },
+        },
+      },
+      { signal: new AbortController().signal, timeoutMs: 20000 },
+    );
+    const out = await readFile(file("close.wav")),
+      distances = speech.map((s) => level(out, 0, s.start, s.end) - level(out, 1, s.start, s.end));
+    // The first range also holds the attack towards the quiet voice behind it.
+    assert.ok(
+      distances.every((d) => d >= 12 && d < 14),
+      String(distances),
+    );
+    const quiet = level(out, 1, ms(2100), ms(2900));
+    assert.ok(Math.abs(level(out, 1, ms(3000), ms(3300)) - quiet) < 0.2);
+  }));
+
 test("music that is quiet enough and speech that is not audible change nothing", () =>
   run(async ({ file }) => {
     const plain = await ducked(file, { ducking: null }, 0.5, 0.05);

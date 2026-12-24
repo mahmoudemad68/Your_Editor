@@ -168,13 +168,13 @@ test("add-music proposes one deterministic, undoable bed ducked under detected s
     clips.map((c) => [c.timelineStartUs, c.inPoint, c.outPoint]),
     ["0", "5000000", "10000000", "15000000"].map((at) => [at, "1000000", "6000000"]),
   );
-  // Words closer than attack and release together stay ducked.
+  // Every detected region keeps its own level, however short the gap to the next one.
   assert.deepEqual(mix.music?.ducking?.speech, [
     {
       assetId: speaker,
       sourceSha256: "a".repeat(64),
       documentSha256: "b".repeat(64),
-      regions: [region(0, 2000000), region(5000000, 6000000)],
+      regions: [region(0, 1000000), region(1300000, 2000000), region(5000000, 6000000)],
     },
   ]);
   const applied = applyCommand(s.timeline(), command);

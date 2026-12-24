@@ -34,7 +34,13 @@ function continues(left: MappedClip, right: MappedClip): boolean {
   );
 }
 const atTime = (us: bigint) => Number((us * BigInt(AUDIO_RATE) + 500000n) / 1000000n);
-/** Speech of every used clip outside the music bed, at its real place in the mix. */
+/** 100 ms, the shortest speech that our detector reports by default. */
+const MIN_SPEECH_SAMPLES = AUDIO_RATE / 10;
+/**
+ * Speech of every used clip outside the music bed, at its real place in the mix. Ranges that only
+ * touch stay apart, because the second voice can be quieter. A shorter rest that a cut left does
+ * not: its own level says nothing.
+ */
 function speechRanges(
   parts: readonly TimelineAudioPart[],
   evidence: readonly SpeechEvidence[],
@@ -62,7 +68,12 @@ function speechRanges(
   const merged: { start: number; end: number }[] = [];
   for (const range of found) {
     const last = merged.at(-1);
-    if (last && range.start <= last.end) last.end = Math.max(last.end, range.end);
+    const short = (r: SampleRange) => r.end - r.start < MIN_SPEECH_SAMPLES;
+    if (
+      last &&
+      (range.start < last.end || (range.start === last.end && (short(last) || short(range))))
+    )
+      last.end = Math.max(last.end, range.end);
     else merged.push({ ...range });
   }
   return merged;

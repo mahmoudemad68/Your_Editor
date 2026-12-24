@@ -82,7 +82,8 @@ export const AUDIBLE_POWER = 1e-6;
 const SEPARATION_MARGIN_DB = 1;
 /**
  * Gain that keeps the music at the required distance in each speech range. It falls before the
- * range and is fully down at its first sample, then holds until its end.
+ * range and is fully down at its first sample, then holds until its end. Between ranges that are
+ * too close for a release and an attack, it moves straight from one level to the next.
  */
 function duckingCurve(
   samples: number,
@@ -94,6 +95,9 @@ function duckingCurve(
     if (point >= 0 && point < points.length)
       points[point] = Math.min(points[point]!, 10 ** (db / 20));
   };
+  const attack = Math.ceil(ducking.attackSamples / STEP),
+    release = Math.ceil(ducking.releaseSamples / STEP);
+  let previous: { last: number; db: number } | undefined;
   ducking.speech.forEach(({ start, end }, i) => {
     const { speech, music } = levels[i]!;
     if (speech < AUDIBLE_POWER || music === 0) return;
@@ -101,11 +105,14 @@ function duckingCurve(
     if (db >= 0) return;
     const first = Math.floor(start / STEP),
       last = Math.ceil(end / STEP),
-      attack = Math.ceil(ducking.attackSamples / STEP),
-      release = Math.ceil(ducking.releaseSamples / STEP);
+      gap = previous ? first - previous.last : Infinity;
+    if (previous && gap < attack + release)
+      for (let n = 1; n < gap; n++)
+        lower(previous.last + n, previous.db + ((db - previous.db) * n) / gap);
     for (let n = 1; n < attack; n++) lower(first - n, db * (1 - n / attack));
     for (let point = first; point <= last; point++) lower(point, db);
     for (let n = 1; n < release; n++) lower(last + n, db * (1 - n / release));
+    previous = { last, db };
   });
   return (at) => {
     const point = Math.floor(at / STEP),

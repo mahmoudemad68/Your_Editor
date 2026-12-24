@@ -152,6 +152,27 @@ test("gains reach the right tracks, and speech follows its clips through cuts", 
   assert.deepEqual(Object.keys(mapTimeline(input([[0, 0, 2000]], null))), ["clips", "timing"]);
 });
 
+test("speech that a cut puts side by side keeps two levels, unless one is only a rest", () => {
+  const ranges = (second: readonly [number, number]) =>
+    timelineAudio(
+      mapTimeline(
+        input(
+          [
+            [0, 0, 2000],
+            [2000, 4000, 2000],
+          ],
+          [[500000, 2500000], second],
+        ),
+      ),
+      new Set([VOICE, MUSIC]),
+    ).music?.ducking?.speech;
+  assert.deepEqual(ranges([3500000, 5000000]), [
+    { start: 24000, end: 96000 },
+    { start: 96000, end: 144000 },
+  ]);
+  assert.deepEqual(ranges([3500000, 4050000]), [{ start: 24000, end: 98400 }]);
+});
+
 /** Loudness from a separate FFmpeg run. */
 const loudnessOf = (file: string) =>
   parseLoudnessSummary(

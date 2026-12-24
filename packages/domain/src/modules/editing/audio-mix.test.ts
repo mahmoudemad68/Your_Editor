@@ -302,25 +302,30 @@ const region = (startUs: number, endUs: number) => ({
   startUs: String(startUs),
   endUs: String(endUs),
 });
-test("merging closes short gaps first, then the smallest, and never uncovers speech", () => {
-  const speech = [region(900, 1000), region(0, 100), region(150, 300), region(600, 700)];
-  assert.deepEqual(mergeSpeechRegions(speech, 50n, 9), [
-    region(0, 300),
+test("merging closes the smallest gaps, only as many as needed, and never uncovers speech", () => {
+  const speech = [
+    region(900, 1000),
+    region(0, 100),
+    region(100, 200),
+    region(250, 300),
+    region(600, 700),
+  ];
+  assert.deepEqual(mergeSpeechRegions(speech, 9), [
+    region(0, 200),
+    region(250, 300),
     region(600, 700),
     region(900, 1000),
   ]);
-  assert.deepEqual(mergeSpeechRegions(speech, 50n, 2), [region(0, 300), region(600, 1000)]);
-  assert.deepEqual(mergeSpeechRegions([], 50n, 2), []);
-  assert.throws(() => mergeSpeechRegions(speech, 50n, 0), DomainError);
+  assert.deepEqual(mergeSpeechRegions(speech, 2), [region(0, 300), region(600, 1000)]);
+  assert.deepEqual(mergeSpeechRegions([], 2), []);
+  assert.throws(() => mergeSpeechRegions(speech, 0), DomainError);
   fc.assert(
     fc.property(
       fc.array(fc.tuple(fc.nat(100000), fc.integer({ min: 1, max: 5000 })), { maxLength: 60 }),
-      fc.nat(3000),
       fc.integer({ min: 1, max: 12 }),
-      (spans, gap, limit) => {
+      (spans, limit) => {
         const merged = mergeSpeechRegions(
           spans.map(([at, length]) => region(at, at + length)),
-          BigInt(gap),
           limit,
         );
         assert.ok(merged.length <= limit);
@@ -328,7 +333,7 @@ test("merging closes short gaps first, then the smallest, and never uncovers spe
           assert.ok(merged.some((r) => Number(r.startUs) <= at && Number(r.endUs) >= at + length));
         merged
           .slice(1)
-          .forEach((r, i) => assert.ok(Number(r.startUs) - Number(merged[i]!.endUs) > gap));
+          .forEach((r, i) => assert.ok(Number(r.startUs) - Number(merged[i]!.endUs) > 0));
       },
     ),
   );

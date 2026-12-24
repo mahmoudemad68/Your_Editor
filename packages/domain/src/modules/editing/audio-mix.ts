@@ -129,13 +129,12 @@ export function restoreAudioMix(value: unknown): AudioMixV1 {
 }
 
 /**
- * Merges regions whose gap is shorter than `minimumGapUs`, because the music could not come back up
- * in between. If more than `limit` remain, the smallest gaps are merged as well: the music then
- * stays ducked a little longer, and speech is never left uncovered.
+ * Joins regions that overlap or touch. If more than `limit` remain, the smallest gaps are closed as
+ * well: speech is never left uncovered. Fewer regions are less exact, though, because the music is
+ * held below the average level of each one, so short gaps alone are no reason to close them.
  */
 export function mergeSpeechRegions(
   regions: readonly SpeechRegion[],
-  minimumGapUs: bigint,
   limit: number,
 ): SpeechRegion[] {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new DomainError("Invalid region limit.");
@@ -152,7 +151,7 @@ export function mergeSpeechRegions(
     }
     return merged;
   };
-  let merged = merge(minimumGapUs);
+  let merged = merge(0n);
   if (merged.length > limit) {
     const gaps = merged
       .slice(1)
