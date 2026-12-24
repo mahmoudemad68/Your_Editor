@@ -90,6 +90,32 @@ export function canonicalJson(v: unknown): string {
 export function contentHash(v: unknown): string {
   return createHash("sha256").update(canonicalJson(v)).digest("hex");
 }
+function storedJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(storedJson).join(",") + "]";
+  if (value && typeof value === "object")
+    return (
+      "{" +
+      Object.keys(value)
+        .sort()
+        .map(
+          (key) => JSON.stringify(key) + ":" + storedJson((value as Record<string, unknown>)[key]),
+        )
+        .join(",") +
+      "}"
+    );
+  if (value === null || ["string", "boolean"].includes(typeof value) || Number.isFinite(value))
+    return JSON.stringify(value);
+  throw new ToolError("invalid_json", "Expected finite canonical JSON");
+}
+/**
+ * Pins one stored media analysis. It is the value `contentHash` gives, without its limits of 1 MiB
+ * and 100,000 values, which an analysis passes after about ten minutes of video. The value is also
+ * that of `configurationHash` in analysis-core, which this package may not import.
+ * Only for documents that our own workers wrote. Caller input keeps the limits of `contentHash`.
+ */
+export function analysisDocumentHash(document: unknown): string {
+  return createHash("sha256").update(storedJson(document)).digest("hex");
+}
 export function freeze<T>(v: T): T {
   if (v && typeof v === "object") {
     for (const c of Object.values(v)) freeze(c);
