@@ -10,6 +10,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { PLATFORM_PRESETS, platformName, platformPreset } from "../contracts/platform-presets";
 import type { ProjectRecord } from "../project-contract";
 import { autoDir, localizeWorkspaceMessage, projectName, useMessages } from "./i18n";
 import {
@@ -17,8 +18,6 @@ import {
   DURATIONS,
   EMPTY_DRAFT,
   LAST_SETUP_STEP,
-  PLATFORMS,
-  PLATFORM_ASPECT,
   PROMPT_LIMIT,
   browserDraftStorage,
   readDraft,
@@ -224,16 +223,16 @@ export function NewProjectWizard({
                   label={copy.platform}
                   value={brief.platform}
                   onChange={(event) => {
-                    const platform = PLATFORMS.find((item) => item === event.target.value);
-                    if (platform)
+                    const preset = platformPreset(event.target.value);
+                    if (preset)
                       update({
-                        brief: { ...brief, platform, aspectRatio: PLATFORM_ASPECT[platform] },
+                        brief: { ...brief, platform: preset.id, aspectRatio: preset.aspect },
                       });
                   }}
                 >
-                  {PLATFORMS.map((platform) => (
-                    <option key={platform} value={platform}>
-                      {copy.platforms[platform]}
+                  {PLATFORM_PRESETS.map(({ id }) => (
+                    <option key={id} value={id}>
+                      {platformName(id, t.language)}
                     </option>
                   ))}
                 </Select>
@@ -302,7 +301,7 @@ export function NewProjectWizard({
                 </ReviewRow>
                 <ReviewRow label={copy.formatRow}>
                   {[
-                    copy.platforms[brief.platform],
+                    platformName(brief.platform, t.language),
                     copy.aspectRatios[brief.aspectRatio],
                     copy.durationValue(brief.durationSeconds),
                   ].join(" · ")}

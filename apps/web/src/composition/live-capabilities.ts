@@ -215,6 +215,12 @@ function liveAnalysis(transports: LiveTransports): AnalysisPort {
 const runStopReason = (run: AgentRunRecord): string | null =>
   ("planning" in run ? run.planning.stopReason : null) ?? run.stopReason;
 
+/** What the run says about its own request and result. Absent facts stay absent. */
+function runOutcome(run: AgentRunRecord): Pick<AgentRunView, "refusal" | "skippedStages"> {
+  const { refusal, skippedStages } = "planning" in run ? run.planning : {};
+  return { ...(refusal ? { refusal } : {}), ...(skippedStages ? { skippedStages } : {}) };
+}
+
 /**
  * Backend facts only. The run record carries no plan text, stage list or change summary, so those
  * stay empty; the recorded steps come from `subscribeRun`.
@@ -228,6 +234,7 @@ function agentRunView(run: AgentRunRecord): AgentRunView {
     stages: [],
     appliedChanges: [],
     stopReason: runStopReason(run),
+    ...runOutcome(run),
     provenance: LIVE_WORKSPACE_MODE.provenance,
     execution: {
       state: run.state,
@@ -291,6 +298,7 @@ function liveHistory({ agentRuns }: LiveTransports): HistoryPort {
             createdAt: String(run.createdAtMs),
             summary: "",
             stopReason: runStopReason(run),
+            ...runOutcome(run),
           })),
       ),
     listPromptSummaries: () => live("DEMO_ONLY"),

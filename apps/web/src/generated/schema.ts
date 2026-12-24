@@ -1777,9 +1777,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 }
             )[];
@@ -1920,9 +1949,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2064,9 +2122,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2201,9 +2288,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2412,9 +2528,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 };
                 events: (
@@ -2545,7 +2690,9 @@ export interface operations {
                           | "editing.trim-video"
                           | "editing.split-video"
                           | "editing.remove-ranges"
-                          | "editing.select-highlights";
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -2657,6 +2804,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -2681,7 +2829,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges and select-highlights command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video and add-caption command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2914,9 +3062,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 };
                 events: (
@@ -3047,7 +3224,9 @@ export interface operations {
                           | "editing.trim-video"
                           | "editing.split-video"
                           | "editing.remove-ranges"
-                          | "editing.select-highlights";
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -3159,6 +3338,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -3279,6 +3459,91 @@ export interface operations {
                             startUs: string;
                             endUs: string;
                             fragments: unknown[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 4;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "ReframeTimeline";
+                          payload: {
+                            /** @enum {string} */
+                            aspect: "9:16" | "1:1" | "16:9";
+                            clips: {
+                              clipId: string;
+                              effectId: string;
+                              reframe: {
+                                /** @enum {string} */
+                                schemaVersion: "1.0.0";
+                                /** @enum {string} */
+                                aspect: "9:16" | "1:1" | "16:9";
+                                source?: {
+                                  width: number;
+                                  height: number;
+                                };
+                                segments: {
+                                  startUs: string;
+                                  endUs: string;
+                                  /** @enum {string} */
+                                  layout: "track" | "center" | "blur";
+                                  keyframes: {
+                                    atUs: string;
+                                    x: number;
+                                    y: number;
+                                  }[];
+                                }[];
+                              };
+                            }[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 2;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "AddTimedCaption";
+                          payload: {
+                            caption: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              id: string;
+                              createdBy: string;
+                              assetId: string;
+                              sourceSha256: string;
+                              sourceDurationUs: string;
+                              evidence: {
+                                /** @enum {string} */
+                                kind: "media-analysis" | "human-timed";
+                                documentSha256: string;
+                                version: string;
+                              };
+                              style: {
+                                color: string;
+                                background: string;
+                                highlight: string;
+                                outline: string;
+                                outlinePx: number;
+                                shadowPx: number;
+                                /** @enum {string} */
+                                font: "DejaVu Sans";
+                                fontSize: number;
+                                /** @enum {string} */
+                                direction: "auto" | "ltr" | "rtl";
+                                /** @enum {string} */
+                                preset: "vertical" | "square" | "landscape";
+                                marginPermille: number;
+                              };
+                              rules: {
+                                maxCharacters: number;
+                                maxLines: number;
+                                maxCharactersPerSecond: number;
+                                minDurationUs: string;
+                              };
+                              blocksSha256: string;
+                            };
                           };
                         }
                     )[];

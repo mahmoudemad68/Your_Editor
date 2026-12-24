@@ -48,10 +48,10 @@ const us = {
   pattern: `^0${END}|^[1-9]${END}|^[1-9][0-9]+${END}`,
 };
 const integer = (minimum: number, maximum: number) => ({ type: "integer", minimum, maximum });
-const object = (properties: Record<string, unknown>) => ({
+const object = (properties: Record<string, unknown>, optional: Record<string, unknown> = {}) => ({
   type: "object",
   additionalProperties: false,
-  properties,
+  properties: { ...properties, ...optional },
   required: Object.keys(properties),
 });
 const list = (maxItems: number, items: unknown) => ({
@@ -75,14 +75,18 @@ export function highlightToolManifest(): ToolManifest {
     description:
       "Propose a highlight cut of one clip near a requested duration from scores for its transcript units. The tool derives every cut from persisted word timings; no inference or render.",
     // Scores and identities only: a caller can rank units but cannot state a time or a text.
-    inputSchema: object({
-      clipId: id,
-      sourceSha256: hash,
-      analysisSha256: hash,
-      targetDurationUs: us,
-      maxUnits: integer(1, HIGHLIGHT_MAX_UNITS),
-      scores: list(HIGHLIGHT_MAX_UNITS, object(score)),
-    }) as JsonSchema,
+    inputSchema: object(
+      {
+        clipId: id,
+        sourceSha256: hash,
+        analysisSha256: hash,
+        targetDurationUs: us,
+        maxUnits: integer(1, HIGHLIGHT_MAX_UNITS),
+        scores: list(HIGHLIGHT_MAX_UNITS, object(score)),
+      },
+      // The cap of a platform. It can only shorten the accepted range.
+      { maximumDurationUs: us },
+    ) as JsonSchema,
     // Commands are canonical serialized v1 commands. parseCommand validates each one again
     // before a commit, as for the caption tools.
     outputSchema: object({
@@ -196,6 +200,7 @@ interface HighlightInput {
   readonly sourceSha256: string;
   readonly analysisSha256: string;
   readonly targetDurationUs: string;
+  readonly maximumDurationUs?: string;
   readonly maxUnits: number;
   readonly scores: readonly HighlightScore[];
 }
@@ -257,6 +262,9 @@ class HighlightTool implements ITool {
       targetUs: BigInt(input.targetDurationUs),
       maxUnits: input.maxUnits,
       scores: input.scores,
+      ...(input.maximumDurationUs === undefined
+        ? {}
+        : { maximumUs: BigInt(input.maximumDurationUs) }),
     });
     if (!selection.ok) throw new ToolError(`highlight_${selection.refusal.code}`);
     const commands = commandsFor(timeline, input.clipId, selection, context.executionId);

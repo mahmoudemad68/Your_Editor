@@ -13,12 +13,14 @@ export function object(
   )
     throw new DomainError("Expected a plain data object.");
   const data = value as Record<string, unknown>;
-  if (
-    Object.keys(data).some((key) => ![...required, ...optional].includes(key)) ||
-    required.some((key) => !Object.hasOwn(data, key))
-  )
-    throw new DomainError("Unsupported or missing data field.");
+  // Plain loops: this runs for every entry of a list with up to 108000 of them.
+  for (const key of Object.keys(data))
+    if (!required.includes(key) && !optional.includes(key)) fail();
+  for (const key of required) if (!Object.hasOwn(data, key)) fail();
   return data;
+}
+function fail(): never {
+  throw new DomainError("Unsupported or missing data field.");
 }
 export function list(value: unknown): readonly unknown[] {
   if (!Array.isArray(value)) throw new DomainError("Expected a data array.");

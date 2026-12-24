@@ -13,6 +13,9 @@ export interface ReviewedTool {
   readonly mode: "in-process" | "remote";
   /** Every argument that holds a value, by path. `*` stands for an array index. */
   readonly arguments: Readonly<Record<string, ArgumentKind>>;
+  /** True for a tool that changes every picture clip of its timeline without naming them. The run
+   * guard then checks the source of each of those clips like a named asset. */
+  readonly everyPictureClip?: true;
 }
 const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
 const media: Pick<ReviewedTool, "permissions" | "mutating" | "mode"> = {
@@ -158,6 +161,7 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
         "/sourceSha256": "sha256",
         "/analysisSha256": "sha256",
         "/targetDurationUs": "time_us",
+        "/maximumDurationUs": "time_us",
         "/maxUnits": "number",
         "/scores/*/unit": "number",
         "/scores/*/relevance": "number",
@@ -179,6 +183,7 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
         "/subjects/*/sourceSha256": "sha256",
         "/subjects/*/trackSha256": "sha256",
       },
+      everyPictureClip: true,
     },
   ],
   [
@@ -299,6 +304,9 @@ export function assertReviewedToolSurface(registry: ToolRegistry): void {
   const problems = reviewToolSurface(registry);
   if (problems.length) throw new ToolError("invalid_manifest", problems.join("; "));
 }
+/** Whether the review says that the tool changes clips that a call does not name. */
+export const changesEveryPictureClip = (tool: RegisteredTool): boolean =>
+  REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.everyPictureClip === true;
 /** Project resources named by a schema-validated input, found by reviewed path. */
 export function argumentReferences(
   tool: RegisteredTool,

@@ -35,9 +35,11 @@ import {
   AgentRunSchema,
   AgentRunListV1Schema,
   AgentExportSchema,
+  type EditPlanV1_3,
   type HighlightScoresV1,
   type LoopConfiguration,
   type LoopConfigurationV1,
+  type ShortFormReading,
 } from "@editagent/schemas";
 import {
   qualificationModel,
@@ -51,12 +53,15 @@ import {
   highlightLines,
   highlightModel,
   highlightTranscript,
+  shortFormConfiguration,
 } from "./fixtures/highlight-run.test.js";
 import {
   CommandBus,
   Timeline,
   userId,
   applyCommand,
+  parseCommand,
+  renderDimensions,
   type TimelineSnapshot,
 } from "@editagent/domain";
 import {
@@ -410,8 +415,7 @@ test(
                   audioPresent: true,
                   videoCodec: "h264",
                   audioCodec: "aac",
-                  width: 320,
-                  height: 180,
+                  ...renderDimensions(s.composition, "final"),
                   frameRate: { numerator: "25", denominator: "1" },
                   validation: "render_worker_ffprobe_v1",
                 };
@@ -983,8 +987,8 @@ test(
                 );
               },
             );
-            const highlightFixture = async () => {
-              const f = await fixture(highlightTranscript().durationUs),
+            const highlightFixture = async (hesitant = false) => {
+              const f = await fixture(highlightTranscript(hesitant).durationUs),
                 asset = f.snapshot.sources[0]!.id,
                 sha = "a".repeat(64);
               await pool.query(
@@ -994,7 +998,7 @@ test(
               );
               await pool.query(
                 "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
-                [asset, f.project, sha, JSON.stringify(highlightAnalysis(asset, sha))],
+                [asset, f.project, sha, JSON.stringify(highlightAnalysis(asset, sha, hesitant))],
               );
               return f;
             };
@@ -1002,11 +1006,12 @@ test(
              * sources, executor and queue consumer. Only the model and the renderer are passed in. */
             const runThroughWorker = async (
               f: Awaited<ReturnType<typeof fixture>>,
-              targetDurationUs: string,
+              config: LoopConfiguration,
+              reading?: ShortFormReading,
             ) => {
-              const { model, requests } = highlightModel(f.snapshot),
+              const { model, requests } = highlightModel(f.snapshot, reading),
                 { render, starts } = await compose(f, model),
-                run = await enable(f, model, highlightConfiguration(targetDurationUs)),
+                run = await enable(f, model, config),
                 stop = new AbortController();
               const { consumeControlledWorker } = (await import(
                 pathToFileURL(
@@ -1052,6 +1057,16 @@ test(
                 renders: starts(),
               };
             };
+            /** The 1.1 run view as the authenticated API returns it. */
+            const planningOf = async (f: Awaited<ReturnType<typeof fixture>>, id: string) => {
+              const response = await fetch(`${root}/${f.project}/agent-runs/${id}`, {
+                headers: await headers(),
+              });
+              assert.equal(response.status, 200);
+              const view = AgentRunSchema.parse(await response.json());
+              assert(view.schemaVersion === "1.1.0");
+              return view.planning;
+            };
             const storedTimeline = async (f: Awaited<ReturnType<typeof fixture>>) =>
               (
                 await pool.query<{ snapshot: TimelineSnapshot; state_sha256: string }>(
@@ -1064,7 +1079,10 @@ test(
               async () => {
                 const f = await highlightFixture(),
                   targetUs = 20_000_000,
-                  { id, result, requests, renders } = await runThroughWorker(f, String(targetUs));
+                  { id, result, requests, renders } = await runThroughWorker(
+                    f,
+                    highlightConfiguration(String(targetUs)),
+                  );
                 assert.deepEqual(
                   [result.state, result.stopReason, result.checkpoint],
                   ["Completed", null, 1],
@@ -1236,7 +1254,10 @@ test(
               "US-307 an impossible highlight duration stops in the real agent-worker without a model call or an edit",
               async () => {
                 const f = await highlightFixture(),
-                  { id, result, requests, renders } = await runThroughWorker(f, "300000000");
+                  { id, result, requests, renders } = await runThroughWorker(
+                    f,
+                    highlightConfiguration("300000000"),
+                  );
                 assert.deepEqual(
                   [result.state, result.planning?.stopReason, result.checkpoint],
                   ["Failed", "CAPABILITY_UNAVAILABLE", 0],
@@ -1255,6 +1276,222 @@ test(
                 assert.equal((await storedTimeline(f)).state_sha256, f.hash);
               },
             );
+            const reel = {
+              platform: "reels",
+              durationSeconds: 30,
+              captions: true,
+              framing: "fill",
+            } as const;
+            for (const hesitant of [false, true])
+              await loopTest.test(
+                `US-308 a short-form run through the real agent-worker stores one plan and its undoable steps, ${hesitant ? "with" : "without"} cleanup`,
+                async () => {
+                  const f = await highlightFixture(hesitant),
+                    { id, result, renders } = await runThroughWorker(
+                      f,
+                      shortFormConfiguration("A 30-second Reel about pricing"),
+                      reel,
+                    ),
+                    // One call per clip. The third hesitation would leave less than 27 seconds.
+                    cuts = hesitant ? 2 : 0;
+                  assert.deepEqual(
+                    [result.state, result.stopReason, result.checkpoint, renders],
+                    ["Completed", null, 3 + cuts, 1],
+                  );
+                  const { snapshot, state_sha256 } = await storedTimeline(f),
+                    { width, height, durationUs } = snapshot.composition;
+                  assert.deepEqual([width, height], [1080, 1920]);
+                  assert(Math.abs(Number(durationUs) - 30_000_000) <= 3_000_000, durationUs);
+                  assert.equal(Timeline.restore(snapshot).captionsV1.length, 1);
+                  const audio = { stage: "audio", reason: "tool_unavailable" } as const,
+                    planned = hesitant
+                      ? [audio]
+                      : [{ stage: "cleanup", reason: "evidence_unavailable" } as const, audio];
+                  const { plan } = (
+                    await pool.query<{ plan: EditPlanV1_3 }>(
+                      "SELECT plan FROM agent_loop_sessions WHERE run_id=$1",
+                      [id],
+                    )
+                  ).rows[0]!;
+                  assert.deepEqual(
+                    [plan.schemaVersion, plan.constraints.platform, plan.skipped],
+                    ["1.3.0", "reels", planned],
+                  );
+                  // The run view says what was left out, also after the plan was stored.
+                  assert.deepEqual(
+                    (await planningOf(f, id)).skippedStages,
+                    hesitant ? [...planned, { stage: "cleanup", reason: "length_limit" }] : planned,
+                  );
+                  const steps = (
+                    await pool.query<{ tool_name: string; outcome: string; commands: unknown[] }>(
+                      "SELECT tool_name,outcome,commands FROM agent_steps WHERE run_id=$1 ORDER BY ordinal",
+                      [id],
+                    )
+                  ).rows;
+                  assert.deepEqual(
+                    steps.map((s) => [s.tool_name, s.outcome]),
+                    [
+                      "editing.select-highlights",
+                      ...Array.from({ length: cuts }, () => "editing.remove-ranges"),
+                      "editing.reframe-video",
+                      "editing.add-caption",
+                    ].map((tool) => [tool, "succeeded"]),
+                  );
+                  const page = await runs.export(owner, f.project, id, undefined, 100);
+                  assert(AgentExportSchema.safeParse(page).success);
+                  assert.equal(page.nextCursor, null);
+                  // The export has no spoken word. Replay takes them from the pinned analysis.
+                  const { segments, durationUs: sourceUs } = highlightTranscript(hesitant),
+                    words = segments.flatMap((x) => x.words),
+                    text = JSON.stringify(page);
+                  for (const word of words) assert(!text.includes(`:${JSON.stringify(word.text)}`));
+                  assert.throws(() => replayAgentCommands(f.snapshot, [page]), AgentError);
+                  const document = contentHash(
+                    (
+                      await pool.query("SELECT document FROM media_analyses WHERE project_id=$1", [
+                        f.project,
+                      ])
+                    ).rows[0]!.document,
+                  );
+                  const replayed = replayAgentCommands(f.snapshot, [page], (pin) =>
+                    pin.documentSha256 === document
+                      ? {
+                          version: "1.2.0",
+                          durationUs: sourceUs,
+                          words: words.map((w) => ({ ...w, confidence: null })),
+                        }
+                      : undefined,
+                  );
+                  assert.equal(contentHash(replayed.toSnapshot()), state_sha256);
+                  const waited = page.events.find((e) => e.kind === "render_result");
+                  assert(
+                    waited?.schemaVersion === "1.1.0" && typeof waited.renderWaitMs === "number",
+                  );
+                  const bus = new CommandBus(Timeline.restore(f.snapshot));
+                  for (const { commands } of steps)
+                    for (const command of commands) bus.apply(parseCommand(command));
+                  assert.equal(contentHash(bus.timeline.toSnapshot()), state_sha256);
+                  while (bus.canUndo) bus.undo();
+                  assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
+                },
+              );
+            await loopTest.test(
+              "US-308 a duration above the platform cap stops in the real agent-worker, and the API states the cap",
+              async () => {
+                const f = await highlightFixture(),
+                  { id, result, requests, renders } = await runThroughWorker(
+                    f,
+                    shortFormConfiguration("A two-minute Reel"),
+                    { ...reel, durationSeconds: 120 },
+                  );
+                assert.deepEqual(
+                  [result.state, result.planning?.stopReason, result.checkpoint],
+                  ["Failed", "CAPABILITY_UNAVAILABLE", 0],
+                );
+                assert.deepEqual([requests, renders], [1, 0]);
+                assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+                const problem = (await planningOf(f, id)).refusal;
+                assert.deepEqual(
+                  [problem?.type, problem?.status, problem?.maximumDurationUs],
+                  ["urn:editagent:problem:duration-above-cap", 422, "90000000"],
+                );
+                assert.match(problem!.detail, /90 seconds/);
+                await assert.rejects(
+                  pool.query("UPDATE agent_loop_sessions SET refusal=NULL WHERE run_id=$1", [id]),
+                );
+              },
+            );
+            await loopTest.test(
+              "QA-308-1 a render may outlive the model and tool deadline, and the audit has its wait",
+              async () => {
+                const f = await fixture(),
+                  deps = await compose(f),
+                  run = await enable(f, deps.model);
+                let polls = 0;
+                const render: AgentRenderPort = {
+                  ...deps.render,
+                  async inspect(project, id, signal) {
+                    if (++polls === 1)
+                      await pool.query(
+                        "UPDATE agent_runs SET deadline_at_ms=created_at_ms WHERE id=$1",
+                        [run.id],
+                      );
+                    if (polls < 5) return { status: "pending" };
+                    return deps.render.inspect(project, id, signal);
+                  },
+                };
+                await runControlledAgentLoop(
+                  { ...deps, render },
+                  run.id,
+                  new AbortController().signal,
+                );
+                const result = await runs.get(owner, f.project, run.id);
+                assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
+                const { events } = await runs.audit(owner, f.project, run.id, undefined, 100),
+                  waited = events.find((e) => e.kind === "render_result");
+                assert(waited?.schemaVersion === "1.1.0" && waited.renderWaitMs! >= 400);
+              },
+            );
+            await loopTest.test(
+              "QA-308-1 a render over its budget fails the run with RENDER_BUDGET and is cancelled",
+              async () => {
+                const f = await fixture(),
+                  deps = await compose(f),
+                  run = await enable(f, deps.model);
+                let cancelled = 0;
+                const render: AgentRenderPort = {
+                  ...deps.render,
+                  inspect: async () => ({ status: "pending" }),
+                  async cancel() {
+                    cancelled++;
+                  },
+                };
+                await runControlledAgentLoop(
+                  { ...deps, render, renderBudgetMs: 1000 },
+                  run.id,
+                  new AbortController().signal,
+                );
+                const result = await runs.get(owner, f.project, run.id);
+                assert.deepEqual(
+                  [result.state, result.stopReason, result.planning?.stopReason, cancelled],
+                  ["Failed", "DEADLINE_EXCEEDED", "RENDER_BUDGET", 1],
+                );
+                const { events } = await runs.audit(owner, f.project, run.id, undefined, 100),
+                  waited = events.find((e) => e.kind === "render_result");
+                assert(waited?.schemaVersion === "1.1.0" && waited.renderWaitMs! >= 1000);
+                // A restart cannot give the render more time.
+                await assert.rejects(
+                  pool.query(
+                    "UPDATE agent_loop_sessions SET render_deadline_at_ms=render_deadline_at_ms+1 WHERE run_id=$1",
+                    [run.id],
+                  ),
+                );
+              },
+            );
+            await loopTest.test("QA-308-1 cancellation ends the render wait", async () => {
+              const f = await fixture(),
+                deps = await compose(f),
+                run = await enable(f, deps.model);
+              let cancelled = 0,
+                polls = 0;
+              const render: AgentRenderPort = {
+                ...deps.render,
+                async inspect() {
+                  if (++polls === 1) await runs.cancel(owner, f.project, run.id);
+                  return { status: "pending" };
+                },
+                async cancel() {
+                  cancelled++;
+                },
+              };
+              await assert.rejects(
+                runControlledAgentLoop({ ...deps, render }, run.id, new AbortController().signal),
+                AgentError,
+              );
+              assert.equal((await runs.get(owner, f.project, run.id)).state, "Cancelled");
+              assert.equal(cancelled, 1);
+              assert(polls < 5);
+            });
             for (const scenario of ["bad-plan-once", "bad-tool-once"] as const)
               await loopTest.test(
                 `bounded ${scenario} feedback repairs before any extra effect`,

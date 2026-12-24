@@ -139,7 +139,7 @@ test("each step validates, the platform sets the shape, and the review shows the
   for (const text of [
     "Launch",
     PROMPT,
-    copy.platforms.landscape,
+    "Landscape video",
     copy.aspectRatios["16:9"],
     copy.durationValue(30),
   ])

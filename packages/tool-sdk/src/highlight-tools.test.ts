@@ -190,6 +190,21 @@ test("scores become a hook-first cut within 10% of the duration, at word boundar
   }
 });
 
+test("a maximum duration narrows the accepted range and never widens it", async () => {
+  const free = (await setup().run()).output as Output;
+  const cap = BigInt(free.durationUs) - 1n;
+  assert.ok(cap >= BigInt(12.6 * S), "the cap has to leave room inside the tolerance");
+  const capped = (await setup().run({ maximumDurationUs: String(cap) })).output as Output;
+  assert.ok(BigInt(capped.durationUs) <= cap);
+  assert.ok(Math.abs(Number(capped.durationUs) - 14 * S) <= 1.4 * S);
+  assert.deepEqual((await setup().run({ maximumDurationUs: String(60 * S) })).output, free);
+  await assert.rejects(
+    setup().run({ maximumDurationUs: String(12 * S) }),
+    failsWith("highlight_invalid_target"),
+  );
+  await assert.rejects(setup().run({ maximumDurationUs: "60.0" }), failsWith("invalid_input"));
+});
+
 test("a proposal is deterministic for one execution and distinct for another", async () => {
   const text = async (execution: string) =>
     (await setup().run({}, execution)).commands.map(serializeCommand);

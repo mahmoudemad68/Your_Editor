@@ -6,7 +6,13 @@ import {
   type AgentStopReason,
   type EditCommand,
 } from "@editagent/domain";
-import { AgentRunSchema, type ModelAuditV1, type PlanningStop } from "@editagent/schemas";
+import {
+  AgentRunSchema,
+  type ModelAuditV1,
+  type PlanningStop,
+  type RunProblem,
+  type SkippedStage,
+} from "@editagent/schemas";
 export {
   agentRunCurrentOpenApiSchema as agentRunOpenApiSchema,
   agentEventCurrentOpenApiSchema as agentStepEventOpenApiSchema,
@@ -17,7 +23,20 @@ export {
 
 export const AGENT_QUEUE = "agent-runs-v1";
 export const AGENT_JOB_TYPE = "agent.run.v1";
+/** Admission, model and tool phase of a run. */
 export const AGENT_DEADLINE_MS = 120_000;
+/** How long a run waits for its render. It starts when the render is requested, and the time before
+ * that does not count. A 45-second captioned 1080x1920 render took 326.7 s
+ * (docs/contracts/rendering-validation.md). */
+export const AGENT_RENDER_BUDGET_MS = 900_000;
+export const AGENT_RENDER_BUDGET_MAX_MS = 3_600_000;
+/** The delivery must outlive both phases at any configured budget, so it is not configurable. */
+export const AGENT_JOB_TIMEOUT_MS = AGENT_DEADLINE_MS + AGENT_RENDER_BUDGET_MAX_MS;
+export function checkedRenderBudget(ms: number): number {
+  if (!Number.isSafeInteger(ms) || ms < 1000 || ms > AGENT_RENDER_BUDGET_MAX_MS)
+    throw new AgentError("invalid_input");
+  return ms;
+}
 export const AGENT_MAX_STEPS = 64;
 export class AgentError extends Error {
   constructor(readonly code: "not_found" | "forbidden" | "invalid_input" | "conflict" | "fenced") {
@@ -46,6 +65,8 @@ export interface AgentRunView {
     stopReason: PlanningStop | null;
     renderJobId: string | null;
     toolAttempts: number;
+    skippedStages?: SkippedStage[];
+    refusal?: RunProblem;
   };
 }
 export interface AgentEvent {
@@ -102,6 +123,7 @@ export interface AgentEvent {
     | "unavailable";
   decision: "no_llm" | "runtime" | "model" | "tool_execution";
   model?: ModelAuditV1 | null;
+  renderWaitMs?: number;
 }
 export interface AuditPage {
   schemaVersion: "1.0.0" | "1.1.0";
@@ -116,6 +138,16 @@ export interface AgentRunList {
   runs: AgentRunView[];
   hasMore: boolean;
 }
+type TimedCaption = Extract<EditCommand, { type: "AddTimedCaption" }>;
+/** A caption command without its words. `replayAgentCommands` builds the blocks again. */
+export type ExportedCaption = Omit<TimedCaption, "payload"> & {
+  readonly payload: {
+    readonly caption: Omit<TimedCaption["payload"]["caption"], "blocks"> & {
+      readonly blocksSha256: string;
+    };
+  };
+};
+export type ExportedCommand = Exclude<EditCommand, TimedCaption> | ExportedCaption;
 export interface AgentExport extends AuditPage {
   replay: {
     mode: "apply_commands_to_original_snapshot_only";
@@ -125,7 +157,7 @@ export interface AgentExport extends AuditPage {
       receiptId: string;
       basisSha256: string;
       resultSha256: string;
-      commands: readonly EditCommand[];
+      commands: readonly ExportedCommand[];
     }[];
     effects: "never_reexecute_tools";
   };
