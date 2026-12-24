@@ -36,6 +36,7 @@ COPY packages/agent-core packages/agent-core
 COPY packages/analysis-core packages/analysis-core
 COPY packages/job-queue packages/job-queue
 COPY packages/tool-sdk packages/tool-sdk
+COPY packages/font-core packages/font-core
 COPY packages/domain packages/domain
 COPY packages/schemas packages/schemas
 COPY tools/schema tools/schema

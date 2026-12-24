@@ -517,6 +517,7 @@ export function world(options: Options = {}, saved = persisted()) {
         sourceSha256: contentHash(snapshot),
         analyses: [{ assetId: asset, sourceSha256: sha, document }],
         tools: pinned.map((name) => registry.lookup(name, "1.0.0").manifest),
+        fonts: [],
       }),
   };
   let scoreCalls = 0,

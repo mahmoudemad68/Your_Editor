@@ -31,6 +31,8 @@ There is no permission for a shell, a process, a host path, the network, deletio
 | `reframe`                     | `media.read`, `project.write` | `editing.reframe-video@1.0.0`. Takes an aspect ratio, a fallback layout and subject references, all closed values. It changes every picture clip without naming it, so `RunToolGuard` checks the source of each picture clip like a named asset. Only a short-form run uses it.                                                                                                                                                                      |
 | `timed_captions`              | `media.read`, `project.write` | `editing.add-caption@1.0.0`. Takes an asset ID, two hashes and a closed style, and no text: the words come from the persisted analysis. Only a short-form run uses it.                                                                                                                                                                                                                                                                               |
 
+`editing.set-font-role@1.0.0` is reviewed and registered, but no capability grants it and no run kind lists it. It needs `project.read` and `timeline.propose`, takes a role and a font ID, and cannot add text. A short-form run does not get it for two reasons. Its steps are built by trusted code, and none of them chooses a font. Its reading has no field for a font, so a grant would only widen what a hijacked model can reach. A run without an assignment still renders Arabic with an Arabic-capable font. A later story that adds a font choice to a run has to add a stored capability, a grant and a pinned step.
+
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
 
 In a short-form run (US-308) the model reads the creator's request and scores transcript units. Its reading is one configured platform ID or null, a whole number of seconds or null, and two closed style choices. It never sees the transcript in that call, and it names no tool, frame, cap or safe zone. A hijacked reading can pick another configured platform or a different duration below the cap, but not a value outside the presets.
@@ -56,7 +58,7 @@ The refusal is final for the run. The model call is stored as failed, and the wo
 
 ## Argument allow-lists
 
-`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
+`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, font ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
 
 The list names an argument by its path, such as `/clips/*/assetId`, where `*` stands for an array index. A property name that contains `/` or is `*` could spell the path of another argument and hide behind its review, so the review refuses every schema with such a name.
 
@@ -66,6 +68,8 @@ A call can refer to an asset in four ways: as its resource, as an argument, thro
 2. It belongs to the project now, according to the project authority (`PostgresToolAuthority`).
 
 An asset of another project fails the second check even if the first list were wrong. An asset of the same project that is not part of the run fails the first. Clips and captions are looked up in the current timeline of the run, and a caption also has to be the caller's own.
+
+A font argument is the name of a default font or the ID of a font of the project. The guard and the executor both ask the project authority for every other ID, and the resulting command is checked again. The answer for a font of another project, an unknown ID and an asset ID is the same `denied`. Only validated fonts have a row, so an upload that was refused cannot be named.
 
 Arguments are limited to 16 KiB for each call. The SDK also limits every call to 1 MiB, 100,000 values and 32 levels before anything else reads it.
 
@@ -154,8 +158,8 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 
 - The two injection suites use in-memory ports. `apps/api/src/agent-runs.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
-- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
-- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media.
+- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It checks font arguments the same way. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
+- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media, and every font before it downloads one.
 - The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
 - An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.
 - The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.

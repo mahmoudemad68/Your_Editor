@@ -1,20 +1,32 @@
 import { type Pool } from "pg";
-import { Timeline } from "@editagent/domain";
+import {
+  FONT_SCRIPTS,
+  FONT_STYLES,
+  FONT_TAGS,
+  Timeline,
+  type FontScript,
+  type FontStyle,
+  type FontTag,
+} from "@editagent/domain";
+import { BUNDLED_FONTS } from "@editagent/font-core";
 import {
   contentHash,
   PostgresToolAuthority,
   ToolError,
   captionToolManifests,
   editingToolManifests,
+  fontRoleToolManifest,
   highlightToolManifest,
   reframeToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
   ContextError,
+  MAX_CONTEXT_FONTS,
   validateContextRequest,
   type ContextRequest,
   type AgentContextSource,
+  type ContextFont,
   type ContextSnapshot,
 } from "./context.js";
 
@@ -27,6 +39,7 @@ const timelineManifests = new Map(
     ...captionToolManifests(),
     highlightToolManifest(),
     reframeToolManifest(),
+    fontRoleToolManifest(),
   ]
     .filter(
       (m) =>
@@ -37,11 +50,46 @@ const timelineManifests = new Map(
           "editing.select-highlights",
           "editing.reframe-video",
           "editing.add-caption",
+          "editing.set-font-role",
         ].includes(m.name) && m.version === "1.0.0",
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );
 
+export interface FontRow {
+  id: string;
+  family: string;
+  weights: number[];
+  styles: string[];
+  scripts: string[];
+  tags: string[];
+}
+/** What a project may use: its own validated fonts, newest first, then the default fonts. */
+export function contextFonts(rows: readonly FontRow[]): ContextFont[] {
+  // Fixed vocabularies in a fixed order, so equal fonts always give an equal context.
+  const known = <T extends string>(all: readonly T[], values: readonly string[]) =>
+    all.filter((value) => values.includes(value));
+  return [
+    ...rows.map((row) => ({
+      id: row.id,
+      origin: "project" as const,
+      family: row.family,
+      weights: row.weights,
+      styles: known<FontStyle>(FONT_STYLES, row.styles),
+      scripts: known<FontScript>(FONT_SCRIPTS, row.scripts),
+      tags: known<FontTag>(FONT_TAGS, row.tags),
+    })),
+    ...BUNDLED_FONTS.map(({ id, metadata: { family, weights, styles, scripts }, tags }) => ({
+      id,
+      origin: "default" as const,
+      family,
+      weights,
+      styles,
+      scripts,
+      tags,
+    })),
+  ];
+}
 export interface ContextToolPolicy {
   readonly pins: readonly { name: string; version: string }[];
   readonly creativity: readonly ContextRequest["creator"]["creativity"][];
@@ -115,6 +163,11 @@ export class PostgresAgentContextSource implements AgentContextSource {
         [r.projectId, timeline.sources.map((x) => x.id)],
       );
       if (assets.rowCount !== timeline.sources.length) throw new ContextError("not_found");
+      // Only validated fonts have a row, and their content never changes.
+      const fonts = await db.query<FontRow>(
+        "SELECT id::text,family,weights,styles,scripts,tags FROM fonts WHERE project_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2",
+        [r.projectId, MAX_CONTEXT_FONTS - BUNDLED_FONTS.length],
+      );
       if (!this.policy.creativity.includes(r.creator.creativity))
         throw new ContextError("invalid_policy");
       const authority = new PostgresToolAuthority(db as unknown as Pool, async (project, id) => {
@@ -154,6 +207,7 @@ export class PostgresAgentContextSource implements AgentContextSource {
           document: a.document,
         })),
         tools,
+        fonts: contextFonts(fonts.rows),
       });
       await db.query("COMMIT");
       return output;

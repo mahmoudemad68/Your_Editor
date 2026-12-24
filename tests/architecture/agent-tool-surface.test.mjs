@@ -194,6 +194,7 @@ test("tools are defined and registered only in reviewed files", () => {
   assert.deepEqual(byFile(production, toolClasses), {
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
+    "packages/tool-sdk/src/font-tools.ts": ["FontRoleTool"],
     "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["IsolatedTool"],
     "packages/tool-sdk/src/reframe-tool.ts": ["ReframeTool"],
@@ -208,6 +209,7 @@ test("tools are defined and registered only in reviewed files", () => {
     // Tool registries.
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/font-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/highlight-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/reframe-tool.ts": ["registry.register"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["registry.register"],

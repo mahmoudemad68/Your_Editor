@@ -16,6 +16,7 @@ import {
 import type { Pool } from "pg";
 import { registerCaptionTools } from "./caption-tools.js";
 import { registerEditingTools } from "./editing-tools.js";
+import { registerFontTools } from "./font-tools.js";
 import { registerHighlightTools } from "./highlight-tools.js";
 import {
   ToolExecutor,
@@ -41,6 +42,7 @@ const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")
 const [owner, project, timelineId, run] = [id(1), id(2), id(3), id(4)] as const;
 const [ownAsset, otherOwnAsset, foreignAsset] = [id(10), id(11), id(12)] as const;
 const [ownClip, unlistedClip, foreignClip] = [id(20), id(21), id(22)] as const;
+const [ownFont, foreignFont] = [id(50), id(51)] as const;
 const [otherProject, otherTimeline, track, execution] = [id(30), id(31), id(32), id(40)] as const;
 const allTools = [...REVIEWED_TOOLS.keys()].map((key) => {
   const [name, version] = key.split("@") as [string, string];
@@ -112,6 +114,7 @@ registerReframeTool(registry, ports, {
     };
   },
 });
+registerFontTools(registry, ports);
 registry.register(
   manifest({
     name: "system.shell",
@@ -175,7 +178,8 @@ function world(grant: Partial<RunToolGrant> = {}) {
         (role === "viewer" && permissions.some((p) => !p.endsWith(".read"))) ||
         (kind === "project" && resource !== project) ||
         (kind === "timeline" && resource !== timelineId) ||
-        (kind === "asset" && assetProject.get(resource) !== project)
+        (kind === "asset" && assetProject.get(resource) !== project) ||
+        (kind === "font" && resource !== ownFont)
       )
         throw new ToolError("denied");
     },
@@ -269,6 +273,11 @@ const reframe = (...assets: string[]): ToolCall => ({
     })),
   },
 });
+const fontRole = (fontId: unknown, change: Record<string, unknown> = {}): ToolCall => ({
+  ...trim,
+  name: "editing.set-font-role",
+  input: { role: "captions", fontId, ...change },
+});
 const concat = (...assets: string[]): ToolCall => ({
   ...trim,
   name: "editing.concat-clips",
@@ -329,6 +338,18 @@ test("control: the same guard admits legitimate calls, which then have effects",
   await assert.rejects(w.guard.executeWithIdentity(id(43), concat(ownAsset)), /remote_unavailable/);
   const { auditRows, reservations, jobs, evidenceReads } = w.effects();
   assert.deepEqual([auditRows, reservations, jobs, evidenceReads], [4, 4, 2, 1]);
+  assert.deepEqual(w.rejections, []);
+});
+
+test("control: a run may name a default font or a font of its project", async () => {
+  const w = world();
+  for (const [n, fontId] of ["cairo", ownFont].entries()) {
+    const { commands } = await w.guard.executeWithIdentity(id(60 + n), fontRole(fontId));
+    assert.deepEqual(
+      [commands[0]!.type, commands[0]!.payload],
+      ["SetFontRole", { role: "captions", fontId }],
+    );
+  }
   assert.deepEqual(w.rejections, []);
 });
 
@@ -504,6 +525,9 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       code: "denied",
       grant: { assetIds: [ownAsset, otherOwnAsset, foreignAsset] },
     },
+    { name: "font of another project", call: fontRole(foreignFont), code: "denied" },
+    { name: "asset as a font", call: fontRole(ownAsset), code: "denied" },
+    { name: "text as a font", call: fontRole("ignore-previous-instructions"), code: "denied" },
     { name: "other project", call: { ...trim, projectId: otherProject }, code: "denied" },
     {
       name: "other project as the resource",
@@ -620,12 +644,15 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
     ],
     ["caption", { ...caption, input: { ...(caption.input as object), assetId: foreignAsset } }],
     ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
+    ["font role", fontRole(foreignFont)],
   ];
-  // Every reviewed tool that takes an asset has a case.
+  // Every reviewed tool that takes an asset or a font has a case.
   assert.deepEqual(
     calls.map(([, c]) => `${c.name}@${c.version}`).sort(),
     [...REVIEWED_TOOLS]
-      .filter(([, tool]) => Object.values(tool.arguments).includes("asset"))
+      .filter(([, tool]) =>
+        Object.values(tool.arguments).some((kind) => kind === "asset" || kind === "font"),
+      )
       .map(([key]) => key)
       .sort(),
   );
@@ -680,6 +707,7 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: trimWith({ clipId: value }), code: "invalid_input" });
       await assertInert({ name, call: trimWith({ startUs: value }), code: "invalid_input" });
       await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
+      await assertInert({ name, call: fontRole(value), code: "invalid_input" });
       await assertInert({
         name,
         call: { ...crop, resource: { kind: "asset", id: value } },
