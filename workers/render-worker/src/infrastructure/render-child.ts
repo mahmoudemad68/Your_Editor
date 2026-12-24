@@ -70,9 +70,10 @@ async function run(
     return;
   }
   const plan = input.compositionId === "TimelineV1" ? mapTimeline(input) : undefined;
-  const audioMix = plan
-    ? await renderAudioMix(plan, assets, audioSources, work, controller.signal)
-    : null;
+  const audioMix =
+    plan && input.compositionId === "TimelineV1"
+      ? await renderAudioMix(plan, assets, audioSources, work, controller.signal, input.loudness)
+      : null;
   const server = await startBundleServer(bundle, work, [
     ...assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
     ...(audioMix === null ? [] : [{ name: audioMix }]),
