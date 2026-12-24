@@ -34,6 +34,19 @@ const style: Readonly<Record<string, ArgumentKind>> = {
   "/style/marginPermille": "number",
 };
 const size: Readonly<Record<string, ArgumentKind>> = { "/width": "number", "/height": "number" };
+/** US-314: levels, fades and ducking of a mix. */
+const mix: Readonly<Record<string, ArgumentKind>> = {
+  "/voiceGainDb": "number",
+  "/musicGainDb": "number",
+  "/fadeInUs": "time_us",
+  "/fadeOutUs": "time_us",
+  "/separationDb": "number",
+  "/attackUs": "time_us",
+  "/releaseUs": "time_us",
+  "/speech/*/assetId": "asset",
+  "/speech/*/sourceSha256": "sha256",
+  "/speech/*/analysisSha256": "sha256",
+};
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
  * executable: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
@@ -166,6 +179,32 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
         "/subjects/*/sourceSha256": "sha256",
         "/subjects/*/trackSha256": "sha256",
       },
+    },
+  ],
+  [
+    "editing.add-music@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/assetId": "asset",
+        "/sourceStartUs": "time_us",
+        "/sourceEndUs": "time_us",
+        "/startUs": "time_us",
+        "/endUs": "time_us",
+        "/fit": "literal",
+        ...mix,
+      },
+    },
+  ],
+  [
+    "editing.mix-audio@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: mix,
     },
   ],
 ]);
