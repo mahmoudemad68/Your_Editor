@@ -290,6 +290,87 @@ test("fonts are visible only to members of their Project", async () => {
   }
 });
 
+test("members read the font selection, and only an Owner or Editor replaces it", async () => {
+  const { call, upload, close } = await setup();
+  try {
+    const route = `${PROJECT}/fonts/selection`;
+    const bytes = await cairo();
+    await upload(bytes);
+    const { id } = (
+      await call<FontDto>(OWNER, "POST", `${PROJECT}/fonts/uploads/complete`, declare(bytes))
+    ).body;
+    const chosen = {
+      fonts: [
+        { fontId: "inter", roles: ["captions", "titles"] },
+        { fontId: id, roles: [] },
+      ],
+    };
+
+    // Nobody chose yet: the AI may use every font.
+    assert.deepEqual((await call(VIEWER, "GET", route)).body, { fonts: null });
+    assert.equal((await call(null, "GET", route)).status, 401);
+    assert.equal((await call(STRANGER, "GET", route)).status, 404);
+
+    assert.equal((await call(null, "PUT", route, chosen)).status, 401);
+    assert.equal((await call(VIEWER, "PUT", route, chosen)).status, 403);
+    assert.equal((await call(STRANGER, "PUT", route, chosen)).status, 404);
+    assert.deepEqual((await call(VIEWER, "GET", route)).body, { fonts: null });
+
+    const saved = await call(EDITOR, "PUT", route, chosen);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.body, chosen);
+    assert.deepEqual((await call(VIEWER, "GET", route)).body, chosen);
+
+    // Another Project keeps its own answer.
+    assert.deepEqual((await call(STRANGER, "GET", `${OTHER}/fonts/selection`)).body, {
+      fonts: null,
+    });
+    // An empty selection is a choice: the AI may use none.
+    assert.deepEqual((await call(OWNER, "PUT", route, { fonts: [] })).body, { fonts: [] });
+    assert.deepEqual((await call(VIEWER, "GET", route)).body, { fonts: [] });
+  } finally {
+    await close();
+  }
+});
+
+test("a selection cannot name a font of another Project or an invalid entry", async () => {
+  const { call, upload, close } = await setup();
+  try {
+    const bytes = await cairo();
+    await upload(bytes);
+    const { id } = (
+      await call<FontDto>(OWNER, "POST", `${PROJECT}/fonts/uploads/complete`, declare(bytes))
+    ).body;
+    const other = `${OTHER}/fonts/selection`;
+    // The Editor is a member of both Projects, and still cannot mix their fonts.
+    const status = async (fonts: unknown) => (await call(EDITOR, "PUT", other, { fonts })).status;
+    assert.equal(await status([{ fontId: id, roles: [] }]), 404);
+    assert.equal(
+      await status([{ fontId: "018f6b6e-7c3a-7fff-8d3e-9c0b1a2d3e4f", roles: [] }]),
+      404,
+    );
+    assert.equal(await status([{ fontId: "comic-sans", roles: [] }]), 404);
+    for (const fonts of [
+      undefined,
+      "inter",
+      ["inter"],
+      [{ fontId: "inter" }],
+      [{ fontId: "inter", roles: ["subtitles"] }],
+      [{ fontId: "inter", roles: ["titles", "titles"] }],
+      [{ fontId: "inter", roles: [], projectId: PROJECT }],
+      [{ fontId: "../inter", roles: [] }],
+      [
+        { fontId: "inter", roles: [] },
+        { fontId: "inter", roles: ["titles"] },
+      ],
+    ])
+      assert.equal(await status(fonts), 400, JSON.stringify(fonts));
+    assert.deepEqual((await call(EDITOR, "GET", other)).body, { fonts: null });
+  } finally {
+    await close();
+  }
+});
+
 test("default fonts are published once and signed for any member", async () => {
   const { objects, call, close } = await setup();
   try {

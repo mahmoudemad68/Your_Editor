@@ -2,7 +2,8 @@
 
 A Project's fonts are the default fonts plus the fonts its members uploaded. An uploaded font is
 hostile input. It becomes a registry font only after it is validated and rewritten, and only the
-rewritten bytes are ever served. Choosing a font for a text is US-407. The font library UI is US-408.
+rewritten bytes are ever served. Choosing a font for a text is US-407. The font library and the choice
+of which fonts the AI may use are US-408.
 
 ## HTTP API
 
@@ -16,6 +17,8 @@ Viewer gets 403.
 | `POST /uploads`          | A signed PUT, as for media uploads. MIME: `font/ttf` or `font/otf`.              |
 | `POST /uploads/complete` | Validates the stored object and registers it. Optional `tags`.                   |
 | `PUT /:fontId/tags`      | Replaces the tags of an uploaded font: `modern`, `clean`, `educational`.         |
+| `GET /selection`         | `{fonts}`: the fonts the AI may use, or null when nobody chose. Any member.      |
+| `PUT /selection`         | Replaces that choice. Body: `{fonts: [{fontId, roles}]}`.                        |
 | `GET /:fontId/file`      | `{url, expiresInSeconds, mimeType, sha256}`: a temporary signed GET. Any member. |
 
 `fontId` is a UUIDv7 for an uploaded font. A default font has a fixed name: `cairo`, `inter`,
@@ -37,13 +40,9 @@ returns the font that is already registered, with its current tags. Failures:
 
 A 429 and a 503 have `Retry-After` in seconds. The upload is kept, so the request can be repeated.
 
-The web app has no font upload yet. US-408 adds it, with `accept=".ttf,.otf,font/ttf,font/otf"`, and
-maps `code` to its own copy. Proposed copy:
-
-- `compressed_font_unsupported`: "WOFF and WOFF2 fonts are not supported. Convert the font to TTF or
-  OTF, then upload that file." / "خطوط WOFF وWOFF2 غير مدعومة. حوّل الخط إلى TTF أو OTF، ثم ارفع الملف الناتج."
-- `variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
-  weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
+The web app has its own copy for each `code`, in English and Arabic, in
+`apps/web/src/presentation/fonts/copy.ts`. It declares a WOFF or WOFF2 file as what it is, so the
+answer of the API is what the person reads.
 
 The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
 sets `Content-Length` itself.
@@ -230,6 +229,36 @@ Noto Sans Arabic is the fallback for Arabic text (`arabicFallback`). Montserrat 
 only. To update a font, replace the file and its license, then the entry in
 `packages/font-core/src/bundled.ts` and these tables. A test compares the manifest with the files.
 
+## Fonts the AI may use
+
+An Owner or Editor chooses the fonts of a Project that the AI may use (US-408). A Viewer can read the
+choice. `project_font_selections` has one row for each Project that made a choice:
+
+- No row: nobody chose, and every font is allowed, also fonts that are added later. `fonts` is null.
+- A row: only the listed fonts are allowed. A font that is uploaded later is not. An empty list allows
+  none, and the renderer then uses its standard font.
+
+`roles` has any of `captions`, `titles`, `keywords` and `metadata`, the role names of US-407. It says
+what the person has the font in mind for. It is a hint for the AI and never a permission. A font that
+is unknown or belongs to another Project gives 404 for the whole request, and nothing is saved. The
+last save wins.
+
+**A selected font is an authorization rule for the agent.** `allowedFonts(fonts, selection)` in
+`packages/domain` is that rule. On this branch no agent code reads fonts yet, so nothing calls it
+there. Code that gives fonts to the agent must do all three:
+
+1. Apply the rule to the uploaded fonts in the query, before `LIMIT`:
+
+   ```sql
+   SELECT f.* FROM fonts f
+   LEFT JOIN project_font_selections s ON s.project_id = f.project_id
+   WHERE f.project_id = $1 AND (s.project_id IS NULL OR s.fonts ? f.id::text)
+   ```
+
+2. Apply `allowedFonts` to the default fonts too. They have no row in `fonts`.
+3. Check the selection again when a tool call names a font. A model can name a font that it was not
+   given.
+
 ## Render worker
 
 `RenderFonts.stage` in `workers/render-worker/src/infrastructure/font-staging.ts` puts up to eight
@@ -240,7 +269,15 @@ the selection, the executor's staged-font check and the `@font-face` binding.
 
 ## Browser preview
 
-A page that uses the signed URL in `@font-face` makes a cross-origin GET. The object store must allow
-GET for the web origin, and the page's `font-src` must allow the object store. The deployed CORS
-policy is documented for PUT only (`docs/operations/seaweedfs-object-storage.md`). US-408 must
-confirm both.
+The font library shows sample text in the stored file itself. It loads the signed URL with the
+FontFace API, which makes a cross-origin GET without cookies. Two rules make this work, and both name
+one origin only:
+
+- The object store answers with CORS headers for the origins in `AUTH_TRUSTED_ORIGINS`
+  (`docs/operations/seaweedfs-object-storage.md`).
+- The page policy is `font-src 'self' <origin of S3_PUBLIC_ENDPOINT>`. The web server reads the
+  endpoint when it runs (`apps/web/src/composition/content-security-policy.ts`). Without it, only
+  previews fail. The policy has no rule for other resource types.
+
+Until the file is loaded, and when it does not load, the page shows no sample text. Another font in
+its place would look like a preview.
