@@ -125,13 +125,35 @@ export async function proxyEventStream(
     return new Response(null, { status: 502, headers });
   }
 }
-/** Existing cookie/CSRF boundary for the two small authoritative JSON routes. */
-export async function proxyInspectionJob(
+/** Existing cookie/CSRF boundary for the small authoritative inspection JSON routes. */
+export function proxyInspectionJob(
   request: Request,
   project: string,
   media: string,
   retry: boolean,
   fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const path = retry ? "inspection/retry" : "inspection-job";
+  return proxyMediaJob(request, project, media, path, retry, fetchImpl);
+}
+/** The same boundary for the job that makes previews and speech audio. */
+export function proxyDerivationJob(
+  request: Request,
+  project: string,
+  media: string,
+  retry: boolean,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  const path = retry ? "derivation/retry" : "derivation-job";
+  return proxyMediaJob(request, project, media, path, retry, fetchImpl);
+}
+async function proxyMediaJob(
+  request: Request,
+  project: string,
+  media: string,
+  path: string,
+  retry: boolean,
+  fetchImpl: typeof fetch,
 ): Promise<Response> {
   const headers = { "cache-control": "private, no-store", "content-type": "application/json" };
   const failure = (status: number, code: string, message: string) =>
@@ -140,7 +162,7 @@ export async function proxyInspectionJob(
     return failure(400, "INSPECTION_INVALID_ID", "Identifiers must be UUIDv7.");
   try {
     const response = await fetchImpl(
-      `${loadWebConfig().apiBaseUrl}/projects/${project}/media/${media}/${retry ? "inspection/retry" : "inspection-job"}`,
+      `${loadWebConfig().apiBaseUrl}/projects/${project}/media/${media}/${path}`,
       {
         method: retry ? "POST" : "GET",
         headers: forwarded(request),

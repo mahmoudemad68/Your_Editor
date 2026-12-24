@@ -119,6 +119,10 @@ export function liveTransports({
       retry: async () => {
         throw new Error("not used");
       },
+      derivation: async () => null,
+      retryDerivation: async () => {
+        throw new Error("not used");
+      },
     },
     jobEvents: { subscribe: () => () => undefined },
     agentRuns: { list: refuse, read: refuse, start: refuse, cancel: refuse, ...agentRuns },

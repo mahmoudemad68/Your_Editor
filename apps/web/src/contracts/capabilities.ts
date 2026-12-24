@@ -3,7 +3,7 @@
  * composition decides whether the live transports or the demo adapters implement them.
  */
 import type { EditorApi } from "../editor-contract";
-import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ProjectApi } from "../project-contract";
 import type { AgentPort } from "./agent-port";
@@ -27,7 +27,7 @@ export type {
 } from "../project-contract";
 export type { LibraryItem, MediaLibraryApi, MediaPreview } from "../media-library-contract";
 export type { EditorApi, EditorTimeline, EditorRender, CaptionTrack } from "../editor-contract";
-export type { InspectionJob, JobEventStream, JobStatusApi } from "../job-contract";
+export type { InspectionJob, JobEventStream, MediaJobApi } from "../job-contract";
 export type * from "./capability-outcome";
 export type * from "./analysis-port";
 export type * from "./agent-port";
@@ -44,7 +44,7 @@ export interface WorkspaceCapabilities {
   readonly media: MediaLibraryApi;
   readonly demoMedia?: DemoMediaPort;
   readonly editor: EditorApi;
-  readonly jobs: JobStatusApi;
+  readonly jobs: MediaJobApi;
   readonly jobEvents: JobEventStream;
   readonly analysis: AnalysisPort;
   readonly agent: AgentPort;
