@@ -16,7 +16,7 @@ import {
 } from "@editagent/domain";
 import compress from "wawoff2/compress.js";
 import { BUNDLED_FONTS, readBundledFont } from "./bundled.js";
-import { readCff } from "./cff.js";
+import { MAX_DICTIONARY_BYTES, readCff } from "./cff.js";
 import {
   ARABIC,
   BLEND,
@@ -44,6 +44,9 @@ import {
   nestedCalls,
   openTypeCff,
   openTypeCff2,
+  sharedCoverage,
+  sharedPrivate,
+  sharedPrivateOverhead,
   span,
   type Tables,
   tablesOf,
@@ -53,9 +56,10 @@ import {
   variableTables,
   withSelectors,
 } from "./font-fixtures.js";
+import { readGlyf } from "./glyf.js";
 import { MAX_CMAP_WORK, readMetadata } from "./metadata.js";
-import { KEPT_TABLES } from "./reserialize.js";
-import { dataView, parseSfnt } from "./sfnt.js";
+import { harfBuzz, KEPT_TABLES, reserialize } from "./reserialize.js";
+import { dataView, parseSfnt, type Sfnt } from "./sfnt.js";
 import { validateFont } from "./validate.js";
 import {
   type FontSource,
@@ -64,6 +68,7 @@ import {
   FontValidatorTimeout,
 } from "./validator.js";
 import { checkWoff2 } from "./woff2.js";
+import { MAX_WORK, Work } from "./work.js";
 
 const woff2 = async (bytes: Uint8Array) => (await compress(bytes)).slice();
 
@@ -670,7 +675,7 @@ async function hitsWorkLimit(bytes: Uint8Array, format: FontUploadFormat = "ttf"
   );
 }
 /** The checks before HarfBuzz, on their own. */
-const beforeHarfBuzz = (bytes: Uint8Array) => () => readMetadata(parseSfnt(bytes));
+const beforeHarfBuzz = (bytes: Uint8Array) => () => readMetadata(parseSfnt(bytes), new Work());
 const LIMIT = { code: "resource_limit_exceeded" };
 
 test("names that share one long text cannot buy unbounded decoding", async () => {
@@ -758,12 +763,77 @@ test("charstring subroutines cannot buy unbounded execution", async () => {
   // 21 steps, and the last one takes one.
   const steps = cairoGlyphs - 1 + 3 + 21 + 10 * 21 + 100;
   const bounded = parseSfnt(nestedCalls(3, 10));
-  assert.equal(readCff(bounded, steps).length, cairoGlyphs);
-  assert.throws(() => readCff(bounded, steps - 1), LIMIT);
+  assert.equal(readCff(bounded, new Work(), steps).length, cairoGlyphs);
+  assert.throws(() => readCff(bounded, new Work(), steps - 1), LIMIT);
   // 60^9 calls from about 1 KB, against a small limit and the real one.
   const bomb = nestedCalls(10, 60);
-  assert.throws(() => readCff(parseSfnt(bomb), 10_000), LIMIT);
+  assert.throws(() => readCff(parseSfnt(bomb), new Work(), 10_000), LIMIT);
   await hitsWorkLimit(bomb, "otf");
+});
+
+const readFonts = (bytes: Uint8Array, work: Work) => readCff(parseSfnt(bytes), work).length;
+
+test("dictionaries that share their bytes are paid for at every read", async () => {
+  // The attack of the QA report: 256 font dictionaries name one Private dictionary of 7.5 MB.
+  const attack = sharedPrivate(256, 7_500_000);
+  const work = new Work();
+  assert.throws(() => readFonts(attack, work), LIMIT);
+  // It is refused before the dictionary is read once.
+  assert.ok(MAX_WORK - work.remaining < 100_000);
+  await hitsWorkLimit(attack, "otf");
+  const compressed = await woff2(
+    build(
+      tablesOf(attack).set(
+        "zzzz",
+        new Uint8Array(createHash("shake256", { outputLength: 90_000 }).digest()),
+      ),
+      0x4f54544f,
+    ),
+  );
+  assert.ok(compressed.length < 128 * 1024);
+  await hitsWorkLimit(compressed, "woff2");
+
+  // Real fonts with 256 dictionaries stay far below the limit, also when they share one.
+  await validateFont(sharedPrivate(256, 200), "otf");
+  // Exactly the limit: three reads of the shared dictionary and one of each other dictionary.
+  const size = (MAX_DICTIONARY_BYTES - sharedPrivateOverhead(3)) / 3;
+  assert.equal(readFonts(sharedPrivate(3, size), new Work()), cairoGlyphs);
+  assert.throws(() => readFonts(sharedPrivate(3, size + 1), new Work()), LIMIT);
+});
+
+test("layout rules that share glyph lists cannot buy unbounded work in HarfBuzz", async () => {
+  // Without the count, HarfBuzz reads 1.2 MB of this for three minutes.
+  await hitsWorkLimit(sharedCoverage(2000, 1000));
+  const small = parseSfnt(sharedCoverage(4, 4));
+  const code = await harfBuzz();
+  const spent = async (limit: number) => {
+    const work = new Work(limit);
+    await reserialize(small, code, work);
+    return limit - work.remaining;
+  };
+  // The count does not depend on the machine or on the limit, and the limit is exact.
+  const units = await spent(MAX_WORK);
+  assert.equal(await spent(units), units);
+  await assert.rejects(spent(units - 1), LIMIT);
+});
+
+test("every check of a font takes its work from one budget", async () => {
+  const stages: Record<string, (font: Sfnt, work: Work) => unknown> = {
+    "names and characters": readMetadata,
+    outlines: (font, work) => (font.format === "ttf" ? readGlyf : readCff)(font, work),
+    HarfBuzz: async (font, work) => reserialize(font, await harfBuzz(), work),
+  };
+  for (const bytes of [cairo, openTypeCff(), openTypeCff2()])
+    for (const [name, stage] of Object.entries(stages)) {
+      const work = new Work();
+      await stage(parseSfnt(bytes), work);
+      assert.ok(work.remaining < MAX_WORK, name);
+      await assert.rejects(async () => stage(parseSfnt(bytes), new Work(10)), LIMIT, name);
+    }
+  // A real font needs a small part of it.
+  const work = new Work(MAX_WORK / 16);
+  const font = parseSfnt(inter);
+  for (const stage of Object.values(stages)) await stage(font, work);
 });
 
 /** A one-table WOFF2 whose directory declares `declared` bytes for the given stream. */

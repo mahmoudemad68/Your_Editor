@@ -1,5 +1,6 @@
 import { FontRejected } from "@editagent/domain";
 import { type Sfnt, requiredTable } from "./sfnt.js";
+import type { Work } from "./work.js";
 
 /** Type 2 charstring limits from Adobe Technical Notes #5176 and #5177, and OpenType CFF2. */
 const MAX_SUBROUTINE_DEPTH = 10;
@@ -11,8 +12,16 @@ const MAX_FONT_DICTS = 256;
  * than it holds. A 16 MiB font without subroutines cannot reach this.
  */
 const MAX_STEPS = 1 << 24;
+/**
+ * Bytes of all dictionaries of one font. Each of 256 font dictionaries names its Private dictionary
+ * by offset, so all can name the same bytes, and each read counts. Noto Sans CJK has under 1 KB.
+ */
+export const MAX_DICTIONARY_BYTES = 1 << 20;
 
-/** A counted list of byte ranges. Each range is checked when it is read. */
+/**
+ * A counted list of byte ranges. Opening one costs the same whatever its count, so font dictionaries
+ * that share their subroutines are cheap. Each range is checked when it is first read.
+ */
 interface Index {
   readonly count: number;
   readonly end: number;
@@ -40,12 +49,17 @@ const FONT_DICT_SELECT = 0x0c25;
  * stack, subroutine calls and hint masks must all be valid. Reads outside a structure throw
  * RangeError; every other defect throws FontRejected. CFF2 is accepted without variation data only.
  */
-export function readCff(font: Sfnt, maxSteps = MAX_STEPS): Int32Array {
+export function readCff(font: Sfnt, work: Work, maxSteps = MAX_STEPS): Int32Array {
   const second = font.tables.has("CFF2");
   if (second && font.tables.has("CFF ")) malformed();
   const view = requiredTable(font, second ? "CFF2" : "CFF ");
   if (view.getUint8(0) !== (second ? 2 : 1)) malformed();
 
+  const dictionaries = work.part(MAX_DICTIONARY_BYTES);
+  const readDict = (dict: DataView) => {
+    dictionaries.charge(dict.byteLength);
+    return parseDict(dict);
+  };
   let top: Dict;
   let global: Index;
   if (second) {
@@ -65,6 +79,8 @@ export function readCff(font: Sfnt, maxSteps = MAX_STEPS): Int32Array {
   const count = requiredTable(font, "maxp").getUint16(4);
   const charStrings = readIndex(view, offset(top, CHAR_STRINGS), second);
   if (charStrings.count !== count) malformed();
+  // One visit for each glyph here and in the selection of its font dictionary.
+  work.charge(2 * count);
 
   const programs = [top];
   if (top.has(FONT_DICTS)) {
@@ -82,8 +98,8 @@ export function readCff(font: Sfnt, maxSteps = MAX_STEPS): Int32Array {
   const run = interpreter(
     second,
     global,
-    programs.map((dict) => readProgram(view, dict, second)),
-    maxSteps,
+    programs.map((dict) => readProgram(view, dict, second, readDict)),
+    work.part(maxSteps),
   );
   const contours = new Int32Array(count);
   for (let glyph = 0; glyph < count; glyph++)
@@ -95,11 +111,10 @@ function interpreter(
   second: boolean,
   global: Index,
   programs: readonly Program[],
-  maxSteps: number,
+  steps: Work,
 ): (code: DataView, program: number) => number {
   const limit = second ? STACK.cff2 : STACK.cff;
   const stack = new Float64Array(limit);
-  let steps = 0;
 
   return (charString, selected) => {
     const program = programs[selected];
@@ -149,7 +164,7 @@ function interpreter(
       const end = code.byteLength;
       let at = 0;
       while (at < end) {
-        if (++steps > maxSteps) throw new FontRejected("resource_limit_exceeded");
+        steps.charge(1);
         const op = code.getUint8(at++);
         if (op >= 32) {
           if (op < 247) push(op - 139);
@@ -310,7 +325,8 @@ function readIndex(view: DataView, at: number, wide: boolean): Index {
   };
 }
 
-function readDict(view: DataView): Dict {
+/** The caller pays for the bytes: see `MAX_DICTIONARY_BYTES`. */
+function parseDict(view: DataView): Dict {
   const entries = new Map<number, readonly number[]>();
   let operands: number[] = [];
   for (let at = 0; at < view.byteLength;) {
@@ -344,7 +360,12 @@ function readDict(view: DataView): Dict {
   return entries;
 }
 
-function readProgram(view: DataView, font: Dict, second: boolean): Program {
+function readProgram(
+  view: DataView,
+  font: Dict,
+  second: boolean,
+  readDict: (dict: DataView) => Dict,
+): Program {
   const none: Program = {
     subroutines: { count: 0, end: 0, item: malformed },
   };

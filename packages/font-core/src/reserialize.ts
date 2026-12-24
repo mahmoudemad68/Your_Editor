@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { FontRejected } from "@editagent/domain";
+import { meter } from "./metering.js";
 import type { Sfnt } from "./sfnt.js";
+import type { Work } from "./work.js";
 
 /**
  * The only tables a rewritten font can hold. TrueType bytecode (`fpgm`, `prep`, `cvt `), SVG
@@ -47,7 +49,11 @@ const NO_PRUNE_UNICODE_RANGES = 0x100;
 const DROP_TABLE_TAG = 3;
 const MEMORY_MODE_WRITABLE = 2;
 
+/** Loop iterations and calls in HarfBuzz that cost about one unit of work. They take 2 to 3 ns. */
+const FUEL_PER_UNIT = 8;
+
 interface HarfBuzzSubset {
+  readonly fuel: WebAssembly.Global<"i32">;
   readonly memory: WebAssembly.Memory;
   _initialize(): void;
   malloc(bytes: number): number;
@@ -71,7 +77,7 @@ let compiled: Promise<WebAssembly.Module> | undefined;
 /** Compiling takes longer than validating a font, so a process does it once for all its threads. */
 export function harfBuzz(): Promise<WebAssembly.Module> {
   return (compiled ??= readFile(require.resolve("harfbuzzjs/dist/harfbuzz-subset.wasm"))
-    .then((bytes) => WebAssembly.compile(bytes))
+    .then((bytes) => WebAssembly.compile(meter(bytes)))
     .catch((error: unknown) => {
       compiled = undefined;
       throw error;
@@ -84,9 +90,27 @@ export function harfBuzz(): Promise<WebAssembly.Module> {
  * this step. The module imports nothing and its memory is fixed at 65 MiB, so
  * a fault or an allocation failure ends here as a trap or a null result. The instance is
  * dropped with the call; nothing is freed one by one. Only the compiled code is shared.
+ *
+ * Tables can share lookups, coverage lists, glyph sets and paints without limit, and HarfBuzz
+ * reads them again for each use. Its loops and calls are counted instead: see `metering.ts`.
  */
-export async function reserialize(font: Sfnt, code: WebAssembly.Module): Promise<Uint8Array> {
+export async function reserialize(
+  font: Sfnt,
+  code: WebAssembly.Module,
+  work: Work,
+): Promise<Uint8Array> {
   const hb = (await WebAssembly.instantiate(code, {})).exports as unknown as HarfBuzzSubset;
+  const fuel = work.remaining * FUEL_PER_UNIT;
+  hb.fuel.value = fuel;
+  try {
+    return subset(hb, font);
+  } finally {
+    // The count is below zero when it ended the run, and this then refuses the font.
+    work.charge(Math.ceil((fuel - hb.fuel.value) / FUEL_PER_UNIT));
+  }
+}
+
+function subset(hb: HarfBuzzSubset, font: Sfnt): Uint8Array {
   hb._initialize();
   const data = hb.malloc(font.bytes.byteLength);
   if (data === 0) throw new FontRejected("resource_limit_exceeded");

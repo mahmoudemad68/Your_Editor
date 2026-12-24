@@ -7,6 +7,7 @@ import {
   DomainError,
 } from "@editagent/domain";
 import { requiredTable, type Sfnt, tableView } from "./sfnt.js";
+import type { Work } from "./work.js";
 
 /** Outline tables are checked separately: they depend on the format. */
 export const REQUIRED_TABLES = [
@@ -21,7 +22,7 @@ export const REQUIRED_TABLES = [
 ] as const;
 
 /** Reads a font. Every read is bounds-checked: a RangeError is a malformed font. */
-export function readMetadata(font: Sfnt): FontMetadata {
+export function readMetadata(font: Sfnt, work: Work): FontMetadata {
   try {
     for (const tag of REQUIRED_TABLES) requiredTable(font, tag);
     if (font.format === "ttf") {
@@ -29,7 +30,7 @@ export function readMetadata(font: Sfnt): FontMetadata {
       requiredTable(font, "loca");
     } else if (!font.tables.has("CFF ") && !font.tables.has("CFF2"))
       throw new FontRejected("missing_table");
-    const names = readNames(font);
+    const names = readNames(font, work);
     const axes = readAxes(font);
     const family = names.get(16) ?? names.get(1);
     if (family === undefined) throw new FontRejected("unusable_metadata");
@@ -37,7 +38,7 @@ export function readMetadata(font: Sfnt): FontMetadata {
       family: family.slice(0, 128).trim(),
       weights: readWeights(font, axes),
       styles: readStyles(font, axes),
-      scripts: readScripts(font),
+      scripts: readScripts(font, work),
       variable: axes.size > 0,
       licenseDescription: names.get(13)?.slice(0, 2000).trim() ?? null,
       licenseUrl: httpUrl(names.get(14)),
@@ -55,7 +56,7 @@ const MAX_NAME_RECORDS = 4096;
 const MAX_NAME_BYTES = 1024 * 1024;
 
 /** One value per name id: Windows English, then any other Unicode record, then Macintosh. */
-function readNames(font: Sfnt): Map<number, string> {
+function readNames(font: Sfnt, work: Work): Map<number, string> {
   const view = requiredTable(font, "name");
   const count = view.getUint16(2);
   const strings = view.getUint16(4);
@@ -65,6 +66,7 @@ function readNames(font: Sfnt): Map<number, string> {
   let total = 0;
   for (let index = 0; index < count; index++) total += view.getUint16(6 + index * 12 + 8);
   if (total > MAX_NAME_BYTES) throw new FontRejected("resource_limit_exceeded");
+  work.charge(count + total);
   const best = new Map<number, { rank: number; text: string }>();
   for (let index = 0; index < count; index++) {
     const at = 6 + index * 12;
@@ -172,8 +174,8 @@ const SCRIPT_LETTERS: Readonly<Record<FontScript, readonly number[]>> = {
 /** Isolated, final, initial and medial forms used when a font has no Arabic GSUB features. */
 const ARABIC_FORMS = [...range(0xfe80, 0xfef4)];
 
-function readScripts(font: Sfnt): FontScript[] {
-  const glyph = readCmap(font);
+function readScripts(font: Sfnt, work: Work): FontScript[] {
+  const glyph = readCmap(font, work);
   const draws = (letters: readonly number[]) => {
     const glyphs = letters.map(glyph);
     // A placeholder font maps every letter to one blank or boxed glyph. Unicase fonts map two.
@@ -183,16 +185,20 @@ function readScripts(font: Sfnt): FontScript[] {
     (script) =>
       draws(SCRIPT_LETTERS[script]) &&
       // Letters that cannot join are not readable Arabic.
-      (script !== "Arab" || joinsArabic(font) || ARABIC_FORMS.every((form) => glyph(form) !== 0)),
+      (script !== "Arab" ||
+        joinsArabic(font, work) ||
+        ARABIC_FORMS.every((form) => glyph(form) !== 0)),
   );
 }
 
 /** Whether the script HarfBuzz would select for Arabic text has the joining features. */
-function joinsArabic(font: Sfnt): boolean {
+function joinsArabic(font: Sfnt, work: Work): boolean {
   const view = tableView(font, "GSUB");
   if (view === null) return false;
-  const tagAt = (at: number) =>
-    String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(at + i)));
+  const tagAt = (at: number) => {
+    work.charge(8);
+    return String.fromCharCode(...[0, 1, 2, 3].map((i) => view.getUint8(at + i)));
+  };
   const scriptList = view.getUint16(4);
   const featureList = view.getUint16(6);
   const scripts = new Map<string, number>();
@@ -221,14 +227,11 @@ export const MAX_CMAP_WORK = 2 * 0x110000;
  * billions of characters. HarfBuzz visits each one, and each variation selector even when it maps
  * nothing. Every encoding pays for its visits, including when it shares another's subtable.
  */
-function checkCmapSize(view: DataView): void {
-  let budget = MAX_CMAP_WORK;
+function checkCmapSize(view: DataView, work: Work): void {
+  const visits = work.part(MAX_CMAP_WORK);
   const encodings = view.getUint16(2);
   if (encodings > MAX_ENCODINGS) throw new FontRejected("resource_limit_exceeded");
-  const charge = (visits: number) => {
-    if (visits > budget) throw new FontRejected("resource_limit_exceeded");
-    budget -= visits;
-  };
+  const charge = (count: number) => visits.charge(count);
   const add = (first: number, last: number) => {
     if (last < first) throw new FontRejected("malformed_font");
     charge(last - first + 1);
@@ -287,9 +290,9 @@ function chargeVariationSelectors(
 }
 
 /** Code point to glyph id, zero when the font does not draw it. */
-function readCmap(font: Sfnt): (code: number) => number {
+function readCmap(font: Sfnt, work: Work): (code: number) => number {
   const view = requiredTable(font, "cmap");
-  checkCmapSize(view);
+  checkCmapSize(view, work);
   const glyphs = requiredTable(font, "maxp").getUint16(4);
   let best = { rank: 0, at: 0 };
   for (let i = 0, count = view.getUint16(2); i < count; i++) {
@@ -308,15 +311,16 @@ function readCmap(font: Sfnt): (code: number) => number {
   const { at } = best;
   const lookup = best.rank === 2 ? segments12 : segments4;
   return (code) => {
-    const id = lookup(view, at, code);
+    const id = lookup(view, at, code, work);
     return id < glyphs ? id : 0;
   };
 }
 
-function segments12(view: DataView, at: number, code: number): number {
+function segments12(view: DataView, at: number, code: number, work: Work): number {
   let low = 0;
   let high = view.getUint32(at + 12) - 1;
   while (low <= high) {
+    work.charge(1);
     const middle = (low + high) >>> 1;
     const group = at + 16 + middle * 12;
     const first = view.getUint32(group);
@@ -327,11 +331,12 @@ function segments12(view: DataView, at: number, code: number): number {
   return 0;
 }
 
-function segments4(view: DataView, at: number, code: number): number {
+function segments4(view: DataView, at: number, code: number, work: Work): number {
   const doubled = view.getUint16(at + 6);
   const ends = at + 14;
   const starts = ends + doubled + 2;
   for (let i = 0; i < doubled; i += 2) {
+    work.charge(1);
     if (code > view.getUint16(ends + i)) continue;
     const first = view.getUint16(starts + i);
     if (code < first) return 0;

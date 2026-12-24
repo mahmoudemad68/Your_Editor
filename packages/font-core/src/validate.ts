@@ -14,6 +14,7 @@ import { requireStatic } from "./profile.js";
 import { harfBuzz, KEPT_TABLES, reserialize } from "./reserialize.js";
 import { dataView, OPENTYPE_CFF, parseSfnt, type Sfnt, tableView, TRUETYPE } from "./sfnt.js";
 import { decodeWoff2, WOFF2_SIGNATURE } from "./woff2.js";
+import { Work } from "./work.js";
 
 /** Changes whenever the accepted set or the written bytes change. */
 export const FONT_VALIDATOR = "font-core-4-hb-1-6-4";
@@ -60,11 +61,12 @@ async function rewrite(
   reviewed: boolean,
   code?: WebAssembly.Module,
 ): Promise<ValidatedFont> {
+  const work = new Work();
   if (!reviewed) requireStatic(source);
   // The original must be usable by itself. HarfBuzz would otherwise repair some of it.
-  readMetadata(source);
-  const outlines = readOutlines(source);
-  const written = await reserialize(source, code ?? (await harfBuzz()));
+  readMetadata(source, work);
+  const outlines = readOutlines(source, work);
+  const written = await reserialize(source, code ?? (await harfBuzz()), work);
   if (written.byteLength > MAX_FONT_BYTES) throw new FontRejected("resource_limit_exceeded");
   const result = parseSfnt(written);
   if (!reviewed) requireStatic(result);
@@ -79,13 +81,13 @@ async function rewrite(
   )
     throw new FontRejected("malformed_font");
   // HarfBuzz empties a glyph it cannot parse. Every glyph keeps its contours.
-  const kept = readOutlines(result);
+  const kept = readOutlines(result, work);
   if (
     kept.length !== outlines.length ||
     kept.some((contours, glyph) => contours !== outlines[glyph])
   )
     throw new FontRejected("malformed_font");
-  return { bytes: written, format: result.format, metadata: readMetadata(result) };
+  return { bytes: written, format: result.format, metadata: readMetadata(result, work) };
 }
 
 function signature(bytes: Uint8Array): FontUploadFormat | null {
@@ -102,11 +104,11 @@ function signature(bytes: Uint8Array): FontUploadFormat | null {
 }
 
 /** Checks every glyph and returns its contour count. One format only: no outline goes unread. */
-function readOutlines(font: Sfnt): Int32Array {
+function readOutlines(font: Sfnt, work: Work): Int32Array {
   const has = (...tags: string[]) => tags.some((tag) => font.tables.has(tag));
   if (font.format === "ttf" ? has("CFF ", "CFF2") : has("glyf", "loca"))
     throw new FontRejected("malformed_font");
-  return font.format === "ttf" ? readGlyf(font) : readCff(font);
+  return font.format === "ttf" ? readGlyf(font, work) : readCff(font, work);
 }
 
 function hasLookups(font: Sfnt, tag: string): boolean {

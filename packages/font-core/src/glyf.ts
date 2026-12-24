@@ -1,5 +1,6 @@
 import { FontRejected } from "@editagent/domain";
 import { type Sfnt, requiredTable } from "./sfnt.js";
+import type { Work } from "./work.js";
 
 /** The deepest nesting the TrueType specification allows. Real fonts use one or two levels. */
 const MAX_COMPONENT_DEPTH = 16;
@@ -24,8 +25,10 @@ const PHANTOM_POINTS = 4;
  * Walks every TrueType glyph once and returns its contour count, -1 for a composite. Reads
  * outside a glyph throw RangeError; every other defect throws FontRejected.
  */
-export function readGlyf(font: Sfnt): Int32Array {
+export function readGlyf(font: Sfnt, work: Work): Int32Array {
   const count = requiredTable(font, "maxp").getUint16(4);
+  // One visit for each glyph here and in `loca`.
+  work.charge(2 * count);
   const glyf = requiredTable(font, "glyf");
   const locations = readLoca(font, count, glyf.byteLength);
   const contours = new Int32Array(count);
@@ -50,7 +53,7 @@ export function readGlyf(font: Sfnt): Int32Array {
       view.getInt16(8); // The bounding box is present.
       if (declared < -1) malformed();
       contours[glyph] = declared;
-      if (declared > 0) points[glyph] = simplePoints(view, declared);
+      if (declared > 0) points[glyph] = simplePoints(view, declared, work);
       else if (declared === -1) composite(glyph, view, nesting);
     }
     states[glyph] = DONE;
@@ -60,6 +63,7 @@ export function readGlyf(font: Sfnt): Int32Array {
     let at = 10;
     let flags: number;
     do {
+      work.charge(1);
       flags = view.getUint16(at);
       const child = view.getUint16(at + 2);
       if (child >= count) malformed();
@@ -108,7 +112,8 @@ function readLoca(font: Sfnt, count: number, limit: number): Uint32Array {
 }
 
 /** Contour ends rise, and instructions, flags and coordinates all fit the glyph. */
-function simplePoints(view: DataView, contours: number): number {
+function simplePoints(view: DataView, contours: number, work: Work): number {
+  work.charge(contours);
   let at = 10;
   let points = 0;
   for (let index = 0; index < contours; index++, at += 2) {
@@ -119,6 +124,7 @@ function simplePoints(view: DataView, contours: number): number {
   at += 2 + view.getUint16(at);
   let coordinates = 0;
   for (let seen = 0; seen < points;) {
+    work.charge(1);
     const flag = view.getUint8(at++);
     const run = flag & POINT_REPEATS ? view.getUint8(at++) + 1 : 1;
     seen += run;

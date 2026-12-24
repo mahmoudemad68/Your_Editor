@@ -93,12 +93,15 @@ completed stays in quarantine, as an uncompleted single-PUT media upload does.
      deep and expands to at most 1,024 components and 65,535 points.
    - CFF and CFF2: every charstring is executed without drawing. Operand counts, the stack,
      subroutine calls (10 deep) and hint masks must be valid. A font can execute at most 16,777,216
-     operators and numbers. `div` is the only arithmetic operator accepted.
+     operators and numbers. `div` is the only arithmetic operator accepted. The dictionaries can
+     have at most 1 MiB in total. A dictionary that several font dictionaries name counts each time.
 7. HarfBuzz parses the tables and writes a new font. Only 27 known tables are kept. TrueType
    bytecode, SVG, bitmaps, AAT tables, `STAT`, signatures and unknown tables are dropped. A required
    table, or a layout table with lookups, that HarfBuzz cannot parse refuses the font.
 8. The new font passes steps 3 to 6 again, and each glyph has as many contours as before, so a glyph
    that HarfBuzz emptied refuses the font. The metadata is read from the new font.
+
+Steps 5 to 8 share one work budget of 67,108,864 units; see "Work limits and fairness".
 
 An accented CFF glyph (`endchar` with four operands) can name a character that the font does not have.
 
@@ -131,6 +134,23 @@ Each validation runs in its own thread with no environment, a 128 MiB JavaScript
 slot is free again. HarfBuzz is a WebAssembly module with no imports and a fixed 65 MiB memory, so a
 fault in it cannot reach the process, files or the network. Threads share its compiled code only.
 
+Counts and offsets in a font can name the same bytes any number of times, so a small file can ask for
+minutes of work. One budget pays for all of it, and a font that spends it is refused with
+`resource_limit_exceeded`. The count does not depend on the machine.
+
+- Our own readers pay for each record, dictionary byte, charstring operator, contour, flag, component
+  and mapped character that they visit, each time they visit it. The limits in steps 5 and 6 are parts
+  of the budget.
+- HarfBuzz pays for each loop iteration and function call, and for the bytes it copies. `metering.ts`
+  adds this counter to the module when the process loads it, because a list of the tables that can
+  share data would never be complete. It covers lookups, coverage lists, mark sets and colour paints
+  without knowing them. The output is the same with and without the counter.
+- Outside the budget are the checksums and the WOFF2 decoder. Tables cannot overlap and the decoded
+  size is limited first, so both read each byte a fixed number of times.
+
+The whole budget takes about two seconds on the development host. The most expensive real font measured
+(Noto Sans SC, OTF, 8.3 MB) uses 42% of it; the 19 others use less than 10%.
+
 - Two validations run at once, at most one of them for one account.
 - Accounts take turns. The next slot goes to the waiting account that used the least slot time lately;
   used time counts half after 30 seconds. With fonts of equal cost this is a round robin. A round
@@ -142,12 +162,13 @@ fault in it cannot reach the process, files or the network. Threads share its co
 
 These counts are in the memory of one API process. Two API replicas each allow the full amount and
 forget it on a restart; a service-wide limit needs shared state. More than 32 hostile accounts at
-once can still fill the waiting places, and registration is open. A font that reaches the deadline
-by a way that the limits do not know holds a slot for 10 seconds, and a changed copy of it is not in
+once can still fill the waiting places, and registration is open. A font that reaches the deadline,
+which should need an overloaded host, holds a slot for 10 seconds, and a changed copy of it is not in
 the cooldown.
 
 `tools/benchmarks/fonts/fairness.mjs` measures this: ten normal accounts, each with one upload every
-two seconds, alone and then beside four accounts that keep slow fonts waiting. It needs no service.
+two seconds, alone and then beside four accounts that keep slow or refused fonts waiting. It needs no
+service.
 
 Chromium's own OpenType Sanitizer still checks each font it loads.
 

@@ -106,7 +106,7 @@ export interface Charstrings {
   readonly global?: readonly (readonly number[])[];
 }
 
-function withOutlines(tag: "CFF " | "CFF2", bytes: readonly number[]) {
+function withOutlines(tag: "CFF " | "CFF2", bytes: readonly number[] | Uint8Array) {
   const tables = tablesOf(cairo);
   for (const old of ["glyf", "loca", "gasp", "prep"]) tables.delete(old);
   tables.set("maxp", new Uint8Array([0, 0, 0x50, 0, ...u16(cairoGlyphs)]));
@@ -148,6 +148,37 @@ export function openTypeCff({
     ...(local.length === 0 ? [] : index(local)),
   ]);
 }
+
+/**
+ * A CID-keyed OTF with `fonts` font dictionaries that all name one Private dictionary of `size`
+ * bytes. That dictionary is valid: it repeats an operator without operands.
+ */
+export function sharedPrivate(fonts: number, size: number): Uint8Array {
+  const strings = index(glyphPrograms([14], [14]));
+  const charset = [2, ...u16(1), ...u16(cairoGlyphs - 2)];
+  // Format 3 with one range: every glyph uses font 0.
+  const select = [3, ...u16(1), ...u16(0), 0, ...u16(cairoGlyphs)];
+  const array = (at: number) =>
+    index(Array.from({ length: fonts }, () => [...integer(size), ...integer(at), 18]));
+  // Operators: ROS (12 30), charset (15), CharStrings (17), FDArray (12 36), FDSelect (12 37).
+  const before = (start: number) => {
+    const stringsAt = start + charset.length;
+    const selectAt = stringsAt + strings.length;
+    const top = [
+      ...[...integer(391), ...integer(392), ...integer(0), 12, 30],
+      ...[...integer(start), 15, ...integer(stringsAt), 17],
+      ...[...integer(selectAt + select.length), 12, 36, ...integer(selectAt), 12, 37],
+    ];
+    const names = ["Adobe", "Identity"].map((name) => [...Buffer.from(name)]);
+    return [1, 0, 4, 4, ...index([[0x41]]), ...index([top]), ...index(names), ...index([])];
+  };
+  const head = [...before(before(0).length), ...charset, ...strings, ...select];
+  const bytes = new Uint8Array(head.length + array(0).length + size);
+  bytes.set([...head, ...array(head.length + array(0).length)]);
+  return withOutlines("CFF ", bytes);
+}
+/** The dictionaries of `sharedPrivate` other than the shared one, in bytes. */
+export const sharedPrivateOverhead = (fonts: number) => 43 + fonts * 11;
 
 /** The same with a CFF2 table, and with a variation store of one region when it is variable. */
 export function openTypeCff2(
@@ -231,6 +262,49 @@ export function withSelectors(
     view.setUint32(shared + 17 + id * 11, emptyLists ? 10 + selectors * 11 : 0);
   }
   return edited(cairo, (t) => t.set("cmap", out));
+}
+
+/**
+ * Static Cairo with a GSUB table whose `lookups` lookups are all the same contextual rule. The rule
+ * has `positions` positions that share one list of every glyph, and applies two of the lookups
+ * again. Zero bytes at the end raise the limit that HarfBuzz sets by the length of the table.
+ */
+export function sharedCoverage(lookups: number, positions: number): Uint8Array {
+  const scripts = [...u16(1), ...Buffer.from("DFLT"), ...u16(8), ...u16(4), ...u16(0)];
+  const system = [...u16(0), ...u16(0xffff), ...u16(1), ...u16(0)];
+  const all = Array.from({ length: lookups }, (_, id) => u16(id)).flat();
+  const features = [
+    ...u16(1),
+    ...Buffer.from("liga"),
+    ...u16(8),
+    ...u16(0),
+    ...u16(lookups),
+    ...all,
+  ];
+  const scriptsAt = 10;
+  const featuresAt = scriptsAt + scripts.length + system.length;
+  const lookupsAt = featuresAt + features.length;
+  const coverageAt = 6 + positions * 2 + 8;
+  const rule = [
+    ...[...u16(3), ...u16(positions), ...u16(2)],
+    ...Array<number[]>(positions).fill(u16(coverageAt)).flat(),
+    ...[...u16(0), ...u16(0), ...u16(0), ...u16(1)],
+    ...[...u16(2), ...u16(1), ...u16(0), ...u16(cairoGlyphs - 1), ...u16(0)],
+  ];
+  const table = [
+    ...[...u16(1), ...u16(0), ...u16(scriptsAt), ...u16(featuresAt), ...u16(lookupsAt)],
+    ...[...scripts, ...system, ...features],
+    ...[
+      ...u16(lookups),
+      ...Array<number[]>(lookups)
+        .fill(u16(2 + lookups * 2))
+        .flat(),
+    ],
+    ...[...u16(5), ...u16(0), ...u16(1), ...u16(8), ...rule],
+  ];
+  const bytes = new Uint8Array(table.length + 1_000_000);
+  bytes.set(table);
+  return edited(cairo, (t) => t.set("GSUB", bytes));
 }
 
 /** An OTF whose first subroutine calls the next one `calls` times, and so on. */
