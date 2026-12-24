@@ -82,6 +82,17 @@ test(
       pumping = false,
       pump;
     const children = new Set();
+    const pauseRedis = async () => {
+      await docker("docker", ["pause", redis.container.getId()]);
+      paused = true;
+    };
+    const resumeRedis = async () => {
+      if (!paused) return;
+      await docker("docker", ["unpause", redis.container.getId()]);
+      paused = false;
+    };
+    // A subtest that fails while Redis is paused must not make the following ones time out.
+    t.afterEach(resumeRedis);
     const namespace = `publication_${randomUUID().replaceAll("-", "")}`;
     try {
       // Dedicated Redis: pausing it cannot interrupt other concurrently running suites.
@@ -355,8 +366,7 @@ test(
           await queue.reserve("tools-media-v1");
           const before = sideEffects;
           for (const mode of ["timeout", "cancel", "timeout"]) {
-            await docker("docker", ["pause", redis.container.getId()]);
-            paused = true;
+            await pauseRedis();
             const abort = new globalThis.AbortController(),
               started = performance.now();
             const execution = executor.execute({ ...call, name: short.name }, abort.signal);
@@ -383,8 +393,7 @@ test(
             const record = await audit.get(jobId);
             assert.equal(record.outcome, mode === "cancel" ? "cancelled" : "timed_out");
             assert.equal(record.cleanupStatus, "not_required");
-            await docker("docker", ["unpause", redis.container.getId()]);
-            paused = false;
+            await resumeRedis();
             // Wait for actual late Redis publication acknowledgment, never an arbitrary sleep.
             await until(
               async () =>
@@ -422,34 +431,41 @@ test(
         "F5 Redis outage with live coordinator then reconnect republishes without duplicate effects",
         async () => {
           const before = sideEffects;
-          await docker("docker", ["pause", redis.container.getId()]);
-          paused = true;
-          const outcome = executor.execute(call);
-          await until(
-            async () =>
-              (await pool.query("SELECT id FROM jobs WHERE status='Queued'")).rowCount === 1,
-            "outage admission",
-          );
-          const jobId = (await pool.query("SELECT id FROM jobs WHERE status='Queued'")).rows[0].id;
-          await docker("docker", ["unpause", redis.container.getId()]);
-          paused = false;
-          await until(
-            async () =>
-              (
-                await pool.query("SELECT published FROM tool_job_publications WHERE job_id=$1", [
-                  jobId,
-                ])
-              ).rows[0].published,
-            "reconnected publication",
-          );
-          await executor.recover();
-          await runNextJob(deps, "tools-media-v1", {
-            modulePath: "registered",
-            exportName: "fixed",
-          });
-          assert.equal((await outcome).record.outcome, "succeeded");
-          assert.equal(sideEffects, before + 1);
-          assert.equal((await jobs.listAttempts(jobId)).length, 1);
+          await pauseRedis();
+          const abort = new globalThis.AbortController(),
+            outcome = executor.execute(call, abort.signal),
+            settled = outcome.catch(() => undefined);
+          try {
+            await until(
+              async () =>
+                (await pool.query("SELECT id FROM jobs WHERE status='Queued'")).rowCount === 1,
+              "outage admission",
+            );
+            const jobId = (await pool.query("SELECT id FROM jobs WHERE status='Queued'")).rows[0]
+              .id;
+            await resumeRedis();
+            await until(
+              async () =>
+                (
+                  await pool.query("SELECT published FROM tool_job_publications WHERE job_id=$1", [
+                    jobId,
+                  ])
+                ).rows[0].published,
+              "reconnected publication",
+            );
+            await executor.recover();
+            await runNextJob(deps, "tools-media-v1", {
+              modulePath: "registered",
+              exportName: "fixed",
+            });
+            assert.equal((await outcome).record.outcome, "succeeded");
+            assert.equal(sideEffects, before + 1);
+            assert.equal((await jobs.listAttempts(jobId)).length, 1);
+          } finally {
+            // If a check above failed, the call and its queued job must not outlive this subtest.
+            abort.abort();
+            await settled;
+          }
         },
       );
       await t.test(
@@ -550,8 +566,7 @@ test(
                 (error) => ({ error }),
               );
               await until(() => busy.activeWorkerCount === 1, "actual non-cooperative Worker");
-              await docker("docker", ["pause", redis.container.getId()]);
-              paused = true;
+              await pauseRedis();
               if (mode === "cancel") {
                 abort.abort();
                 abort.abort();
@@ -560,8 +575,7 @@ test(
               assert.equal(result.code, mode === "cancel" ? "cancelled" : "timed_out");
               assert.ok(performance.now() - begin < 3500);
               assert.equal(busy.activeWorkerCount, 0);
-              await docker("docker", ["unpause", redis.container.getId()]);
-              paused = false;
+              await resumeRedis();
               assert.equal((await work).error, undefined);
               assert.equal(
                 (await audit.get(targetJobId)).outcome,
@@ -679,7 +693,7 @@ test(
       );
     } finally {
       pumping = false;
-      if (paused && redis) await docker("docker", ["unpause", redis.container.getId()]);
+      await resumeRedis();
       for (const child of children) child.kill("SIGKILL");
       const pumpOutcome = await pump;
       await queue?.close();
