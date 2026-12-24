@@ -11,11 +11,11 @@ for an archive inside that decoded content. It is null for a match in the name i
 
 Known limit: the ASCII projection joins bytes that were not adjacent, so compressed
 media can form "scheme://user@" by chance (about 5% per MB of random data). Only the
-image data of a fully valid PNG that is not interlaced is exempt. JPEG, MP4, WebM and
-fonts keep that risk, and the decoded scan of any binary keeps a smaller one (about
-0.2% per MB). Do not remove it by skipping extensions, dropping the pattern for
-binaries or matching adjacent bytes only: each would hide credentials that the audit
-finds today.
+image data of a fully valid PNG that is not interlaced, or of a fully valid baseline
+JPEG with one scan, is exempt. Progressive JPEG, MP4, WebM and fonts keep that risk,
+and the decoded scan of any binary keeps a smaller one (about 0.2% per MB). Do not
+remove it by skipping extensions, dropping the pattern for binaries or matching
+adjacent bytes only: each would hide credentials that the audit finds today.
 """
 
 import argparse
@@ -58,6 +58,16 @@ MAX_PNG_ROW_FILTER = 4
 # Pixels are inflated only to validate them, across all PNGs of one audit. Past this
 # limit an image is no longer exempt from any check.
 MAX_PNG_PIXEL_BYTES = 512 * 1024 * 1024
+JPEG_START = b"\xff\xd8"
+# In a scan 0xFF comes before a zero, which marks it as data, or a restart marker.
+JPEG_SCAN_END = re.compile(rb"\xff[^\x00\xd0-\xd7]")
+JPEG_RESTART = re.compile(rb"\xff([\xd0-\xd7])")
+# Markers of segments that hold no picture structure: APP0 to APP15, and comments.
+JPEG_METADATA = {*range(0xE0, 0xF0), 0xFE}
+MAX_JPEG_MCU_BLOCKS = 10
+# Scans are decoded only to validate them, across all JPEGs of one audit. Past this
+# limit an image is no longer exempt from any check.
+MAX_JPEG_SCAN_BYTES = 16 * 1024 * 1024
 DEFAULT_SECRETS = [
     "editagent-dev-secret",
     "editagent-dev-password",
@@ -280,6 +290,184 @@ def is_complete_image(raw, header, spans, budget):
     return inflated == expected
 
 
+def jpeg_huffman_table(is_ac, counts, symbols):
+    """Map the next 16 bits to (coefficients << 8) + bits, or 0 for an unused code.
+
+    The bits include those of the value after the code. End of block has no
+    coefficients. None means that the table is illegal in a baseline JPEG.
+    """
+    table = []
+    symbols = iter(symbols)
+    for length, count in enumerate(counts, 1):
+        if len(table) + (count << 16 - length) > 1 << 16:
+            return None
+        for symbol in (next(symbols) for _ in range(count)):
+            run, size = symbol >> 4, symbol & 15
+            if not is_ac:
+                if symbol > 11:
+                    return None
+                run = 0
+            elif size > 10 or size == 0 and run not in (0, 15):
+                return None
+            else:
+                run = run + 1 if symbol else 0
+            table += [(run << 8) + length + size] * (1 << 16 - length)
+    return table + [0] * ((1 << 16) - len(table))
+
+
+def jpeg_structure(raw):
+    """Return the scan of a baseline JPEG and what is needed to decode it.
+
+    That is (start, end, blocks of one MCU, MCUs, restart interval), where a block is
+    the pair of its Huffman tables. None means that the JPEG is malformed,
+    or that it is of a kind that browsers and FFmpeg do not write for screenshots
+    (progressive, several scans, 12 bits), which simply keeps every check.
+    """
+    if not raw.startswith(JPEG_START):
+        return None
+    huffman, quantization = {}, set()
+    frame = None
+    interval = 0
+    offset = len(JPEG_START)
+    while offset + 4 <= len(raw):
+        prefix, marker, length = struct.unpack_from(">BBH", raw, offset)
+        payload = raw[offset + 4 : offset + 2 + length]
+        if prefix != 0xFF or len(payload) != length - 2:
+            return None
+        offset += 2 + length
+        if marker == 0xDB:
+            for start in range(0, len(payload), 65):
+                values = payload[start + 1 : start + 65]
+                if payload[start] > 3 or len(values) != 64 or 0 in values:
+                    return None
+                quantization.add(payload[start])
+        elif marker == 0xC4:
+            while payload:
+                counts = payload[1:17]
+                end = 17 + sum(counts)
+                # One scan needs each table once, so a second definition is not useful.
+                if (
+                    payload[0] not in {0x00, 0x01, 0x10, 0x11} - huffman.keys()
+                    or len(payload) < end
+                ):
+                    return None
+                table = jpeg_huffman_table(payload[0] >> 4, counts, payload[17:end])
+                if table is None:
+                    return None
+                huffman[payload[0]] = table
+                payload = payload[end:]
+        elif marker == 0xDD:
+            if len(payload) != 2:
+                return None
+            interval = int.from_bytes(payload, "big")
+        elif marker == 0xC0:
+            if frame or len(payload) < 6 or len(payload) != 6 + 3 * payload[5]:
+                return None
+            frame = payload
+        elif marker == 0xDA:
+            break
+        elif marker not in JPEG_METADATA:
+            return None
+    else:
+        return None
+    if not frame:
+        return None
+    precision, height, width, count = struct.unpack_from(">BHHB", frame)
+    components = [frame[start : start + 3] for start in range(6, len(frame), 3)]
+    if (
+        precision != 8
+        or not height
+        or not width
+        or count not in (1, 3)
+        or len({component[0] for component in components}) != count
+        or len(payload) != 4 + 2 * count
+        or payload[0] != count
+        or payload[-3:] != b"\0\x3f\0"
+    ):
+        return None
+    blocks = []
+    across = down = 1
+    for index, (identifier, sampling, table) in enumerate(components):
+        horizontal, vertical = sampling >> 4, sampling & 15
+        selected, tables = payload[1 + 2 * index : 3 + 2 * index]
+        dc, ac = huffman.get(tables >> 4), huffman.get(0x10 | tables & 15)
+        if (
+            horizontal not in range(1, 5)
+            or vertical not in range(1, 5)
+            or table not in quantization
+            or selected != identifier
+            or not dc
+            or not ac
+        ):
+            return None
+        # A scan of one component has one block per MCU, whatever its sampling.
+        if count > 1:
+            across, down = max(across, horizontal), max(down, vertical)
+        blocks += [(dc, ac)] * (horizontal * vertical if count > 1 else 1)
+    end = JPEG_SCAN_END.search(raw, offset)
+    if len(blocks) > MAX_JPEG_MCU_BLOCKS or not end or end[0] != b"\xff\xd9":
+        return None
+    units = -(-width // (8 * across)) * -(-height // (8 * down))
+    return offset, end.start(), blocks, units, interval
+
+
+def is_complete_scan(data, blocks, units):
+    """Check that the data is exactly the coefficients of this many MCUs."""
+    data = data.replace(b"\xff\0", b"\xff")
+    size = 8 * len(data)
+    # The last byte is padded with ones. Reading past it also reads ones.
+    bits = data + b"\xff\xff\xff"
+    position = 0
+
+    def entry(table):
+        byte = position >> 3
+        window = int.from_bytes(bits[byte : byte + 3], "big")
+        return table[window >> 8 - (position & 7) & 0xFFFF]
+
+    for _ in range(units):
+        for level, coefficients in blocks:
+            code = entry(level)
+            if not code:
+                return False
+            position += code & 0xFF
+            index = 1
+            while index < 64:
+                code = entry(coefficients)
+                if not code:
+                    return False
+                position += code & 0xFF
+                index += code >> 8
+                if not code >> 8:
+                    break
+            if index > 64 or position > size:
+                return False
+    padding = size - position
+    return padding < 8 and (not padding or data[-1] | -1 << padding == -1)
+
+
+def jpeg_image_data(raw, budget):
+    """Return the span of the entropy-coded image data, or nothing if not all is valid."""
+    structure = jpeg_structure(raw)
+    if not structure:
+        return []
+    start, end, blocks, units, interval = structure
+    if end - start > budget[0]:
+        return []
+    budget[0] -= end - start
+    # Data and the digits of the restart markers between them, in turn.
+    first, *rest = JPEG_RESTART.split(raw[start:end])
+    parts = [first, *rest[1::2]]
+    interval = interval or units
+    if len(parts) != -(-units // interval) or any(
+        marker[0] != 0xD0 + index % 8 for index, marker in enumerate(rest[::2])
+    ):
+        return []
+    for index, part in enumerate(parts):
+        if not is_complete_scan(part, blocks, min(interval, units - index * interval)):
+            return []
+    return [(start, end)]
+
+
 def without_image_data(raw, spans):
     """Blank the image data without moving any other byte.
 
@@ -342,6 +530,7 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
     }
     budget = [MAX_EXPANDED_BYTES]
     pixel_budget = [MAX_PNG_PIXEL_BYTES]
+    jpeg_budget = [MAX_JPEG_SCAN_BYTES]
 
     def safe(value):
         return value is None or value == "" or value == "[REDACTED]"
@@ -531,8 +720,11 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
         # Scan a control-free ASCII projection regardless of encoding, magic,
         # extension or successful decoding. This catches skipped canary logs and
         # known credentials embedded in otherwise opaque binary evidence.
+        def projection(source):
+            kept = RAW_ESCAPE.sub(b"", source).translate(None, DROPPED_BYTES)
+            return kept.decode("ascii")
+
         def inspect_projection(source, path, userinfo=True):
-            stripped = RAW_ESCAPE.sub(b"", source).translate(None, DROPPED_BYTES)
             scan = Scan(
                 origin + path,
                 kind,
@@ -541,18 +733,25 @@ def audit(directory: Path, secret_file: Path | None = None) -> dict:
                 ),
                 userinfo,
             )
-            inspect_text(stripped.decode("ascii"), depth, scan)
+            inspect_text(projection(source), depth, scan)
 
+        image = None
         image_data = [(start, end) for kind_, start, end in chunks if kind_ == b"IDAT"]
         if valid_png and is_complete_image(
             raw, raw[slice(*chunks[0][1:])], image_data, pixel_budget
         ):
+            image = "png"
+        elif raw.startswith(JPEG_START) and URI_USER.search(projection(raw)):
+            # Decoding a scan is slow, so only a match that it could explain is worth it.
+            image_data = jpeg_image_data(raw, jpeg_budget)
+            image = "jpeg" if image_data else None
+        if image:
             # Dropping bytes from image data makes "scheme://user@" by chance. Skip
-            # only that detector, on only the IDAT payloads, in only this projection.
+            # only that detector, on only the image data, in only this projection.
             # The decoded scan below still finds a contiguous URL in image data.
             inspect_projection(raw, "ascii_projection", userinfo=False)
             inspect_projection(
-                without_image_data(raw, image_data), "png_metadata_projection"
+                without_image_data(raw, image_data), image + "_metadata_projection"
             )
         else:
             inspect_projection(raw, "ascii_projection")
