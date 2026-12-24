@@ -75,6 +75,7 @@ export async function consumeControlledWorker(
   const timedEdits = contextSource([
     { name: "editing.trim-video", version: "1.0.0" },
     { name: "editing.split-video", version: "1.0.0" },
+    { name: "editing.remove-ranges", version: "1.0.0" },
   ]);
   const highlights = contextSource([HIGHLIGHT_TOOL]);
   const executor = new ToolExecutor(

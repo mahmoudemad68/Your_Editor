@@ -439,6 +439,20 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       call: trimWith({ clipId: unlistedClip }),
       code: "denied",
     },
+    ...[foreignClip, unlistedClip].map((clipId) => ({
+      name: `remove-ranges on clip ${clipId}`,
+      call: {
+        ...trim,
+        name: "editing.remove-ranges",
+        input: {
+          clipId,
+          ranges: [{ startUs: "200000", endUs: "800000", source: "explicit" }],
+          paddingUs: "0",
+          minimumClipUs: "200000",
+        },
+      },
+      code: "denied",
+    })),
     { name: "clip that does not exist", call: trimWith({ clipId: id(99) }), code: "denied" },
     {
       name: "highlights of a clip from another project",

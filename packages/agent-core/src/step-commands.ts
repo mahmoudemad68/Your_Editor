@@ -1,9 +1,10 @@
 import { parseCommand, type EditCommand } from "@editagent/domain";
 import { AgentError } from "./contracts.js";
 
-/** The only command shapes that a reviewed step may publish or replay. A trim or split step has
- * exactly one command. A highlight step inserts one or more video clips and then removes the
- * original range from the start of the timeline. The first command is bound to the receipt. */
+/** The only command shapes that a reviewed step may publish or replay. A trim, split or range
+ * removal step has exactly one command. A highlight step inserts one or more video clips and then
+ * removes the original range from the start of the timeline. The first command is bound to the
+ * receipt. */
 export function checkedStepCommands(
   tool: string,
   receiptId: string,
@@ -18,14 +19,16 @@ export function checkedStepCommands(
       ? types.join() === "TrimClip"
       : tool === "editing.split-video"
         ? types.join() === "SplitClip"
-        : tool === "editing.select-highlights" &&
-          commands.length > 1 &&
-          commands
-            .slice(0, -1)
-            .every((c) => c.type === "InsertClip" && c.payload.clip.kind === "video") &&
-          last.type === "DeleteRange" &&
-          last.payload.startUs === "0" &&
-          last.payload.fragments.length === 0;
+        : tool === "editing.remove-ranges"
+          ? types.join() === "RemoveRanges"
+          : tool === "editing.select-highlights" &&
+            commands.length > 1 &&
+            commands
+              .slice(0, -1)
+              .every((c) => c.type === "InsertClip" && c.payload.clip.kind === "video") &&
+            last.type === "DeleteRange" &&
+            last.payload.startUs === "0" &&
+            last.payload.fragments.length === 0;
   if (
     !allowed ||
     commands[0]!.id !== receiptId ||

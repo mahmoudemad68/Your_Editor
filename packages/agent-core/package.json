@@ -10,6 +10,7 @@
     "test": "node ../../tools/test/run-node-tests.mjs dist/*.test.js"
   },
   "dependencies": {
+    "@editagent/analysis-core": "workspace:*",
     "@editagent/domain": "workspace:*",
     "@editagent/schemas": "workspace:*",
     "@editagent/job-queue": "workspace:*",

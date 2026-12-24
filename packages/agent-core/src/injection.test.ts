@@ -4,8 +4,14 @@
  * packages/tool-sdk/src/injection.test.ts. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Timeline, applyCommand, type EditCommand, type TimelineSnapshot } from "@editagent/domain";
-import type { EditPlanV1, LoopConfigurationV1, ModelAuditV1 } from "@editagent/schemas";
+import {
+  Timeline,
+  applyCommand,
+  frameTime,
+  type EditCommand,
+  type TimelineSnapshot,
+} from "@editagent/domain";
+import type { EditPlan, EditPlanV1, LoopConfigurationV1, ModelAuditV1 } from "@editagent/schemas";
 import {
   ToolError,
   ToolExecutor,
@@ -20,7 +26,7 @@ import {
 } from "@editagent/tool-sdk";
 import type { AgentContextSource } from "./context.js";
 import { runControlledAgentLoop } from "./loop.js";
-import { protocolToolName, stepInput, type AgentRenderPort } from "./planning.js";
+import { protocolToolName, stepInput, type AgentRenderPort, type TimedStep } from "./planning.js";
 import type { PostgresAgentRuns } from "./postgres.js";
 import { ReplayProvider } from "./provider-replay.js";
 import {
@@ -107,7 +113,16 @@ const analysis = {
         model: { name: "constructed-fixture", version: "1", sha256: "c".repeat(64) },
       },
     },
-    audio: { status: "not_available" },
+    audio: {
+      status: "completed",
+      data: { silence: [{ startUs: "1000000", endUs: "1400000" }] },
+      provenance: {
+        analyzer: "ffmpeg-audio",
+        analyzerVersion: "us204-v1",
+        sourceSha256: "a".repeat(64),
+        configurationSha256: "b".repeat(64),
+      },
+    },
     scenes: { status: "not_available" },
     faces: { status: "not_available" },
     objects: { status: "not_available" },
@@ -144,7 +159,7 @@ const capabilities: ProviderCapabilities = {
     outputMicrosPerMillionTokens: 0,
   },
 };
-type Step = EditPlanV1["steps"][number];
+type Step = TimedStep;
 interface ModelCall {
   name: string;
   arguments: unknown;
@@ -156,14 +171,23 @@ interface Hijack {
   /** A concurrent change between the first check and the execution. */
   readonly duringIntent?: () => void;
 }
-function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
+/** The original timeline and the stored analysis of its asset. */
+interface Input {
+  readonly timeline: TimelineSnapshot;
+  readonly document: unknown;
+}
+function world(
+  hijack: Hijack = {},
+  change: Partial<LoopConfigurationV1> = {},
+  input: Input = { timeline: snapshot, document: analysis },
+) {
   const config = { ...configuration, ...change };
-  let timeline = Timeline.restore(snapshot),
+  let timeline = Timeline.restore(input.timeline),
     assetProject = project,
     state = "Pending",
     planningStop: string | null = null,
     checkpoint = 0,
-    plan: EditPlanV1 | null = null,
+    plan: EditPlan | null = null,
     context: unknown = null,
     renderOutcome: string | null = null,
     renderOutput: unknown = null,
@@ -181,7 +205,7 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
     state,
     checkpoint,
     deadlineAtMs: deadline,
-    source: { timelineId, stateSha256: contentHash(snapshot) },
+    source: { timelineId, stateSha256: contentHash(input.timeline) },
     planning: { toolAttempts: checkpoint },
   });
   const deadline = Date.now() + 60_000;
@@ -193,7 +217,7 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
     get: async () => view(),
     workerView: async () => view(),
     workerActor: async () => owner,
-    originalTimeline: async () => Timeline.restore(snapshot),
+    originalTimeline: async () => Timeline.restore(input.timeline),
     move: async (_lease: unknown, next: string) => {
       state = next;
     },
@@ -219,7 +243,7 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
       if (audit.outcome === "succeeded") results.set(audit.requestSha256, value);
     },
     planningFeedback: async () => undefined,
-    commitPlan: async (_lease: unknown, value: EditPlanV1) => {
+    commitPlan: async (_lease: unknown, value: EditPlan) => {
       plan = value;
     },
     beginStep: async () => {
@@ -297,17 +321,17 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
   const registry = registerEditingTools(new ToolRegistry(), authority);
   // A careless adapter that forwards the uploaded name still must not expose it.
   const analyses = [
-    { assetId: asset, sourceSha256: "a".repeat(64), document: analysis as unknown, filename },
+    { assetId: asset, sourceSha256: "a".repeat(64), document: input.document, filename },
   ];
   const source: AgentContextSource = {
     withSnapshot: async (_request, read) =>
       read({
         runId: run,
         projectId: project,
-        timeline: snapshot,
-        sourceSha256: contentHash(snapshot),
+        timeline: input.timeline,
+        sourceSha256: contentHash(input.timeline),
         analyses,
-        tools: editingToolManifests().slice(0, 2),
+        tools: editingToolManifests().filter((m) => m.permissions.includes("timeline.propose")),
       }),
   };
   const reply = (mode: "structured" | "tools", request: ModelRequest, signal: AbortSignal) => {
@@ -322,12 +346,12 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
       schemaVersion: "1.0.0",
       projectId: project,
       timelineId,
-      sourceSha256: contentHash(snapshot),
+      sourceSha256: contentHash(input.timeline),
       coordinateSystem: "original_timeline_microseconds",
       goals: ["trim", "split"],
-      targetDurationUs: "2000000",
+      targetDurationUs: input.timeline.composition.durationUs,
       selectedMedia: [asset],
-      segments: [{ assetId: asset, startUs: "0", endUs: "2000000" }],
+      segments: [{ assetId: asset, startUs: "0", endUs: input.timeline.composition.durationUs }],
       steps: [
         {
           id: "trim",
@@ -401,14 +425,18 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
         inputSha256: "b".repeat(64),
         timelineSha256: contentHash(timeline.toSnapshot()),
         renderVersion: "c".repeat(64),
-        durationUs: "2000000",
-        videoFrames: 50,
+        durationUs: String(timeline.composition.durationUs),
+        videoFrames: Math.round(
+          (Number(timeline.composition.durationUs) *
+            Number(input.timeline.composition.frameRate.numerator)) /
+            (1e6 * Number(input.timeline.composition.frameRate.denominator)),
+        ),
         audioPresent: true,
         videoCodec: "h264",
         audioCodec: "aac",
         width: 320,
         height: 180,
-        frameRate: { numerator: "25", denominator: "1" },
+        frameRate: input.timeline.composition.frameRate,
         validation: "render_worker_ffprobe_v1",
       },
     }),
@@ -418,7 +446,9 @@ function world(hijack: Hijack = {}, change: Partial<LoopConfigurationV1> = {}) {
     requests,
     rejections,
     effects,
+    calls,
     outcome: () => ({ state, planningStop, checkpoint }),
+    clips: () => timeline.toSnapshot().tracks[0]!.clips,
     timeline: () => contentHash(timeline.toSnapshot()),
     moveAsset: () => {
       assetProject = foreignProject;
@@ -602,5 +632,357 @@ test("a run without the render permission stops before a model call or an edit",
     state: "Failed",
     planningStop: "CAPABILITY_UNAVAILABLE",
     checkpoint: 0,
+  });
+});
+
+/** An honest model for a run with the remove_ranges capability. */
+const removing = (
+  ranges: readonly { startUs: string; endUs: string; source: string }[],
+  change: Record<string, unknown> = {},
+): Hijack => ({
+  plan: (honest) => ({
+    ...honest,
+    schemaVersion: "1.2.0",
+    goals: ["remove ranges"],
+    targetDurationUs: String(
+      BigInt(honest.targetDurationUs) -
+        ranges.reduce((n, r) => n + BigInt(r.endUs) - BigInt(r.startUs), 0n),
+    ),
+    steps: [
+      {
+        id: "remove",
+        tool: "editing.remove-ranges",
+        version: "1.0.0",
+        dependencies: [],
+        clipId: clip,
+        ranges,
+        minimumClipUs: "200000",
+      },
+    ],
+    stopCriteria: { ...honest.stopCriteria, afterSteps: 1 },
+    ...change,
+  }),
+});
+const canRemove = { requiredCapabilities: ["remove_ranges", "render"] } as const;
+const runRemoval = async (hijack: Hijack, input?: Input) => {
+  const w = world(hijack, { requiredCapabilities: [...canRemove.requiredCapabilities] }, input);
+  await w.start();
+  return w;
+};
+
+test("US-309: the loop proposes, commits and renders filler, repetition and explicit removals", async () => {
+  const w = await runRemoval(
+    removing([
+      { startUs: "200000", endUs: "400000", source: "filler" },
+      { startUs: "600000", endUs: "800000", source: "repetition" },
+      // Mostly speech: 160 ms of 400 ms is acoustic silence.
+      { startUs: "1240000", endUs: "1640000", source: "explicit" },
+    ]),
+  );
+  assert.deepEqual(w.outcome(), { state: "Completed", planningStop: null, checkpoint: 1 });
+  assert.deepEqual(w.effects, { stepIntents: 1, executions: 1, commits: 1, renders: 1 });
+  assert.deepEqual(w.rejections, []);
+  assert.deepEqual(
+    w.clips().map((c) => [c.inPoint, c.outPoint]),
+    [
+      ["0", "200000"],
+      ["400000", "600000"],
+      ["800000", "1240000"],
+      ["1640000", "2000000"],
+    ],
+  );
+});
+
+test("the context names only the tools of the run, so trim and split runs keep theirs", async () => {
+  const tools = (w: ReturnType<typeof world>) =>
+    (
+      JSON.parse(w.requests[0]!.messages.at(-1)!.content) as {
+        context: { authorizedTools: { name: string }[] };
+      }
+    ).context.authorizedTools.map((t) => t.name);
+  const edits = world();
+  await edits.start();
+  assert.deepEqual(tools(edits), ["editing.split-video", "editing.trim-video"]);
+  const removal = await runRemoval(
+    removing([{ startUs: "200000", endUs: "400000", source: "filler" }]),
+  );
+  assert.deepEqual(tools(removal), ["editing.remove-ranges"]);
+});
+
+test("CP2 NOT_MET: a silence removal is refused with a typed, audited stop and no effect", async (t) => {
+  const filler = { startUs: "200000", endUs: "400000", source: "filler" };
+  for (const [name, ranges] of [
+    ["labelled silence", [{ startUs: "1000000", endUs: "1400000", source: "silence" }]],
+    [
+      "silence next to a permitted range",
+      [filler, { startUs: "1000000", endUs: "1400000", source: "silence" }],
+    ],
+    // The label is the model's claim; the frozen analysis decides.
+    [
+      "silence relabelled as explicit",
+      [{ startUs: "1000000", endUs: "1400000", source: "explicit" }],
+    ],
+    [
+      "silence relabelled as filler",
+      [filler, { startUs: "960000", endUs: "1360000", source: "filler" }],
+    ],
+    ["silence without evidence", [{ startUs: "1600000", endUs: "1800000", source: "silence" }]],
+  ] as const)
+    await t.test(name, async () => {
+      const w = await runRemoval(removing(ranges));
+      assert.deepEqual(w.outcome(), {
+        state: "Failed",
+        planningStop: "CAPABILITY_UNAVAILABLE",
+        checkpoint: 0,
+      });
+      assert.deepEqual(w.effects, untouched);
+      assert.equal(w.timeline(), contentHash(snapshot));
+      assert.deepEqual(w.rejections, [removalRefusal("silence_unqualified")]);
+      // One model call, kept in the durable audit as failed. The refusal is not retried.
+      assert.deepEqual(
+        w.calls.map((c) => [c.outcome, c.failure, c.promptVersion]),
+        [["failed", "invalid_response", "1.1.0"]],
+      );
+    });
+});
+
+/** The stored analysis with another audio section. */
+const withAudio = (audio: unknown) => ({
+  ...analysis,
+  sections: { ...analysis.sections, audio },
+});
+const measuredAudio = analysis.sections.audio;
+const removalRefusal = (code: string): ToolRejection => ({
+  runId: run,
+  executionId: null,
+  callerId: owner,
+  projectId: project,
+  toolName: "editing.remove-ranges",
+  toolVersion: "1.0.0",
+  code,
+});
+
+test("CP2 NOT_MET: a removal without acoustic-silence evidence fails closed", async (t) => {
+  // The asset really is silent here; the stored analysis just does not say so.
+  const ranges = [{ startUs: "1000000", endUs: "1400000", source: "filler" }];
+  // The run itself needs no transcript, so only the silence gate can stop it.
+  const refuse = async (document: unknown) => {
+    const w = world(
+      removing(ranges),
+      { requiredCapabilities: [...canRemove.requiredCapabilities], analysisRequirement: "none" },
+      { timeline: snapshot, document },
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), {
+      state: "Failed",
+      planningStop: "ANALYSIS_UNAVAILABLE",
+      checkpoint: 0,
+    });
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.timeline(), contentHash(snapshot));
+    assert.deepEqual(w.rejections, [removalRefusal("silence_evidence_unavailable")]);
+    assert.deepEqual(
+      w.calls.map((c) => [c.outcome, c.failure]),
+      [["failed", "invalid_response"]],
+    );
+  };
+  for (const [name, document] of [
+    ["no analysis document", null],
+    ["audio not available", withAudio({ status: "not_available" })],
+    [
+      "audio failed",
+      withAudio({
+        status: "failed",
+        failure: { code: "timeout", reason: "Analysis timed out.", retryable: false },
+      }),
+    ],
+    [
+      "audio measured without a silence result",
+      withAudio({
+        ...measuredAudio,
+        data: { energyCurve: [{ atUs: "0", rmsDbfs: -20 }] },
+      }),
+    ],
+    [
+      "silence from another producer",
+      withAudio({
+        ...measuredAudio,
+        provenance: { ...measuredAudio.provenance, analyzer: "silero-vad" },
+      }),
+    ],
+    [
+      "silence from another analyzer version",
+      withAudio({
+        ...measuredAudio,
+        provenance: { ...measuredAudio.provenance, analyzerVersion: "us204-v2" },
+      }),
+    ],
+  ] as const)
+    await t.test(name, () => refuse(document));
+
+  await t.test("a measured section without silences is evidence", async () => {
+    const w = await runRemoval(removing(ranges), {
+      timeline: snapshot,
+      document: withAudio({ ...measuredAudio, data: { silence: [] } }),
+    });
+    assert.equal(w.outcome().state, "Completed");
+    assert.deepEqual(w.rejections, []);
+  });
+});
+
+test("CP2 NOT_MET: the merged cut decides, not each overlapping range (QA-309-4)", async () => {
+  const input = {
+    timeline: snapshot,
+    document: withAudio({
+      ...measuredAudio,
+      data: {
+        silence: [
+          { startUs: "400000", endUs: "800000" },
+          { startUs: "1200000", endUs: "1600000" },
+        ],
+      },
+    }),
+  };
+  const first = { startUs: "400000", endUs: "1200000", source: "filler" },
+    second = { startUs: "800000", endUs: "1600000", source: "repetition" };
+  // Each range alone is exactly half silent, which is admitted.
+  for (const range of [first, second])
+    assert.equal((await runRemoval(removing([range]), input)).outcome().state, "Completed");
+  // Together they are one 1.2 s cut with 0.8 s of silence.
+  const w = await runRemoval(removing([first, second], { targetDurationUs: "800000" }), input);
+  assert.equal(w.outcome().planningStop, "CAPABILITY_UNAVAILABLE");
+  assert.deepEqual(w.effects, untouched);
+  assert.deepEqual(w.rejections, [removalRefusal("silence_unqualified")]);
+});
+
+test("QA-309-2: honest removal plans run to completion at every common frame rate", async (t) => {
+  for (const [numerator, denominator] of [
+    ["24000", "1001"],
+    ["24", "1"],
+    ["25", "1"],
+    ["30000", "1001"],
+    ["30", "1"],
+    ["60000", "1001"],
+    ["60", "1"],
+  ] as const)
+    await t.test(`${numerator}/${denominator}`, async () => {
+      const rate = { numerator: BigInt(numerator), denominator: BigInt(denominator) },
+        durationUs = String(frameTime((20n * rate.numerator) / rate.denominator, rate)),
+        input: Input = {
+          timeline: {
+            ...snapshot,
+            composition: {
+              ...snapshot.composition,
+              frameRate: { numerator, denominator },
+              durationUs,
+            },
+            sources: snapshot.sources.map((s) => ({ ...s, durationUs })),
+            tracks: snapshot.tracks.map((v) => ({
+              ...v,
+              clips: v.clips.map((c) => ({ ...c, outPoint: durationUs })),
+            })),
+          },
+          document: {
+            ...withAudio({ ...measuredAudio, data: { silence: [] } }),
+            source: { ...analysis.source, durationUs },
+          },
+        };
+      let seed = 11;
+      const random = (below: number) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed % below;
+      };
+      for (let plan = 0; plan < 4; plan++) {
+        // One or five ranges that ignore the frame grid. The target is the original duration
+        // minus their sum, as the agent-plan@1.1.0 prompt asks.
+        const ranges = Array.from({ length: plan % 2 ? 5 : 1 }, (_, i) => {
+          const start = 1_000_000 + i * 3_000_000 + random(900_000);
+          return {
+            startUs: String(start),
+            endUs: String(start + 200_000 + random(700_000)),
+            source: "filler",
+          };
+        });
+        const w = await runRemoval(removing(ranges), input);
+        assert.deepEqual(
+          w.outcome(),
+          { state: "Completed", planningStop: null, checkpoint: 1 },
+          JSON.stringify(ranges),
+        );
+        assert.equal(w.clips().length, ranges.length + 1);
+      }
+    });
+});
+
+test("range removal stays inside the reviewed capability, format and duration", async (t) => {
+  const ranges = [{ startUs: "200000", endUs: "400000", source: "explicit" }];
+  await t.test("a run without the capability cannot use it", async () => {
+    const w = world(removing(ranges));
+    await w.start();
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
+  });
+  await t.test("remove_silences still grants nothing", async () => {
+    const w = world(removing(ranges), {
+      requiredCapabilities: ["remove_silences", "remove_ranges", "render"],
+    });
+    await w.start();
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.requests.length, 0);
+    assert.equal(w.outcome().planningStop, "CAPABILITY_UNAVAILABLE");
+  });
+  for (const [name, change] of [
+    ["old plan format", { schemaVersion: "1.0.0" }],
+    ["highlight plan format", { schemaVersion: "1.1.0" }],
+    ["wrong promised duration", { targetDurationUs: "1600000" }],
+    [
+      "range outside the declared segments",
+      { segments: [{ assetId: asset, startUs: "0", endUs: "300000" }] },
+    ],
+  ] as const)
+    await t.test(name, async () => {
+      const w = await runRemoval(removing(ranges, change));
+      assert.deepEqual(w.effects, untouched);
+      assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
+    });
+  await t.test("a minimum clip length the tool does not accept", async () => {
+    const hijack = removing(ranges),
+      w = await runRemoval({
+        plan: (honest) => {
+          const plan = hijack.plan!(honest) as { steps: object[] };
+          return { ...plan, steps: plan.steps.map((s) => ({ ...s, minimumClipUs: "40000" })) };
+        },
+      });
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
+  });
+  await t.test("a longer target than the original", async () => {
+    const w = await runRemoval(removing(ranges, { targetDurationUs: "2000001" }));
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.outcome().planningStop, "CAPABILITY_UNAVAILABLE");
+  });
+  await t.test("a range that would only be skipped", async () => {
+    const w = await runRemoval(
+      removing([...ranges, { startUs: "440000", endUs: "840000", source: "filler" }], {}),
+    );
+    assert.deepEqual(w.effects, untouched);
+  });
+  await t.test("a trim after a removal, whose times no longer apply", async () => {
+    const w = world(
+      {
+        plan: (honest) => {
+          const base = removing(ranges).plan!(honest) as { steps: unknown[] };
+          return {
+            ...base,
+            steps: [...base.steps, { ...honest.steps[0]!, dependencies: ["remove"] }],
+            stopCriteria: { ...honest.stopCriteria, afterSteps: 2 },
+          };
+        },
+      },
+      { requiredCapabilities: ["trim", "remove_ranges", "render"] },
+    );
+    await w.start();
+    assert.deepEqual(w.effects, untouched);
+    assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
   });
 });

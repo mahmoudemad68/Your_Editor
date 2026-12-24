@@ -32,6 +32,7 @@ COPY tsconfig.base.json ./
 COPY workers/agent-worker workers/agent-worker
 COPY packages/shared packages/shared
 COPY packages/agent-core packages/agent-core
+COPY packages/analysis-core packages/analysis-core
 COPY packages/job-queue packages/job-queue
 COPY packages/tool-sdk packages/tool-sdk
 COPY packages/domain packages/domain

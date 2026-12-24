@@ -6,6 +6,13 @@ import {
   TrimClip,
   SplitClip,
   applyCommand,
+  DomainError,
+  MAX_RANGE_REMOVALS,
+  RANGE_REMOVAL_SOURCES,
+  proposeRangeRemoval,
+  type ClipSnapshot,
+  type RangeRemovalSource,
+  type Timeline,
 } from "@editagent/domain";
 import {
   ToolRegistry,
@@ -16,6 +23,7 @@ import {
 } from "./registry.js";
 import { type ToolAuthority, withAbort } from "./executor.js";
 import { ToolError, contentHash, type JsonSchema } from "./validation.js";
+import type { CaptionEvidenceReader } from "./caption-tools.js";
 
 export const EDITING_TOOL_VERSION = "1.0.0";
 export const EDITING_TOOL_NAMES = Object.freeze([
@@ -26,8 +34,16 @@ export const EDITING_TOOL_NAMES = Object.freeze([
   "resize_video",
   "change_speed",
   "normalize_audio",
+  // Appended: manifest identities derive from this order.
+  "remove_ranges",
 ] as const);
 export type EditingToolName = (typeof EDITING_TOOL_NAMES)[number];
+/** Tools that propose Timeline commands in-process; all others create derived media remotely. */
+const PROPOSAL_TOOL_NAMES = ["trim_video", "split_video", "remove_ranges"] as const;
+export type ProposalToolName = (typeof PROPOSAL_TOOL_NAMES)[number];
+export type MediaToolName = Exclude<EditingToolName, ProposalToolName>;
+const isProposal = (name: EditingToolName): name is ProposalToolName =>
+  (PROPOSAL_TOOL_NAMES as readonly string[]).includes(name);
 const id = {
   type: "string",
   minLength: 36,
@@ -61,6 +77,11 @@ const command = (type: "TrimClip" | "SplitClip") =>
             rightEffectIds: { type: "array", maxItems: 32, items: id },
           }),
   });
+const rangeWithSource = obj({
+  startUs: us,
+  endUs: us,
+  source: { type: "string", enum: [...RANGE_REMOVAL_SOURCES] },
+});
 const inputs: Record<EditingToolName, Record<string, unknown>> = {
   trim_video: obj({ clipId: id, startUs: us, endUs: us }),
   split_video: obj({ clipId: id, atUs: us }),
@@ -87,6 +108,22 @@ const inputs: Record<EditingToolName, Record<string, unknown>> = {
     truePeakDb: { type: "number", minimum: -6, maximum: -1 },
     loudnessRange: { type: "number", minimum: 1, maximum: 20 },
   }),
+  remove_ranges: obj(
+    {
+      clipId: id,
+      ranges: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_RANGE_REMOVALS,
+        items: rangeWithSource,
+      },
+      paddingUs: us,
+      minimumClipUs: us,
+      sourceSha256: hash,
+      analysisSha256: hash,
+    },
+    ["clipId", "ranges", "paddingUs", "minimumClipUs"],
+  ),
 };
 const mediaOutput = obj({
   schemaVersion: { type: "integer", const: 1 },
@@ -112,7 +149,7 @@ const mediaOutput = obj({
         {
           variant: { type: "string", const: "edit" },
           parameters: obj({
-            operation: { type: "string", enum: [...EDITING_TOOL_NAMES.slice(2)] },
+            operation: { type: "string", enum: EDITING_TOOL_NAMES.filter((n) => !isProposal(n)) },
             toolVersion: { type: "string", const: EDITING_TOOL_VERSION },
             inputSha256: hash,
             sourceIds: { type: "array", minItems: 1, maxItems: 8, items: id },
@@ -145,6 +182,60 @@ const mediaOutput = obj({
     }),
   }),
 });
+const requestedRanges = { type: "array", maxItems: MAX_RANGE_REMOVALS, items: rangeWithSource };
+const removeRangesCommand = obj({
+  schemaVersion: { type: "integer", const: 3 },
+  id,
+  timelineId: id,
+  type: { type: "string", const: "RemoveRanges" },
+  payload: obj({
+    clipId: id,
+    removals: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_RANGE_REMOVALS,
+      items: obj({
+        startUs: us,
+        endUs: us,
+        fragments: {
+          type: "array",
+          maxItems: 1000,
+          items: obj({
+            clipId: id,
+            rightClipId: id,
+            rightEffectIds: { type: "array", maxItems: 32, items: id },
+          }),
+        },
+        requested: { ...requestedRanges, minItems: 1 },
+      }),
+    },
+    skipped: requestedRanges,
+  }),
+});
+const proposalOutput = (name: ProposalToolName) => {
+  const base = {
+    schemaVersion: { type: "integer", const: 1 },
+    kind: { type: "string", const: "timeline-proposal" },
+    basisSha256: hash,
+  };
+  const single = (items: Record<string, unknown>) => ({
+    type: "array",
+    minItems: 1,
+    maxItems: 1,
+    items,
+  });
+  return name === "remove_ranges"
+    ? obj({
+        ...base,
+        commands: single(removeRangesCommand),
+        evidence: obj({ assetId: id, words: { type: "boolean" } }),
+      })
+    : obj({ ...base, commands: single(command(name === "trim_video" ? "TrimClip" : "SplitClip")) });
+};
+const proposalDescription = (name: ProposalToolName) =>
+  name === "remove_ranges"
+    ? "Propose ripple cuts that remove source-time ranges from one video clip on every track; no media is rendered. Ranges are half-open source microseconds inside the clip, labelled silence, filler, repetition or explicit. paddingUs is kept at each end of a silence. With sourceSha256 and analysisSha256, cuts snap to persisted transcript words. One command holds every cut with the requested ranges behind it; ranges that would leave a clip shorter than minimumClipUs are listed there as skipped."
+    : `Propose a validated frame-snapped ${name} timeline command; no media is rendered.`;
 function boundedSchema(value: Record<string, unknown>): JsonSchema {
   const copy = structuredClone(value);
   const visit = (node: Record<string, unknown>) => {
@@ -169,33 +260,23 @@ export function editingToolManifests(costMicros = 1000): readonly ToolManifest[]
   if (!Number.isSafeInteger(costMicros) || costMicros < 0 || costMicros > 1000000)
     throw new ToolError("invalid_budget");
   return EDITING_TOOL_NAMES.map((name, index) => {
-    const proposal = index < 2;
+    const proposal = isProposal(name);
     return {
       schemaVersion: 1,
       id: `018fe277-6ec0-7000-8000-${String(218222000000 + index).padStart(12, "0")}`,
       name: `editing.${name.replaceAll("_", "-")}`,
       version: EDITING_TOOL_VERSION,
       description: proposal
-        ? `Propose a validated frame-snapped ${name} timeline command; no media is rendered.`
+        ? proposalDescription(name)
         : `Create new immutable media with ${name}; the original source is never overwritten.`,
       inputSchema: boundedSchema(inputs[name]),
-      outputSchema: boundedSchema(
-        proposal
-          ? obj({
-              schemaVersion: { type: "integer", const: 1 },
-              kind: { type: "string", const: "timeline-proposal" },
-              basisSha256: hash,
-              commands: {
-                type: "array",
-                minItems: 1,
-                maxItems: 1,
-                items: command(name === "trim_video" ? "TrimClip" : "SplitClip"),
-              },
-            })
-          : mediaOutput,
-      ),
+      outputSchema: boundedSchema(proposal ? proposalOutput(name) : mediaOutput),
       permissions: proposal
-        ? ["project.read", "timeline.propose"]
+        ? [
+            "project.read",
+            "timeline.propose",
+            ...(name === "remove_ranges" ? (["asset.read", "analysis.read"] as const) : []),
+          ]
         : ["project.read", "asset.read", "render.create"],
       capabilities: ["editing", ...(name === "normalize_audio" ? ["audio" as const] : [])],
       estimatedCostMicros: proposal ? 0 : costMicros,
@@ -220,18 +301,31 @@ export function fragmentId(executionId: string, label: string): string {
       .subarray(0, 10),
   );
 }
+interface RemoveRangesInput {
+  readonly clipId: string;
+  readonly ranges: readonly {
+    readonly startUs: string;
+    readonly endUs: string;
+    readonly source: RangeRemovalSource;
+  }[];
+  readonly paddingUs: string;
+  readonly minimumClipUs: string;
+  readonly sourceSha256?: string;
+  readonly analysisSha256?: string;
+}
 export class TimelineEditingTool implements ITool {
   constructor(
-    private readonly name: "trim_video" | "split_video",
+    private readonly name: ProposalToolName,
     private readonly authority: ToolAuthority,
+    private readonly evidence?: CaptionEvidenceReader,
   ) {}
   start(raw: unknown, context: ToolContext) {
     const controller = new AbortController();
     const stop = () => controller.abort(context.signal.reason);
     context.signal.addEventListener("abort", stop, { once: true });
     if (context.signal.aborted) stop();
-    const result = this.propose(raw as Record<string, string>, context, controller.signal).finally(
-      () => context.signal.removeEventListener("abort", stop),
+    const result = this.propose(raw, context, controller.signal).finally(() =>
+      context.signal.removeEventListener("abort", stop),
     );
     const cancel = async () => {
       controller.abort();
@@ -240,11 +334,12 @@ export class TimelineEditingTool implements ITool {
     return { result, cancel, forceStop: cancel };
   }
   private async propose(
-    input: Record<string, string>,
+    raw: unknown,
     context: ToolContext,
     signal: AbortSignal,
   ): Promise<ToolResult> {
-    input = validateEditingParameters(this.name, input) as Record<string, string>;
+    const parameters = validateEditingParameters(this.name, raw),
+      input = parameters as Record<string, string>;
     if (context.resource.kind !== "timeline") throw new ToolError("invalid_subject");
     const t = await withAbort(
       this.authority.timeline(context.projectId, context.resource.id),
@@ -261,6 +356,14 @@ export class TimelineEditingTool implements ITool {
       ]),
       signal,
     );
+    if (this.name === "remove_ranges")
+      return this.removeRanges(
+        parameters as unknown as RemoveRangesInput,
+        t,
+        clip,
+        context,
+        signal,
+      );
     const r = frameRate(
       BigInt(snapshot.composition.frameRate.numerator),
       BigInt(snapshot.composition.frameRate.denominator),
@@ -295,12 +398,90 @@ export class TimelineEditingTool implements ITool {
       costMicros: 0,
     };
   }
+  /** Word times come only from persisted, source-bound analysis, never from the caller. */
+  private async words(
+    input: RemoveRangesInput,
+    assetId: string,
+    durationUs: string,
+    context: ToolContext,
+    signal: AbortSignal,
+  ) {
+    if (input.sourceSha256 === undefined || input.analysisSha256 === undefined) return null;
+    if (!this.evidence) throw new ToolError("invalid_subject");
+    await withAbort(
+      this.authority.authorize({ ...context, resource: { kind: "asset", id: assetId } }, [
+        "project.read",
+        "asset.read",
+        "analysis.read",
+      ]),
+      signal,
+    );
+    const evidence = await withAbort(
+      this.evidence.read(
+        context.projectId,
+        assetId,
+        input.sourceSha256,
+        input.analysisSha256,
+        signal,
+      ),
+      signal,
+    );
+    if (evidence.durationUs !== durationUs) throw new ToolError("invalid_subject");
+    return evidence.words.map((w) => ({ startUs: BigInt(w.startUs), endUs: BigInt(w.endUs) }));
+  }
+  private async removeRanges(
+    input: RemoveRangesInput,
+    timeline: Timeline,
+    clip: ClipSnapshot,
+    context: ToolContext,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
+    const assetId = clip.sourceId!,
+      durationUs = String(timeline.sources.find((s) => s.id === assetId)!.durationUs),
+      words = await this.words(input, assetId, durationUs, context, signal);
+    let command;
+    try {
+      command = proposeRangeRemoval(timeline, {
+        commandId: context.executionId,
+        clipId: clip.id,
+        ranges: input.ranges.map((r) => ({
+          startUs: BigInt(r.startUs),
+          endUs: BigInt(r.endUs),
+          source: r.source,
+        })),
+        words,
+        paddingUs: BigInt(input.paddingUs),
+        minimumClipUs: BigInt(input.minimumClipUs),
+        identify: (label) => fragmentId(context.executionId, label),
+      });
+    } catch (error) {
+      if (error instanceof DomainError) throw new ToolError("invalid_input");
+      throw error;
+    }
+    try {
+      applyCommand(timeline, command);
+    } catch {
+      throw new ToolError("invalid_commands");
+    }
+    signal.throwIfAborted();
+    return {
+      output: {
+        schemaVersion: 1,
+        kind: "timeline-proposal",
+        basisSha256: contentHash(timeline.toSnapshot()),
+        commands: [command],
+        evidence: { assetId, words: words !== null },
+      },
+      costMicros: 0,
+    };
+  }
 }
 /** Composition root binds implementations; the registry/executor themselves remain unchanged. */
 export function registerEditingTools(
   registry: ToolRegistry,
   authority: ToolAuthority,
   costMicros = 1000,
+  evidence?: CaptionEvidenceReader,
 ) {
   for (const manifest of editingToolManifests(costMicros))
     registry.register(
@@ -309,9 +490,9 @@ export function registerEditingTools(
         ? {
             mode: "in-process",
             tool: new TimelineEditingTool(
-              manifest.name.slice("editing.".length).replaceAll("-", "_") as
-                "trim_video" | "split_video",
+              manifest.name.slice("editing.".length).replaceAll("-", "_") as ProposalToolName,
               authority,
+              evidence,
             ),
           }
         : { mode: "remote", target: "render" },
@@ -359,6 +540,18 @@ export function validateEditingParameters(
       previous.push({ start, end });
       ranges.set(c.assetId, previous);
     }
+  if (name === "remove_ranges") {
+    const { ranges, paddingUs, minimumClipUs, sourceSha256, analysisSha256 } =
+      input as unknown as RemoveRangesInput;
+    if (
+      ranges.some((r) => BigInt(r.startUs) >= BigInt(r.endUs)) ||
+      BigInt(paddingUs) > 1000000n ||
+      BigInt(minimumClipUs) < 100000n ||
+      BigInt(minimumClipUs) > 10000000n ||
+      (sourceSha256 === undefined) !== (analysisSha256 === undefined)
+    )
+      throw new ToolError("invalid_input");
+  }
   if (name === "trim_video" && BigInt(input.startUs as string) >= BigInt(input.endUs as string))
     throw new ToolError("invalid_input");
   return input;
