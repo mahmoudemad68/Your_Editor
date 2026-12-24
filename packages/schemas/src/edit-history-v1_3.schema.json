@@ -13,6 +13,9 @@
           "$ref": "https://editagent.local/schemas/edit-command-v2.schema.json"
         },
         {
+          "$ref": "https://editagent.local/schemas/edit-command-v3.schema.json"
+        },
+        {
           "$ref": "https://editagent.local/schemas/edit-command-v4.schema.json"
         }
       ]

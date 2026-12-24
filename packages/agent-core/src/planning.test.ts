@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Timeline, type TimelineSnapshot } from "@editagent/domain";
+import {
+  Timeline,
+  createUuidV7,
+  frameTime,
+  proposeRangeRemoval,
+  type TimelineSnapshot,
+} from "@editagent/domain";
+import { createHash } from "node:crypto";
 import {
   contentHash,
   editingToolManifests,
@@ -10,6 +17,8 @@ import {
 import {
   AgentRunSchema,
   AgentRunV1Schema,
+  AgentExportV1Schema,
+  AgentExportV1_1Schema,
   AgentStepEventV1Schema,
   AgentStepEventSchema,
   type EditPlanV1,
@@ -19,11 +28,13 @@ import { buildAgentContext, type AgentContextSource } from "./context.js";
 import { packagedPrompts } from "./prompts.js";
 import {
   PlanningError,
+  SilenceRemovalRefused,
   validateEditPlan,
   validateRenderProof,
   type AgentRenderProof,
 } from "./planning.js";
 import { boundedOperation } from "./loop.js";
+import { checkedStepCommands } from "./step-commands.js";
 
 test("a provider ignoring abort cannot outlive the controlled deadline or replay an unknown effect", async () => {
   const stop = new AbortController();
@@ -39,7 +50,7 @@ test("a provider ignoring abort cannot outlive the controlled deadline or replay
 });
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
-async function fixture() {
+async function fixture(frameRate = { numerator: "25", denominator: "1" }, durationUs = "2000000") {
   const snapshot: TimelineSnapshot = {
     id: id(1),
     projectId: id(2),
@@ -47,10 +58,10 @@ async function fixture() {
     composition: {
       width: 320,
       height: 180,
-      frameRate: { numerator: "25", denominator: "1" },
-      durationUs: "2000000",
+      frameRate,
+      durationUs,
     },
-    sources: [{ id: id(3), kind: "video", durationUs: "2000000" }],
+    sources: [{ id: id(3), kind: "video", durationUs }],
     tracks: [
       {
         id: id(4),
@@ -63,7 +74,7 @@ async function fixture() {
             trackId: id(4),
             kind: "video",
             inPoint: "0",
-            outPoint: "2000000",
+            outPoint: durationUs,
             timelineStartUs: "0",
             sourceId: id(3),
             text: null,
@@ -127,9 +138,9 @@ async function fixture() {
     sourceSha256: contentHash(snapshot),
     coordinateSystem: "original_timeline_microseconds",
     goals: ["trim", "split"],
-    targetDurationUs: "2000000",
+    targetDurationUs: durationUs,
     selectedMedia: [id(3)],
-    segments: [{ assetId: id(3), startUs: "0", endUs: "2000000" }],
+    segments: [{ assetId: id(3), startUs: "0", endUs: durationUs }],
     steps: [
       {
         id: "trim",
@@ -252,6 +263,174 @@ test("US305 unavailable requested capabilities and unsupported composition resiz
     (e: unknown) => e instanceof PlanningError && e.code === "TOOL_BUDGET",
   );
 });
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** Validates one removal step against a context with measured silence evidence. */
+function validateRemoval(
+  f: Fixture,
+  ranges: readonly { startUs: string; endUs: string }[],
+  targetDurationUs: string,
+  silence: readonly { startUs: string; endUs: string }[] = [],
+  omitted = 0,
+) {
+  const facts = JSON.parse(f.context.serialized) as {
+    authorizedTools: unknown[];
+    untrustedData: { analysis: unknown[]; selection: { silence: unknown[] } };
+    truncation: { silence: { omitted: number } };
+  };
+  facts.authorizedTools.push({
+    name: "editing.remove-ranges",
+    version: "1.0.0",
+    manifestSha256: f.registry.lookup("editing.remove-ranges", "1.0.0").fingerprint,
+  });
+  facts.untrustedData.analysis = [
+    {
+      assetId: id(3),
+      sections: {
+        audio: {
+          status: "measured",
+          provenance: { analyzer: "ffmpeg-audio", analyzerVersion: "us204-v1" },
+        },
+      },
+    },
+  ];
+  facts.untrustedData.selection.silence = silence.map((s) => ({ assetId: id(3), ...s }));
+  facts.truncation.silence.omitted = omitted;
+  const plan = {
+    ...f.plan,
+    schemaVersion: "1.2.0",
+    targetDurationUs,
+    steps: [
+      {
+        id: "remove",
+        tool: "editing.remove-ranges",
+        version: "1.0.0",
+        dependencies: [],
+        clipId: id(5),
+        ranges: ranges.map((r) => ({ ...r, source: "filler" })),
+        minimumClipUs: "200000",
+      },
+    ],
+    stopCriteria: { ...f.plan.stopCriteria, afterSteps: 1 },
+  };
+  assert.deepEqual(
+    validateEditPlan(
+      plan,
+      f.timeline,
+      { ...f.context, serialized: JSON.stringify(facts) },
+      f.registry,
+      { ...f.configuration, requiredCapabilities: ["remove_ranges", "render"] },
+    ),
+    plan,
+  );
+}
+test("a removal past the silence evidence that fitted the context is refused, not assumed audible", async () => {
+  const f = await fixture();
+  const validate = (knownUntil: string, omitted: number) =>
+    validateRemoval(
+      f,
+      [{ startUs: "1000000", endUs: "1400000" }],
+      "1600000",
+      [{ startUs: "0", endUs: knownUntil }],
+      omitted,
+    );
+  validate("200000", 0);
+  assert.throws(() => validate("200000", 1), SilenceRemovalRefused);
+  // Evidence that reaches past the range decides it: here half of it is silent, not most.
+  validate("1200000", 0);
+  assert.throws(() => validate("1200001", 0), SilenceRemovalRefused);
+});
+test("QA-309-2: the duration tolerance follows the frame rounding of the source rate", async (t) => {
+  const invalid = (e: unknown) => e instanceof PlanningError && e.code === "PLAN_INVALID";
+  for (const [numerator, denominator] of [
+    ["24000", "1001"],
+    ["24", "1"],
+    ["25", "1"],
+    ["30000", "1001"],
+    ["30", "1"],
+    ["60000", "1001"],
+    ["60", "1"],
+  ] as const)
+    await t.test(`${numerator}/${denominator}`, async () => {
+      const rate = { numerator: BigInt(numerator), denominator: BigInt(denominator) },
+        duration = frameTime((20n * rate.numerator) / rate.denominator, rate),
+        frame = frameTime(1n, rate),
+        f = await fixture({ numerator, denominator }, String(duration));
+      let seed = 11,
+        largest = 0;
+      const random = (below: number) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return seed % below;
+      };
+      for (let n = 0; n < 8; n++) {
+        const ranges = Array.from({ length: n % 2 ? 5 : 1 }, (_, i) => {
+          const start = 1_000_000 + i * 3_000_000 + random(900_000);
+          return { startUs: String(start), endUs: String(start + 200_000 + random(700_000)) };
+        });
+        const requested = ranges.reduce((v, r) => v + BigInt(r.endUs) - BigInt(r.startUs), 0n),
+          simulated = proposeRangeRemoval(f.timeline, {
+            commandId: id(20),
+            clipId: id(5),
+            ranges: ranges.map((r) => ({
+              startUs: BigInt(r.startUs),
+              endUs: BigInt(r.endUs),
+              source: "filler" as const,
+            })),
+            words: null,
+            paddingUs: 0n,
+            minimumClipUs: 200_000n,
+            identify: (label) =>
+              createUuidV7(0, createHash("sha256").update(label).digest().subarray(0, 10)),
+          });
+        assert.equal(simulated.type, "RemoveRanges");
+        if (simulated.type !== "RemoveRanges") return;
+        const removed = simulated.payload.removals.reduce(
+            (v, r) => v + BigInt(r.endUs) - BigInt(r.startUs),
+            0n,
+          ),
+          slack = frameTime(BigInt(ranges.length), rate);
+        largest = Math.max(largest, Number(requested - removed) / Number(frame) / ranges.length);
+        // The prompt's own arithmetic, the snapped result, and the edges of the tolerance.
+        for (const target of [
+          duration - requested,
+          duration - removed,
+          duration - requested - slack,
+          duration - removed + slack,
+        ])
+          validateRemoval(f, ranges, String(target));
+        for (const target of [duration - requested - slack - 1n, duration - removed + slack + 1n])
+          assert.throws(() => validateRemoval(f, ranges, String(target)), invalid);
+      }
+      // 25 fps has an exact one-frame step; the others lose more than two frames on some cuts.
+      assert.ok(numerator === "25" ? largest <= 2 : largest > 2 && largest <= 4, String(largest));
+    });
+});
+test("a render proof has the renderer's frame count where the end was rounded up", async () => {
+  // 20 frames at 30 fps end at 666,667 us, a third of a microsecond after the exact time.
+  const f = await fixture({ numerator: "30", denominator: "1" }, "666667"),
+    proof: AgentRenderProof = {
+      schemaVersion: "1.0.0",
+      jobId: id(9),
+      artifactSha256: "a".repeat(64),
+      inputSha256: "b".repeat(64),
+      timelineSha256: contentHash(f.snapshot),
+      renderVersion: "c".repeat(64),
+      durationUs: "666667",
+      videoFrames: 20,
+      audioPresent: true,
+      videoCodec: "h264",
+      audioCodec: "aac",
+      width: 320,
+      height: 180,
+      frameRate: { numerator: "30", denominator: "1" },
+      validation: "render_worker_ffprobe_v1",
+    };
+  validateRenderProof(proof, f.timeline, id(9));
+  assert.throws(
+    () =>
+      validateRenderProof({ ...proof, videoFrames: 21, durationUs: "700000" }, f.timeline, id(9)),
+    PlanningError,
+  );
+});
 test("render validation binds actual proof to job, timeline, frames, codecs and output clock", async () => {
   const f = await fixture();
   const proof: AgentRenderProof = {
@@ -350,4 +529,44 @@ test("AgentRun v1 remains strict and unchanged while additive v1.1 identifies co
   assert(!AgentStepEventV1Schema.safeParse(current).success);
   assert(AgentStepEventSchema.safeParse(current).success);
   assert.equal(event.decision, "no_llm");
+});
+
+test("US-309: a removal step publishes and exports exactly one RemoveRanges command", async () => {
+  const f = await fixture(),
+    receiptId = id(20),
+    command = proposeRangeRemoval(f.timeline, {
+      commandId: receiptId,
+      clipId: id(5),
+      ranges: [{ startUs: 400000n, endUs: 800000n, source: "filler" }],
+      words: null,
+      paddingUs: 0n,
+      minimumClipUs: 200000n,
+      identify: () => id(21),
+    });
+  assert.deepEqual(checkedStepCommands("editing.remove-ranges", receiptId, [command]), [command]);
+  for (const [tool, commands] of [
+    ["editing.trim-video", [command]],
+    ["editing.select-highlights", [command]],
+    ["editing.reframe-video", [command]],
+    ["editing.remove-ranges", []],
+    ["editing.remove-ranges", [command, { ...command, id: id(22) }]],
+    ["editing.remove-ranges", [{ ...command, id: id(22) }]],
+  ] as const)
+    assert.throws(() => checkedStepCommands(tool, receiptId, commands));
+  const replay = {
+    mode: "apply_commands_to_original_snapshot_only",
+    source: { timelineId: id(1), stateSha256: contentHash(f.snapshot) },
+    commands: [
+      {
+        stepId: id(23),
+        receiptId,
+        basisSha256: "a".repeat(64),
+        resultSha256: "b".repeat(64),
+        commands: [command],
+      },
+    ],
+    effects: "never_reexecute_tools",
+  };
+  assert.ok(AgentExportV1_1Schema.shape.replay.safeParse(replay).success);
+  assert.ok(!AgentExportV1Schema.shape.replay.safeParse(replay).success);
 });

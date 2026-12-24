@@ -1,3 +1,4 @@
+import { ACOUSTIC_SILENCE_PRODUCER, SILENCE_REMOVAL_QUALIFICATION } from "@editagent/analysis-core";
 import {
   Timeline,
   TrimClip,
@@ -5,15 +6,19 @@ import {
   applyCommand,
   createUuidV7,
   frameRate,
+  frameTime,
+  proposeRangeRemoval,
   renderDimensions,
   snapToFrame,
 } from "@editagent/domain";
-import { contentHash, type ToolRegistry } from "@editagent/tool-sdk";
+import { contentHash, validateEditingParameters, type ToolRegistry } from "@editagent/tool-sdk";
 import {
   EditPlanV1Schema,
+  EditPlanV1_2Schema,
   RenderValidationV1Schema,
   type RenderValidationV1,
   type EditPlanV1,
+  type EditPlanV1_2,
   type PlanningStop,
   type LoopConfigurationV1,
 } from "@editagent/schemas";
@@ -26,13 +31,116 @@ export class PlanningError extends Error {
     this.stack = `PlanningError: ${code}`;
   }
 }
+/** Automatic silence removal stays off while CP2 is NOT_MET (US-206). The type stops compiling when
+ * the qualification changes: whoever changes it must first bind every range to its analysis
+ * evidence with assertSafeAutomaticSilenceRemoval, and not only drop this refusal. */
+const silenceQualification: "NOT_MET" = SILENCE_REMOVAL_QUALIFICATION;
+/** A plan proposed to remove silence, or a range that nothing shows to be audible. The run stops
+ * with a code its stored audit already has. */
+export class SilenceRemovalRefused extends PlanningError {
+  readonly qualification = silenceQualification;
+  constructor(readonly reason: "silence_unqualified" | "silence_evidence_unavailable") {
+    super(reason === "silence_unqualified" ? "CAPABILITY_UNAVAILABLE" : "ANALYSIS_UNAVAILABLE");
+  }
+}
 export type SuccessfulContext = Extract<ContextResult, { ok: true }>;
 export const protocolToolName = (name: string): string =>
   name.replaceAll(".", "__").replaceAll("-", "_") + "__1_0_0";
-export function stepInput(step: EditPlanV1["steps"][number]): Record<string, string> {
+/** A step whose times the model proposes. Plan 1.0.0 knows a subset of these. */
+export type TimedStep = EditPlanV1_2["steps"][number];
+export function stepInput(step: TimedStep): Record<string, unknown> {
+  if (step.tool === "editing.remove-ranges")
+    return {
+      clipId: step.clipId,
+      ranges: step.ranges,
+      // Padding only shapes silence cuts, which this loop refuses.
+      paddingUs: "0",
+      minimumClipUs: step.minimumClipUs,
+    };
   return step.tool === "editing.trim-video"
     ? { clipId: step.clipId, startUs: step.startUs, endUs: step.endUs }
     : { clipId: step.clipId, atUs: step.atUs };
+}
+const toolCapability = {
+  "editing.trim-video": "trim",
+  "editing.split-video": "split",
+  "editing.remove-ranges": "remove_ranges",
+} as const;
+type RemoveRangesStep = Extract<TimedStep, { tool: "editing.remove-ranges" }>;
+interface ContextFacts {
+  authorizedTools: { name: string; version: string; manifestSha256: string }[];
+  untrustedData: {
+    analysis: {
+      assetId: string;
+      sections?: {
+        audio?: {
+          status: string;
+          provenance?: { analyzer: string; analyzerVersion: string };
+          silence?: "not_measured";
+        };
+      };
+    }[];
+    selection: { silence: { assetId: string; startUs: string; endUs: string }[] };
+  };
+  truncation: { silence: { omitted: number } };
+}
+interface Span {
+  readonly startUs: bigint;
+  readonly endUs: bigint;
+}
+/** Missing evidence fails closed: without measured acoustic silence for the asset, a range under
+ * any label may be silence. */
+function requireSilenceEvidence(
+  step: RemoveRangesStep,
+  assetId: string,
+  { untrustedData: { analysis } }: ContextFacts,
+): void {
+  if (step.ranges.some((r) => r.source === "silence"))
+    throw new SilenceRemovalRefused("silence_unqualified");
+  const audio = analysis.find((a) => a.assetId === assetId)?.sections?.audio;
+  if (
+    audio?.status !== "measured" ||
+    audio.provenance?.analyzer !== ACOUSTIC_SILENCE_PRODUCER.analyzer ||
+    audio.provenance.analyzerVersion !== ACOUSTIC_SILENCE_PRODUCER.analyzerVersion ||
+    audio.silence === "not_measured"
+  )
+    throw new SilenceRemovalRefused("silence_evidence_unavailable");
+}
+/** The source label is a model claim. A cut that is mostly acoustic silence in the frozen
+ * analysis is silence under any label, and so is one past the evidence that fitted the context.
+ * `cuts` are the merged source ranges that really go: overlapping requests can each be half
+ * audible while the cut they form is not. */
+function refuseSilentCuts(cuts: readonly Span[], assetId: string, facts: ContextFacts): void {
+  const silence = facts.untrustedData.selection.silence
+      .filter((s) => s.assetId === assetId)
+      .map((s) => ({ startUs: BigInt(s.startUs), endUs: BigInt(s.endUs) })),
+    known = silence.reduce((end, s) => (s.endUs > end ? s.endUs : end), 0n);
+  for (const cut of cuts) {
+    let silent = 0n;
+    for (const s of silence) {
+      const from = s.startUs > cut.startUs ? s.startUs : cut.startUs,
+        to = s.endUs < cut.endUs ? s.endUs : cut.endUs;
+      if (from < to) silent += to - from;
+    }
+    if (
+      silent * 2n > cut.endUs - cut.startUs ||
+      (facts.truncation.silence.omitted > 0 && cut.endUs > known)
+    )
+      throw new SilenceRemovalRefused("silence_unqualified");
+  }
+}
+/** Time that a set of ranges covers, counting an overlap once. */
+function covered(ranges: readonly Span[]): bigint {
+  let total = 0n,
+    end = 0n;
+  for (const r of [...ranges].sort((a, b) => (a.startUs < b.startUs ? -1 : 1))) {
+    const from = r.startUs > end ? r.startUs : end;
+    if (r.endUs > from) {
+      total += r.endUs - from;
+      end = r.endUs;
+    }
+  }
+  return total;
 }
 /** Validation is against frozen, authorized facts, not spelling or model claims.
  * Domain simulation is pure; only the later ToolExecutor admits real effects. */
@@ -42,8 +150,13 @@ export function validateEditPlan(
   context: SuccessfulContext,
   registry: ToolRegistry,
   configuration: LoopConfigurationV1,
-): EditPlanV1 {
-  const parsed = EditPlanV1Schema.safeParse(raw);
+): EditPlanV1 | EditPlanV1_2 {
+  // Each format is refused in a run of the other kind.
+  const parsed = (
+    configuration.requiredCapabilities.includes("remove_ranges")
+      ? EditPlanV1_2Schema
+      : EditPlanV1Schema
+  ).safeParse(raw);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
   const p = parsed.data,
     s = original.toSnapshot(),
@@ -63,25 +176,19 @@ export function validateEditPlan(
   for (const capability of configuration.requiredCapabilities) {
     if (capability === "captions" || capability === "remove_silences")
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
-    if (
-      capability !== "render" &&
-      !p.steps.some(
-        (s) => s.tool === (capability === "trim" ? "editing.trim-video" : "editing.split-video"),
-      )
-    )
+    if (capability !== "render" && !p.steps.some((s) => toolCapability[s.tool] === capability))
       throw new PlanningError("PLAN_INVALID");
   }
-  if (
-    p.steps.some(
-      (s) =>
-        !configuration.requiredCapabilities.includes(
-          s.tool === "editing.trim-video" ? "trim" : "split",
-        ),
-    )
-  )
+  if (p.steps.some((s) => !configuration.requiredCapabilities.includes(toolCapability[s.tool])))
     throw new PlanningError("PLAN_INVALID");
-  // Reviewed tools do not resize the composition or add/remove tracks/components.
-  if (p.targetDurationUs !== s.composition.durationUs)
+  const removals = p.steps.flatMap((s) => (s.tool === "editing.remove-ranges" ? [s] : []));
+  // Only range removal changes the duration, and only downwards. No reviewed tool resizes the
+  // composition or adds/removes tracks/components.
+  if (
+    removals.length
+      ? BigInt(p.targetDurationUs) > BigInt(s.composition.durationUs)
+      : p.targetDurationUs !== s.composition.durationUs
+  )
     throw new PlanningError("CAPABILITY_UNAVAILABLE");
   const media = new Map(s.sources.map((x) => [x.id, x])),
     clips = new Set(s.tracks.flatMap((t) => t.clips).map((c) => c.id));
@@ -100,11 +207,13 @@ export function validateEditPlan(
     )
       throw new PlanningError("PLAN_INVALID");
   }
-  const wire = JSON.parse(context.serialized) as {
-    authorizedTools: { name: string; version: string; manifestSha256: string }[];
-  };
+  const wire = JSON.parse(context.serialized) as ContextFacts;
   const ids = new Set<string>();
-  let simulated = original;
+  let simulated = original,
+    rippled = false,
+    // What the removal steps ask for, and into how many cuts it merges.
+    requestedUs = 0n,
+    cutCount = 0;
   const rate = frameRate(
     BigInt(s.composition.frameRate.numerator),
     BigInt(s.composition.frameRate.denominator),
@@ -143,6 +252,75 @@ export function validateEditPlan(
       !p.selectedMedia.includes(current.sourceId)
     )
       throw new PlanningError("PLAN_INVALID");
+    const stable = (label: string) =>
+      createUuidV7(
+        0,
+        createHash("sha256")
+          .update(p.sourceSha256 + step.id + label)
+          .digest()
+          .subarray(0, 10),
+      );
+    if (step.tool === "editing.remove-ranges") {
+      const assetId = current.sourceId;
+      requireSilenceEvidence(step, assetId, wire);
+      try {
+        // The limits the tool checks beyond its schema, so a bad plan costs no tool attempt.
+        validateEditingParameters("remove_ranges", input);
+      } catch {
+        throw new PlanningError("PLAN_INVALID");
+      }
+      if (
+        step.ranges.some(
+          (r) =>
+            !p.segments.some(
+              (v) =>
+                v.assetId === assetId &&
+                BigInt(v.startUs) <= BigInt(r.startUs) &&
+                BigInt(v.endUs) >= BigInt(r.endUs),
+            ),
+        )
+      )
+        throw new PlanningError("PLAN_INVALID");
+      const ranges = step.ranges.map((r) => ({
+        startUs: BigInt(r.startUs),
+        endUs: BigInt(r.endUs),
+        source: r.source,
+      }));
+      let command;
+      try {
+        command = proposeRangeRemoval(simulated, {
+          commandId: stable("command"),
+          clipId: step.clipId,
+          ranges,
+          words: null,
+          paddingUs: 0n,
+          minimumClipUs: BigInt(step.minimumClipUs),
+          identify: stable,
+        });
+        simulated = applyCommand(simulated, command).timeline;
+      } catch {
+        throw new PlanningError("PLAN_INVALID");
+      }
+      if (command.type !== "RemoveRanges") throw new PlanningError("PLAN_INVALID");
+      const { removals: cuts, skipped } = command.payload,
+        toSource = BigInt(current.inPoint) - BigInt(current.timelineStartUs);
+      refuseSilentCuts(
+        cuts.map((c) => ({
+          startUs: BigInt(c.startUs) + toSource,
+          endUs: BigInt(c.endUs) + toSource,
+        })),
+        assetId,
+        wire,
+      );
+      // A range that the tool would skip is a plan error, not a silent difference.
+      if (skipped.length) throw new PlanningError("PLAN_INVALID");
+      requestedUs += covered(ranges);
+      cutCount += cuts.length;
+      rippled = true;
+      continue;
+    }
+    // Trim and split times use the original timeline, which a removal has already shifted.
+    if (rippled) throw new PlanningError("PLAN_INVALID");
     const start = step.tool === "editing.trim-video" ? BigInt(step.startUs) : BigInt(step.atUs);
     const end = step.tool === "editing.trim-video" ? BigInt(step.endUs) : start;
     if (
@@ -164,14 +342,6 @@ export function validateEditPlan(
       )
     )
       throw new PlanningError("PLAN_INVALID");
-    const stable = (label: string) =>
-      createUuidV7(
-        0,
-        createHash("sha256")
-          .update(p.sourceSha256 + step.id + label)
-          .digest()
-          .subarray(0, 10),
-      );
     try {
       const command =
         step.tool === "editing.trim-video"
@@ -191,6 +361,17 @@ export function validateEditPlan(
       throw new PlanningError("PLAN_INVALID");
     }
   }
+  // The promised duration has to be the real one. Frame snapping makes a cut shorter than its
+  // ranges by up to one frame at the start and one step of the rate's exact grid at the end, so
+  // the range of honest promises runs from the requested duration to the simulated one. Either
+  // may be off by a frame per cut, because the model may round its own sum.
+  const promised = BigInt(p.targetDurationUs),
+    rounding = frameTime(BigInt(cutCount), rate);
+  if (
+    promised < original.composition.durationUs - requestedUs - rounding ||
+    promised > simulated.composition.durationUs + rounding
+  )
+    throw new PlanningError("PLAN_INVALID");
   return p;
 }
 export type AgentRenderProof = RenderValidationV1;
@@ -224,8 +405,10 @@ export function validateRenderProof(
   const s = timeline.toSnapshot(),
     num = BigInt(s.composition.frameRate.numerator),
     den = BigInt(s.composition.frameRate.denominator);
-  const frames =
-    (BigInt(s.composition.durationUs) * num + 1_000_000n * den - 1n) / (1_000_000n * den);
+  // The renderer's count: frames whose rounded clock lies before the end. A plain ceiling adds a
+  // frame wherever the end was rounded up, as every third frame time at 24, 30 and 60 fps is.
+  const unit = 2_000_000n * den,
+    frames = ((2n * BigInt(s.composition.durationUs) - 1n) * num + unit - 1n) / unit;
   const duration = (frames * 1_000_000n * den + num / 2n) / num;
   // An agent run requests no profile, and the API renders those as final.
   const output = renderDimensions(s.composition, "final");

@@ -57,7 +57,7 @@ uses complete decoder frame evidence (excluding flush tails), orders presentatio
 timestamps and verifies cadence against the rational stream clock. Rotation,
 HDR, unsupported codecs/formats and genuine VFR remain outside the fast path.
 
-## Seven registered tools
+## Eight registered tools
 
 The SDK naming convention remains `namespace.hyphenated-name`, version `1.0.0`:
 
@@ -65,6 +65,7 @@ The SDK naming convention remains `namespace.hyphenated-name`, version `1.0.0`:
 | --------------- | ----------------------- | -------- | ------------------------- |
 | trim_video      | editing.trim-video      | timeline | TrimClip proposal         |
 | split_video     | editing.split-video     | timeline | SplitClip proposal        |
+| remove_ranges   | editing.remove-ranges   | timeline | RemoveRanges proposal     |
 | concat_clips    | editing.concat-clips    | project  | edited-video DerivedAsset |
 | crop_video      | editing.crop-video      | asset    | edited-video DerivedAsset |
 | resize_video    | editing.resize-video    | asset    | edited-video DerivedAsset |
@@ -86,6 +87,16 @@ for authenticated application callers, with no new API or orchestration service.
 Trim `startUs`/`endUs` and split `atUs` are absolute timeline coordinates. Concat
 `startUs`/`endUs` are source coordinates. All are canonical decimal-string microseconds;
 no seconds or playback-rate changes are introduced into persisted Timeline commands.
+
+Remove-ranges (US-309) takes 1 to 100 ranges of one clip in **source** coordinates, each
+labelled `silence`, `filler`, `repetition` or `explicit`. It merges them, keeps
+`paddingUs` of sound at each end of a silence, keeps every remaining piece at least
+`minimumClipUs` long on all media tracks and puts the cuts on the frame grid. With
+`sourceSha256` and `analysisSha256` it reads the persisted transcript and snaps the other
+ranges to words. It returns one `RemoveRanges` command, which ripples all tracks and names
+the requested ranges behind each cut and those it skipped. The label is the caller's claim:
+the tool does not check that a silence is silent. It needs `project.read`,
+`timeline.propose`, `asset.read` and `analysis.read`.
 
 Media tools require current Owner/Editor `render.create` and asset ownership for every
 input. They use the existing `tool.execute.v1` / `tools-render-v1` BullMQ infrastructure,

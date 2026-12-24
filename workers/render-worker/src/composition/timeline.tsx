@@ -22,12 +22,15 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   fps: number;
   durationInFrames: number;
   plan: TimelinePlan;
-  assets: (VerifiedAsset & { readonly audioPresent: boolean })[];
+  assets: VerifiedAsset[];
+  /** Staged file with the finished soundtrack of all clips, or null without sound. Required, so no
+   * typed caller forgets it; untyped input props that miss it are drawn without sound. */
+  audioMix: string | null;
   components: ComponentBinding[];
   captionStyle: TimelineInput["props"]["captionStyle"];
   background: string;
 }
-type Media = (objectFit: ObjectFit, backdrop: boolean) => React.ReactElement;
+type Media = (objectFit: ObjectFit) => React.ReactElement;
 /** One frame of a reframed clip (US-310). The picture element keeps its place in the tree while
  * the layout changes, so its sound is never split or doubled. */
 const Reframed: React.FC<{
@@ -46,16 +49,16 @@ const Reframed: React.FC<{
           // Larger than the frame, because a blur fades out towards the edge of its element.
           style={{ filter: `blur(${radius}px) brightness(0.6)`, transform: "scale(1.2)" }}
         >
-          {media("cover", true)}
+          {media("cover")}
         </AbsoluteFill>
       )}
       <div key="picture" style={{ position: "absolute", ...layout.box }}>
-        {media(layout.objectFit, false)}
+        {media(layout.objectFit)}
       </div>
     </AbsoluteFill>
   );
 };
-function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
+function content(m: MappedClip, p: TimelineCompositionProps) {
   const c = m.clip;
   if (c.kind === "caption")
     return (
@@ -106,39 +109,29 @@ function content(m: MappedClip, p: TimelineCompositionProps, hold = false) {
       );
     throw new Error("Unknown registered component.");
   }
+  // All sound comes from the mix, which ramps every join. Clips only bring pictures.
+  if (c.kind === "audio") return null;
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
   const src = staticFile(a.name);
-  if (c.kind === "audio")
-    return hold ? null : <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />;
   const picture = (media: Media) =>
     m.reframe ? (
       <Reframed path={m.reframe} mapped={m} timing={p.plan.timing} media={media} />
     ) : (
-      media("contain", false)
+      media("contain")
     );
   if (a.kind === "image")
     return picture((objectFit) => (
       <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />
     ));
-  const video = picture((objectFit, backdrop) => (
+  return picture((objectFit) => (
     <OffthreadVideo
       src={a.proxy ? staticFile(a.proxy.name) : src}
       trimBefore={m.sourceOffsetFrames}
-      muted={hold || backdrop || a.proxy !== undefined}
-      volume={m.volume}
+      muted
       style={{ width: "100%", height: "100%", objectFit }}
     />
   ));
-  // A preview proxy has no sound; the original's audio keeps preview and final aligned.
-  return a.proxy && a.audioPresent && !hold ? (
-    <>
-      {video}
-      <Audio src={src} trimBefore={m.sourceOffsetFrames} volume={m.volume} />
-    </>
-  ) : (
-    video
-  );
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
   mapped: m,
@@ -149,7 +142,7 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
   const alpha = !hold && m.fadeInFrames > 0 ? Math.min(1, (f + 1) / m.fadeInFrames) : 1;
   return (
     <AbsoluteFill style={{ opacity: m.opacity * alpha }}>
-      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p, true)}</Freeze> : content(m, p)}
+      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p)}</Freeze> : content(m, p)}
     </AbsoluteFill>
   );
 };
@@ -175,6 +168,7 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
 };
 const Layers: React.FC<TimelineCompositionProps> = (p) => (
   <AbsoluteFill style={{ backgroundColor: p.background }}>
+    {p.audioMix != null && <Audio src={staticFile(p.audioMix)} />}
     {p.plan.clips.map((m) => (
       <React.Fragment key={m.clip.id}>
         <Sequence from={m.from} durationInFrames={m.durationInFrames} name={m.clip.id}>

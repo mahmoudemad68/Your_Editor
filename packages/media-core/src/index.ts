@@ -24,6 +24,7 @@ export * from "./ffmpeg-executor.js";
 export * from "./ffmpeg-presets.js";
 export * from "./ffmpeg-sandbox.js";
 export * from "./ffmpeg-cuts.js";
+export * from "./audio-mix.js";
 export * from "./ffmpeg-edit.js";
 export * from "./audio-analyzer.js";
 export * from "./audio-analysis-parsers.js";

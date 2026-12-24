@@ -56,7 +56,7 @@ The command `ReframeTimeline` (`schemaVersion` 4) sets the composition to 1080x1
 
 A document that contains a path has version 1.3.0: `project-v1_3`, `edit-history-v1_3` and `edit-command-v4`. Documents without one keep their earlier version, and an older version with a path is rejected.
 
-There is no migration step. Each document gets the oldest version that can hold its content, so adding a path to a 1.1.0 timeline with captions makes it 1.3.0 directly. Command version 3 and history version 1.2.0 belong to range removal (US-309). A build without range removal refuses both. No project version 1.2.0 is written.
+There is no migration step. Each document gets the oldest version that can hold its content, so adding a path to a 1.1.0 timeline with captions makes it 1.3.0 directly. Command version 3 and history version 1.2.0 belong to range removal (US-309). A history with a range removal and a path is 1.3.0, whichever came first. No project version 1.2.0 is written.
 
 ## Tool
 

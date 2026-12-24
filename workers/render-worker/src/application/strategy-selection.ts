@@ -1,4 +1,4 @@
-import { Timeline, frameTime } from "@editagent/domain";
+import { Timeline, frameTime, type ClipSnapshot } from "@editagent/domain";
 import type { IRenderStrategy, RenderInput } from "./ports.js";
 /** A renderer was asked for something it cannot show. It refuses instead of leaving it out. */
 export class UnsupportedRenderFeatureError extends Error {
@@ -7,6 +7,10 @@ export class UnsupportedRenderFeatureError extends Error {
     this.name = "UnsupportedRenderFeatureError";
   }
 }
+/** A cut command has at most this many decoders; clips that move forward through one source share
+ * one. A longer clip list than MAX_CLIPS does not fit in one filter graph. */
+const MAX_DECODERS = 8,
+  MAX_CLIPS = 1000;
 /** Conservative supported subset. Unsupported features retain the Remotion implementation. */
 export function renderEngine(input: RenderInput): "ffmpeg" | "remotion" {
   if (input.compositionId !== "TimelineV1" || input.props.timeline.captionsV1?.length)
@@ -16,7 +20,8 @@ export function renderEngine(input: RenderInput): "ffmpeg" | "remotion" {
   if (
     active.length !== 1 ||
     active[0]!.kind !== "video" ||
-    active[0]!.clips.length > 8 ||
+    decoders(active[0]!.clips) > MAX_DECODERS ||
+    active[0]!.clips.length > MAX_CLIPS ||
     t.sources.some((s) => s.kind !== "video")
   )
     return "remotion";
@@ -45,6 +50,24 @@ export function renderEngine(input: RenderInput): "ffmpeg" | "remotion" {
   )
     return "remotion";
   return "ffmpeg";
+}
+function decoders(clips: readonly ClipSnapshot[]): number {
+  if (clips.length <= MAX_DECODERS) return clips.length;
+  let count = 0,
+    previous: ClipSnapshot | undefined;
+  for (const c of clips) {
+    if (
+      previous === undefined ||
+      previous.sourceId !== c.sourceId ||
+      BigInt(c.inPoint) < BigInt(previous.outPoint) ||
+      // A gap needs a segment of its own between the two clips.
+      BigInt(c.timelineStartUs) !==
+        BigInt(previous.timelineStartUs) + BigInt(previous.outPoint) - BigInt(previous.inPoint)
+    )
+      count++;
+    previous = c;
+  }
+  return count;
 }
 export class SelectingRenderStrategy implements IRenderStrategy {
   constructor(

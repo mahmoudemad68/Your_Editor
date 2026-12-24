@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { writeAudioMix, type AudioMixPart } from "./audio-mix.js";
+import { FfmpegError } from "./ffmpeg-executor.js";
+
+const RATE = 48000;
+/** 16-bit stereo WAV from a sample function; the right channel is the inverted left one. */
+function wav(samples: number, value: (n: number) => number): Buffer {
+  const data = Buffer.alloc(44 + samples * 4);
+  data.write("RIFF", 0, "latin1");
+  data.writeUInt32LE(36 + samples * 4, 4);
+  data.write("WAVEfmt ", 8, "latin1");
+  data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20);
+  data.writeUInt16LE(2, 22);
+  data.writeUInt32LE(RATE, 24);
+  data.writeUInt32LE(RATE * 4, 28);
+  data.writeUInt16LE(4, 32);
+  data.writeUInt16LE(16, 34);
+  data.write("data", 36, "latin1");
+  data.writeUInt32LE(samples * 4, 40);
+  for (let n = 0; n < samples; n++) {
+    data.writeInt16LE(value(n), 44 + n * 4);
+    data.writeInt16LE(-value(n), 46 + n * 4);
+  }
+  return data;
+}
+const run = async (
+  check: (context: {
+    file: (name: string) => string;
+    mix: (samples: number, parts: AudioMixPart[], name?: string) => Promise<Buffer>;
+  }) => Promise<void>,
+) => {
+  const work = await mkdtemp(path.join(tmpdir(), "audio-mix-")),
+    file = (name: string) => path.join(work, name);
+  try {
+    await check({
+      file,
+      mix: async (samples, parts, name = "mix.wav") => {
+        await writeAudioMix(
+          { samples, parts, output: file(name) },
+          { signal: new AbortController().signal, timeoutMs: 20000 },
+        );
+        return readFile(file(name));
+      },
+    });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+};
+const part = (change: Partial<AudioMixPart> & Pick<AudioMixPart, "path">): AudioMixPart => ({
+  sourceStart: 0,
+  outputStart: 0,
+  samples: 1000,
+  gain: 1,
+  rampIn: false,
+  rampOut: false,
+  ...change,
+});
+const left = (mix: Buffer, n: number) => mix.readInt16LE(44 + n * 4),
+  right = (mix: Buffer, n: number) => mix.readInt16LE(46 + n * 4);
+
+test("a mix places source samples exactly, with gain, overlap, clamping and silence", () =>
+  run(async ({ file, mix }) => {
+    // The value names the sample, so a shift by one is visible.
+    await writeFile(
+      file("a.wav"),
+      wav(20000, (n) => n),
+    );
+    await writeFile(
+      file("b.wav"),
+      wav(4000, () => 30000),
+    );
+    const out = await mix(12000, [
+      part({ path: file("a.wav"), sourceStart: 9000, outputStart: 100 }),
+      // Backwards and repeated use of one source needs no second decode.
+      part({ path: file("a.wav"), sourceStart: 2000, outputStart: 2000, gain: 0.5 }),
+      part({ path: file("a.wav"), sourceStart: 10000, outputStart: 4000 }),
+      part({ path: file("b.wav"), outputStart: 4000 }),
+      // Runs past the end of its source.
+      part({ path: file("b.wav"), sourceStart: 3900, outputStart: 6000 }),
+    ]);
+    assert.equal(out.length, 44 + 12000 * 4);
+    assert.equal(out.readUInt32LE(40), 12000 * 4);
+    assert.deepEqual([left(out, 99), left(out, 1100)], [0, 0]);
+    for (const n of [0, 500, 999]) {
+      assert.equal(left(out, 100 + n), 9000 + n);
+      assert.equal(right(out, 100 + n), -9000 - n);
+      assert.ok(Math.abs(left(out, 2000 + n) - (2000 + n) / 2) <= 1);
+      assert.equal(left(out, 4000 + n), 32767);
+      assert.equal(right(out, 4000 + n), -32768);
+    }
+    assert.deepEqual([left(out, 6099), left(out, 6100), left(out, 6999)], [30000, 0, 0]);
+    // The file is ordinary PCM for an independent decoder.
+    const decoded = execFileSync("ffmpeg", [
+      ...["-v", "error", "-i", file("mix.wav"), "-f", "s16le", "pipe:1"],
+    ]);
+    assert.ok(decoded.equals(out.subarray(44)));
+  }));
+
+test("ramps start and end in silence over 5 ms and never overlap in a short part", () =>
+  run(async ({ file, mix }) => {
+    await writeFile(
+      file("a.wav"),
+      wav(4000, () => 20000),
+    );
+    const out = await mix(4000, [
+      part({ path: file("a.wav"), rampIn: true, rampOut: true }),
+      part({ path: file("a.wav"), outputStart: 1000, samples: 100, rampIn: true, rampOut: true }),
+      part({ path: file("a.wav"), outputStart: 2000 }),
+      part({ path: file("a.wav"), outputStart: 3500, samples: 1, rampIn: true, rampOut: true }),
+    ]);
+    assert.equal(left(out, 3500), 0);
+    assert.deepEqual([left(out, 0), left(out, 120), left(out, 240)], [0, 10000, 20000]);
+    assert.deepEqual([left(out, 759), left(out, 879), left(out, 999)], [20000, 10000, 0]);
+    assert.deepEqual([left(out, 1000), left(out, 1050), left(out, 1099)], [0, 19600, 0]);
+    // Without ramps the edge is a full step: this is the click the ramps remove.
+    assert.deepEqual([left(out, 1999), left(out, 2000)], [0, 20000]);
+  }));
+
+test("a mix refuses unsafe or unbounded recipes, an existing file and a cancelled run", () =>
+  run(async ({ file, mix }) => {
+    await writeFile(
+      file("a.wav"),
+      wav(4000, () => 1),
+    );
+    const ok = part({ path: file("a.wav") });
+    let n = 0;
+    for (const [samples, parts] of [
+      [1000, []],
+      [0, [ok]],
+      [1000.5, [ok]],
+      [86400001, [ok]],
+      [1000, [{ ...ok, outputStart: 1 }]],
+      [1000, [{ ...ok, sourceStart: -1 }]],
+      [1000, [{ ...ok, gain: 5 }]],
+      [1000, [{ ...ok, gain: Number.NaN }]],
+      [1000, [{ ...ok, path: "https://example.test/a.wav" }]],
+      [1000, [{ ...ok, path: "a.wav" }]],
+      [1000, Array.from({ length: 2049 }, () => ok)],
+    ] as [number, AudioMixPart[]][])
+      await assert.rejects(mix(samples, parts, `bad-${n++}.wav`));
+    await mix(1000, [ok]);
+    await assert.rejects(mix(1000, [ok]), /EEXIST/);
+    const stop = new AbortController();
+    stop.abort();
+    await assert.rejects(
+      writeAudioMix(
+        { samples: 1000, parts: [ok], output: file("late.wav") },
+        { signal: stop.signal, timeoutMs: 1000 },
+      ),
+      (error) => error instanceof FfmpegError && error.code === "cancelled",
+    );
+  }));
