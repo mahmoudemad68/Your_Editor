@@ -17,13 +17,16 @@ import {
   type LoopConfigurationV1_3,
   type PlatformOutput,
   type PlatformPreset,
+  type RunRefusal,
   type ShortFormReading,
+  type SkippedStage,
   type ShortFormStage,
 } from "@editagent/schemas";
 import { contentHash, highlightClip, type ToolRegistry } from "@editagent/tool-sdk";
+import { cleanupUnavailable } from "./cleanup.js";
 import { redactText } from "./context.js";
 import { pinnedAnalysis, type HighlightRequest } from "./highlights.js";
-import { PlanningError, type SuccessfulContext } from "./planning.js";
+import { PlanningError, type ContextFacts, type SuccessfulContext } from "./planning.js";
 import { isolatedJson } from "./prompts.js";
 import type { ModelRequest } from "./provider.js";
 
@@ -34,26 +37,25 @@ export const isShortFormRun = (c: LoopConfiguration): c is LoopConfigurationV1_3
 type Step = EditPlanV1_3["steps"][number];
 type Skipped = EditPlanV1_3["skipped"][number];
 /** Safe to log: codes, a configured preset id and durations, never request text. */
-export interface ShortFormRefusal {
+export type ShortFormRefusal = RunRefusal & {
   readonly runId: string;
   readonly projectId: string;
-  readonly code: "platform_unsupported" | "duration_above_cap";
-  readonly platform: string | null;
-  readonly requestedDurationUs: string | null;
-  readonly maximumDurationUs: string | null;
+};
+export interface ShortFormSkip extends Readonly<SkippedStage> {
+  readonly runId: string;
+  readonly projectId: string;
 }
-export interface ShortFormSkip {
-  readonly runId: string;
-  readonly projectId: string;
-  readonly stage: ShortFormStage;
-  /** `tool_rejected`: the step ran and its tool refused, so the run continues without it. */
-  readonly reason: Skipped["reason"] | "tool_rejected";
+/** The request cannot be met. The run keeps the reason, so the creator sees the cap. */
+export class ShortFormRefused extends PlanningError {
+  constructor(readonly refusal: RunRefusal) {
+    super("CAPABILITY_UNAVAILABLE");
+  }
 }
 
-/** Execution order. Highlights need one uncut clip, a reframe has to see the final clips, and
- * captions need the final orientation. A stage without a step has no timeline tool in this build
- * and is always skipped with `tool_unavailable`: cleanup needs US-309 and audio needs US-314.
- * To connect one, add its step here and its arguments in `shortFormStepInput`. */
+/** Execution order. Highlights need one uncut clip, cleanup shortens the selected clips, a reframe
+ * has to see the final clips, and captions need the final orientation. A stage without a step has no
+ * timeline tool in this build and is always skipped with `tool_unavailable`: audio needs US-314.
+ * To connect it, add its step here and its arguments in `shortFormStepInput`. */
 const STAGES: readonly {
   readonly stage: ShortFormStage;
   readonly step?: Step;
@@ -64,7 +66,11 @@ const STAGES: readonly {
     capability: "highlights",
     step: { id: "highlights", tool: "editing.select-highlights", version: "1.0.0" },
   },
-  { stage: "cleanup" },
+  {
+    stage: "cleanup",
+    capability: "remove_ranges",
+    step: { id: "cleanup", tool: "editing.remove-ranges", version: "1.0.0" },
+  },
   {
     stage: "reframe",
     capability: "reframe",
@@ -158,8 +164,8 @@ export function shortFormCaptionStyle(output: PlatformOutput): CaptionStyleV1 | 
   return null;
 }
 
-/** The complete plan, or why the request cannot be met. A duration above the cap is refused with
- * the cap and never shortened (SRS section 9). */
+/** The complete plan. A request that cannot be met throws `ShortFormRefused`: a duration above the
+ * cap is refused with the cap and never shortened (SRS section 9). */
 export function planShortForm(
   reading: ShortFormReading,
   presets: readonly PlatformPreset[],
@@ -167,30 +173,29 @@ export function planShortForm(
   context: SuccessfulContext,
   registry: ToolRegistry,
   config: LoopConfigurationV1_3,
-): { readonly plan: EditPlanV1_3 } | Omit<ShortFormRefusal, "runId" | "projectId"> {
+): EditPlanV1_3 {
   const requested =
       reading.durationSeconds === null ? null : BigInt(reading.durationSeconds) * 1_000_000n,
     preset = presets.find((p) => p.id === reading.platform),
     requestedDurationUs = requested === null ? null : String(requested);
   if (!preset)
-    return {
+    throw new ShortFormRefused({
       code: "platform_unsupported",
       platform: null,
       requestedDurationUs,
       maximumDurationUs: null,
-    };
+    });
   if (requested !== null && requested > BigInt(preset.maxDurationUs))
-    return {
+    throw new ShortFormRefused({
       code: "duration_above_cap",
       platform: preset.id,
-      requestedDurationUs,
+      requestedDurationUs: String(requested),
       maximumDurationUs: preset.maxDurationUs,
-    };
+    });
   const { id: _id, names: _names, defaultDurationUs, ...output } = preset,
     { clipId, assetId } = shortFormClip(original),
-    { authorizedTools } = JSON.parse(context.serialized) as {
-      authorizedTools: { name: string; version: string; manifestSha256: string }[];
-    };
+    facts = JSON.parse(context.serialized) as ContextFacts,
+    unclean = cleanupUnavailable(assetId, facts);
   const steps: Step[] = [],
     skipped: Skipped[] = [];
   for (const { stage, step, capability } of STAGES) {
@@ -199,8 +204,9 @@ export function planShortForm(
     else if (stage === "captions" && !reading.captions) skip("not_requested");
     else if (!config.requiredCapabilities.includes(capability)) skip("not_granted");
     else if (stage === "captions" && !shortFormCaptionStyle(output)) skip("no_safe_layout");
+    else if (stage === "cleanup" && unclean) skip(unclean);
     else if (
-      authorizedTools.some(
+      facts.authorizedTools.some(
         (t) =>
           t.name === step.tool &&
           t.version === step.version &&
@@ -233,7 +239,7 @@ export function planShortForm(
     stopCriteria: { afterSteps: steps.length, render: true, validateOutput: true },
   } satisfies EditPlanV1_3);
   if (!plan.success) throw new PlanningError("PLAN_INVALID");
-  return { plan: plan.data };
+  return plan.data;
 }
 /** A stored plan is used again only when the same reading still gives exactly that plan. */
 export function resumeShortForm(
@@ -242,10 +248,51 @@ export function resumeShortForm(
 ): EditPlanV1_3 {
   const parsed = EditPlanV1_3Schema.safeParse(stored);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
-  const again = planShortForm(parsed.data.constraints, ...facts);
-  if (!("plan" in again) || contentHash(again.plan) !== contentHash(parsed.data))
-    throw new PlanningError("PLAN_INVALID");
-  return again.plan;
+  let again;
+  try {
+    again = planShortForm(parsed.data.constraints, ...facts);
+  } catch (error) {
+    if (error instanceof ShortFormRefused) throw new PlanningError("PLAN_INVALID");
+    throw error;
+  }
+  if (contentHash(again) !== contentHash(parsed.data)) throw new PlanningError("PLAN_INVALID");
+  return again;
+}
+
+/** One tool attempt of the run ledger. */
+export interface StepAttempt {
+  readonly tool: string;
+  readonly outcome: "running" | "succeeded" | "failed" | "unconfirmed";
+}
+/** Stages that a finished cut can do without. */
+const OPTIONAL: ReadonlySet<ShortFormStage> = new Set(["cleanup", "captions"]);
+/** The next step, from the ledger alone, so a resumed run continues where it stood. Cleanup may take
+ * several steps, one per clip, and `finished` says that it has none left. A failed optional stage
+ * is reported and passed over. An intent without an outcome is returned again: the ledger refuses
+ * to repeat it. */
+export function nextShortFormStep(
+  plan: EditPlanV1_3,
+  attempts: readonly StepAttempt[],
+  finished: ReadonlySet<ShortFormStage>,
+): { readonly step: Step | null; readonly rejected: readonly ShortFormStage[] } {
+  const rejected: ShortFormStage[] = [];
+  for (const [index, step] of plan.steps.entries()) {
+    const own = attempts.filter((a) => a.tool === step.tool);
+    if (own.some((a) => a.outcome === "failed")) {
+      // The same input gives the same proposal, so a failed step is not tried again.
+      if (!OPTIONAL.has(step.id)) throw new PlanningError("PLAN_INVALID");
+      rejected.push(step.id);
+      continue;
+    }
+    if (own.some((a) => a.outcome !== "succeeded")) return { step, rejected };
+    const passed =
+      step.id === "cleanup"
+        ? finished.has("cleanup") ||
+          plan.steps.slice(index + 1).some((s) => attempts.some((a) => a.tool === s.tool))
+        : own.length > 0;
+    if (!passed) return { step, rejected };
+  }
+  return { step: null, rejected };
 }
 
 /** The selection that the plan asks for. The preset cap narrows the usual 10% tolerance. */
@@ -263,7 +310,7 @@ export const shortFormHighlights = (
 });
 /** Arguments of the steps after the selection, from the plan and the frozen context alone. */
 export function shortFormStepInput(
-  step: Exclude<Step, { tool: "editing.select-highlights" }>,
+  step: Exclude<Step, { tool: "editing.select-highlights" | "editing.remove-ranges" }>,
   plan: EditPlanV1_3,
   context: SuccessfulContext,
 ): unknown {

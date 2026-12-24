@@ -5,6 +5,8 @@ import {
   jobEnvelopeSchema,
   mediaTimeSchema,
   platformPresets,
+  RunProblemSchema,
+  runProblem,
   workerHealthSchema,
 } from "./index.js";
 
@@ -61,4 +63,27 @@ test("a preset file with a wrong frame, cap, name or id is refused", () => {
   ])
     assert.equal(parse({ ...first, ...change }), false, JSON.stringify(change));
   assert.equal(parse(first, first), false);
+});
+
+test("a refused run is a problem that states the cap of the platform", () => {
+  const tooLong = runProblem({
+    code: "duration_above_cap",
+    platform: "tiktok",
+    requestedDurationUs: "90000000",
+    maximumDurationUs: "60000000",
+  });
+  assert.ok(RunProblemSchema.safeParse(tooLong).success);
+  assert.deepEqual(
+    [tooLong.type, tooLong.status],
+    ["urn:editagent:problem:duration-above-cap", 422],
+  );
+  assert.equal(tooLong.detail, "The requested 90 seconds is above the TikTok limit of 60 seconds.");
+  const unknown = runProblem({
+    code: "platform_unsupported",
+    platform: null,
+    requestedDurationUs: null,
+    maximumDurationUs: null,
+  });
+  assert.ok(RunProblemSchema.safeParse(unknown).success);
+  assert.equal(unknown.type, "urn:editagent:problem:platform-unsupported");
 });

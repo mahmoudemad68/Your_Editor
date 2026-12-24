@@ -1,12 +1,18 @@
 import { applyCommand, Timeline } from "@editagent/domain";
 import { contentHash } from "@editagent/tool-sdk";
 import { AgentError, type AgentExport } from "./contracts.js";
+import { restoredCaption, type PinnedTranscripts } from "./export-commands.js";
 import { checkedStepCommands } from "./step-commands.js";
 
 /** Offline command replay, never a tool invocation or publication API. The
  * operator supplies an authorized immutable original snapshot matching the hash.
- * Every intermediate hash must match the atomic ledger receipt. */
-export function replayAgentCommands(original: unknown, pages: readonly AgentExport[]): Timeline {
+ * Every intermediate hash must match the atomic ledger receipt. An export has no words, so a run
+ * with captions also needs the analysis that its caption command pins. */
+export function replayAgentCommands(
+  original: unknown,
+  pages: readonly AgentExport[],
+  transcripts?: PinnedTranscripts,
+): Timeline {
   if (pages.length === 0 || pages.length > 256) throw new AgentError("invalid_input");
   let timeline = Timeline.restore(original);
   const first = pages[0]!,
@@ -50,7 +56,12 @@ export function replayAgentCommands(original: unknown, pages: readonly AgentExpo
         receipt.basisSha256 !== contentHash(timeline.toSnapshot())
       )
         throw new AgentError("conflict");
-      for (const command of checkedStepCommands(tool, receipt.receiptId, receipt.commands))
+      const commands = receipt.commands.map((command) =>
+        command.type === "AddTimedCaption"
+          ? restoredCaption(timeline, command, transcripts)
+          : command,
+      );
+      for (const command of checkedStepCommands(tool, receipt.receiptId, commands))
         timeline = applyCommand(timeline, command).timeline;
       if (contentHash(timeline.toSnapshot()) !== receipt.resultSha256)
         throw new AgentError("conflict");

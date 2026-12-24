@@ -35,6 +35,10 @@ The final render is a step of the trusted orchestrator, not a tool. The model ca
 
 In a short-form run (US-308) the model reads the creator's request and scores transcript units. Its reading is one configured platform ID or null, a whole number of seconds or null, and two closed style choices. It never sees the transcript in that call, and it names no tool, frame, cap or safe zone. A hijacked reading can pick another configured platform or a different duration below the cap, but not a value outside the presets.
 
+Cleanup in a short-form run uses the `remove_ranges` capability with the same permissions and the same tool. The model does not propose its cuts. Trusted code takes them from a closed list of hesitation sounds in the pinned transcript, drops every cut that is mostly measured silence, and never proposes silence itself. The run reads that transcript with the owner's current access to the asset.
+
+The export of a run holds no spoken words. A caption command is exported with the hash of its blocks, and replay takes the words from the pinned analysis, which needs its own access. The hash lets a holder of an export confirm a guess of the complete caption text with its times, and nothing less.
+
 ### Range removal
 
 `remove_ranges` lets a run cut filler words, repetitions and explicitly requested ranges out of one clip. The cut ripples through every track, and the whole step is one `RemoveRanges` command with one undo. `remove_silences` is a different capability and still grants nothing: automatic silence removal is not qualified ([CP2](../evaluation/CP2_SILENCE_QUALIFICATION.md) is `NOT_MET`).

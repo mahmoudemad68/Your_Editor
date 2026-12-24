@@ -39,6 +39,8 @@ export interface ControlledWorkerComposition {
   render: AgentRenderPort;
   prompts?: PromptRegistry;
   permit: ControlledReplayPermit;
+  /** How long a run waits for its render. Default: AGENT_RENDER_BUDGET_MS. */
+  renderBudgetMs?: number;
 }
 /** Library entry for explicitly invoked isolated qualification. Normal index.ts
  * never imports/selects this function, even if environment flags are injected.
@@ -62,7 +64,8 @@ export async function consumeControlledWorker(
   });
   const evidence = new PostgresCaptionEvidence(c.pool);
   const registry = registerHighlightTools(
-    registerEditingTools(new ToolRegistry(), authority),
+    // The transcript lets the cuts of a cleanup snap to words. The cost is the default.
+    registerEditingTools(new ToolRegistry(), authority, undefined, evidence),
     authority,
     evidence,
   );
@@ -90,6 +93,7 @@ export async function consumeControlledWorker(
   const highlights = contextSource([HIGHLIGHT_TOOL]);
   const shortForm = contextSource([
     HIGHLIGHT_TOOL,
+    { name: "editing.remove-ranges", version: "1.0.0" },
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
   ]);
@@ -165,6 +169,7 @@ export async function consumeControlledWorker(
             "agent.stage.skipped",
           ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
+        ...(c.renderBudgetMs === undefined ? {} : { renderBudgetMs: c.renderBudgetMs }),
       },
       id,
       jobSignal,

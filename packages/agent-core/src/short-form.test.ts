@@ -7,6 +7,7 @@ import {
   Timeline,
   applyCommand,
   projectTimedCaptions,
+  proposeRangeRemoval,
   safeCaptionZone,
 } from "@editagent/domain";
 import {
@@ -14,14 +15,24 @@ import {
   EditPlanSchema,
   LoopConfigurationSchema,
   PlatformPresetsSchema,
+  RunProblemSchema,
   platformPresets,
+  runProblem,
   type EditPlanV1_3,
   type LoopConfigurationV1_3,
   type PlatformPreset,
   type ShortFormReading,
 } from "@editagent/schemas";
 import { contentHash } from "@editagent/tool-sdk";
-import type { AgentExport } from "./contracts.js";
+import { isHesitation, proposeCleanup } from "./cleanup.js";
+import {
+  AGENT_DEADLINE_MS,
+  AGENT_JOB_TIMEOUT_MS,
+  AGENT_RENDER_BUDGET_MAX_MS,
+  AGENT_RENDER_BUDGET_MS,
+  checkedRenderBudget,
+  type AgentExport,
+} from "./contracts.js";
 import {
   configuration,
   id,
@@ -34,10 +45,13 @@ import {
   timelineId,
   withInjection,
   world,
+  type Line,
   type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
+import type { ContextFacts } from "./planning.js";
 import { packagedPrompts } from "./prompts.js";
+import { exportedCommand, type PinnedTranscripts } from "./export-commands.js";
 import { replayAgentCommands } from "./replay.js";
 import { runToolGrant } from "./run-grant.js";
 import { shortFormCaptionStyle } from "./short-form.js";
@@ -49,7 +63,7 @@ const shortFormConfiguration: LoopConfigurationV1_3 = {
     preferences: "",
     creativity: "balanced",
   },
-  requiredCapabilities: ["highlights", "reframe", "timed_captions", "render"],
+  requiredCapabilities: ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
   analysisRequirement: "transcript",
   shortForm: { audience: "owners of small food shops" },
   limits: { ...configuration.limits, maxIterations: 8, maxTools: 4 },
@@ -88,8 +102,9 @@ const plan = (w: World) => w.saved.plan as EditPlanV1_3;
 const seconds = (w: World) => Number(w.timeline().composition.durationUs) / 1e6;
 const completed = { state: "Completed", planningStop: null };
 const untouched = { stepIntents: 0, commits: 0, renders: 0 };
+/** The default source has no measured silence, so nothing may be cut out of its speech. */
 const unavailable = [
-  { stage: "cleanup", reason: "tool_unavailable" },
+  { stage: "cleanup", reason: "evidence_unavailable" },
   { stage: "audio", reason: "tool_unavailable" },
 ];
 const skips = (w: World) => w.skips.map(({ stage, reason }) => ({ stage, reason }));
@@ -277,16 +292,22 @@ test("the cap is a hard limit of the result", async (t) => {
     );
     await w.start();
     assertRefused(w, "CAPABILITY_UNAVAILABLE", 1);
-    assert.deepEqual(w.shortFormRefusals, [
-      {
-        runId: run,
-        projectId: project,
-        code: "duration_above_cap",
-        platform: "tiktok",
-        requestedDurationUs: "61000000",
-        maximumDurationUs: "60000000",
-      },
-    ]);
+    const refusal = {
+      code: "duration_above_cap",
+      platform: "tiktok",
+      requestedDurationUs: "61000000",
+      maximumDurationUs: "60000000",
+    } as const;
+    assert.deepEqual(w.shortFormRefusals, [{ runId: run, projectId: project, ...refusal }]);
+    // The ledger keeps it, and the run view states the cap as problem details.
+    assert.deepEqual(w.saved.refusal, refusal);
+    const problem = runProblem(refusal);
+    assert.ok(RunProblemSchema.safeParse(problem).success);
+    assert.equal(problem.status, 422);
+    assert.equal(
+      problem.detail,
+      "The requested 61 seconds is above the TikTok limit of 60 seconds.",
+    );
   });
 });
 
@@ -296,6 +317,7 @@ test("a request that cannot be met is refused after the reading and before any e
     await w.start();
     assertRefused(w, "CAPABILITY_UNAVAILABLE", 1);
     assert.equal(w.shortFormRefusals[0]?.code, "platform_unsupported");
+    assert.ok(RunProblemSchema.safeParse(runProblem(w.saved.refusal!)).success);
   });
   await t.test("longer than the speech", async () => {
     const w = shortForm({ reading: { durationSeconds: 90 } });
@@ -392,6 +414,8 @@ test("captions that cannot be made are left out with a reason; the other steps a
     assert.deepEqual(w.effects, { stepIntents: 3, commits: 2, renders: 1 });
     assert.equal(w.timeline().captionsV1.length, 0);
     assert.deepEqual(skips(w).at(-1), { stage: "captions", reason: "tool_rejected" });
+    // The run view holds the same list, so a finished run says that it has no captions.
+    assert.deepEqual(w.saved.skipped, skips(w));
   });
   for (const [tool, commits] of [
     ["editing.select-highlights", 0],
@@ -440,6 +464,14 @@ test("a restarted run keeps its plan and never repeats a committed step", async 
       .reduce((t, c) => applyCommand(t, c).timeline, Timeline.restore(first.snapshot)),
     checkpoint: count,
     attempts,
+    steps: [
+      ...first.receipts
+        .slice(0, count)
+        .map((r) => ({ tool: r.tool, outcome: "succeeded" as const })),
+      ...(attempts > count
+        ? [{ tool: first.receipts[count]!.tool, outcome: "failed" as const }]
+        : []),
+    ],
   });
   await t.test("before the first step", async () => {
     const w = shortForm({}, {}, saved());
@@ -461,6 +493,11 @@ test("a restarted run keeps its plan and never repeats a committed step", async 
     await w.start();
     assert.deepEqual([w.outcome(), w.receipts.length], [completed, 0]);
     assert.deepEqual(skips(w), [{ stage: "captions", reason: "tool_rejected" }]);
+    // The reason is in the ledger now, so another restart does not report it again.
+    const again = shortForm({}, {}, { ...w.saved, state: "Executing", progress: after(2, 3) });
+    await again.start();
+    assert.deepEqual([again.outcome(), skips(again)], [completed, []]);
+    assert.deepEqual(again.saved.skipped, w.saved.skipped);
   });
   const stopped = { state: "Failed", planningStop: "PLAN_INVALID" };
   await t.test("a changed plan or preset stops it", async () => {
@@ -480,7 +517,14 @@ test("a restarted run keeps its plan and never repeats a committed step", async 
     assert.deepEqual([w.outcome(), w.effects], [stopped, untouched]);
   });
   await t.test("a timeline that no longer has the planned frame is not rendered", async () => {
-    const w = shortForm({}, {}, { ...saved(), progress: { ...after(1), checkpoint: 3 } });
+    const w = shortForm(
+      {},
+      {},
+      {
+        ...saved(),
+        progress: { ...after(3), timeline: after(1).timeline },
+      },
+    );
     await w.start();
     assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "OUTPUT_INVALID" });
     assert.equal(w.effects.renders, 0);
@@ -506,7 +550,7 @@ test("a timeline or a run that cannot be used stops before a model call", async 
     });
 });
 
-test("a short-form run holds three tools and no other configuration gains them", () => {
+test("a short-form run holds four tools and no other configuration gains them", () => {
   const grant = (c: Parameters<typeof runToolGrant>[3]) =>
     runToolGrant(
       run,
@@ -518,7 +562,12 @@ test("a short-form run holds three tools and no other configuration gains them",
   const held = grant(shortFormConfiguration);
   assert.deepEqual(
     held.tools.map((t) => t.name),
-    ["editing.select-highlights", "editing.reframe-video", "editing.add-caption"],
+    [
+      "editing.select-highlights",
+      "editing.remove-ranges",
+      "editing.reframe-video",
+      "editing.add-caption",
+    ],
   );
   assert.deepEqual(held.permissions, ["media.read", "project.write", "render"]);
   // The older capability names still grant nothing.
@@ -535,9 +584,8 @@ test("a short-form run holds three tools and no other configuration gains them",
     );
 });
 
-test("the export of a short-form run validates and replays without a tool", async () => {
-  const w = shortForm();
-  await w.start();
+/** The export page that the ledger would return for this run. */
+function exportOf(w: World) {
   const source = { timelineId, stateSha256: contentHash(w.snapshot) };
   const page = {
     schemaVersion: "1.1.0",
@@ -547,8 +595,8 @@ test("the export of a short-form run validates and replays without a tool", asyn
       projectId: project,
       state: "Completed",
       revision: 1,
-      sequence: 3,
-      checkpoint: 3,
+      sequence: w.receipts.length,
+      checkpoint: w.receipts.length,
       generation: 1,
       stopReason: null,
       createdAtMs: 1,
@@ -560,7 +608,8 @@ test("the export of a short-form run validates and replays without a tool", asyn
         schemaVersion: "1.0.0",
         stopReason: null,
         renderJobId: renderJob,
-        toolAttempts: 3,
+        toolAttempts: w.receipts.length,
+        skippedStages: w.saved.skipped,
       },
     },
     events: w.receipts.map((r, n) => ({
@@ -592,7 +641,7 @@ test("the export of a short-form run validates and replays without a tool", asyn
       model: null,
     })),
     nextCursor: null,
-    throughSequence: 3,
+    throughSequence: w.receipts.length,
     replay: {
       mode: "apply_commands_to_original_snapshot_only",
       source,
@@ -601,15 +650,58 @@ test("the export of a short-form run validates and replays without a tool", asyn
         receiptId: r.receiptId,
         basisSha256: r.basisSha256,
         resultSha256: r.resultSha256,
-        commands: r.commands,
+        commands: r.commands.map(exportedCommand),
       })),
       effects: "never_reexecute_tools",
     },
   };
+  return page as unknown as AgentExport;
+}
+const transcriptOf =
+  (w: World): PinnedTranscripts =>
+  ({ assetId, sourceSha256, documentSha256 }) => {
+    assert.deepEqual([assetId, sourceSha256], [w.document.mediaAssetId, w.document.source.sha256]);
+    assert.equal(documentSha256, contentHash(w.document));
+    return {
+      version: w.document.schemaVersion,
+      durationUs: w.document.source.durationUs,
+      words: w.segments.flatMap((s) => s.words.map((v) => ({ ...v, confidence: null }))),
+    };
+  };
+
+test("the export of a captioned run has no words and replays from the pinned analysis", async () => {
+  const w = shortForm();
+  await w.start();
+  const page = exportOf(w);
   const valid = AgentExportSchema.safeParse(page);
   assert.ok(valid.success, JSON.stringify(valid.error?.issues));
-  const replayed = replayAgentCommands(w.snapshot, [page as unknown as AgentExport]);
+  const text = JSON.stringify(page),
+    shown = w.timeline().captionsV1[0]!.blocks.flatMap((b) => b.lines.flat());
+  assert.ok(shown.length > 50);
+  // As values: a short word can also be a field name.
+  for (const { text: word } of w.segments.flatMap((s) => s.words))
+    assert.ok(!text.includes(`:${JSON.stringify(word)}`), word);
+  assert.ok(!/"(?:text|blocks|lines)":(?!null)/.test(text));
+  // The ledger command, which holds the words, is not a valid export.
+  const leaked = structuredClone(page) as unknown as {
+    replay: { commands: { commands: unknown[] }[] };
+  };
+  leaked.replay.commands.at(-1)!.commands = [...w.receipts.at(-1)!.commands];
+  assert.equal(AgentExportSchema.safeParse(leaked).success, false);
+
+  const transcripts = transcriptOf(w),
+    replayed = replayAgentCommands(w.snapshot, [page], transcripts);
   assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+  // Without the analysis, or with other words, it stops instead of guessing.
+  assert.throws(() => replayAgentCommands(w.snapshot, [page]), { code: "invalid_input" });
+  assert.throws(
+    () =>
+      replayAgentCommands(w.snapshot, [page], (pin) => {
+        const found = transcripts(pin)!;
+        return { ...found, words: found.words.map((v) => ({ ...v, text: `${v.text}x` })) };
+      }),
+    { code: "conflict" },
+  );
   assert.ok(EditPlanSchema.safeParse(plan(w)).success);
 });
 
@@ -622,4 +714,318 @@ test("both prompts score with the same words", () => {
   };
   assert.ok(scoring("short-form").length > 500);
   assert.equal(scoring("short-form"), scoring("highlight-score"));
+});
+
+/** Two kept sentences with hesitations in them. */
+const hesitant: readonly Line[] = lines.map(([text, ...scores]) => [
+  text
+    .replace("We raised our prices by", "We raised our prices uh by")
+    .replace("The lesson is to test one price", "The lesson is um to test one price"),
+  ...scores,
+]);
+const said = (w: World) => {
+  const clips = w.timeline().tracks[0]!.clips;
+  return w.segments
+    .flatMap((s) => s.words)
+    .filter((v) => clips.some((c) => BigInt(v.startUs) < c.outPoint && BigInt(v.endUs) > c.inPoint))
+    .map((v) => v.text);
+};
+const hesitantUs = world({ script: hesitant }).document.source.durationUs;
+const quiet = [{ startUs: "0", endUs: "12000" }];
+
+test("cleanup is a step between the selection and the reframe, and it cuts hesitations only", async (t) => {
+  const roomy = { limits: { ...shortFormConfiguration.limits, maxTools: 8 } };
+  await t.test("one command per clip, each with an undo", async () => {
+    const w = shortForm({ config: roomy }, { script: hesitant, silence: quiet });
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    const tools = w.receipts.map((r) => r.tool),
+      cleanups = w.receipts.filter((r) => r.tool === "editing.remove-ranges");
+    assert.ok(cleanups.length >= 1);
+    assert.deepEqual(tools, [
+      "editing.select-highlights",
+      ...cleanups.map((r) => r.tool),
+      "editing.reframe-video",
+      "editing.add-caption",
+    ]);
+    assert.deepEqual(plan(w).steps[1], {
+      id: "cleanup",
+      tool: "editing.remove-ranges",
+      version: "1.0.0",
+    });
+    for (const { commands, input } of cleanups) {
+      assert.deepEqual(
+        commands.map((c) => c.type),
+        ["RemoveRanges"],
+      );
+      const { ranges, analysisSha256 } = input as {
+        ranges: { source: string }[];
+        analysisSha256: string;
+      };
+      assert.ok(ranges.every((r) => r.source === "filler"));
+      assert.equal(analysisSha256, contentHash(w.document));
+    }
+    const words = said(w);
+    assert.ok(!words.includes("uh") && !words.includes("um"));
+    // Nothing else went with them.
+    const uncut = shortForm({ config: roomy }, { script: hesitant });
+    await uncut.start();
+    assert.ok(said(uncut).includes("um") && said(uncut).includes("uh"));
+    assert.deepEqual(
+      words,
+      said(uncut).filter((v) => v !== "uh" && v !== "um"),
+    );
+    assert.ok(seconds(w) < seconds(uncut) && seconds(w) >= 40.5, String(seconds(w)));
+    assert.deepEqual(skips(w), [unavailable[1]]);
+    const replayed = replayAgentCommands(w.snapshot, [exportOf(w)], transcriptOf(w));
+    assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+  });
+  await t.test("a restart between two cuts continues with the next clip", async () => {
+    const first = shortForm({ config: roomy }, { script: hesitant, silence: quiet });
+    await first.start();
+    const done = first.receipts.slice(0, 2);
+    assert.equal(done[1]!.tool, "editing.remove-ranges");
+    const w = shortForm(
+      { config: roomy },
+      { script: hesitant, silence: quiet },
+      {
+        ...first.saved,
+        state: "Executing",
+        progress: {
+          timeline: done
+            .flatMap((r) => r.commands)
+            .reduce((t, c) => applyCommand(t, c).timeline, Timeline.restore(first.snapshot)),
+          checkpoint: 2,
+          attempts: 2,
+          steps: done.map((r) => ({ tool: r.tool, outcome: "succeeded" })),
+        },
+      },
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    assert.deepEqual(
+      w.receipts.map((r) => r.tool),
+      first.receipts.slice(2).map((r) => r.tool),
+    );
+    assert.deepEqual(said(w), said(first));
+  });
+  await t.test("the last steps keep their share of the tool budget", async () => {
+    const w = shortForm(
+      { config: { limits: { ...shortFormConfiguration.limits, maxTools: 3 } } },
+      { script: hesitant, silence: quiet },
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    assert.equal(w.timeline().captionsV1.length, 1);
+    assert.deepEqual(w.saved.skipped, [unavailable[1], { stage: "cleanup", reason: "tool_limit" }]);
+  });
+  for (const [name, options, change, reason] of [
+    ["no hesitation", { silence: quiet }, {}, "nothing_to_remove"],
+    ["no measured silence", { script: hesitant }, {}, "evidence_unavailable"],
+    [
+      "another language, where um is a word",
+      { script: hesitant, silence: quiet, language: "pt" },
+      {},
+      "language_unsupported",
+    ],
+    [
+      "a sound that the analysis measured as silence",
+      { script: hesitant, silence: [{ startUs: "0", endUs: hesitantUs }] },
+      {},
+      "nothing_to_remove",
+    ],
+    [
+      "a run without the capability",
+      { script: hesitant, silence: quiet },
+      { config: { requiredCapabilities: ["highlights", "reframe", "timed_captions", "render"] } },
+      "not_granted",
+    ],
+    [
+      "a tool that refuses",
+      { script: hesitant, silence: quiet, toolFails: "editing.remove-ranges" },
+      {},
+      "tool_rejected",
+    ],
+  ] as const)
+    await t.test(`${name}: the video keeps every word and the run says so`, async () => {
+      const w = shortForm(change as unknown as Change, options);
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      assert.ok(!w.receipts.some((r) => r.tool === "editing.remove-ranges"));
+      assert.equal(w.timeline().captionsV1.length, 1);
+      assert.ok(
+        w.saved.skipped!.some((s) => s.stage === "cleanup" && s.reason === reason),
+        JSON.stringify(w.saved.skipped),
+      );
+    });
+});
+
+/** A 10-second clip that says "um" for 0.4 s in every second, in 25 fps. */
+test("cleanup stops at the shortest result that the plan allows", () => {
+  const w = world(),
+    base = w.snapshot.tracks[0]!,
+    clip = base.clips[0]!;
+  let timeline = Timeline.restore({
+    ...w.snapshot,
+    composition: { ...w.snapshot.composition, durationUs: "10000000" },
+    tracks: [{ ...base, clips: [{ ...clip, outPoint: "10000000" }] }],
+  });
+  const words = Array.from({ length: 20 }, (_, n) => ({
+    text: n % 2 ? "um" : "price",
+    startUs: String(Math.floor(n / 2) * 1_000_000 + (n % 2 ? 560_000 : 40_000)),
+    endUs: String(Math.floor(n / 2) * 1_000_000 + (n % 2 ? 960_000 : 520_000)),
+    confidence: null,
+  }));
+  const facts: ContextFacts = {
+    authorizedTools: [],
+    untrustedData: {
+      analysis: [],
+      selection: { transcript: [], silence: [] },
+    },
+    truncation: { silence: { omitted: 0 } },
+  };
+  const ask = (targetUs: bigint) =>
+    proposeCleanup(timeline, { assetId: clip.sourceId!, words, facts, targetUs, captions: null });
+  // Without the limit every hesitation that leaves a piece of one second goes.
+  const free = ask(1_000_000n),
+    limited = ask(10_000_000n);
+  assert.ok(typeof free !== "string" && typeof limited !== "string");
+  assert.ok(limited.ranges.length === 2 && free.ranges.length > 2, JSON.stringify(free));
+  let fragment = 501;
+  const command = proposeRangeRemoval(timeline, {
+    commandId: id(500),
+    clipId: limited.clipId,
+    ranges: limited.ranges.map((r) => ({
+      startUs: BigInt(r.startUs),
+      endUs: BigInt(r.endUs),
+      source: r.source,
+    })),
+    words: words.map((v) => ({ startUs: BigInt(v.startUs), endUs: BigInt(v.endUs) })),
+    paddingUs: 0n,
+    minimumClipUs: BigInt(limited.minimumClipUs),
+    identify: () => id(fragment++),
+  });
+  timeline = applyCommand(timeline, command).timeline;
+  assert.ok(timeline.composition.durationUs >= 9_000_000n);
+  assert.equal(ask(10_000_000n), "length_limit");
+});
+
+test("only sounds are hesitations", () => {
+  for (const sound of ["um", "Um,", "uhh", "umm...", "Erm", "hmm", "uhm", "اممم", "إممم،", "مممم"])
+    assert.ok(isHesitation(sound), sound);
+  for (const word of [
+    "umbrella",
+    "er",
+    "ER",
+    "mm",
+    "her",
+    "hum",
+    "uh-huh",
+    "ah",
+    "like",
+    "أمم",
+    "أم",
+    "آه",
+    "يعني",
+    "",
+    "5",
+  ])
+    assert.ok(!isHesitation(word), word);
+});
+
+test("captions survive a long source and a word wider than a line", async (t) => {
+  await t.test("a source of more than ten minutes", async () => {
+    const script = Array.from({ length: 12 }, () => lines).flat();
+    const w = shortForm(
+      { config: { limits: { ...shortFormConfiguration.limits, maxOutputTokens: 4096 } } },
+      { script },
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    assert.ok(Number(w.snapshot.composition.durationUs) > 600e6);
+    assertCaptionsInside(
+      w,
+      platformPresets.find((p) => p.id === "reels")!,
+    );
+    const shown = projectTimedCaptions(w.timeline().toSnapshot()).flatMap((c) =>
+      c.lines.flat().map((v) => v.text),
+    );
+    assert.deepEqual(shown, said(w));
+    assert.deepEqual(w.saved.skipped, unavailable);
+    // The command keeps to the words of the cut, and the replay finds the same ones.
+    const replayed = replayAgentCommands(w.snapshot, [exportOf(w)], transcriptOf(w));
+    assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+  });
+  for (const word of ["internationalization", "telecommunications", "فسيستخدمونهاللمحاسبة"])
+    await t.test(word, async () => {
+      const w = shortForm(
+        {},
+        {
+          script: lines.map(([text, ...scores]) => [text.replace("prices", word), ...scores]),
+        },
+      );
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      const [caption] = w.timeline().captionsV1,
+        parts = caption!.blocks.flatMap((b) => b.lines.flat()).map((v) => v.text);
+      assert.ok([...word].length > caption!.rules.maxCharacters);
+      assert.ok(!parts.includes(word) && parts.join("").includes(word));
+      assertCaptionsInside(
+        w,
+        platformPresets.find((p) => p.id === "reels")!,
+      );
+      assert.deepEqual(w.saved.skipped, unavailable);
+    });
+});
+
+test("the render wait has its own budget", async (t) => {
+  await t.test("a render may end after the deadline of the other phases", async () => {
+    const saved = { ...persisted(), deadline: Date.now() + 5000 };
+    const w = shortForm(
+      {},
+      {
+        renderPolls: 3,
+        // From here on only the render budget counts.
+        duringRender: (s) => {
+          s.deadline = Date.now() - 1;
+        },
+      },
+      saved,
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
+    assert.ok(w.saved.deadline < Date.now());
+  });
+  await t.test(
+    "a render over budget fails the run with its own code and is cancelled",
+    async () => {
+      const w = shortForm({}, { renderPolls: Infinity, renderBudgetMs: 1000 }),
+        from = Date.now();
+      await w.start();
+      assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "RENDER_BUDGET" });
+      assert.ok(Date.now() - from < 20_000);
+      assert.deepEqual(w.renderCancels, [renderJob]);
+    },
+  );
+  await t.test("cancelling the run stops the wait", async () => {
+    const w = shortForm(
+      {},
+      {
+        renderPolls: Infinity,
+        renderBudgetMs: 600_000,
+        duringRender: (s) => {
+          s.state = "Cancelled";
+        },
+      },
+    );
+    await assert.rejects(w.start(), { code: "fenced" });
+    assert.equal(w.outcome().state, "Cancelled");
+    assert.deepEqual(w.renderCancels, [renderJob]);
+  });
+  await t.test("a budget outside one second to one hour is refused", async () => {
+    for (const renderBudgetMs of [999, 3_600_001, 1.5, Number.NaN])
+      assert.throws(() => checkedRenderBudget(renderBudgetMs), { code: "invalid_input" });
+    assert.ok(AGENT_JOB_TIMEOUT_MS >= AGENT_DEADLINE_MS + AGENT_RENDER_BUDGET_MAX_MS);
+    assert.equal(AGENT_RENDER_BUDGET_MS, 900_000);
+  });
 });

@@ -17,6 +17,8 @@ import {
   type LoopConfigurationV1_3,
   type ModelAuditV1,
   type PlatformPreset,
+  type RunRefusal,
+  type SkippedStage,
 } from "@editagent/schemas";
 import {
   PostgresCaptionEvidence,
@@ -40,7 +42,8 @@ import { runControlledAgentLoop } from "../loop.js";
 import type { AgentRenderPort } from "../planning.js";
 import type { PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
-import type { ShortFormRefusal, ShortFormSkip } from "../short-form.js";
+import { AgentError } from "../contracts.js";
+import type { ShortFormRefusal, ShortFormSkip, StepAttempt } from "../short-form.js";
 import {
   requestHash,
   type LanguageModel,
@@ -169,6 +172,15 @@ export interface Options {
     readonly presets?: readonly PlatformPreset[];
     readonly tools?: readonly string[];
   };
+  /** Measured silence of the source, by the qualified analyzer. Without it there is no audio
+   * section, so nothing can be cut out of the speech. */
+  readonly silence?: readonly { readonly startUs: string; readonly endUs: string }[];
+  readonly language?: string;
+  /** The render never finishes, or finishes after this many polls. */
+  readonly renderPolls?: number;
+  readonly renderBudgetMs?: number;
+  /** Runs once, during the render wait. */
+  readonly duringRender?: (saved: Saved) => void;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
   readonly cassette?: readonly ReplayEntry[];
 }
@@ -180,8 +192,16 @@ export const persisted = () => ({
   calls: [] as ModelAuditV1[],
   results: new Map<string, unknown>(),
   /** What the committed steps left behind. Set by a test that resumes between two steps. */
-  progress: null as { timeline: Timeline; checkpoint: number; attempts: number } | null,
+  progress: null as {
+    timeline: Timeline;
+    checkpoint: number;
+    attempts: number;
+    steps: StepAttempt[];
+  } | null,
+  skipped: null as SkippedStage[] | null,
+  refusal: null as RunRefusal | null,
 });
+export type Saved = ReturnType<typeof persisted>;
 export function world(options: Options = {}, saved = persisted()) {
   const script = options.script ?? lines,
     { segments, durationUs } = transcript(script),
@@ -239,7 +259,7 @@ export function world(options: Options = {}, saved = persisted()) {
             : {
                 status: "completed",
                 data: {
-                  language: "en",
+                  language: options.language ?? "en",
                   segments:
                     options.transcript === "silent"
                       ? []
@@ -256,21 +276,37 @@ export function world(options: Options = {}, saved = persisted()) {
                   model: { name: "faster-whisper-small", version: "1", sha256: "c".repeat(64) },
                 },
               },
-        audio: { status: "not_available" },
+        audio: options.silence
+          ? {
+              status: "completed",
+              data: { silence: options.silence },
+              provenance: {
+                analyzer: "ffmpeg-audio",
+                analyzerVersion: "us204-v1",
+                sourceSha256: sha,
+                configurationSha256: "b".repeat(64),
+              },
+            }
+          : { status: "not_available" },
         scenes: { status: "not_available" },
         faces: { status: "not_available" },
         objects: { status: "not_available" },
       },
     };
   let timeline = saved.progress?.timeline ?? Timeline.restore(snapshot),
+    pending = "",
     planningStop: string | null = null,
     checkpoint = saved.progress?.checkpoint ?? 0,
     attempts = saved.progress?.attempts ?? 0,
     renderOutcome: string | null = null,
     renderOutput: unknown = null,
     evidenceReads = 0,
+    renderDeadline = Infinity,
+    polls = 0,
     sequence = 1000;
-  const effects = { stepIntents: 0, commits: 0, renders: 0 };
+  const steps: StepAttempt[] = [...(saved.progress?.steps ?? [])];
+  const effects = { stepIntents: 0, commits: 0, renders: 0 },
+    renderCancels: (string | null)[] = [];
   const requests: ModelRequest[] = [],
     rejections: ToolRejection[] = [],
     refusals: HighlightRunRefusal[] = [],
@@ -299,7 +335,24 @@ export function world(options: Options = {}, saved = persisted()) {
   const runs = {
     requireControlledReplay() {},
     claim: async () => ({ id: run }),
-    renew: async () => undefined,
+    // Cancellation reaches the worker through the lease, as in the ledger.
+    renew: async () => {
+      if (saved.state === "Cancelled" || Date.now() >= renderDeadline)
+        throw new AgentError("fenced");
+    },
+    phaseDeadline: async () => saved.deadline,
+    stepAttempts: async () => [...steps],
+    recordSkippedStage: async (_lease: unknown, skipped: SkippedStage) => {
+      if (saved.skipped?.some((s) => s.stage === skipped.stage)) return false;
+      saved.skipped = [...(saved.skipped ?? []), skipped];
+      return true;
+    },
+    expireRender: async () => {
+      if (saved.state !== "Rendering" || Date.now() < renderDeadline)
+        throw new AgentError("fenced");
+      planningStop = "RENDER_BUDGET";
+      saved.state = "Failed";
+    },
     get: async () => view(),
     workerView: async () => view(),
     workerActor: async () => owner,
@@ -332,9 +385,11 @@ export function world(options: Options = {}, saved = persisted()) {
     planningFeedback: async () => undefined,
     commitPlan: async (_lease: unknown, value: unknown) => {
       saved.plan = EditPlanSchema.parse(value);
+      if (saved.plan.schemaVersion === "1.3.0") saved.skipped = [...saved.plan.skipped];
     },
     beginStep: async (_lease: unknown, tool: string, _version: string, input: unknown) => {
       effects.stepIntents++;
+      pending = tool;
       return { receiptId: id(++sequence), tool, input };
     },
     finishStep: async (
@@ -352,6 +407,7 @@ export function world(options: Options = {}, saved = persisted()) {
         resultSha256: contentHash(timeline.toSnapshot()),
       });
       effects.commits++;
+      steps.push({ tool: step.tool, outcome: "succeeded" });
       checkpoint++;
       attempts++;
     },
@@ -359,16 +415,19 @@ export function world(options: Options = {}, saved = persisted()) {
       saved.state = "Failed";
     },
     rejectToolAndContinue: async () => {
+      steps.push({ tool: pending, outcome: "failed" });
       attempts++;
       return true;
     },
-    planningStop: async (_lease: unknown, code: string) => {
+    planningStop: async (_lease: unknown, code: string, refusal: RunRefusal | null) => {
       planningStop = code;
+      saved.refusal = refusal;
       saved.state = "Failed";
     },
-    beginRender: async () => {
+    beginRender: async (_lease: unknown, budgetMs: number) => {
       renderOutcome = "running";
-      return { receiptId: id(++sequence), resumed: false };
+      renderDeadline = Date.now() + budgetMs;
+      return { receiptId: id(++sequence), resumed: false, deadlineAtMs: renderDeadline };
     },
     renderAdmission: async <T>(
       _lease: unknown,
@@ -379,7 +438,8 @@ export function world(options: Options = {}, saved = persisted()) {
       renderOutcome = "succeeded";
       renderOutput = proof;
     },
-    renderCancellationGeneration: async () => null,
+    renderCancellationGeneration: async () =>
+      ["Failed", "Cancelled"].includes(saved.state) ? 1 : null,
   };
   const authority: ToolAuthority = {
     async authorize(call) {
@@ -430,7 +490,7 @@ export function world(options: Options = {}, saved = persisted()) {
     requestStop: async () => undefined,
   } as unknown as ToolAuditRepository;
   const registry = registerHighlightTools(
-    registerEditingTools(new ToolRegistry(), authority),
+    registerEditingTools(new ToolRegistry(), authority, undefined, evidence),
     authority,
     evidence,
   );
@@ -443,6 +503,7 @@ export function world(options: Options = {}, saved = persisted()) {
   const pinned = options.shortForm
     ? (options.shortForm.tools ?? [
         "editing.select-highlights",
+        "editing.remove-ranges",
         "editing.reframe-video",
         "editing.add-caption",
       ])
@@ -542,6 +603,8 @@ export function world(options: Options = {}, saved = persisted()) {
     },
     reconcile: async () => null,
     inspect: async () => {
+      if (polls === 0) options.duringRender?.(saved);
+      if (polls++ < (options.renderPolls ?? 0)) return { status: "pending" };
       const frames = Math.ceil(Number(timeline.composition.durationUs) / 40_000),
         { width, height } = renderDimensions(timeline.composition, "final");
       return {
@@ -565,7 +628,9 @@ export function world(options: Options = {}, saved = persisted()) {
         },
       };
     },
-    cancel: async () => undefined,
+    cancel: async (_run, _project, job) => {
+      renderCancels.push(job);
+    },
   };
   return {
     saved,
@@ -579,6 +644,8 @@ export function world(options: Options = {}, saved = persisted()) {
     recorded,
     receipts,
     effects,
+    document,
+    renderCancels,
     evidenceReads: () => evidenceReads,
     outcome: () => ({ state: saved.state, planningStop }),
     timeline: () => timeline,
@@ -606,6 +673,7 @@ export function world(options: Options = {}, saved = persisted()) {
           onStageSkipped: (s) => skips.push(s),
           ...(options.shortForm?.presets ? { presets: options.shortForm.presets } : {}),
           ...(options.evidence === null ? {} : { evidence }),
+          ...(options.renderBudgetMs ? { renderBudgetMs: options.renderBudgetMs } : {}),
         },
         run,
         new AbortController().signal,

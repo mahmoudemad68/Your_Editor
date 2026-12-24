@@ -2,6 +2,8 @@ import {
   contentHash,
   RunToolGuard,
   ToolError,
+  captionRules,
+  withAbort,
   type ToolExecutor,
   type ToolRegistry,
   type ToolCall,
@@ -16,11 +18,14 @@ import {
   platformPresets,
   ProviderReceiptV1Schema,
   type EditPlan,
+  type EditPlanV1_3,
   type ModelAuditV1,
   type PlatformPreset,
   type ShortFormReading,
+  type ShortFormStage,
+  type SkippedStage,
 } from "@editagent/schemas";
-import { AgentError } from "./contracts.js";
+import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
 import { packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
@@ -30,6 +35,7 @@ import {
   decideHighlights,
   highlightScoreRequest,
   highlightToolInput,
+  pinnedAnalysis,
   isHighlightRun,
   prepareHighlights,
   validateHighlightPlan,
@@ -50,9 +56,14 @@ import {
   shortFormStepInput,
   validateShortFormReading,
   validateShortFormResult,
+  ShortFormRefused,
+  nextShortFormStep,
+  shortFormCaptionStyle,
   type ShortFormRefusal,
   type ShortFormSkip,
 } from "./short-form.js";
+import { proposeCleanup, type CleanupProposal } from "./cleanup.js";
+import type { PinnedTranscript } from "./export-commands.js";
 import {
   ProviderError,
   estimatePrice,
@@ -71,6 +82,7 @@ import {
   validateEditPlan,
   validateRenderProof,
   type AgentRenderPort,
+  type ContextFacts,
   type TimedStep,
 } from "./planning.js";
 import { createHash } from "node:crypto";
@@ -94,8 +106,10 @@ export interface ControlledLoopDependencies {
   presets?: readonly PlatformPreset[];
   /** Why a short-form request cannot be met, with the cap that it exceeds. */
   onShortFormRefused?: (refusal: ShortFormRefusal) => void;
-  /** Each stage that a short-form run leaves out, with the reason. */
+  /** Each stage that a short-form run leaves out, with the reason. The run view holds them too. */
   onStageSkipped?: (skip: ShortFormSkip) => void;
+  /** How long the run waits for its render, apart from the deadline of the other phases. */
+  renderBudgetMs?: number;
 }
 /** Only the separate non-production composition may call this driver. The
  * production consumer still invokes runInfrastructure with no escape hatch. */
@@ -110,8 +124,8 @@ export async function runControlledAgentLoop(
   const { runs } = deps,
     lease = await runs.claim(id);
   if (!lease) return;
-  const initial = await runs.workerView(lease),
-    remaining = initial.deadlineAtMs - Date.now();
+  const renderBudgetMs = checkedRenderBudget(deps.renderBudgetMs ?? AGENT_RENDER_BUDGET_MS);
+  const phase = phaseClock(await runs.phaseDeadline(lease));
   const lost = new AbortController();
   let renewing = false;
   const heartbeat = setInterval(() => {
@@ -126,8 +140,8 @@ export async function runControlledAgentLoop(
   }, 250);
   let renderJob: string | null = null,
     project: string | null = null;
-  const deadline = AbortSignal.timeout(Math.max(1, remaining)),
-    signal = AbortSignal.any([outer, lost.signal, deadline]);
+  let renderDeadline: number | null = null;
+  const signal = AbortSignal.any([outer, lost.signal, phase.signal]);
   try {
     let session = await runs.loopSession(lease);
     if (session.profile_sha256 !== contentHash(deps.model.capabilities))
@@ -448,8 +462,12 @@ export async function runControlledAgentLoop(
         throw error;
       }
     };
-    const skipStage = ({ stage, reason }: Pick<ShortFormSkip, "stage" | "reason">) =>
+    const reportSkip = ({ stage, reason }: SkippedStage) =>
       deps.onStageSkipped?.({ runId: id, projectId: run.projectId, stage, reason });
+    /** Stored first: the run view says what a finished video lacks. */
+    const skipStage = async (skipped: SkippedStage) => {
+      if (await runs.recordSkippedStage(lease, skipped)) reportSkip(skipped);
+    };
     /** The model reads the request; the plan that follows from it is built here. */
     const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
       for (;;) {
@@ -463,14 +481,14 @@ export async function runControlledAgentLoop(
           await runs.planningFeedback(lease);
           continue;
         }
-        const reading: ShortFormReading = validateShortFormReading(value, presets),
-          built = planShortForm(reading, presets, original, context, deps.registry, c);
-        if ("plan" in built) {
-          built.plan.skipped.forEach(skipStage);
-          return built.plan;
+        const reading: ShortFormReading = validateShortFormReading(value, presets);
+        try {
+          return planShortForm(reading, presets, original, context, deps.registry, c);
+        } catch (error) {
+          if (error instanceof ShortFormRefused)
+            deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...error.refusal });
+          throw error;
         }
-        deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...built });
-        throw new PlanningError("CAPABILITY_UNAVAILABLE");
       }
     };
     let plan = session.plan;
@@ -483,6 +501,7 @@ export async function runControlledAgentLoop(
       if (shortForm) {
         plan = await readShortForm(shortForm);
         await runs.commitPlan(lease, plan);
+        if (plan.schemaVersion === "1.3.0") plan.skipped.forEach(reportSkip);
       }
       while (!plan) {
         const value = await call("structured", base(null), (reply) =>
@@ -530,36 +549,85 @@ export async function runControlledAgentLoop(
     };
     if ((await runs.workerView(lease)).state === "Planning") await runs.move(lease, "Executing");
     run = await runs.workerView(lease);
-    while (run.state === "Executing" && run.checkpoint < plan.steps.length) {
-      const step = plan.steps[run.checkpoint]!,
-        attempts = run.planning?.toolAttempts ?? run.checkpoint;
-      // Captions come last and are the one step that a finished cut can do without.
-      if (step.tool === "editing.add-caption" && attempts > run.checkpoint) {
-        skipStage({ stage: "captions", reason: "tool_rejected" });
-        break;
+    const finished = new Set<ShortFormStage>();
+    let transcript: PinnedTranscript | null = null;
+    /** Hesitations of the next clip that has some, or null when this stage has nothing left to do. */
+    const cleanupInput = async (p: EditPlanV1_3, attempts: number): Promise<unknown> => {
+      const assetId = p.selectedMedia[0]!,
+        pinned = pinnedAnalysis(context, assetId);
+      transcript ??= await readTranscript(deps, guard, assetId, pinned, signal);
+      const style = p.steps.some((s) => s.id === "captions")
+        ? shortFormCaptionStyle(p.output)
+        : null;
+      const proposal = proposeCleanup(
+        await deps.authority.timeline(run.projectId, run.source!.timelineId),
+        {
+          assetId,
+          words: transcript.words,
+          facts: JSON.parse(context.serialized) as ContextFacts,
+          targetUs: BigInt(p.targetDurationUs),
+          captions: style && captionRules(p.output.width, p.output.height, style),
+        },
+      );
+      // The later stages keep their share of the tool budget.
+      const later = p.steps.length - 1 - p.steps.findIndex((s) => s.id === "cleanup"),
+        outcome =
+          typeof proposal === "string"
+            ? proposal
+            : attempts + later >= config.limits.maxTools
+              ? "tool_limit"
+              : null;
+      if (outcome === null)
+        return {
+          ...(proposal as CleanupProposal),
+          sourceSha256: pinned.sourceSha256,
+          analysisSha256: pinned.documentSha256,
+        };
+      const cleaned = (await runs.stepAttempts(lease)).some(
+        (a) => a.tool === "editing.remove-ranges",
+      );
+      // A stage that cut every hesitation it found left nothing out.
+      if (outcome !== "nothing_to_remove" || !cleaned)
+        await skipStage({ stage: "cleanup", reason: outcome });
+      finished.add("cleanup");
+      return null;
+    };
+    while (run.state === "Executing") {
+      const attempts = run.planning?.toolAttempts ?? run.checkpoint;
+      let step: EditPlan["steps"][number] | null = null;
+      if (plan.schemaVersion === "1.3.0") {
+        const next = nextShortFormStep(plan, await runs.stepAttempts(lease), finished);
+        for (const stage of next.rejected) await skipStage({ stage, reason: "tool_rejected" });
+        step = next.step;
+      } else step = plan.steps[run.checkpoint] ?? null;
+      if (!step) break;
+      let input: unknown = null;
+      if (step.tool === "editing.remove-ranges" && plan.schemaVersion === "1.3.0") {
+        input = await cleanupInput(plan, attempts);
+        if (input === null) continue;
       }
       if (attempts >= config.limits.maxTools) throw new PlanningError("TOOL_BUDGET");
-      let input: unknown = null;
       if (step.tool === "editing.select-highlights") {
         // The same scores give the same proposal, so a failed step is not tried again.
         if (!highlights || attempts > 0) throw new PlanningError("PLAN_INVALID");
         input = await scoreHighlights(highlights);
       } else if (step.tool === "editing.reframe-video" || step.tool === "editing.add-caption") {
-        if (plan.schemaVersion !== "1.3.0" || attempts > run.checkpoint)
-          throw new PlanningError("PLAN_INVALID");
+        if (plan.schemaVersion !== "1.3.0") throw new PlanningError("PLAN_INVALID");
         input = shortFormStepInput(step, plan, context);
-      } else
+      } else if (input === null) {
+        // Only a plan with timed steps comes here: cleanup already has its input.
+        const timed = step as TimedStep,
+          expected = stepInput(timed);
         while (input === null) {
-          const expected = stepInput(step);
-          input = await call("tools", base(step), (reply) => {
+          input = await call("tools", base(timed), (reply) => {
             if (
               reply.calls.length !== 1 ||
-              reply.calls[0]!.name !== protocolToolName(step.tool) ||
+              reply.calls[0]!.name !== protocolToolName(timed.tool) ||
               contentHash(reply.calls[0]!.arguments) !== contentHash(expected)
             )
               throw new PlanningError("PLAN_INVALID");
             deps.registry.validate(
-              deps.registry.lookup(step.tool, step.version),
+              deps.registry.lookup(timed.tool, timed.version),
               "input",
               reply.calls[0]!.arguments,
             );
@@ -570,6 +638,7 @@ export async function runControlledAgentLoop(
             await runs.planningFeedback(lease);
           }
         }
+      }
       const tool: ToolCall = {
         name: step.tool,
         version: step.version,
@@ -602,7 +671,9 @@ export async function runControlledAgentLoop(
     run = await runs.workerView(lease);
     if (run.state === "Rendering") {
       guard.requirePermission("render");
-      const admission = await runs.beginRender(lease);
+      const admission = await runs.beginRender(lease, renderBudgetMs);
+      renderDeadline = admission.deadlineAtMs;
+      phase.extend(renderDeadline);
       session = await runs.loopSession(lease);
       renderJob = session.render_job_id;
       if (!renderJob) {
@@ -627,7 +698,10 @@ export async function runControlledAgentLoop(
           current,
           renderJob,
         );
-      } else
+      } else {
+        // A render takes minutes, so the polls slow down. The heartbeat still sees a cancellation
+        // within its own interval.
+        let pause = 100;
         for (;;) {
           signal.throwIfAborted();
           await runs.renew(lease);
@@ -642,8 +716,10 @@ export async function runControlledAgentLoop(
             await runs.finishRender(lease, status.proof);
             break;
           }
-          await delay(100, signal);
+          await delay(pause, signal);
+          pause = Math.min(1000, pause * 2);
         }
+      }
       await runs.move(lease, "Evaluating");
     }
     if ((await runs.workerView(lease)).state === "Evaluating") {
@@ -652,13 +728,18 @@ export async function runControlledAgentLoop(
       await runs.move(lease, "Completed");
     }
   } catch (e) {
-    if (e instanceof PlanningError) await runs.planningStop(lease, e.code);
+    // Past its deadline no write of this lease is accepted, so the ledger ends the run itself.
+    if (renderDeadline !== null && Date.now() >= renderDeadline && !outer.aborted)
+      return await runs.expireRender(lease);
+    if (e instanceof PlanningError)
+      await runs.planningStop(lease, e.code, e instanceof ShortFormRefused ? e.refusal : null);
     else if (e instanceof ToolError) await runs.failTool(lease);
     else if (!(e instanceof AgentError) && !signal.aborted)
       await runs.move(lease, "Failed", "INTERNAL");
     if (e instanceof AgentError || signal.aborted) throw new AgentError("fenced");
   } finally {
     clearInterval(heartbeat);
+    phase.stop();
     if (project) {
       const cleanup = AbortSignal.timeout(5000);
       await boundedOperation(async () => {
@@ -668,6 +749,40 @@ export async function runControlledAgentLoop(
       }, cleanup);
     }
   }
+}
+/** The analysis that the frozen context pins, read with the same checks as for a selection. */
+async function readTranscript(
+  deps: Pick<ControlledLoopDependencies, "authority" | "evidence">,
+  guard: RunToolGuard,
+  assetId: string,
+  pinned: ReturnType<typeof pinnedAnalysis>,
+  signal: AbortSignal,
+): Promise<PinnedTranscript> {
+  const { projectId, callerId, assetIds } = guard.grant;
+  if (!deps.evidence || !assetIds.includes(assetId)) throw new ToolError("denied");
+  await withAbort(
+    deps.authority.authorize({ callerId, projectId, resource: { kind: "asset", id: assetId } }, [
+      "project.read",
+      "asset.read",
+      "analysis.read",
+    ]),
+    signal,
+  );
+  return withAbort(
+    deps.evidence.read(projectId, assetId, pinned.sourceSha256, pinned.documentSha256, signal),
+    signal,
+  );
+}
+/** Aborts at the end of the current phase, which a render request moves. */
+function phaseClock(deadlineAtMs: number) {
+  const expired = new AbortController();
+  let timer: NodeJS.Timeout;
+  const extend = (at: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => expired.abort(), Math.max(1, at - Date.now()));
+  };
+  extend(deadlineAtMs);
+  return { signal: expired.signal, extend, stop: () => clearTimeout(timer) };
 }
 /** A misbehaving adapter cannot keep a lease alive past cancellation/deadline.
  * An aborted operation may have an unknown outcome, so its durable intent is

@@ -10,7 +10,12 @@ import {
   agentToolNameV1_1,
   agentToolReceiptV1Schema,
 } from "./agent-run.js";
-import { PlatformOutputSchema, platformPresetId, type PlatformPreset } from "./platform-presets.js";
+import {
+  PlatformOutputSchema,
+  platformPresetId,
+  platformPresets,
+  type PlatformPreset,
+} from "./platform-presets.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z
@@ -33,6 +38,8 @@ export const PlanningStopSchema = z.enum([
   "RENDER_UNCONFIRMED",
   "OUTPUT_INVALID",
   "ANALYSIS_UNAVAILABLE",
+  /** The render did not finish inside its own budget (the run itself stops as DEADLINE_EXCEEDED). */
+  "RENDER_BUDGET",
 ]);
 export type PlanningStop = z.infer<typeof PlanningStopSchema>;
 export const ProviderReceiptV1Schema = z.strictObject({
@@ -108,6 +115,85 @@ export const ModelAuditV1Schema = z.strictObject({
     ])
     .nullable(),
 });
+const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "audio"]);
+export type ShortFormStage = z.infer<typeof shortFormStage>;
+/** Reasons that are known when the plan is built. */
+const plannedSkipReason = z.enum([
+  "tool_unavailable",
+  "not_granted",
+  "not_requested",
+  "no_safe_layout",
+  "evidence_unavailable",
+  "language_unsupported",
+]);
+/** US-308. A stage of a short-form run that did not happen, or, for the two limits, happened only
+ * in part. The last four reasons are found while the run executes. */
+export const SkippedStageSchema = z.strictObject({
+  stage: shortFormStage,
+  reason: z.enum([
+    ...plannedSkipReason.options,
+    "tool_rejected",
+    "nothing_to_remove",
+    "length_limit",
+    "tool_limit",
+  ]),
+});
+export type SkippedStage = z.infer<typeof SkippedStageSchema>;
+/** Why a short-form request cannot be met: a configured preset, durations and the cap, never
+ * request text. This is what the ledger stores. */
+export const RunRefusalSchema = z.discriminatedUnion("code", [
+  z.strictObject({
+    code: z.literal("platform_unsupported"),
+    platform: z.null(),
+    requestedDurationUs: z
+      .string()
+      .regex(/^[1-9][0-9]{0,9}$/)
+      .nullable(),
+    maximumDurationUs: z.null(),
+  }),
+  z.strictObject({
+    code: z.literal("duration_above_cap"),
+    platform: platformPresetId,
+    requestedDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
+    maximumDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
+  }),
+]);
+export type RunRefusal = z.infer<typeof RunRefusalSchema>;
+/** The refusal as problem details (RFC 9457). The platform is only known after the run has read the
+ * request, so the run resource carries the problem and no status line can. */
+export const RunProblemSchema = z.strictObject({
+  type: z.string().regex(/^urn:editagent:problem:[a-z-]{1,64}$/),
+  title: z.string().min(1).max(120),
+  status: z.literal(422),
+  detail: z.string().min(1).max(300),
+  code: z.enum(["platform_unsupported", "duration_above_cap"]),
+  platform: platformPresetId.nullable(),
+  requestedDurationUs: z.string().max(10).nullable(),
+  maximumDurationUs: z.string().max(10).nullable(),
+});
+export type RunProblem = z.infer<typeof RunProblemSchema>;
+const seconds = (us: string) => String(Number(us) / 1_000_000);
+export function runProblem(
+  refusal: RunRefusal,
+  presets: readonly Pick<PlatformPreset, "id" | "names">[] = platformPresets,
+): RunProblem {
+  if (refusal.code === "platform_unsupported")
+    return {
+      type: "urn:editagent:problem:platform-unsupported",
+      title: "Unsupported platform",
+      status: 422,
+      detail: "The request does not name a supported platform.",
+      ...refusal,
+    };
+  const name = presets.find((p) => p.id === refusal.platform)?.names[0] ?? refusal.platform;
+  return {
+    type: "urn:editagent:problem:duration-above-cap",
+    title: "Duration above the platform limit",
+    status: 422,
+    detail: `The requested ${seconds(refusal.requestedDurationUs)} seconds is above the ${name} limit of ${seconds(refusal.maximumDurationUs)} seconds.`,
+    ...refusal,
+  };
+}
 export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   runtime: z.strictObject({
@@ -119,6 +205,10 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
     stopReason: PlanningStopSchema.nullable(),
     renderJobId: id.nullable(),
     toolAttempts: count.max(64),
+    /** Short-form runs only, once the plan is stored. */
+    skippedStages: z.array(SkippedStageSchema).max(5).optional(),
+    /** Present when the run refused its request. */
+    refusal: RunProblemSchema.optional(),
   }),
 });
 export const AgentRunSchema = z.union([AgentRunV1Schema, AgentRunV1_1Schema]);
@@ -161,6 +251,8 @@ export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
   ]),
   decision: z.enum(["runtime", "model", "tool_execution"]),
   model: ModelAuditV1Schema.nullable(),
+  /** On `render_result`: how long the run waited for its render. */
+  renderWaitMs: count.optional(),
 });
 export const AgentStepEventSchema = z.union([AgentStepEventV1Schema, AgentStepEventV1_1Schema]);
 export const AgentAuditPageV1_1Schema = AgentAuditPageV1Schema.extend({
@@ -216,8 +308,9 @@ const sourceSide = z.number().int().min(2).max(16_384);
 const reframeAspect = z.enum(["9:16", "1:1", "16:9"]);
 const captionColor = z.string().regex(/^#[a-f0-9]{6}$/);
 const whole = (minimum: number, maximum: number) => z.number().int().min(minimum).max(maximum);
-/** US-308: one reframe command and one timed caption command, in the shapes of
- * edit-command-v4 and edit-command-v2. The caption holds the spoken words that it shows. */
+/** US-308: one reframe command in the shape of edit-command-v4, and one timed caption command. The
+ * caption is edit-command-v2 without its blocks: an export holds no transcript, so it names the
+ * pinned analysis that the words come from and the hash of the blocks that a replay has to build. */
 const shortFormCommands = [
   z.strictObject({
     ...agentCommandBase,
@@ -290,31 +383,7 @@ const shortFormCommands = [
           maxCharactersPerSecond: whole(8, 30),
           minDurationUs: microseconds,
         }),
-        blocks: z
-          .array(
-            z.strictObject({
-              startUs: microseconds,
-              endUs: microseconds,
-              lines: z
-                .array(
-                  z
-                    .array(
-                      z.strictObject({
-                        text: z.string().min(1).max(256),
-                        startUs: microseconds,
-                        endUs: microseconds,
-                        confidence: z.number().min(0).max(1).nullable(),
-                      }),
-                    )
-                    .min(1)
-                    .max(42),
-                )
-                .min(1)
-                .max(2),
-            }),
-          )
-          .min(1)
-          .max(2000),
+        blocksSha256: hash,
       }),
     }),
   }),
@@ -487,8 +556,6 @@ export function shortFormReadingSchema(presets: readonly Pick<PlatformPreset, "i
 /** The same closed shape for a provider. The runtime parse stays mandatory. */
 export const shortFormReadingJsonSchema = (presets: readonly Pick<PlatformPreset, "id">[]) =>
   z.toJSONSchema(shortFormReadingSchema(presets));
-const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "audio"]);
-export type ShortFormStage = z.infer<typeof shortFormStage>;
 const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, tool: T) =>
   z.strictObject({ id: z.literal(stage), tool: z.literal(tool), version: z.literal("1.0.0") });
 /** US-308. Trusted code builds this plan from the checked reading and the chosen preset, so the
@@ -508,6 +575,7 @@ export const EditPlanV1_3Schema = z.strictObject({
     .array(
       z.discriminatedUnion("tool", [
         shortFormStep("highlights", "editing.select-highlights"),
+        shortFormStep("cleanup", "editing.remove-ranges"),
         shortFormStep("reframe", "editing.reframe-video"),
         shortFormStep("captions", "editing.add-caption"),
       ]),
@@ -518,7 +586,7 @@ export const EditPlanV1_3Schema = z.strictObject({
     .array(
       z.strictObject({
         stage: shortFormStage,
-        reason: z.enum(["tool_unavailable", "not_granted", "not_requested", "no_safe_layout"]),
+        reason: plannedSkipReason,
       }),
     )
     .max(5),
@@ -580,9 +648,9 @@ export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),
   requiredCapabilities: z
-    .array(z.enum(["highlights", "reframe", "timed_captions", "render"]))
+    .array(z.enum(["highlights", "remove_ranges", "reframe", "timed_captions", "render"]))
     .min(1)
-    .max(4)
+    .max(5)
     .refine((c) => c.includes("highlights") && c.includes("reframe")),
   analysisRequirement: z.literal("transcript"),
   shortForm: z.strictObject({ audience: z.string().max(256) }),

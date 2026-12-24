@@ -1767,9 +1767,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 }
             )[];
@@ -1910,9 +1939,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2054,9 +2112,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2191,9 +2278,38 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                  };
                 };
               };
         };
@@ -2402,9 +2518,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 };
                 events: (
@@ -2649,6 +2794,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -2906,9 +3052,38 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                    };
                   };
                 };
                 events: (
@@ -3153,6 +3328,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -3356,16 +3532,7 @@ export interface operations {
                                 maxCharactersPerSecond: number;
                                 minDurationUs: string;
                               };
-                              blocks: {
-                                startUs: string;
-                                endUs: string;
-                                lines: {
-                                  text: string;
-                                  startUs: string;
-                                  endUs: string;
-                                  confidence: number | null;
-                                }[][];
-                              }[];
+                              blocksSha256: string;
                             };
                           };
                         }
