@@ -4,6 +4,7 @@ import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createServer, connect, type Socket } from "node:net";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import {
@@ -30,16 +31,34 @@ import {
   createControlledReplayPermit,
 } from "@editagent/agent-core";
 import {
+  AgentAuditPageSchema,
   AgentRunSchema,
   AgentRunListV1Schema,
   AgentExportSchema,
+  type HighlightScoresV1,
+  type LoopConfiguration,
   type LoopConfigurationV1,
 } from "@editagent/schemas";
 import {
   qualificationModel,
   qualificationCapabilities,
 } from "./fixtures/agent-loop-provider.test.js";
-import { Timeline, userId, applyCommand, type TimelineSnapshot } from "@editagent/domain";
+import {
+  OPENING_LINE,
+  RATIONALE,
+  highlightAnalysis,
+  highlightConfiguration,
+  highlightLines,
+  highlightModel,
+  highlightTranscript,
+} from "./fixtures/highlight-run.test.js";
+import {
+  CommandBus,
+  Timeline,
+  userId,
+  applyCommand,
+  type TimelineSnapshot,
+} from "@editagent/domain";
 import {
   contentHash,
   ToolExecutor,
@@ -132,7 +151,7 @@ test(
     );
     const children = new Set<ChildProcess>();
     let created = false;
-    const fixture = async () => {
+    const fixture = async (durationUs = "2000000") => {
       const project = newAgentId(),
         id = newAgentId(),
         track = newAgentId(),
@@ -159,9 +178,9 @@ test(
           width: 320,
           height: 180,
           frameRate: { numerator: "25", denominator: "1" },
-          durationUs: "2000000",
+          durationUs,
         },
-        sources: [{ id: source, kind: "video", durationUs: "2000000" }],
+        sources: [{ id: source, kind: "video", durationUs }],
         tracks: [
           {
             id: track,
@@ -174,7 +193,7 @@ test(
                 trackId: track,
                 kind: "video",
                 inPoint: "0",
-                outPoint: "2000000",
+                outPoint: durationUs,
                 timelineStartUs: "0",
                 sourceId: source,
                 text: null,
@@ -376,7 +395,9 @@ test(
             const render: AgentRenderPort = {
               async start(input) {
                 starts++;
-                const s = input.timeline.toSnapshot();
+                const s = input.timeline.toSnapshot(),
+                  // 25 fps. The renderer fills the last frame.
+                  videoFrames = Math.ceil(Number(s.composition.durationUs) / 40_000);
                 proof = {
                   schemaVersion: "1.0.0",
                   jobId: renderId,
@@ -384,8 +405,8 @@ test(
                   inputSha256: "b".repeat(64),
                   timelineSha256: contentHash(s),
                   renderVersion: "c".repeat(64),
-                  durationUs: s.composition.durationUs,
-                  videoFrames: 50,
+                  durationUs: String(videoFrames * 40_000),
+                  videoFrames,
                   audioPresent: true,
                   videoCodec: "h264",
                   audioCodec: "aac",
@@ -423,7 +444,7 @@ test(
           const enable = async (
             f: Awaited<ReturnType<typeof fixture>>,
             model: LanguageModel,
-            config = configuration,
+            config: LoopConfiguration = configuration,
           ) => {
             const run = await f.start();
             await runs.enableControlledReplay(
@@ -960,6 +981,278 @@ test(
                   ).status,
                   400,
                 );
+              },
+            );
+            const highlightFixture = async () => {
+              const f = await fixture(highlightTranscript().durationUs),
+                asset = f.snapshot.sources[0]!.id,
+                sha = "a".repeat(64);
+              await pool.query(
+                `UPDATE media_assets SET duration=$2,inspection_status='completed',frame_rate_mode='constant',
+                 validation_status='validated',validation_policy_signature=$3,validation_source_sha256=$3,validation_checked_at=1 WHERE id=$1`,
+                [asset, f.snapshot.composition.durationUs, sha],
+              );
+              await pool.query(
+                "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
+                [asset, f.project, sha, JSON.stringify(highlightAnalysis(asset, sha))],
+              );
+              return f;
+            };
+            /** The composition that agent-worker ships: its registry, evidence reader, context
+             * sources, executor and queue consumer. Only the model and the renderer are passed in. */
+            const runThroughWorker = async (
+              f: Awaited<ReturnType<typeof fixture>>,
+              targetDurationUs: string,
+            ) => {
+              const { model, requests } = highlightModel(f.snapshot),
+                { render, starts } = await compose(f, model),
+                run = await enable(f, model, highlightConfiguration(targetDurationUs)),
+                stop = new AbortController();
+              const { consumeControlledWorker } = (await import(
+                pathToFileURL(
+                  path.resolve(__dirname, "../../../workers/agent-worker/dist/controlled.js"),
+                ).href
+              )) as {
+                consumeControlledWorker: (
+                  composition: {
+                    pool: Pool;
+                    queue: BullMqJobQueue;
+                    permit: typeof permit;
+                    render: AgentRenderPort;
+                    modelForRun: (runId: string) => Promise<LanguageModel>;
+                  },
+                  signal: AbortSignal,
+                  onError: () => void,
+                ) => Promise<void>;
+              };
+              let errors = 0;
+              const consuming = consumeControlledWorker(
+                { pool, queue, permit, render, modelForRun: async () => model },
+                stop.signal,
+                () => {
+                  errors++;
+                },
+              );
+              try {
+                await until(
+                  async () =>
+                    (await pool.query("SELECT status FROM jobs WHERE id=$1", [run.id])).rows[0]
+                      ?.status === "Completed",
+                  30_000,
+                );
+              } finally {
+                stop.abort();
+                await consuming;
+              }
+              assert.equal(errors, 0);
+              return {
+                id: run.id,
+                result: await runs.get(owner, f.project, run.id),
+                requests: requests(),
+                renders: starts(),
+              };
+            };
+            const storedTimeline = async (f: Awaited<ReturnType<typeof fixture>>) =>
+              (
+                await pool.query<{ snapshot: TimelineSnapshot; state_sha256: string }>(
+                  "SELECT snapshot,state_sha256 FROM editing_timelines WHERE id=$1",
+                  [f.id],
+                )
+              ).rows[0]!;
+            await loopTest.test(
+              "US-307 a highlight run through the real agent-worker stores its steps, audit, undoable commands and rationale",
+              async () => {
+                const f = await highlightFixture(),
+                  targetUs = 20_000_000,
+                  { id, result, requests, renders } = await runThroughWorker(f, String(targetUs));
+                assert.deepEqual(
+                  [result.state, result.stopReason, result.checkpoint],
+                  ["Completed", null, 1],
+                );
+                // One plan call and three batches of at most six units.
+                assert.deepEqual([requests, renders, result.planning?.toolAttempts], [4, 1, 1]);
+
+                // The step, its receipt and the published timeline agree.
+                const timeline = await storedTimeline(f),
+                  steps = (
+                    await pool.query<{
+                      receipt_id: string;
+                      tool_name: string;
+                      tool_version: string;
+                      outcome: string;
+                      input_sha256: string;
+                      basis_sha256: string;
+                      result_sha256: string;
+                      commands: { id: string; type: string }[];
+                    }>("SELECT * FROM agent_steps WHERE run_id=$1", [id])
+                  ).rows,
+                  step = steps[0]!;
+                assert.equal(steps.length, 1);
+                assert.deepEqual(
+                  [step.tool_name, step.tool_version, step.outcome],
+                  ["editing.select-highlights", "1.0.0", "succeeded"],
+                );
+                assert.deepEqual(
+                  [step.basis_sha256, step.result_sha256],
+                  [f.hash, timeline.state_sha256],
+                );
+                assert.notEqual(timeline.state_sha256, f.hash);
+                assert.equal(contentHash(timeline.snapshot), timeline.state_sha256);
+                assert.deepEqual(
+                  (
+                    await pool.query(
+                      "SELECT id,outcome,caller_id,tool_name,input_hash FROM tool_executions WHERE project_id=$1",
+                      [f.project],
+                    )
+                  ).rows,
+                  [
+                    {
+                      id: step.receipt_id,
+                      outcome: "succeeded",
+                      caller_id: owner,
+                      tool_name: step.tool_name,
+                      input_hash: step.input_sha256,
+                    },
+                  ],
+                );
+
+                // The configuration and the plan are stored in their 1.1 form.
+                const session = (
+                  await pool.query(
+                    "SELECT configuration->>'schemaVersion' AS configuration,plan->>'schemaVersion' AS plan,render_outcome FROM agent_loop_sessions WHERE run_id=$1",
+                    [id],
+                  )
+                ).rows[0];
+                assert.deepEqual(session, {
+                  configuration: "1.1.0",
+                  plan: "1.1.0",
+                  render_outcome: "succeeded",
+                });
+
+                // The authenticated audit has the whole run, without a gap.
+                const response = await fetch(
+                  `${root}/${f.project}/agent-runs/${id}/audit?limit=100`,
+                  { headers: await headers() },
+                );
+                assert.equal(response.status, 200);
+                const audit = AgentAuditPageSchema.parse(await response.json()),
+                  count = (kind: string) => audit.events.filter((e) => e.kind === kind).length;
+                assert.equal(audit.nextCursor, null);
+                assert.deepEqual(
+                  audit.events.map((e) => e.sequence),
+                  audit.events.map((_, i) => i + 1),
+                );
+                assert.deepEqual(
+                  [
+                    "model_intent",
+                    "model_result",
+                    "plan_committed",
+                    "tool_intent",
+                    "tool_result",
+                    "render_intent",
+                    "render_result",
+                    "planning_feedback",
+                  ].map(count),
+                  [4, 4, 1, 1, 1, 1, 1, 0],
+                );
+                const receipt = audit.events.find((e) => e.kind === "tool_result")!.tool!;
+                assert.deepEqual(
+                  [receipt.name, receipt.receiptId, receipt.outcome],
+                  ["editing.select-highlights", step.receipt_id, "succeeded"],
+                );
+
+                // The stored commands give the published timeline, and undo gives the original.
+                assert.deepEqual(
+                  step.commands.map((c) => c.type),
+                  [...step.commands.slice(1).map(() => "InsertClip"), "DeleteRange"],
+                );
+                assert.equal(step.commands[0]!.id, step.receipt_id);
+                const bus = new CommandBus(Timeline.restore(f.snapshot));
+                for (const command of step.commands) bus.apply(command);
+                assert.equal(contentHash(bus.timeline.toSnapshot()), timeline.state_sha256);
+                while (bus.canUndo) bus.undo();
+                assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
+                const pages: AgentExport[] = [];
+                let cursor: string | undefined;
+                do {
+                  const page = await runs.export(owner, f.project, id, cursor, 5);
+                  assert(AgentExportSchema.safeParse(page).success);
+                  pages.push(page);
+                  cursor = page.nextCursor ?? undefined;
+                } while (cursor);
+                assert.equal(
+                  contentHash(replayAgentCommands(f.snapshot, pages).toSnapshot()),
+                  timeline.state_sha256,
+                );
+
+                // Each scoring reply keeps its reasons; the last one also holds the decision.
+                const replies = (
+                  await pool.query<{
+                    validated_result: HighlightScoresV1 & {
+                      decision?: {
+                        status: string;
+                        durationUs: string;
+                        pieces: {
+                          startUs: string;
+                          endUs: string;
+                          units: { unit: number; role: string }[];
+                        }[];
+                      };
+                    };
+                  }>(
+                    "SELECT validated_result FROM agent_model_calls WHERE run_id=$1 AND outcome='succeeded' ORDER BY ordinal",
+                    [id],
+                  )
+                ).rows
+                  .slice(1)
+                  .map((r) => r.validated_result);
+                assert.deepEqual(
+                  replies.flatMap((r) => r.scores).map((s) => [s.unit, s.rationale]),
+                  highlightLines.map(([, relevance], unit) => [
+                    unit,
+                    relevance > 50 ? RATIONALE.kept : RATIONALE.other,
+                  ]),
+                );
+                assert.deepEqual(
+                  replies.map((r) => r.decision?.status),
+                  [undefined, undefined, "selected"],
+                );
+                const decision = replies.at(-1)!.decision!,
+                  { composition, tracks } = timeline.snapshot;
+                assert.equal(decision.durationUs, composition.durationUs);
+                assert.deepEqual(
+                  decision.pieces.map((p) => [p.startUs, p.endUs]),
+                  tracks[0]!.clips.map((c) => [c.inPoint, c.outPoint]),
+                );
+                assert.equal(decision.pieces[0]!.units[0]!.unit, OPENING_LINE);
+                assert.equal(decision.pieces[0]!.units[0]!.role, "hook");
+                assert(Math.abs(Number(composition.durationUs) - targetUs) <= targetUs / 10);
+                // The reasons are private to the ledger: no audit page or export returns them.
+                for (const text of Object.values(RATIONALE))
+                  assert(!JSON.stringify([audit, pages]).includes(text));
+              },
+            );
+            await loopTest.test(
+              "US-307 an impossible highlight duration stops in the real agent-worker without a model call or an edit",
+              async () => {
+                const f = await highlightFixture(),
+                  { id, result, requests, renders } = await runThroughWorker(f, "300000000");
+                assert.deepEqual(
+                  [result.state, result.planning?.stopReason, result.checkpoint],
+                  ["Failed", "CAPABILITY_UNAVAILABLE", 0],
+                );
+                assert.deepEqual([requests, renders], [0, 0]);
+                for (const [table, column, value] of [
+                  ["agent_model_calls", "run_id", id],
+                  ["agent_steps", "run_id", id],
+                  ["tool_executions", "project_id", f.project],
+                ])
+                  assert.equal(
+                    (await pool.query(`SELECT id FROM ${table} WHERE ${column}=$1`, [value]))
+                      .rowCount,
+                    0,
+                  );
+                assert.equal((await storedTimeline(f)).state_sha256, f.hash);
               },
             );
             for (const scenario of ["bad-plan-once", "bad-tool-once"] as const)

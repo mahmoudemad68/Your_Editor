@@ -2954,7 +2954,10 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.select-highlights";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -3090,7 +3093,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim/split command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split and select-highlights command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3452,7 +3455,10 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.select-highlights";
                         /** @enum {string} */
                         version: "1.0.0";
                         inputSha256: string;
@@ -3606,6 +3612,52 @@ export interface operations {
                             atUs: string;
                             rightClipId: string;
                             rightEffectIds: string[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "InsertClip";
+                          payload: {
+                            clip: {
+                              id: string;
+                              trackId: string;
+                              /** @enum {string} */
+                              kind: "video";
+                              inPoint: string;
+                              outPoint: string;
+                              timelineStartUs: string;
+                              sourceId: string;
+                              /** @enum {string|null} */
+                              text: null;
+                              /** @enum {string|null} */
+                              componentId: null;
+                              opacity: number;
+                              volumeDb: number;
+                              effects: {
+                                id: string;
+                                clipId: string;
+                                /** @enum {string} */
+                                kind: "opacity" | "gain";
+                                value: number;
+                              }[];
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "DeleteRange";
+                          payload: {
+                            startUs: string;
+                            endUs: string;
+                            fragments: unknown[];
                           };
                         }
                     )[];

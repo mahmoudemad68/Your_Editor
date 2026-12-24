@@ -11,5 +11,6 @@ export { PostgresRemoteCallStore } from "./infrastructure/remote-store.js";
 export { IsolatedTool } from "./infrastructure/isolated-tool.js";
 export * from "./editing-tools.js";
 export * from "./caption-tools.js";
+export * from "./highlight-tools.js";
 export * from "./reframe-tool.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";

@@ -93,13 +93,14 @@ export class PostgresCaptionEdits implements CaptionEditPort {
     if (!row) throw new TimelineConflict();
     const analysisSha256 = contentHash(row.document);
     try {
-      await new PostgresCaptionEvidence(this.pool).read(
+      const { words } = await new PostgresCaptionEvidence(this.pool).read(
         project,
         asset,
         row.source_sha256,
         analysisSha256,
         new AbortController().signal,
       );
+      if (!words.length) throw new TimelineConflict();
     } catch (error) {
       if (error instanceof DatabaseUnavailable) throw error;
       throw new TimelineConflict();
