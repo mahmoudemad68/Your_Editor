@@ -400,6 +400,8 @@ export function selectHighlights(
     readonly targetUs: bigint;
     readonly maxUnits: number;
     readonly scores: readonly HighlightScore[];
+    /** Hard limit of the result, such as the cap of a platform. It only narrows the tolerance. */
+    readonly maximumUs?: bigint;
   },
 ): HighlightSelection {
   const { targetUs, scores } = options;
@@ -420,7 +422,9 @@ export function selectHighlights(
     const s = scoreOf.get(u.index)!;
     return BigInt(5 * s.relevance + 3 * s.clarity + 2 * s.hook);
   };
-  const { minUs, maxUs } = highlightTolerance(targetUs);
+  const { minUs, maxUs: tolerated } = highlightTolerance(targetUs),
+    maxUs = min(tolerated, options.maximumUs ?? tolerated);
+  if (maxUs < minUs) return refuse("invalid_target", targetUs);
   const fits = (us: bigint) => us >= minUs && us <= maxUs;
   const availableUs = piecesOf(
     source,
