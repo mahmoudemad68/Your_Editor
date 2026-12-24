@@ -1,12 +1,11 @@
-import { openSync, closeSync, ftruncateSync, readSync, writeSync } from "node:fs";
 import { boundedNumber, buildFfmpegArgs, localMediaPath } from "./ffmpeg-builder.js";
 import { FfmpegExecutor } from "./ffmpeg-executor.js";
+import { LEVEL_SAMPLES, MIX_SAMPLE_RATE, MixFile, type SampleRange } from "./mix-file.js";
 
-export const MIX_SAMPLE_RATE = 48000;
+export { MIX_SAMPLE_RATE, type SampleRange } from "./mix-file.js";
 /** 5 ms, the same ramp the cut recipe uses. */
 export const JOIN_RAMP_SAMPLES = 240;
 const MAX_SAMPLES = 1800 * MIX_SAMPLE_RATE;
-const HEADER = 44;
 
 /** One clip's sound. All positions count samples per channel at MIX_SAMPLE_RATE. */
 export interface AudioMixPart {
@@ -20,11 +19,6 @@ export interface AudioMixPart {
   readonly rampOut: boolean;
   /** Part of the music bed: `AudioMixRecipe.music` applies to it. */
   readonly music?: boolean;
-}
-/** Output range [start, end) in samples per channel. */
-export interface SampleRange {
-  readonly start: number;
-  readonly end: number;
 }
 export interface MusicBedRecipe {
   /** Fades at the start and the end of the whole bed. */
@@ -52,70 +46,6 @@ export interface AudioMixOptions {
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
   readonly processGroup?: "owned" | "supervised";
-}
-/** 32-bit float or 16-bit stereo samples in one WAV file, read and written in place. */
-class MixFile {
-  private readonly sampleBytes: 2 | 4;
-  constructor(
-    private readonly fd: number,
-    private readonly samples: number,
-    private readonly float: boolean,
-  ) {
-    this.sampleBytes = float ? 4 : 2;
-    ftruncateSync(fd, HEADER + samples * this.sampleBytes * 2);
-    writeSync(fd, this.header(), 0, HEADER, 0);
-  }
-  private header(): Buffer {
-    const h = Buffer.alloc(HEADER),
-      frame = this.sampleBytes * 2,
-      bytes = this.samples * frame;
-    h.write("RIFF", 0, "latin1");
-    h.writeUInt32LE(HEADER - 8 + bytes, 4);
-    h.write("WAVEfmt ", 8, "latin1");
-    h.writeUInt32LE(16, 16);
-    h.writeUInt16LE(this.float ? 3 : 1, 20);
-    h.writeUInt16LE(2, 22);
-    h.writeUInt32LE(MIX_SAMPLE_RATE, 24);
-    h.writeUInt32LE(MIX_SAMPLE_RATE * frame, 28);
-    h.writeUInt16LE(frame, 32);
-    h.writeUInt16LE(this.sampleBytes * 8, 34);
-    h.write("data", 36, "latin1");
-    h.writeUInt32LE(bytes, 40);
-    return h;
-  }
-  private read(from: number, count: number): Buffer {
-    const block = Buffer.alloc(count * this.sampleBytes * 2),
-      at = HEADER + from * this.sampleBytes * 2;
-    if (readSync(this.fd, block, 0, block.length, at) !== block.length)
-      throw new Error("Truncated audio mix.");
-    return block;
-  }
-  /** Adds `value(index, channel)`, full scale 1, to `count` samples from `from`. */
-  add(from: number, count: number, value: (index: number, channel: number) => number): void {
-    const block = this.read(from, count);
-    for (let i = 0; i < count; i++)
-      for (let channel = 0; channel < 2; channel++) {
-        const at = (i * 2 + channel) * this.sampleBytes,
-          raw = value(i, channel),
-          sample = Number.isFinite(raw) ? raw : 0;
-        if (this.float) block.writeFloatLE(block.readFloatLE(at) + sample, at);
-        else {
-          const sum = block.readInt16LE(at) + Math.round(sample * 32768);
-          block.writeInt16LE(Math.max(-32768, Math.min(32767, sum)), at);
-        }
-      }
-    writeSync(this.fd, block, 0, block.length, HEADER + from * this.sampleBytes * 2);
-  }
-  /** Mean over the range of the summed channel power. */
-  power({ start, end }: SampleRange): number {
-    let sum = 0;
-    for (let from = start; from < end; from += MIX_SAMPLE_RATE) {
-      const block = this.read(from, Math.min(MIX_SAMPLE_RATE, end - from));
-      for (let at = 0; at < block.length; at += this.sampleBytes)
-        sum += (this.float ? block.readFloatLE(at) : block.readInt16LE(at) / 32768) ** 2;
-    }
-    return sum / (end - start);
-  }
 }
 /** The part of one decoded block, whose first sample is `position` in its source, that is used. */
 interface UsedBlock {
@@ -147,7 +77,7 @@ function usedBlock(part: AudioMixPart, block: Buffer, position: number): UsedBlo
 /** Control points of the ducking curve, 1 ms apart, with straight lines between them. */
 const STEP = 48;
 /** Speech below this power is not audible, for example from a muted clip, and ducks nothing. */
-const AUDIBLE_POWER = 1e-6;
+export const AUDIBLE_POWER = 1e-6;
 /** The encoder and the 16-bit file move levels a little; the required separation has to survive. */
 const SEPARATION_MARGIN_DB = 1;
 /**
@@ -183,6 +113,11 @@ function duckingCurve(
     return points[point]! * (1 - rest) + points[point + 1]! * rest;
   };
 }
+/** Squared samples, summed in steps of LEVEL_SAMPLES, of a ducked bed and of the sound above it. */
+export interface DuckedLevels {
+  readonly speech: Float64Array;
+  readonly music: Float64Array;
+}
 function checkMusic(music: MusicBedRecipe, samples: number): void {
   boundedNumber(music.fadeInSamples, 0, MAX_SAMPLES, true);
   boundedNumber(music.fadeOutSamples, 0, MAX_SAMPLES, true);
@@ -204,9 +139,12 @@ function checkMusic(music: MusicBedRecipe, samples: number): void {
  * with the timeline. A source that ends early leaves silence.
  *
  * Ducked music is decoded twice: once to measure it against the speech that is already in the
- * file, and once to add it.
+ * file, and once to add it. The result then has the levels of both; otherwise it is null.
  */
-export async function writeAudioMix(r: AudioMixRecipe, options: AudioMixOptions): Promise<void> {
+export async function writeAudioMix(
+  r: AudioMixRecipe,
+  options: AudioMixOptions,
+): Promise<DuckedLevels | null> {
   boundedNumber(r.samples, 1, MAX_SAMPLES, true);
   if (r.parts.length < 1 || r.parts.length > 2048) throw new Error("Audio mix budget exceeded.");
   for (const part of r.parts) {
@@ -220,24 +158,28 @@ export async function writeAudioMix(r: AudioMixRecipe, options: AudioMixOptions)
     bed = r.music;
   if (music.length && !bed) throw new Error("Music parts need the settings of their bed.");
   if (bed) checkMusic(bed, r.samples);
-  const fd = openSync(localMediaPath(r.output), "wx+", 0o600);
+  const mix = MixFile.create(localMediaPath(r.output), r.samples, r.float === true);
   try {
-    const mix = new MixFile(fd, r.samples, r.float === true);
     await decodeParts(
       r.parts.filter((p) => !p.music),
       options,
       (b) => mix.add(b.at, b.count, (i, channel) => b.value(i, channel)),
     );
-    if (!music.length || !bed) return;
+    if (!music.length || !bed) return null;
     const start = Math.min(...music.map((p) => p.outputStart)),
       end = Math.max(...music.map((p) => p.outputStart + p.samples));
     const fade = (at: number) =>
       (at - start < bed.fadeInSamples ? (at - start) / bed.fadeInSamples : 1) *
       (end - 1 - at < bed.fadeOutSamples ? (end - 1 - at) / bed.fadeOutSamples : 1);
-    let duck: ((at: number) => number) | null = null;
+    let duck: ((at: number) => number) | null = null,
+      levels: DuckedLevels | null = null;
     if (bed.ducking?.speech.length) {
       const ranges = bed.ducking.speech,
         energy = new Float64Array(ranges.length);
+      levels = {
+        speech: mix.levels(),
+        music: new Float64Array(Math.ceil(r.samples / LEVEL_SAMPLES)),
+      };
       await decodeParts(music, options, (b) => {
         ranges.forEach((range, n) => {
           const until = Math.min(range.end, b.at + b.count);
@@ -261,12 +203,16 @@ export async function writeAudioMix(r: AudioMixRecipe, options: AudioMixOptions)
     }
     await decodeParts(music, options, (b) =>
       mix.add(b.at, b.count, (i, channel) => {
-        const at = b.at + i;
-        return b.value(i, channel) * fade(at) * (duck ? duck(at) : 1);
+        const at = b.at + i,
+          sample = b.value(i, channel) * fade(at) * (duck ? duck(at) : 1);
+        if (levels && Number.isFinite(sample))
+          levels.music[Math.floor(at / LEVEL_SAMPLES)]! += sample * sample;
+        return sample;
       }),
     );
+    return levels;
   } finally {
-    closeSync(fd);
+    mix.close();
   }
 }
 /** Decodes every used source once and hands over the used samples of each part. */

@@ -5,16 +5,33 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseLoudnessSummary } from "./audio-analysis-parsers.js";
-import { buildLoudnessPassArgs, normalizeLoudness } from "./loudness-normalizer.js";
+import { writeAudioMix } from "./audio-mix.js";
+import { buildLoudnessPassArgs, levelProgramme, normalizeLoudness } from "./loudness-normalizer.js";
 
 const RATE = 48000,
   TARGET = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
-/** A lavfi source as the float WAV that the mixer writes. */
-function source(file: string, graph: string, seconds: number): void {
+/** A lavfi source as the float mix that the writer makes. */
+async function source(file: string, graph: string, seconds: number): Promise<void> {
+  const pcm = `${file}.f32.wav`,
+    samples = seconds * RATE;
   execFileSync("ffmpeg", [
     ...["-v", "error", "-f", "lavfi", "-i", graph, "-t", String(seconds)],
-    ...["-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", "-y", file],
+    ...["-ar", "48000", "-ac", "2", "-c:a", "pcm_f32le", "-y", pcm],
   ]);
+  await writeAudioMix(
+    {
+      samples,
+      output: file,
+      float: true,
+      parts: [
+        {
+          path: pcm,
+          ...{ sourceStart: 0, outputStart: 0, samples, gain: 1, rampIn: false, rampOut: false },
+        },
+      ],
+    },
+    options(),
+  );
 }
 /** Measured by a separate FFmpeg run, not by the code under test. */
 function measure(file: string) {
@@ -44,29 +61,33 @@ const run = async (check: (file: (name: string) => string) => Promise<void>) => 
 };
 const options = () => ({ signal: new AbortController().signal, timeoutMs: 60000 });
 
-test("normalization reaches the target from quiet, loud, clipped and short programmes", () =>
-  run(async (file) => {
-    for (const [name, graph, seconds] of [
-      ["syllables", SYLLABLES, 12],
-      ["quiet", "sine=440:sample_rate=48000,volume=-30dB", 8],
-      ["over full scale", "sine=440:sample_rate=48000,volume=30dB", 8],
-      ["shorter than the limiter window", SYLLABLES, 2],
-    ] as const) {
-      const input = file(`${name}.in.wav`),
-        output = file(`${name}.wav`);
-      source(input, graph, seconds);
-      const samples = seconds * RATE,
-        reported = await normalizeLoudness({ input, output, samples, ...TARGET }, options()),
-        measured = measure(output);
-      assert.deepEqual(reported, measured);
-      assert.equal(samplesOf(output), samples);
-      assert.ok(
-        Math.abs(measured.integratedLufs - TARGET.integratedLufs) <= 0.7,
-        `${name}: ${measured.integratedLufs} LUFS`,
-      );
-      assert.ok(measured.truePeakDbtp <= -1.7, `${name}: ${measured.truePeakDbtp} dBTP`);
-    }
-  }));
+/** Both ways to a target start from a float mix, which they may change. */
+const ways = { normalizeLoudness, levelProgramme };
+for (const [way, apply] of Object.entries(ways))
+  test(`${way} reaches the target from quiet, loud, clipped and short programmes`, (t) =>
+    run(async (file) => {
+      for (const [name, graph, seconds] of [
+        ["syllables", SYLLABLES, 12],
+        ["quiet", "sine=440:sample_rate=48000,volume=-30dB", 8],
+        ["over full scale", "sine=440:sample_rate=48000,volume=30dB", 8],
+        ["shorter than the limiter window", SYLLABLES, 2],
+      ] as const) {
+        const input = file(`${name}.in.wav`),
+          output = file(`${name}.wav`),
+          samples = seconds * RATE;
+        await source(input, graph, seconds);
+        await apply({ input, output, samples, ...TARGET }, options());
+        assert.equal(samplesOf(output), samples);
+        const encoded = file(`${name}.m4a`);
+        execFileSync("ffmpeg", [
+          ...["-v", "error", "-i", output, "-c:a", "aac", "-b:a", "192k", encoded],
+        ]);
+        const { integratedLufs, truePeakDbtp } = measure(encoded);
+        t.diagnostic(`${name}: ${integratedLufs} LUFS, ${truePeakDbtp} dBTP`);
+        assert.ok(Math.abs(integratedLufs - TARGET.integratedLufs) <= 0.7);
+        assert.ok(truePeakDbtp < TARGET.maxTruePeakDbtp);
+      }
+    }));
 
 test("a programme with no loudness to correct keeps its level and length", () =>
   run(async (file) => {
@@ -77,8 +98,11 @@ test("a programme with no loudness to correct keeps its level and length", () =>
       const input = file(`${name}.in.wav`),
         output = file(`${name}.wav`),
         samples = seconds * RATE;
-      source(input, graph, seconds);
-      await normalizeLoudness({ input, output, samples, ...TARGET }, options());
+      await source(input, graph, seconds);
+      assert.equal(
+        await normalizeLoudness({ input, output, samples, ...TARGET }, options()),
+        false,
+      );
       assert.equal(samplesOf(output), samples);
       assert.ok(Math.abs(measure(output).truePeakDbtp - measure(input).truePeakDbtp) < 0.2);
     }
@@ -116,7 +140,7 @@ test("the second pass gets the measured values, and every argument is bounded", 
 test("normalization refuses its own input as output and stops when cancelled", () =>
   run(async (file) => {
     const input = file("a.wav");
-    source(input, SYLLABLES, 5);
+    await source(input, SYLLABLES, 5);
     const recipe = { input, output: file("b.wav"), samples: 5 * RATE, ...TARGET };
     await assert.rejects(normalizeLoudness({ ...recipe, output: input }, options()), /own output/);
     await assert.rejects(normalizeLoudness({ ...recipe, toleranceLu: 0 }, options()));
