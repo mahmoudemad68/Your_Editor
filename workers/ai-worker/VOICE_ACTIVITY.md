@@ -36,8 +36,13 @@ of duration quantization is tolerated, not arbitrary missing audio. No originals
 
 ## Model, acquisition and license
 
-The Silero v6 graph distributed in Faster-Whisper **1.2.1** is acquired from the exact release:
+The Silero v6 graph distributed in Faster-Whisper **1.2.1** is copied from the installed
+`faster-whisper` wheel, which `uv.lock` pins by SHA-256. Setup therefore needs no network after
+`uv sync`. Only when the wheel has no such file does setup download it from the exact release:
 <https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.2.1/faster_whisper/assets/silero_vad_v6.onnx>.
+That download retries timeouts, dropped connections and HTTP 408/429/500/502/503/504 four times
+(after 2, 5, 15 and 30 seconds). Both sources must match the size and SHA-256 below; a mismatch
+stops setup and is never retried.
 It is an optimized ONNX graph with `input`, recurrent `h` and `c`, not the PyTorch interface.
 Model identity: `v6-faster-whisper-1.2.1`, size **1245151**, SHA-256
 `4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`.
@@ -48,7 +53,7 @@ Sources: <https://github.com/snakers4/silero-vad/blob/master/LICENSE> and
 
 Runtime: pinned **onnxruntime 1.31.0**, **numpy 2.4.6**, CPUExecutionProvider, sequential
 execution, one inter/intra-op thread. All dependencies and distribution hashes are in uv.lock.
-No transcription dependencies, remote-code loaders, torch.hub or GPU runtime are installed.
+VAD inference uses no transcription code, remote-code loader, torch.hub or GPU runtime.
 `pnpm build`/image build runs explicit acquisition once; existing bytes are hash-verified/reused.
 Setup refuses corrupt existing files and never replaces unknown bytes. Inference never downloads.
 The final non-root image includes the verified model under its venv `share/editagent/`.
