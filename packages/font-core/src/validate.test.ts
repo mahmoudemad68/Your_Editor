@@ -614,25 +614,36 @@ test("variation data inside the layout and colour tables is refused", async () =
   }
 });
 
-test("a style table with axes is refused, and one without is not stored", async () => {
+test("a static font with a style table is accepted, and the table is not stored", async () => {
+  // What a tool leaves when it cuts a static file from a variable font: axes and named values.
   const styles = variableTables.get("STAT")!;
-  for (const refused of [styles, new Uint8Array(Buffer.from("not a style table"))])
-    await rejects(
-      edited(cairo, (t) => t.set("STAT", refused)),
-      "style_attributes_unsupported",
-    );
-  for (const short of [new Uint8Array(0), styles.slice(0, 6)])
-    await rejects(
-      edited(cairo, (t) => t.set("STAT", short)),
-      "malformed_font",
-    );
-  // Version 1.1 with no axes and no names.
-  const empty = new Uint8Array([...u16(1), ...u16(1), ...Array<number>(16).fill(0)]);
-  const { bytes } = await validateFont(
-    edited(cairo, (t) => t.set("STAT", empty)),
-    "ttf",
+  assert.ok(dataView(styles).getUint16(6) > 0);
+  const plain = await validateFont(cairo, "ttf");
+  for (const table of [
+    styles,
+    // Version 1.1 with no axes and no names.
+    new Uint8Array([...u16(1), ...u16(1), ...Array<number>(16).fill(0)]),
+    // The table is not read, so its content does not matter.
+    styles.slice(0, 6),
+    new Uint8Array(Buffer.from("not a style table")),
+    new Uint8Array(0),
+  ]) {
+    const font = edited(cairo, (t) => t.set("STAT", table));
+    const { bytes: stored, metadata } = await validateFont(font, "ttf");
+    assert.deepEqual(metadata, plain.metadata);
+    // The same bytes as without the table.
+    assert.ok(Buffer.from(stored).equals(plain.bytes));
+    assert.equal(parseSfnt(stored).tables.has("STAT"), false);
+  }
+  const compressed = await woff2(edited(cairo, (t) => t.set("STAT", styles)));
+  const { bytes: decoded } = await validateFont(compressed, "woff2");
+  assert.equal(parseSfnt(decoded).tables.has("STAT"), false);
+  assert.equal(KEPT_TABLES.includes("STAT"), false);
+  // It does not let variation data in.
+  await rejects(
+    edited(variableCairo, (t) => t.delete("fvar")),
+    "variable_font_unsupported",
   );
-  assert.equal(parseSfnt(bytes).tables.has("STAT"), false);
 });
 
 test("a font has one outline format", async () => {

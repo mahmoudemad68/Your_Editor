@@ -22,6 +22,9 @@ const COLR_VARIATION_OFFSETS = [26, 30];
  * Refuses variation data, with or without a usable `fvar`. HarfBuzz and the outline checks do not
  * verify it, so a damaged table would reach the renderer behind an accepted font. CFF2 variation
  * data is refused in `cff.ts`.
+ *
+ * `STAT` holds names for style axes and no variation data. Tools leave it in the static files that
+ * they cut from a variable font, so it is allowed, never read and never stored.
  */
 export function requireStatic(font: Sfnt): void {
   if (
@@ -33,10 +36,6 @@ export function requireStatic(font: Sfnt): void {
     hasColorVariations(tableView(font, "COLR"))
   )
     throw new FontRejected("variable_font_unsupported");
-  // STAT is never stored. One that names no axis says nothing about variations and is dropped.
-  const styles = tableView(font, "STAT");
-  if (styles !== null && (styles.getUint16(6) !== 0 || styles.getUint16(12) !== 0))
-    throw new FontRejected("style_attributes_unsupported");
 }
 
 function hasColorVariations(view: DataView | null): boolean {

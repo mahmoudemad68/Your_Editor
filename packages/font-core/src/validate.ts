@@ -16,7 +16,7 @@ import { dataView, OPENTYPE_CFF, parseSfnt, type Sfnt, tableView, TRUETYPE } fro
 import { decodeWoff2, WOFF2_SIGNATURE } from "./woff2.js";
 
 /** Changes whenever the accepted set or the written bytes change. */
-export const FONT_VALIDATOR = "font-core-3-hb-1-6-4";
+export const FONT_VALIDATOR = "font-core-4-hb-1-6-4";
 
 export interface ValidatedFont {
   readonly bytes: Uint8Array;

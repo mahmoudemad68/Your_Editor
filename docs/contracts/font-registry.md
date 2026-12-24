@@ -35,14 +35,9 @@ returns the font that is already registered, with its current tags. Failures:
 
 A 429 and a 503 have `Retry-After` in seconds. The upload is kept, so the request can be repeated.
 
-The web app does not show these errors yet. US-408 maps `code` to its own copy. Proposed copy for the
-two codes of the static profile:
-
-- `variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
-  weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
-- `style_attributes_unsupported`: "Fonts with style axes (a STAT table) are not supported. Upload a
-  static font without them." / "الخطوط التي تحتوي على محاور أنماط (جدول STAT) غير مدعومة. ارفع خطًا
-  ثابتًا بدونها."
+The web app does not show these errors yet. US-408 maps `code` to its own copy. Proposed copy for
+`variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
+weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
 
 The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
 sets `Content-Length` itself.
@@ -117,10 +112,12 @@ refused with `variable_font_unsupported`, damaged or not. This holds without an 
 - a variation offset in `GDEF`, `GSUB`, `GPOS`, `BASE` or `COLR`;
 - a variation store, `vsindex` or `blend` in `CFF2`.
 
-A `STAT` table with style axes or axis values is refused with `style_attributes_unsupported`. One
-without them is dropped. This also refuses some truly static fonts: tools that cut a static instance
-from a variable font often leave its `STAT` in place. A static file that a tool made by only deleting
-the tables above, and that still has a variation offset, is refused too.
+A `STAT` table does not make a font variable (Owner decision, 2026-12-24). It names style axes and
+holds no variation data, and tools that cut a static file from a variable font leave it in place: the
+static files of Cairo, Inter, Roboto and most other Google Fonts families have one. The table is
+dropped, whatever it contains. Nothing reads it, so it is never in a stored font, in the metadata or
+in a renderer input. A static file that a tool made by only deleting the tables above, and that still
+has a variation offset, is refused.
 
 The one exception is a file with the SHA-256 of a default font below. Those four are variable,
 reviewed and pinned, and the API and the render worker serve their original bytes. An upload of

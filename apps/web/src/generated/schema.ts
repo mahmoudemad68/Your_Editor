@@ -1100,7 +1100,6 @@ export interface components {
         | "table_limit_exceeded"
         | "missing_table"
         | "variable_font_unsupported"
-        | "style_attributes_unsupported"
         | "decompression_limit_exceeded"
         | "resource_limit_exceeded"
         | "unusable_metadata";
