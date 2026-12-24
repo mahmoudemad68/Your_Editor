@@ -5,6 +5,7 @@ import {
   PostgresToolAuthority,
   ToolError,
   editingToolManifests,
+  highlightToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
@@ -19,10 +20,12 @@ import {
  * reviewed SDK manifests, not tool descriptions or a permissive permission test.
  * New tools/versions require explicit scope review before this allowlist grows. */
 const timelineManifests = new Map(
-  editingToolManifests()
+  [...editingToolManifests(), highlightToolManifest()]
     .filter(
       (m) =>
-        ["editing.trim-video", "editing.split-video"].includes(m.name) && m.version === "1.0.0",
+        ["editing.trim-video", "editing.split-video", "editing.select-highlights"].includes(
+          m.name,
+        ) && m.version === "1.0.0",
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );
