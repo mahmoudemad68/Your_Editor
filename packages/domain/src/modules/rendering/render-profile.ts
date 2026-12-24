@@ -56,7 +56,7 @@ export interface LoudnessTarget {
   readonly toleranceLu: number;
   readonly maxTruePeakDbtp: number;
 }
-const LOUDNESS_BOUNDS: Readonly<Record<keyof LoudnessTarget, readonly [number, number]>> = {
+export const LOUDNESS_BOUNDS: Readonly<Record<keyof LoudnessTarget, readonly [number, number]>> = {
   integratedLufs: [-36, -5],
   toleranceLu: [0.1, 5],
   maxTruePeakDbtp: [-9, 0],
