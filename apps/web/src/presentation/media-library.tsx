@@ -24,6 +24,7 @@ import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
 import { demoAddSampleVideoLabel } from "./media/media-language";
 import { useLibraryInspection } from "./media/inspection";
 import { MediaRequestQueue } from "./media/request-queue";
+import { readSignal, useOwedRead, useSilenceFallback } from "./media/silence";
 import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
 
 const PAGE_SIZE = 24;
@@ -51,7 +52,10 @@ export function spriteFrame(normalizedX: number, layout: SpriteLayout) {
   return { index, column: index % layout.columns, row: Math.floor(index / layout.columns) };
 }
 
-/** Durable snapshot on mount/upload/reconnect/Job state changes. One shared Project SSE. */
+/**
+ * Durable snapshot on mount/upload/reconnect/Job state changes, and after Job event silence
+ * while a source is still processing. One shared Project SSE.
+ */
 type MediaLibraryProps = {
   projectId: string;
   refreshToken?: number;
@@ -99,24 +103,63 @@ function ProjectMediaLibrary({
   const statusFilterRef = useRef<HTMLSelectElement>(null);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
-    requestRef.current?.abort();
-    const request = new AbortController();
-    requestRef.current = request;
-    try {
-      const result = await api.listMedia(projectId, { signal: request.signal });
-      if (request.signal.aborted) return;
-      if (result.ok) {
-        setItems(result.data);
-        setError(null);
-      } else {
-        if ([401, 403, 404].includes(result.status)) setItems(null);
-        setError(localizeWorkspaceMessage(result.message, language));
+  const readAgain = useRef(false);
+  const missedReads = useRef(0);
+  const [rowsOwed, rows] = useOwedRead();
+  const load = useCallback(
+    async (background = false) => {
+      if (background && requestRef.current) {
+        // The active read may predate the change that asked for this one.
+        readAgain.current = true;
+        return;
       }
-    } catch {
-      if (!request.signal.aborted) setError(copyText("The media library could not be reached."));
-    }
-  }, [api, projectId, language, copyText]);
+      readAgain.current = false;
+      requestRef.current?.abort();
+      const request = new AbortController();
+      requestRef.current = request;
+      const answered = rows.begin();
+      const fail = (message: string) => {
+        // One missed background read changes nothing for the reader; the next one follows.
+        if (background && ++missedReads.current < 2) return;
+        setError(message);
+      };
+      try {
+        const result = await api.listMedia(projectId, { signal: readSignal(request.signal) });
+        if (request.signal.aborted) return;
+        if (result.ok) {
+          missedReads.current = 0;
+          answered();
+          setItems(result.data);
+          setError(null);
+        } else {
+          const message = localizeWorkspaceMessage(result.message, language);
+          if ([401, 403, 404].includes(result.status)) {
+            answered();
+            setItems(null);
+            setError(message);
+          } else fail(message);
+        }
+      } catch {
+        if (!request.signal.aborted) fail(copyText("The media library could not be reached."));
+      } finally {
+        if (requestRef.current === request) {
+          requestRef.current = null;
+          if (readAgain.current && !request.signal.aborted) void load(true);
+        }
+      }
+    },
+    [api, projectId, language, copyText, rows],
+  );
+  const loadSilent = useCallback(() => load(true), [load]);
+  const loadRecovered = useCallback(() => {
+    // A row that still shows an earlier failure would not ask for another read by itself.
+    rows.owe();
+    void load(true);
+  }, [load, rows]);
+  const silence = useSilenceFallback(
+    !demo && (rowsOwed || Boolean(items?.some((item) => libraryStatus(item) === "Processing"))),
+    loadSilent,
+  );
   useEffect(() => {
     setItems(null);
     void load();
@@ -127,26 +170,44 @@ function ProjectMediaLibrary({
   }, [refreshToken, load]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let connection: object | null = {};
     const reconcile = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void load(), 200);
+      const current = connection;
+      timer = setTimeout(
+        () =>
+          void load().then(() => {
+            // Silence counts again once the read that follows a reconnect has ended.
+            if (current && current === connection) silence.opened();
+          }),
+        200,
+      );
     };
+    silence.opened();
     const stop = stream.subscribe(projectId, {
-      reconcile,
+      reconcile() {
+        connection = {};
+        reconcile();
+      },
+      interrupted() {
+        connection = null;
+        // The reconnect reads the rows, so a follow-up that was still waiting is not needed.
+        readAgain.current = false;
+        silence.interrupted();
+      },
       event: (event) => {
-        if (
-          event.kind === "state" &&
-          ["media.inspect", "media.derive"].includes(event.jobType) &&
-          ["Completed", "Failed", "Cancelled"].includes(event.status)
-        )
-          reconcile();
+        if (event.kind !== "state" || !["media.inspect", "media.derive"].includes(event.jobType))
+          return;
+        silence.news();
+        if (["Completed", "Failed", "Cancelled"].includes(event.status)) reconcile();
       },
     });
     return () => {
+      connection = null;
       clearTimeout(timer);
       stop();
     };
-  }, [stream, projectId, load]);
+  }, [stream, projectId, load, silence]);
   const {
     jobs,
     sampledIds,
@@ -155,7 +216,7 @@ function ProjectMediaLibrary({
     retry,
     retrying,
     error: inspectionError,
-  } = useLibraryInspection(projectId, jobApi, stream);
+  } = useLibraryInspection(projectId, jobApi, stream, loadRecovered);
   const lastStatuses = useRef(new Map<string, { label: string; sampled: boolean }>());
   const pendingChanges = useRef(
     new Map<string, { id: string; name: string | null; label: string }>(),
