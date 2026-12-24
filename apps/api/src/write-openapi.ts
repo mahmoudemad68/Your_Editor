@@ -127,7 +127,13 @@ async function main(): Promise<void> {
       async latest() {
         return null;
       },
+      async latestDerivation() {
+        return null;
+      },
       async retry() {
+        throw new Error("Document generation only.");
+      },
+      async retryDerivation() {
         throw new Error("Document generation only.");
       },
     },

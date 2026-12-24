@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { AgentRunApi, AgentRunEventStream } from "../agent-run-contract";
 import { agentRun, plannedRun, RUN_PROJECT, RUN_TIMELINE } from "../agent-run-test-fixture";
 import type { EditorApi } from "../editor-contract";
-import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { JobEventStream, MediaJobApi } from "../job-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 import { analysisFixture, ANALYSIS_MEDIA, ANALYSIS_PROJECT } from "../analysis-test-fixture";
@@ -62,13 +62,21 @@ function recordingTransports() {
     cancel: ok("editor.cancel", render),
     download: ok("editor.download", { previewUrl: "p", downloadUrl: "d", expiresInSeconds: 60 }),
   };
-  const jobs: JobStatusApi = {
+  const jobs: MediaJobApi = {
     snapshot: async () => {
       calls.push("jobs.snapshot");
       return null;
     },
     retry: async () => {
       calls.push("jobs.retry");
+      throw new Error("not used");
+    },
+    derivation: async () => {
+      calls.push("jobs.derivation");
+      return null;
+    },
+    retryDerivation: async () => {
+      calls.push("jobs.retryDerivation");
       throw new Error("not used");
     },
   };
@@ -238,6 +246,8 @@ test("demo identifiers are refused by every live port without a request", async 
   assert.deepEqual(await live.editor.download(PROJECT, "demo_job_1", signal()), refused);
   await assert.rejects(live.jobs.snapshot(demoProject, "demo_media_x_1", signal()));
   await assert.rejects(live.jobs.retry(demoProject, "demo_media_x_1", signal()));
+  await assert.rejects(live.jobs.derivation(PROJECT, "demo_media_x_1", signal()));
+  await assert.rejects(live.jobs.retryDerivation(demoProject, "demo_media_x_1", signal()));
   const unsubscribe = live.jobEvents.subscribe(demoProject, {
     event: () => undefined,
     reconcile: () => undefined,

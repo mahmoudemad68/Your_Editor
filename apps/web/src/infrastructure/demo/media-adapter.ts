@@ -1,5 +1,5 @@
 import type { DemoMediaState } from "./media-state";
-import type { InspectionJob, JobEventStream, JobStatusApi } from "../../job-contract";
+import type { DerivationJob, InspectionJob, JobEventStream, MediaJobApi } from "../../job-contract";
 import type { LibraryItem, MediaLibraryApi, MediaPreview } from "../../media-library-contract";
 import type { ApiResult } from "../../project-contract";
 import type { DemoFixture } from "./fixtures";
@@ -51,8 +51,8 @@ function abortError(): Error {
   return new DOMException("The operation was aborted.", "AbortError");
 }
 
-/** The demo runs no inspection jobs: sample media is already inspected. */
-export function createDemoJobStatusAdapter(runtime: DemoRuntime): JobStatusApi {
+/** The demo runs no media jobs: sample media is already inspected. */
+export function createDemoJobStatusAdapter(runtime: DemoRuntime): MediaJobApi {
   return {
     async snapshot(_projectId, _mediaId, signal): Promise<InspectionJob | null> {
       if (!(await runtime.wait(signal))) throw abortError();
@@ -61,6 +61,14 @@ export function createDemoJobStatusAdapter(runtime: DemoRuntime): JobStatusApi {
     async retry(_projectId, _mediaId, signal): Promise<InspectionJob> {
       if (!(await runtime.wait(signal))) throw abortError();
       throw new Error("The demo does not run inspection jobs.");
+    },
+    async derivation(_projectId, _mediaId, signal): Promise<DerivationJob | null> {
+      if (!(await runtime.wait(signal))) throw abortError();
+      return null;
+    },
+    async retryDerivation(_projectId, _mediaId, signal): Promise<DerivationJob> {
+      if (!(await runtime.wait(signal))) throw abortError();
+      throw new Error("The demo does not prepare previews.");
     },
   };
 }

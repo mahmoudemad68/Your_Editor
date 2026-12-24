@@ -13,7 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
-import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { JobEventStream, MediaJobApi } from "../job-contract";
 import { liveTransports } from "../live-transports-test-fixture";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
@@ -104,9 +104,13 @@ function liveWorkspace(
       options.listProjects ?? ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
   } as unknown as ProjectApi;
   const media: MediaLibraryApi = { listMedia: ok([]), getMediaPreview: ok({}) };
-  const jobs: JobStatusApi = {
+  const jobs: MediaJobApi = {
     snapshot: async () => null,
     retry: async () => {
+      throw new Error("not used");
+    },
+    derivation: async () => null,
+    retryDerivation: async () => {
       throw new Error("not used");
     },
   };
