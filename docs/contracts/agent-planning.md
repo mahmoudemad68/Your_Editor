@@ -452,8 +452,7 @@ such run could finish inside 120 seconds.
   Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
   tests establish no actual-media validity. Two highlight runs and two short-form runs go
   through the composition that agent-worker ships (`consumeControlledWorker`): one of each
-  completes and one is refused. A third short-form run covers cleanup. No test renders a
-  highlight or short-form cut from actual media. Linux CI additionally retains all
+  completes and one is refused. A third short-form run covers cleanup. Linux CI additionally retains all
   historical AgentRun/context authorization and recovery regressions.
 - Packaged conformance: `sh infra/scripts/verify-agent-provider.sh IMAGE` runs the
   same committed cases (only import locations change) against actual deployed
@@ -464,6 +463,9 @@ such run could finish inside 120 seconds.
   existing browser editor, plays/downloads the output, and independently checks
   H.264/AAC, 320x180, 25fps, 200 frames and eight seconds with FFprobe. The proposed
   plan is a declared replay fixture, not natural-language understanding.
+- Short-form cut from actual media: the same command then runs the
+  [prompt-to-reel journey](../testing/README.md#prompt-to-reel-journey). The packaged worker
+  turns one minute of speech into a captioned 45-second Reel with replies from a cassette.
 - Public CI evidence is allowlisted to the sanitized report, two screenshots and
   licensed sample MP4 under `.local/agent-loop-public/`. Private sessions, contexts,
   prompts, DB contents and raw provider data are never uploaded. A report's code
