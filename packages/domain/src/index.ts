@@ -3,6 +3,7 @@ export { instant } from "./kernel/clock.js";
 export type { Instant } from "./kernel/clock.js";
 export {
   agentRunId,
+  assetId,
   brandKitId,
   clipId,
   componentId,
@@ -23,6 +24,7 @@ export {
 } from "./kernel/id.js";
 export type {
   AgentRunId,
+  AssetId,
   BrandKitId,
   ClipId,
   ComponentId,
@@ -199,6 +201,16 @@ export type {
 } from "./modules/media/index.js";
 
 export * from "./modules/media/media-validation.js";
+export * from "./modules/assets/asset.js";
+export {
+  type AssetLicense,
+  assetLicense,
+  type LicenseKind,
+  requiresAttribution,
+  SPDX_LICENSE_IDS,
+  type SpdxLicenseId,
+} from "./modules/assets/asset-license.js";
+export * from "./modules/assets/asset-provider.js";
 export * from "./modules/assets/default-fonts.js";
 export * from "./modules/assets/font.js";
 export * from "./modules/assets/font-selection.js";
