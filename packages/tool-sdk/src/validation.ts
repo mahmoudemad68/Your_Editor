@@ -295,6 +295,8 @@ export function safeErrorCode(code: unknown): string {
     "invalid_output",
     "invalid_call",
     "denied",
+    // US-410: the tool is outside the creativity level of the run.
+    "creativity_denied",
     "budget_exceeded",
     "capacity_exceeded",
     "invalid_subject",

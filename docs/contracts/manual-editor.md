@@ -24,6 +24,8 @@ Routes under `/projects/:projectId`:
 - `POST /timelines/:timelineId/split`: hash, clip ID and `atUs`.
 - `/timelines/:timelineId/silence-removals`: silences proposed for review and cut only when
   the creator confirms them; see [Creator-reviewed silence removal](silence-review.md).
+- `/timelines/:timelineId/versions`, `/undo` and `/redo`: every saved state with its author, and the
+  way back to it; see [Timeline version history](timeline-versions.md).
 - `POST /timelines/:timelineId/render`: hash, stable `req_` request identity and an
   optional `profile` (`preview` or `final`, default `final`). Repeating a request
   identity with another profile is a conflict.

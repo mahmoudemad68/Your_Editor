@@ -17,7 +17,6 @@ import {
   registerCaptionTools,
   contentHash,
 } from "@editagent/tool-sdk";
-import { configurationHash } from "@editagent/analysis-core";
 import type { CaptionEditPort, CaptionEditRequest } from "../application/timeline-captions.js";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
@@ -85,30 +84,24 @@ export class PostgresCaptionEdits implements CaptionEditPort {
     await this.authorize(actor, project, timeline, false);
     const loaded = await this.store.load(project, timeline);
     if (!loaded.timeline.sources.some((s) => s.id === asset)) throw new ProjectNotFoundError();
-    const row = (
-      await this.pool.query<{ source_sha256: string; document: unknown }>(
-        "SELECT source_sha256,document FROM media_analyses WHERE project_id=$1 AND media_asset_id=$2",
-        [project, asset],
-      )
-    ).rows[0];
-    if (!row) throw new TimelineConflict();
-    // The value of contentHash without its 1 MiB limit, which ten minutes of video pass.
-    const analysisSha256 = configurationHash(row.document);
+    let evidence;
     try {
-      const { words } = await new PostgresCaptionEvidence(this.pool).read(
+      evidence = await new PostgresCaptionEvidence(this.pool).current(
         project,
         asset,
-        row.source_sha256,
-        analysisSha256,
         new AbortController().signal,
       );
-      if (!words.length) throw new TimelineConflict();
+      if (!evidence.words.length) throw new TimelineConflict();
     } catch (error) {
       if (error instanceof DatabaseUnavailable) throw error;
       throw new TimelineConflict();
     }
     await this.authorize(actor, project, timeline, false);
-    return { assetId: asset, sourceSha256: row.source_sha256, analysisSha256 };
+    return {
+      assetId: asset,
+      sourceSha256: evidence.sourceSha256,
+      analysisSha256: evidence.documentSha256,
+    };
   }
   private async locked(
     client: PoolClient,

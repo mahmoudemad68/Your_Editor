@@ -1,8 +1,8 @@
 /** One 10 s, 25 fps clip with measured silences around three words. Shared by the silence tests. */
 import { Timeline, createUuidV7, type TimelineSnapshot } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import { contentHash } from "@editagent/tool-sdk";
-import { analysisHash, type SilenceEvidence } from "../application/silence-review.js";
+import { analysisDocumentHash, contentHash } from "@editagent/tool-sdk";
+import { type SilenceEvidence } from "../application/silence-review.js";
 import type { StoredTimeline } from "../application/timeline-editor.js";
 
 export const SOURCE_SHA = "a".repeat(64);
@@ -186,7 +186,7 @@ function longRanges(seconds: number) {
 }
 export function silenceEvidence(options: SilenceDocumentOptions): SilenceEvidence {
   const document = silenceDocument(options);
-  return { document, sourceSha256: SOURCE_SHA, analysisSha256: analysisHash(document) };
+  return { document, sourceSha256: SOURCE_SHA, analysisSha256: analysisDocumentHash(document) };
 }
 
 export const CLIP = fixtureId(10);

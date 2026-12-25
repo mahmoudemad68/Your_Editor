@@ -7,7 +7,6 @@
 import {
   ACOUSTIC_SILENCE_PRODUCER,
   SILENCE_WORD_PADDING_US,
-  configurationHash,
   type AnalysisDocument,
 } from "@editagent/analysis-core";
 import {
@@ -48,13 +47,6 @@ export class SilenceReviewConflict extends Error {
   }
 }
 
-/**
- * Pins a review to one stored analysis. It is the value `contentHash` gives, without its 1 MiB and
- * 100,000 value limits: the document is written by our own workers, its schema bounds it, and the
- * audio measurements alone pass 1 MiB before 15 minutes. Validate the document first.
- */
-export const analysisHash = (document: unknown): string => configurationHash(document);
-
 interface Span {
   readonly startUs: bigint;
   readonly endUs: bigint;
@@ -62,7 +54,7 @@ interface Span {
 export interface SilenceEvidence {
   readonly document: AnalysisDocument;
   readonly sourceSha256: string;
-  /** Hash of the stored document, as every other pinned analysis uses it. */
+  /** Pin of the stored document, the same one that captions and agent runs use for it. */
   readonly analysisSha256: string;
 }
 export interface ProposedSilenceCut {

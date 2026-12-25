@@ -16,6 +16,7 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
+import { requireToolForLevel, type CreativityLevel } from "./creativity-policy.js";
 import { REVIEWED_TOOLS, argumentReferences, requireReviewedTool } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
@@ -175,15 +176,18 @@ export class ToolExecutor {
   }
   /** Trusted durable coordinators persist this identity BEFORE calling. The audit
    * primary key admits it once; a duplicate/unknown outcome never reruns a tool.
-   * This identity is deliberately not part of the public ToolCall input contract. */
+   * This identity is deliberately not part of the public ToolCall input contract.
+   * `creativity` is the level of the agent run that makes the call, from its durable record. The
+   * run guard always passes it. A call that a person makes belongs to no run and has none. */
   async executeWithIdentity(
     id: string,
     call: ToolCall,
     signal?: AbortSignal,
+    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     try {
       checkedId(id);
-      return await this.executeOwned(call, signal, id);
+      return await this.executeOwned(call, signal, id, creativity);
     } catch (error) {
       if (error instanceof ToolError) throw error;
       throw new ToolError("audit_recovery_failed");
@@ -193,6 +197,7 @@ export class ToolExecutor {
     call: ToolCall,
     signal?: AbortSignal,
     identity?: string,
+    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     const id = identity ?? createUuidV7(Date.now(), randomBytes(10));
     let malformed = false;
@@ -284,6 +289,7 @@ export class ToolExecutor {
         throw new ToolError("denied");
       const tool = this.registry.lookup(call.name, call.version);
       requireReviewedTool(this.registry, tool);
+      if (creativity !== undefined) requireToolForLevel(creativity, tool.manifest.name);
       timeout = setTimeout(
         () => controller.abort(new ToolError("timed_out")),
         Math.max(0, startedAtMs + tool.manifest.timeoutMs - Date.now()),

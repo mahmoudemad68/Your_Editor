@@ -1,5 +1,6 @@
 import { executablePath } from "./config.js";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { open, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,8 +40,14 @@ export class SandboxedMediaValidator implements MediaValidator {
     readonly policy: ValidationPolicy,
     private readonly ffmpeg: string,
     private readonly ffprobe: string,
+    /** "audio" accepts files with audio streams only, for the asset registry. */
+    private readonly content: "video" | "audio" = "video",
   ) {
-    this.policySignature = validationPolicySignature(policy);
+    const signature = validationPolicySignature(policy);
+    this.policySignature =
+      content === "video"
+        ? signature
+        : createHash("sha256").update(`${signature}:audio-only`).digest("hex");
     this.maxBytes = policy.maxBytes;
   }
   async validate(
@@ -103,7 +110,7 @@ export class SandboxedMediaValidator implements MediaValidator {
     } catch {
       throw new MediaRejected("invalid_metadata");
     }
-    validateMetadata(document, size, this.policy, demuxer);
+    validateMetadata(document, size, this.policy, demuxer, this.content);
     let result: ProbeResult;
     try {
       result = mapFfprobeDocument(document);
@@ -117,23 +124,26 @@ export class SandboxedMediaValidator implements MediaValidator {
     try {
       await writeFile(output, "", { mode: 0o600, flag: "wx" });
       try {
-        await new FfmpegExecutor().execute(buildSandboxDecodeArgs(filePath, output, demuxer), {
-          executable: await executablePath(this.ffmpeg),
-          signal,
-          timeoutMs: this.policy.decodeTimeoutMs,
-          processGroup: "supervised",
-          sandbox: {
-            executable: SANDBOX_PATH,
-            prefix: [
-              String(this.policy.cpuSeconds),
-              String(this.policy.memoryBytes),
-              String(this.policy.decodeOutputBytes),
-              filePath,
-              output,
-            ],
-            env: { LANG: "C", LC_ALL: "C", OMP_NUM_THREADS: "2", MALLOC_ARENA_MAX: "2" },
+        await new FfmpegExecutor().execute(
+          buildSandboxDecodeArgs(filePath, output, demuxer, this.content),
+          {
+            executable: await executablePath(this.ffmpeg),
+            signal,
+            timeoutMs: this.policy.decodeTimeoutMs,
+            processGroup: "supervised",
+            sandbox: {
+              executable: SANDBOX_PATH,
+              prefix: [
+                String(this.policy.cpuSeconds),
+                String(this.policy.memoryBytes),
+                String(this.policy.decodeOutputBytes),
+                filePath,
+                output,
+              ],
+              env: { LANG: "C", LC_ALL: "C", OMP_NUM_THREADS: "2", MALLOC_ARENA_MAX: "2" },
+            },
           },
-        });
+        );
       } catch (error) {
         if (signal.aborted) throw signal.reason;
         if (
@@ -330,6 +340,7 @@ export function validateMetadata(
   bytes: number,
   policy: ValidationPolicy,
   demuxer: "mov" | "matroska",
+  content: "video" | "audio" = "video",
 ): void {
   if (typeof value !== "object" || value === null) throw new MediaRejected("invalid_metadata");
   const raw = value as { format?: Record<string, unknown>; streams?: Record<string, unknown>[] };
@@ -355,6 +366,7 @@ export function validateMetadata(
     const codec = s["codec_name"],
       type = s["codec_type"];
     if (type === "video") {
+      if (content === "audio") throw new MediaRejected("unsupported_codec");
       video = true;
       if (!(VIDEO_CODECS as readonly unknown[]).includes(codec))
         throw new MediaRejected("unsupported_codec");
@@ -410,7 +422,7 @@ export function validateMetadata(
       bitrate = Math.max(bitrate, v);
     }
   }
-  if (!video) throw new MediaRejected("unsupported_codec");
+  if (!video && content === "video") throw new MediaRejected("unsupported_codec");
   if (format["bit_rate"] !== undefined) {
     const v = Number(format["bit_rate"]);
     if (!Number.isFinite(v) || v < 0) throw new MediaRejected("invalid_metadata");

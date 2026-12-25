@@ -11,6 +11,8 @@ import {
   packagedPrompts,
   loadPromptDirectory,
   isolatedJson,
+  creativityPrompt,
+  type PromptMetadata,
 } from "./prompts.js";
 const template = readFileSync(path.join(__dirname, "prompts/agent-context@1.0.0.prompt"), "utf8");
 test("registry pins versions and every rendering returns immutable exact provenance", () => {
@@ -175,5 +177,43 @@ test("QA84-F2: bilingual and emoji file/string hashes are byte-exact and immutab
     );
   } finally {
     rmSync(dir, { recursive: true });
+  }
+});
+
+test("US-410: each level has its own variant of every run prompt, and it differs only by its rules", () => {
+  const prompts = packagedPrompts();
+  const parts = (id: string, version: string) => {
+    const [, metadata, body] = readFileSync(
+      path.join(__dirname, `prompts/${id}@${version}.prompt`),
+      "utf8",
+    ).split("---\n");
+    return { metadata: JSON.parse(metadata!) as PromptMetadata, body: body! };
+  };
+  for (const [id, version, levels] of [
+    ["agent-plan", "1.0.0", ["conservative", "creative"]],
+    ["agent-plan", "1.1.0", ["conservative", "creative"]],
+    ["highlight-score", "1.0.0", ["conservative", "creative"]],
+    // A Conservative short-form run stops before it needs a prompt.
+    ["short-form", "1.0.0", ["creative"]],
+  ] as const) {
+    assert.deepEqual(creativityPrompt({ id, version }, "balanced"), { id, version });
+    for (const level of levels) {
+      const pin = creativityPrompt({ id, version }, level),
+        base = parts(id, version),
+        variant = parts(pin.id, pin.version);
+      assert.equal(pin.version, version);
+      assert.ok(variant.body.startsWith(base.body));
+      const rules = variant.body.slice(base.body.length).trim();
+      assert.match(rules, level === "creative" ? /^Creative rules: / : /^Conservative rules: /);
+      assert.deepEqual(variant.metadata.variables.creativity!.values, [level]);
+      const template = prompts.load(pin.id, pin.version);
+      assert.equal(
+        template.render({ request: "x", creativity: level }).provenance.promptId,
+        pin.id,
+      );
+      assert.throws(() => template.render({ request: "x", creativity: "balanced" }), {
+        code: "invalid_variables",
+      });
+    }
   }
 });

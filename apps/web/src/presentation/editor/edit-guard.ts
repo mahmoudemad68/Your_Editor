@@ -35,6 +35,8 @@ export interface EditGuardState {
   running: boolean;
   /** A caption change is being saved. */
   captionSaving: boolean;
+  /** The trim fields hold values that are not saved. A silence edit moves the clip and resets them. */
+  trimDraft?: boolean;
   /** Any other request is in flight (an edit, a reload, undo/redo, render, cancel). */
   busy: boolean;
 }
@@ -47,6 +49,8 @@ export const GUARD_REASON = {
   running: "An export is rendering. Wait for it to finish, or cancel it, before editing.",
   caption: "A caption change is being saved. Wait for it to finish.",
   busy: "Wait for the current operation to finish.",
+  trimDraft:
+    "You have an unsaved trim draft that this edit would discard. Apply the trim in the Inspector, or restore its saved values, first.",
 } as const;
 
 const SAVES = new Set<EditIntent>([
@@ -86,5 +90,6 @@ export function editBlockReason(intent: EditIntent, state: EditGuardState): stri
     return GUARD_REASON.running;
   if (state.captionSaving) return GUARD_REASON.caption;
   if (state.busy) return GUARD_REASON.busy;
+  if (state.trimDraft && intent === "silence") return GUARD_REASON.trimDraft;
   return null;
 }
