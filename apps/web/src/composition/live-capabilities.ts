@@ -1,7 +1,12 @@
 import type { parseMediaAnalysis } from "@editagent/schemas";
 import type { AgentRunApi, AgentRunEventStream, AgentRunRecord } from "../agent-run-contract";
 import { agentRunStatus, type AgentPort, type AgentRunView } from "../contracts/agent-port";
-import type { AnalysisOverview, AnalysisPort, TranscriptView } from "../contracts/analysis-port";
+import type {
+  AnalysisOverview,
+  AnalysisPort,
+  SilenceMeasurement,
+  TranscriptView,
+} from "../contracts/analysis-port";
 import type { AssetsPort } from "../contracts/assets-port";
 import type { WorkspaceCapabilities } from "../contracts/capabilities";
 import {
@@ -188,6 +193,14 @@ function transcriptView(document: ReturnType<typeof parseMediaAnalysis>): Transc
   };
 }
 
+/** The API stores the audio section only when both the audio and the speech job have ended. */
+function silenceMeasurement(document: ReturnType<typeof parseMediaAnalysis>): SilenceMeasurement {
+  const section = document.sections.audio;
+  if (section.status === "not_available") return "pending";
+  // A completed section without this field says nothing about silence.
+  return section.status === "completed" && section.data.silence ? "measured" : "unavailable";
+}
+
 function liveAnalysis(transports: LiveTransports): AnalysisPort {
   return {
     availability: { readOverview: AVAILABLE, requestRetry: off("NO_WEB_ROUTE") },
@@ -205,6 +218,7 @@ function liveAnalysis(transports: LiveTransports): AnalysisPort {
           mediaAssetId: document.mediaAssetId,
           sourceSha256: document.source.sha256,
           transcript: transcriptView(document),
+          silence: silenceMeasurement(document),
           ...(document.sections.audio.status === "completed" &&
           document.sections.audio.data.waveformPeaks?.length
             ? { waveformPeaks: document.sections.audio.data.waveformPeaks }
