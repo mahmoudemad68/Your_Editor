@@ -12,7 +12,13 @@ import {
 } from "@editagent/domain";
 import { TimelineConflict, TimelineEditor } from "./timeline-editor.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
-import { RenderValidationV1Schema } from "@editagent/schemas";
+import {
+  ContactSheetManifestV1Schema,
+  contactSheetKeys,
+  MAX_CONTACT_SHEET_MANIFEST_BYTES,
+  RenderValidationV1Schema,
+  type ContactSheetsResponse,
+} from "@editagent/schemas";
 
 export interface TimelineRenderSnapshot {
   readonly jobId: string;
@@ -134,5 +140,40 @@ export class TimelineExports {
     ]);
     await this.access(actor, project, false);
     return { previewUrl: preview.url, downloadUrl: download.url, expiresInSeconds: 60 };
+  }
+
+  /** Conflict also covers a completed render without sheets, such as one from before US-420. */
+  async contactSheets(
+    actor: UserId,
+    project: ProjectId,
+    id: string,
+  ): Promise<ContactSheetsResponse> {
+    await this.access(actor, project, false);
+    const result = await this.jobs.read(project, id);
+    if (!result) throw new ProjectNotFoundError();
+    if (result.job.status !== "Completed" || !result.outputKey) throw new TimelineConflict();
+    const keys = contactSheetKeys(result.outputKey),
+      found = await this.objects.stat(keys.manifest);
+    if (!found || found.byteSize > BigInt(MAX_CONTACT_SHEET_MANIFEST_BYTES))
+      throw new TimelineConflict();
+    const manifest = ContactSheetManifestV1Schema.parse(
+      JSON.parse(Buffer.from(await this.objects.get(keys.manifest)).toString("utf8")),
+    );
+    if (manifest.jobId !== id) throw new TimelineConflict();
+    const { sheets, ...shared } = manifest,
+      links = await Promise.all(
+        sheets.map((_, index) => this.objects.presignGet(keys.sheet(index), 60)),
+      );
+    await this.access(actor, project, false);
+    return {
+      ...shared,
+      expiresInSeconds: 60,
+      sheets: sheets.map(({ width, height, frames }, index) => ({
+        url: links[index]!.url,
+        width,
+        height,
+        frames,
+      })),
+    };
   }
 }

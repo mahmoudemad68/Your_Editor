@@ -35,6 +35,8 @@ Routes under `/projects/:projectId`:
 - `POST /exports/:jobId/cancel`: the existing cancellation lifecycle.
 - `GET /exports/:jobId/download`: authenticated, 60-second preview/download links
   for a Completed project-owned render. Membership is rechecked after signing.
+- `GET /exports/:jobId/contact-sheets`: the frames around each cut of a Completed
+  render as pictures, with the same access rules; see [Contact sheets](contact-sheets.md).
 
 Caller identity comes from the existing session middleware. Cookie mutations
 retain CSRF enforcement. The BFF forwards only cookies, CSRF and correlation to

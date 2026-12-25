@@ -19,6 +19,7 @@ import { InMemoryMediaAssetRepository } from "./in-memory-media-repository.js";
 import { GetMediaDetails } from "./media-details.js";
 import { MemoryObjectStorage } from "./memory-object-storage.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
+import { contactSheetKeys, type ContactSheetManifestV1 } from "@editagent/schemas";
 
 const id = (n: number) => `018f6b6e-7c3a-7000-8000-${String(n).padStart(12, "0")}`;
 const OWNER = userId(id(1)),
@@ -196,6 +197,109 @@ test("validation receipts require current membership, matching job, completion a
   };
   await assert.rejects(f.exports.validation(VIEWER, PROJECT, id(6)), ProjectNotFoundError);
   assert.equal(f.signs(), 0);
+});
+
+test("contact sheets follow the download rules and expose links instead of storage identities", async () => {
+  const f = await fixture(),
+    renderKey = `renders/${"a".repeat(64)}/${PROJECT}/${id(6)}.mp4`,
+    keys = contactSheetKeys(renderKey),
+    storage = new MemoryObjectStorage(),
+    signed: string[] = [];
+  let status: JobStatus = "Completed",
+    afterSign = async () => {};
+  storage.presignGet = async (key: string, ttl?: number) => {
+    assert.equal(ttl, 60);
+    const n = signed.push(key);
+    await afterSign();
+    return { url: `https://storage.test/${n}` };
+  };
+  const exports = new TimelineExports(
+    f.projects,
+    f.editor,
+    {
+      ...f.jobs,
+      async read(project, job) {
+        const row = await f.jobs.read(project, job);
+        return row
+          ? {
+              job: { ...row.job, status },
+              outputKey: status === "Completed" ? renderKey : null,
+            }
+          : null;
+      },
+    },
+    storage,
+    async () => {
+      throw new Error("Not a download");
+    },
+  );
+  const frames: ContactSheetManifestV1["sheets"][number]["frames"] = [
+    {
+      frame: 29,
+      timeUs: "966667",
+      column: 0,
+      row: 0,
+      reasons: [{ kind: "cut", cut: 1, side: "before", cutUs: "1000000" }],
+    },
+  ];
+  const { sheets, ...shared }: ContactSheetManifestV1 = {
+    schemaVersion: "1.0.0",
+    jobId: id(6),
+    renderSha256: "b".repeat(64),
+    totalFrames: 60,
+    intervalUs: "5000000",
+    cutPoints: 1,
+    omittedCutPoints: 0,
+    omittedComponents: 0,
+    cell: { width: 320, pictureHeight: 180, labelHeight: 36 },
+    sheets: [1, 2].map(() => ({
+      width: 1280,
+      height: 216,
+      frames,
+      sha256: "c".repeat(64),
+      byteSize: 10,
+    })),
+  };
+  const store = (value: unknown) =>
+    storage.put(keys.manifest, Buffer.from(JSON.stringify(value)), "application/json", "");
+  const read = (actor = OWNER, job = id(6)) => exports.contactSheets(actor, PROJECT, job);
+
+  // A render without sheets, for example one that was made before they existed.
+  await assert.rejects(read(), TimelineConflict);
+  await store({ ...shared, sheets });
+  assert.deepEqual(await read(VIEWER), {
+    ...shared,
+    expiresInSeconds: 60,
+    sheets: [1, 2].map((n) => ({
+      url: `https://storage.test/${n}`,
+      width: 1280,
+      height: 216,
+      frames,
+    })),
+  });
+  assert.deepEqual(signed, [keys.sheet(0), keys.sheet(1)]);
+
+  await assert.rejects(read(STRANGER), ProjectNotFoundError);
+  await assert.rejects(read(OWNER, id(7)), ProjectNotFoundError);
+  for (status of ["Queued", "Running", "Retrying", "Failed", "Cancelled"] as const)
+    await assert.rejects(read(), TimelineConflict);
+  status = "Completed";
+  await store({ ...shared, jobId: id(7), sheets });
+  await assert.rejects(read(), TimelineConflict);
+  await store({ ...shared, sheets, storageKey: "private" });
+  await assert.rejects(read());
+  assert.equal(signed.length, 2);
+
+  await store({ ...shared, sheets });
+  afterSign = async () => {
+    afterSign = async () => {};
+    const loaded = (await f.projects.findById(PROJECT))!;
+    await f.projects.save(
+      loaded.project.revokeMembership(OWNER, VIEWER, instant(4n)),
+      loaded.revision,
+    );
+  };
+  await assert.rejects(read(VIEWER), ProjectNotFoundError);
 });
 
 test("only closed output codes become a public failure reason", () => {
