@@ -486,7 +486,17 @@ export function world(options: Options = {}, saved = persisted()) {
   };
   // The production reader, over the one row that its query would find.
   const stored = new PostgresCaptionEvidence({
-    query: async () => ({ rows: [{ document, duration: durationUs }] }),
+    query: async () => ({
+      rows: [
+        {
+          document: JSON.stringify(document),
+          document_sha256: null,
+          document_text_sha256: null,
+          source_sha256: sha,
+          duration: durationUs,
+        },
+      ],
+    }),
   } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]);
   const evidence: CaptionEvidenceReader = {
     async read(projectId, assetId, source, documentSha, signal) {

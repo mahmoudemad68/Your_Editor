@@ -24,4 +24,9 @@ export * from "./audio-tools.js";
 export * from "./font-tools.js";
 export * from "./zoom-tool.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
+export {
+  STORED_ANALYSIS_COLUMNS,
+  storedAnalysis,
+  type StoredAnalysisRow,
+} from "./infrastructure/stored-analysis.js";
 export { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";

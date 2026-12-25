@@ -119,6 +119,9 @@ tracks. The unchanged Tool SDK additionally bounds serialized command size to
 65,536 characters and canonical JSON to 1 MiB; oversized tool requests fail.
 The stored analysis is not a tool request. Its pin, `analysisSha256`, is the SHA-256 of its
 canonical JSON without that size limit, so sources up to the 30 minute media limit can be captioned.
+A request uses the pin that was
+[recorded when the analysis was written](media-analysis.md#recorded-document-hash), and the source
+route reads the analysis once.
 
 The caption tool works around two of these limits before it fails. A word wider than a
 line is split into parts of similar length at grapheme boundaries, and the parts share the
