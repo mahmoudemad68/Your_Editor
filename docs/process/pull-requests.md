@@ -16,7 +16,7 @@ Every pull request targeting `main` runs the [CI workflow](../../.github/workflo
 
 - `repository checks` runs the monorepo commands below, then `pnpm asr:container`.
 - `real ASR` runs the real-inference tests in six shards.
-- `real production render` runs `pnpm render:test --graduation-demo` on its own runner and uploads the audited `render-evidence` artifact.
+- `real production render` runs `pnpm render:test --graduation-demo` on its own runner and uploads the audited `render-evidence` artifact. Its last step is the [silence review journey](../testing/README.md#silence-review-journey).
 
 The `repository checks` job calls the monorepo commands:
 
