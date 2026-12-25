@@ -37,6 +37,17 @@ export function checkedRenderBudget(ms: number): number {
     throw new AgentError("invalid_input");
   return ms;
 }
+/** Runs that one worker handles at the same time. A run that waits for its render keeps its place,
+ * so a further run starts late only when this many are at work. */
+export const AGENT_RUN_CONCURRENCY = 4;
+/** Each run can hold two connections while it asks for its render: the transaction, and a heartbeat
+ * that waits for its row. The publisher needs one, and one must stay free for the queries inside
+ * those transactions. A smaller pool could stop every run. */
+export function checkedRunConcurrency(runs: number, poolSize: number): number {
+  if (!Number.isSafeInteger(runs) || runs < 1 || 2 * runs + 2 > poolSize)
+    throw new AgentError("invalid_input");
+  return runs;
+}
 export const AGENT_MAX_STEPS = 64;
 export class AgentError extends Error {
   constructor(readonly code: "not_found" | "forbidden" | "invalid_input" | "conflict" | "fenced") {
