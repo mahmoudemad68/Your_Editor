@@ -444,7 +444,7 @@ test("reviewed silence removal is reachable only through the authenticated API",
       .filter((file) => !file.startsWith("apps/web/")),
     [
       "apps/api/src/infrastructure/postgres-silence-edits.ts",
-      // US-417: undo and redo of the creator's own edit, which update its receipt.
+      // US-417: undo, redo and restore over the creator's own edit, which update its receipt.
       "apps/api/src/infrastructure/postgres-timeline-versions.ts",
       "apps/api/src/presentation/timeline-silence.controller.ts",
     ],

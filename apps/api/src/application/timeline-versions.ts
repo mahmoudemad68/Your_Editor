@@ -27,10 +27,13 @@ export interface TimelineVersion {
   readonly stateSha256: string;
   readonly createdAt: string;
 }
-/** The edit that an undo would revert or a redo would repeat. */
+/** The change that an undo or a redo would make. */
 export interface TimelineStep {
-  /** Caption and reviewed silence edits are personal: only this user may undo or redo them. */
-  readonly ownedBy: string | null;
+  /**
+   * The authors of the personal edits (captions and reviewed silence removals) that it would revert
+   * or repeat. Only the author of all of them may make it.
+   */
+  readonly authors: readonly string[];
 }
 export interface TimelineHistory {
   readonly stateSha256: string;
@@ -60,7 +63,8 @@ export interface TimelineVersionPort {
   /**
    * One transaction: locks the timeline and the actor's Owner/Editor membership, compares the
    * expected state and saves the target state as a new version. A restore of the state that is
-   * already current saves nothing.
+   * already current saves nothing. A move that would revert or repeat a personal edit of another user
+   * is refused. The receipts of the actor's own personal edits follow the timeline.
    */
   move(
     actor: UserId,
@@ -107,7 +111,7 @@ export class TimelineVersions {
     if (!history) throw new ProjectNotFoundError();
     const canEdit = await this.access(actor, project, false),
       allowed = (step: TimelineStep | null) =>
-        canEdit && step !== null && (step.ownedBy === null || step.ownedBy === actor);
+        canEdit && step !== null && step.authors.every((author) => author === actor);
     return {
       stateSha256: history.stateSha256,
       currentVersion: history.currentVersion,

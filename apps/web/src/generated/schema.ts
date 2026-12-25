@@ -5075,7 +5075,7 @@ export interface operations {
           "application/json": components["schemas"]["MovedTimelineDto"];
         };
       };
-      /** @description The timeline changed. */
+      /** @description The timeline changed, or a closed `code`: not_undoable, not_redoable. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -5084,6 +5084,8 @@ export interface operations {
           "application/json": {
             /** @enum {integer} */
             statusCode: 409;
+            /** @enum {string} */
+            code?: "not_undoable" | "not_redoable";
             message: string;
           };
         };

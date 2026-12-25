@@ -17,6 +17,7 @@ import {
   mediaAssetId,
   projectId,
   replay,
+  restoreCommand,
   userId,
   type EditCommand,
   type UserId,
@@ -96,6 +97,41 @@ const addProject = (pool: Pool, id: string) =>
   pool.query(
     "INSERT INTO projects(id,name,created_at,updated_at) VALUES($1,'versions fixture',1,1)",
     [id],
+  );
+
+type World = Awaited<ReturnType<typeof world>>;
+/** The Editor confirms the second proposed silence of `clip`. */
+async function confirmSilence(w: World, route: string, clip: string): Promise<Applied> {
+  const proposal = await w.answer<Proposal>(
+    await w.get(`${route}/silence-removals/proposal?clipId=${clip}`, w.editor),
+  );
+  return w.answer<Applied>(
+    await w.post(
+      `${route}/silence-removals`,
+      {
+        requestId: newId(),
+        stateSha256: proposal.stateSha256,
+        analysisSha256: proposal.analysisSha256,
+        clipId: clip,
+        paddingUs: proposal.paddingUs,
+        confirmedIds: [proposal.cuts[1]!.id],
+      },
+      w.editor,
+    ),
+  );
+}
+const addCaption = (w: World, route: string, stateSha256: string, actor: UserId) =>
+  w.post(
+    `${route}/captions`,
+    {
+      stateSha256,
+      requestId: newId(),
+      assetId: w.source,
+      sourceSha256: SOURCE_SHA,
+      analysisSha256: w.analysisSha256,
+      style: DEFAULT_CAPTION_STYLE,
+    },
+    actor,
   );
 
 /** The real routes and adapters, one validated video, and its analysis with words and silences. */
@@ -281,39 +317,9 @@ test(
           ).rows[0]!;
 
         // 2: a caption and 3: a reviewed silence removal, both by the Editor.
-        await answer(
-          await post(
-            `${route}/captions`,
-            {
-              stateSha256: created.stateSha256,
-              requestId: newId(),
-              assetId: source,
-              sourceSha256: SOURCE_SHA,
-              analysisSha256: w.analysisSha256,
-              style: DEFAULT_CAPTION_STYLE,
-            },
-            editor,
-          ),
-          201,
-        );
+        await answer(await addCaption(w, route, created.stateSha256, editor), 201);
         const clip = created.timeline.tracks[0]!.clips[0]!.id,
-          proposal = await answer<Proposal>(
-            await get(`${route}/silence-removals/proposal?clipId=${clip}`, editor),
-          ),
-          silence = await answer<Applied>(
-            await post(
-              `${route}/silence-removals`,
-              {
-                requestId: newId(),
-                stateSha256: proposal.stateSha256,
-                analysisSha256: proposal.analysisSha256,
-                clipId: clip,
-                paddingUs: proposal.paddingUs,
-                confirmedIds: [proposal.cuts[1]!.id],
-              },
-              editor,
-            ),
-          );
+          silence = await confirmSilence(w, route, clip);
         // 4: a split by the Owner.
         const split = await answer<EditorView>(
           await post(
@@ -571,25 +577,24 @@ test(
         // Restore is a new version. It ends the redo branch, and it can be undone itself.
         await undone(owner, 5);
         const count = (await history(owner)).currentVersion,
-          restored = await answer<Moved>(await move("versions/2/restore", owner));
+          restored = await answer<Moved>(await move("versions/3/restore", owner));
         assert.equal(restored.version, count + 1);
-        assert.deepEqual(await current(), await stored(2));
+        assert.deepEqual(await current(), await stored(3));
         seen = await history(owner);
         assert.deepEqual(
           [seen.currentVersion, seen.versions[0]!.kind, seen.versions[0]!.sourceVersion],
-          [count + 1, "restore", 2],
+          [count + 1, "restore", 3],
         );
         assert.deepEqual([seen.canUndo, seen.canRedo], [true, false]);
         // The state that is already current saves nothing.
-        const same = await answer<Moved>(await move("versions/2/restore", owner));
+        const same = await answer<Moved>(await move("versions/3/restore", owner));
         assert.equal(same.version, count + 1);
         assert.equal((await history(owner)).currentVersion, count + 1);
         await undone(owner, 5);
-        await redone(owner, 2);
+        await redone(owner, 3);
 
         // The silence route accepts the restored result of its edit, although the edit is not on
         // top of the undo stack now. The state returns as a change of its own.
-        await answer(await move("versions/3/restore", owner));
         await personal(editor);
         assert.deepEqual(await current(), await stored(2));
         seen = await history(editor);
@@ -597,8 +602,9 @@ test(
         assert.deepEqual(await stored(seen.versions[0]!.sourceVersion!), await stored(2));
         await undone(editor, 3);
 
-        // A new edit after an undo ends the redo branch.
-        assert.equal((await history(owner)).canRedo, true);
+        // A new edit after an undo ends the redo branch. This redo would withdraw the Editor's cut.
+        assert.equal((await history(owner)).canRedo, false);
+        assert.equal((await history(editor)).canRedo, true);
         const fresh = await w.store.load(project, timeline);
         await answer(
           await post(
@@ -690,4 +696,210 @@ test(
         await rm(older, { recursive: true, force: true });
       }
     }),
+);
+
+test(
+  "no undo, redo or restore reverts or repeats another user's personal edit (QA-208-1)",
+  { timeout: 120_000 },
+  () =>
+    withDatabase("personal", async (pool) => {
+      const w = await world(pool);
+      try {
+        const { owner, editor, project, source, get, post, answer } = w;
+        const created = await answer<EditorView>(
+            await post(`/${project}/timelines`, { mediaAssetId: source }, owner),
+            201,
+          ),
+          timeline = created.timeline.id,
+          route = `/${project}/timelines/${timeline}`,
+          clip = created.timeline.tracks[0]!.clips[0]!.id;
+        const load = () => w.store.load(project, timeline);
+        const receipts = async () =>
+          (
+            await pool.query<{ kind: string; status: string; undone_at: Date | null }>(
+              `SELECT 'caption' AS kind,status,NULL::timestamptz AS undone_at
+                 FROM editing_caption_commands WHERE timeline_id=$1
+               UNION ALL SELECT 'silence',status,undone_at
+                 FROM editing_silence_commands WHERE timeline_id=$1 ORDER BY kind`,
+              [timeline],
+            )
+          ).rows;
+        /** The receipts say what the timeline shows: the caption track and the shorter duration. */
+        const consistent = async () => {
+          const shown = (await load()).timeline.toSnapshot(),
+            effect: Record<string, boolean> = {
+              caption: (shown.captionsV1 ?? []).length > 0,
+              silence: shown.composition.durationUs !== "10000000",
+            };
+          for (const { kind, status, undone_at } of await receipts()) {
+            assert.equal(status, effect[kind] ? "committed" : "undone", kind);
+            if (kind === "silence") assert.equal(undone_at !== null, status === "undone");
+          }
+        };
+        type Kind = "undo" | "redo" | `versions/${number}/restore`;
+        const move = async (kind: Kind, actor: UserId) =>
+          post(`${route}/${kind}`, { stateSha256: (await load()).stateSha256 }, actor);
+        const moved = async (kind: Kind, actor: UserId) => {
+          const { version } = await answer<Moved>(await move(kind, actor));
+          await consistent();
+          return version;
+        };
+        const everything = async () => [
+          await load(),
+          await receipts(),
+          (
+            await pool.query(
+              "SELECT count(*) FROM editing_timeline_versions WHERE timeline_id=$1",
+              [timeline],
+            )
+          ).rows,
+        ];
+        const refused = async (kind: Kind, actor: UserId, code: string) => {
+          const before = await everything(),
+            response = await move(kind, actor),
+            body = (await response.json()) as { code?: string };
+          assert.deepEqual([response.status, body.code], [409, code], kind);
+          assert.equal(JSON.stringify(body).includes(editor), false, "names no member");
+          assert.deepEqual(await everything(), before);
+        };
+        const open = async (actor: UserId) => {
+          const seen = await answer<History>(await get(`${route}/versions`, actor));
+          return [seen.canUndo, seen.canRedo];
+        };
+
+        // The report: version 2 is a cut that the Editor confirmed.
+        await confirmSilence(w, route, clip);
+        await refused("undo", owner, "not_undoable");
+        await refused("versions/1/restore", owner, "not_undoable");
+        await moved("undo", editor);
+        await refused("redo", owner, "not_redoable");
+        await refused("versions/2/restore", owner, "not_redoable");
+
+        // The Editor may restore in both directions. Undoing or redoing such a restore would revert
+        // or repeat the same edit, so it stays with the Editor too.
+        assert.equal(await moved("versions/2/restore", editor), 4);
+        assert.deepEqual(
+          [await open(owner), await open(editor)],
+          [
+            [false, false],
+            [true, false],
+          ],
+        );
+        await refused("undo", owner, "not_undoable");
+        assert.equal(await moved("versions/1/restore", editor), 5);
+        await refused("undo", owner, "not_undoable");
+        await moved("undo", editor);
+        await moved("undo", editor);
+        await refused("redo", owner, "not_redoable");
+        assert.deepEqual(
+          [await open(owner), await open(editor)],
+          [
+            [false, false],
+            [false, true],
+          ],
+        );
+        const cut = await moved("redo", editor);
+
+        // Edits of other kinds on top do not hide it, and a restore over only those is free.
+        await answer(
+          await post(
+            `${route}/split`,
+            { stateSha256: (await load()).stateSha256, clipId: clip, atUs: "1000000" },
+            owner,
+          ),
+          201,
+        );
+        const split = cut + 1;
+        await refused("versions/1/restore", owner, "not_undoable");
+        await moved(`versions/${cut}/restore`, owner);
+        await moved(`versions/${split}/restore`, editor);
+        await moved("undo", owner);
+        await moved("redo", owner);
+
+        // The Owner's own caption is as personal: now neither of them can go back to version 1.
+        await answer(await addCaption(w, route, (await load()).stateSha256, owner), 201);
+        await consistent();
+        await refused("versions/1/restore", owner, "not_undoable");
+        await refused("versions/1/restore", editor, "not_undoable");
+        await refused(`versions/${split}/restore`, editor, "not_undoable");
+        await moved(`versions/${split}/restore`, owner);
+        await moved("versions/1/restore", editor);
+        // That version has a personal edit of each, so neither may bring it back.
+        const captioned = split + 5;
+        await refused(`versions/${captioned}/restore`, owner, "not_redoable");
+        await refused(`versions/${captioned}/restore`, editor, "not_redoable");
+      } finally {
+        await w.close();
+      }
+    }),
+);
+
+test("personal edits from before the migration keep their guard", { timeout: 60_000 }, () =>
+  withDatabase("personal_backfill", async (pool) => {
+    const migrations = path.resolve(__dirname, "../migrations"),
+      older = await mkdtemp(path.join(tmpdir(), "editagent-migrations-"));
+    try {
+      for (const file of await readdir(migrations))
+        if (file < "0034") await copyFile(path.join(migrations, file), path.join(older, file));
+      await applyMigrations(pool, older);
+      const before = silenceTimeline(),
+        after = silenceTimeline((s) => {
+          s.tracks[0]!.clips[0]!.volumeDb = -3;
+        }),
+        { timeline } = before,
+        project = projectId(timeline.projectId),
+        owner = userId(newId()),
+        editor = userId(newId()),
+        command = newId();
+      await addProject(pool, project);
+      for (const [actor, role] of [
+        [owner, "owner"],
+        [editor, "editor"],
+      ] as const) {
+        await addUser(pool, actor);
+        await pool.query(
+          "INSERT INTO project_memberships(project_id,user_id,role,created_at) VALUES($1,$2,$3,1)",
+          [project, actor, role],
+        );
+      }
+      await pool.query(
+        "INSERT INTO editing_timelines(id,project_id,snapshot,state_sha256) VALUES($1,$2,$3::jsonb,$4)",
+        [timeline.id, project, JSON.stringify(after.timeline.toSnapshot()), after.stateSha256],
+      );
+      // Stands for any committed edit of the Editor: only its two states matter here.
+      await pool.query(
+        `INSERT INTO editing_silence_commands(id,project_id,timeline_id,actor_id,request_id,
+             input_sha256,basis_sha256,result_sha256,confirmation,command,inverse)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,'{"mode":"creator-reviewed","cuts":[]}',
+             '{"type":"RemoveRanges"}',$9::jsonb)`,
+        [
+          ...[command, project, timeline.id, editor, newId(), "a".repeat(64)],
+          ...[before.stateSha256, after.stateSha256],
+          JSON.stringify(restoreCommand(after.timeline, before.timeline)),
+        ],
+      );
+      await applyMigrations(pool);
+      await new PostgresSilenceEdits(pool).undo(
+        editor,
+        project,
+        timeline.id,
+        command,
+        after.stateSha256,
+      );
+      const versions = new PostgresTimelineVersions(pool),
+        restore = (actor: UserId) =>
+          versions.move(actor, project, timeline.id, before.stateSha256, {
+            kind: "restore",
+            version: 1,
+          });
+      await assert.rejects(restore(owner), { code: "not_redoable" });
+      assert.equal((await restore(editor)).stored.stateSha256, after.stateSha256);
+      assert.deepEqual(
+        (await pool.query("SELECT status,undone_at FROM editing_silence_commands")).rows,
+        [{ status: "committed", undone_at: null }],
+      );
+    } finally {
+      await rm(older, { recursive: true, force: true });
+    }
+  }),
 );

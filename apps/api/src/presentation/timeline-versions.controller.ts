@@ -115,13 +115,13 @@ export class MovedTimelineDto {
 }
 /** A 409 without a code means that `stateSha256` is no longer the current state. */
 const conflict = (...codes: string[]) => ({
-  description: `The timeline changed${codes.length ? `, or a closed \`code\`: ${codes.join(", ")}` : ""}.`,
+  description: `The timeline changed, or a closed \`code\`: ${codes.join(", ")}.`,
   schema: {
     type: "object",
     required: ["statusCode", "message"],
     properties: {
       statusCode: { type: "integer", enum: [409] },
-      ...(codes.length ? { code: { type: "string", enum: codes } } : {}),
+      code: { type: "string", enum: codes },
       message: { type: "string" },
     },
   },
@@ -215,7 +215,7 @@ export class TimelineVersionsController {
   @ApiParam({ name: "version", type: "integer" })
   @ApiBody({ type: MoveTimelineDto })
   @ApiOkResponse({ type: MovedTimelineDto })
-  @ApiConflictResponse(conflict())
+  @ApiConflictResponse(conflict("not_undoable", "not_redoable"))
   restore(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,

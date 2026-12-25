@@ -21,7 +21,7 @@ const OWNER = userId(fixtureId(50)),
   RUN = fixtureId(60),
   NOW = instant(1000n);
 
-async function world(undo: TimelineStep | null = { ownedBy: null }) {
+async function world(undo: TimelineStep | null = { authors: [] }) {
   const projects = new InMemoryProjectRepository();
   await projects.save(
     Project.create(PROJECT, "Demo", OWNER, NOW)
@@ -77,10 +77,11 @@ test("members read the history, which tells only the caller's own versions apart
 test("whether undo is possible depends on the role and on whose personal edit is next", async () => {
   const canUndo = async (undo: TimelineStep | null, actor: typeof OWNER) =>
     (await (await world(undo)).versions.list(actor, PROJECT, TIMELINE, null)).canUndo;
-  assert.equal(await canUndo({ ownedBy: null }, OWNER), true);
-  assert.equal(await canUndo({ ownedBy: null }, VIEWER), false);
-  assert.equal(await canUndo({ ownedBy: EDITOR }, EDITOR), true);
-  assert.equal(await canUndo({ ownedBy: EDITOR }, OWNER), false);
+  assert.equal(await canUndo({ authors: [] }, OWNER), true);
+  assert.equal(await canUndo({ authors: [] }, VIEWER), false);
+  assert.equal(await canUndo({ authors: [EDITOR] }, EDITOR), true);
+  assert.equal(await canUndo({ authors: [EDITOR] }, OWNER), false);
+  assert.equal(await canUndo({ authors: [EDITOR, OWNER] }, OWNER), false);
   assert.equal(await canUndo(null, OWNER), false);
 });
 

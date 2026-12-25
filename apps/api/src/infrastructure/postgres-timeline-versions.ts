@@ -13,7 +13,6 @@ import { TimelineConflict } from "../application/timeline-editor.js";
 import {
   TimelineHistoryConflict,
   type TimelineMove,
-  type TimelineStep,
   type TimelineVersion,
   type TimelineVersionKind,
   type TimelineVersionPort,
@@ -35,7 +34,8 @@ type Head = Pick<Row, "version" | "state_sha256"> & {
   undo_version: number | null;
   redo_version: number | null;
 };
-type Step = TimelineStep & { readonly commandId: string | null };
+/** A personal edit that is in effect in one of two versions and not in the other. */
+type Crossed = { id: string; actor_id: string; reverted: boolean };
 
 const COLUMNS =
   "v.version,v.kind,v.author_kind,v.actor_id,v.agent_run_id,v.summary,v.source_version,v.state_sha256,v.created_at";
@@ -85,20 +85,26 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
     }
   }
 
-  /** The edit that produced a version's state, and who alone may undo or redo it. */
-  private async step(client: PoolClient, timeline: string, version: number): Promise<Step> {
-    const row = (
-      await client.query<{ command_id: string | null; owned_by: string | null }>(
-        `SELECT e.commands->0->>'id' AS command_id,coalesce(c.actor_id,s.actor_id) AS owned_by
-         FROM editing_timeline_versions v JOIN editing_timeline_versions e ON e.timeline_id=v.timeline_id
-           AND e.version=CASE WHEN v.kind IN ('undo','redo') THEN v.source_version ELSE v.version END
-         LEFT JOIN editing_caption_commands c ON c.id=(e.commands->0->>'id')::uuid
-         LEFT JOIN editing_silence_commands s ON s.id=(e.commands->0->>'id')::uuid
-         WHERE v.timeline_id=$1 AND v.version=$2`,
-        [timeline, version],
+  /** The personal edits that going from one version to another reverts or repeats. */
+  private async crossed(
+    client: PoolClient,
+    timeline: string,
+    from: number,
+    to: number,
+  ): Promise<Crossed[]> {
+    return (
+      await client.query<Crossed>(
+        `SELECT r.id,r.actor_id,r.id=ANY(a.personal_edits) AS reverted
+         FROM editing_timeline_versions a JOIN editing_timeline_versions b ON b.timeline_id=a.timeline_id
+         CROSS JOIN LATERAL (
+           SELECT id,actor_id FROM editing_caption_commands WHERE id=ANY(a.personal_edits||b.personal_edits)
+           UNION ALL
+           SELECT id,actor_id FROM editing_silence_commands WHERE id=ANY(a.personal_edits||b.personal_edits)) r
+         WHERE a.timeline_id=$1 AND a.version=$2 AND b.version=$3
+           AND (r.id=ANY(a.personal_edits))<>(r.id=ANY(b.personal_edits))`,
+        [timeline, from, to],
       )
-    ).rows[0];
-    return { commandId: row?.command_id ?? null, ownedBy: row?.owned_by ?? null };
+    ).rows;
   }
 
   history(project: ProjectId, timeline: string, before: number | null, limit: number) {
@@ -116,12 +122,19 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
          ORDER BY v.version DESC LIMIT $3`,
         [timeline, before, limit],
       );
+      const step = async (to: number | null) =>
+        to === null
+          ? null
+          : {
+              authors: (await this.crossed(client, timeline, head.version, to)).map(
+                (edit) => edit.actor_id,
+              ),
+            };
       return {
         stateSha256: head.state_sha256,
         currentVersion: head.version,
-        undo: head.undo_version === null ? null : await this.step(client, timeline, head.version),
-        redo:
-          head.redo_version === null ? null : await this.step(client, timeline, head.redo_version),
+        undo: await step(head.undo_version),
+        redo: await step(head.redo_version),
         versions: rows.map(entry),
       };
     });
@@ -150,24 +163,16 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
       const current = await lockTimeline(client, actor, project, timeline);
       if (current.stateSha256 !== expectedSha256) throw new TimelineConflict();
       const head = (await client.query<Head>(HEAD, [timeline])).rows[0]!;
-      let version: number, step: Step | null;
-      if (move.kind === "restore") {
-        version = move.version;
-        step = null;
-      } else {
-        const target = move.kind === "undo" ? head.undo_version : head.redo_version;
-        if (target === null)
-          throw new TimelineHistoryConflict(
-            move.kind === "undo" ? "nothing_to_undo" : "nothing_to_redo",
-          );
-        version = target;
-        step = await this.step(client, timeline, move.kind === "undo" ? head.version : target);
-        // The same refusal as the caption and silence undo routes: such an edit is personal.
-        if (step.ownedBy !== null && step.ownedBy !== actor)
-          throw move.kind === "undo"
-            ? new SilenceReviewConflict("not_undoable")
-            : new TimelineHistoryConflict("not_redoable");
-      }
+      const version =
+        move.kind === "restore"
+          ? move.version
+          : move.kind === "undo"
+            ? head.undo_version
+            : head.redo_version;
+      if (version === null)
+        throw new TimelineHistoryConflict(
+          move.kind === "undo" ? "nothing_to_undo" : "nothing_to_redo",
+        );
       const target = (
         await client.query<{ snapshot: unknown; state_sha256: string }>(
           "SELECT snapshot,state_sha256 FROM editing_timeline_versions WHERE timeline_id=$1 AND version=$2",
@@ -177,6 +182,15 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
       if (!target) throw new ProjectNotFoundError();
       if (target.state_sha256 === current.stateSha256)
         return { stored: current, version: head.version };
+      // The same refusal as the caption and silence undo routes: such an edit is personal. A restore
+      // can cross several edits, and says whether it would revert or repeat one of another user.
+      const personal = await this.crossed(client, timeline, head.version, version),
+        foreign = personal.filter((edit) => edit.actor_id !== actor);
+      if (foreign.length)
+        throw move.kind === "undo" ||
+          (move.kind === "restore" && foreign.some((edit) => edit.reverted))
+          ? new SilenceReviewConflict("not_undoable")
+          : new TimelineHistoryConflict("not_redoable");
       const next = applyInverse(
         current.timeline,
         restoreCommand(current.timeline, restored(target)),
@@ -191,16 +205,18 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
         [timeline, project, JSON.stringify(next.toSnapshot()), target.state_sha256],
       );
       // The receipts of a personal edit say whether it is in effect, so its own routes agree.
-      if (step?.ownedBy) {
-        const status = move.kind === "undo" ? "undone" : "committed";
-        await client.query("UPDATE editing_caption_commands SET status=$2 WHERE id=$1", [
-          step.commandId,
-          status,
-        ]);
+      for (const reverted of [true, false]) {
+        const ids = personal.filter((edit) => edit.reverted === reverted).map((edit) => edit.id),
+          status = reverted ? "undone" : "committed";
+        if (!ids.length) continue;
+        await client.query(
+          "UPDATE editing_caption_commands SET status=$2 WHERE id=ANY($1::uuid[])",
+          [ids, status],
+        );
         await client.query(
           `UPDATE editing_silence_commands
-           SET status=$2,undone_at=CASE WHEN $2='undone' THEN now() END WHERE id=$1`,
-          [step.commandId, status],
+           SET status=$2,undone_at=CASE WHEN $2='undone' THEN now() END WHERE id=ANY($1::uuid[])`,
+          [ids, status],
         );
       }
       return {

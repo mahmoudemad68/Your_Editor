@@ -1,6 +1,19 @@
 -- US-417: the version history of a Timeline. One immutable row for each saved state, with its
 -- author, the commands that produced it and its undo and redo targets. Additive only.
 -- 0033 is reserved by another change.
+
+-- The personal edits (timed captions and reviewed silence removals) that are in effect now. One that
+-- left the state as it was is left out: no version records it.
+CREATE FUNCTION editing_timeline_personal_edits(project uuid,timeline uuid) RETURNS uuid[]
+LANGUAGE sql STABLE AS $$
+  SELECT coalesce(array_agg(r.id ORDER BY r.id),'{}') FROM (
+    SELECT id FROM editing_caption_commands WHERE project_id=project AND timeline_id=timeline
+      AND status='committed' AND result_sha256<>basis_sha256
+    UNION ALL
+    SELECT id FROM editing_silence_commands WHERE project_id=project AND timeline_id=timeline
+      AND status='committed' AND result_sha256<>basis_sha256) r;
+$$;
+
 CREATE TABLE editing_timeline_versions (
   timeline_id uuid NOT NULL REFERENCES editing_timelines(id),
   version integer NOT NULL CHECK(version>0),
@@ -22,14 +35,19 @@ CREATE TABLE editing_timeline_versions (
   -- 'undo' and 'redo': the version whose state and edit this row repeats. 'restore': the version
   -- that was restored, when it is known.
   source_version integer CHECK(source_version<version),
+  -- The caption and silence receipts that are in effect in this state. Only their authors may move
+  -- between two versions that differ here.
+  personal_edits uuid[] NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY(timeline_id,version),
   CHECK((author_kind='user')=(actor_id IS NOT NULL)),
   CHECK((author_kind='agent')=(agent_run_id IS NOT NULL)),
   CHECK(kind NOT IN ('undo','redo') OR source_version IS NOT NULL)
 );
-INSERT INTO editing_timeline_versions(timeline_id,version,kind,author_kind,snapshot,state_sha256)
-  SELECT id,1,'created','system',snapshot,state_sha256 FROM editing_timelines;
+INSERT INTO editing_timeline_versions(timeline_id,version,kind,author_kind,snapshot,state_sha256,
+    personal_edits)
+  SELECT id,1,'created','system',snapshot,state_sha256,
+    editing_timeline_personal_edits(project_id,id) FROM editing_timelines;
 
 CREATE FUNCTION editing_timeline_version_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'Timeline versions are immutable' USING ERRCODE='23514'; END; $$;
@@ -102,10 +120,11 @@ BEGIN
     undo_to := head.version;
   END IF;
   INSERT INTO editing_timeline_versions(timeline_id,version,kind,author_kind,actor_id,agent_run_id,
-    commands,snapshot,state_sha256,undo_version,redo_version,source_version)
+    commands,snapshot,state_sha256,undo_version,redo_version,source_version,personal_edits)
   VALUES(NEW.id,coalesce(head.version,0)+1,entry_kind,
     CASE WHEN run IS NOT NULL THEN 'agent' WHEN actor IS NOT NULL THEN 'user' ELSE 'system' END,
-    actor,run,coalesce(entry_commands,'[]'::jsonb),NEW.snapshot,NEW.state_sha256,undo_to,redo_to,source);
+    actor,run,coalesce(entry_commands,'[]'::jsonb),NEW.snapshot,NEW.state_sha256,undo_to,redo_to,source,
+    editing_timeline_personal_edits(NEW.project_id,NEW.id));
   RETURN NULL;
 END; $$;
 CREATE CONSTRAINT TRIGGER editing_timeline_version_created AFTER INSERT ON editing_timelines
