@@ -5,7 +5,7 @@
   "description": "The five valid synthetic clips committed under tests/fixtures/media. They need no download, so this suite checks the harness itself. They are not dataset videos.",
   "datasetVersion": "evaluation-dataset-v1",
   "prompt": {
-    "id": "agent-plan",
+    "id": "agent-plan-conservative",
     "version": "1.0.0"
   },
   "composition": {

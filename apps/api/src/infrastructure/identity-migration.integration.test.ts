@@ -91,6 +91,8 @@ test("0007 preserves historical memberships without creating accounts", async ()
       "0030_agent_short_form_outcomes.sql",
       "0031_reviewed_silence_commands.sql",
       "0032_project_font_selections.sql",
+      "0033_media_analysis_hash.sql",
+      "0034_timeline_versions.sql",
       "0035_assets.sql",
     ]);
 

@@ -1,7 +1,7 @@
 "use client";
 
-import { Play } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { Play, Square } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   SILENCE_PADDING_US,
   type SilenceCut,
@@ -20,6 +20,7 @@ import { Select } from "../../ui/fields";
 import { localizeEditorError } from "../capability-copy";
 import { useEditorCopy, type EditorCopy } from "../copy";
 import { usePanelDraft } from "../panel-draft";
+import type { PlaybackRange } from "../preview-stage";
 import { seconds, timecode, type FrameRate } from "../time";
 import type { SilenceOutcome, SilenceReview, SilenceReviewState } from "../use-silence-review";
 import { panelCard, panelNote } from "./panel-ui";
@@ -54,23 +55,46 @@ function proposalText(state: SilenceReviewState, clip: string, copyText: EditorC
   }
 }
 
+/**
+ * The newer of the last edit and the proposal on screen, for the status region. The proposal that
+ * an edit itself brings up belongs to that edit, so it does not cut the result short. Every later
+ * proposal (another padding, clip or retry) is newer, and the result is never announced again.
+ */
+function useNewestEvent({ outcome, state, proposalKey }: SilenceReview) {
+  const [seen, setSeen] = useState({ outcome, proposalKey, superseded: true });
+  const next =
+    seen.outcome !== outcome
+      ? { outcome, proposalKey, superseded: false }
+      : !seen.superseded && seen.proposalKey !== proposalKey
+        ? { ...seen, superseded: true }
+        : seen;
+  if (next !== seen) setSeen(next);
+  if (outcome && !next.superseded) return outcome;
+  return state.kind === "ready" || state.kind === "missing" ? state : null;
+}
+
 function CutRow({
   cut,
   number,
   rate,
   selected,
   disabled,
+  previewing,
   onSelect,
   onPreview,
+  onStop,
 }: {
   cut: SilenceCut;
   number: number;
   rate: FrameRate;
   selected: boolean;
   disabled: boolean;
+  /** This cut plays now, or waits for its source. */
+  previewing: boolean;
   /** Absent for a viewer, who can read and listen but not choose. */
   onSelect: ((chosen: boolean) => void) | null;
   onPreview: () => void;
+  onStop: () => void;
 }) {
   const copyText = useEditorCopy();
   const text = (
@@ -107,11 +131,15 @@ function CutRow({
       )}
       <Button
         size="sm"
-        icon={<Play size={14} />}
-        aria-label={copyText("Preview cut {number}", { number })}
-        onClick={onPreview}
+        icon={previewing ? <Square size={14} /> : <Play size={14} />}
+        aria-label={
+          previewing
+            ? copyText("Stop the preview of cut {number}", { number })
+            : copyText("Preview cut {number}", { number })
+        }
+        onClick={previewing ? onStop : onPreview}
       >
-        {copyText("Preview")}
+        {previewing ? copyText("Stop") : copyText("Preview")}
       </Button>
     </li>
   );
@@ -177,7 +205,9 @@ export function SilencePanel({
   canEdit,
   blocked,
   reloadBlocked,
+  previewing,
   onPreview,
+  onStopPreview,
   onSelectClip,
 }: {
   review: SilenceReview;
@@ -189,7 +219,10 @@ export function SilencePanel({
   /** Why no edit can be saved now, or null. */
   blocked: string | null;
   reloadBlocked: string | null;
+  /** The range that the preview plays now. The player can be off screen on a phone. */
+  previewing: PlaybackRange | null;
   onPreview: (startUs: bigint, endUs: bigint) => Promise<boolean>;
+  onStopPreview: () => void;
   onSelectClip: (clipId: string) => void;
 }) {
   const copyText = useEditorCopy();
@@ -204,6 +237,18 @@ export function SilencePanel({
   const cuts = state.kind === "ready" ? state.proposal.cuts : [];
   const clip = clipLabel ?? "";
   usePanelDraft(canEdit && selected.length !== cuts.length);
+  const playing = previewing
+    ? cuts.find(
+        ({ timeline }) =>
+          BigInt(timeline.startUs) === previewing.from && BigInt(timeline.endUs) === previewing.to,
+      )?.id
+    : undefined;
+
+  // A new proposal can drop the row that stops the preview, so the preview stops with it.
+  const orphaned = previewing !== null && playing === undefined;
+  useEffect(() => {
+    if (orphaned) onStopPreview();
+  }, [orphaned]);
 
   // A finished save or a refresh can remove the button that started it. Keep focus in the panel.
   useLayoutEffect(() => {
@@ -230,9 +275,12 @@ export function SilencePanel({
   const failureText = previewFailure
     ? copyText("The preview could not be loaded. The preview area shows the reason.")
     : null;
+  const newest = useNewestEvent(review);
   const status = useAnnouncement(
-    outcome ?? (state.kind === "ready" || state.kind === "missing" ? state : null),
-    outcome ? outcomeText(outcome, copyText) : proposalText(state, clip, copyText),
+    newest,
+    outcome && newest === outcome
+      ? outcomeText(outcome, copyText)
+      : proposalText(state, clip, copyText),
     language,
   );
   const alert = useAnnouncement(problem ?? previewFailure, problemText ?? failureText, language);
@@ -319,7 +367,7 @@ export function SilencePanel({
                     {copyText("Undo")}
                   </Button>
                 ) : null}
-                {outcome.nextClipId ? (
+                {outcome.nextClipId && outcome.nextClipId !== review.clipId ? (
                   <Button size="sm" onClick={() => onSelectClip(outcome.nextClipId!)}>
                     {copyText("Review the next part")}
                   </Button>
@@ -422,8 +470,10 @@ export function SilencePanel({
                     rate={rate}
                     selected={chosen.has(cut.id)}
                     disabled={saving !== null}
+                    previewing={cut.id === playing}
                     onSelect={canEdit ? (value) => review.select([cut.id], value) : null}
                     onPreview={() => void preview(cut)}
+                    onStop={onStopPreview}
                   />
                 ))}
               </ul>

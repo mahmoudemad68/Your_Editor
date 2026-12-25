@@ -15,6 +15,8 @@ import { MIX_SAMPLE_RATE, MixFile } from "./mix-file.js";
 
 /** A programme at or below this loudness has nothing to bring to a target; its level stays. */
 export const QUIET_PROGRAMME_LUFS = -60;
+/** The absolute gate of BS.1770: FFmpeg reports this value for silence. */
+export const SILENT_PROGRAMME_LUFS = -70;
 /** loudnorm accepts no measured value above 0 LUFS, which a float mix of loud clips can have. */
 const LOUDEST_PROGRAMME_LUFS = -5;
 /** BS.1770 integrated loudness needs one whole 400 ms block. */
@@ -47,6 +49,8 @@ export interface NormalizationRecipe extends LoudnessGoal {
   readonly samples: number;
   /** A sound that is leveled again later needs no correction: false writes it only once. */
   readonly corrected?: boolean;
+  /** Sound at or below this loudness is left alone. Default `QUIET_PROGRAMME_LUFS`. */
+  readonly quietLufs?: number;
 }
 export function buildLoudnessPassArgs(
   r: Pick<NormalizationRecipe, "input" | "output" | "samples">,
@@ -81,6 +85,28 @@ const inputArgs = (path: string) => [
   ...["-map", "0:a:0", "-vn", "-map_metadata", "-1"],
 ];
 
+async function runLogged(args: readonly string[], options: AudioMixOptions): Promise<string> {
+  const { stderr } = await new FfmpegExecutor(1).execute(args, {
+    ...options,
+    maxCaptureBytes: LOG_BYTES,
+  });
+  return stderr;
+}
+async function measure(
+  path: string,
+  format: "wav" | "mov",
+  options: AudioMixOptions,
+): Promise<LoudnessSummary> {
+  return parseLoudnessSummary(
+    await runLogged(
+      buildFfmpegArgs({
+        input: { path, format },
+        output: { format: "null", maps: ["0:a:0"], audioFilters: [{ kind: "ebur128" }] },
+      }),
+      options,
+    ),
+  );
+}
 class Normalizer {
   private readonly goal: number;
   constructor(
@@ -92,22 +118,8 @@ class Normalizer {
     boundedNumber(r.integratedLufs, -36, -5);
     boundedNumber(r.maxTruePeakDbtp, -9, 0);
   }
-  async run(args: readonly string[]): Promise<string> {
-    const { stderr } = await new FfmpegExecutor(1).execute(args, {
-      ...this.options,
-      maxCaptureBytes: LOG_BYTES,
-    });
-    return stderr;
-  }
-  async measure(path: string, format: "wav" | "mov" = "wav"): Promise<LoudnessSummary> {
-    return parseLoudnessSummary(
-      await this.run(
-        buildFfmpegArgs({
-          input: { path, format },
-          output: { format: "null", maps: ["0:a:0"], audioFilters: [{ kind: "ebur128" }] },
-        }),
-      ),
-    );
+  run(args: readonly string[]): Promise<string> {
+    return runLogged(args, this.options);
   }
   /** What a listener gets: AAC coding can raise a true peak by more than a decibel. */
   private async measureEncoded(): Promise<LoudnessSummary> {
@@ -118,7 +130,7 @@ class Normalizer {
         ...inputArgs(output),
         ...["-c:a", "aac", "-b:a", "192k", "-f", "mp4", localMediaPath(trial)],
       ]);
-      return await this.measure(trial, "mov");
+      return await measure(trial, "mov", this.options);
     } finally {
       await rm(trial, { force: true });
     }
@@ -169,8 +181,9 @@ class Normalizer {
   }
   /** Loudness of the input, or null when there is nothing to normalize. */
   async programme(): Promise<number | null> {
-    const { integratedLufs } = await this.measure(this.r.input);
-    return this.r.samples < GATING_BLOCK_SAMPLES || integratedLufs <= QUIET_PROGRAMME_LUFS
+    const { integratedLufs } = await measure(this.r.input, "wav", this.options);
+    return this.r.samples < GATING_BLOCK_SAMPLES ||
+      integratedLufs <= (this.r.quietLufs ?? QUIET_PROGRAMME_LUFS)
       ? null
       : integratedLufs;
   }
@@ -190,10 +203,15 @@ export async function normalizeLoudness(
     await work.run(buildLoudnessPassArgs(r, null));
     return false;
   }
-  if (programme > LOUDEST_PROGRAMME_LUFS) {
+  // Below its usual range, loudnorm would take a part of the sound for silence.
+  const level =
+    programme <= QUIET_PROGRAMME_LUFS
+      ? r.integratedLufs
+      : Math.min(programme, LOUDEST_PROGRAMME_LUFS);
+  if (level !== programme) {
     const input = MixFile.open(localMediaPath(r.input), r.samples);
     try {
-      input.scale(10 ** ((LOUDEST_PROGRAMME_LUFS - programme) / 20));
+      input.scale(10 ** ((level - programme) / 20));
     } finally {
       input.close();
     }
@@ -211,6 +229,10 @@ export async function normalizeLoudness(
   if (r.corrected === false) await second(first.targetLufs, first.truePeakDb);
   else await work.converge(second);
   return true;
+}
+/** Integrated loudness of a float mix; `SILENT_PROGRAMME_LUFS` for silence. */
+export async function programmeLoudness(input: string, options: AudioMixOptions): Promise<number> {
+  return (await measure(input, "wav", options)).integratedLufs;
 }
 /**
  * Brings a mix to the target with one gain and a peak limiter. loudnorm raises quiet moments, which

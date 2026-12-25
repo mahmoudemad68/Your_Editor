@@ -1,8 +1,13 @@
 import type { Pool } from "pg";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { captionWords } from "@editagent/domain";
-import { ToolError, analysisDocumentHash, checkedId } from "../validation.js";
+import { ToolError, checkedId } from "../validation.js";
 import type { CaptionEvidenceReader } from "../caption-tools.js";
+import {
+  STORED_ANALYSIS_COLUMNS,
+  storedAnalysis,
+  type StoredAnalysisRow,
+} from "./stored-analysis.js";
 
 /** Read persisted, current source-bound evidence. No inference, network or caller words. */
 export class PostgresCaptionEvidence implements CaptionEvidenceReader {
@@ -14,29 +19,51 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
     documentSha: string,
     signal: AbortSignal,
   ) {
+    const { version, durationUs, words } = await this.load(
+      project,
+      asset,
+      { sha, documentSha },
+      signal,
+    );
+    return { version, durationUs, words };
+  }
+  /** The evidence that is stored now, with the pins that `read` takes. */
+  current(project: string, asset: string, signal: AbortSignal) {
+    return this.load(project, asset, null, signal);
+  }
+  private async load(
+    project: string,
+    asset: string,
+    pin: { readonly sha: string; readonly documentSha: string } | null,
+    signal: AbortSignal,
+  ) {
     checkedId(project);
     checkedId(asset);
     signal.throwIfAborted();
     const row = (
-      await this.pool.query<{ document: unknown; duration: string }>(
-        `SELECT a.document,m.duration FROM media_analyses a JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
-       WHERE a.project_id=$1 AND a.media_asset_id=$2 AND a.source_sha256=$3 AND m.content_sha256=$3
+      await this.pool.query<StoredAnalysisRow & { source_sha256: string; duration: string }>(
+        `SELECT ${STORED_ANALYSIS_COLUMNS},a.source_sha256,m.duration FROM media_analyses a JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
+       WHERE a.project_id=$1 AND a.media_asset_id=$2 AND a.source_sha256=m.content_sha256
+       AND ($3::text IS NULL OR a.source_sha256=$3)
        AND m.validation_status='validated'`,
-        [project, asset, sha],
+        [project, asset, pin && pin.sha],
       )
     ).rows[0];
-    if (!row || analysisDocumentHash(row.document) !== documentSha)
+    if (!row) throw new ToolError("invalid_subject");
+    const stored = storedAnalysis(row),
+      sourceSha256 = row.source_sha256;
+    if (pin && (sourceSha256 !== pin.sha || stored.sha256 !== pin.documentSha))
       throw new ToolError("invalid_subject");
     let document;
     try {
-      document = parseMediaAnalysis(row.document);
+      document = parseMediaAnalysis(stored.document);
     } catch {
       throw new ToolError("invalid_subject");
     }
     const transcript = document.sections.transcript;
     if (
       document.mediaAssetId !== asset ||
-      document.source.sha256 !== sha ||
+      document.source.sha256 !== sourceSha256 ||
       document.source.durationUs !== row.duration ||
       transcript.status !== "completed" ||
       transcript.provenance.model?.name !== "faster-whisper-small"
@@ -54,6 +81,8 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
       })),
     );
     return {
+      sourceSha256,
+      documentSha256: stored.sha256,
       version: document.schemaVersion,
       durationUs: row.duration,
       // A completed analysis may have recognized no speech. That is evidence too, and each caller

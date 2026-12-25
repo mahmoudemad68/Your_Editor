@@ -991,7 +991,7 @@ async function checkCaptionLifecycle(p: {
     for (const text of [
       "INSERT INTO tool_cost_reservations",
       "SET execution_start='started'",
-      "SELECT a.document,m.duration",
+      "SELECT a.document::text",
     ]) {
       const stall = stallStatement(bounded, text);
       const requestId = newId();

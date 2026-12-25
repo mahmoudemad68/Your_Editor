@@ -1,7 +1,7 @@
 "use client";
 
-import { RotateCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { LoaderCircle, RotateCw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FontApi, FontRecord } from "../../contracts/fonts-port";
 import { Button } from "../ui/button";
 import { useFontCopy } from "./copy";
@@ -41,7 +41,9 @@ export function FontPreview({
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
+  const [state, setState] = useState<"loading" | "retrying" | "ready" | "failed">("loading");
+  const retry = useRef<HTMLButtonElement>(null);
+  const retryHadFocus = useRef(false);
   const { family, weight, range, style } = face(font);
 
   useEffect(() => {
@@ -63,7 +65,7 @@ export function FontPreview({
     if (!near) return;
     const request = new AbortController();
     let loaded: FontFace | undefined;
-    setState("loading");
+    setState((current) => (current === "retrying" ? current : "loading"));
     void (async () => {
       try {
         const file = await api.file(projectId, font.id, request.signal);
@@ -75,6 +77,7 @@ export function FontPreview({
         if (request.signal.aborted) return;
         loaded = next;
         document.fonts.add(next);
+        retryHadFocus.current = retry.current !== null && retry.current === document.activeElement;
         setState("ready");
       } catch {
         if (!request.signal.aborted) setState("failed");
@@ -86,6 +89,14 @@ export function FontPreview({
     };
   }, [api, projectId, font.id, family, range, style, near, attempt]);
 
+  // The sample replaces the retry button, so the box takes over the keyboard position from it.
+  useLayoutEffect(() => {
+    if (state !== "ready" || !retryHadFocus.current) return;
+    retryHadFocus.current = false;
+    box.current?.focus({ preventScroll: true });
+  }, [state]);
+
+  const retrying = state === "retrying";
   const sample = {
     fontFamily: `"${family}"`,
     fontWeight: weight,
@@ -95,6 +106,9 @@ export function FontPreview({
   return (
     <div
       ref={box}
+      role="group"
+      aria-label={copy.preview(name)}
+      tabIndex={-1}
       aria-busy={state === "loading"}
       className="grid min-h-[116px] min-w-0 content-center gap-ui-8 rounded-8 bg-surface-sunken p-ui-12"
     >
@@ -129,11 +143,27 @@ export function FontPreview({
         <p className="ui-caption text-text-secondary">{copy.previewLoading}</p>
       ) : (
         <div className="grid justify-items-start gap-ui-8">
-          <p className="ui-caption text-status-danger-text">{copy.previewFailed}</p>
+          <p
+            className={`ui-caption ${retrying ? "text-text-secondary" : "text-status-danger-text"}`}
+          >
+            {retrying ? copy.previewLoading : copy.previewFailed}
+          </p>
+          {/* Not `loading` or `disabled`: the button keeps the focus while it loads. */}
           <Button
+            ref={retry}
             size="sm"
-            icon={<RotateCw size={14} strokeWidth={1.5} />}
+            aria-disabled={retrying || undefined}
+            aria-busy={retrying || undefined}
+            icon={
+              retrying ? (
+                <LoaderCircle size={14} strokeWidth={1.5} className="motion-safe:animate-spin" />
+              ) : (
+                <RotateCw size={14} strokeWidth={1.5} />
+              )
+            }
             onClick={() => {
+              if (retrying) return;
+              setState("retrying");
               setAttempt((value) => value + 1);
             }}
           >

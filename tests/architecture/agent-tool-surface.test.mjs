@@ -444,8 +444,31 @@ test("reviewed silence removal is reachable only through the authenticated API",
       .filter((file) => !file.startsWith("apps/web/")),
     [
       "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      // US-417: undo, redo and restore over the creator's own edit, which update its receipt.
+      "apps/api/src/infrastructure/postgres-timeline-versions.ts",
       "apps/api/src/presentation/timeline-silence.controller.ts",
     ],
+  );
+});
+
+test("undo, redo and restore are reachable only through the authenticated API", () => {
+  // US-417: they can bring back a confirmed silence removal, so no agent run may reach them either.
+  assert.deepEqual(
+    filesThatMention(production, "TimelineVersions", "PostgresTimelineVersions", "restoreCommand"),
+    [
+      "apps/api/src/app.module.ts",
+      "apps/api/src/application/timeline-versions.ts",
+      "apps/api/src/infrastructure/postgres-timeline-versions.ts",
+      "apps/api/src/main.ts",
+      "apps/api/src/presentation/timeline-versions.controller.ts",
+      "packages/domain/src/modules/editing/commands.ts",
+    ],
+  );
+  assert.deepEqual(
+    production
+      .filter(({ source }) => /editing_timeline_versions/.test(source))
+      .map(({ file }) => file),
+    ["apps/api/src/infrastructure/postgres-timeline-versions.ts"],
   );
 });
 

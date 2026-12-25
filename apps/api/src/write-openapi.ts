@@ -107,6 +107,20 @@ async function main(): Promise<void> {
         throw new Error("Document generation only.");
       },
     },
+    timelineVersions: {
+      async list() {
+        throw new Error("Document generation only.");
+      },
+      async read() {
+        throw new Error("Document generation only.");
+      },
+      async diff() {
+        throw new Error("Document generation only.");
+      },
+      async move() {
+        throw new Error("Document generation only.");
+      },
+    },
     editor: {
       async create() {
         throw new Error("Document generation only.");

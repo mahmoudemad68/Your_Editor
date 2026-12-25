@@ -42,6 +42,8 @@ export interface ControlledWorkerComposition {
   permit: ControlledReplayPermit;
   /** How long a run waits for its render. Default: AGENT_RENDER_BUDGET_MS. */
   renderBudgetMs?: number;
+  /** How many runs are handled at the same time. Default: AGENT_RUN_CONCURRENCY. */
+  concurrency?: number;
 }
 /** Library entry for explicitly invoked isolated qualification. Normal index.ts
  * never imports/selects this function, even if environment flags are injected.
@@ -105,7 +107,7 @@ export async function consumeControlledWorker(
     authority,
     new PostgresToolAuditRepository(c.pool, 1_000_000),
   );
-  await consumeControlledAgentRuns(runs, c.queue, signal, onError, async (_runs, id, jobSignal) => {
+  const drive = async (_runs: PostgresAgentRuns, id: string, jobSignal: AbortSignal) => {
     const row = (
       await c.pool.query<{ runtime_driver: string; configuration_version: string | null }>(
         "SELECT r.runtime_driver,s.configuration->>'schemaVersion' AS configuration_version FROM agent_runs r LEFT JOIN agent_loop_sessions s ON s.run_id=r.id WHERE r.id=$1",
@@ -177,5 +179,6 @@ export async function consumeControlledWorker(
       id,
       jobSignal,
     );
-  });
+  };
+  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency);
 }

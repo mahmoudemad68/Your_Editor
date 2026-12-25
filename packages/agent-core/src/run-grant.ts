@@ -28,7 +28,7 @@ export function runToolGrant(
   runId: string,
   callerId: string,
   target: { projectId: string; timelineId: string },
-  configuration: Pick<LoopConfiguration, "requiredCapabilities">,
+  configuration: Pick<LoopConfiguration, "requiredCapabilities" | "creator">,
   source: Timeline,
 ): RunToolGrant {
   const granted = [...new Set<Capability>(configuration.requiredCapabilities)].flatMap(
@@ -39,6 +39,7 @@ export function runToolGrant(
     callerId,
     projectId: target.projectId,
     timelineId: target.timelineId,
+    creativity: configuration.creator.creativity,
     permissions: [...new Set(granted.flatMap((g) => g.permissions))],
     tools: granted.flatMap((g) => (g.tool ? [{ name: g.tool, version: "1.0.0" }] : [])),
     assetIds: source.sources.map((s) => s.id),
