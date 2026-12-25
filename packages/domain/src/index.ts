@@ -208,6 +208,7 @@ export {
   type LicenseKind,
   requiresAttribution,
   REFUSED_LICENSE_NAMES,
+  REFUSED_LICENSE_URLS,
   SPDX_LICENSE_IDS,
   type SpdxLicenseId,
 } from "./modules/assets/asset-license.js";

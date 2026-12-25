@@ -123,7 +123,10 @@ export class PostgresAssetRepository implements AssetRepository {
   }
 }
 
-/** Runs every domain check again, so a damaged row is never served. */
+/**
+ * Checks the shape of the row again, so a damaged row is never served. The license rules are not
+ * repeated: a row that an earlier list accepted stays readable when the list grows.
+ */
 function restore(row: AssetRow): Asset {
   const asset = Asset.restore({
     id: row.id,

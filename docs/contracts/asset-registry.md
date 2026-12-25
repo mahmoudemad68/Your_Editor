@@ -10,7 +10,8 @@ the search tools of US-412 to US-414 read through `IAssetProvider`.
 ## Asset
 
 `packages/domain/src/modules/assets/asset.ts` holds the rules. The table `assets`
-(`0035_assets.sql`) repeats those for license, source, category, digest and key. A registered asset
+(`0035_assets.sql`, with the license rules of `0039_asset_license_rules.sql`) repeats those for
+license, source, category, digest and key. A registered asset
 is immutable, so a license cannot drift from the bytes it covers. A takedown deletes the row.
 
 | Field           | Meaning                                                                                |
@@ -53,23 +54,55 @@ The name of a `named` license has at least one letter and only ASCII characters,
 other scripts can look the same. Case, separators and version numbers are ignored when it is checked,
 and these names are refused:
 
-- NonCommercial, NoDerivatives and ShareAlike licenses, as a code (`CC-BY-NC-4.0`, `by sa`) or in
-  words, and also GPL and other copyleft names, and "editorial", "personal" or "educational" use. An
-  exported video is an edited copy that its creator can sell.
+- NonCommercial, NoDerivatives and ShareAlike licenses, as a code (`CC-BY-NC-4.0`, `by sa`,
+  `CCBYNCLicense`) or in words, with some common misspellings. An exported video is an edited copy
+  that its creator can sell.
+- "Editorial" licenses, and licenses for personal, private, educational, academic, research or
+  non-profit use.
+- These copyleft licenses: GPL, LGPL, AGPL and GFDL, MPL, the Free Art License (LAL), ODbL and
+  CDLA-Sharing, and any name with "copyleft". Other copyleft licenses, such as EPL or EUPL, are not
+  recognised. Whoever imports the pack must refuse them.
 - `CC0`, `CC-BY`, `MIT`, `ISC` and `Apache` ids of any version. They must be stated as `spdx`, which
   accepts only the versions above.
 - Placeholders such as "unknown", "N.A.", "not specified" or "all rights reserved".
 
-`REFUSED_LICENSE_NAMES` in `packages/domain/src/modules/assets/asset-license.ts` is the full list.
-The `assets_license` constraint repeats it, and a test compares the two. The list cannot recognise
-every wording or language, and nothing reads the page behind the URL. Whoever imports a pack must
-read the terms of each named license in it.
+The URL of any license, `spdx` or `named`, may not lead to these pages, whatever the license is
+called:
+
+- `creativecommons.org/licenses/` with `nc`, `nd` or `sa` in the code, such as `by-nc-sa`.
+- `gnu.org/licenses` and `gnu.org/copyleft`.
+
+`REFUSED_LICENSE_NAMES` and `REFUSED_LICENSE_URLS` in
+`packages/domain/src/modules/assets/asset-license.ts` are the full lists. The constraints
+`assets_license` and `assets_license_url` repeat them, and a test compares them with the latest
+migration that defines each constraint. The domain also decodes a URL before it tests it, and the
+database tests it only as written.
+
+The lists cannot recognise every wording or language, and nothing reads the page behind the URL.
+Whoever imports a pack must read the terms of each named license in it. The import command prints
+them.
 
 Every license except `CC0-1.0` requires the `attribution` text to show, which has at least one
 letter. The registry records what a pack claims. It cannot prove that the claim is true, which is
 what the trust level is for.
 
 The source name `project-generated` is reserved for `first_party` assets.
+
+### When the lists change
+
+The rules on SPDX ids, names and URLs decide what may be registered. They do not run again when an
+asset is read. A row that an earlier list accepted stays readable, so one old row cannot break a
+search, a repeated import or a Project that uses the asset. A read still checks everything else, such
+as the shape of the license, the credit, the digest and the key.
+
+To extend a list:
+
+1. Change the domain list, and add a migration that replaces the constraint with `NOT VALID`, as
+   `0039_asset_license_rules.sql` does. Never edit a released migration.
+2. Look for old rows that the new list refuses. This statement fails while there is one:
+   `ALTER TABLE assets VALIDATE CONSTRAINT assets_license;` (and the same for `assets_license_url`).
+3. Read the terms of each such asset. If they do not allow commercial use and edited copies, take the
+   asset down by deleting its row. Until then a search still returns it.
 
 ## Search and providers
 
@@ -118,7 +151,8 @@ The command runs in the media worker, which has the sandboxed validator. The def
    folder that is swapped for a link during the import is refused too.
 3. The file is copied to a private directory with the size limit of its category, and hashed. Every
    later step reads that copy.
-4. A digest that is already registered is a duplicate. The first asset stays as it is.
+4. A digest that is already registered is a duplicate. The first asset stays as it is, with its
+   license, source, trust level and category.
 5. Audio and video pass the [US-127 validation](../../workers/media-worker/VALIDATION.md) in its
    sandbox. Music and sound effects use its audio-only mode: no video stream, not even cover art. An
    icon must match an allowlist of SVG shapes and attributes in full, so scripts, styles, links,
@@ -127,9 +161,19 @@ The command runs in the media worker, which has the sandboxed validator. The def
 6. The object is stored with its digest, then the row. Two imports of the same file at the same time
    store the same object, and the unique digest lets one row win. The other reports a duplicate.
 
-The command prints one line for each refused file and for each duplicate whose pack claims another
-license or source (`rights-differ`), then the counts. It exits with 1 when a file was refused. A
-storage or database failure stops it, and the same command can be run again.
+The command prints these lines, and then the counts:
+
+| Line                                                     | Meaning                                                      | Exit code |
+| -------------------------------------------------------- | ------------------------------------------------------------ | --------- |
+| `rejected <file> <code>`                                 | The file was refused                                         | 1         |
+| `rights-differ <file> kept <id>`                         | A duplicate whose pack claims another license or source      | 1         |
+| `trust-differs <file> kept <id> as <kept>, not <new>`    | A duplicate that was imported with another trust level       | 0         |
+| `category-differs <file> kept <id> as <kept>, not <new>` | A duplicate that is registered in another category           | 0         |
+| `review-license "<name>" <url> assets=<count>`           | A named license of the imported and duplicate assets to read | 0         |
+
+A new trust level or category is never applied to a registered asset. To change one, delete the row
+and import the pack again. The other files of the pack are imported in every case. A storage or
+database failure stops the command, and the same command can be run again.
 
 ## Starter pack
 

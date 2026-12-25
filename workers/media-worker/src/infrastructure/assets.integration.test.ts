@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import {
   Asset,
   AssetConflict,
@@ -73,8 +73,8 @@ const clip = (change: Partial<AssetSnapshot> = {}): Asset =>
     ...change,
   });
 
-test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
-  const database = `editagent_us411_${process.pid}`;
+async function emptyDatabase(t: TestContext, name: string): Promise<Pool> {
+  const database = `editagent_${name}_${process.pid}`;
   const admin = new Pool({ connectionString: adminUrl });
   await admin.query(`CREATE DATABASE ${database}`);
   const url = new URL(adminUrl);
@@ -85,8 +85,18 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
     await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     await admin.end();
   });
-  for (const name of (await readdir(migrations)).filter((n) => n.endsWith(".sql")).sort())
+  return pool;
+}
+
+async function migrate(pool: Pool, wanted: (name: string) => boolean): Promise<void> {
+  const names = (await readdir(migrations)).filter((n) => n.endsWith(".sql")).sort();
+  for (const name of names.filter(wanted))
     await pool.query(await readFile(path.join(migrations, name), "utf8"));
+}
+
+test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
+  const pool = await emptyDatabase(t, "us411");
+  await migrate(pool, () => true);
   const assets = new PostgresAssetRepository(pool);
   const bed = music();
   const stock = clip();
@@ -202,6 +212,17 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
       "Share-Alike",
       "GPL-3.0-only",
       "Editorial use only",
+      "CCBYNCLicense",
+      "CC-BY-NClicense",
+      "Attribution-NonCommerical",
+      "Shutterstock Editorial License",
+      "Research use only",
+      "Non-profit use only",
+      "Personal license",
+      "LAL-1.3",
+      "ODbL-1.0",
+      "CDLA-Sharing-1.0",
+      "MPL-2.0",
       "cc0",
       "unknown",
       "Unknown license",
@@ -212,6 +233,16 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
       "СС-BY-NC-4.0",
     ])
       await refused({ ...terms, license_id }, "23514");
+    await insert({ license_url: "https://creativecommons.org/licenses/by/4.0/" });
+    for (const license_url of [
+      "https://creativecommons.org/licenses/by-nc/4.0/",
+      "https://www.CreativeCommons.org:443//Licenses/by-nc-sa/4.0/",
+      "https://creativecommons.org/licenses/nd/1.0",
+      "https://www.gnu.org/licenses/gpl-3.0.html",
+    ]) {
+      await refused({ license_url }, "23514");
+      await refused({ ...terms, license_id: "Example License", license_url }, "23514");
+    }
     for (const attribution of ["", " ", " A", "-", "2024", "\t"])
       await refused({ attribution }, "23514");
     for (const column of ["license_kind", "license_id", "source_name", "trust_level"])
@@ -251,4 +282,36 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
         /immutable/,
       );
   });
+});
+
+test("FU-209R1 a row from before 0039 stays readable", { timeout: 120_000 }, async (t) => {
+  const pool = await emptyDatabase(t, "fu209r1");
+  await migrate(pool, (name) => name < "0039");
+  const assets = new PostgresAssetRepository(pool);
+  const old = clip({
+    license: {
+      kind: "named",
+      id: "Shutterstock Editorial License",
+      url: "https://creativecommons.org/licenses/by-nc/4.0/",
+      attribution: "Clip by D",
+    },
+  });
+  await assets.save(old);
+  await migrate(pool, (name) => name >= "0039");
+  const bed = music({ createdAt: instant(3n) });
+  await assets.save(bed);
+  assert.deepEqual(await assets.search({}), [old, bed]);
+  assert.deepEqual(await assets.search({ category: "broll" }), [old]);
+  assert.deepEqual(await assets.find(old.id), old);
+  assert.deepEqual(await assets.findByContent(old.contentSha256), old);
+  // The new rules hold for new rows, and the documented review finds the old one.
+  const again = clip({ license: old.details.license });
+  await assert.rejects(
+    assets.save(again),
+    (error: unknown) => (error as { code?: string }).code === "23514",
+  );
+  const validate = "ALTER TABLE assets VALIDATE CONSTRAINT assets_license";
+  await assert.rejects(pool.query(validate), /violated by some row/);
+  await pool.query("DELETE FROM assets WHERE id = $1", [old.id]);
+  await pool.query(validate);
 });
