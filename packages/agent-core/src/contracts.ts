@@ -169,7 +169,8 @@ export interface AgentApi {
     input: unknown,
     correlationId: string,
   ): Promise<AgentRunView>;
-  list(actor: string, project: string, limit?: number): Promise<AgentRunList>;
+  /** `before` is a run of the same project; the page then starts at the next older run. */
+  list(actor: string, project: string, limit?: number, before?: string): Promise<AgentRunList>;
   get(actor: string, project: string, id: string): Promise<AgentRunView>;
   cancel(actor: string, project: string, id: string): Promise<AgentRunView>;
   audit(

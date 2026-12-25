@@ -15,6 +15,18 @@ export interface RunHistoryEntry {
   /** Stop code of a failed or cancelled live run. */
   readonly stopReason?: string | null;
   readonly refusal?: RunRefusal;
+  /** Admission to final state in whole milliseconds. Null while the run is active. Live runs only. */
+  readonly durationMs?: number | null;
+  /** Render job of a live run's output, once the run has requested one. */
+  readonly renderJobId?: string | null;
+  readonly timelineId?: string | null;
+}
+
+/** Newest runs first. */
+export interface RunHistoryPage {
+  readonly runs: readonly RunHistoryEntry[];
+  /** Older runs exist after the last one of this page. */
+  readonly hasMore: boolean;
 }
 
 export interface RenderHistoryEntry {
@@ -45,8 +57,9 @@ export interface HistoryPort {
   };
   listRuns(
     projectId: string,
-    options?: CallOptions,
-  ): Promise<CapabilityOutcome<readonly RunHistoryEntry[]>>;
+    /** With `beforeRunId`, the page starts at the next run that is older than that one. */
+    options?: CallOptions & { readonly beforeRunId?: string },
+  ): Promise<CapabilityOutcome<RunHistoryPage>>;
   listPromptSummaries?(
     projectId: string,
     options?: CallOptions,

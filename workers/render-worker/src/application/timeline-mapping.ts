@@ -8,6 +8,7 @@ import {
   type ProjectedCaptionV1,
   type ReframeV1,
   type AudioMixV1,
+  type ZoomV1,
 } from "@editagent/domain";
 import type { RenderInput, TimelineInput } from "./ports.js";
 /** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
@@ -59,6 +60,8 @@ export interface MappedClip {
   layer: number;
   /** Crop path of a reframed clip (US-310); its times are source microseconds. */
   reframe?: ReframeV1;
+  /** Zooms of the clip (US-311), one at a time; their times are source microseconds too. */
+  zooms?: ZoomV1[];
 }
 export interface TimelinePlan {
   /** Voice level, music bed and ducking (US-314). Clip volumes include its gains. */
@@ -136,6 +139,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           .filter((e) => e.kind === "opacity")
           .reduce((v, e) => v * e.value, clip.opacity);
         const reframe = clip.effects.find((e) => e.kind === "reframe")?.value;
+        const zooms = clip.effects.flatMap((e) => (e.kind === "zoom" ? [e.value] : []));
         const incoming = track.transitions.find(
           (t) => t.toClipId === clip.id && t.kind === "dissolve",
         );
@@ -159,6 +163,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           holdFrames,
           layer,
           ...(reframe ? { reframe } : {}),
+          ...(zooms.length ? { zooms } : {}),
         });
       }
     });

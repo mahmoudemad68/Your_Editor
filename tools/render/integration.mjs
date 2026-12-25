@@ -27,7 +27,7 @@ import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
 import { verifyMix } from "./audio-mix-check.mjs";
 import { verifyFontFallback } from "./font-check.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
-import { verifyBlurredReframe, verifyTrackedReframe } from "./reframe-check.mjs";
+import { verifyBlurredReframe, verifyTrackedReframe, verifyTrackedZoom } from "./reframe-check.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
@@ -675,6 +675,8 @@ try {
       if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
       if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
       if (artifact.mix) artifact.sound = verifyMix(file, artifact.mix);
+      if (artifact.label === "zoom-tracked")
+        artifact.pixels = verifyTrackedZoom(file, artifact.zoom);
     }
     profileReport.fontPixels = verifyFontFallback(
       ...["fonts-project", "fonts-inter", "fonts-installed"].map(

@@ -1,4 +1,4 @@
-/** US-407 with US-314: one timeline that has font roles and an audio mix. */
+/** US-407 with US-314 and US-311: one timeline that has font roles, an audio mix and zooms. */
 import { expect, it } from "vitest";
 import { projectId, userId } from "./kernel/id.js";
 import { deserializeProject, serializeProject } from "./project-document.js";
@@ -6,15 +6,18 @@ import { Project } from "./modules/projects/project.js";
 import { planMusicClips, type AudioMixV1 } from "./modules/editing/audio-mix.js";
 import {
   AddMusic,
+  AddZoom,
   CommandBus,
   SetAudioMix,
   SetFontRole,
+  applyCommand,
   applyInverse,
   replay,
   type EditCommand,
 } from "./modules/editing/commands.js";
 import { proposeRangeRemoval } from "./modules/editing/range-removal-command.js";
 import { Clip, Timeline, Track, timelineVersion } from "./modules/editing/timeline.js";
+import { planZoom } from "./modules/editing/zoom-plan.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const [T, VOICE, MUSIC, BED, FONT] = [id(1), id(4), id(30), id(31), id(50)];
@@ -64,7 +67,20 @@ const music = AddMusic(id(10), T, {
   }),
   captions = SetFontRole(id(11), T, { role: "captions", fontId: FONT }),
   louder = SetAudioMix(id(12), T, { mix: mix(3) }),
-  titles = SetFontRole(id(13), T, { role: "titles", fontId: "cairo" });
+  titles = SetFontRole(id(13), T, { role: "titles", fontId: "cairo" }),
+  planned = planZoom({
+    startUs: "4000000",
+    endUs: "7000000",
+    easeInUs: "300000",
+    easeOutUs: "300000",
+    easing: "ease-in-out",
+    intensity: 1.5,
+    track: null,
+    reframe: null,
+    composition: plain.composition,
+    point: null,
+  }),
+  zoom = AddZoom(id(14), T, { clipId: id(5), effectId: id(15), zoom: planned });
 const project = Project.create(projectId(id(2)), "Both", userId(id(9)), 0n);
 
 for (const { name, commands, versions } of [
@@ -142,9 +158,56 @@ it("a mix command on a timeline with font roles needs 1.5.0 for its inverse, not
   expect(JSON.parse(bus.serializeHistory()).schemaVersion).toBe("1.5.0");
 });
 
-it("removing a range keeps the font roles and the mix", () => {
+for (const { name, commands, version } of [
+  { name: "a mix", commands: [music], version: "1.4.0" },
+  { name: "font roles", commands: [captions], version: "1.5.0" },
+  { name: "both", commands: [music, captions], version: "1.5.0" },
+])
+  it(`a ${version} history from before zooms, with ${name}, goes to 1.6.0 with the first zoom`, () => {
+    const before = new CommandBus(plain);
+    for (const command of commands) before.apply(command);
+    const stored = before.serializeHistory(),
+      saved = serializeProject(project, before.timeline);
+    expect(JSON.parse(stored).schemaVersion).toBe(version);
+    const bus = CommandBus.restoreHistory(stored);
+    // Reading alone changes no byte.
+    expect(bus.serializeHistory()).toBe(stored);
+    bus.apply(zoom);
+    const history = JSON.parse(bus.serializeHistory());
+    expect(history.schemaVersion).toBe("1.6.0");
+    expect(bus.commandLog().schemaVersion).toBe("1.6.0");
+    expect(history.entries.at(-1).inverse.schemaVersion).toBe("1.6.0");
+    expect(() => CommandBus.restoreHistory({ ...history, schemaVersion: version })).toThrow();
+    expect(bus.timeline.fontRolesV1).toEqual(before.timeline.fontRolesV1);
+    expect(bus.timeline.audioMixV1).toEqual(before.timeline.audioMixV1);
+    const json = serializeProject(project, bus.timeline),
+      read = deserializeProject(json);
+    expect(JSON.parse(json).schemaVersion).toBe("1.6.0");
+    expect(serializeProject(read.project, read.timeline)).toBe(json);
+    // Undo of the last zoom gives back the older document.
+    expect(serializeProject(project, bus.undo())).toBe(saved);
+  });
+
+it("a mix or a font on a timeline with a zoom needs 1.6.0 for its inverse, not for its log", () => {
+  const start = applyCommand(plain, zoom).timeline;
+  for (const [command, version] of [
+    [music, "1.4.0"],
+    [captions, "1.5.0"],
+  ] as const) {
+    const bus = new CommandBus(start);
+    bus.apply(command);
+    expect(bus.commandLog().schemaVersion).toBe(version);
+    const { inverse } = bus.history[0]!;
+    expect(inverse.schemaVersion).toBe("1.6.0");
+    expect(() => applyInverse(bus.timeline, { ...inverse, schemaVersion: version })).toThrow();
+    expect(applyInverse(bus.timeline, inverse).toSnapshot()).toEqual(start.toSnapshot());
+    expect(JSON.parse(bus.serializeHistory()).schemaVersion).toBe("1.6.0");
+  }
+});
+
+it("removing a range keeps the font roles, the mix and the zoom", () => {
   const bus = new CommandBus(plain);
-  for (const command of [music, captions]) bus.apply(command);
+  for (const command of [music, captions, zoom]) bus.apply(command);
   const before = bus.timeline,
     ids = new Map<string, string>();
   const edited = bus.apply(
@@ -164,6 +227,8 @@ it("removing a range keeps the font roles and the mix", () => {
   expect(edited.composition.durationUs).toBe(6000000n);
   expect(edited.fontRolesV1).toEqual(before.fontRolesV1);
   expect(edited.audioMixV1).toEqual(before.audioMixV1);
+  // The cut takes the first second of the zoom. The rest of it stays, on the clip after the cut.
+  expect(edited.tracks[0]!.clips.map((c) => c.effects.map((e) => e.zoom))).toEqual([[], [planned]]);
   expect(CommandBus.restoreHistory(bus.serializeHistory()).timeline).toEqual(edited);
   expect(bus.undo().toSnapshot()).toEqual(before.toSnapshot());
 });

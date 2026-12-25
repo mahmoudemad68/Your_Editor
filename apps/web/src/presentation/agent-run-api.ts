@@ -11,7 +11,11 @@ const post = (body: object, signal: AbortSignal | undefined): RequestInit => ({
 });
 
 export const browserAgentRunApi: AgentRunApi = {
-  list: (project, signal) => request(root(project), withSignal(signal)),
+  list: (project, before, signal) =>
+    request(
+      `${root(project)}${before ? `?before=${encodeURIComponent(before)}` : ""}`,
+      withSignal(signal),
+    ),
   read: (project, run, signal) =>
     request(`${root(project)}/${encodeURIComponent(run)}`, withSignal(signal)),
   start: (project, { idempotencyKey, source }, signal) =>

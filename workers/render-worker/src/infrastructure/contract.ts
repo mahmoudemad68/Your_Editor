@@ -7,7 +7,9 @@ import {
   projectV1_4Schema,
   audioMixV1Schema,
   projectV1_5Schema,
+  projectV1_6Schema,
   reframeV1Schema,
+  zoomV1Schema,
 } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
@@ -32,7 +34,9 @@ function renderValidator() {
       projectV1_4Schema,
       audioMixV1Schema,
       projectV1_5Schema,
+      projectV1_6Schema,
       reframeV1Schema,
+      zoomV1Schema,
     ])
     .compile(renderJobSchema));
 }
