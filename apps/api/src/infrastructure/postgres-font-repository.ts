@@ -3,7 +3,10 @@ import {
   FontConflict,
   type FontId,
   type FontRepository,
+  type FontSelection,
+  fontSelection,
   type FontSnapshot,
+  type Instant,
   instant,
   type ProjectId,
 } from "@editagent/domain";
@@ -81,6 +84,31 @@ export class PostgresFontRepository implements FontRepository {
       `UPDATE fonts SET tags = $3, updated_at = GREATEST(updated_at, $4::bigint)
        WHERE project_id = $1 AND id = $2`,
       [font.projectId, font.id, font.tags, font.updatedAt.toString()],
+    );
+  }
+
+  async findSelection(project: ProjectId): Promise<FontSelection | null> {
+    const { rows } = await this.pool.query<{ fonts: Record<string, string[]> }>(
+      "SELECT fonts FROM project_font_selections WHERE project_id = $1",
+      [project],
+    );
+    if (rows[0] === undefined) return null;
+    return fontSelection(
+      Object.entries(rows[0].fonts).map(([fontId, roles]) => ({ fontId, roles })),
+    );
+  }
+
+  async saveSelection(project: ProjectId, selection: FontSelection, at: Instant): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO project_font_selections (project_id, fonts, updated_at)
+       VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (project_id) DO UPDATE SET fonts = EXCLUDED.fonts,
+         updated_at = GREATEST(project_font_selections.updated_at, EXCLUDED.updated_at)`,
+      [
+        project,
+        JSON.stringify(Object.fromEntries(selection.map((font) => [font.fontId, font.roles]))),
+        at.toString(),
+      ],
     );
   }
 

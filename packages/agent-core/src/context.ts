@@ -37,7 +37,7 @@ export interface ContextRequest {
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
 }
-/** A font that the project may use. An upload chooses its family name, so that is untrusted. */
+/** A font that the AI may use in the project. An upload chooses its family name, so that is untrusted. */
 export interface ContextFont extends FontFacts {
   readonly origin: "project" | "default";
 }
@@ -443,7 +443,8 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       timeUnits: "integer_microseconds",
       composition: t.composition,
       assets: t.sources,
-      // IDs only. Null is the font of the renderer.
+      // IDs only. Null is the font of the renderer. A role keeps a font that was unticked later
+      // (US-408), so an ID here can be missing from the font list, and then no tool accepts it.
       fontRoles,
     },
     prompt: { provenance: prompt.provenance, instructions: prompt.instructions },

@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
@@ -10,16 +11,20 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from "class-validator";
 import {
   COMPRESSED_FONT_MIME_TYPES,
   type Font,
   FONT_REJECTION_MESSAGES,
+  FONT_ROLE_HINTS,
   FONT_SCRIPTS,
   FONT_STYLES,
   FONT_TAGS,
   type FontMetadata,
+  type FontSelection,
   MAX_FONT_UPLOAD_BYTES,
+  MAX_SELECTED_FONTS,
   supportsArabic,
 } from "@editagent/domain";
 import type { DefaultFont } from "../application/fonts.js";
@@ -96,6 +101,41 @@ export class FontListDto {
   @ApiProperty({ type: [FontDto] }) fonts!: FontDto[];
 }
 
+export class SelectedFontDto {
+  @ApiProperty({ description: "A UUIDv7, or the fixed name of a default font." })
+  @IsString()
+  @MaxLength(36)
+  fontId!: string;
+
+  @ApiProperty({
+    enum: FONT_ROLE_HINTS,
+    isArray: true,
+    description: "The kinds of text this font is meant for. Empty means no hint.",
+  })
+  @IsArray()
+  @ArrayMaxSize(FONT_ROLE_HINTS.length)
+  @IsIn(FONT_ROLE_HINTS, { each: true })
+  roles!: string[];
+}
+
+export class FontSelectionBody {
+  @ApiProperty({ type: [SelectedFontDto], maxItems: MAX_SELECTED_FONTS })
+  @IsArray()
+  @ArrayMaxSize(MAX_SELECTED_FONTS)
+  @ValidateNested({ each: true })
+  @Type(() => SelectedFontDto)
+  fonts!: SelectedFontDto[];
+}
+
+export class FontSelectionDto {
+  @ApiProperty({
+    type: [SelectedFontDto],
+    nullable: true,
+    description: "The only fonts the AI may use. Null: nobody chose, so it may use every font.",
+  })
+  fonts!: SelectedFontDto[] | null;
+}
+
 export class FontFileDto {
   @ApiProperty() url!: string;
   @ApiProperty() expiresInSeconds!: number;
@@ -107,6 +147,12 @@ export class FontRejectionDto {
   @ApiProperty({ example: 422 }) statusCode!: number;
   @ApiProperty() message!: string;
   @ApiProperty({ enum: Object.keys(FONT_REJECTION_MESSAGES) }) code!: string;
+}
+
+export function toFontSelectionDto(selection: FontSelection | null): FontSelectionDto {
+  return {
+    fonts: selection?.map(({ fontId, roles }) => ({ fontId, roles: [...roles] })) ?? null,
+  };
 }
 
 export function toFontDto(font: Font): FontDto {
