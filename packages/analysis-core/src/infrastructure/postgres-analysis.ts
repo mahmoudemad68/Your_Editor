@@ -60,6 +60,11 @@ function currentVersion(document: unknown): MediaAnalysisV1_2 {
   const parsed = parseMediaAnalysis(document);
   return migrateMediaAnalysisToV1_2(parsed);
 }
+/** The values of `document` and `document_sha256`. The hash is taken from the JSON that is stored. */
+function hashed(document: AnalysisDocument): [string, string] {
+  const json = JSON.stringify(document);
+  return [json, configurationHash(JSON.parse(json))];
+}
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
 async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -295,9 +300,9 @@ export class PostgresAnalysis implements AnalysisReader {
           },
         });
         const inserted = await client.query(
-          `INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document)
-          VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING media_asset_id`,
-          [id, m["project_id"], m["content_sha256"], document],
+          `INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document,document_sha256)
+          VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING media_asset_id`,
+          [id, m["project_id"], m["content_sha256"], ...hashed(document)],
         );
         if (inserted.rowCount) {
           if (m["audio_codec"] != null) {
@@ -478,8 +483,8 @@ export class PostgresAnalysis implements AnalysisReader {
         status: "not_available",
       });
       await c.query(
-        "UPDATE media_analyses SET document=$2,revision=revision+1 WHERE media_asset_id=$1",
-        [id, pending],
+        "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
+        [id, ...hashed(pending)],
       );
       const next = await c.query<{ job_id: string }>(
         "SELECT job_id FROM analysis_tasks WHERE media_asset_id=$1 AND analyzer=$2 ORDER BY generation DESC LIMIT 1",
@@ -601,11 +606,48 @@ export class PostgresAnalysis implements AnalysisReader {
     for (const analyzer of stale)
       pending = withSection(pending, analyzer, { status: "not_available" });
     await c.query(
-      `UPDATE media_analyses SET document=$2,revision=revision+1,reanalysis_requested_by=NULL
+      `UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1,reanalysis_requested_by=NULL
       WHERE media_asset_id=$1`,
-      [id, pending],
+      [id, ...hashed(pending)],
     );
     return stale.length;
+  }
+
+  /**
+   * Records the hash of documents stored without one: rows from before migration 0033 and writes of
+   * a worker of an earlier release. Readers compute it on each request until then.
+   */
+  async recordMissingHashes(limit = 8): Promise<number> {
+    const missing = await this.pool.query<{ media_asset_id: string }>(
+      "SELECT media_asset_id FROM media_analyses WHERE document_sha256 IS NULL ORDER BY media_asset_id LIMIT $1",
+      [limit],
+    );
+    let recorded = 0;
+    for (const { media_asset_id: id } of missing.rows) {
+      const c = await this.pool.connect();
+      try {
+        await c.query("BEGIN");
+        // The lock keeps the hash and its document together. A row in use is left for the next call.
+        const { rows } = await c.query<{ document: unknown }>(
+          `SELECT document FROM media_analyses WHERE media_asset_id=$1 AND document_sha256 IS NULL
+          FOR UPDATE SKIP LOCKED`,
+          [id],
+        );
+        if (rows[0])
+          await c.query("UPDATE media_analyses SET document_sha256=$2 WHERE media_asset_id=$1", [
+            id,
+            configurationHash(rows[0].document),
+          ]);
+        await c.query("COMMIT");
+        recorded += rows.length;
+      } catch {
+        // Readers still compute this hash. One unusable document must not hold up the worker.
+        await c.query("ROLLBACK").catch(() => undefined);
+      } finally {
+        c.release();
+      }
+    }
+    return recorded;
   }
 
   private isCurrent(
@@ -876,8 +918,8 @@ export class PostgresAnalysis implements AnalysisReader {
           section as AnalysisSection,
         );
         await c.query(
-          "UPDATE media_analyses SET document=$2,revision=revision+1 WHERE media_asset_id=$1",
-          [t.media_asset_id, document],
+          "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
+          [t.media_asset_id, ...hashed(document)],
         );
       }
       await c.query("UPDATE analysis_tasks SET applied=true WHERE job_id=$1", [id]);
