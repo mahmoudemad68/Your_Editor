@@ -29,10 +29,10 @@ export const ANALYZER_RUNTIMES = Object.freeze({
     numpyCpuProfile: "numpy-avx2-log-v2",
     // US-203: the marks are part of the transcript section, so their rules are part of its identity.
     disfluencies: Object.freeze({
-      detectorVersion: "us203-v1",
+      detectorVersion: "us203-v2",
       lexicons: Object.freeze([
-        Object.freeze({ language: "ar", version: "1.0.0" }),
-        Object.freeze({ language: "en", version: "1.0.0" }),
+        Object.freeze({ language: "ar", version: "1.1.0" }),
+        Object.freeze({ language: "en", version: "1.1.0" }),
       ]),
     }),
   }),

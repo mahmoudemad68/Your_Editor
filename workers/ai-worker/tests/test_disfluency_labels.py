@@ -68,10 +68,10 @@ def score(clip: str) -> Score:
     )
 
 
-# The exact scores of these rules: a rule or lexicon change has to restate them. The podcast was
-# labelled before the detector first ran on it, and no rule was changed afterwards.
+# The exact scores of these rules: a rule or lexicon change has to restate them. No clip is blind
+# for the present rules: they were changed after the podcast had been scored (see the README).
 SCORES = {
-    "commons-195436491": Score(correct=14, detected=16, found=14, labelled=59),
+    "commons-195436491": Score(correct=13, detected=15, found=13, labelled=59),
     "commons-148215183": Score(correct=1, detected=1, found=1, labelled=6),
     "commons-82236797": Score(correct=1, detected=1, found=1, labelled=3),
 }

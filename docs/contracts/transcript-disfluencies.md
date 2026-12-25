@@ -5,8 +5,8 @@ starts. They are evidence for a later tool. Nothing removes them from a timeline
 
 ```json
 "disfluencies": {
-  "detectorVersion": "us203-v1",
-  "lexicons": [{ "language": "ar", "version": "1.0.0" }, { "language": "en", "version": "1.0.0" }],
+  "detectorVersion": "us203-v2",
+  "lexicons": [{ "language": "ar", "version": "1.1.0" }, { "language": "en", "version": "1.1.0" }],
   "spans": [{ "type": "filler", "startUs": "200000", "endUs": "400000", "confidence": 0.95 }]
 }
 ```
@@ -23,8 +23,14 @@ starts. They are evidence for a later tool. Nothing removes them from a timeline
 | present, no spans  | It was analyzed and nothing was found, in the languages that `lexicons` lists. |
 | present with spans | The marks that these rules made.                                               |
 
-Speech in a language without a lexicon is never marked. The schema checks order, overlap, bounds and types.
-It cannot check that a span ends on a word; the detector guarantees that and its tests prove it.
+A lexicon applies to a word when it is the document's language, or a language that `languageSegments` observed
+at that time, and the word is in its script. Where only languages without a lexicon were observed, nothing is
+marked, also when the document's own language has one. This depends on the observation: in an English document,
+German speech that was observed as English, or not observed at all (`unknown`), still gets the English list, and
+its "um" is marked.
+
+The schema checks order, overlap, bounds and types. It cannot check that a span ends on a word; the detector
+guarantees that and its tests prove it.
 
 ## Detection
 
@@ -36,16 +42,37 @@ number of words, up to the transcript's limit of 54,000.
 2. A cut-off word that begins again is a restart: "I was go- I was going".
 3. A phrase of up to eight words that is said twice in a row is a repetition. Both copies must fit in ten
    seconds with at most three seconds between them, and the first copy must not end a sentence. Emphasis,
-   counting, spelling and doublings such as "that that" are left alone. Copies made only of content words need
-   a comma or a dash between them.
-4. A clause that stops on a word such as "to" or "the", and starts again with the same pronoun, is a restart:
-   "I want to, I need to". It needs a written break or a pause.
+   counting, spelling and doublings such as "that that" and «هو هو» are left alone. Copies made only of content
+   words need a comma or a dash between them.
+   - Confidence is 0.9 only when no clause can end with the phrase ("the the", "it's it's"). Otherwise the first
+     copy can end one clause and the second begin the next, and confidence is 0.6.
+   - That second case is not marked at all after a subordinator in the same clause ("Whatever it is, it is
+     fine"), or for a single word directly after a content word ("I told you you were right").
+4. A clause that stops on a word such as "the", and starts again with the same pronoun, is a restart: "We want
+   the, we want it". It needs a written break or a pause. English "to", "of", "from" and "with" can also end a
+   complete clause, so there the new clause must come back to that word: "I want to, I need to go", but not "If
+   you want to, you can". A clause that a subordinator opened ("if", "because", «لو», «لما») is never a restart.
 5. Words that are only sometimes fillers ("like", "so", "you know", «يعني», «يا») are marked only when they are
    set off by punctuation, a pause or another filler, and when the neighbouring words do not give them their
-   ordinary meaning. Their confidence is 0.8 or lower.
+   ordinary meaning. Their confidence is 0.8 or lower. "You know" and "I mean" must be set off on both sides.
+   "Like" is not marked near "share", "subscribe", "comment" or "follow".
 
 For comparison only, text is case-folded and freed of outer punctuation, direction marks, tatweel and Arabic
-vowel signs. The forms أ إ آ ٱ count as ا, ى as ي, and ة as ه.
+vowel signs, and ة counts as ه. To look a word up in a lexicon, أ إ آ ٱ also count as ا, and ى as ي.
+
+Two words are the same word only if they agree without that second step. It would make the name علي equal to على
+("on"), and أن equal to إن. The cost is that «أنا انا», one word in two spellings, is not marked. There is no
+exception for it: a missed mark is cheaper than a wrong one, and «أنا أنا» and «انا انا» are marked. For the same
+reason `allowedRepeats` is compared by spelling, so it lists «هي» and «هى» both.
+
+### Known wrong marks
+
+- "The people you talk to, you want to keep": a relative clause without a relative pronoun, when the main clause
+  has the same "to" or "with" again. "They had to, they went to the shop" is the same case. Marked as a restart,
+  0.6.
+- "The price it has it has for a reason", "Turn it on on the left": marked as a repetition, 0.6.
+- "Go on, go on" and other emphasis by repeating a phrase: marked as a repetition, 0.6.
+- «الصمت، يعني الرضا», where «يعني» is the verb "means" after a comma: marked as a filler, 0.6.
 
 ## Lexicons
 
@@ -75,5 +102,6 @@ A rule change raises `DETECTOR_VERSION` in the same way. Tests fail when these p
 
 Precision and recall on three labelled clips, with the labelling rule, are in
 [tests/fixtures/disfluency](../../tests/fixtures/disfluency/README.md). The labels are the implementer's and
-await human review. The detector sees only what the recognizer writes, and the pinned `small` model wrote no
-"um" or "uh" in any of these clips.
+await human review. **No restart was measured:** the detector marked none in these clips and found none of the
+restarts labelled there, so the restart rules have no precision evidence. The detector sees only what the
+recognizer writes, and the pinned `small` model wrote no "um" or "uh" in any of these clips.

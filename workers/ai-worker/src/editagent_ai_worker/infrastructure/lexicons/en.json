@@ -1,6 +1,6 @@
 {
   "language": "en",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "script": "latin",
   "pauseUs": "300000",
   "fillers": [
@@ -56,7 +56,7 @@
     {
       "text": "you know",
       "class": "context",
-      "setOff": "either",
+      "setOff": "both",
       "confidence": 0.7,
       "notAfter": [
         "do",
@@ -124,12 +124,13 @@
         "of",
         "any",
         "enough"
-      ]
+      ],
+      "notNear": ["know"]
     },
     {
       "text": "i mean",
       "class": "context",
-      "setOff": "either",
+      "setOff": "both",
       "confidence": 0.7,
       "notAfter": [
         "what",
@@ -178,7 +179,8 @@
         "they'd",
         "don't",
         "really"
-      ]
+      ],
+      "notNear": ["share", "subscribe", "comment", "follow"]
     },
     {
       "text": "so",
@@ -427,11 +429,6 @@
     "your",
     "our",
     "their",
-    "his",
-    "to",
-    "of",
-    "from",
-    "with",
     "and",
     "or",
     "but",
@@ -442,9 +439,58 @@
     "wanna",
     "i",
     "we",
-    "you",
     "they",
     "he",
-    "she"
+    "she",
+    "its",
+    "i'm",
+    "i'll",
+    "i've",
+    "i'd",
+    "we're",
+    "we'll",
+    "we've",
+    "you're",
+    "you'll",
+    "you've",
+    "he's",
+    "she's",
+    "it's",
+    "they're",
+    "that's",
+    "there's",
+    "if",
+    "because"
+  ],
+  "strandableWords": ["to", "of", "from", "with"],
+  "subordinators": [
+    "if",
+    "when",
+    "whenever",
+    "because",
+    "unless",
+    "what",
+    "whatever",
+    "where",
+    "wherever",
+    "who",
+    "whom",
+    "whose",
+    "whoever",
+    "which",
+    "whichever",
+    "how",
+    "why",
+    "whether",
+    "since",
+    "although",
+    "though",
+    "as",
+    "once",
+    "until",
+    "till",
+    "while",
+    "before",
+    "after"
   ]
 }

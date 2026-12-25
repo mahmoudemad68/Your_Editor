@@ -519,7 +519,7 @@ asyncio.run(run())`,
       );
       // US-203: the real worker marks every new transcript, also when it finds nothing.
       const disfluencies = document.sections.transcript.data.disfluencies;
-      assert.equal(disfluencies.detectorVersion, "us203-v1");
+      assert.equal(disfluencies.detectorVersion, "us203-v2");
       assert.equal(document.sections.audio.status, "failed");
       // Exercise an actual historical receipt without inventing fields it never had.
       const legacyInput = globalThis.structuredClone(document);

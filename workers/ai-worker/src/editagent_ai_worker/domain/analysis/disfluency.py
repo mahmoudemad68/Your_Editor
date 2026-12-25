@@ -16,17 +16,20 @@ from typing import Literal
 from .language_evidence import LanguageSegment
 from .transcription import Word
 
-DETECTOR_VERSION = "us203-v1"
+DETECTOR_VERSION = "us203-v2"
 MAX_WORDS = 54_000  # The transcript contract's ceiling, above the 36,000-word product limit.
 MAX_NGRAM = 8  # Longest repeated phrase, in words.
 MAX_LEAD = 5  # Longest beginning, in words, that an abandoned attempt and its restart share.
 WINDOW_US = 10_000_000  # Both copies of a repetition, or an attempt and its restart, fit in this.
 MAX_GAP_US = 3_000_000  # A longer silence between them reads as a deliberate second statement.
+CLAUSE_WORDS = 12  # How far back a rule looks for the subordinator that opened a clause.
+NEAR_WORDS = 4  # How far, in words, `not_near` reaches to each side of a filler.
 
 DisfluencyType = Literal["filler", "repetition", "restart"]
 SetOff = Literal["none", "before", "after", "either", "both"]
 
-_ARABIC_LETTERS = str.maketrans("أإآٱىة", "اااايه")
+_TA_MARBUTA = str.maketrans("ة", "ه")
+_ARABIC_LETTERS = str.maketrans("أإآٱى", "ااااي")
 _TATWEEL = "ـ"
 _HYPHENS = "-‐‑–—"
 _SOFT_BREAK = ",،;؛:…" + _HYPHENS
@@ -45,6 +48,7 @@ class FillerEntry:
     set_off: SetOff = "both"
     not_after: frozenset[str] = frozenset()
     not_before: frozenset[str] = frozenset()
+    not_near: frozenset[str] = frozenset()  # Within NEAR_WORDS on either side, across commas too.
 
 
 @dataclass(frozen=True)
@@ -55,10 +59,14 @@ class Lexicon:
     pause_us: int
     fillers: tuple[FillerEntry, ...]
     function_words: frozenset[str] = frozenset()
-    allowed_repeats: frozenset[str] = frozenset()
+    allowed_repeats: frozenset[str] = frozenset()  # Spellings, not keys: see `spelling`.
     link_words: frozenset[str] = frozenset()
     restart_anchors: frozenset[str] = frozenset()
+    # A clause that stops on a dangling word is unfinished: "the". On a strandable word it may be
+    # finished: "if you want to", "the person I spoke with".
     dangling_words: frozenset[str] = frozenset()
+    strandable_words: frozenset[str] = frozenset()
+    subordinators: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -71,7 +79,8 @@ class DisfluencySpan:
 
 @dataclass(frozen=True)
 class _Token:
-    key: str
+    key: str  # For looking a word up in a lexicon.
+    form: str  # For deciding that two words are the same one.
     start_us: int
     end_us: int
     lexicon: Lexicon | None
@@ -88,12 +97,13 @@ class _Marks:
     spans: list[DisfluencySpan] = field(default_factory=list)
 
 
-def normalize(text: str) -> str:
-    """The comparison key of one word. The stored transcript text is never changed.
+def spelling(text: str) -> str:
+    """The form in which two words are the same word. The stored transcript text is never changed.
 
     Compatibility forms and case are folded; invisible direction marks, Arabic vowel signs and
-    tatweel are dropped; alef forms, alef maqsura and ta marbuta are unified; outer punctuation is
-    removed. Inner apostrophes and hyphens stay, so "uh-huh" is not "uh".
+    tatweel are dropped; ta marbuta counts as ha; outer punctuation is removed. Inner apostrophes
+    and hyphens stay, so "uh-huh" is not "uh". Hamza and alef maqsura stay, because they tell words
+    apart: علي is a name and على is "on".
     """
     folded = unicodedata.normalize("NFKC", text).replace("’", "'").casefold()
     kept = "".join(
@@ -102,13 +112,18 @@ def normalize(text: str) -> str:
         if c != _TATWEEL
         and unicodedata.category(c) != "Cf"
         and not (unicodedata.category(c) == "Mn" and "؀" <= c <= "ۿ")
-    ).translate(_ARABIC_LETTERS)
+    ).translate(_TA_MARBUTA)
     start, end = 0, len(kept)
     while start < end and not kept[start].isalnum():
         start += 1
     while end > start and not (kept[end - 1].isalnum() or unicodedata.combining(kept[end - 1])):
         end -= 1
     return kept[start:end]
+
+
+def normalize(text: str) -> str:
+    """The lexicon key of one word: its spelling with alef forms and alef maqsura unified."""
+    return spelling(text).translate(_ARABIC_LETTERS)
 
 
 def _script(key: str) -> str | None:
@@ -139,14 +154,19 @@ def _tokens(
         else:
             units.append((word.text, word.start_us, word.end_us))
     tokens = []
+    supported = {x.language for x in lexicons}
     segment = 0
     for text, start_us, end_us in units:
         while segment < len(language_segments) and (language_segments[segment].end_us <= start_us):
             segment += 1
         spoken = {language}
         if segment < len(language_segments) and language_segments[segment].start_us < end_us:
-            spoken.update(language_segments[segment].languages)
-        key = normalize(text)
+            observed = set(language_segments[segment].languages)
+            # Where only languages without a lexicon were heard, the document's own list is not
+            # used either: the German "um" is a word.
+            spoken = spoken | observed if not observed or observed & supported else observed
+        form = spelling(text)
+        key = form.translate(_ARABIC_LETTERS)
         script = _script(key)
         visible = "".join(c for c in text if unicodedata.category(c) != "Cf").strip()
         # Closing quotes and brackets may follow the mark: `right?"`.
@@ -156,6 +176,7 @@ def _tokens(
         tokens.append(
             _Token(
                 key=key,
+                form=form,
                 start_us=start_us,
                 end_us=end_us,
                 lexicon=next(
@@ -210,6 +231,8 @@ def _entry_at(
         if offset and tokens[index + offset - 1].hard_break:
             return False
     after = index + len(entry.words)
+    if entry.not_near and _near_words(tokens, index, after) & entry.not_near:
+        return False
     # A written break separates the neighbour, so it no longer builds a phrase with the entry.
     return not (
         (index > 0 and not _breaks(tokens[index - 1]) and tokens[index - 1].key in entry.not_after)
@@ -223,6 +246,20 @@ def _entry_at(
 
 def _breaks(token: _Token) -> bool:
     return token.soft_break or token.hard_break
+
+
+def _near_words(tokens: Sequence[_Token], first: int, after: int) -> set[str]:
+    """The words around tokens[first:after] in the same sentence: "like, share and subscribe"."""
+    near = set()
+    for index in range(first - 1, max(-1, first - 1 - NEAR_WORDS), -1):
+        if tokens[index].hard_break:
+            break
+        near.add(tokens[index].key)
+    for index in range(after, min(len(tokens), after + NEAR_WORDS)):
+        if tokens[index - 1].hard_break:
+            break
+        near.add(tokens[index].key)
+    return near
 
 
 def _boundary(tokens: Sequence[_Token], marks: _Marks, right: int, pause_us: int) -> bool:
@@ -278,6 +315,17 @@ def _near(first: _Token, last: _Token, restart: _Token, final: _Token) -> bool:
     )
 
 
+def _subordinate(tokens: Sequence[_Token], order: Sequence[int], position: int) -> bool:
+    """Whether a subordinator opened the clause that the word at `position` continues."""
+    for before in range(position - 1, max(-1, position - 1 - CLAUSE_WORDS), -1):
+        token = tokens[order[before]]
+        if _breaks(token):
+            return False
+        if token.lexicon and token.key in token.lexicon.subordinators:
+            return True
+    return False
+
+
 def _mark_cut_offs(tokens: Sequence[_Token], marks: _Marks) -> None:
     """A cut-off word whose restart is visible: "I was go- I was going", "wiki- Wikidata"."""
     order = _open(marks)
@@ -292,14 +340,14 @@ def _mark_cut_offs(tokens: Sequence[_Token], marks: _Marks) -> None:
             attempt = [tokens[i] for i in order[first:position]]
             again = [tokens[i] for i in order[restart : restart + lead]]
             resumed = tokens[order[restart + lead]]
-            completes = resumed.key.startswith(cut.key)
+            completes = resumed.form.startswith(cut.form)
             if (
-                [t.key for t in attempt] != [t.key for t in again]
+                [t.form for t in attempt] != [t.form for t in again]
                 or not all(t.key and not t.hard_break for t in attempt)
                 or any(marks.owner[i] for i in order[first:position])
                 or not _near(attempt[0] if attempt else cut, cut, tokens[order[restart]], resumed)
                 # Alone, a shared beginning is the only evidence; an equal word is a repetition.
-                or (lead == 0 and not (completes and len(resumed.key) > len(cut.key)))
+                or (lead == 0 and not (completes and len(resumed.form) > len(cut.form)))
             ):
                 continue
             _mark(
@@ -312,7 +360,9 @@ def _mark_cut_offs(tokens: Sequence[_Token], marks: _Marks) -> None:
             break
 
 
-def _repeats(tokens: Sequence[_Token], order: Sequence[int], start: int, size: int) -> bool:
+def _repeats(
+    tokens: Sequence[_Token], marks: _Marks, order: Sequence[int], start: int, size: int
+) -> bool:
     if start + 2 * size > len(order):
         return False
     copies = [tokens[i] for i in order[start : start + 2 * size]]
@@ -320,7 +370,7 @@ def _repeats(tokens: Sequence[_Token], order: Sequence[int], start: int, size: i
     lexicon = first[0].lexicon
     if (
         lexicon is None
-        or any(a.key != b.key or not a.key for a, b in zip(first, second, strict=True))
+        or any(a.form != b.form or not a.form for a, b in zip(first, second, strict=True))
         or any(t.lexicon is not lexicon for t in copies if not t.numeric)
         or any(t.hard_break for t in copies[:-1])
         or not _near(first[0], first[-1], second[0], second[-1])
@@ -329,14 +379,27 @@ def _repeats(tokens: Sequence[_Token], order: Sequence[int], start: int, size: i
     keys = [t.key for t in first]
     # "very very", "that that", spelled letters, "one one two" and digits are ordinary speech.
     if all(
-        t.key in lexicon.allowed_repeats
+        t.form in lexicon.allowed_repeats
         or t.numeric
         or (len(t.key) == 1 and t.key not in lexicon.function_words)
         for t in first
     ):
         return False
-    if all(k in lexicon.function_words for k in keys) or any(
-        k in lexicon.function_words and k not in lexicon.link_words for k in keys
+    if keys[-1] not in lexicon.dangling_words:
+        # One clause can end with the phrase and the next one begin with it.
+        if _subordinate(tokens, order, start):
+            return False  # "Whatever it is, it is fine", "What he was was a teacher".
+        if (
+            size == 1
+            and start > 0
+            and tokens[order[start - 1]].key not in lexicon.function_words
+            and not _boundary(tokens, marks, order[start], lexicon.pause_us)
+        ):
+            return False  # "I told you you were right", "He walked in in a hurry".
+    linked = size > 1 and all(k in lexicon.link_words for k in keys)  # "on and on and on"
+    if not linked and (
+        all(k in lexicon.function_words for k in keys)
+        or any(k in lexicon.function_words and k not in lexicon.link_words for k in keys)
     ):
         return True
     # Content words, alone or with one joining word, often meet across a clause: "over and over and
@@ -349,12 +412,12 @@ def _mark_repetitions(tokens: Sequence[_Token], marks: _Marks) -> None:
     position = 0
     while position < len(order):
         for size in range(MAX_NGRAM, 0, -1):
-            if not _repeats(tokens, order, position, size):
+            if not _repeats(tokens, marks, order, position, size):
                 continue
             indexes = order[position : position + size]
-            lexicon = tokens[indexes[0]].lexicon
-            function_words = lexicon.function_words if lexicon else frozenset()
-            strong = any(tokens[i].key in function_words for i in indexes)
+            last = tokens[indexes[-1]]
+            # Only a phrase that no clause can end with ("the", "it's") has no other reading.
+            strong = last.lexicon is not None and last.key in last.lexicon.dangling_words
             _mark(marks, tokens, indexes, "repetition", 0.9 if strong else 0.6)
             position += size
             break
@@ -362,8 +425,22 @@ def _mark_repetitions(tokens: Sequence[_Token], marks: _Marks) -> None:
             position += 1
 
 
+def _resumes(tokens: Sequence[_Token], order: Sequence[int], position: int, stranded: str) -> bool:
+    """Whether the clause at `position` soon says `stranded` again: "I want to, I need to go"."""
+    for index in order[position : position + MAX_LEAD + 1]:
+        if tokens[index].form == stranded:
+            return True
+        if _breaks(tokens[index]):
+            return False
+    return False
+
+
 def _mark_restarts(tokens: Sequence[_Token], marks: _Marks) -> None:
-    """An unfinished clause that begins again with its first word: "I want to, I need to"."""
+    """An unfinished clause that begins again with its first word: "We want the, we want it".
+
+    A clause can also be complete with a last "to" or "with": "If you want to, you can". There the
+    new clause has to come back to that word, and a subordinate clause is never an attempt.
+    """
     order = _open(marks)
     for position in range(2, len(order)):
         restart, last = tokens[order[position]], tokens[order[position - 1]]
@@ -371,7 +448,14 @@ def _mark_restarts(tokens: Sequence[_Token], marks: _Marks) -> None:
         if (
             lexicon is None
             or restart.key not in lexicon.restart_anchors
-            or last.key not in lexicon.dangling_words
+            or not (
+                last.key in lexicon.dangling_words
+                or (
+                    last.key in lexicon.strandable_words
+                    and _resumes(tokens, order, position, last.form)
+                )
+            )
+            or _subordinate(tokens, order, position - 1)
             or last.hard_break
             or not (
                 last.soft_break
@@ -385,7 +469,7 @@ def _mark_restarts(tokens: Sequence[_Token], marks: _Marks) -> None:
             first = tokens[attempt[0]]
             if any(marks.owner[i] or tokens[i].hard_break for i in attempt):
                 break
-            if first.key == restart.key:
+            if first.form == restart.form:
                 if _near(first, last, restart, restart):
                     _mark(marks, tokens, attempt, "restart", 0.6)
                 break

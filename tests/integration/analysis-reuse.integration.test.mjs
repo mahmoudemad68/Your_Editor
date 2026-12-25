@@ -260,10 +260,10 @@ function receipt(task) {
           },
         ],
         disfluencies: {
-          detectorVersion: "us203-v1",
+          detectorVersion: "us203-v2",
           lexicons: [
-            { language: "ar", version: "1.0.0" },
-            { language: "en", version: "1.0.0" },
+            { language: "ar", version: "1.1.0" },
+            { language: "en", version: "1.1.0" },
           ],
           spans: [],
         },
