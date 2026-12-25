@@ -1,4 +1,5 @@
 import { stat, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { analysisConfiguration, type AnalysisConfiguration } from "@editagent/analysis-core";
 import {
@@ -41,6 +42,19 @@ export function loadMediaWorkerConfig(env: EnvSource = process.env): MediaWorker
     validationPolicy: parseValidationPolicy(env),
     analysis: analysisConfiguration(env),
   };
+}
+
+/** Parent of the per-job scratch directories. */
+export function jobScratchRoot(env: EnvSource = process.env): string {
+  return env["PROBE_TMPDIR"] || tmpdir();
+}
+
+/** A job process sees only its own scratch directory, for staging and for temporary files. */
+export function jobProcessEnvironment(
+  scratch: string,
+  env: EnvSource = process.env,
+): Record<string, string | undefined> {
+  return { ...env, TMPDIR: scratch, PROBE_TMPDIR: scratch };
 }
 
 function parseProbeRuntime(env: EnvSource): {

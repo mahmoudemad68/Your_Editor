@@ -1420,7 +1420,7 @@ test(
           assert.equal((await mediaRepo.listByMediaAsset(source.id, project)).length, 0);
           assert.equal(await objects.find(source, derivativePlans(source)[0]!, signal()), null);
           assert.equal(
-            (await readdir(directory)).filter((p) => p.startsWith("editagent-probe-")).length,
+            (await readdir(directory)).filter((p) => p.startsWith("editagent-")).length,
             0,
           );
           const abort = new AbortController();
