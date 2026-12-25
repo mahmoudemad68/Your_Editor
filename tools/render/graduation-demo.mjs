@@ -15,6 +15,7 @@ import { runReelProof } from "./reel-proof.mjs";
 import { runAgentLoopProof } from "./agent-loop-proof.mjs";
 import { runCaptionProof } from "./caption-proof.mjs";
 import { runCaptionRepairProof } from "./caption-repair-proof.mjs";
+import { runSilenceProof } from "./silence-proof.mjs";
 
 async function port() {
   const server = createServer();
@@ -476,6 +477,11 @@ export async function runGraduationDemo({
     });
     console.info(
       "CAPTION_REPAIR PASS: real Small, trim/split, fenced and current undo, API restart, persisted reload, render, playback, download and FFprobe.",
+    );
+    phase = "reviewed-silence-removal";
+    const silence = await runSilenceProof({ root, hostEnv, webUrl, launch, probe, codeIdentity });
+    console.info(
+      `SILENCE_REVIEW PASS: real analysis, creator confirmation, render and re-analysis of the export in ${Math.round(silence.testDurationMs / 1000)} s.`,
     );
     return;
   } catch (error) {

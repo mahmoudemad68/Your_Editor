@@ -247,3 +247,29 @@ inputs. These same runtime builds are already required in supply-chain CI. No
 security ignores or production runtime changes are used to repair those findings.
 The shared Vitest config also participates in Turbo's global cache key, so a
 coverage/configuration edit cannot reuse an older domain gate result.
+
+### Silence review journey
+
+`apps/web/silence-demo` is the end-to-end test of [creator-reviewed silence removal](../contracts/silence-review.md).
+It runs in the `real production render` job of CI, which the required `ci` check needs. That job
+already has the real API, web app, workers, Small model on the CPU, and renderer. The walking
+skeleton has no model and no renderer.
+
+A browser uploads the [silence fixture](../../tests/fixtures/silence/README.md), waits for its
+analysis, reviews the two cuts, confirms them and renders the result. Nothing is confirmed without
+the browser. The report `.local/silence-public/report.json` names the phase that failed:
+
+| Broken stage                           | Phase in the report              | Check that fails                                                                    |
+| -------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
+| Upload or inspection                   | `browser-upload-inspection`      | The video becomes `Ready` within 60 s                                               |
+| Transcript, silence or speech analysis | `browser-source-analysis`        | Analysis complete within 100 s, 18 known words, two silences                        |
+| Proposal                               | `browser-silence-proposal`       | Two cuts, each inside a gap of the fixture                                          |
+| Confirmation                           | `browser-creator-confirmation`   | Nothing changed before the confirmation; the editor shows the new timeline after it |
+| Saved timeline                         | `browser-saved-timeline`         | The stored timeline is shorter by the cuts and keeps every word                     |
+| Render                                 | `browser-render`                 | The export is `Completed` within 90 s                                               |
+| Rendered length                        | `browser-rendered-duration`      | The API reports 6.7 s, less than 4 frames off                                       |
+| Rendered content                       | `browser-export-analysis`        | The same model hears the same 18 words in the uploaded export                       |
+| Downloaded file                        | `independent-media-verification` | FFprobe finds the same hash, frames, length and an audio track                      |
+
+The browser test stops after 330 seconds. It has no route mocks, and it needs the services of
+`pnpm render:test --graduation-demo`, so it does not run alone.
