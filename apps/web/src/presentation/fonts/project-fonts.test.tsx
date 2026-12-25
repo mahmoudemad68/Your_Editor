@@ -1,7 +1,7 @@
 import "../dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type {
   FontApi,
   FontFailureCode,
@@ -336,6 +336,61 @@ test("an Editor chooses fonts and hints; only a confirmed save is called saved",
   assert.deepEqual(sent, [expected, expected]);
   assert.equal(save.getAttribute("aria-disabled"), "true");
 });
+
+for (const language of ["en", "ar"] as const) {
+  test(`a tick during a save is called unsaved until it is saved too, in ${language}`, async () => {
+    const copy = fontCopy(language);
+    const sent: (readonly SelectedFont[])[] = [];
+    const answers: ((failure: FontFailureCode | null) => void)[] = [];
+    const api = fakeApi(
+      {
+        saveSelection: async (_project, fonts) => {
+          sent.push(fonts);
+          const failure = await new Promise<FontFailureCode | null>((resolve) =>
+            answers.push(resolve),
+          );
+          return failure ? failed(failure) : { ok: true, data: fonts };
+        },
+      },
+      [],
+    );
+    show(api, { language });
+    const save = await screen.findByRole("button", { name: copy.save });
+    const status = save.parentElement!.querySelector('[role="status"]')!;
+    const allow = (family: string) => fireEvent.click(card(family).getAllByRole("checkbox")[0]!);
+
+    allow("Cairo");
+    assert.equal(status.textContent, copy.unsaved);
+    fireEvent.click(save);
+    assert.equal(status.textContent, "");
+    allow("Brand Sans");
+    assert.equal(status.textContent, "", "the save is still running");
+    assert.equal(save.textContent, copy.saving);
+    assert.equal(save.getAttribute("aria-disabled"), "true");
+    fireEvent.click(save);
+    assert.equal(sent.length, 1, "a second save cannot overtake the first one");
+
+    await act(async () => answers[0]?.(null));
+    assert.equal(status.textContent, copy.unsaved);
+    assert.equal(screen.queryByText(copy.saved), null);
+    assert.equal(save.getAttribute("aria-disabled"), null);
+
+    // A failed save leaves the change unsaved, and says both.
+    fireEvent.click(save);
+    await act(async () => answers[1]?.("unavailable"));
+    assert.ok(screen.getByText(copy.failures.unavailable));
+    assert.equal(status.textContent, copy.unsaved);
+
+    fireEvent.click(save);
+    await act(async () => answers[2]?.(null));
+    assert.equal(status.textContent, copy.saved);
+    assert.equal(save.getAttribute("aria-disabled"), "true");
+    assert.deepEqual(
+      sent.map((fonts) => fonts.map(({ fontId }) => fontId)),
+      [["cairo"], ["cairo", UPLOADED], ["cairo", UPLOADED]],
+    );
+  });
+}
 
 test("one control allows every font or none, and an empty choice is explained", async () => {
   const sent: (readonly SelectedFont[])[] = [];
