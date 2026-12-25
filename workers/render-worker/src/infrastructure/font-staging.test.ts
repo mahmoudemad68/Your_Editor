@@ -58,6 +58,8 @@ async function setup(
     async query(sql: string, values: unknown[]) {
       queries.push(values);
       assert.match(sql, /f\.project_id=\$1 AND p\.deleted_at IS NULL/);
+      // A timeline keeps a font that was unticked later (US-408), and it must still render.
+      assert.doesNotMatch(sql, /project_font_selections/);
       const [project, ids] = values as [string, string[]];
       const rows =
         project === PROJECT && ids.includes(FONT) ? [{ ...row, ...(options.row ?? {}) }] : [];

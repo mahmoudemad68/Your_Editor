@@ -57,7 +57,11 @@ jobs:
         with:
           lfs: true
 
+      # The Compose default plus the page origin of the Playwright suite (127.0.0.1:3030), which
+      # uploads from the browser to this gateway.
       - name: Start SeaweedFS
+        env:
+          AUTH_TRUSTED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3030
         run: |
           set -eu
           ./infra/seaweedfs/start-storage.sh
@@ -149,6 +153,8 @@ jobs:
         run: python3 -m unittest discover -s tools/audio -p 'test_*.py'
 
       - name: Check SeaweedFS S3 contract
+        env:
+          AUTH_TRUSTED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3030
         run: node tests/architecture/seaweedfs-s3-contract.mjs
 
       - name: Build

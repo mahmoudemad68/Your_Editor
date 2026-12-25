@@ -33,9 +33,12 @@ import {
   FontFileDto,
   FontListDto,
   FontRejectionDto,
+  FontSelectionBody,
+  FontSelectionDto,
   FontTagsBody,
   toDefaultFontDto,
   toFontDto,
+  toFontSelectionDto,
 } from "./font.dto.js";
 import { BeginUploadResponseDto, toBeginUploadResponse } from "./upload.dto.js";
 
@@ -114,6 +117,37 @@ export class FontsController {
   ): Promise<FontDto> {
     return toFontDto(
       await this.registry.complete(requireActor(request), routeId(project, projectId), body),
+    );
+  }
+
+  @Get("selection")
+  @Header("Cache-Control", "private, no-store")
+  @ApiOperation({ summary: "Read which fonts the AI may use in this Project." })
+  @ApiOkResponse({ type: FontSelectionDto })
+  @ApiBadRequestResponse({ description: "The Project id is not a UUIDv7." })
+  async selection(
+    @Param("projectId") project: string,
+    @Req() request: object,
+  ): Promise<FontSelectionDto> {
+    return toFontSelectionDto(
+      await this.registry.selection(requireActor(request), routeId(project, projectId)),
+    );
+  }
+
+  @Put("selection")
+  @ApiOperation({
+    summary: "Replace the fonts the AI may use in this Project, with their role hints.",
+  })
+  @ApiOkResponse({ type: FontSelectionDto })
+  @ApiBadRequestResponse({ description: "An id or role is not valid, or a font is repeated." })
+  @ApiForbiddenResponse({ description: "Only an Owner or Editor can change fonts." })
+  async select(
+    @Param("projectId") project: string,
+    @Body() body: FontSelectionBody,
+    @Req() request: object,
+  ): Promise<FontSelectionDto> {
+    return toFontSelectionDto(
+      await this.registry.select(requireActor(request), routeId(project, projectId), body.fonts),
     );
   }
 
