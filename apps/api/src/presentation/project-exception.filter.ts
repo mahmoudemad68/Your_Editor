@@ -3,7 +3,11 @@ import { AgentError } from "@editagent/agent-core";
 import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { SilenceReviewConflict } from "../application/silence-review.js";
-import { TimelineHistoryConflict } from "../application/timeline-versions.js";
+import {
+  TimelineHistoryConflict,
+  TimelineMovesLimited,
+  TimelineStateExpired,
+} from "../application/timeline-versions.js";
 import { RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
@@ -123,7 +127,12 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(409).json({ statusCode: 409, message: exception.message });
       return;
     }
-    if (exception instanceof FontRateLimited) {
+    if (exception instanceof TimelineStateExpired) {
+      const { code, message } = exception;
+      response.status(410).json({ statusCode: 410, code, message });
+      return;
+    }
+    if (exception instanceof FontRateLimited || exception instanceof TimelineMovesLimited) {
       response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
       response.status(429).json({ statusCode: 429, message: exception.message });
       return;

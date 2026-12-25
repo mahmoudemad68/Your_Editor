@@ -1483,6 +1483,8 @@ export interface components {
       /** @description The version that an undo, redo or restore brought back. */
       sourceVersion: number | null;
       stateSha256: string;
+      /** @description Its timeline is still kept. Otherwise the version cannot be read, compared or restored. */
+      available: boolean;
       /** Format: date-time */
       createdAt: string;
     };
@@ -1506,6 +1508,8 @@ export interface components {
       /** @description The version that an undo, redo or restore brought back. */
       sourceVersion: number | null;
       stateSha256: string;
+      /** @description Its timeline is still kept. Otherwise the version cannot be read, compared or restored. */
+      available: boolean;
       /** Format: date-time */
       createdAt: string;
       /** @description Canonical timeline. */
@@ -5022,6 +5026,21 @@ export interface operations {
           "application/json": components["schemas"]["TimelineVersionSnapshotDto"];
         };
       };
+      /** @description The timeline of this version is no longer kept. Nothing was changed. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 410;
+            /** @enum {string} */
+            code: "version_expired";
+            message: string;
+          };
+        };
+      };
     };
   };
   TimelineVersionsController_diff: {
@@ -5046,6 +5065,21 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["TimelineDiffDto"];
+        };
+      };
+      /** @description The timeline of this version is no longer kept. Nothing was changed. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 410;
+            /** @enum {string} */
+            code: "version_expired";
+            message: string;
+          };
         };
       };
     };
@@ -5090,8 +5124,30 @@ export interface operations {
           };
         };
       };
+      /** @description The timeline of this version is no longer kept. Nothing was changed. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 410;
+            /** @enum {string} */
+            code: "version_expired";
+            message: string;
+          };
+        };
+      };
       /** @description The request body exceeds 102400 bytes. */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than 60 undo, redo and restore requests in a minute by the user, or 120 in the project. Retry-After has the seconds. */
+      429: {
         headers: {
           [name: string]: unknown;
         };
@@ -5138,8 +5194,30 @@ export interface operations {
           };
         };
       };
+      /** @description The timeline of this version is no longer kept. Nothing was changed. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 410;
+            /** @enum {string} */
+            code: "version_expired";
+            message: string;
+          };
+        };
+      };
       /** @description The request body exceeds 102400 bytes. */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than 60 undo, redo and restore requests in a minute by the user, or 120 in the project. Retry-After has the seconds. */
+      429: {
         headers: {
           [name: string]: unknown;
         };
@@ -5186,8 +5264,30 @@ export interface operations {
           };
         };
       };
+      /** @description The timeline of this version is no longer kept. Nothing was changed. */
+      410: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 410;
+            /** @enum {string} */
+            code: "version_expired";
+            message: string;
+          };
+        };
+      };
       /** @description The request body exceeds 102400 bytes. */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than 60 undo, redo and restore requests in a minute by the user, or 120 in the project. Retry-After has the seconds. */
+      429: {
         headers: {
           [name: string]: unknown;
         };

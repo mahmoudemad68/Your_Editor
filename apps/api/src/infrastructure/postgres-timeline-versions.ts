@@ -12,6 +12,7 @@ import { SilenceReviewConflict } from "../application/silence-review.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import {
   TimelineHistoryConflict,
+  TimelineStateExpired,
   type TimelineMove,
   type TimelineVersion,
   type TimelineVersionKind,
@@ -28,6 +29,7 @@ type Row = {
   summary: string[];
   source_version: number | null;
   state_sha256: string;
+  available: boolean;
   created_at: Date;
 };
 type Head = Pick<Row, "version" | "state_sha256"> & {
@@ -37,8 +39,11 @@ type Head = Pick<Row, "version" | "state_sha256"> & {
 /** A personal edit that is in effect in one of two versions and not in the other. */
 type Crossed = { id: string; actor_id: string; reverted: boolean };
 
-const COLUMNS =
-  "v.version,v.kind,v.author_kind,v.actor_id,v.agent_run_id,v.summary,v.source_version,v.state_sha256,v.created_at";
+const COLUMNS = `v.version,v.kind,v.author_kind,v.actor_id,v.agent_run_id,v.summary,v.source_version,
+  v.state_sha256,s.state_sha256 IS NOT NULL AS available,v.created_at`;
+/** Each version with its state, unless retention removed that (migration 0038). */
+const VERSIONS = `editing_timeline_versions v LEFT JOIN editing_timeline_snapshots s
+  ON s.timeline_id=v.timeline_id AND s.state_sha256=v.state_sha256`;
 const HEAD = `SELECT version,state_sha256,undo_version,redo_version FROM editing_timeline_versions
   WHERE timeline_id=$1 ORDER BY version DESC LIMIT 1`;
 const entry = (row: Row): TimelineVersion => ({
@@ -53,17 +58,19 @@ const entry = (row: Row): TimelineVersion => ({
   commands: row.summary,
   sourceVersion: row.source_version,
   stateSha256: row.state_sha256,
+  available: row.available,
   createdAt: row.created_at.toISOString(),
 });
 /** The version is only as good as its hash, like the current snapshot. */
 function restored(row: { snapshot: unknown; state_sha256: string }): Timeline {
+  if (row.snapshot === null) throw new TimelineStateExpired();
   const timeline = Timeline.restore(row.snapshot);
   if (contentHash(timeline.toSnapshot()) !== row.state_sha256)
     throw new Error("A stored timeline version does not match its hash.");
   return timeline;
 }
 
-/** Reads and moves along the versions that the triggers of migration 0034 append. */
+/** Reads and moves along the versions that the triggers of migrations 0034 and 0038 append. */
 export class PostgresTimelineVersions implements TimelineVersionPort {
   constructor(private readonly pool: Pool) {}
 
@@ -117,13 +124,20 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
       const head = (await client.query<Head>(HEAD, [timeline])).rows[0];
       if (!found.rowCount || !head) return null;
       const { rows } = await client.query<Row>(
-        `SELECT ${COLUMNS} FROM editing_timeline_versions v
+        `SELECT ${COLUMNS} FROM ${VERSIONS}
          WHERE v.timeline_id=$1 AND ($2::integer IS NULL OR v.version<$2)
          ORDER BY v.version DESC LIMIT $3`,
         [timeline, before, limit],
       );
+      const kept = (
+        await client.query<{ version: number }>(
+          `SELECT v.version FROM ${VERSIONS}
+           WHERE v.timeline_id=$1 AND v.version=ANY($2::integer[]) AND s.state_sha256 IS NOT NULL`,
+          [timeline, [head.undo_version, head.redo_version]],
+        )
+      ).rows.map((row) => row.version);
       const step = async (to: number | null) =>
-        to === null
+        to === null || !kept.includes(to)
           ? null
           : {
               authors: (await this.crossed(client, timeline, head.version, to)).map(
@@ -143,7 +157,7 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
   async read(project: ProjectId, timeline: string, version: number) {
     const row = (
       await this.pool.query<Row & { snapshot: unknown }>(
-        `SELECT ${COLUMNS},v.snapshot FROM editing_timeline_versions v
+        `SELECT ${COLUMNS},s.snapshot FROM ${VERSIONS}
          JOIN editing_timelines t ON t.id=v.timeline_id JOIN projects p ON p.id=t.project_id
          WHERE v.timeline_id=$1 AND t.project_id=$2 AND v.version=$3 AND p.deleted_at IS NULL`,
         [timeline, project, version],
@@ -175,13 +189,14 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
         );
       const target = (
         await client.query<{ snapshot: unknown; state_sha256: string }>(
-          "SELECT snapshot,state_sha256 FROM editing_timeline_versions WHERE timeline_id=$1 AND version=$2",
+          `SELECT s.snapshot,v.state_sha256 FROM ${VERSIONS} WHERE v.timeline_id=$1 AND v.version=$2`,
           [timeline, version],
         )
       ).rows[0];
       if (!target) throw new ProjectNotFoundError();
       if (target.state_sha256 === current.stateSha256)
         return { stored: current, version: head.version };
+      const destination = restored(target);
       // The same refusal as the caption and silence undo routes: such an edit is personal. A restore
       // can cross several edits, and says whether it would revert or repeat one of another user.
       const personal = await this.crossed(client, timeline, head.version, version),
@@ -191,10 +206,7 @@ export class PostgresTimelineVersions implements TimelineVersionPort {
           (move.kind === "restore" && foreign.some((edit) => edit.reverted))
           ? new SilenceReviewConflict("not_undoable")
           : new TimelineHistoryConflict("not_redoable");
-      const next = applyInverse(
-        current.timeline,
-        restoreCommand(current.timeline, restored(target)),
-      );
+      const next = applyInverse(current.timeline, restoreCommand(current.timeline, destination));
       await client.query("SELECT set_config('editagent.timeline_change',$1,true)", [
         JSON.stringify(
           move.kind === "restore" ? { kind: move.kind, source: version } : { kind: move.kind },

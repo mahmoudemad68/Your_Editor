@@ -466,7 +466,7 @@ test("undo, redo and restore are reachable only through the authenticated API", 
   );
   assert.deepEqual(
     production
-      .filter(({ source }) => /editing_timeline_versions/.test(source))
+      .filter(({ source }) => /editing_timeline_(versions|snapshots)/.test(source))
       .map(({ file }) => file),
     ["apps/api/src/infrastructure/postgres-timeline-versions.ts"],
   );

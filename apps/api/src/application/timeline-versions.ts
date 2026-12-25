@@ -6,6 +6,8 @@ import {
   type Timeline,
   type UserId,
 } from "@editagent/domain";
+import type { Clock } from "./clock.js";
+import { LoginRateLimit } from "./login-rate-limit.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
 import type { StoredTimeline } from "./timeline-editor.js";
 
@@ -25,6 +27,8 @@ export interface TimelineVersion {
   /** The version that an undo, redo or restore brought back. */
   readonly sourceVersion: number | null;
   readonly stateSha256: string;
+  /** Its timeline is still kept, so it can be read, compared and restored. */
+  readonly available: boolean;
   readonly createdAt: string;
 }
 /** The change that an undo or a redo would make. */
@@ -48,13 +52,17 @@ export type TimelineMove =
   | { readonly kind: "redo" }
   | { readonly kind: "restore"; readonly version: number };
 export interface TimelineVersionPort {
-  /** The history below `before`, read at one moment. Null when the project has no such timeline. */
+  /**
+   * The history below `before`, read at one moment. Null when the project has no such timeline.
+   * `undo` and `redo` are null also when the state that they lead to is no longer kept.
+   */
   history(
     project: ProjectId,
     timeline: string,
     before: number | null,
     limit: number,
   ): Promise<TimelineHistory | null>;
+  /** Throws `TimelineStateExpired` when the timeline of this version is no longer kept. */
   read(
     project: ProjectId,
     timeline: string,
@@ -64,7 +72,8 @@ export interface TimelineVersionPort {
    * One transaction: locks the timeline and the actor's Owner/Editor membership, compares the
    * expected state and saves the target state as a new version. A restore of the state that is
    * already current saves nothing. A move that would revert or repeat a personal edit of another user
-   * is refused. The receipts of the actor's own personal edits follow the timeline.
+   * is refused, and so is one to a state that is no longer kept. The receipts of the actor's own
+   * personal edits follow the timeline.
    */
   move(
     actor: UserId,
@@ -86,14 +95,44 @@ export class TimelineHistoryConflict extends Error {
     super(CONFLICTS[code]);
   }
 }
+/** A 410. The version is in the history, but retention removed its timeline (migration 0038). */
+export class TimelineStateExpired extends Error {
+  readonly code = "version_expired";
+  constructor() {
+    super("This version is too old: its timeline is no longer stored.");
+  }
+}
+/** A 429. Nothing was read or changed. */
+export class TimelineMovesLimited extends Error {
+  constructor(readonly retryAfterSeconds: number) {
+    super("Too many undo, redo and restore requests. Try again shortly.");
+  }
+}
 export const TIMELINE_HISTORY_PAGE = 100;
+/** Undo, redo and restore together, over all timelines of the user or the project. */
+export const TIMELINE_MOVES_PER_MINUTE = { user: 60, project: 120 } as const;
 
 /** US-417: earlier versions of a timeline, and undo, redo and restore across all its authors. */
 export class TimelineVersions {
+  private readonly userMoves = new LoginRateLimit(TIMELINE_MOVES_PER_MINUTE.user, 60_000);
+  private readonly projectMoves = new LoginRateLimit(TIMELINE_MOVES_PER_MINUTE.project, 60_000);
+
   constructor(
     private readonly projects: ProjectRepository,
     private readonly versions: TimelineVersionPort,
+    private readonly clock: Clock,
   ) {}
+
+  /** The user first: requests above their own limit must not use up the project's. */
+  private limitMoves(actor: UserId, project: ProjectId): void {
+    const now = Number(this.clock.now());
+    for (const [limit, key] of [
+      [this.userMoves, actor],
+      [this.projectMoves, project],
+    ] as const)
+      if (!limit.allow(key, now))
+        throw new TimelineMovesLimited(Math.ceil(limit.retryAfterMs(key, now) / 1000));
+  }
 
   private async access(actor: UserId, project: ProjectId, write: boolean) {
     const loaded = await this.projects.findById(project);
@@ -160,6 +199,7 @@ export class TimelineVersions {
     move: TimelineMove,
   ) {
     await this.access(actor, project, true);
+    this.limitMoves(actor, project);
     // A timeline of another project is not found. Under the lock it would be a conflict.
     if (!(await this.versions.history(project, timeline, null, 1)))
       throw new ProjectNotFoundError();
