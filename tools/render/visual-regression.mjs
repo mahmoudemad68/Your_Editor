@@ -3,12 +3,15 @@
  * tools/render/visual-baselines. Comparing never writes a reference. See
  * docs/testing/visual-regression.md.
  *
- *   node tools/render/visual-regression.mjs                    compare, exit 1 on a difference
- *   node tools/render/visual-regression.mjs --update [label…]  accept local renders
- *   … --update --from <dir> [label…]                           accept frames of the CI artifact
+ *   node tools/render/visual-regression.mjs              compare, exit 1 on a difference
+ *   … --update --from <dir> [label…]                     adopt frames of a CI artifact
+ *
+ * Only the production containers in CI make references: fonts and text smoothing of another machine
+ * change the glyphs.
  */
 import assert from "node:assert/strict";
 import console from "node:console";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -108,8 +111,12 @@ function readRender(file, times) {
   return joinFrames(times.map((time) => readFrame(file, picture, frameAt(time, picture.rate))));
 }
 
+/** The CI run that made the renders, or null on any other machine. */
+const ciRun = (env) =>
+  env.GITHUB_ACTIONS ? { id: env.GITHUB_RUN_ID, commit: env.GITHUB_SHA } : null;
+
 /** Compares every case and writes the pictures of the failed ones. Returns the report. */
-export async function compareAll({ baselines, renders, output }) {
+export async function compareAll({ baselines, renders, output, env = process.env }) {
   const { cases } = await loadCases(baselines),
     labels = await renderedLabels(renders),
     failures = [],
@@ -147,47 +154,77 @@ export async function compareAll({ baselines, renders, output }) {
     if (actual) writePng(path.join(directory, "actual.png"), actual);
     if (picture) writePng(path.join(directory, "difference.png"), picture);
   }
-  const report = { passed: failures.length === 0, limits: LIMITS, failures, results };
+  const report = {
+    passed: failures.length === 0,
+    run: ciRun(env),
+    limits: LIMITS,
+    failures,
+    results,
+  };
   await writeFile(path.join(output, "report.json"), JSON.stringify(report, null, 2) + "\n");
   return report;
 }
 
-/** Rewrites the references that no longer match, or the named ones. Never runs in CI: a reference
- * changes only through a commit that somebody can review. */
-export async function updateBaselines({
-  baselines,
-  renders,
-  from,
-  labels = [],
-  env = process.env,
-}) {
+/** The CI run that an artifact names. A comparison on another machine writes the same files, so its
+ * folder must not pass for an artifact. */
+async function artifactRun(from) {
+  let run;
+  try {
+    ({ run } = JSON.parse(await readFile(path.join(from, "report.json"), "utf8")));
+  } catch (error) {
+    throw new Error(`${from} has no readable report.json of a comparison.`, { cause: error });
+  }
+  if (!/^[0-9]+$/.test(run?.id) || !/^[0-9a-f]{40}$/.test(run?.commit))
+    throw new Error(
+      `${from} does not come from a CI run. Reference frames come only from the production renderer in CI.`,
+    );
+  return run;
+}
+
+/** Copies the frames of a CI artifact, byte for byte, over the references that no longer match, or
+ * over the named ones, and removes references without a case. Never runs in CI: a reference changes
+ * only through a commit that somebody can review. */
+export async function updateBaselines({ baselines, from, labels = [], env = process.env }) {
   if (env.CI || env.GITHUB_ACTIONS)
     throw new Error("Reference frames change only through a commit, never in CI.");
+  if (!from)
+    throw new Error(
+      "Name the folder of a visual-differences artifact with --from. Local renders never become references.",
+    );
   const { cases } = await loadCases(baselines);
   for (const label of labels) assert.ok(label in cases, `${label} has no case in cases.json`);
-  const changed = [];
+  const run = await artifactRun(from),
+    adopted = [],
+    removed = [];
   for (const [label, times] of Object.entries(cases)) {
     const reference = path.join(baselines, `${label}.png`),
-      source = from ? path.join(from, label, "actual.png") : path.join(renders, `${label}.mp4`);
-    if (labels.length > 0 ? !labels.includes(label) : from && !existsSync(source)) continue;
-    const actual = from ? readPicture(source) : readRender(source, times);
-    // Another encoder run is no reason for a binary diff that a reviewer has to look at.
+      source = path.join(from, label, "actual.png");
+    if (labels.length > 0 && !labels.includes(label)) continue;
+    if (!existsSync(source)) {
+      assert.equal(labels.length, 0, `${label} has no actual.png in ${from}`);
+      continue;
+    }
+    const actual = readPicture(source);
+    assert.equal(actual.width % times.length, 0, `${label} does not hold ${times.length} frames`);
+    // A frame that still matches is no reason for a binary diff that a reviewer has to look at.
     if (
       labels.length === 0 &&
       existsSync(reference) &&
       compareCase(readPicture(reference), actual, times).passed
     )
       continue;
-    assert.equal(actual.width % times.length, 0, `${label} does not hold ${times.length} frames`);
-    writePng(reference, actual);
-    changed.push(label);
+    await copyFile(source, reference);
+    const sha256 = createHash("sha256")
+      .update(await readFile(reference))
+      .digest("hex");
+    adopted.push({ label, sha256 });
   }
   for (const file of await readdir(baselines))
     if (file.endsWith(".png") && !(file.slice(0, -4) in cases)) {
       await rm(path.join(baselines, file));
-      changed.push(file.slice(0, -4));
+      removed.push(file.slice(0, -4));
     }
-  return changed;
+  return { run, adopted, removed };
 }
 
 async function main() {
@@ -201,16 +238,17 @@ async function main() {
   });
   const directories = { ...DIRECTORIES, renders: path.resolve(values.renders) };
   if (values.update) {
-    if (!values.from) await renderedLabels(directories.renders);
-    const changed = await updateBaselines({
+    const { run, adopted, removed } = await updateBaselines({
       ...directories,
       from: values.from && path.resolve(values.from),
       labels: positionals,
     });
+    for (const { label, sha256 } of adopted) console.log(`${sha256}  ${label}.png`);
+    for (const label of removed) console.log(`Removed ${label}.png, which has no case.`);
     console.log(
-      changed.length > 0
-        ? `Changed ${changed.length} reference frames: ${changed.join(", ")}. Look at each picture before you commit it.`
-        : "Every reference frame still matches.",
+      adopted.length > 0
+        ? `Adopted ${adopted.length} reference frames of CI run ${run.id}, commit ${run.commit}. Look at each picture before you commit it, and record it in docs/testing/visual-regression.md.`
+        : `CI run ${run.id} has no new reference frame.`,
     );
     return;
   }

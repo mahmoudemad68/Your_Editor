@@ -1,6 +1,7 @@
 /** US-425: the visual comparison, run on the committed reference frames. Needs FFmpeg, not Docker. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -232,6 +233,12 @@ async function project(name, { rendered = ["fixture", "graphics"], line = false 
   );
   return directories;
 }
+/** What GitHub Actions sets in the run that compares. */
+const CI_RUN = {
+  GITHUB_ACTIONS: "true",
+  GITHUB_RUN_ID: "51786434786",
+  GITHUB_SHA: "f488d51d4b591982011c729a724ae046f43fa8d7",
+};
 const files = async (directory) => (await readdir(directory, { recursive: true })).sort();
 const contents = async (directory) =>
   Object.fromEntries(
@@ -297,35 +304,68 @@ test("missing and unknown renders, references and proofs fail instead of being s
 test("CI cannot change a reference", async () => {
   const directories = await project("ci", { line: true }),
     before = await contents(directories.baselines);
+  await compareAll({ ...directories, env: CI_RUN });
   for (const env of [{ CI: "true" }, { GITHUB_ACTIONS: "true" }])
-    await assert.rejects(updateBaselines({ ...directories, env }), /never in CI/);
+    await assert.rejects(
+      updateBaselines({ ...directories, from: directories.output, env }),
+      /never in CI/,
+    );
   assert.deepEqual(await contents(directories.baselines), before);
   const workflow = await readFile(root + ".github/workflows/ci.yml", "utf8");
   assert.ok(workflow.includes("run: pnpm render:visual\n"));
   assert.ok(!/render:visual:update|visual-regression\.mjs/.test(workflow));
 });
 
-test("an update rewrites only what changed, from renders or from the CI artifact", async () => {
+test("local renders never become references", async () => {
+  const directories = await project("local", { line: true }),
+    before = await contents(directories.baselines),
+    from = directories.output;
+  await assert.rejects(updateBaselines({ ...directories, env: {} }), /--from/);
+  await assert.rejects(
+    updateBaselines({ ...directories, from: directories.renders, env: {} }),
+    /does not come from a CI run/,
+  );
+  // A local comparison leaves the same files as the artifact, but no CI run.
+  assert.equal((await compareAll({ ...directories, env: {} })).run, null);
+  for (const labels of [[], ["graphics"]])
+    await assert.rejects(
+      updateBaselines({ ...directories, from, labels, env: {} }),
+      /does not come from a CI run/,
+    );
+  await rm(path.join(from, "report.json"));
+  await assert.rejects(updateBaselines({ ...directories, from, env: {} }), /no readable report/);
+  assert.deepEqual(await contents(directories.baselines), before);
+});
+
+test("an update copies only what changed from the CI artifact, byte for byte", async () => {
   const directories = await project("update", { line: true }),
+    from = directories.output,
     before = await contents(directories.baselines);
-  await compareAll(directories);
+  await compareAll({ ...directories, env: CI_RUN });
   await copyFile(
     path.join(directories.baselines, "graphics.png"),
     path.join(directories.baselines, "forgotten.png"),
   );
-  assert.deepEqual(await updateBaselines({ ...directories, env: {} }), ["graphics", "forgotten"]);
+  const actual = await readFile(path.join(from, "graphics/actual.png"));
+  assert.deepEqual(await updateBaselines({ ...directories, from, env: {} }), {
+    run: { id: CI_RUN.GITHUB_RUN_ID, commit: CI_RUN.GITHUB_SHA },
+    adopted: [{ label: "graphics", sha256: createHash("sha256").update(actual).digest("hex") }],
+    removed: ["forgotten"],
+  });
   const updated = await contents(directories.baselines);
   assert.equal(updated["fixture.png"], before["fixture.png"]);
+  assert.equal(updated["graphics.png"], actual.toString("base64"));
   assert.notEqual(updated["graphics.png"], before["graphics.png"]);
   assert.equal("forgotten.png" in updated, false);
+  // Adopting the same artifact again changes nothing.
+  assert.deepEqual((await updateBaselines({ ...directories, from, env: {} })).adopted, []);
+  for (const [label, reason] of [
+    ["../secret", /no case in cases\.json/],
+    ["fixture", /no actual\.png/],
+  ])
+    await assert.rejects(
+      updateBaselines({ ...directories, from, labels: [label], env: {} }),
+      reason,
+    );
   assert.equal((await compareAll(directories)).passed, true);
-
-  const other = await project("update-from", { line: true });
-  await compareAll(other);
-  assert.deepEqual(await updateBaselines({ ...other, from: other.output, env: {} }), ["graphics"]);
-  assert.deepEqual(await contents(other.baselines), updated);
-  await assert.rejects(
-    updateBaselines({ ...other, labels: ["../secret"], env: {} }),
-    /no case in cases\.json/,
-  );
 });
