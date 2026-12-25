@@ -1,6 +1,5 @@
 import { constants } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
-import path from "node:path";
 import {
   type AssetPackFiles,
   AssetRejected,
@@ -83,19 +82,22 @@ export class AssetPackDirectory implements AssetPackFiles {
 
   /** No part of the path may be a symbolic link, and the file must be a regular file. */
   private async openFile(file: string): Promise<{ handle: FileHandle; size: number }> {
-    const wanted = path.join(this.root, file);
-    if (!wanted.startsWith(this.root + path.sep) || file.includes("\0"))
+    const segments = file.split("/");
+    if (file.includes("\0") || segments.some((segment) => ["", ".", ".."].includes(segment)))
       throw new AssetRejected("unsafe_path");
-    let handle: FileHandle;
+    let handle = await openNoFollow(this.root, constants.O_DIRECTORY);
     try {
-      if ((await realpath(wanted)) !== wanted) throw new AssetRejected("unsafe_path");
-      // O_NONBLOCK: opening a named pipe must not hang.
-      handle = await open(wanted, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch (error) {
-      if (error instanceof AssetRejected) throw error;
-      throw new AssetRejected(errorCode(error) === "ELOOP" ? "unsafe_path" : "file_missing");
-    }
-    try {
+      for (const [index, segment] of segments.entries()) {
+        // Each step starts at the folder that is already open, so nobody can swap it for a link
+        // between a check and the open. Node has no openat(2), and Linux offers this path instead.
+        const next = await openNoFollow(
+          `/proc/self/fd/${handle.fd}/${segment}`,
+          // O_NONBLOCK: opening a named pipe must not hang.
+          index < segments.length - 1 ? constants.O_DIRECTORY : constants.O_NONBLOCK,
+        );
+        await handle.close();
+        handle = next;
+      }
       const stats = await handle.stat();
       if (!stats.isFile()) throw new AssetRejected("unsafe_path");
       return { handle, size: stats.size };
@@ -103,6 +105,16 @@ export class AssetPackDirectory implements AssetPackFiles {
       await handle.close();
       throw error;
     }
+  }
+}
+
+/** With O_DIRECTORY, Linux reports a link as ENOTDIR instead of ELOOP. */
+async function openNoFollow(target: string, flags: number): Promise<FileHandle> {
+  try {
+    return await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | flags);
+  } catch (error) {
+    const link = ["ELOOP", "ENOTDIR"].includes(String(errorCode(error)));
+    throw new AssetRejected(link ? "unsafe_path" : "file_missing");
   }
 }
 

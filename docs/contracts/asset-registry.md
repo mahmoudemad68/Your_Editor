@@ -114,14 +114,16 @@ The command runs in the media worker, which has the sandboxed validator. The def
 1. The whole manifest is checked first: at most 1 MiB, 1,000 assets and no unknown field. One asset
    without a license or a source refuses the pack, and nothing is imported.
 2. `file` is a relative path of lowercase names without dot segments. No part of it may be a
-   symbolic link, and it must be a regular file.
+   symbolic link, and it must be a regular file. Each folder is opened from the one before it, so a
+   folder that is swapped for a link during the import is refused too.
 3. The file is copied to a private directory with the size limit of its category, and hashed. Every
    later step reads that copy.
 4. A digest that is already registered is a duplicate. The first asset stays as it is.
 5. Audio and video pass the [US-127 validation](../../workers/media-worker/VALIDATION.md) in its
    sandbox. Music and sound effects use its audio-only mode: no video stream, not even cover art. An
    icon must match an allowlist of SVG shapes and attributes in full, so scripts, styles, links,
-   entities and text are refused.
+   entities and text are refused. So are a root `width` or `height` above 9999, numbers above 100,000
+   and nested transforms that enlarge more than 1,000 times.
 6. The object is stored with its digest, then the row. Two imports of the same file at the same time
    store the same object, and the unique digest lets one row win. The other reports a duplicate.
 

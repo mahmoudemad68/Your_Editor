@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -65,6 +66,9 @@ test("US-411 links, special files and wrong sizes are refused", { timeout: 20_00
     ["link.m4a", "unsafe_path"],
     ["folder/secret.m4a", "unsafe_path"],
     [`../${path.basename(outside)}/secret.m4a`, "unsafe_path"],
+    ["./large.m4a", "unsafe_path"],
+    ["large.m4a/x", "unsafe_path"],
+    ["large.m4a\0", "unsafe_path"],
     ["directory.m4a", "unsafe_path"],
     ["pipe.m4a", "unsafe_path"],
     ["none.m4a", "file_missing"],
@@ -73,6 +77,49 @@ test("US-411 links, special files and wrong sizes are refused", { timeout: 20_00
   ] as const)
     await assert.rejects(pack.stage(file, 5, signal()), rejected(code), file);
   assert.deepEqual(await readdir(staging), []);
+});
+
+test("US-411 a folder swapped for a link never leaves the pack", { timeout: 60_000 }, async (t) => {
+  const root = await directory(t);
+  const outside = await directory(t);
+  const staging = await directory(t);
+  await mkdir(path.join(root, "folder"));
+  await writeFile(path.join(root, "folder/a.m4a"), "inside");
+  await writeFile(path.join(outside, "a.m4a"), "secret");
+  // Another process, so that a swap can fall between any two steps of the reader.
+  const swap = `const fs = require("node:fs");
+    const [root, outside] = process.argv.slice(1);
+    const folder = root + "/folder";
+    process.stdout.write("ready");
+    for (;;) {
+      fs.renameSync(folder, root + "/real");
+      fs.symlinkSync(outside, folder);
+      fs.unlinkSync(folder);
+      fs.renameSync(root + "/real", folder);
+    }`;
+  const swapper = spawn(process.execPath, ["-e", swap, root, outside], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(swapper, "exit");
+  try {
+    await once(swapper.stdout, "data");
+    const pack = await AssetPackDirectory.open(root, staging);
+    for (let attempt = 0; attempt < 1_500; attempt++) {
+      let staged;
+      try {
+        staged = await pack.stage("folder/a.m4a", 100, signal());
+      } catch (error) {
+        assert.ok(error instanceof AssetRejected, String(error));
+        continue;
+      }
+      assert.equal(await readFile(staged.filePath, "utf8"), "inside");
+      await staged.release();
+    }
+    assert.equal(swapper.exitCode, null, "the folder was swapped until the end");
+  } finally {
+    swapper.kill("SIGKILL");
+    await exited;
+  }
 });
 
 test("US-411 migration 0035 has the license rules of the domain", async () => {

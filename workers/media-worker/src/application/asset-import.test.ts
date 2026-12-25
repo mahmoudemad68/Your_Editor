@@ -243,6 +243,45 @@ test("US-411 icons made of plain shapes are accepted", () => {
     ),
     { width: 24, height: 16 },
   );
+  for (const root of [
+    ' width="24" height="16"',
+    ' width="9999px" height="800.25px"',
+    ' width="1em" height="1em"',
+    ' transform="matrix(0.7 0.7 -0.7 0.7 12 1e1)"',
+  ])
+    assert.deepEqual(inspectIcon(svg("", root)), { width: 24, height: 16 }, root);
+  inspectIcon(
+    svg(
+      '<g transform="translate(0,1280) scale(0.1,-0.1)"><path fill="#1e9999" d="M12800 0.5.5"/></g>',
+    ),
+  );
+});
+
+test("US-411 icons cannot ask a renderer for an absurd size", () => {
+  for (const text of [
+    svg("", ' width="99999999" height="9e99"'),
+    svg("", ' width="10000"'),
+    svg("", ' height="9e9"'),
+    svg("", ' width="0"'),
+    svg("", ' width="1000em"'),
+    svg("", ' width=""'),
+    svg("", ' transform="scale(1e30)"'),
+    svg('<g transform="scale(1e30)"/>'),
+    svg('<g transform="scale(-5000)"/>'),
+    svg('<g transform="matrix(1 0 0 5000 0 0)"/>'),
+    svg('<g transform="skewX(89.9999)"/>'),
+    svg('<g transform="scale(100) scale(100)"/>'),
+    svg('<g transform="scale(100)"><g transform="scale(100)"/></g>'),
+    svg('<g transform="scale(100"/>'),
+    svg('<g transform="SCALE(2)"/>'),
+    svg('<path d="M0 0L1e30 5"/>'),
+    svg('<path stroke-width="999999999" d="M0 0"/>'),
+  ])
+    assert.throws(
+      () => inspectIcon(text),
+      (error: unknown) => error instanceof AssetRejected && error.code === "unsafe_icon",
+      text,
+    );
 });
 
 test("US-411 icons with anything else are refused", () => {
