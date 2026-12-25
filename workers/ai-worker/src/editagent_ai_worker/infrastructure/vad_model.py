@@ -7,19 +7,15 @@ network is only a fallback for an environment without that file.
 from __future__ import annotations
 
 import hashlib
-import http.client
 import importlib.util
 import os
 import shutil
-import ssl
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from editagent_ai_worker.domain.analysis.voice_activity import VadModelError
+from editagent_ai_worker.infrastructure.pinned_download import download
 
 MODEL_NAME = "silero-vad"
 MODEL_VERSION = "v6-faster-whisper-1.2.1"
@@ -29,8 +25,6 @@ MODEL_URL = (
     "https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.2.1/"
     "faster_whisper/assets/silero_vad_v6.onnx"
 )
-TRANSIENT_STATUS = frozenset({408, 429, 500, 502, 503, 504})
-RETRY_DELAYS_SECONDS = (2, 5, 15, 30)
 
 
 def default_model_path() -> Path:
@@ -55,54 +49,6 @@ def packaged_model_path() -> Path | None:
     return path if path.is_file() else None
 
 
-def is_transient(error: Exception) -> bool:
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code in TRANSIENT_STATUS
-    if isinstance(error, urllib.error.URLError):
-        return not isinstance(error.reason, ssl.SSLCertVerificationError)
-    return isinstance(error, (TimeoutError, ConnectionError, http.client.HTTPException))
-
-
-def download_once(destination: Path) -> None:
-    # urllib honors the configured HTTPS proxy and system/SSL_CERT_FILE trust.
-    with (
-        destination.open("wb") as output,
-        urllib.request.urlopen(MODEL_URL, timeout=60) as response,
-    ):
-        size = 0
-        while chunk := response.read(65_536):
-            size += len(chunk)
-            if size > MODEL_SIZE:
-                raise VadModelError("Silero download exceeds pinned size")
-            output.write(chunk)
-    if size < MODEL_SIZE:
-        # A cut connection ends the body early without an error from read().
-        raise ConnectionError(f"Silero download ended after {size} of {MODEL_SIZE} bytes")
-
-
-def download(destination: Path) -> None:
-    """Retry only transient transport failures. Wrong bytes are never retried or accepted."""
-    attempts = len(RETRY_DELAYS_SECONDS) + 1
-    for attempt in range(1, attempts + 1):
-        try:
-            download_once(destination)
-            return
-        except (OSError, http.client.HTTPException) as error:
-            if not is_transient(error):
-                raise
-            if attempt == attempts:
-                raise VadModelError(
-                    f"Silero download failed after {attempts} attempts: {error}"
-                ) from error
-            delay = RETRY_DELAYS_SECONDS[attempt - 1]
-            print(
-                f"Silero download attempt {attempt}/{attempts} failed: {error}; "
-                f"retrying in {delay}s",
-                file=sys.stderr,
-            )
-            time.sleep(delay)
-
-
 def acquire_model(destination: Path | None = None) -> Path:
     path = default_model_path() if destination is None else destination
     if path.exists() or path.is_symlink():
@@ -117,7 +63,14 @@ def acquire_model(destination: Path | None = None) -> Path:
         packaged = packaged_model_path()
         if packaged is None:
             print("Silero model source: pinned download")
-            download(temporary)
+            download(
+                MODEL_URL,
+                temporary,
+                label="Silero",
+                size=MODEL_SIZE,
+                timeout=60,
+                failure=VadModelError,
+            )
         else:
             print("Silero model source: installed faster-whisper package")
             shutil.copyfile(packaged, temporary)

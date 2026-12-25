@@ -129,7 +129,11 @@ native-host execution fails the qualification rather than disappearing from it.
 
 `pnpm asr:setup --root .local/asr-models --model small` acquires immutable
 Systran model revisions at setup/build time, checking the size and SHA-256 of
-weights, tokenizer, vocabulary and configuration. Production startup verifies the
+weights, tokenizer, vocabulary and configuration. Each file gets at most five
+attempts, with waits of 2, 5, 15 and 30 seconds, and only for a transient transport
+failure: HTTP 408, 429 or 5xx, a timeout, a reset or a cut body. Every retry is logged to
+stderr. Any other HTTP status and a complete body with the wrong size or hash fail at once.
+The model directory appears only after every file is verified. Production startup verifies the
 bundle; inference has no model download or remote-code path. The image includes
 the selected model in the virtualenv share directory. Model-root configuration
 is an operator setting, never a Job payload.
