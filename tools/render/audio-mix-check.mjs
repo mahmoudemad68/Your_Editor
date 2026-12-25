@@ -36,7 +36,7 @@ export function createMixSources(directory) {
       ...["-v", "error", "-y", "-f", "lavfi", "-i", `testsrc2=s=320x180:r=30:d=${seconds}`],
       ...[...input, "-t", String(seconds), "-map", "0:v", "-map", "1:a"],
       ...["-af", `aresample=${RATE},pan=stereo|${pan}`, "-c:a", "aac", "-b:a", "192k"],
-      ...["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", file],
+      ...["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-threads", "1", file],
     ]);
     return file;
   };
