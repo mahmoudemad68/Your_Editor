@@ -426,8 +426,12 @@ such run could finish inside 120 seconds.
 - A render over the budget fails the run with `DEADLINE_EXCEEDED` and the planning stop
   reason `RENDER_BUDGET`, and its job is cancelled.
 - The `render_result` audit event has the time that the run waited in `renderWaitMs`.
-- The worker handles one run at a time. While it waits for a render, a queued run can pass
-  its own 120-second deadline and fail.
+- A worker handles four runs at the same time (`AGENT_RUN_CONCURRENCY`), so a run that waits
+  for its render does not hold back a queued run. While four runs are at work, a fifth one can
+  still pass its own 120-second deadline and fail. More `agent-worker` processes add places.
+  See [Delivery and concurrency](agent-runs.md#delivery-and-concurrency).
+- The budget also covers the time that the render job is queued. One render worker renders one
+  job at a time, so several long renders in a row can use up the budget of the last run.
 
 ### Limits
 
