@@ -285,31 +285,59 @@ if (created.status !== 200 && created.status !== 204) {
 }
 console.log(`presigned create returned ${created.status}`);
 
-// A font preview is a signed GET from the web origin (US-408). Another site gets no permission,
-// and a permitted origin still needs the signature.
-const [webOrigin] = (process.env.AUTH_TRUSTED_ORIGINS || "http://localhost:3000").split(",");
+// A font preview is a signed GET and an upload is a preflighted PUT from a web origin (US-408).
+// Every listed origin may do both. Another site gets no permission, and a permitted origin still
+// needs the signature. The fallback is the default list in compose.yaml.
+const webOrigins = (
+  process.env.AUTH_TRUSTED_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000"
+).split(",");
+const foreignOrigin = "https://other-site.example";
 const readUrl = await getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), {
   expiresIn: 900,
 });
 const fromPage = (target, origin) => fetch(target, { headers: { Origin: origin } });
-const preview = await fromPage(readUrl, webOrigin);
-if (preview.status !== 200 || !Buffer.from(await preview.arrayBuffer()).equals(body)) {
-  fail(`signed GET from the web origin returned ${preview.status}`);
+const uploadPreflight = async (origin) => {
+  const response = await fetch(url, {
+    method: "OPTIONS",
+    headers: {
+      Origin: origin,
+      "Access-Control-Request-Method": "PUT",
+      "Access-Control-Request-Headers": "content-type,x-amz-checksum-sha256,if-none-match",
+    },
+  });
+  await response.body?.cancel();
+  return response;
+};
+for (const webOrigin of webOrigins) {
+  const preview = await fromPage(readUrl, webOrigin);
+  if (preview.status !== 200 || !Buffer.from(await preview.arrayBuffer()).equals(body)) {
+    fail(`signed GET from ${webOrigin} returned ${preview.status}`);
+  }
+  const readable = preview.headers.get("access-control-allow-origin");
+  if (readable !== webOrigin) {
+    fail(`${webOrigin} is not allowed to read: ${readable}`);
+  }
+  const preflight = await uploadPreflight(webOrigin);
+  const writable = preflight.headers.get("access-control-allow-origin");
+  if (preflight.status !== 200 || writable !== webOrigin) {
+    fail(`${webOrigin} is not allowed to upload: ${preflight.status} ${writable}`);
+  }
 }
-if (preview.headers.get("access-control-allow-origin") !== webOrigin) {
-  fail(`web origin is not allowed to read: ${preview.headers.get("access-control-allow-origin")}`);
+const refused = await uploadPreflight(foreignOrigin);
+if (refused.status !== 403 || refused.headers.has("access-control-allow-origin")) {
+  fail(`the upload preflight of another origin returned ${refused.status}`);
 }
-const foreign = await fromPage(readUrl, "https://other-site.example");
+const foreign = await fromPage(readUrl, foreignOrigin);
 await foreign.body?.cancel();
 if (foreign.headers.has("access-control-allow-origin")) {
   fail("another origin is allowed to read a signed URL in a page");
 }
-const unsigned = await fromPage(`${endpoint.replace(/\/$/, "")}/${bucket}/${key}`, webOrigin);
+const unsigned = await fromPage(`${endpoint.replace(/\/$/, "")}/${bucket}/${key}`, webOrigins[0]);
 await unsigned.body?.cancel();
 if (unsigned.status !== 403) {
-  fail(`unsigned GET from the web origin returned ${unsigned.status}`);
+  fail(`unsigned GET from a web origin returned ${unsigned.status}`);
 }
-console.log("signed GET is readable from the web origin only");
+console.log(`signed GET and PUT preflight are allowed for ${webOrigins.join(", ")} only`);
 
 // Exercise the existing stopped-copy recovery procedure on disposable CI data.
 // Never pass production volumes or private evidence to this contract runner.

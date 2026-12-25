@@ -217,7 +217,8 @@ services:
       - -port.lance=0
       - -iam=false
       # The gateway allows every origin by default. Only the web app reads or uploads from a page.
-      - -allowedOrigins=${AUTH_TRUSTED_ORIGINS:-http://localhost:3000}
+      # Same default as the api service: the two loopback names of the published web port.
+      - -allowedOrigins=${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       - -config=/etc/seaweedfs/s3.json
     networks:
       storage_internal:
@@ -262,7 +263,7 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-local-development-jwt-secret-32chars}
       EDITAGENT_RUNTIME: ${EDITAGENT_RUNTIME:-development}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
-      AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000}
+      AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-}
       <<: *object-storage
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}

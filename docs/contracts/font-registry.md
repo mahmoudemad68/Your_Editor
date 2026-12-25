@@ -343,7 +343,7 @@ metrics (110% above the baseline, 40% below), because an uploaded file can decla
 
 The font library shows sample text in the stored file itself. It loads the signed URL with the
 FontFace API, which makes a cross-origin GET without cookies. Two rules make this work, and both name
-one origin only:
+exact origins only:
 
 - The object store answers with CORS headers for the origins in `AUTH_TRUSTED_ORIGINS`
   (`docs/operations/seaweedfs-object-storage.md`).

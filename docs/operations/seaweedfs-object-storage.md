@@ -126,10 +126,23 @@ verified with SHA-256.
 
 The gateway answers CORS requests for the origins in `AUTH_TRUSTED_ORIGINS` only
 (`-allowedOrigins` in `compose.yaml`). Without that option SeaweedFS allows every
-origin. The list is separated by commas without spaces. A web address that is missing from it cannot
-upload and cannot load font previews, for example `http://127.0.0.1:3000` when
-only `http://localhost:3000` is listed. Do not put `*` in the list: the gateway
-would allow every origin again. For these origins the gateway supports
+origin. The same variable guards sign-in in the API, and both services have the same
+default: `http://localhost:3000,http://127.0.0.1:3000`, the two loopback names of the
+local web app. The list is separated by commas without spaces. The gateway compares
+exact text, so a web address that is missing from the list cannot upload and cannot
+load font previews. If you set the variable, list every address that you open.
+
+Do not put `*` anywhere in the list. An item `*` allows every origin again.
+`https://*` allows every HTTPS origin, and `https://*.example.com` allows every
+subdomain, also when it is not the first item. The staging release script refuses a
+list that contains `*`. Local Compose does not check this.
+
+CI starts the gateway with one more origin, `http://127.0.0.1:3030`. The Playwright
+suite serves the web app there and uploads from the browser. To run that suite
+against a local gateway, start storage with the same list
+(`Start SeaweedFS` in `.github/workflows/ci.yml`).
+
+For these origins the gateway supports
 OPTIONS, PUT and GET, and exposes ETag. A CORS rule set on the bucket replaces
 this list for that bucket. Do not broaden bucket access. Presigned requests and
 CORS do not grant anonymous GET. Operational/integration tests retain anonymous
