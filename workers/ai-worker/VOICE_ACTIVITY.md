@@ -40,7 +40,7 @@ The Silero v6 graph distributed in Faster-Whisper **1.2.1** is copied from the i
 `faster-whisper` wheel, which `uv.lock` pins by SHA-256. Setup therefore needs no network after
 `uv sync`. Only when the wheel has no such file does setup download it from the exact release:
 <https://raw.githubusercontent.com/SYSTRAN/faster-whisper/v1.2.1/faster_whisper/assets/silero_vad_v6.onnx>.
-That download retries timeouts, dropped connections and HTTP 408/429/500/502/503/504 four times
+That download retries timeouts, dropped connections and HTTP 408/429/5xx four times
 (after 2, 5, 15 and 30 seconds). Both sources must match the size and SHA-256 below; a mismatch
 stops setup and is never retried.
 It is an optimized ONNX graph with `input`, recurrent `h` and `c`, not the PyTorch interface.
