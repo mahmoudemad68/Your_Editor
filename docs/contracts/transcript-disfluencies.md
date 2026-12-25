@@ -1,0 +1,79 @@
+# Transcript disfluencies: MediaAnalysis 1.3.0 (US-203)
+
+A completed transcript section can carry marks on filler words, repeated phrases and abandoned sentence
+starts. They are evidence for a later tool. Nothing removes them from a timeline yet.
+
+```json
+"disfluencies": {
+  "detectorVersion": "us203-v1",
+  "lexicons": [{ "language": "ar", "version": "1.0.0" }, { "language": "en", "version": "1.0.0" }],
+  "spans": [{ "type": "filler", "startUs": "200000", "endUs": "400000", "confidence": 0.95 }]
+}
+```
+
+- `type` is `filler`, `repetition` (every copy except the last) or `restart` (the abandoned words only).
+- A span starts at the start of a word, ends at the end of a word and covers every word between them. Spans
+  are ordered and never overlap. Times are integer microseconds in source coordinates (ADR-008).
+- `confidence` is the strength of the rule, from 0 to 1. It is not a calibrated probability.
+- The words and their times are never changed.
+
+| `disfluencies`     | Meaning                                                                        |
+| ------------------ | ------------------------------------------------------------------------------ |
+| absent             | The transcript was not analyzed for disfluencies.                              |
+| present, no spans  | It was analyzed and nothing was found, in the languages that `lexicons` lists. |
+| present with spans | The marks that these rules made.                                               |
+
+Speech in a language without a lexicon is never marked. The schema checks order, overlap, bounds and types.
+It cannot check that a span ends on a word; the detector guarantees that and its tests prove it.
+
+## Detection
+
+`detect_disfluencies` in `workers/ai-worker/src/editagent_ai_worker/domain/analysis/disfluency.py` is a pure
+function of the words, their times and the observed languages. It uses no model. Time grows linearly with the
+number of words, up to the transcript's limit of 54,000.
+
+1. Sounds with no other meaning ("um", «اممم») are fillers. Later steps look through them.
+2. A cut-off word that begins again is a restart: "I was go- I was going".
+3. A phrase of up to eight words that is said twice in a row is a repetition. Both copies must fit in ten
+   seconds with at most three seconds between them, and the first copy must not end a sentence. Emphasis,
+   counting, spelling and doublings such as "that that" are left alone. Copies made only of content words need
+   a comma or a dash between them.
+4. A clause that stops on a word such as "to" or "the", and starts again with the same pronoun, is a restart:
+   "I want to, I need to". It needs a written break or a pause.
+5. Words that are only sometimes fillers ("like", "so", "you know", «يعني», «يا») are marked only when they are
+   set off by punctuation, a pause or another filler, and when the neighbouring words do not give them their
+   ordinary meaning. Their confidence is 0.8 or lower.
+
+For comparison only, text is case-folded and freed of outer punctuation, direction marks, tatweel and Arabic
+vowel signs. The forms أ إ آ ٱ count as ا, ى as ي, and ة as ه.
+
+## Lexicons
+
+The word lists are data: `workers/ai-worker/src/editagent_ai_worker/infrastructure/lexicons/<language>.json`.
+Loading fails if a file is malformed, if a context-dependent word has no context rule, or if the version is not
+the declared one. To change a list:
+
+1. Raise `version` in the file and in `LEXICON_VERSIONS` (`disfluency_lexicons.py`).
+2. Name the same version in `ANALYZER_RUNTIMES.transcript.disfluencies`
+   (`packages/analysis-core/src/identity.ts`).
+3. Update the content hash in `tests/test_disfluency.py` and the scores in `tests/test_disfluency_labels.py`.
+
+A rule change raises `DETECTOR_VERSION` in the same way. Tests fail when these places disagree.
+
+## Existing documents and reuse
+
+- Versions 1.0.0, 1.1.0 and 1.2.0 stay readable and keep their stored hash. No document is rewritten.
+- The next analyzer write to an old document upgrades its envelope to 1.3.0, as 1.2.0 did. It adds no marks to
+  an old transcript. That write changes the document hash, as every analyzer write does.
+- The rules are part of the transcript identity (US-423). After this release, the first repeated upload of an
+  analyzed asset runs its transcript again, once, and speech and audio are reused. Later uploads are full hits
+  that change nothing.
+- **Rollout:** apply migration `0037` first, then deploy every reader (API, web, agent and media workers)
+  before a worker writes 1.3.0. Older readers reject the new version.
+
+## Quality
+
+Precision and recall on three labelled clips, with the labelling rule, are in
+[tests/fixtures/disfluency](../../tests/fixtures/disfluency/README.md). The labels are the implementer's and
+await human review. The detector sees only what the recognizer writes, and the pinned `small` model wrote no
+"um" or "uh" in any of these clips.

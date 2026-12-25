@@ -19,12 +19,19 @@ from typing import Any, Literal
 
 import pytest
 
+from editagent_ai_worker.domain.analysis.disfluency import (
+    DETECTOR_VERSION,
+    detect_disfluencies,
+)
+from editagent_ai_worker.domain.analysis.language_evidence import LanguageSegment
 from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionAlignmentError,
     TranscriptionError,
+    Word,
 )
 from editagent_ai_worker.domain.analysis.voice_activity import AudioIdentity
 from editagent_ai_worker.infrastructure.asr_config import AsrSettings
+from editagent_ai_worker.infrastructure.disfluency_lexicons import load_lexicons
 from editagent_ai_worker.infrastructure.faster_whisper import FasterWhisperAdapter
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -582,6 +589,30 @@ def assert_fresh_matches_reused(fresh: dict[str, Any], reused: dict[str, Any]) -
                 expected.update(language=context["languages"][0], confidence=context["confidence"])
             contexts.append(expected)
         data["languageSegments"] = contexts
+    # The fresh process marked its own transcript; the same marks must follow
+    # from the words the reused process returned.
+    lexicons = load_lexicons()
+    data["disfluencies"] = {
+        "detectorVersion": DETECTOR_VERSION,
+        "lexicons": [{"language": x.language, "version": x.version} for x in lexicons],
+        "spans": [
+            {
+                "type": span.type,
+                "startUs": str(span.start_us),
+                "endUs": str(span.end_us),
+                "confidence": span.confidence,
+            }
+            for span in detect_disfluencies(
+                tuple(Word(**word) for word in transcript["words"]),
+                transcript["language"],
+                lexicons,
+                tuple(
+                    LanguageSegment(**{**context, "languages": tuple(context["languages"])})
+                    for context in transcript.get("language_segments", ())
+                ),
+            )
+        ],
+    }
     assert fresh["section"] == {
         "status": "completed",
         "provenance": reused["provenance"],

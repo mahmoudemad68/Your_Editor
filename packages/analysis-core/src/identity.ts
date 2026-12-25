@@ -27,6 +27,14 @@ export const ANALYZER_RUNTIMES = Object.freeze({
     numpyVersion: "2.4.6",
     nativeCpuProfile: "onednn-avx2-strict-v4",
     numpyCpuProfile: "numpy-avx2-log-v2",
+    // US-203: the marks are part of the transcript section, so their rules are part of its identity.
+    disfluencies: Object.freeze({
+      detectorVersion: "us203-v1",
+      lexicons: Object.freeze([
+        Object.freeze({ language: "ar", version: "1.0.0" }),
+        Object.freeze({ language: "en", version: "1.0.0" }),
+      ]),
+    }),
   }),
   speech: Object.freeze({
     analyzer: "silero-vad",
@@ -171,16 +179,16 @@ export function receiptMatches(
     case "transcript": {
       const pinned = ANALYZER_RUNTIMES.transcript;
       return (
-        includes(
-          receipt.result,
-          section({
+        includes(receipt.result, {
+          ...section({
             runtimeVersion: pinned.runtimeVersion,
             model: {
               name: `faster-whisper-${configuration.asr.model}`,
               version: configuration.modelRevision,
             },
           }),
-        ) &&
+          data: { disfluencies: pinned.disfluencies },
+        }) &&
         includes(receipt.inferenceParameters, {
           asr: {
             ...configuration.asr,
