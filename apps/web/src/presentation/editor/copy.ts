@@ -52,6 +52,7 @@ export const editorArabicCopy = {
   "Undo is not available here.": "التراجع غير متاح هنا.",
   "Caption edits have their own undo in Captions or the Inspector.":
     "يمكنك التراجع عن تعديلات الترجمة من لوحة الترجمة أو الخصائص.",
+  "Silence edits have their own undo in Silences.": "يمكنك التراجع عن تعديلات الصمت من لوحة الصمت.",
   "Nothing to undo.": "لا توجد تغييرات للتراجع عنها.",
   "Redo is not available here.": "الإعادة غير متاحة هنا.",
   "Nothing to redo.": "لا توجد تغييرات لإعادتها.",
@@ -292,6 +293,8 @@ export const editorArabicCopy = {
   "You are offline. Your draft stays on this page and was not saved.":
     "أنت غير متصل. ستبقى المسودة في هذه الصفحة ولم تُحفظ.",
   "The video track is locked.": "مسار الفيديو مقفل.",
+  "You have an unsaved trim draft that this edit would discard. Apply the trim in the Inspector, or restore its saved values, first.":
+    "لديك مسودة قصّ غير محفوظة سيؤدي هذا التعديل إلى فقدانها. طبّق القصّ من لوحة الخصائص أولًا، أو أعد القيم المحفوظة.",
   "The audio track is locked.": "مسار الصوت مقفل.",
   "An export is rendering. Wait for it to finish, or cancel it, before editing.":
     "جارٍ تصيير تصدير. انتظر حتى يكتمل أو ألغِه قبل التحرير.",
@@ -565,6 +568,8 @@ export const editorArabicCopy = {
   "Select all cuts": "تحديد كل الأجزاء",
   "Cut {number}": "الجزء {number}",
   "Preview cut {number}": "معاينة الجزء {number}",
+  Stop: "إيقاف",
+  "Stop the preview of cut {number}": "إيقاف معاينة الجزء {number}",
   "Loudest point: {level} dBFS": "أعلى مستوى: \u2066{level} dBFS\u2069",
   "Silences later in this clip, for the next review: {count}":
     "فترات صمت لاحقة في هذا المقطع للمراجعة التالية: {count}",

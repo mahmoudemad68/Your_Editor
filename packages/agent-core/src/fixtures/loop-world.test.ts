@@ -569,7 +569,9 @@ export function world(options: Options = {}, saved = persisted()) {
     const message = JSON.parse(request.messages.at(-1)!.content) as {
       task?: string;
       untrustedData: { units: Unit[] };
-      context: { prompt: { provenance: { promptVersion: string; templateHash: string } } };
+      context: {
+        prompt: { provenance: { promptId: string; promptVersion: string; templateHash: string } };
+      };
       trustedRuntime: { highlights: { targetDurationUs: string } };
     };
     let structured: unknown;
@@ -594,7 +596,7 @@ export function world(options: Options = {}, saved = persisted()) {
       structured = options.scores?.(honest, units, scoreCalls) ?? { scores: honest };
       scoreCalls++;
     } else {
-      const { promptVersion, templateHash } = message.context.prompt.provenance;
+      const { promptId, promptVersion, templateHash } = message.context.prompt.provenance;
       const honest: EditPlanV1_1 = {
         schemaVersion: "1.1.0",
         projectId: project,
@@ -608,7 +610,7 @@ export function world(options: Options = {}, saved = persisted()) {
         ],
         provenance: {
           contextSha256: saved.context!.sha256,
-          promptId: "highlight-score",
+          promptId,
           promptVersion,
           templateHash,
           dataAuthority: "untrusted_model_proposal",

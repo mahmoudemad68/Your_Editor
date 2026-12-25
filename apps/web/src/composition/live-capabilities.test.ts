@@ -312,6 +312,30 @@ test("demo identifiers are refused by every live port without a request", async 
   assert.deepEqual(calls, [], "no demo identifier reached a transport");
 });
 
+test("the silence measurement follows the audio section, not the transcript", async () => {
+  const { transports } = recordingTransports();
+  const document = analysisFixture("1.2.0");
+  const { provenance } = document.sections.transcript;
+  const loudness = { integratedLufs: -20, truePeakDbtp: -3 };
+  for (const [audio, expected] of [
+    [{ status: "not_available" }, "pending"],
+    [document.sections.audio, "unavailable"],
+    [{ status: "completed", data: { loudness }, provenance }, "unavailable"],
+    // A video without any silence has been measured too.
+    [{ status: "completed", data: { loudness, silence: [] }, provenance }, "measured"],
+  ] as const) {
+    const live = createLiveWorkspace({
+      ...transports,
+      loadAnalysis: async () => ({
+        ok: true,
+        data: { ...document, sections: { ...document.sections, audio } },
+      }),
+    });
+    const overview = await live.analysis.readOverview(ANALYSIS_PROJECT, ANALYSIS_MEDIA);
+    assert.equal(overview.kind === "success" && overview.data.silence, expected);
+  }
+});
+
 test("live analysis validates the real document and maps it without float seconds", async () => {
   const { transports } = recordingTransports();
   const document = analysisFixture("1.2.0");

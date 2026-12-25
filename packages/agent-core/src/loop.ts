@@ -3,6 +3,7 @@ import {
   RunToolGuard,
   ToolError,
   captionRules,
+  levelAllowsTool,
   withAbort,
   type ToolExecutor,
   type ToolRegistry,
@@ -28,7 +29,7 @@ import {
 import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
-import { packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
+import { creativityPrompt, packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
 import { executeAgentTool } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
 import {
@@ -161,14 +162,34 @@ export async function runControlledAgentLoop(
     if (run.state === "Pending") await runs.move(lease, "Observing");
     const actor = await runs.workerActor(lease),
       original = await runs.originalTimeline(lease);
+    const reportRejection = (toolName: string, toolVersion: string, code: string) => {
+      try {
+        deps.onToolRejected?.({
+          runId: id,
+          executionId: null,
+          callerId: actor,
+          projectId: run.projectId,
+          toolName,
+          toolVersion,
+          code,
+        });
+      } catch {
+        /* A failing log sink cannot turn a refusal into an admission. */
+      }
+    };
+    const grant = runToolGrant(
+      id,
+      actor,
+      { projectId: run.projectId, timelineId: run.source.timelineId },
+      config,
+      original,
+    );
+    // The capabilities are required, so a run whose level does not allow one of them cannot be done.
+    const outside = grant.tools.filter((t) => !levelAllowsTool(grant.creativity, t.name));
+    for (const t of outside) reportRejection(t.name, t.version, "creativity_denied");
+    if (outside.length) throw new PlanningError("CAPABILITY_UNAVAILABLE");
     const guard = new RunToolGuard(
-      runToolGrant(
-        id,
-        actor,
-        { projectId: run.projectId, timelineId: run.source.timelineId },
-        config,
-        original,
-      ),
+      grant,
       deps.registry,
       deps.authority,
       deps.executor,
@@ -186,12 +207,15 @@ export async function runControlledAgentLoop(
     // The plan format and prompt that know range removal are used only when the run has it.
     const removesRanges =
       !shortForm && config.requiredCapabilities.some((c) => c === "remove_ranges");
-    const promptPin = shortForm
-      ? SHORT_FORM_PROMPT
-      : {
-          id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
-          version: removesRanges ? "1.1.0" : "1.0.0",
-        };
+    const promptPin = creativityPrompt(
+      shortForm
+        ? SHORT_FORM_PROMPT
+        : {
+            id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
+            version: removesRanges ? "1.1.0" : "1.0.0",
+          },
+      config.creator.creativity,
+    );
     const contextRequest: ContextRequest = {
       actorId: actor,
       projectId: run.projectId,
@@ -446,19 +470,7 @@ export async function runControlledAgentLoop(
         return validateEditPlan(value, original, context, deps.registry, config);
       } catch (error) {
         if (error instanceof SilenceRemovalRefused)
-          try {
-            deps.onToolRejected?.({
-              runId: id,
-              executionId: null,
-              callerId: actor,
-              projectId: guard.grant.projectId,
-              toolName: "editing.remove-ranges",
-              toolVersion: "1.0.0",
-              code: error.reason,
-            });
-          } catch {
-            /* A failing log sink cannot turn a refusal into an admission. */
-          }
+          reportRejection("editing.remove-ranges", "1.0.0", error.reason);
         throw error;
       }
     };

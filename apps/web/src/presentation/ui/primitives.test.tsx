@@ -12,6 +12,28 @@ import { SegmentedControl, Tabs } from "./tabs";
 
 afterEach(cleanup);
 
+test("a button can keep focus while it loads, and still ignores activation", () => {
+  let clicks = 0;
+  const view = (state: { loading?: boolean; disabled?: boolean }) => (
+    <Button size="md" focusableWhenLoading onClick={() => clicks++} {...state}>
+      Export
+    </Button>
+  );
+  const { getByRole, rerender } = render(view({ loading: true }));
+  const button = getByRole("button", { name: "Export", busy: true }) as HTMLButtonElement;
+  assert.equal(button.disabled, false);
+  assert.equal(button.getAttribute("aria-disabled"), "true");
+  assert.ok(button.hasAttribute("data-loading"));
+  fireEvent.click(button);
+  assert.equal(clicks, 0);
+  rerender(view({ loading: true, disabled: true }));
+  assert.equal(button.disabled, true);
+  rerender(view({}));
+  assert.equal(button.hasAttribute("aria-disabled"), false);
+  fireEvent.click(button);
+  assert.equal(clicks, 1);
+});
+
 test("button preserves the name and blocks activation while loading or disabled", () => {
   let clicks = 0;
   const { getByRole, rerender } = render(

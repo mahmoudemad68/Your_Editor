@@ -100,6 +100,8 @@ async function main(): Promise<void> {
         render,
         permit: config.permit,
         renderBudgetMs: config.renderBudgetMs,
+        // This process has the model of one run, and refuses any other.
+        concurrency: 1,
       },
       stop.signal,
       () => {

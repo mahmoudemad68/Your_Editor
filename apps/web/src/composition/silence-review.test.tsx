@@ -207,6 +207,38 @@ async function confirm(panel: Panel) {
   fireEvent.click(within(dialog).getByRole("button", { name: "Remove silences" }));
 }
 
+/** Every text that the panel's status region announces from now on, in order. */
+function announcements(panel: Panel) {
+  const status = panel.getByRole("status");
+  const heard: string[] = [];
+  const observer = new window.MutationObserver(() => {
+    const text = status.textContent!;
+    if (text && text !== heard.at(-1)) heard.push(text);
+  });
+  observer.observe(status as never, { childList: true, characterData: true, subtree: true });
+  return heard;
+}
+
+const setPadding = (panel: Panel, value: string) =>
+  fireEvent.change(panel.getByLabelText("Sound kept around speech"), { target: { value } });
+
+/** Replaces the media playback that the test DOM does not have. */
+async function withPlayback(run: (count: { plays: number; pauses: number }) => Promise<void>) {
+  const prototype = window.HTMLMediaElement.prototype as HTMLMediaElement;
+  const original = { play: prototype.play, pause: prototype.pause };
+  const count = { plays: 0, pauses: 0 };
+  prototype.play = async () => void count.plays++;
+  prototype.pause = () => void count.pauses++;
+  try {
+    await run(count);
+  } finally {
+    cleanup();
+    Object.assign(prototype, original);
+  }
+}
+const loaded = (video: HTMLElement) =>
+  fireEvent(video, new window.Event("loadedmetadata") as unknown as Event);
+
 test("a proposal lists every cut, and nothing is saved by opening, choosing or cancelling", async () => {
   const { calls, panel } = await review();
   const first = await panel.findByRole("checkbox", { name: /^Cut 1 · 1\.5 s/ });
@@ -458,10 +490,109 @@ test("silences beyond one edit continue in the last piece of the clip", async ()
   });
   await panel.findByText("Silences later in this clip, for the next review: 12");
   await confirm(panel);
-  fireEvent.click(await panel.findByRole("button", { name: "Review the next part" }));
+  const next = await panel.findByRole("button", { name: "Review the next part" });
+  const heard = announcements(panel);
+  next.focus();
+  fireEvent.click(next);
   await waitFor(() => assert.equal(calls.propose.at(-1)?.clip, TAIL));
   assert.ok(await panel.findByText("Proposed cuts in Clip 2", { selector: "legend" }));
+  await waitFor(() => assert.deepEqual(heard, ["Proposed cuts in Clip 2: 3."]));
+  assert.equal(panel.queryByRole("button", { name: "Review the next part" }), null);
+  assert.ok(panel.getByRole("button", { name: "Undo" }), "the result stays");
+  assert.equal(
+    document.activeElement,
+    screen.getByRole("region", { name: "Silence review" }),
+    "focus does not fall to the page when the used button goes away",
+  );
 });
+
+test("the status region announces the newer of an edit and a proposal, each once", async () => {
+  const { calls, panel } = await review();
+  await panel.findByRole("checkbox", { name: /^Cut 1/ });
+  const heard = announcements(panel);
+  const removed = "Silences removed. Cuts: 3. Time removed: 1.75 s.";
+  const none = "No silence in Clip 1 can be removed safely with this setting.";
+  const shown = () => panel.findByText(none, { selector: ".ui-caption" });
+
+  await confirm(panel);
+  await shown();
+  assert.deepEqual(heard, [removed], "the proposal after the edit does not cut the result short");
+
+  setPadding(panel, "250000");
+  await shown();
+  await waitFor(() => assert.deepEqual(heard, [removed, none]));
+  // The first setting again, so nothing may bring the old result back.
+  setPadding(panel, "100000");
+  await waitFor(() => assert.equal(calls.propose.at(-1)?.paddingUs, "100000"));
+  await shown();
+  await waitFor(() => assert.equal(panel.getByRole("status").textContent, none));
+  assert.deepEqual(
+    heard.filter((text) => text === removed),
+    [removed],
+  );
+  assert.ok(panel.getByText(removed, { selector: ".ui-label" }), "the result stays on screen");
+
+  fireEvent.click(panel.getByRole("button", { name: "Undo" }));
+  await panel.findByRole("checkbox", { name: /^Cut 1/ });
+  assert.equal(heard.at(-1), "The silences were put back.");
+});
+
+for (const [language, field, value, remove, reason] of [
+  [
+    "en",
+    "Trim end (timeline seconds)",
+    "9",
+    "Remove selected silences",
+    /unsaved trim draft that this edit would discard/,
+  ],
+  ["ar", /نهاية القص/, "9", "حذف الصمت المحدّد", /^لديك مسودة قصّ غير محفوظة/],
+] as const) {
+  test(`an unsaved trim draft blocks removing and undoing silences (${language})`, async () => {
+    const { calls, panel } = await review({ language, history: () => ok([receipt()]) });
+    await panel.findByRole("checkbox", { name: /1 · 1\.5/ });
+    const undo = await panel.findByRole("button", { name: /^(Undo|التراجع)/ });
+    const button = panel.getByRole("button", { name: remove });
+    assert.equal(button.hasAttribute("aria-disabled"), false);
+
+    const input = screen.getByLabelText(field) as HTMLInputElement;
+    const savedValue = input.value;
+    fireEvent.change(input, { target: { value } });
+    for (const control of [button, undo]) {
+      assert.equal(control.getAttribute("aria-disabled"), "true");
+      assert.match(
+        document.getElementById(control.getAttribute("aria-describedby")!)!.textContent!,
+        reason,
+      );
+      fireEvent.click(control);
+    }
+    assert.equal(screen.queryByRole("dialog"), null);
+    assert.deepEqual([calls.apply, calls.undo], [[], []]);
+    assert.equal(input.value, value, "the draft is kept");
+
+    fireEvent.change(input, { target: { value: savedValue } });
+    assert.equal(button.hasAttribute("aria-disabled"), false);
+    assert.equal(undo.hasAttribute("aria-disabled"), false);
+  });
+}
+
+for (const [language, bar, undo, hint] of [
+  ["en", "Project bar", "Undo", /Silence edits have their own undo in Silences\.$/],
+  ["ar", "شريط المشروع", "تراجع", /يمكنك التراجع عن تعديلات الصمت من لوحة الصمت\.$/],
+] as const) {
+  test(`the unavailable global Undo names the Silences tool (${language})`, async () => {
+    await review({ language });
+    const button = within(screen.getByRole("region", { name: bar })).getByRole("button", {
+      name: undo,
+    });
+    act(() => button.focus());
+    await waitFor(() =>
+      assert.match(
+        document.getElementById(button.getAttribute("aria-describedby")!)!.textContent!,
+        hint,
+      ),
+    );
+  });
+}
 
 test("lost access clears the project content", async () => {
   await review({
@@ -474,35 +605,71 @@ test("lost access clears the project content", async () => {
   assert.equal(document.querySelector("[data-timeline-sha256]"), null);
 });
 
-test("preview loads the source, plays exactly the cut and stops at its end", async () => {
-  const prototype = window.HTMLMediaElement.prototype as HTMLMediaElement;
-  const original = { play: prototype.play, pause: prototype.pause };
-  let plays = 0,
-    pauses = 0;
-  prototype.play = async () => void plays++;
-  prototype.pause = () => void pauses++;
-  try {
+test("preview loads the source, plays exactly the cut and stops at its end", () =>
+  withPlayback(async (count) => {
     const { panel } = await review();
     fireEvent.click(await panel.findByRole("button", { name: "Preview cut 2" }));
     const video = (await screen.findByLabelText("Source preview")) as HTMLVideoElement;
-    assert.equal(plays, 0, "playback waits for the source");
-    fireEvent(video, new window.Event("loadedmetadata") as unknown as Event);
+    assert.equal(count.plays, 0, "playback waits for the source");
+    loaded(video);
     assert.equal(video.currentTime, 5);
-    await waitFor(() => assert.equal(plays, 1));
+    await waitFor(() => assert.equal(count.plays, 1));
     video.currentTime = 5.4;
     await waitFor(() =>
       assert.equal(document.querySelector("[data-current-time]")?.textContent, "00:00:05:12"),
     );
     assert.ok(screen.getByRole("button", { name: "Pause" }));
+    assert.ok(panel.getByRole("button", { name: "Stop the preview of cut 2" }));
+    assert.equal(panel.getAllByRole("button", { name: /^Preview cut/ }).length, 2);
     video.currentTime = 5.52;
     await screen.findByRole("button", { name: "Play" });
-    assert.ok(pauses > 0);
+    assert.ok(count.pauses > 0);
     assert.equal(document.querySelector("[data-current-time]")?.textContent, "00:00:05:15");
-  } finally {
-    cleanup();
-    Object.assign(prototype, original);
-  }
-});
+    await panel.findByRole("button", { name: "Preview cut 2" });
+    assert.equal(panel.queryByRole("button", { name: /^Stop/ }), null);
+  }));
+
+test("a playing cut is stopped from its own row, and only one row plays", () =>
+  withPlayback(async (count) => {
+    const { panel } = await review();
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    row.focus();
+    fireEvent.click(row);
+    // Stopping while the source still loads must not start it later.
+    fireEvent.click(await panel.findByRole("button", { name: "Stop the preview of cut 1" }));
+    const video = (await screen.findByLabelText("Source preview")) as HTMLVideoElement;
+    loaded(video);
+    assert.equal(row.textContent, "Preview");
+    assert.equal(count.plays, 0);
+
+    Object.defineProperty(video, "readyState", { value: 4 });
+    fireEvent.click(row);
+    await waitFor(() => assert.equal(count.plays, 1));
+    assert.equal(row.textContent, "Stop");
+    fireEvent.click(panel.getByRole("button", { name: "Preview cut 2" }));
+    assert.ok(await panel.findByRole("button", { name: "Stop the preview of cut 2" }));
+    assert.equal(row.textContent, "Preview");
+    fireEvent.click(row);
+
+    const paused = count.pauses;
+    fireEvent.click(row);
+    await screen.findByRole("button", { name: "Play" });
+    assert.ok(count.pauses > paused);
+    assert.equal(row.textContent, "Preview");
+    assert.equal(document.activeElement, row, "focus stays on the control");
+
+    // The player's own controls end the preview too.
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await waitFor(() => assert.equal(row.textContent, "Preview"));
+
+    // Another proposal takes the row away, and with it the only stop control in the panel.
+    fireEvent.click(row);
+    await screen.findByRole("button", { name: "Pause" });
+    setPadding(panel, "250000");
+    await screen.findByRole("button", { name: "Play" });
+    await panel.findByRole("button", { name: "Preview cut 1" });
+  }));
 
 test("a source that cannot be loaded is reported in the panel", async () => {
   const { panel, workspace } = await review();
