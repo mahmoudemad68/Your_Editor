@@ -92,7 +92,7 @@ A call can refer to an asset in four ways: as its resource, as an argument, thro
 
 An asset of another project fails the second check even if the first list were wrong. An asset of the same project that is not part of the run fails the first. Clips and captions are looked up in the current timeline of the run, and a caption also has to be the caller's own.
 
-A font argument is the name of a default font or the ID of a font of the project. The guard and the executor both ask the project authority for every other ID, and the resulting command is checked again. The answer for a font of another project, an unknown ID and an asset ID is the same `denied`. Only validated fonts have a row, so an upload that was refused cannot be named.
+A font argument is the name of a default font or the ID of a font of the project. The guard and the executor both ask the project authority for every font, and the resulting command is checked again. When a person saved which fonts the AI may use (US-408), the authority admits only those, default fonts too. The answer for a font that is not selected, a font of another project, an unknown ID and an asset ID is the same `denied`. Only validated fonts have a row, so an upload that was refused cannot be named.
 
 Arguments are limited to 16 KiB for each call. The SDK also limits every call to 1 MiB, 100,000 values and 32 levels before anything else reads it.
 
@@ -182,7 +182,7 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 - The two injection suites use in-memory ports. `apps/api/src/agent-runs.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
 - `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It checks font arguments the same way. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
-- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media, and every font before it downloads one.
+- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media, and every font before it downloads one. For a font it checks the project, not the selection: a timeline keeps a font that was unticked later ([font registry](../contracts/font-registry.md#fonts-the-ai-may-use)).
 - The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
 - An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.
 - The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.

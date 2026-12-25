@@ -214,7 +214,7 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
-    // US-407. The guard and the executor check that the project has the font.
+    // US-407. The guard and the executor check that the AI may use the font in the project.
     "editing.set-font-role@1.0.0",
     {
       permissions: propose,
@@ -251,7 +251,7 @@ const END = "$(?![\\s\\S])";
 const hex = (n: number) => "[a-f0-9]".repeat(n);
 const UUID = `^${hex(8)}-${hex(4)}-7${hex(3)}-[89ab]${hex(3)}-${hex(12)}$`;
 /** A default name and a UUID both fit, a path, a URL and a family name do not. `authorizeFont`
- * then refuses everything that is not a default font or a font of the project. */
+ * then refuses everything that the AI may not use in the project. */
 const FONT = `^[a-z0-9-]+${END}`;
 const TIME = `^0${END}|^[1-9]${END}|^[1-9][0-9]+${END}`;
 const COLOR = `^#${hex(6)}${END}`;

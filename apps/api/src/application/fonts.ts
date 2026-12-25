@@ -9,6 +9,8 @@ import {
   type FontMetadata,
   fontQuarantineKey,
   type FontRepository,
+  type FontSelection,
+  fontSelection,
   FontRejected,
   fontStorageKey,
   type FontTag,
@@ -238,6 +240,28 @@ export class FontRegistry {
     const tagged = font.withTags(checked, now > font.updatedAt ? now : font.updatedAt);
     await this.fonts.saveTags(tagged);
     return tagged;
+  }
+
+  /** The fonts the AI may use, or null when nobody chose: then it may use every font. */
+  async selection(actor: UserId, project: ProjectId): Promise<FontSelection | null> {
+    await this.authorize(actor, project, "read");
+    return this.fonts.findSelection(project);
+  }
+
+  /** Replaces the fonts the AI may use. Every font is a default font or belongs to the Project. */
+  async select(
+    actor: UserId,
+    project: ProjectId,
+    fonts: Parameters<typeof fontSelection>[0],
+  ): Promise<FontSelection> {
+    await this.authorize(actor, project, "write");
+    const selection = fontSelection(fonts);
+    const known = new Set<string>(
+      [...this.defaults.list(), ...(await this.fonts.listByProject(project))].map(({ id }) => id),
+    );
+    if (selection.some((font) => !known.has(font.fontId))) throw new ProjectNotFoundError();
+    await this.fonts.saveSelection(project, selection, this.clock.now());
+    return selection;
   }
 
   /** A temporary read URL for one validated font of this Project, or for a default font. */

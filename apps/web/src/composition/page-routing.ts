@@ -24,6 +24,7 @@ export const PAGE_ROUTE_PATTERNS = [
   "/projects/new",
   "/projects/[projectId]",
   "/projects/[projectId]/editor",
+  "/projects/[projectId]/fonts",
   "/projects/[projectId]/media",
   "/projects/[projectId]/media/[mediaAssetId]",
   "/projects/[projectId]/renders",
