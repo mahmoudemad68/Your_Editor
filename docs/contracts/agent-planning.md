@@ -104,6 +104,27 @@ trim/split tools preserve composition duration; a request to resize it fails wit
 `CAPABILITY_UNAVAILABLE`. Only range-removal and highlight runs change the
 duration. No model has render, storage, shell or network authority.
 
+### Creativity levels (US-410)
+
+`creator.creativity` in the stored configuration decides which tools a run can have. The
+[security model](../security/agent-security-model.md#creativity-level) has the table and says where it
+is enforced. A run whose required capabilities go beyond its level stops with
+`CAPABILITY_UNAVAILABLE` before a model call.
+
+Each level also has its own prompt, under the same version as the base prompt:
+
+| Base prompt             | Conservative                         | Balanced        | Creative                         |
+| ----------------------- | ------------------------------------ | --------------- | -------------------------------- |
+| `agent-plan@1.0.0`      | `agent-plan-conservative@1.0.0`      | The base prompt | `agent-plan-creative@1.0.0`      |
+| `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
+| `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
+| `short-form@1.0.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.0.0`      |
+
+A variant is the text of the base prompt plus the rules of its level, and it accepts only that
+level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
+part of the frozen context, so a Conservative or Creative run whose context was frozen before this
+change stops with `PLAN_INVALID` when it is resumed.
+
 ### Range removal (US-309)
 
 A run whose stored configuration has the `remove_ranges` capability uses
@@ -426,8 +447,12 @@ such run could finish inside 120 seconds.
 - A render over the budget fails the run with `DEADLINE_EXCEEDED` and the planning stop
   reason `RENDER_BUDGET`, and its job is cancelled.
 - The `render_result` audit event has the time that the run waited in `renderWaitMs`.
-- The worker handles one run at a time. While it waits for a render, a queued run can pass
-  its own 120-second deadline and fail.
+- A worker handles four runs at the same time (`AGENT_RUN_CONCURRENCY`), so a run that waits
+  for its render does not hold back a queued run. While four runs are at work, a fifth one can
+  still pass its own 120-second deadline and fail. More `agent-worker` processes add places.
+  See [Delivery and concurrency](agent-runs.md#delivery-and-concurrency).
+- The budget also covers the time that the render job is queued. One render worker renders one
+  job at a time, so several long renders in a row can use up the budget of the last run.
 
 ### Limits
 

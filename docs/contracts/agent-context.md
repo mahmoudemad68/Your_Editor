@@ -74,7 +74,9 @@ speech, acoustic silence, scenes and face observations enter data. No synthetic
 scores, annotations or multilingual labels are introduced. Acoustic silence never
 authorizes automatic cuts, and is distinct from NON_SPEECH.
 
-Tool pins and creativity restrictions are trusted composition policy. Names,
+Tool pins and creativity restrictions are trusted composition policy. A pinned tool that the
+[creativity level](../security/agent-security-model.md#creativity-level) of the run does not allow is
+left out. Names,
 versions, parameter schemas, relational validation rules and fingerprints come
 from the existing ToolRegistry; each candidate is checked through the existing
 PostgresToolAuthority. The output is their intersection, not permissions extracted

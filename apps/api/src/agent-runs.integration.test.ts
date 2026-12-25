@@ -510,6 +510,27 @@ test(
                   ),
                   AgentError,
                 );
+                // US-410: the creativity level is fixed with the run, also for a direct write.
+                await assert.rejects(
+                  runs.enableControlledReplay(
+                    owner,
+                    f.project,
+                    run.id,
+                    {
+                      ...configuration,
+                      creator: { ...configuration.creator, creativity: "creative" },
+                    },
+                    contentHash(model.capabilities),
+                  ),
+                  AgentError,
+                );
+                await assert.rejects(
+                  pool.query(
+                    `UPDATE agent_loop_sessions SET configuration=jsonb_set(configuration,'{creator,creativity}','"creative"') WHERE run_id=$1`,
+                    [run.id],
+                  ),
+                  /Agent loop identity is immutable/,
+                );
                 assert.equal(
                   (await pool.query("SELECT id FROM agent_model_calls WHERE run_id=$1", [run.id]))
                     .rowCount,
@@ -665,6 +686,7 @@ test(
                     callerId: owner,
                     projectId: f.project,
                     timelineId: f.id,
+                    creativity: "creative",
                     permissions: ["render"],
                     tools: [{ name: "editing.concat-clips", version: "1.0.0" }],
                     assetIds: [own, foreignAsset],
@@ -1466,6 +1488,102 @@ test(
                     [run.id],
                   ),
                 );
+              },
+            );
+            await loopTest.test(
+              "FU-308B-2 a long render holds back no run of another timeline, and a run of its own timeline waits",
+              async () => {
+                const f = await fixture(),
+                  g = await fixture(),
+                  deps = await compose(f),
+                  run = await enable(f, deps.model),
+                  stop = new AbortController();
+                const jobsOf = async (id: string) =>
+                  (await pool.query("SELECT id FROM jobs WHERE id=$1", [id])).rowCount;
+                let other: AgentRunView | undefined,
+                  same: AgentRunView | undefined,
+                  finish = false,
+                  admitting = false;
+                const render: AgentRenderPort = {
+                  ...deps.render,
+                  async inspect(project, id, signal) {
+                    if (!admitting) {
+                      admitting = true;
+                      other = await g.start();
+                      await pool.query(
+                        "UPDATE agent_runs SET deadline_at_ms=created_at_ms+15000 WHERE id=$1",
+                        [other.id],
+                      );
+                      const edited = (
+                        await pool.query<{ state_sha256: string }>(
+                          "SELECT state_sha256 FROM editing_timelines WHERE id=$1",
+                          [f.id],
+                        )
+                      ).rows[0]!.state_sha256;
+                      same = await runs.start(
+                        owner,
+                        f.project,
+                        { idempotencyKey: newAgentId(), timelineId: f.id, stateSha256: edited },
+                        newAgentId(),
+                      );
+                    }
+                    return finish
+                      ? deps.render.inspect(project, id, signal)
+                      : { status: "pending" };
+                  },
+                };
+                let errors = 0;
+                const consuming = consumeControlledAgentRuns(
+                  runs,
+                  queue,
+                  stop.signal,
+                  () => {
+                    errors++;
+                  },
+                  async (_runs, id, signal) => {
+                    if (id === run.id)
+                      await runControlledAgentLoop({ ...deps, render }, id, signal);
+                    else await runInfrastructure(runs, id, signal);
+                  },
+                );
+                const stateOf = async (project: string, id: string) => {
+                  const { state, stopReason } = await runs.get(owner, project, id);
+                  return [state, stopReason];
+                };
+                try {
+                  await until(
+                    async () =>
+                      !!other && !!same && (await stateOf(g.project, other.id))[0] === "Failed",
+                    30_000,
+                  );
+                  // The infrastructure driver reached the end of its graph, before the deadline.
+                  assert.deepEqual(await stateOf(g.project, other!.id), [
+                    "Failed",
+                    "PLANNER_NOT_CONFIGURED",
+                  ]);
+                  assert.deepEqual(await stateOf(f.project, run.id), ["Rendering", null]);
+                  assert.deepEqual(await stateOf(f.project, same!.id), ["Pending", null]);
+                  assert.equal(await jobsOf(same!.id), 0);
+                  const deliverable = await runs.deliverableIds();
+                  assert(deliverable.includes(run.id) && !deliverable.includes(same!.id));
+                  // The worker holds the first run, so the publisher does not touch its row.
+                  const unheld = await runs.unheldIds();
+                  assert(!unheld.includes(run.id) && unheld.includes(same!.id));
+                  finish = true;
+                  await until(
+                    async () => (await stateOf(f.project, same!.id))[0] === "Failed",
+                    20_000,
+                  );
+                } finally {
+                  stop.abort();
+                  await consuming;
+                }
+                assert.deepEqual(await stateOf(f.project, run.id), ["Completed", null]);
+                assert.deepEqual(await stateOf(f.project, same!.id), [
+                  "Failed",
+                  "PLANNER_NOT_CONFIGURED",
+                ]);
+                assert.equal(errors, 0);
               },
             );
             await loopTest.test("QA-308-1 cancellation ends the render wait", async () => {

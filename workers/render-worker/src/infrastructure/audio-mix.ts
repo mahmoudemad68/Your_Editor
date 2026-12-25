@@ -1,11 +1,17 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { LoudnessTarget } from "@editagent/domain";
-import { writeSoundtrack } from "@editagent/media-core";
+import { MusicDistanceError, writeSoundtrack } from "@editagent/media-core";
 import type { VerifiedAsset } from "../application/ports.js";
+import { RenderOutputError } from "../application/render-output-error.js";
 import { timelineAudio } from "../application/timeline-audio.js";
 import type { TimelinePlan } from "../application/timeline-mapping.js";
 
+/** Music that covers speech is a fault of the output, and the same input would repeat it. */
+export const musicDistanceFailure = (error: unknown): unknown =>
+  error instanceof MusicDistanceError
+    ? new RenderOutputError("render_output_music_level_invalid", error.message, { cause: error })
+    : error;
 /**
  * Writes the whole soundtrack next to the staged assets and returns its file name, or null when no
  * used clip has sound. Its name has the staged-asset shape, so the bundle server can serve it.
@@ -38,6 +44,8 @@ export async function renderAudioMix(
       }),
     },
     { signal, timeoutMs: 600000, processGroup: "supervised" },
-  );
+  ).catch((error: unknown) => {
+    throw musicDistanceFailure(error);
+  });
   return name;
 }

@@ -1,0 +1,102 @@
+/** US-410: how much creative freedom a run has. This table is the only source. The registry uses it to
+ * choose what a run sees, and the run guard and the executor use it to refuse a call. */
+import type { LoopConfiguration } from "@editagent/schemas";
+import { ToolError, freeze } from "./validation.js";
+
+export type CreativityLevel = LoopConfiguration["creator"]["creativity"];
+/** What a tool does to the video, as its creator sees it. The manifest capabilities are coarser. */
+export type ToolCategory =
+  | "cleanup"
+  | "cut"
+  | "caption"
+  | "audio"
+  | "typography"
+  | "framing"
+  | "speed"
+  | "motion_graphics"
+  | "b_roll";
+/** Component categories of the coming component registry (US-401). */
+export type ComponentCategory =
+  | "text"
+  | "lower_third"
+  | "callout"
+  | "progress"
+  | "title"
+  | "transition"
+  | "layout"
+  | "background";
+/** Asset sources of the coming asset registry (US-411). There is no internet source before US-520. */
+export type AssetSource =
+  "project_upload" | "library_music" | "library_sound_effect" | "library_image" | "library_b_roll";
+
+export interface CreativityPolicy {
+  readonly tools: readonly ToolCategory[];
+  readonly components: readonly ComponentCategory[];
+  readonly assetSources: readonly AssetSource[];
+}
+const conservative: CreativityPolicy = {
+  tools: ["cleanup", "cut", "caption", "audio"],
+  components: [],
+  assetSources: ["project_upload", "library_music"],
+};
+const balanced: CreativityPolicy = {
+  tools: [...conservative.tools, "typography", "framing", "motion_graphics", "b_roll"],
+  components: ["text", "lower_third", "callout", "progress"],
+  assetSources: [...conservative.assetSources, "library_image", "library_b_roll"],
+};
+const creative: CreativityPolicy = {
+  tools: [...balanced.tools, "speed"],
+  components: [...balanced.components, "title", "transition", "layout", "background"],
+  assetSources: [...balanced.assetSources, "library_sound_effect"],
+};
+/** Each level contains the one before it. A level of the run schema without a row does not compile. */
+export const CREATIVITY_POLICY: Readonly<Record<CreativityLevel, CreativityPolicy>> = freeze({
+  conservative,
+  balanced,
+  creative,
+});
+
+/** Every reviewed tool by name. A tool without an entry is refused at every level. */
+export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string, ToolCategory>([
+  ["editing.remove-ranges", "cleanup"],
+  ["editing.trim-video", "cut"],
+  ["editing.split-video", "cut"],
+  ["editing.concat-clips", "cut"],
+  ["editing.select-highlights", "cut"],
+  ["editing.add-caption", "caption"],
+  ["editing.update-caption-style", "caption"],
+  ["editing.normalize-audio", "audio"],
+  ["editing.add-music", "audio"],
+  ["editing.mix-audio", "audio"],
+  ["editing.set-font-role", "typography"],
+  ["editing.crop-video", "framing"],
+  ["editing.resize-video", "framing"],
+  ["editing.reframe-video", "framing"],
+  ["editing.change-speed", "speed"],
+  // A camera move that the source does not have.
+  ["editing.add-zoom", "motion_graphics"],
+]);
+
+/** Null for anything that is not a level, so every question about it is answered with no. */
+const policyOf = (level: unknown): CreativityPolicy | null =>
+  typeof level === "string" && Object.hasOwn(CREATIVITY_POLICY, level)
+    ? CREATIVITY_POLICY[level as CreativityLevel]
+    : null;
+export const isCreativityLevel = (value: unknown): value is CreativityLevel =>
+  policyOf(value) !== null;
+export function levelAllowsTool(level: CreativityLevel, toolName: string): boolean {
+  const category = TOOL_CATEGORIES.get(toolName);
+  return category !== undefined && policyOf(level)?.tools.includes(category) === true;
+}
+/** For the component registry (US-401). Nothing calls it yet. */
+export const levelAllowsComponent = (level: CreativityLevel, category: ComponentCategory) =>
+  policyOf(level)?.components.includes(category) === true;
+/** For the asset registry (US-411). Nothing calls it yet. */
+export const levelAllowsAssetSource = (level: CreativityLevel, source: AssetSource) =>
+  policyOf(level)?.assetSources.includes(source) === true;
+/** The refusal has its own code, so the log and the audit name the reason. A tool without a category
+ * is not a question of the level and keeps the general code. */
+export function requireToolForLevel(level: CreativityLevel, toolName: string): void {
+  if (!levelAllowsTool(level, toolName))
+    throw new ToolError(TOOL_CATEGORIES.has(toolName) ? "creativity_denied" : "denied");
+}

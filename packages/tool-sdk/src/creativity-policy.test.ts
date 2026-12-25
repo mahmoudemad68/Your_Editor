@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CREATIVITY_POLICY,
+  TOOL_CATEGORIES,
+  isCreativityLevel,
+  levelAllowsAssetSource,
+  levelAllowsComponent,
+  levelAllowsTool,
+  requireToolForLevel,
+  type CreativityLevel,
+} from "./creativity-policy.js";
+import { REVIEWED_TOOLS } from "./tool-surface.js";
+import { safeErrorCode } from "./validation.js";
+
+const { conservative, balanced, creative } = CREATIVITY_POLICY;
+
+test("every reviewed tool has a category, and no category is left over", () => {
+  const reviewed = new Set([...REVIEWED_TOOLS.keys()].map((key) => key.split("@")[0]!));
+  assert.deepEqual([...TOOL_CATEGORIES.keys()].sort(), [...reviewed].sort());
+});
+
+test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", () => {
+  assert.deepEqual([...conservative.tools].sort(), ["audio", "caption", "cleanup", "cut"]);
+  // Written out, so that a change of a category shows up here as a change of what a creator allows.
+  assert.deepEqual(
+    [...TOOL_CATEGORIES.keys()].filter((name) => !levelAllowsTool("conservative", name)).sort(),
+    [
+      "editing.add-zoom",
+      "editing.change-speed",
+      "editing.crop-video",
+      "editing.reframe-video",
+      "editing.resize-video",
+      "editing.set-font-role",
+    ],
+  );
+});
+
+test("a Conservative run cannot add motion graphics or B-roll", () => {
+  assert.deepEqual(conservative.components, []);
+  for (const category of creative.components)
+    assert.equal(levelAllowsComponent("conservative", category), false, category);
+  for (const source of ["library_image", "library_b_roll", "library_sound_effect"] as const)
+    assert.equal(levelAllowsAssetSource("conservative", source), false, source);
+  assert.equal(levelAllowsAssetSource("conservative", "library_music"), true);
+  assert.equal(levelAllowsComponent("balanced", "lower_third"), true);
+  assert.equal(levelAllowsAssetSource("balanced", "library_b_roll"), true);
+});
+
+test("each level contains the one before it", () => {
+  for (const [less, more] of [
+    [conservative, balanced],
+    [balanced, creative],
+  ] as const)
+    for (const part of ["tools", "components", "assetSources"] as const) {
+      const wider: readonly string[] = more[part];
+      assert.ok(
+        less[part].every((v) => wider.includes(v)),
+        part,
+      );
+      assert.ok(wider.length > less[part].length, part);
+    }
+});
+
+test("unknown levels and tools are refused, and the table cannot be changed", () => {
+  for (const level of ["autonomous", "constructor", "__proto__", "", null, undefined, 1]) {
+    assert.equal(isCreativityLevel(level), false);
+    assert.equal(levelAllowsTool(level as CreativityLevel, "editing.trim-video"), false);
+    assert.equal(levelAllowsComponent(level as CreativityLevel, "text"), false);
+    assert.equal(levelAllowsAssetSource(level as CreativityLevel, "project_upload"), false);
+  }
+  assert.throws(() => requireToolForLevel("creative", "editing.unknown"), { code: "denied" });
+  assert.throws(() => requireToolForLevel("conservative", "editing.add-zoom"), {
+    code: "creativity_denied",
+  });
+  assert.equal(safeErrorCode("creativity_denied"), "creativity_denied");
+  assert.throws(() => (conservative.tools as string[]).push("speed"), TypeError);
+});
