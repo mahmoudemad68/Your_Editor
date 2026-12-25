@@ -5,7 +5,10 @@ import {
   FONT_STYLES,
   FONT_TAGS,
   Timeline,
+  allowedFonts,
+  fontSelection,
   type FontScript,
+  type FontSelection,
   type FontStyle,
   type FontTag,
 } from "@editagent/domain";
@@ -64,12 +67,16 @@ export interface FontRow {
   scripts: string[];
   tags: string[];
 }
-/** What a project may use: its own validated fonts, newest first, then the default fonts. */
-export function contextFonts(rows: readonly FontRow[]): ContextFont[] {
+/** What the AI may use in a project: its own validated fonts, newest first, then the default fonts,
+ * without every font that a saved selection leaves out (US-408). */
+export function contextFonts(
+  rows: readonly FontRow[],
+  selection: FontSelection | null,
+): readonly ContextFont[] {
   // Fixed vocabularies in a fixed order, so equal fonts always give an equal context.
   const known = <T extends string>(all: readonly T[], values: readonly string[]) =>
     all.filter((value) => values.includes(value));
-  return [
+  const fonts: ContextFont[] = [
     ...rows.map((row) => ({
       id: row.id,
       origin: "project" as const,
@@ -81,6 +88,7 @@ export function contextFonts(rows: readonly FontRow[]): ContextFont[] {
     })),
     ...DEFAULT_FONTS.map((font) => ({ ...font, origin: "default" as const })),
   ];
+  return allowedFonts(fonts, selection);
 }
 export interface ContextToolPolicy {
   readonly pins: readonly { name: string; version: string }[];
@@ -155,10 +163,25 @@ export class PostgresAgentContextSource implements AgentContextSource {
         [r.projectId, timeline.sources.map((x) => x.id)],
       );
       if (assets.rowCount !== timeline.sources.length) throw new ContextError("not_found");
-      // Only validated fonts have a row, and their content never changes.
+      // Read once, so the project fonts and the default fonts follow the same choice.
+      const chosen = (
+        await db.query<{ fonts: Record<string, string[]> }>(
+          "SELECT fonts FROM project_font_selections WHERE project_id=$1",
+          [r.projectId],
+        )
+      ).rows[0];
+      const selection = chosen
+        ? fontSelection(Object.entries(chosen.fonts).map(([fontId, roles]) => ({ fontId, roles })))
+        : null;
+      // Only validated fonts have a row, and their content never changes. The selection comes before
+      // the limit: otherwise newer fonts that are not selected would push out a selected one.
       const fonts = await db.query<FontRow>(
-        "SELECT id::text,family,weights,styles,scripts,tags FROM fonts WHERE project_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2",
-        [r.projectId, MAX_CONTEXT_FONTS - DEFAULT_FONTS.length],
+        "SELECT id::text,family,weights,styles,scripts,tags FROM fonts WHERE project_id=$1 AND ($3::text[] IS NULL OR id::text=ANY($3)) ORDER BY created_at DESC,id DESC LIMIT $2",
+        [
+          r.projectId,
+          MAX_CONTEXT_FONTS - DEFAULT_FONTS.length,
+          selection?.map((font) => font.fontId) ?? null,
+        ],
       );
       if (!this.policy.creativity.includes(r.creator.creativity))
         throw new ContextError("invalid_policy");
@@ -199,7 +222,7 @@ export class PostgresAgentContextSource implements AgentContextSource {
           document: a.document,
         })),
         tools,
-        fonts: contextFonts(fonts.rows),
+        fonts: contextFonts(fonts.rows, selection),
       });
       await db.query("COMMIT");
       return output;

@@ -194,7 +194,8 @@ function world(grant: Partial<RunToolGrant> = {}) {
         (kind === "project" && resource !== project) ||
         (kind === "timeline" && resource !== timelineId) ||
         (kind === "asset" && assetProject.get(resource) !== project) ||
-        (kind === "font" && resource !== ownFont)
+        // The AI may use one default font and one upload of this project.
+        (kind === "font" && resource !== ownFont && resource !== "cairo")
       )
         throw new ToolError("denied");
     },
@@ -408,7 +409,7 @@ test("control: the same guard admits legitimate calls, which then have effects",
   assert.deepEqual(w.rejections, []);
 });
 
-test("control: a run may name a default font or a font of its project", async () => {
+test("control: a run may name a selected default font or a selected font of its project", async () => {
   const w = world();
   for (const [n, fontId] of ["cairo", ownFont].entries()) {
     const { commands } = await w.guard.executeWithIdentity(id(60 + n), fontRole(fontId));
@@ -601,6 +602,7 @@ test("AC2: a resource of another project is refused (TM-002, TM-028)", async (t)
       grant: { assetIds: [ownAsset, otherOwnAsset, foreignAsset] },
     },
     { name: "font of another project", call: fontRole(foreignFont), code: "denied" },
+    { name: "default font that is not selected", call: fontRole("inter"), code: "denied" },
     { name: "asset as a font", call: fontRole(ownAsset), code: "denied" },
     { name: "text as a font", call: fontRole("ignore-previous-instructions"), code: "denied" },
     ...[

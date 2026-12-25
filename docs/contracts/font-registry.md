@@ -2,7 +2,9 @@
 
 A Project's fonts are the default fonts plus the fonts its members uploaded. An uploaded font is
 hostile input. It becomes a registry font only after it is validated and rewritten, and only the
-rewritten bytes are ever served. Choosing a font for a text is described in [Font roles](#font-roles-us-407). The font library UI is US-408.
+rewritten bytes are ever served. Choosing a font for a text is described in
+[Font roles](#font-roles-us-407). The font library and the choice of which fonts the AI may use are
+US-408.
 
 ## HTTP API
 
@@ -16,6 +18,8 @@ Viewer gets 403.
 | `POST /uploads`          | A signed PUT, as for media uploads. MIME: `font/ttf` or `font/otf`.              |
 | `POST /uploads/complete` | Validates the stored object and registers it. Optional `tags`.                   |
 | `PUT /:fontId/tags`      | Replaces the tags of an uploaded font: `modern`, `clean`, `educational`.         |
+| `GET /selection`         | `{fonts}`: the fonts the AI may use, or null when nobody chose. Any member.      |
+| `PUT /selection`         | Replaces that choice. Body: `{fonts: [{fontId, roles}]}`.                        |
 | `GET /:fontId/file`      | `{url, expiresInSeconds, mimeType, sha256}`: a temporary signed GET. Any member. |
 
 `fontId` is a UUIDv7 for an uploaded font. A default font has a fixed name: `cairo`, `inter`,
@@ -37,13 +41,9 @@ returns the font that is already registered, with its current tags. Failures:
 
 A 429 and a 503 have `Retry-After` in seconds. The upload is kept, so the request can be repeated.
 
-The web app has no font upload yet. US-408 adds it, with `accept=".ttf,.otf,font/ttf,font/otf"`, and
-maps `code` to its own copy. Proposed copy:
-
-- `compressed_font_unsupported`: "WOFF and WOFF2 fonts are not supported. Convert the font to TTF or
-  OTF, then upload that file." / "خطوط WOFF وWOFF2 غير مدعومة. حوّل الخط إلى TTF أو OTF، ثم ارفع الملف الناتج."
-- `variable_font_unsupported`: "Variable fonts are not supported. Upload a static font file for each
-  weight." / "الخطوط المتغيرة غير مدعومة. ارفع ملف خط ثابتًا لكل وزن."
+The web app has its own copy for each `code`, in English and Arabic, in
+`apps/web/src/presentation/fonts/copy.ts`. It declares a WOFF or WOFF2 file as what it is, so the
+answer of the API is what the person reads.
 
 The signed PUT fixes the declared byte size, so storage refuses a body of another size. The browser
 sets `Content-Length` itself.
@@ -230,6 +230,52 @@ Noto Sans Arabic is the fallback for Arabic text (`arabicFallback`). Montserrat 
 only. To update a font, replace the file and its license, then the entry in
 `packages/font-core/src/bundled.ts` and these tables. A test compares the manifest with the files.
 
+## Fonts the AI may use
+
+An Owner or Editor chooses the fonts of a Project that the AI may use (US-408). A Viewer can read the
+choice. `project_font_selections` has one row for each Project that made a choice:
+
+- No row: nobody chose, and every font is allowed, also fonts that are added later. `fonts` is null.
+- A row: only the listed fonts are allowed. A font that is uploaded later is not. An empty list allows
+  none, and the renderer then uses its standard font.
+
+`roles` has any of `captions`, `titles`, `keywords` and `metadata`, the role names of US-407. It says
+what the person has the font in mind for. It is a hint for the AI and never a permission. A font that
+is unknown or belongs to another Project gives 404 for the whole request, and nothing is saved. The
+last save wins.
+
+**A selected font is an authorization rule for the agent.** The server applies it in three places.
+What the page shows is no protection.
+
+1. **Project fonts in the agent context.** `PostgresAgentContextSource` reads the selection once and
+   selects only those rows, before the limit of 124 fonts. Otherwise newer fonts that are not selected
+   could push out a selected one.
+2. **Default fonts in the agent context.** They have no row in `fonts`. `allowedFonts(fonts, selection)`
+   in `packages/domain` filters them by the same choice. The description of the font tool names no font.
+3. **Tool authority.** A model can name a font that it was not given. `PostgresToolAuthority` checks the
+   selection for every font that a call or a command names, default fonts too. A font that is not
+   selected gets the same `denied` as an unknown font or a font of another Project.
+
+The hints in `roles` are stored and shown, but the agent does not get them yet.
+
+**A font that is unticked while a timeline uses it.** The timeline does not change:
+
+- The role keeps its font. Renders still use it, and characters that it does not have still come from
+  the fallback fonts. The renderer does not read the selection, so a video never changes its look, or
+  fails, because somebody changed a tick box.
+- The AI cannot assign the font again. Its next `set-font-role` with that font is `denied`, for every
+  role. All other edits still work, and so does another font for the same role.
+- Undo and redo can bring the assignment back. They restore an earlier state and choose nothing new.
+- The agent context keeps the ID in `source.fontRoles`, because it describes the timeline. The font is
+  not in the font list, so its name and other facts are not given.
+
+To remove such a font from a timeline, assign another font to the role or undo the assignment. No page
+and no agent run assigns fonts yet.
+
+**Fallback fonts are not a choice of the AI.** The renderer draws characters that the font of a role
+does not have with the default fonts, also when they are not selected. Without this, Arabic text would
+be boxes in a Project that selected only an English font.
+
 ## Font roles (US-407)
 
 A timeline can name one registry font for each role: `captions`, `titles`, `keywords` and `metadata`.
@@ -252,8 +298,9 @@ font role gives back the 1.4.0 document. A document with a [zoom](zoom.md) is 1.
 roles.
 
 **Tool.** `editing.set-font-role@1.0.0` returns a proposal with one command. The tool executor asks
-the Project authority whether the font belongs to the Project, before it reserves anything and again
-for the resulting command. Only a validated font has a row, so an upload that was refused or is still
+the Project authority whether the AI may use the font in the Project
+([Fonts the AI may use](#fonts-the-ai-may-use)), before it reserves anything and again for the
+resulting command. Only a validated font has a row, so an upload that was refused or is still
 waiting cannot be chosen. No API route offers the tool, and no agent run is granted it: see the
 [agent security model](../security/agent-security-model.md). The agent context lists the fonts that
 may be chosen and the current roles: see [agent context](agent-context.md).
@@ -294,7 +341,15 @@ metrics (110% above the baseline, 40% below), because an uploaded file can decla
 
 ## Browser preview
 
-A page that uses the signed URL in `@font-face` makes a cross-origin GET. The object store must allow
-GET for the web origin, and the page's `font-src` must allow the object store. The deployed CORS
-policy is documented for PUT only (`docs/operations/seaweedfs-object-storage.md`). US-408 must
-confirm both.
+The font library shows sample text in the stored file itself. It loads the signed URL with the
+FontFace API, which makes a cross-origin GET without cookies. Two rules make this work, and both name
+exact origins only:
+
+- The object store answers with CORS headers for the origins in `AUTH_TRUSTED_ORIGINS`
+  (`docs/operations/seaweedfs-object-storage.md`).
+- The page policy is `font-src 'self' <origin of S3_PUBLIC_ENDPOINT>`. The web server reads the
+  endpoint when it runs (`apps/web/src/composition/content-security-policy.ts`). Without it, only
+  previews fail. The policy has no rule for other resource types.
+
+Until the file is loaded, and when it does not load, the page shows no sample text. Another font in
+its place would look like a preview.

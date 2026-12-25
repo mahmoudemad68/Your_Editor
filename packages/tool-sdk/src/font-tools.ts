@@ -1,5 +1,4 @@
 import {
-  DEFAULT_FONT_IDS,
   DomainError,
   FONT_ROLES,
   SetFontRole,
@@ -19,7 +18,8 @@ const id = {
 };
 const font = {
   type: "string",
-  description: `A font ID from the project context: ${DEFAULT_FONT_IDS.join(", ")} or the ID of a registered font.`,
+  // It names no font: a project can leave out any of them, also a default one.
+  description: "The ID of a font in the font list of the project context.",
   minLength: 1,
   maxLength: 36,
   pattern: "^[a-z0-9-]+$(?![\\s\\S])",
