@@ -21,6 +21,7 @@ These aggregates have one repository interface each, in the owning module:
 | MediaAsset   | `MediaAssetRepository`   | Media    | No in this slice.                         |
 | DerivedAsset | `DerivedAssetRepository` | Media    | No. A DerivedAsset is not a MediaAsset.   |
 | Job          | `JobRepository`          | Jobs     | No. The queue and transitions are US-129. |
+| Asset        | `AssetRepository`        | Assets   | No. Rows are immutable (US-411).          |
 
 `ProjectMembership` is an entity inside the Project aggregate, not a second aggregate and not a second repository. A normal listing excludes Projects whose `deletedAt` is set. There is no archive operation.
 
@@ -245,6 +246,8 @@ The body is the same as for any database timeout and names neither the lock nor 
 `Job`, `JobAttempt`, and `JobDeadLetter` are the Postgres history for US-129. Redis holds the BullMQ message. These rows are the record that survives a Redis flush. `0005_jobs.sql` creates them. US-130 progress fan-out is Redis pub/sub and does not add a table.
 
 `inspect_publication_outbox` in `0006_inspect_publication_outbox.sql` is the durable intent to publish one `media.inspect` job for an uploaded MediaAsset. The asset row and the intent commit in one transaction, so a stored asset is not left without a recoverable publication. A dispatcher leases due rows with `FOR UPDATE SKIP LOCKED` and delivers them through the existing `publishMediaInspectJob` path. Delivery is at-least-once. A crash after Redis accepts the message is recovered by republishing the same job id, which the job idempotency key already treats as one logical job. The row is marked delivered only after that publication returns, or when that job is already terminal. Transient failures stay pending with bounded backoff and an error history.
+
+`Asset` is the shared asset registry of US-411. It belongs to no Project and has no foreign key. `0035_assets.sql` requires a license and a source on every row, allows one row per content SHA-256, and rejects updates. See [asset-registry.md](../contracts/asset-registry.md).
 
 ## Sprint 1 and Sprint 2 traceability
 
