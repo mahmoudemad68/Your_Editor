@@ -22,7 +22,7 @@ const { RenderJobSupervisor } = require("./dist/infrastructure/render-supervisor
 const { PostgresRenderAssetResolver } = require("./dist/infrastructure/asset-resolver.js");
 const { publishRenderJob } = require("./dist/infrastructure/publish-render.js");
 const { outputKey } = require("./dist/infrastructure/contract.js");
-const { ContactSheetSupervisor } = require("./dist/infrastructure/contact-sheets.js");
+const { ContactSheets } = require("./dist/infrastructure/contact-sheets.js");
 const { ContactSheetManifestV1Schema, contactSheetKeys } = require("@editagent/schemas");
 const { GetObjectCommand } = require("@aws-sdk/client-s3");
 async function main() {
@@ -46,22 +46,14 @@ async function main() {
   }
   const resolver = new PostgresRenderAssetResolver(pool),
     objects = new RenderObjects(s3, c.objectStorage.bucket),
-    strategy = new DiagnosedStrategy(objects, 300000, resolver);
+    // Contact sheets (US-420) as in the service, with the coordinator's own small FFmpeg build.
+    sheets = new ContactSheets(objects),
+    strategy = new DiagnosedStrategy(objects, 300000, resolver, undefined, sheets);
   const deps = {
     jobs,
     queue,
-    // Contact sheets (US-420) as in the service, with the coordinator's own small FFmpeg build.
-    supervisor: new ContactSheetSupervisor(
-      objects,
-      (artifact) => strategy.discard(artifact),
-      (rendered) =>
-        new RenderJobSupervisor(
-          strategy,
-          async (id, percentage, attempt) =>
-            queue.publishProgress(id, { stage: "mix", percentage, attempt }),
-          undefined,
-          async (_envelope, input, artifact) => rendered(input, artifact),
-        ),
+    supervisor: new RenderJobSupervisor(strategy, async (id, percentage, attempt) =>
+      queue.publishProgress(id, { stage: "mix", percentage, attempt }),
     ),
     now: () => instant(BigInt(Date.now())),
     newAttemptId: newId,
@@ -141,6 +133,7 @@ async function main() {
     });
     await runNextJob(deps, q, handler);
     assert.equal((await jobs.findById(id)).status, "Completed", label);
+    await sheets.finish(async (job) => (await jobs.findById(job))?.status === "Completed");
     return { label, key: outputKey(catalog.renderVersion, project, id) };
   }
   try {

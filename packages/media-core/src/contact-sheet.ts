@@ -7,6 +7,7 @@ import {
   secondsFromUs,
   validateFilterGraph,
 } from "./ffmpeg-builder.js";
+import type { FrameDecode } from "./frame-decodes.js";
 
 /** The label is one more strip of the same height as those that a picture is cut into, because
  * `tile` can only stack pictures of equal size. */
@@ -18,8 +19,8 @@ export interface ContactSheetCell {
 export interface ExtractedFrames {
   readonly input: string;
   readonly output: string;
-  /** Ascending frame numbers of a constant-rate render that starts at zero. */
-  readonly frames: readonly number[];
+  /** What to decode of a constant-rate render that starts at zero, from `planFrameDecodes`. */
+  readonly decode: FrameDecode;
   readonly frameRate: { readonly numerator: number; readonly denominator: number };
   readonly cell: ContactSheetCell;
 }
@@ -68,44 +69,49 @@ function strips(cell: ContactSheetCell): number {
   return count;
 }
 
-/** Seeks to the first frame, decodes to the last and writes the chosen ones, small and lossless. */
+/** Decodes from a keyframe to the last wanted frame and writes the wanted ones, small and lossless. */
 export function buildFrameExtractionArgs(e: ExtractedFrames): readonly string[] {
   strips(e.cell);
   const n = boundedNumber(e.frameRate.numerator, 1, 60000, true),
     d = boundedNumber(e.frameRate.denominator, 1, 1001, true),
-    first = e.frames[0];
-  if (first === undefined || e.frames.length > MAX_FRAMES_PER_FILE)
+    keyframe = boundedNumber(e.decode.keyframe, 0, 107999, true),
+    { positions, referencesOnly } = e.decode;
+  if (positions.length < 1 || positions.length > MAX_FRAMES_PER_FILE)
     throw new Error("Invalid contact sheet frame count.");
-  e.frames.forEach((frame, i) => {
-    boundedNumber(frame, 0, 107999, true);
-    if (i > 0 && frame <= e.frames[i - 1]!) throw new Error("Contact sheet frames out of order.");
+  positions.forEach((position, i) => {
+    boundedNumber(position, 0, 107999, true);
+    if (i > 0 && position <= positions[i - 1]!)
+      throw new Error("Contact sheet frames out of order.");
   });
   const groups: string[] = [];
-  for (let i = 0; i < e.frames.length; i += 32)
+  for (let i = 0; i < positions.length; i += 32)
     groups.push(
-      `(${e.frames
+      `(${positions
         .slice(i, i + 32)
-        .map((frame) => `between(n,${frame - first},${frame - first})`)
+        .map((position) => `between(n,${position},${position})`)
         .join("+")})`,
     );
   const { width, pictureHeight: height } = e.cell;
   const graph = `select='${groups.join("+")}',scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=0x202020,setsar=1,settb=expr=1/25,setpts=N`;
   validateFilterGraph(graph);
-  // Half a frame early: the seek drops everything before it, and the wanted frame comes first.
+  // Half a frame late, so that rounding cannot select the keyframe before. Without the accurate
+  // seek nothing is dropped, and position 0 is the keyframe itself.
   const seek =
-    first === 0
+    keyframe === 0
       ? []
-      : ["-ss", secondsFromUs((BigInt(2 * first - 1) * 500000n * BigInt(d)) / BigInt(n))];
+      : ["-ss", secondsFromUs((BigInt(2 * keyframe + 1) * 500000n * BigInt(d)) / BigInt(n))];
   return Object.freeze([
     ...HEAD,
     "-threads",
-    "2",
+    "1",
+    ...(referencesOnly ? ["-skip_frame", "noref"] : []),
     "-protocol_whitelist",
     "file",
     "-format_whitelist",
     "mov",
     "-f",
     "mov",
+    "-noaccurate_seek",
     ...seek,
     "-i",
     localMediaPath(e.input),
@@ -115,7 +121,7 @@ export function buildFrameExtractionArgs(e: ExtractedFrames): readonly string[] 
     "-vf",
     graph,
     "-frames:v",
-    String(e.frames.length),
+    String(positions.length),
     "-r",
     "25",
     "-c:v",

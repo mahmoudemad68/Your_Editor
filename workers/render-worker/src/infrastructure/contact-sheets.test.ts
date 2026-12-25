@@ -1,19 +1,33 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { frameTime, type JobEnvelope } from "@editagent/domain";
-import type { IsolatedHandler } from "@editagent/job-queue";
+import {
+  frameTime,
+  instant,
+  Job,
+  jobId,
+  projectId,
+  type JobAttempt,
+  type JobEnvelope,
+} from "@editagent/domain";
+import {
+  runNextJob,
+  type IsolatedHandler,
+  type JobSupervisor,
+  type RunJobDeps,
+} from "@editagent/job-queue";
 import { ContactSheetManifestV1Schema, contactSheetKeys } from "@editagent/schemas";
 import { frameLabel, planContactSheets, sheetFrames } from "../application/contact-sheet-plan.js";
 import type { RenderArtifact, TimelineInput, VerifiedAsset } from "../application/ports.js";
-import { ContactSheetSupervisor, writeContactSheets } from "./contact-sheets.js";
+import { ContactSheets, writeContactSheets } from "./contact-sheets.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import type { RenderObjects, RenderObjectType } from "./storage.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
+import { MAX_STAGED_BYTES } from "./verified-assets.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 /** One video track of touching or separate clips, given as [start, end] in microseconds. */
@@ -179,6 +193,12 @@ test("cut points come first when the frame limit is reached, and the rest is rep
   assert.equal(thin.omittedCutPoints, 101 - sides.size);
   assert.ok(sides.size >= 25);
   for (const [cut, count] of sides) assert.equal(count, cut === 1 || cut === 101 ? 1 : 2);
+  // The room is used, and the omitted cuts are spread over the video.
+  assert.ok(thin.frames.length >= 58);
+  const kept = [...sides.keys()].sort((a, b) => a - b);
+  assert.ok(kept.every((cut, i) => i === 0 || cut - kept[i - 1]! <= 4));
+  // One cut too many leaves out one cut, not every other one.
+  assert.equal(planContactSheets(input, 199).omittedCutPoints, 1);
 });
 
 test("the grid is fixed and filled in playback order", () => {
@@ -327,6 +347,43 @@ test("sparse samples in a long render are still exact after a seek", () =>
     );
   }));
 
+test("pictures on both sides of a keyframe gap are exact in a render with long groups", () =>
+  withWork(async (work) => {
+    const render = path.join(work, "gaps.mp4"),
+      rate = { numerator: 30000n, denominator: 1001n },
+      us = (n: number) => Number(frameTime(BigInt(n), rate));
+    numbered(
+      900,
+      [
+        ...["-r", "30000/1001", "-c:v", "libx264", "-bf", "3", "-sc_threshold", "0"],
+        ...["-g", "400", "-video_track_timescale", "30000"],
+      ],
+      render,
+    );
+    // Keyframes are at 0, 400 and 800: right at a cut, one frame after it, and far from it.
+    const cuts = [250, 400, 555, 799, 900],
+      input = timeline(
+        cuts.map((end, i) => [us(cuts[i - 1] ?? 0), us(end)] as const),
+        us(900),
+        { numerator: "30000", denominator: "1001" },
+      ),
+      { manifest, files } = await writeContactSheets(
+        render,
+        input,
+        { jobId: id(77), renderSha256: "b".repeat(64) },
+        work,
+        AbortSignal.timeout(120000),
+      ),
+      shown = manifest.sheets.flatMap((sheet, i) => {
+        const pixels = gray(files[i]!);
+        return sheet.frames.map((f) => numberAt(pixels, sheet.width, f.column * 320, f.row * 216));
+      }),
+      planned = manifest.sheets.flatMap((sheet) => sheet.frames.map((f) => f.frame));
+    assert.deepEqual(shown, planned);
+    for (const frame of [249, 250, 399, 400, 554, 555, 798, 799, 899])
+      assert.ok(planned.includes(frame), String(frame));
+  }));
+
 const ARTIFACT: RenderArtifact = {
   objectKey: `renders/${"a".repeat(64)}/${id(2)}/${id(77)}.mp4`,
   sha256: "b".repeat(64),
@@ -334,17 +391,14 @@ const ARTIFACT: RenderArtifact = {
   renderVersion: "a".repeat(64),
   inputSha256: "c".repeat(64),
 };
-/** Runs the supervisor over a real small render with storage in memory. */
-async function supervise(
+const KEYS = contactSheetKeys(ARTIFACT.objectKey);
+/** A real small render in the renderer's workspace, and the sheets with storage in memory. */
+async function finished(
   work: string,
-  options: {
-    timeoutMs?: number;
-    fail?: (key: string) => void;
-    signal?: AbortSignal;
-    shutdown?: AbortSignal;
-  } = {},
+  options: { put?: (key: string) => Promise<void> | void; shutdown?: AbortSignal } = {},
 ) {
-  const render = path.join(work, "source.mp4"),
+  const file = path.join(work, "output.mp4"),
+    own = path.join(work, "own"),
     input = timeline(
       [
         [0, 1000000],
@@ -354,84 +408,190 @@ async function supervise(
     ),
     stored = new Map<string, RenderObjectType>([[ARTIFACT.objectKey, "video/mp4"]]),
     order: string[] = [];
-  numbered(60, ["-c:v", "libx264", "-video_track_timescale", "30"], render);
-  const objects: Pick<RenderObjects, "stage" | "put" | "remove"> = {
-    async stage(_key, file) {
-      await copyFile(render, file);
-    },
-    async put(key, _signature, file, signal, type = "video/mp4") {
-      options.fail?.(key);
+  numbered(60, ["-c:v", "libx264", "-video_track_timescale", "30"], file);
+  const objects: Pick<RenderObjects, "put" | "remove"> = {
+    async put(key, _signature, source, signal, type = "video/mp4") {
+      await options.put?.(key);
       signal.throwIfAborted();
       stored.set(key, type);
       order.push(key);
-      return { sha256: "d".repeat(64), byteSize: (await stat(file)).size };
+      return { sha256: "d".repeat(64), byteSize: (await stat(source)).size };
     },
     async remove(key) {
       stored.delete(key);
     },
   };
-  let closed = 0;
-  const supervisor = new ContactSheetSupervisor(
-    objects,
-    async (artifact) => void stored.delete(artifact.objectKey),
-    (rendered) => ({ run: async () => rendered(input, ARTIFACT) }),
-    options.shutdown,
-    async () => ({ token: "0", work, close: async () => void closed++ }),
-  );
-  const outcome = await supervisor
-    .run(
-      { jobId: id(77), timeoutMs: options.timeoutMs ?? 300000 } as JobEnvelope,
-      {} as IsolatedHandler,
-      options.signal ?? new AbortController().signal,
-    )
-    .then(
-      () => null,
-      (error: unknown) => error,
-    );
-  return { outcome, stored, order, closed: () => closed };
+  const state = { opened: 0, closed: 0 },
+    sheets = new ContactSheets(objects, options.shutdown, async () => {
+      state.opened++;
+      await mkdir(own, { recursive: true });
+      return {
+        token: "0",
+        work: own,
+        close: async () => {
+          state.closed++;
+          await rm(own, { recursive: true, force: true });
+        },
+      };
+    });
+  const keep = (artifact = ARTIFACT) => sheets.keep({ jobId: id(77), input, artifact, file });
+  return { file, own, stored, order, state, sheets, keep };
 }
-const KEYS = contactSheetKeys(ARTIFACT.objectKey);
+const exists = (file: string) =>
+  stat(file).then(
+    () => true,
+    () => false,
+  );
 
-test("sheets are stored beside the render and the manifest is written last", () =>
+test("sheets are made from the renderer's own file, which is moved and never copied", () =>
   withWork(async (work) => {
-    const r = await supervise(work);
-    assert.equal(r.outcome, null);
+    let seen: { ino: number; nlink: number } | undefined;
+    const r = await finished(work, {
+        put: async () => {
+          const { ino, nlink } = await stat(path.join(r.own, "render.mp4"));
+          seen ??= { ino, nlink };
+        },
+      }),
+      { ino } = await stat(r.file);
+    await r.keep();
+    assert.equal(await exists(r.file), false);
+    await r.sheets.finish(async (job) => job === id(77));
+    assert.equal(seen?.ino, ino);
+    assert.equal(seen?.nlink, 1);
     assert.deepEqual(r.order, [KEYS.sheet(0), KEYS.manifest]);
     assert.equal(KEYS.sheet(0), ARTIFACT.objectKey.replace(".mp4", "/contact-sheets/001.jpg"));
     assert.equal(r.stored.get(KEYS.sheet(0)), "image/jpeg");
-    assert.equal(r.closed(), 1);
+    // The memory of the render is released at once, and a second call has nothing to do.
+    assert.equal(await exists(r.own), false);
+    await r.sheets.finish(async () => assert.fail("asked again"));
+    assert.deepEqual(r.state, { opened: 1, closed: 1 });
   }));
 
-test("a failed upload, a stopping worker or too little job time never costs the export", () =>
+test("a render above the size limit is skipped before anything is done with it", () =>
+  withWork(async (work) => {
+    const r = await finished(work);
+    await r.keep({ ...ARTIFACT, byteSize: MAX_STAGED_BYTES + 1 });
+    assert.equal(await exists(r.file), true);
+    await r.sheets.finish(async () => assert.fail("nothing is pending"));
+    assert.deepEqual(r.order, []);
+    assert.equal(r.state.opened, 0);
+    await r.keep({ ...ARTIFACT, byteSize: MAX_STAGED_BYTES });
+    await r.sheets.finish(async () => true);
+    assert.deepEqual(r.order, [KEYS.sheet(0), KEYS.manifest]);
+  }));
+
+test("a failed upload or a stopping worker leaves no part of the sheets behind", () =>
   withWork(async (work) => {
     const stopped = new AbortController();
     stopped.abort();
     for (const options of [
       {
-        fail: (key: string) => {
+        put: (key: string) => {
           if (key === KEYS.manifest) throw new Error("storage");
         },
       },
       { shutdown: stopped.signal },
-      { timeoutMs: 5000 },
     ]) {
-      const r = await supervise(work, options);
-      assert.equal(r.outcome, null);
-      // Sheets without a manifest are taken back.
+      const r = await finished(work, options);
+      await r.keep();
+      await r.sheets.finish(async () => true);
       assert.deepEqual([...r.stored.keys()], [ARTIFACT.objectKey]);
+      assert.equal(await exists(r.own), false);
     }
   }));
 
-test("a cancelled job withdraws its sheets together with the render", () =>
+test("an export without a completed job gets no sheets, and a lost file fails nothing", () =>
   withWork(async (work) => {
-    const cancel = new AbortController(),
-      reason = new Error("cancelled");
-    const r = await supervise(work, {
-      signal: cancel.signal,
-      fail: (key) => {
-        if (key === KEYS.manifest) cancel.abort(reason);
+    for (const completed of [
+      async () => false,
+      async () => {
+        throw new Error("database");
+      },
+    ]) {
+      const r = await finished(work);
+      await r.keep();
+      await r.sheets.finish(completed);
+      assert.deepEqual(r.order, []);
+      assert.deepEqual(r.state, { opened: 1, closed: 1 });
+    }
+    const r = await finished(work);
+    await rm(r.file);
+    await r.keep();
+    await r.sheets.finish(async () => assert.fail("nothing is pending"));
+    assert.deepEqual(r.state, { opened: 1, closed: 1 });
+  }));
+
+/** The real job runner with its ledger and queue in memory; the queue delivers until `complete`. */
+function runner(supervisor: JobSupervisor) {
+  let clock = 1n,
+    attempts = 0,
+    acknowledged = false,
+    row = Job.create(
+      jobId(id(77)),
+      { kind: "project", projectId: projectId(id(2)) },
+      instant(clock),
+    );
+  const envelope = {
+      ...{ schemaVersion: 1, jobId: id(77), queueName: "q", jobType: "render.remotion" },
+      ...{ idempotencyKey: "k", payload: {}, timeoutMs: 60000, maxAttempts: 1, attempt: 1 },
+      ...{ backoffBaseMs: 1, subject: { kind: "project", id: id(2) } },
+    } as const satisfies JobEnvelope,
+    ledger = new Map<string, JobAttempt>();
+  const deps = {
+    supervisor,
+    now: () => instant(++clock),
+    newAttemptId: () => id(800 + ++attempts),
+    jobs: {
+      findById: async () => row,
+      save: async (job: Job) => void (row = job),
+      appendAttempt: async (attempt: JobAttempt) => void ledger.set(attempt.id, attempt),
+      recordCompletion: async (job: Job, attempt: JobAttempt) => {
+        row = job;
+        ledger.set(attempt.id, attempt);
+      },
+      listAttempts: async () => [...ledger.values()],
+      saveDeadLetter: async () => undefined,
+    },
+    queue: {
+      reserve: async () =>
+        acknowledged ? null : { receipt: { jobId: id(77), queueName: "q", token: "t" }, envelope },
+      complete: async () => void (acknowledged = true),
+      fail: async () => void (acknowledged = true),
+      release: async () => undefined,
+      isCancelRequested: async () => false,
+      whenLockLost: () => undefined,
+      ownsReservation: async () => true,
+    },
+  } as unknown as RunJobDeps;
+  return {
+    next: () => runNextJob(deps, "q", {} as IsolatedHandler),
+    status: () => row.status,
+    redeliver: () => void (acknowledged = false),
+  };
+}
+
+test("the job is committed before its sheets, so a worker that dies there cannot fail the export", () =>
+  withWork(async (work) => {
+    const statuses: string[] = [],
+      r = await finished(work, { put: () => void statuses.push(job.status()) });
+    let renders = 0;
+    // The only attempt of this job, so any further one would mark it Failed.
+    const job = runner({
+      run: async () => {
+        renders++;
+        await r.keep();
+        statuses.push(job.status());
       },
     });
-    assert.equal(r.outcome, reason);
-    assert.equal(r.stored.size, 0);
+    await job.next();
+    assert.equal(job.status(), "Completed");
+    assert.deepEqual(r.order, []);
+    // The worker dies here. Even if the queue delivers the job again, it stays Completed.
+    job.redeliver();
+    await job.next();
+    assert.deepEqual([job.status(), renders], ["Completed", 1]);
+    // The same render in a worker that lives on.
+    await r.sheets.finish(async () => job.status() === "Completed");
+    assert.deepEqual(statuses, ["Running", "Completed", "Completed"]);
+    assert.deepEqual(r.order, [KEYS.sheet(0), KEYS.manifest]);
   }));

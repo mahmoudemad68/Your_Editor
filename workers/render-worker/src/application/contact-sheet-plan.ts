@@ -73,16 +73,22 @@ export function planContactSheets(
       components.push({ frame: from, startUs: clip.timelineStartUs });
   }
   const chosen = new Map<number, ContactSheetReason[]>();
-  /** Adds every n-th group, with the smallest n that fits. Returns how many were left out. */
+  /** Adds as many groups as fit, evenly spaced. Returns how many were left out. */
   const add = (groups: readonly (readonly Sample[])[]): number => {
-    for (let step = 1; step <= groups.length; step++) {
-      const kept = groups.filter((_, i) => i % step === 0),
-        frames = new Set(chosen.keys());
-      for (const { frame } of kept.flat()) frames.add(frame);
-      if (frames.size > maxFrames) continue;
-      for (const { frame, reason } of kept.flat())
-        chosen.set(frame, [...(chosen.get(frame) ?? []), reason]);
-      return groups.length - kept.length;
+    for (let count = groups.length; count > 0;) {
+      const kept = Array.from(
+          { length: count },
+          (_, i) => groups[count === 1 ? 0 : Math.round((i * (groups.length - 1)) / (count - 1))]!,
+        ).flat(),
+        frames = new Set([...chosen.keys(), ...kept.map((sample) => sample.frame)]),
+        excess = frames.size - maxFrames;
+      if (excess <= 0) {
+        for (const { frame, reason } of kept)
+          chosen.set(frame, [...(chosen.get(frame) ?? []), reason]);
+        return groups.length - count;
+      }
+      // A group has at most two frames, so fewer than this cannot be enough.
+      count -= Math.ceil(excess / 2);
     }
     return groups.length;
   };

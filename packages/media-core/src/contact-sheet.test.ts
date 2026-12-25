@@ -11,6 +11,8 @@ import {
 } from "./contact-sheet.js";
 import { validateFilterGraph } from "./ffmpeg-builder.js";
 import { FfmpegExecutor } from "./ffmpeg-executor.js";
+import { FFprobeMediaProbe } from "./ffprobe-adapter.js";
+import { planFrameDecodes } from "./frame-decodes.js";
 
 const CELL = { width: 320, pictureHeight: 180, labelHeight: 36 };
 /** Decodes a picture to RGB with the FFmpeg on the test host. */
@@ -44,29 +46,47 @@ test("labels draw exact glyphs and refuse text that does not fit or has no glyph
 });
 
 test("recipes are fixed argument lists within the executor's limits", () => {
-  const extraction = {
-    input: "/tmp/render.mp4",
-    output: "/tmp/frames.mkv",
-    frames: [15, 16, 90],
-    frameRate: { numerator: 30000, denominator: 1001 },
-    cell: CELL,
-  };
-  const args = buildFrameExtractionArgs(extraction);
-  // Half a frame before frame 15: 14.5 * 1001 / 30000 s, in whole microseconds.
-  assert.equal(args[args.indexOf("-ss") + 1], "0.483816");
-  assert.ok(args.indexOf("-ss") < args.indexOf("-i"));
+  const decode = {
+      keyframe: 15,
+      referencesOnly: true,
+      frames: [15, 16, 90],
+      positions: [0, 1, 50],
+    },
+    extraction = {
+      input: "/tmp/render.mp4",
+      output: "/tmp/frames.mkv",
+      decode,
+      frameRate: { numerator: 30000, denominator: 1001 },
+      cell: CELL,
+    };
+  const args = buildFrameExtractionArgs(extraction),
+    before = args.slice(0, args.indexOf("-i"));
+  // Half a frame after keyframe 15: 15.5 * 1001 / 30000 s, in whole microseconds.
+  assert.equal(before[before.indexOf("-ss") + 1], "0.517183");
+  assert.ok(before.includes("-noaccurate_seek"));
+  assert.equal(before[before.indexOf("-skip_frame") + 1], "noref");
   assert.match(
     args[args.indexOf("-vf") + 1]!,
-    /^select='\(between\(n,0,0\)\+between\(n,1,1\)\+between\(n,75,75\)\)',scale=320:180:/,
+    /^select='\(between\(n,0,0\)\+between\(n,1,1\)\+between\(n,50,50\)\)',scale=320:180:/,
   );
-  assert.equal(buildFrameExtractionArgs({ ...extraction, frames: [0] }).includes("-ss"), false);
+  const whole = buildFrameExtractionArgs({
+    ...extraction,
+    decode: { ...decode, keyframe: 0, referencesOnly: false },
+  });
+  assert.equal(whole.includes("-ss") || whole.includes("-skip_frame"), false);
   // The largest run still fits the filter policy.
   buildFrameExtractionArgs({
     ...extraction,
-    frames: Array.from({ length: 1024 }, (_, i) => 100 + i * 100),
+    decode: { ...decode, positions: Array.from({ length: 1024 }, (_, i) => 100 + i * 100) },
   });
-  for (const frames of [[], [3, 3], [4, 3], [-1], [1.5], [108000]])
-    assert.throws(() => buildFrameExtractionArgs({ ...extraction, frames }));
+  for (const positions of [[], [3, 3], [4, 3], [-1], [1.5], [108000]])
+    assert.throws(() =>
+      buildFrameExtractionArgs({ ...extraction, decode: { ...decode, positions } }),
+    );
+  for (const keyframe of [-1, 1.5, 108000])
+    assert.throws(() =>
+      buildFrameExtractionArgs({ ...extraction, decode: { ...decode, keyframe } }),
+    );
   assert.throws(() => buildFrameExtractionArgs({ ...extraction, input: "http://x/render.mp4" }));
 
   const picture = { file: "/tmp/frames.mkv", index: 1023, label: "/tmp/label.png" },
@@ -114,11 +134,16 @@ test("a sheet has each picture in colour above its own label, in reading order",
       ...colours.flatMap((c) => ["-f", "lavfi", "-i", `color=c=${c}:s=320x180:r=30:d=0.1`]),
       ...["-filter_complex", "concat=n=5", "-c:v", "libx264", "-pix_fmt", "yuv420p", render],
     ]);
+    const [decode, ...others] = planFrameDecodes(
+      await new FFprobeMediaProbe().indexFrames({ filePath: render }),
+      colours.map((_, i) => 3 * i),
+    );
+    assert.equal(others.length, 0);
     await ffmpeg.execute(
       buildFrameExtractionArgs({
         input: render,
         output: frames,
-        frames: colours.map((_, i) => 3 * i),
+        decode: decode!,
         frameRate: { numerator: 30, denominator: 1 },
         cell: CELL,
       }),
