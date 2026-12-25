@@ -34,7 +34,7 @@ Both are command version 5. Undo restores the previous timeline. A document that
 | `editing.add-music@2.0.0` | Asset, used source range, placement, `loop` or `once`, and all levels |
 | `editing.mix-audio@2.0.0` | All levels. Without a bed only the voice gain can change.             |
 
-Speech is named by asset ID, source hash and analysis hash. The caller cannot send regions. `PostgresAudioEvidence` accepts only a stored analysis that has this hash and covers the whole source, and only a music asset of the project that is validated and has sound. Without a speech reference the music does not duck. `unanalyzedAssetIds` in the result lists the voices for which no analysis was named, so that the caller can see where music stays loud.
+Speech is named by asset ID, source hash and analysis hash. The caller cannot send regions. `PostgresAudioEvidence` accepts only a stored analysis that has this hash and covers the whole source, and only a music asset of the project that is validated and has sound. The analysis hash is the [recorded document hash](media-analysis.md#recorded-document-hash), the same value that captions and silence reviews use, so sources up to the 30 minute media limit can be named. Without a speech reference the music does not duck. `unanalyzedAssetIds` in the result lists the voices for which no analysis was named, so that the caller can see where music stays loud.
 
 Version 2.0.0 has the same closed input as 1.0.0, but `voiceGainDb` means something else under a loudness target. It replaces 1.0.0, which no run was ever granted, so no stored call depends on it.
 

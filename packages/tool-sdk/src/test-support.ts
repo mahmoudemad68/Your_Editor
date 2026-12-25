@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { StoredAnalysisRow } from "./infrastructure/stored-analysis.js";
 import { type ToolManifest, type ITool, type ToolResult } from "./registry.js";
 import {
   type ToolAuditRepository,
@@ -6,7 +8,7 @@ import {
   type ToolAuthority,
   type AuditSettlement,
 } from "./executor.js";
-import { ToolError } from "./validation.js";
+import { ToolError, analysisDocumentHash } from "./validation.js";
 export const ids = {
   owner: "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f",
   viewer: "018f6b6e-7c3a-7222-8d3e-9c0b1a2d3e4f",
@@ -17,6 +19,16 @@ export const ids = {
   command: "018f6b6e-7c3a-7777-8d3e-9c0b1a2d3e4f",
   caption: "018f6b6e-7c3a-7888-8d3e-9c0b1a2d3e4f",
 };
+export const textSha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+/** The row that the writer and the trigger of migration 0033 leave for a document. */
+export function recordedAnalysis(document: unknown): StoredAnalysisRow {
+  const text = JSON.stringify(document);
+  return {
+    document: text,
+    document_sha256: analysisDocumentHash(document),
+    document_text_sha256: textSha256(text),
+  };
+}
 export const objectSchema = {
   type: "object",
   additionalProperties: false,

@@ -13,7 +13,10 @@ import {
 } from "@editagent/analysis-core";
 import { createUuidV7, mediaAssetId, projectId, userId } from "../../packages/domain/dist/index.js";
 import { PostgresJobRepository } from "../../packages/job-queue/dist/index.js";
-import { PostgresCaptionEvidence } from "../../packages/tool-sdk/dist/index.js";
+import {
+  PostgresAudioEvidence,
+  PostgresCaptionEvidence,
+} from "../../packages/tool-sdk/dist/index.js";
 import { contentHash } from "../../packages/tool-sdk/dist/validation.js";
 import { startPostgres } from "./support/containers.mjs";
 
@@ -689,6 +692,13 @@ test("the recorded document hash belongs to the exact stored document", async ()
     evidence.current(it.project, it.asset, globalThis.AbortSignal.timeout(5000));
   const read = (documentSha, source = it.sha) =>
     evidence.read(it.project, it.asset, source, documentSha, globalThis.AbortSignal.timeout(5000));
+  const audio = new PostgresAudioEvidence(pool);
+  const speech = (documentSha) =>
+    audio.speech(it.project, it.asset, it.sha, documentSha, globalThis.AbortSignal.timeout(5000));
+  const heard = {
+    durationUs: "8000000",
+    regions: [{ startUs: "1000000", endUs: "2000000" }],
+  };
   const first = await row();
   // Numbers that PostgreSQL prints in another form than JavaScript does.
   const other = globalThis.structuredClone(first.document);
@@ -699,6 +709,7 @@ test("the recorded document hash belongs to the exact stored document", async ()
   assert.equal((await current()).documentSha256, pin);
   assert.equal((await read(pin)).words.length, 1);
   await assert.rejects(read(pin, sha("x")), { code: "invalid_subject" });
+  assert.deepEqual(await speech(pin), heard);
 
   // One document has one hash, and the text hash is never the caller's.
   await assert.rejects(set("document_sha256=$2", sha("x")), { code: "23514" });
@@ -716,6 +727,7 @@ test("the recorded document hash belongs to the exact stored document", async ()
     await write();
     assert.deepEqual(await row(), { document: other, pin: null, text: null });
     assert.equal((await current()).documentSha256, otherPin);
+    assert.deepEqual(await speech(otherPin), heard);
     // The media worker records what is missing, once.
     assert.equal(await store.recordMissingHashes(100), 1);
     assert.equal(await store.recordMissingHashes(100), 0);
@@ -736,6 +748,8 @@ test("the recorded document hash belongs to the exact stored document", async ()
   assert.deepEqual(await row(), { ...first, document: other });
   assert.equal((await current()).documentSha256, otherPin);
   await assert.rejects(read(pin), { code: "invalid_subject" });
+  assert.deepEqual(await speech(otherPin), heard);
+  await assert.rejects(speech(pin), { code: "invalid_subject" });
 });
 
 test("the media worker answers requests with its own settings and FFmpeg version", async () => {
