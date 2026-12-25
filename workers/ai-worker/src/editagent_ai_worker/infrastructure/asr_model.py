@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import tempfile
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +14,9 @@ from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionError,
     TranscriptionUnavailable,
 )
+from editagent_ai_worker.infrastructure.pinned_download import download
 
+MODEL_HOST = "https://huggingface.co"
 MODELS = {
     "tiny": {
         "revision": "d90ca5fe260221311c53c58e660288d3deb8d356",
@@ -95,21 +96,17 @@ def acquire(root: Path, model: str) -> None:
         staging = Path(temporary) / model
         staging.mkdir()
         for name, (size, digest) in files(model).items():
-            url = f"https://huggingface.co/Systran/faster-whisper-{model}/resolve/{MODELS[model]['revision']}/{name}"
-            with (
-                urllib.request.urlopen(url, timeout=120) as response,
-                (staging / name).open("xb") as output,
-            ):
-                downloaded = 0
-                checksum = hashlib.sha256()
-                while block := response.read(65536):
-                    downloaded += len(block)
-                    if downloaded > size:
-                        raise TranscriptionError("Model download exceeds immutable size")
-                    checksum.update(block)
-                    output.write(block)
-                if downloaded != size or checksum.hexdigest() != digest:
-                    raise TranscriptionError("Model download checksum mismatch")
+            actual = download(
+                f"{MODEL_HOST}/Systran/faster-whisper-{model}/resolve/"
+                f"{MODELS[model]['revision']}/{name}",
+                staging / name,
+                label=f"ASR model {model}/{name}",
+                size=size,
+                timeout=120,
+                failure=TranscriptionError,
+            )
+            if actual != digest:
+                raise TranscriptionError(f"ASR model {model}/{name} checksum mismatch")
         verify_asr_model(staging, model)
         try:
             os.rename(staging, target)
