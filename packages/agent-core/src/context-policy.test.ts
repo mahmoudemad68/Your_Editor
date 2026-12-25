@@ -7,7 +7,7 @@ import {
   ToolRegistry,
   type ToolManifest,
 } from "@editagent/tool-sdk";
-import { DEFAULT_FONT_IDS } from "@editagent/domain";
+import { DEFAULT_FONT_IDS, fontSelection } from "@editagent/domain";
 import { contextFonts, PostgresAgentContextSource } from "./context-postgres.js";
 import { ContextError } from "./context.js";
 
@@ -76,7 +76,7 @@ test("the font tool can be pinned only as the reviewed manifest", () => {
   );
 });
 
-test("a project may use its own fonts and the default fonts", () => {
+test("without a selection the AI may use the fonts of the project and the default fonts", () => {
   const row = {
     id: "019a0000-0000-7000-8000-000000000050",
     family: "Brand",
@@ -86,7 +86,7 @@ test("a project may use its own fonts and the default fonts", () => {
     tags: ["clean"],
     storage_key: "projects/x/fonts/sha256/y.ttf",
   };
-  const [own, ...defaults] = contextFonts([row]);
+  const [own, ...defaults] = contextFonts([row], null);
   assert.deepEqual(own, {
     id: row.id,
     origin: "project",
@@ -101,4 +101,25 @@ test("a project may use its own fonts and the default fonts", () => {
     DEFAULT_FONT_IDS.map((id) => [id, "default"]),
   );
   assert.ok(defaults.some((font) => font.scripts.includes("Arab")));
+});
+
+test("a saved selection removes every other font, default fonts too", () => {
+  const row = (n: number) => ({
+    id: `019a0000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+    family: "Brand",
+    weights: [400],
+    styles: ["normal"],
+    scripts: ["Latn"],
+    tags: [],
+  });
+  const [ticked, later] = [row(50), row(51)];
+  const ids = (selected: string[]) =>
+    contextFonts(
+      [later, ticked],
+      fontSelection(selected.map((fontId) => ({ fontId, roles: ["titles"] }))),
+    ).map((font) => font.id);
+  // `later` stands for an upload after the save: it has a row and is not in the selection.
+  assert.deepEqual(ids(["inter", ticked.id]), [ticked.id, "inter"]);
+  assert.deepEqual(ids([ticked.id]), [ticked.id]);
+  assert.deepEqual(ids([]), []);
 });

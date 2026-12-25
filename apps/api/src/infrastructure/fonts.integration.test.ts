@@ -4,6 +4,7 @@ import {
   Font,
   FontConflict,
   fontId,
+  fontSelection,
   type FontSnapshot,
   instant,
   Project,
@@ -104,6 +105,33 @@ describe("font repository against PostgreSQL", { concurrency: 1 }, () => {
       await assert.rejects(pool.query(`UPDATE fonts SET ${change} WHERE id = $1`, [FONT]), {
         code: "23514",
       });
+  });
+
+  test("a selection is replaced whole, and only for its own Project", async () => {
+    assert.equal(await fonts.findSelection(PROJECT), null);
+    const first = fontSelection([
+      { fontId: FONT, roles: ["titles", "captions"] },
+      { fontId: "inter", roles: [] },
+    ]);
+    await fonts.saveSelection(PROJECT, first, instant(20n));
+    const byId = (a: { fontId: string }, b: { fontId: string }) => a.fontId.localeCompare(b.fontId);
+    assert.deepEqual([...(await fonts.findSelection(PROJECT))!].sort(byId), [...first].sort(byId));
+    assert.equal(await fonts.findSelection(OTHER), null);
+
+    // The query that docs/contracts/font-registry.md gives to readers for the agent.
+    const agentRows = async () =>
+      (
+        await pool.query<{ id: string }>(
+          `SELECT f.id::text FROM fonts f
+           LEFT JOIN project_font_selections s ON s.project_id = f.project_id
+           WHERE f.project_id = $1 AND (s.project_id IS NULL OR s.fonts ? f.id::text)`,
+          [PROJECT],
+        )
+      ).rows.map((row) => row.id);
+    assert.deepEqual(await agentRows(), [FONT]);
+    await fonts.saveSelection(PROJECT, [], instant(30n));
+    assert.deepEqual(await fonts.findSelection(PROJECT), []);
+    assert.deepEqual(await agentRows(), []);
   });
 
   test("the database refuses a font under another key", async () => {

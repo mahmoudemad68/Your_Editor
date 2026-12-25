@@ -284,6 +284,50 @@ class ReleaseRegression(unittest.TestCase):
         with self.assertRaises(ValueError):
             deploy.runtime_environment(p)
 
+    def test_trusted_origins_are_exact_https_origins(self):
+        p = self.root / "shared/runtime.env"
+        original = p.read_text()
+        listed = "AUTH_TRUSTED_ORIGINS=https://app.example.test"
+        self.assertIn(listed, original)
+
+        def load(origins):
+            p.write_text(original.replace(listed, f"AUTH_TRUSTED_ORIGINS={origins}"))
+            return deploy.runtime_environment(p)["AUTH_TRUSTED_ORIGINS"]
+
+        for origins in (
+            "https://app.example.test",
+            "https://app.example.test,https://editor.example.test",
+        ):
+            with self.subTest(origins=origins):
+                self.assertEqual(load(origins), origins)
+        for origins in (
+            "https://*",
+            "https://*.test",
+            "https://*.example.test",
+            "https://app.*.test",
+            "https://app.example.test:*",
+            "https://app.example.test,https://*",
+            "https://*.test,https://app.example.test",
+        ):
+            with (
+                self.subTest(origins=origins),
+                self.assertRaisesRegex(ValueError, "exact origins without wildcards"),
+            ):
+                load(origins)
+        for origins in (
+            "*",
+            "http://app.example.test",
+            "https://app.example.test,*",
+            "https://app.example.test,http://*",
+            "https://app.example.test, https://editor.example.test",
+            "https://app.example.test,",
+        ):
+            with (
+                self.subTest(origins=origins),
+                self.assertRaisesRegex(ValueError, "HTTPS origins"),
+            ):
+                load(origins)
+
     def test_publish_tag_digest_and_changed_sha_tag_guard(self):
         fake = self.root / "bin"
         fake.mkdir()

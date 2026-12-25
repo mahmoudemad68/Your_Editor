@@ -16,6 +16,52 @@ function read(relativePath) {
   return readFileSync(path.join(root, relativePath), "utf8");
 }
 
+test("only the web origins may read from storage in a page, and the web app knows the storage origin", () => {
+  const compose = read("compose.yaml");
+  const service = (name, next) =>
+    compose.slice(compose.indexOf(`\n  ${name}:\n`), compose.indexOf(`\n  ${next}:\n`));
+  // The same list guards sign-in, so there is one list of web origins. The web port is published
+  // for both loopback names, and an origin is compared as exact text.
+  const defaults = "http://localhost:3000,http://127.0.0.1:3000";
+  const origins = `\${AUTH_TRUSTED_ORIGINS:-${defaults}}`;
+  assert.ok(service("seaweed-s3", "api").includes(`- -allowedOrigins=${origins}\n`));
+  assert.ok(service("api", "web").includes(`AUTH_TRUSTED_ORIGINS: ${origins}\n`));
+  assert.ok(read(".env.example").includes(`\nAUTH_TRUSTED_ORIGINS=${defaults}\n`));
+  assert.ok(read("tests/architecture/seaweedfs-s3-contract.mjs").includes(`"${defaults}"`));
+  // The font-src rule of the web app must name the host that the API signs URLs for.
+  const endpoint = /S3_PUBLIC_ENDPOINT: (.*)/;
+  assert.equal(
+    service("web", "agent-worker").match(endpoint)?.[1],
+    service("api", "web").match(endpoint)?.[1],
+  );
+  assert.equal(read("compose.staging.yaml").match(new RegExp(endpoint, "g"))?.length, 2);
+});
+
+test("CI allows exactly the page origins that its own suites use on the storage gateway", () => {
+  const workflow = read(".github/workflows/ci.yml");
+  const step = (name) => workflow.split(`- name: ${name}\n`)[1].split("- name: ")[0];
+  const listed = (name) => step(name).match(/AUTH_TRUSTED_ORIGINS: (\S+)\n/)?.[1];
+  const origins = listed("Start SeaweedFS");
+  // The contract must check the list that the gateway was started with.
+  assert.equal(listed("Check SeaweedFS S3 contract"), origins);
+  const playwright = read("apps/web/tests/playwright.config.ts").match(/baseURL: "([^"]+)"/)?.[1];
+  const mediaPage = read("tests/integration/media-details-page.test.mjs").match(
+    /Origin: "([^"]+)"/,
+  )?.[1];
+  const uploads = read("apps/api/src/infrastructure/media-upload.integration.test.ts").match(
+    /Origin: "([^"]+)"/,
+  )?.[1];
+  const multipart = read("apps/api/src/infrastructure/multipart-upload.integration.test.ts").match(
+    /Origin: "([^"]+)"/,
+  )?.[1];
+  assert.deepEqual(
+    new Set(origins?.split(",")),
+    new Set([uploads, multipart, mediaPage, playwright]),
+  );
+  // The gateway reads an asterisk as a wildcard in any item of the list.
+  assert.equal(origins?.includes("*"), false);
+});
+
 test("the active stack publishes only the SeaweedFS S3 gateway", () => {
   const compose = read("compose.yaml");
   const dockerfile = read("infra/seaweedfs/Dockerfile");
@@ -377,8 +423,19 @@ async function recoveryAdmissionProbe(root) {
       },
       Buffer,
       console: { log() {}, error() {} },
-      fetch: async (_url, o) => {
+      fetch: async (target, o) => {
         effects.fetch++;
+        // The signed preview GET and the PUT preflight, as the gateway answers them.
+        if (o?.headers?.Origin && target.includes("never-requested.invalid")) {
+          const listed = ["http://localhost:3000", "http://127.0.0.1:3000"].includes(
+            o.headers.Origin,
+          );
+          return {
+            status: listed || o.method !== "OPTIONS" ? 200 : 403,
+            headers: new Headers(listed ? { "access-control-allow-origin": o.headers.Origin } : {}),
+            arrayBuffer: async () => saved.Body,
+          };
+        }
         return { status: o?.method === "PUT" ? (++puts === 1 ? 412 : 200) : 403 };
       },
     });

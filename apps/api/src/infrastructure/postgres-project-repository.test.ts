@@ -101,6 +101,7 @@ describe("Postgres ProjectRepository", { concurrency: 1 }, () => {
       "0029_fonts.sql",
       "0030_agent_short_form_outcomes.sql",
       "0031_reviewed_silence_commands.sql",
+      "0032_project_font_selections.sql",
     ]);
     const again = await applyMigrations(pool);
     assert.deepEqual(again, []);
