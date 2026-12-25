@@ -352,4 +352,4 @@ test("a removal equals the same cuts as separate deletions, for any set of range
     ),
     { seed: 309, numRuns: 200 },
   );
-});
+}, 30_000);

@@ -1,6 +1,6 @@
 import { frameTime, type SpeechEvidence } from "@editagent/domain";
 import type { MusicBedRecipe, SampleRange } from "@editagent/media-core";
-import type { MappedClip, TimelinePlan } from "./timeline-mapping.js";
+import { clipVolume, type MappedClip, type TimelinePlan } from "./timeline-mapping.js";
 
 export const AUDIO_RATE = 48000;
 /** Sound of one used clip, in samples per channel. */
@@ -13,11 +13,15 @@ export interface TimelineAudioPart {
   readonly rampIn: boolean;
   readonly rampOut: boolean;
   readonly music?: true;
+  /** `gain` without the voice level of the mix; set with `voiceGainDb`. */
+  readonly ownGain?: number;
 }
 export interface TimelineAudio {
   readonly samples: number;
   readonly parts: readonly TimelineAudioPart[];
   readonly music?: MusicBedRecipe;
+  /** Voice level of the mix, unless it is 0. A loudness target can need it apart from the clips. */
+  readonly voiceGainDb?: number;
 }
 /** The same sound goes on across the cut, as after a plain split, so a ramp would only add a dip.
  * Both the source and the timeline have to touch exactly: a gap shorter than a frame disappears
@@ -97,7 +101,8 @@ export function timelineAudio(
     );
   const samples = atFrame(plan.timing.durationInFrames);
   const parts: TimelineAudioPart[] = [];
-  const bed = plan.audioMixV1?.music;
+  const bed = plan.audioMixV1?.music,
+    voiceGainDb = plan.audioMixV1?.voiceGainDb ?? 0;
   let previous: MappedClip | undefined;
   for (const m of plan.clips) {
     const { clip } = m,
@@ -131,7 +136,7 @@ export function timelineAudio(
       gain: m.volume,
       rampIn: outputStart > 0 && !joined,
       rampOut: outputStart + length < samples,
-      ...(music ? { music } : {}),
+      ...(music ? { music } : voiceGainDb && bed ? { ownGain: clipVolume(clip, 0) } : {}),
     });
     previous = m;
   }
@@ -141,6 +146,7 @@ export function timelineAudio(
   return {
     samples,
     parts,
+    ...(voiceGainDb ? { voiceGainDb } : {}),
     music: {
       fadeInSamples: length(bed.fadeInUs),
       fadeOutSamples: length(bed.fadeOutUs),

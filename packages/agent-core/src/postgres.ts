@@ -1313,10 +1313,25 @@ export class PostgresAgentRuns implements AgentApi {
       return true;
     });
   }
-  async pendingIds(): Promise<string[]> {
+  /** The pending runs that no worker holds. A held run may have its row locked for seconds, while
+   * it asks for its render, and it needs no settlement. */
+  async unheldIds(): Promise<string[]> {
     return (
       await this.pool.query<{ id: string }>(
-        "SELECT id FROM agent_runs WHERE state NOT IN ('Completed','Failed','Cancelled') ORDER BY created_at_ms,id LIMIT 64",
+        "SELECT id FROM agent_runs WHERE state NOT IN ('Completed','Failed','Cancelled') AND (lease_until IS NULL OR lease_until<=clock_timestamp()) ORDER BY created_at_ms,id LIMIT 64",
+      )
+    ).rows.map((r) => r.id);
+  }
+  /** The pending runs that a worker may start. Runs of one timeline go one after the other, oldest
+   * first: an edit by a second run would make the render of the first one stale. */
+  async deliverableIds(): Promise<string[]> {
+    return (
+      await this.pool.query<{ id: string }>(
+        `SELECT r.id FROM agent_runs r WHERE r.state NOT IN ('Completed','Failed','Cancelled')
+        AND NOT EXISTS (SELECT 1 FROM agent_runs o WHERE o.source_timeline_id=r.source_timeline_id
+          AND o.state NOT IN ('Completed','Failed','Cancelled')
+          AND (o.created_at_ms,o.id)<(r.created_at_ms,r.id))
+        ORDER BY r.created_at_ms,r.id LIMIT 64`,
       )
     ).rows.map((r) => r.id);
   }

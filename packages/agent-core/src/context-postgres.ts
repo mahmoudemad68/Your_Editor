@@ -189,12 +189,14 @@ export class PostgresAgentContextSource implements AgentContextSource {
         if (project !== r.projectId || id !== timeline.id) throw new ToolError("denied");
         return Timeline.restore(timeline);
       });
-      const tools = [];
+      const tools = [],
+        visible = this.registry.discoverForLevel(r.creator.creativity);
       for (const pin of this.policy.pins) {
         const registered = this.registry.lookup(pin.name, pin.version);
         if (timelineManifests.get(`${pin.name}@${pin.version}`) !== registered.fingerprint)
           throw new ContextError("invalid_policy");
         const m = registered.manifest;
+        if (!visible.includes(m)) continue;
         // This substrate supports existing timeline-scoped tools only. Other resource
         // consumers need their own bound, reviewed context policy before exposure.
         try {

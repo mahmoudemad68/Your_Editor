@@ -36,6 +36,7 @@ export interface AudioEvidenceReader {
   ): Promise<{ readonly durationUs: string; readonly regions: readonly SpeechRegion[] }>;
 }
 interface MixInput {
+  /** Level of the voice; under a loudness target only its balance against the music. */
   readonly voiceGainDb: number;
   readonly musicGainDb: number;
   readonly fadeInUs: string;
@@ -106,13 +107,16 @@ const placement = {
   fit: { type: "string", enum: ["loop", "once"], maxLength: 4 },
 };
 const MAX_COMMAND = 65_536;
+const LEVELS =
+  "voiceGainDb is the voice level. In a render to a loudness target it is the balance of voice and music: with ducking, a positive value lowers the music and a negative one raises it, at most to the loudness of the voice. Under ducked speech the music always stays separationDb below.";
 const manifest = (
   identity: Pick<ToolManifest, "id" | "name" | "description">,
   input: Record<string, unknown>,
 ): ToolManifest => ({
   schemaVersion: 1,
   ...identity,
-  version: "1.0.0",
+  // 2.0.0: a loudness target with ducked music reads the voice gain as a balance.
+  version: "2.0.0",
   inputSchema: object(input),
   outputSchema: object({
     schemaVersion: { type: "integer", const: 1 },
@@ -137,7 +141,9 @@ export const audioToolManifests = (): readonly ToolManifest[] => [
       id: "018fe277-6ec0-7000-8000-218222000301",
       name: "editing.add-music",
       description:
-        "Propose a music bed from an asset of the project: placed, trimmed or looped to length, faded and ducked under the detected speech of the named sources. No speech reference means no ducking. Replaces an earlier bed. No render.",
+        "Propose a music bed from an asset of the project: placed, trimmed or looped to length, faded and ducked under the detected speech of the named sources. No speech reference means no ducking. Replaces an earlier bed. " +
+        LEVELS +
+        " No render.",
     },
     { ...placement, ...levels },
   ),
@@ -146,7 +152,9 @@ export const audioToolManifests = (): readonly ToolManifest[] => [
       id: "018fe277-6ec0-7000-8000-218222000302",
       name: "editing.mix-audio",
       description:
-        "Propose new levels, fades and ducking for the voice and the current music bed. No speech reference means no ducking. Without a bed only the voice gain can change. No render.",
+        "Propose new levels, fades and ducking for the voice and the current music bed. No speech reference means no ducking. Without a bed only the voice gain can change. " +
+        LEVELS +
+        " No render.",
     },
     levels,
   ),

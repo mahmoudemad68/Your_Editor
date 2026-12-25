@@ -259,6 +259,9 @@ export function useSilenceReview({
   return {
     available: api !== null,
     ready: Boolean(key),
+    /** Changes with everything that asks for another proposal: state, clip, padding or a retry. */
+    proposalKey: key,
+    clipId,
     state,
     paddingUs,
     setPaddingUs,

@@ -14,8 +14,8 @@ export function readingRequestHash({ configuration }) {
   const core = require("@editagent/agent-core"),
     { platformPresets } = require("@editagent/schemas"),
     { shortFormRequestHash } = require("./dist/replay-scenario.js"),
-    { id, version } = core.SHORT_FORM_PROMPT,
     { request, creativity } = configuration.creator,
+    { id, version } = core.creativityPrompt(core.SHORT_FORM_PROMPT, creativity),
     { instructions } = core.packagedPrompts().load(id, version).render({ request, creativity });
   return shortFormRequestHash(
     core.shortFormReadingRequest(configuration, platformPresets, [], instructions, 0),
