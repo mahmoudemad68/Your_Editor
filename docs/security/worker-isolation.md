@@ -21,6 +21,20 @@ How the worker containers are confined (US-422), what proves it, and what it doe
 
 `ai-worker-gpu` has the settings of `ai-worker` and one GPU reservation.
 
+## Gaps that US-422 closed
+
+State before the change, in both Compose files. "Yes" means the control was already there.
+
+| Control                                            | media-worker | render-worker | render-executor | ai-worker | agent-worker       |
+| -------------------------------------------------- | ------------ | ------------- | --------------- | --------- | ------------------ |
+| Unprivileged user                                  | Image only   | Yes           | Yes             | Yes       | Image only         |
+| Read-only root, no capabilities, no-new-privileges | Missing      | Yes           | Yes             | Yes       | Missing            |
+| Runtime default seccomp profile                    | Yes          | Yes           | Yes, plus #50   | Yes       | Yes                |
+| CPU, memory and process limits                     | Missing      | Yes           | Yes             | Yes       | Missing            |
+| Bounded disk                                       | Missing      | Yes           | Yes             | Yes       | Missing            |
+| Job directory removed after a kill                 | Missing      | Yes           | Yes             | Yes       | Has no job files   |
+| No route to the internet                           | Missing      | Yes           | Yes             | Missing   | Needs the internet |
+
 ## Network
 
 The three `*_control` networks are internal: Docker gives them no route out. Each holds one kind of worker plus PostgreSQL, Redis and the S3 gateway, so media, render and AI workers cannot reach each other, the API or the web app over them.
@@ -56,7 +70,7 @@ The render proof starts its containers with its own copy of the flags, not from 
 
 ## Known limits
 
-- **Sampled job quotas.** The supervisor measures a job four times a second and counts the job's process group. A job can pass a quota for a moment, and a process that leaves the group is not counted. The container limits cover both cases, but they are shared: until the job is killed, another job in the container can fail to start a process. The queue retries it.
+- **Sampled job quotas.** The supervisor measures a job four times a second and counts the job's process group. A job can pass a quota for a moment, and neither a process that leaves the group nor a file that is deleted while open is counted. The container limits still hold then, but they are shared: until the job is killed, another job in the container can fail to start a process. The queue retries it.
 - **No kernel disk quota.** Docker's local volume driver has none for `media-scratch`. The per-file limit is enforced by the kernel, the per-job limit by the supervisor. Two jobs can need 32 GiB together; a job that does not fit in the free space is refused before it starts.
 - **One media worker per scratch volume.** Startup cleanup recognises live owners by process ID, which is not possible across containers.
 - **The host address of an internal network.** An internal Docker network has no route out, but the host still has an address on it. A service that listens on all host addresses, such as the published development API port, may answer there. The walking-skeleton proof records whether it does. In staging these ports are bound to `127.0.0.1`.
