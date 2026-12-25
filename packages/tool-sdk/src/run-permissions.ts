@@ -154,7 +154,7 @@ export class RunToolGuard {
   }
   /** Every asset the call names, directly or through a clip or caption, and every asset that an
    * unnamed change touches has to be in the run's allow-list and has to belong to the project now.
-   * A font has to be a default one or a validated font of the project. */
+   * A font has to be one that the AI may use in the project. */
   private async requireReferences(
     tool: RegisteredTool,
     call: ToolCall,

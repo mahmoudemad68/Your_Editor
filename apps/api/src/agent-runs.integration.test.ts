@@ -2307,6 +2307,7 @@ test(
           await mayRead(ownFont);
           await assert.rejects(mayRead(foreignFont), /denied/);
           await assert.rejects(mayRead(newAgentId()), /denied/);
+          await mayRead("cairo");
           const before = (
             await pool.query(
               "SELECT (SELECT count(*) FROM tool_executions)::text AS effects,(SELECT count(*) FROM agent_events)::text AS events",
@@ -2333,6 +2334,39 @@ test(
           assert.equal(value.truncation.fonts.total, 5);
           assert.equal(value.untrustedData.selection.fonts[0].id, ownFont);
           assert.ok(!a.serialized.includes(foreignFont));
+          // US-408: a saved selection limits the context and the authority, default fonts too.
+          const select = (projectId: string, fonts: object) =>
+            pool.query(
+              `INSERT INTO project_font_selections(project_id,fonts,updated_at) VALUES($1,$2::jsonb,0)
+              ON CONFLICT (project_id) DO UPDATE SET fonts=EXCLUDED.fonts`,
+              [projectId, JSON.stringify(fonts)],
+            );
+          const contextFontIds = async () => {
+            const built = await buildAgentContext(source, packagedPrompts(), request);
+            assert.ok(built.ok);
+            if (!built.ok) throw new Error("context fixture failed");
+            return JSON.parse(built.serialized).untrustedData.selection.fonts.map(
+              (font: { id: string }) => font.id,
+            );
+          };
+          // The choice of another project changes nothing here.
+          await select(elsewhere.project, { [foreignFont]: [] });
+          assert.deepEqual(await buildAgentContext(source, packagedPrompts(), request), a);
+          await select(f.project, { inter: ["titles"], [foreignFont]: [] });
+          assert.deepEqual(await contextFontIds(), ["inter"]);
+          await mayRead("inter");
+          for (const fontId of ["cairo", ownFont, foreignFont])
+            await assert.rejects(mayRead(fontId), /denied/);
+          await select(f.project, { [ownFont]: [] });
+          assert.deepEqual(await contextFontIds(), [ownFont]);
+          await mayRead(ownFont);
+          await assert.rejects(mayRead("inter"), /denied/);
+          await select(f.project, {});
+          assert.deepEqual(await contextFontIds(), []);
+          await assert.rejects(mayRead(ownFont), /denied/);
+          await pool.query("DELETE FROM project_font_selections WHERE project_id=ANY($1::uuid[])", [
+            [f.project, elsewhere.project],
+          ]);
           assert.ok(!a.serialized.includes("secret-name"));
           assert.ok(!a.serialized.includes("storage_key"));
           assert.ok(!a.serialized.includes("</system>"));
