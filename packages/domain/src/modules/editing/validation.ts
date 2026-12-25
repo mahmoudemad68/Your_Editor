@@ -57,3 +57,14 @@ export function numeric(value: unknown, min: number, max: number, integer = fals
 export function unique(values: readonly string[]): void {
   if (new Set(values).size !== values.length) throw new DomainError("Duplicate entity identifier.");
 }
+/** The same content always serializes the same way: object keys are sorted, lists keep their order. */
+export function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+    );
+  return value;
+}

@@ -9,6 +9,7 @@ import {
   agentRemoveRangesCommand,
   agentToolNameV1_1,
   agentToolReceiptV1Schema,
+  agentToolVersionV1_1,
 } from "./agent-run.js";
 import {
   PlatformOutputSchema,
@@ -16,6 +17,14 @@ import {
   platformPresets,
   type PlatformPreset,
 } from "./platform-presets.js";
+import {
+  RevisionChangeSchema,
+  RevisionReadingSchema,
+  RunRevisionSchema,
+  revisionRefusalReason,
+  revisionRefusalText,
+  revisionTextSchema,
+} from "./revision.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z
@@ -139,8 +148,8 @@ export const SkippedStageSchema = z.strictObject({
   ]),
 });
 export type SkippedStage = z.infer<typeof SkippedStageSchema>;
-/** Why a short-form request cannot be met: a configured preset, durations and the cap, never
- * request text. This is what the ledger stores. */
+/** Why a request cannot be met: a configured preset, durations and the cap of a short-form request,
+ * or the reason code of a revision (US-415), never request text. This is what the ledger stores. */
 export const RunRefusalSchema = z.discriminatedUnion("code", [
   z.strictObject({
     code: z.literal("platform_unsupported"),
@@ -157,19 +166,23 @@ export const RunRefusalSchema = z.discriminatedUnion("code", [
     requestedDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
     maximumDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
   }),
+  z.strictObject({ code: z.literal("revision_refused"), reason: revisionRefusalReason }),
 ]);
 export type RunRefusal = z.infer<typeof RunRefusalSchema>;
-/** The refusal as problem details (RFC 9457). The platform is only known after the run has read the
- * request, so the run resource carries the problem and no status line can. */
+/** The refusal as problem details (RFC 9457). It is only known after the run has read the request, so
+ * the run resource carries the problem and no status line can. */
 export const RunProblemSchema = z.strictObject({
   type: z.string().regex(/^urn:editagent:problem:[a-z-]{1,64}$/),
   title: z.string().min(1).max(120),
   status: z.literal(422),
   detail: z.string().min(1).max(300),
-  code: z.enum(["platform_unsupported", "duration_above_cap"]),
+  code: z.enum(["platform_unsupported", "duration_above_cap", "revision_refused"]),
   platform: platformPresetId.nullable(),
   requestedDurationUs: z.string().max(10).nullable(),
   maximumDurationUs: z.string().max(10).nullable(),
+  /** Revisions only: the reason and the sentence for the creator. */
+  reason: revisionRefusalReason.optional(),
+  message: revisionTextSchema.optional(),
 });
 export type RunProblem = z.infer<typeof RunProblemSchema>;
 const seconds = (us: string) => String(Number(us) / 1_000_000);
@@ -177,6 +190,20 @@ export function runProblem(
   refusal: RunRefusal,
   presets: readonly Pick<PlatformPreset, "id" | "names">[] = platformPresets,
 ): RunProblem {
+  if (refusal.code === "revision_refused") {
+    const message = revisionRefusalText(refusal.reason);
+    return {
+      type: "urn:editagent:problem:revision-refused",
+      title: "Revision not applied",
+      status: 422,
+      detail: message.en,
+      ...refusal,
+      platform: null,
+      requestedDurationUs: null,
+      maximumDurationUs: null,
+      message,
+    };
+  }
   if (refusal.code === "platform_unsupported")
     return {
       type: "urn:editagent:problem:platform-unsupported",
@@ -209,12 +236,16 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
     skippedStages: z.array(SkippedStageSchema).max(5).optional(),
     /** Present when the run refused its request. */
     refusal: RunProblemSchema.optional(),
+    /** Revisions only, once the change is saved. */
+    revision: RunRevisionSchema.optional(),
   }),
 });
 export const AgentRunSchema = z.union([AgentRunV1Schema, AgentRunV1_1Schema]);
 export const AgentStepEventV1_1Schema = AgentStepEventV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
-  tool: agentToolReceiptV1Schema.extend({ name: agentToolNameV1_1 }).nullable(),
+  tool: agentToolReceiptV1Schema
+    .extend({ name: agentToolNameV1_1, version: agentToolVersionV1_1 })
+    .nullable(),
   kind: z.enum([
     "admitted",
     "transition",
@@ -308,6 +339,19 @@ const sourceSide = z.number().int().min(2).max(16_384);
 const reframeAspect = z.enum(["9:16", "1:1", "16:9"]);
 const captionColor = z.string().regex(/^#[a-f0-9]{6}$/);
 const whole = (minimum: number, maximum: number) => z.number().int().min(minimum).max(maximum);
+const captionStyle = z.strictObject({
+  color: captionColor,
+  background: captionColor,
+  highlight: captionColor,
+  outline: captionColor,
+  outlinePx: whole(0, 2),
+  shadowPx: whole(0, 4),
+  font: z.literal("DejaVu Sans"),
+  fontSize: whole(8, 96),
+  direction: z.enum(["auto", "ltr", "rtl"]),
+  preset: z.enum(["vertical", "square", "landscape"]),
+  marginPermille: whole(0, 100),
+});
 /** US-308: one reframe command in the shape of edit-command-v4, and one timed caption command. The
  * caption is edit-command-v2 without its blocks: an export holds no transcript, so it names the
  * pinned analysis that the words come from and the hash of the blocks that a replay has to build. */
@@ -364,19 +408,7 @@ const shortFormCommands = [
           documentSha256: hash,
           version: z.string().max(32),
         }),
-        style: z.strictObject({
-          color: captionColor,
-          background: captionColor,
-          highlight: captionColor,
-          outline: captionColor,
-          outlinePx: whole(0, 2),
-          shadowPx: whole(0, 4),
-          font: z.literal("DejaVu Sans"),
-          fontSize: whole(8, 96),
-          direction: z.enum(["auto", "ltr", "rtl"]),
-          preset: z.enum(["vertical", "square", "landscape"]),
-          marginPermille: whole(0, 100),
-        }),
+        style: captionStyle,
         rules: z.strictObject({
           maxCharacters: whole(8, 42),
           maxLines: whole(1, 2),
@@ -384,6 +416,56 @@ const shortFormCommands = [
           minDurationUs: microseconds,
         }),
         blocksSha256: hash,
+      }),
+    }),
+  }),
+] as const;
+const gainDb = z.number().min(-60).max(12);
+/** US-415: a caption style in the shape of edit-command-v2 and a mix in that of edit-command-v5. The
+ * regions of a mix say when somebody speaks, not what. */
+const revisionCommands = [
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(2),
+    type: z.literal("UpdateCaptionStyle"),
+    payload: z.strictObject({ captionId: id, style: captionStyle }),
+  }),
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(5),
+    type: z.literal("SetAudioMix"),
+    payload: z.strictObject({
+      mix: z.strictObject({
+        schemaVersion: z.literal("1.0.0"),
+        voiceGainDb: gainDb,
+        music: z
+          .strictObject({
+            trackId: id,
+            gainDb,
+            fadeInUs: microseconds,
+            fadeOutUs: microseconds,
+            ducking: z
+              .strictObject({
+                separationDb: z.number().min(12).max(40),
+                attackUs: microseconds,
+                releaseUs: microseconds,
+                speech: z
+                  .array(
+                    z.strictObject({
+                      assetId: id,
+                      sourceSha256: hash,
+                      documentSha256: hash,
+                      regions: z
+                        .array(z.strictObject({ startUs: microseconds, endUs: microseconds }))
+                        .max(700),
+                    }),
+                  )
+                  .min(1)
+                  .max(16),
+              })
+              .nullable(),
+          })
+          .nullable(),
       }),
     }),
   }),
@@ -404,6 +486,7 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
                 agentRemoveRangesCommand,
                 ...highlightCommands,
                 ...shortFormCommands,
+                ...revisionCommands,
               ]),
             )
             .min(1)
@@ -594,11 +677,78 @@ export const EditPlanV1_3Schema = z.strictObject({
   stopCriteria: EditPlanV1Schema.shape.stopCriteria,
 });
 export type EditPlanV1_3 = z.infer<typeof EditPlanV1_3Schema>;
+/** US-415. Trusted code builds this plan from the checked reading, the current timeline and the
+ * pinned transcript. It is always one step, because one step is one version and one undo. `input` is
+ * the complete tool input and `change` is what the creator reads about it. */
+export const EditPlanV1_4Schema = z.strictObject({
+  schemaVersion: z.literal("1.4.0"),
+  projectId: id,
+  timelineId: id,
+  sourceSha256: hash,
+  reading: RevisionReadingSchema,
+  change: RevisionChangeSchema,
+  steps: z
+    .array(
+      z.discriminatedUnion("tool", [
+        z.strictObject({
+          id: z.literal("revise"),
+          tool: z.literal("editing.remove-ranges"),
+          version: z.literal("1.0.0"),
+          input: z.strictObject({
+            clipId: id,
+            ranges: z
+              .array(z.strictObject({ startUs: us, endUs: us, source: z.literal("explicit") }))
+              .min(1)
+              .max(100),
+            paddingUs: z.literal("0"),
+            minimumClipUs: us,
+            /** Both or none: with them the cut ends between two words. */
+            sourceSha256: hash.optional(),
+            analysisSha256: hash.optional(),
+          }),
+        }),
+        z.strictObject({
+          id: z.literal("revise"),
+          tool: z.literal("editing.split-video"),
+          version: z.literal("1.0.0"),
+          input: z.strictObject({ clipId: id, atUs: us }),
+        }),
+        z.strictObject({
+          id: z.literal("revise"),
+          tool: z.literal("editing.update-caption-style"),
+          version: z.literal("1.0.0"),
+          input: z.strictObject({ captionId: id, style: captionStyle }),
+        }),
+        z.strictObject({
+          id: z.literal("revise"),
+          tool: z.literal("editing.mix-audio"),
+          version: z.literal("2.0.0"),
+          input: z.strictObject({
+            voiceGainDb: gainDb,
+            musicGainDb: gainDb,
+            fadeInUs: us,
+            fadeOutUs: us,
+            separationDb: z.number().min(12).max(40),
+            attackUs: us,
+            releaseUs: us,
+            speech: z
+              .array(z.strictObject({ assetId: id, sourceSha256: hash, analysisSha256: hash }))
+              .max(16),
+          }),
+        }),
+      ]),
+    )
+    .length(1),
+  provenance: EditPlanV1Schema.shape.provenance,
+  stopCriteria: EditPlanV1_1Schema.shape.stopCriteria,
+});
+export type EditPlanV1_4 = z.infer<typeof EditPlanV1_4Schema>;
 export const EditPlanSchema = z.discriminatedUnion("schemaVersion", [
   EditPlanV1Schema,
   EditPlanV1_1Schema,
   EditPlanV1_2Schema,
   EditPlanV1_3Schema,
+  EditPlanV1_4Schema,
 ]);
 export type EditPlan = z.infer<typeof EditPlanSchema>;
 export const highlightPlanJsonSchema = z.toJSONSchema(EditPlanV1_1Schema);
@@ -659,10 +809,35 @@ export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   }),
 });
 export type LoopConfigurationV1_3 = z.infer<typeof LoopConfigurationV1_3Schema>;
+/** The request of a revision. A line break or a tab is fine; no other control character is, and half
+ * of a surrogate pair cannot be stored. */
+export const revisionRequestSchema = z.strictObject({
+  request: z
+    .string()
+    .min(1)
+    .max(1000)
+    .regex(/^(?:[\t\n\r]|[^\p{Cc}\p{Cs}])*$/u)
+    .refine((text) => text.trim() !== ""),
+  creativity: LoopConfigurationV1Schema.shape.creator.shape.creativity,
+});
+export type RevisionRequest = z.infer<typeof revisionRequestSchema>;
+/** US-415. One change to the current edit, so one tool call. */
+export const LoopConfigurationV1_4Schema = LoopConfigurationV1Schema.extend({
+  schemaVersion: z.literal("1.4.0"),
+  creator: LoopConfigurationV1Schema.shape.creator.extend(revisionRequestSchema.shape),
+  requiredCapabilities: z
+    .array(z.enum(["remove_ranges", "split", "caption_style", "audio_mix", "render"]))
+    .min(1)
+    .max(5),
+  analysisRequirement: z.literal("none"),
+  limits: LoopConfigurationV1Schema.shape.limits.extend({ maxTools: z.literal(1) }),
+});
+export type LoopConfigurationV1_4 = z.infer<typeof LoopConfigurationV1_4Schema>;
 export const LoopConfigurationSchema = z.discriminatedUnion("schemaVersion", [
   LoopConfigurationV1Schema,
   LoopConfigurationV1_1Schema,
   LoopConfigurationV1_3Schema,
+  LoopConfigurationV1_4Schema,
 ]);
 export type LoopConfiguration = z.infer<typeof LoopConfigurationSchema>;
 const points = z.number().int().min(0).max(100);

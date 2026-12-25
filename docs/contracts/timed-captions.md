@@ -120,6 +120,13 @@ tracks. The unchanged Tool SDK additionally bounds serialized command size to
 The stored analysis is not a tool request. Its pin, `analysisSha256`, is the SHA-256 of its
 canonical JSON without that size limit, so sources up to the 30 minute media limit can be captioned.
 
+A style update whose text is too wide for the stored lines groups the same words into shorter
+lines (`restyleCaptionTrack`). Words, their times and their confidence do not change, and the
+limits stay the same. The `maxCharacters` rule of the track becomes the shorter length, so a
+later trim keeps it. Every other style update leaves the blocks as they are. A size that leaves
+room for fewer than eight characters, or for less than the longest word, is refused as before.
+Undo restores the earlier lines exactly. A smaller size later does not make the lines longer again.
+
 The caption tool works around two of these limits before it fails. A word wider than a
 line is split into parts of similar length at grapheme boundaries, and the parts share the
 interval of the word. A source whose captions do not fit one command, or that has speech

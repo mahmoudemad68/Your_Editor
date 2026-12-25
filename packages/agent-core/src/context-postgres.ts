@@ -16,6 +16,7 @@ import {
   contentHash,
   PostgresToolAuthority,
   ToolError,
+  audioToolManifests,
   captionToolManifests,
   editingToolManifests,
   fontRoleToolManifest,
@@ -40,21 +41,23 @@ const timelineManifests = new Map(
   [
     ...editingToolManifests(),
     ...captionToolManifests(),
+    ...audioToolManifests(),
     highlightToolManifest(),
     reframeToolManifest(),
     fontRoleToolManifest(),
   ]
-    .filter(
-      (m) =>
-        [
-          "editing.trim-video",
-          "editing.split-video",
-          "editing.remove-ranges",
-          "editing.select-highlights",
-          "editing.reframe-video",
-          "editing.add-caption",
-          "editing.set-font-role",
-        ].includes(m.name) && m.version === "1.0.0",
+    .filter((m) =>
+      [
+        "editing.trim-video@1.0.0",
+        "editing.split-video@1.0.0",
+        "editing.remove-ranges@1.0.0",
+        "editing.select-highlights@1.0.0",
+        "editing.reframe-video@1.0.0",
+        "editing.add-caption@1.0.0",
+        "editing.update-caption-style@1.0.0",
+        "editing.mix-audio@2.0.0",
+        "editing.set-font-role@1.0.0",
+      ].includes(`${m.name}@${m.version}`),
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );

@@ -46,6 +46,8 @@ import { TimelineCaptions } from "./application/timeline-captions.js";
 import { PostgresCaptionEdits } from "./infrastructure/postgres-caption-edits.js";
 import { PostgresSilenceEdits } from "./infrastructure/postgres-silence-edits.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
+import { TimelineVersions } from "./application/timeline-versions.js";
+import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { TimelineExports } from "./application/timeline-exports.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { FontRegistry } from "./application/fonts.js";
@@ -147,6 +149,7 @@ export async function bootstrap(): Promise<void> {
     timelineSilence: new TimelineSilence(projects, timelines, new PostgresSilenceEdits(pool), () =>
       createUuidV7(Date.now(), randomBytes(10)),
     ),
+    timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool)),
     agentRuns: new PostgresAgentRuns(pool),
     editor,
     timelineExports: new TimelineExports(projects, editor, renders, objects, (key, ttl) =>

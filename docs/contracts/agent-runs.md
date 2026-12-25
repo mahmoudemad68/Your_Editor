@@ -9,8 +9,8 @@ US-301/302/304/305 and CP1 remain separate dependencies. CP2 remains NOT_MET.
 
 `POST /projects/{projectId}/agent-runs` accepts only an `idempotencyKey` (16–96
 ASCII letters, digits, hyphens or underscores) and optionally BOTH `timelineId`
-and `stateSha256`. No prompts, tools, scripts or caller-selected executable paths
-are accepted. Owner/Editor can start/cancel; current project members can read.
+and `stateSha256`. With both of them it also accepts a `revision`, described below. No
+other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
 Foreign and nonexistent resources produce the same 404. Cookie mutation requests
 retain the existing CSRF guard. Authentication uses the existing session boundary:
 an access token is refused once its session signs out.
@@ -20,6 +20,19 @@ with different source identity returns 409. At most eight nonterminal runs per
 project are admitted under a project advisory lock. The original Timeline snapshot
 and content hash are captured inside the admission transaction, never reconstructed
 from a changed timeline. Snapshots remain private database data.
+
+`revision` is `{ request, creativity }` (US-415): one change to the current video in 1 to 1,000
+characters, and the [creativity level](../security/agent-security-model.md#creativity-level).
+The server sets every other part of the configuration.
+
+- A server without a planner answers 503 with the code `PLANNER_NOT_CONFIGURED` and stores
+  nothing. Production has no planner, so this is its answer today. Membership is checked first, so
+  a person outside the project still gets 404.
+- A `stateSha256` that is not the current state of the timeline is 409. A timeline that changes
+  after admission ends the run with `STALE_SOURCE` or a failed step, and the change of the other
+  person stays.
+- An idempotency key stands for its request text and level too. The same key with another
+  request is 409.
 
 Oversized and unreadable bodies are refused before admission, as described in
 [HTTP request bodies](http-request-bodies.md).
@@ -74,7 +87,7 @@ project deletion. Durable cancellation increments generation and immediately mak
 the run terminal. The database admission trigger orders stable ToolExecutor receipt
 creation with cancellation/revocation. The guarded primitive admits only
 `editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and, in the controlled loop,
-`editing.remove-ranges@1.0.0` and `editing.select-highlights@1.0.0`. Records of the `infrastructure-v1` driver stay at 1.0.0
+the tools that the [security model](../security/agent-security-model.md) lists by capability. Records of the `infrastructure-v1` driver stay at 1.0.0
 and refuse range removal; 1.1.0 step, event and export records can name it.
 Production does not select or execute any of them without a future qualified planner.
 
@@ -140,6 +153,11 @@ lists each stage that the result went without, with its reason. `refusal` is an 
 problem with status 422 for a request that cannot be met, and it states the cap. Both are
 described under [Short-form runs](agent-planning.md#short-form-runs-us-308). The request for
 the run itself still answers 200, because the refusal is known only after admission.
+
+A revision has `planning.revision` once its change is saved: the change in numbers and a summary
+sentence in English and Arabic. A revision that is not done has `planning.refusal` with the code
+`revision_refused`, a `reason` and a `message` in both languages. Neither repeats the request or
+the transcript. See [Revisions](agent-planning.md#revisions-us-415).
 
 Exports include source project/timeline identity, original snapshot hash and
 versioned commands with pre/post hashes and receipts, paginated with the same

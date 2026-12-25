@@ -119,6 +119,7 @@ Each level also has its own prompt, under the same version as the base prompt:
 | `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
 | `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
 | `short-form@1.0.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.0.0`      |
+| `revise-timeline@1.0.0` | `revise-timeline-conservative@1.0.0` | The base prompt | `revise-timeline-creative@1.0.0` |
 
 A variant is the text of the base prompt plus the rules of its level, and it accepts only that
 level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
@@ -463,6 +464,61 @@ such run could finish inside 120 seconds.
   whole picture on a blurred background.
 - The configuration allows at most eight tool calls in one short-form run. Cleanup leaves
   room for the later stages and can therefore stop early.
+
+## Revisions (US-415)
+
+A revision makes one small change to an existing edit, such as "make the captions larger" or
+"remove the part where I talk about pricing". It never builds the edit again. The configuration is
+`LoopConfiguration@1.4.0`, the plan is `EditPlan@1.4.0`, and `packages/agent-core/src/revision.ts`
+has the rules. A run starts with `revision` in the
+[admission body](agent-runs.md#admission-and-state).
+
+1. The model gets the request text and nothing else. It answers with a `RevisionReading`, a closed
+   value that repeats what was asked. It is a structured reply through the provider port, so any
+   configured provider can give it.
+2. Trusted code finds what the reading refers to in the frozen timeline and the pinned analysis.
+   A reference without exactly one meaning is refused with a reason. Nothing is guessed.
+3. The plan has exactly one step with one command. So a revision is one version and one undo
+   ([timeline versions](timeline-versions.md)).
+
+| Request                       | Resolved to                                                                                                                                                      | Tool                                 |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Remove a topic                | The sentences that say the words. Neighboring ones are one place. Two places need "first", "last" or "every" in the request.                                     | `editing.remove-ranges@1.0.0`        |
+| Remove a time or a length     | A range of the video as it plays now, in whole microseconds. The tool moves its ends to the nearest word edge and frame. "First" and "last" count from the ends. | `editing.remove-ranges@1.0.0`        |
+| Split at a time               | The one clip that plays then.                                                                                                                                    | `editing.split-video@1.0.0`          |
+| Captions larger or smaller    | A quarter larger or a fifth smaller, or the nearest size that stays readable. The words can [wrap differently](timed-captions.md#readability-and-safe-zones).    | `editing.update-caption-style@1.0.0` |
+| Caption color                 | One of nine named colors. The highlight takes the old color if the two would be equal.                                                                           | `editing.update-caption-style@1.0.0` |
+| Music or voice louder/quieter | 6 dB, up to the limits of the [mix](audio-mix.md). Fades, ducking and the other level stay.                                                                      | `editing.mix-audio@2.0.0`            |
+
+**Topic search** compares whole words and not meaning. Both sides lose case, Latin accents,
+Arabic vowel marks and tatweel. Forms of alef, ya and ta marbuta count as one letter, and Arabic
+digits equal Latin ones. Common endings and prefixes, such as "prices" and "pricing" or الأسعار
+and بالأسعار, match as well. Broken plurals and synonyms do not. A sentence without a clear end
+within 15 seconds is refused as `passage_unclear`.
+
+**Refusals.** The run ends with `CAPABILITY_UNAVAILABLE` before a tool call, and
+`planning.refusal` has the reason and a sentence in English and Arabic
+(`packages/schemas/src/revision.ts`). These requests are always refused, because the timeline has
+nothing that they could change:
+
+- B-roll ("replace the B-roll at second 21"). It arrives with US-413 and US-527.
+- Pace ("make it faster after the hook"). No run is granted `change-speed`.
+- Parts such as the hook ("a shorter hook"). The timeline does not mark them.
+- The words of captions, and two changes in one request.
+
+**Safety.** The [silence gate](#range-removal-us-309) of every range removal applies: a source without measured
+sound, or a range that is mostly silent, is refused. The security model describes
+[what a hijacked reading can do](../security/agent-security-model.md). A tool failure ends the run,
+because a revision has one tool attempt.
+
+**Limits**
+
+- One revision cuts one clip. A range over several clips is refused.
+- A time that the model reads is not compared with the digits in the request. It is checked
+  against the length of the video only. The summary states the times that were cut.
+- Only the person who made the captions can change their style, as in the editor.
+- The tests use constructed readings. They show what a reading does, not that a model reads well.
+- Every revision ends in a render, like the other run kinds.
 
 ## Reproducible self-tests and evidence boundaries
 
