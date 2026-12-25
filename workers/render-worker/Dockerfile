@@ -35,7 +35,7 @@ RUN --mount=type=secret,id=proxy_ca \
     set -eu; apt-get update && apt-get install -y --no-install-recommends curl unzip ca-certificates \
  && mkdir -p /opt/chromium \
  && if [ -f /run/secrets/proxy_ca ]; then export CURL_CA_BUNDLE=/run/secrets/proxy_ca; fi; \
-    curl --fail --location --retry 2 --max-time 180 'https://remotion.media/chromium-headless-shell-linux-x64-157.0.8080.0.zip?clear' -o /tmp/chromium.zip \
+    curl --fail --location --retry 5 --retry-delay 10 --retry-max-time 120 --retry-all-errors --max-time 180 'https://remotion.media/chromium-headless-shell-linux-x64-157.0.8080.0.zip?clear' -o /tmp/chromium.zip \
  && echo '7c4a2751b361aeb3cff3ed788fa18b7a0849371b983d478bb9205b6cc25a8c52  /tmp/chromium.zip' | sha256sum -c - \
  && unzip -q /tmp/chromium.zip -d /opt/chromium
 
@@ -45,9 +45,9 @@ RUN --mount=type=secret,id=proxy_ca \
     set -eu; apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
  && mkdir -p /font \
  && if [ -f /run/secrets/proxy_ca ]; then export CURL_CA_BUNDLE=/run/secrets/proxy_ca; fi; \
-    curl --fail --location --retry 2 --max-time 180 https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf -o /font/NotoColorEmoji.ttf \
+    curl --fail --location --retry 5 --retry-delay 10 --retry-max-time 120 --retry-all-errors --max-time 180 https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf -o /font/NotoColorEmoji.ttf \
  && echo '72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b  /font/NotoColorEmoji.ttf' | sha256sum -c - \
- && curl --fail --location --retry 2 --max-time 180 https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/LICENSE -o /font/LICENSE \
+ && curl --fail --location --retry 5 --retry-delay 10 --retry-max-time 120 --retry-all-errors --max-time 180 https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/LICENSE -o /font/LICENSE \
  && echo '6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2  /font/LICENSE' | sha256sum -c -
 
 # Debian's current Expat 2.8.3 has five HIGH advisories. Build the unmodified
@@ -56,7 +56,7 @@ FROM node:22.24.0-trixie-slim@sha256:45721e27b64d8e502e2f73c1662ecc4ec1e21da6c75
 RUN --mount=type=secret,id=proxy_ca \
     set -eu; apt-get update && apt-get install -y --no-install-recommends curl ca-certificates xz-utils build-essential \
  && if [ -f /run/secrets/proxy_ca ]; then export CURL_CA_BUNDLE=/run/secrets/proxy_ca; fi; \
-    curl --fail --location --retry 2 --max-time 180 https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-2.9.0.tar.xz -o /tmp/expat.tar.xz \
+    curl --fail --location --retry 5 --retry-delay 10 --retry-max-time 120 --retry-all-errors --max-time 180 https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-2.9.0.tar.xz -o /tmp/expat.tar.xz \
  && echo '1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051  /tmp/expat.tar.xz' | sha256sum -c - \
  && mkdir /src && tar -xJf /tmp/expat.tar.xz -C /src --strip-components=1 \
  && cd /src && ./configure --prefix=/usr/local --disable-static --without-xmlwf --without-docbook \
