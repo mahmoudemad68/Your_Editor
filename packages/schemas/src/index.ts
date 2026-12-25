@@ -45,6 +45,12 @@ export {
   TranscriptSchema as TranscriptV1_2Schema,
 } from "./media-analysis-v1_2.generated.js";
 export type { MediaAnalysis as MediaAnalysisV1_2 } from "./media-analysis-v1_2.generated.js";
+export { default as mediaAnalysisV1_3Schema } from "./media-analysis-v1_3.schema.json";
+export {
+  MediaAnalysisSchema as MediaAnalysisV1_3Schema,
+  TranscriptSchema as TranscriptV1_3Schema,
+} from "./media-analysis-v1_3.generated.js";
+export type { MediaAnalysis as MediaAnalysisV1_3 } from "./media-analysis-v1_3.generated.js";
 export {
   MediaAnalysisSchema as MediaAnalysisV1_1Schema,
   AudioAnalysisSchema as AudioAnalysisV1_1Schema,
@@ -57,9 +63,11 @@ export {
   validateMediaAnalysisV1,
   validateMediaAnalysisV1_1,
   validateMediaAnalysisV1_2,
+  validateMediaAnalysisV1_3,
   parseMediaAnalysis,
   migrateMediaAnalysisV1ToV1_1,
   migrateMediaAnalysisToV1_2,
+  migrateMediaAnalysisToV1_3,
 } from "./media-analysis-versions.js";
 export {
   MediaAnalysisSchema,

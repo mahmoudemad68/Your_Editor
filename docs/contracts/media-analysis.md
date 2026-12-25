@@ -8,7 +8,9 @@ versions. The published graph and generated readers for 1.0.0 remain frozen. Med
 `analysis-audio-v1_1.schema.json` and a version-specific root
 `media-analysis-v1_1.schema.json`. Only these two `$id`s use `/1.1.0.schema.json`;
 the remaining unchanged nodes are shared with 1.0.0. `$ref`s resolve through the
-checked-in graph, never an HTTP fetch. US-202's existing SpeechAnalysis retains its own numeric
+checked-in graph, never an HTTP fetch. MediaAnalysis 1.2.0 adds optional
+[language observations](segment-language-evidence.md) and 1.3.0 adds optional
+[disfluency marks](transcript-disfluencies.md), both in the transcript section. US-202's existing SpeechAnalysis retains its own numeric
 `schemaVersion: 1` and original `$id`.
 
 ## Structure and identity

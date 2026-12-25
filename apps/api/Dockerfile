@@ -41,6 +41,7 @@ COPY packages/schemas packages/schemas
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py
+COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py
 COPY packages/font-core packages/font-core
 COPY packages/shared packages/shared
 COPY packages/agent-core packages/agent-core

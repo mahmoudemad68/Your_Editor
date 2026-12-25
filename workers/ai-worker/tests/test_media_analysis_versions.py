@@ -13,6 +13,7 @@ from editagent_ai_worker.contracts import (
     validate_media_analysis_v1,
     validate_media_analysis_v1_1,
     validate_media_analysis_v1_2,
+    validate_media_analysis_v1_3,
 )
 
 FIXTURES = Path(__file__).resolve().parents[3] / "packages/schemas/fixtures/media-analysis"
@@ -33,13 +34,21 @@ def test_exact_readers_and_pure_migration(name: str) -> None:
     assert validate_media_analysis_v1_2(current).model_dump(mode="json") == current
     assert parse_media_analysis(current).model_dump(mode="json") == current
     assert "languageSegments" not in current["sections"]["transcript"].get("data", {})
+    newest = {**current, "schemaVersion": "1.3.0"}
+    assert validate_media_analysis_v1_3(newest).model_dump(mode="json") == newest
+    assert parse_media_analysis(newest).model_dump(mode="json") == newest
+    assert "disfluencies" not in newest["sections"]["transcript"].get("data", {})
+    with pytest.raises(ValueError):
+        validate_media_analysis_v1_2(newest)
+    with pytest.raises(ValueError):
+        validate_media_analysis_v1_3(current)
     with pytest.raises(ValueError):
         validate_media_analysis_v1(latest)
     with pytest.raises(ValueError):
         validate_media_analysis_v1_1(value)
 
 
-@pytest.mark.parametrize("version", ["1.3.0", "2.0.0", "1.1", 1, None])
+@pytest.mark.parametrize("version", ["1.4.0", "2.0.0", "1.1", 1, None])
 def test_unknown_version_and_invalid_migration_rejected(version: object) -> None:
     value = json.loads((FIXTURES / "minimal.json").read_text())
     value["schemaVersion"] = version
