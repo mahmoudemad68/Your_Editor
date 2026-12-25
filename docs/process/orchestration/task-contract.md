@@ -40,8 +40,8 @@ Deliverables: <commits on branch, files, report>
 Evidence: <command output, test results, screenshots, file:line references>
 Escalate when: <conditions, e.g. same failure twice, scope must grow, contract conflicts with code>
 Advisor tasks only — fact-finding: do not explore the repository yourself. For each fact you need,
-  delegate a bounded read-only question to the Advisor Scout via T3 delegate_task:
-  target { providerInstanceId: "codex", model: "gpt-6-luna", options: { reasoningEffort: "high" } },
+  delegate a bounded read-only question to the Advisor Scout via T3 delegate_task, using the Scout
+  routing in AGENTS.md §1 (suspended under the temporary routing: the orchestrator runs the Scout first),
   telling it to read AGENTS.md, use graphify first, change nothing, spawn nothing, and answer with
   facts and file:line evidence only. Reason from the Scout's evidence. List the Scout questions you asked.
 
@@ -53,7 +53,7 @@ Report back: status, files changed, commit SHA, commands run with results,
 
 ```text
 Task under review: <ID> at <commit SHA>
-Reviewer: codex / gpt-6.2-sol / reasoningEffort: configured high (not self-observable)
+Reviewer: <provider instance> / <model id, per the QA role in AGENTS.md §1> / effort: configured high (not self-observable)
 Verdict: PASS | PASS_WITH_FINDINGS | FAIL | BLOCKED | NOT_VERIFIED
 Skills used: <names>
 Graphify status: <graph present/rebuilt, node count, commands used>
