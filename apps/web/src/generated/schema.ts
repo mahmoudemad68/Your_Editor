@@ -568,6 +568,108 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/timelines/{timelineId}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Versions of the timeline, newest first, 100 a page. */
+    get: operations["TimelineVersionsController_list"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One version with its timeline. */
+    get: operations["TimelineVersionsController_read"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}/diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Counts what a version changed. */
+    get: operations["TimelineVersionsController_diff"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}/restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Save the exact timeline of an earlier version as the newest version. */
+    post: operations["TimelineVersionsController_restore"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo the latest change, by any user or agent run. */
+    post: operations["TimelineVersionsController_undo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/redo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Redo the change that was undone last. */
+    post: operations["TimelineVersionsController_redo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/timelines/{timelineId}/render": {
     parameters: {
       query?: never;
@@ -1359,6 +1461,103 @@ export interface components {
         [key: string]: unknown;
       };
       stateSha256: string;
+    };
+    TimelineVersionAuthorDto: {
+      /**
+       * @description `system`: the author was never recorded, as for a state older than the history.
+       * @enum {string}
+       */
+      kind: "user" | "agent" | "system";
+      /** @description The caller made this version. Other members are not named. */
+      self: boolean;
+      /** Format: uuid */
+      agentRunId: string | null;
+    };
+    TimelineVersionDto: {
+      version: number;
+      /** @enum {string} */
+      kind: "created" | "edit" | "undo" | "redo" | "restore";
+      author: components["schemas"]["TimelineVersionAuthorDto"];
+      /** @description Types of the edit commands, in order. Only an `edit` has any. */
+      commands: string[];
+      /** @description The version that an undo, redo or restore brought back. */
+      sourceVersion: number | null;
+      stateSha256: string;
+      /** Format: date-time */
+      createdAt: string;
+    };
+    TimelineHistoryDto: {
+      /** @description The current state. Send it with the next change. */
+      stateSha256: string;
+      currentVersion: number;
+      /** @description Whether the caller can undo now. */
+      canUndo: boolean;
+      /** @description Whether the caller can redo now. */
+      canRedo: boolean;
+      versions: components["schemas"]["TimelineVersionDto"][];
+    };
+    TimelineVersionSnapshotDto: {
+      version: number;
+      /** @enum {string} */
+      kind: "created" | "edit" | "undo" | "redo" | "restore";
+      author: components["schemas"]["TimelineVersionAuthorDto"];
+      /** @description Types of the edit commands, in order. Only an `edit` has any. */
+      commands: string[];
+      /** @description The version that an undo, redo or restore brought back. */
+      sourceVersion: number | null;
+      stateSha256: string;
+      /** Format: date-time */
+      createdAt: string;
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+    };
+    DurationChangeDto: {
+      /** @description Decimal microseconds. */
+      before: string;
+      /** @description Decimal microseconds. */
+      after: string;
+    };
+    FrameSizeDto: {
+      width: number;
+      height: number;
+    };
+    FrameChangeDto: {
+      before: components["schemas"]["FrameSizeDto"];
+      after: components["schemas"]["FrameSizeDto"];
+    };
+    EntityChangesDto: {
+      added: number;
+      removed: number;
+      changed: number;
+    };
+    TimelineDiffDto: {
+      from: number;
+      to: number;
+      durationUs: components["schemas"]["DurationChangeDto"];
+      frame: components["schemas"]["FrameChangeDto"];
+      sources: components["schemas"]["EntityChangesDto"];
+      tracks: components["schemas"]["EntityChangesDto"];
+      clips: components["schemas"]["EntityChangesDto"];
+      transitions: components["schemas"]["EntityChangesDto"];
+      /** @description Timed caption tracks. */
+      captions: components["schemas"]["EntityChangesDto"];
+      audioMixChanged: boolean;
+      fontRolesChanged: boolean;
+    };
+    MoveTimelineDto: {
+      /** @description The current state that the caller sees. */
+      stateSha256: string;
+    };
+    MovedTimelineDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+      /** @description The current version after the change. */
+      version: number;
     };
     LoudnessTargetDto: {
       /** @example -14 */
@@ -4764,6 +4963,225 @@ export interface operations {
             statusCode: 409;
             /** @enum {string} */
             code: "not_undoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_list: {
+    parameters: {
+      query?: {
+        /** @description Only versions below this one. Use the last version of a page for the next page. */
+        before?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineHistoryDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineVersionSnapshotDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_diff: {
+    parameters: {
+      query?: {
+        /** @description The version to compare with. Default: the one before. */
+        from?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineDiffDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_restore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: not_undoable, not_redoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "not_undoable" | "not_redoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_undo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: nothing_to_undo, not_undoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "nothing_to_undo" | "not_undoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_redo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: nothing_to_redo, not_redoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "nothing_to_redo" | "not_redoable";
             message: string;
           };
         };
