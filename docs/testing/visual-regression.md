@@ -68,36 +68,62 @@ once usually have one cause, such as a new Chromium, Remotion, FFmpeg or font ve
 
 ## Update the references
 
-CI only compares. The update command refuses to run there, so a reference changes only through a commit
+The production containers in CI are the only source of references. Another machine smooths text in
+another way even with the same Chromium and fonts, so a local render, with or without Docker, never
+becomes a reference. The update command enforces this: it takes frames only from a folder whose
+`report.json` names a CI run, and it refuses to run in CI. So a reference changes only through a commit
 in a pull request.
 
-1. Get the new frames. Either run the proof locally, which needs Docker:
-
-   ```sh
-   pnpm render:test
-   pnpm render:visual:update
-   ```
-
-   or take them from the artifact of the failed run:
+1. Push the change and let `real production render` fail. Read the differences as above. Stop if one is
+   not intended.
+2. Take the frames from the artifact of that run:
 
    ```sh
    gh run download <run id> --name visual-differences-<sha> --dir .local/visual-differences
    pnpm render:visual:update --from .local/visual-differences
    ```
 
-2. The command rewrites only the references that no longer match, and removes those without a case. Add
-   labels to rewrite just those cases: `pnpm render:visual:update word-captions`.
-3. Look at every changed PNG yourself, then commit them with the change that caused them. Say in the pull
-   request why the picture changed. GitHub shows both versions of a PNG in the diff.
+   This copies `actual.png` byte for byte over the references that no longer match, prints the SHA-256
+   of each and the run, and removes references without a case. Add labels to adopt just those cases:
+   `pnpm render:visual:update --from .local/visual-differences word-captions`.
 
-The reviewer opens each image in the pull request. A reference that changed without an explanation is a
-finding.
+3. Look at every changed PNG yourself, then commit them with the change that caused them. Say in the pull
+   request why the picture changed, and add the run to [Adopted references](#adopted-references). GitHub
+   shows both versions of a PNG in the diff.
+
+The reviewer opens each image in the pull request, and can compare it with the artifact while that
+exists. A reference that changed without an explanation is a finding. The run in `report.json` prevents
+mistakes. It does not prove the origin, because a file can be edited.
 
 ## Add a component or a fixture timeline
 
 Render it in one of the proofs of `pnpm render:test`, add its label and times to `cases`, and name the
 component in `components`. The next CI run fails with "there is no reference frame yet" and uploads
-`actual.png`. Make the reference from it as above. Choose times at which the component is visible.
+`actual.png`. Adopt the reference from it as above. Choose times at which the component is visible.
 Encode a generated source with `-threads 1`, so that its picture does not depend on the number of CPUs.
 Keep the picture small and plain: the two references with noise at 1080 × 1920 are most of the size of
 the folder.
+
+## Adopted references
+
+The first references came from a render outside the containers, with the font settings of the host.
+Its `10-sub-pixel-rgb.conf` turned on LCD subpixel smoothing, which gives glyphs coloured edges. The
+production image smooths in gray. The first CI run therefore failed for the five cases with text listed
+below, and their production frames replaced the references. The same host render without that one file
+gave exactly the pixels of the production frames, so nothing else had changed.
+
+The other 111 cases passed that run and are unchanged. Of these, `fonts-inter`, `fonts-project`,
+`caption-unicode` and `emoji-tofu-control` still have coloured edges, which use up to 64% of their pixel
+limit. Adopt their production frames when they next change.
+
+Artifact `17851005131` (`visual-differences-f488d51d4b591982011c729a724ae046f43fa8d7`) of run
+`51786434786`, 2026-12-25. It is older than the run entry in `report.json`, so its files were copied by
+hand.
+
+| Reference                      | SHA-256                                                            |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `fixture.png`                  | `1e828e0e5a2866747670de4fbc0fefa88e378f8edbe3c415cde9c682d3f9b909` |
+| `title-safe-text.png`          | `7d8c5ee664eb7db40764403706e301604d2956c0cf8e9c8bfd6a97d15e12d255` |
+| `profile-remotion-preview.png` | `1ed943d5652e435ea6c7488c8e8a8dc9d965f4455183b5406c25256dc0ace742` |
+| `fonts-installed.png`          | `86da6a4d9a376bbd467415553312f81beabec673da191369e5391d0a9b6b7e43` |
+| `word-captions.png`            | `75603af09427b8b5b624344bd0d43ee4686dbdfe33bbdc1b523e2cf200829a54` |
