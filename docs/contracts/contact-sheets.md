@@ -58,12 +58,12 @@ A render above 512 MiB (the limit for staged inputs) gets no sheets, with `error
 
 Nearly all of the time is H.264 decoding, on the one CPU of the coordinator. A frame can only be reached from the keyframe before it, and x264 sets one at least every 250 frames, so the cost depends on how many groups of pictures hold a sample.
 
-Measured on 1 CPU with 1 GiB and no swap, FFmpeg 6.1.1, for synthetic 1080p30 renders of 10 minutes at 6 Mbps (about 430 MiB):
+Measured on 1 CPU with 1 GiB and no swap, FFmpeg 6.1.1, for two kinds of synthetic 1080p30 renders of 10 minutes at 6 Mbps (about 430 MiB):
 
 | Cuts | Wall time and CPU seconds | Peak memory of the worker |
 | ---- | ------------------------- | ------------------------- |
-| 1    | 31                        | 119 MiB                   |
-| 10   | 42                        | 115 MiB                   |
+| 1    | 21 to 31                  | 123 MiB                   |
+| 10   | 26 to 42                  | 118 MiB                   |
 | 100  | 71 to 84                  | 122 MiB                   |
 | 300  | 118, or over the limit    | 140 MiB                   |
 
