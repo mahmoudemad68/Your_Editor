@@ -1,5 +1,5 @@
 @startuml schema_database_editing_analysis
-' Physical PostgreSQL schema after apps/api/migrations/0034_timeline_versions.sql, part 3 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0038_timeline_snapshots.sql, part 3 of 4:
 ' editing, rendering proof and media analysis.
 ' Sources: apps/api/migrations/0018_editing_media.sql:23, apps/api/migrations/0018_editing_media.sql:31,
 ' apps/api/migrations/0018_editing_media.sql:47, apps/api/migrations/0019_media_analysis.sql:2,
@@ -8,12 +8,12 @@
 ' apps/api/migrations/0020_analysis_failure_categories.sql:2, apps/api/migrations/0021_analysis_language_metadata.sql:2,
 ' apps/api/migrations/0022_agent_runs.sql:82, apps/api/migrations/0023_agent_planning.sql:51,
 ' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/migrations/0031_reviewed_silence_commands.sql:4,
-' apps/api/migrations/0034_timeline_versions.sql:17
+' apps/api/migrations/0034_timeline_versions.sql:17, apps/api/migrations/0038_timeline_snapshots.sql:9
 ' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml, schema-database-jobs-tools.puml or
 ' schema-database-agent.puml;
 ' only their key is repeated so the foreign keys can be drawn.
 !pragma layout smetana
-title EditAgent PostgreSQL schema after migration 0034: editing and analysis
+title EditAgent PostgreSQL schema after migration 0038: editing and analysis
 hide circle
 
 package "Referenced from the other schema files" {
@@ -123,7 +123,6 @@ package "Editing and rendering" {
     agent_run_id : uuid NULL FK agent_runs(id)
     commands : jsonb NOT NULL DEFAULT '[]'
     summary : jsonb NOT NULL GENERATED from commands
-    snapshot : jsonb NOT NULL
     state_sha256 : text NOT NULL
     undo_version : integer NULL
     redo_version : integer NULL
@@ -141,6 +140,23 @@ package "Editing and rendering" {
     appended by deferred triggers on editing_timelines
     .. migrations ..
     apps/api/migrations/0034_timeline_versions.sql:17
+    apps/api/migrations/0038_timeline_snapshots.sql:23
+  }
+
+  entity "editing_timeline_snapshots" as editing_timeline_snapshots {
+    timeline_id : uuid NOT NULL PK FK editing_timelines(id)
+    state_sha256 : text NOT NULL PK
+    snapshot : jsonb NOT NULL
+    last_version : integer NOT NULL
+    .. notes ..
+    Each distinct state once. A version whose state is not here has expired, so no FK
+    .. indexes ..
+    editing_timeline_snapshots_pkey (timeline_id, state_sha256)
+    .. triggers ..
+    editing_timeline_snapshot_immutable: no change of a state, no DELETE outside retention
+    written and limited by the deferred triggers on editing_timelines
+    .. migrations ..
+    apps/api/migrations/0038_timeline_snapshots.sql:9
   }
 
   entity "editing_output_intents" as editing_output_intents {
@@ -254,6 +270,7 @@ projects_ref ||--o{ editing_silence_commands : project_id
 editing_timelines ||--o{ editing_silence_commands : timeline_id
 users_ref ||--o{ editing_silence_commands : actor_id
 editing_timelines ||--o{ editing_timeline_versions : timeline_id
+editing_timelines ||--o{ editing_timeline_snapshots : timeline_id
 users_ref |o--o{ editing_timeline_versions : actor_id
 agent_runs_ref |o--o{ editing_timeline_versions : agent_run_id
 tool_executions_ref ||--o| editing_output_intents : execution_id

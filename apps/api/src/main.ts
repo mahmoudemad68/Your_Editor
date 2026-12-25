@@ -149,7 +149,7 @@ export async function bootstrap(): Promise<void> {
     timelineSilence: new TimelineSilence(projects, timelines, new PostgresSilenceEdits(pool), () =>
       createUuidV7(Date.now(), randomBytes(10)),
     ),
-    timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool)),
+    timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool), clock),
     agentRuns: new PostgresAgentRuns(pool),
     editor,
     timelineExports: new TimelineExports(projects, editor, renders, objects, (key, ttl) =>

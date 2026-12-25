@@ -12,16 +12,19 @@ import {
 import {
   ApiBody,
   ApiConflictResponse,
+  ApiGoneResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiProperty,
   ApiQuery,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from "@nestjs/swagger";
 import { projectId, uuidV7 } from "@editagent/domain";
 import {
   TIMELINE_HISTORY_PAGE,
+  TIMELINE_MOVES_PER_MINUTE,
   TimelineVersions,
   type TimelineMove,
   type TimelineVersionKind,
@@ -58,6 +61,11 @@ export class TimelineVersionDto {
   })
   sourceVersion!: number | null;
   @ApiProperty({ pattern: HASH }) stateSha256!: string;
+  @ApiProperty({
+    description:
+      "Its timeline is still kept. Otherwise the version cannot be read, compared or restored.",
+  })
+  available!: boolean;
   @ApiProperty({ format: "date-time" }) createdAt!: string;
 }
 export class TimelineVersionSnapshotDto extends TimelineVersionDto {
@@ -126,6 +134,21 @@ const conflict = (...codes: string[]) => ({
     },
   },
 });
+const expired = {
+  description: "The timeline of this version is no longer kept. Nothing was changed.",
+  schema: {
+    type: "object",
+    required: ["statusCode", "code", "message"],
+    properties: {
+      statusCode: { type: "integer", enum: [410] },
+      code: { type: "string", enum: ["version_expired"] },
+      message: { type: "string" },
+    },
+  },
+};
+const limited = {
+  description: `More than ${TIMELINE_MOVES_PER_MINUTE.user} undo, redo and restore requests in a minute by the user, or ${TIMELINE_MOVES_PER_MINUTE.project} in the project. Retry-After has the seconds.`,
+};
 function versionNumber(value: string): number {
   if (!VERSION.test(value)) throw new BadRequestException("Invalid timeline version.");
   return Number(value);
@@ -172,6 +195,7 @@ export class TimelineVersionsController {
   @ApiOperation({ summary: "One version with its timeline." })
   @ApiParam({ name: "version", type: "integer" })
   @ApiOkResponse({ type: TimelineVersionSnapshotDto })
+  @ApiGoneResponse(expired)
   read(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
@@ -192,6 +216,7 @@ export class TimelineVersionsController {
     description: "The version to compare with. Default: the one before.",
   })
   @ApiOkResponse({ type: TimelineDiffDto })
+  @ApiGoneResponse(expired)
   diff(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
@@ -216,6 +241,8 @@ export class TimelineVersionsController {
   @ApiBody({ type: MoveTimelineDto })
   @ApiOkResponse({ type: MovedTimelineDto })
   @ApiConflictResponse(conflict("not_undoable", "not_redoable"))
+  @ApiGoneResponse(expired)
+  @ApiTooManyRequestsResponse(limited)
   restore(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
@@ -236,6 +263,8 @@ export class TimelineVersionsController {
   @ApiBody({ type: MoveTimelineDto })
   @ApiOkResponse({ type: MovedTimelineDto })
   @ApiConflictResponse(conflict("nothing_to_undo", "not_undoable"))
+  @ApiGoneResponse(expired)
+  @ApiTooManyRequestsResponse(limited)
   undo(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
@@ -251,6 +280,8 @@ export class TimelineVersionsController {
   @ApiBody({ type: MoveTimelineDto })
   @ApiOkResponse({ type: MovedTimelineDto })
   @ApiConflictResponse(conflict("nothing_to_redo", "not_redoable"))
+  @ApiGoneResponse(expired)
+  @ApiTooManyRequestsResponse(limited)
   redo(
     @Param("projectId") project: string,
     @Param("timelineId") timeline: string,
