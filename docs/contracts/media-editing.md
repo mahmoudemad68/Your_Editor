@@ -148,9 +148,12 @@ unbounded number of concurrent jobs.
 
 Issue #44's filter-name-only validation is replaced with per-filter allowed options and
 bounded values, including exact admitted legacy US-128 expressions. Protocol-shaped local
-path components fail early, in addition to file-only protocol and network-disabled binary
-controls. New filter capabilities are compiled explicitly into the hardened media binary;
-network protocols/demuxers remain disabled. No shell is introduced.
+path components, including `subfile,` and `scheme,<options>:` forms, fail early, in addition
+to file-only protocol and network-disabled binary controls. The executor accepts a graph only
+through `-af`, `-vf` or `-filter_complex` and refuses every other FFmpeg filter option,
+graph file and lavfi input (see [FFmpeg execution](../media/FFMPEG_AUDIO.md)). New filter
+capabilities are compiled explicitly into the hardened media binary; network
+protocols/demuxers remain disabled. No shell is introduced.
 
 Run `pnpm render:test` for the actual production containers, PostgreSQL, Redis/BullMQ, S3,
 Chromium, FFmpeg and independent host FFprobe/decoded-frame checks. It includes all seven

@@ -15,9 +15,23 @@ there is no client-supplied graph, expression, executable or module. `escapeFilt
 handles filter-option and filtergraph parser layers; it is not shell escaping. No text
 rendering feature is introduced.
 
-Inputs must be controlled absolute local paths without controls or URLs. Their ownership,
-realpath containment and authorization remain the staging adapter's responsibility;
-this library is not an arbitrary-file access API. `-protocol_whitelist file` applies to
+Every graph is checked against a per-filter option policy
+(`packages/media-core/src/ffmpeg-filter-policy.ts`): only the option keys used by the fixed
+recipes, with typed and bounded values. A graph can reach `FfmpegExecutor` only through
+exactly `-af`, `-vf` or `-filter_complex`. The executor refuses, before launch, every other
+way FFmpeg can load one: `-filter`, `-lavfi`, any stream-specifier form such as `-filter:a`
+or `-af:0`, graph files (`-filter_script`, `-filter_complex_script`, `-/option`), and the
+lavfi demuxer with its `-graph`/`-graph_file` options. `-filter_threads` and
+`-filter_complex_threads` stay available. A new argv builder must be added to the corpus in
+`ffmpeg-filter-admission.test.ts`, which runs every builder's output through this policy.
+
+Inputs must be controlled absolute local paths without controls or URLs. No path component
+may read as an FFmpeg protocol: `scheme:`, `scheme,<options>:` or `subfile,` are refused.
+FFmpeg treats a path with a leading slash as a plain file, so this is defence in depth.
+Other punctuation, including a colon after a non-scheme prefix (`16:9.mp4`), is accepted.
+
+Input ownership, realpath containment and authorization remain the staging adapter's
+responsibility; this library is not an arbitrary-file access API. `-protocol_whitelist file` applies to
 input decoding. Only an internally constructed output may use `pipe:1`, and progress uses
 `pipe:3`; neither is a remote input capability. Network protocols, concat/crypto/data
 inputs, raw graphs and caller-controlled output options are absent from the typed API.

@@ -1,14 +1,19 @@
 import path from "node:path";
 import { checkFilterGraph } from "./ffmpeg-filter-policy.js";
 
-/** No URLs, relative paths, option values or control characters at the media boundary. */
+/**
+ * No URLs, relative paths, option values or control characters at the media boundary.
+ * A path component must not read as an FFmpeg protocol: `scheme:`, `scheme,<options>:`
+ * (protocol option block) or `subfile,`, whose option separator may itself be a slash.
+ */
 export function localMediaPath(value: string): string {
   if (
     typeof value !== "string" ||
     !path.isAbsolute(value) ||
     hasUnsafeControl(value) ||
     value.includes("://") ||
-    /(?:^|\/)[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) ||
+    /(?:^|\/)[a-zA-Z][a-zA-Z0-9+.-]*(?:,[^/]*)?:/.test(value) ||
+    /(?:^|\/)subfile,/i.test(value) ||
     value.length > 4096
   )
     throw new Error("A controlled absolute local media path is required.");
