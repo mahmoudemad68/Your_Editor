@@ -31,6 +31,7 @@ import { verifyBlurredReframe, verifyTrackedReframe, verifyTrackedZoom } from ".
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
+import { verifyRenderContainers } from "./isolation-proof.mjs";
 import {
   solidHash,
   verifyGoldenFrames,
@@ -481,6 +482,12 @@ try {
     executorFlags,
     image: "editagent-render-executor:test",
   });
+  const isolation = await verifyRenderContainers({
+    coordinator,
+    coordinatorImage: "editagent-render-coordinator:test",
+    executor,
+  });
+  console.log("US422_RENDER_ISOLATION", JSON.stringify(isolation));
   const script = await readFile(new URL("./proof.cjs", import.meta.url), "utf8");
   async function runProof(step, script) {
     return await new Promise((resolve, reject) => {

@@ -1,7 +1,7 @@
 @startuml deployment
-' Sources: compose.yaml:43, compose.yaml:66, compose.yaml:86, compose.yaml:133, compose.yaml:169, compose.yaml:205,
-' compose.yaml:247, compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388,
-' compose.yaml:411, compose.yaml:432, compose.yaml:465, compose.yaml:560, compose.staging.yaml:1,
+' Sources: compose.yaml:46, compose.yaml:69, compose.yaml:89, compose.yaml:136, compose.yaml:172, compose.yaml:208,
+' compose.yaml:255, compose.yaml:299, compose.yaml:329, compose.yaml:372, compose.yaml:426, compose.yaml:432,
+' compose.yaml:455, compose.yaml:476, compose.yaml:509, compose.yaml:607, compose.staging.yaml:1,
 ' .github/workflows/ci.yml:17, .github/workflows/ci.yml:233, .github/workflows/ci.yml:300, .github/workflows/ci.yml:426,
 ' .github/workflows/e2e.yml:26, .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:152,
 ' .github/workflows/supply-chain.yml:270, .github/workflows/supply-chain.yml:304,
@@ -17,7 +17,8 @@ node "Developer machine" as Dev <<device>> {
   node "Browser" as Client <<executionEnvironment>>
   node "Docker Compose" as Compose <<executionEnvironment>> {
     artifact "web, api" as Apps
-    artifact "media-worker,\nai-worker" as Workers
+    artifact "media-worker\n(network media_control)" as Media
+    artifact "ai-worker\n(network analysis_control)" as AI
     artifact "agent-worker" as Agent
     artifact "render-worker\n(network render_control)" as Render
     artifact "render-executor\n(network_mode: none)" as Executor
@@ -29,11 +30,13 @@ node "User browser" as Visitor <<device>>
 Client -- Apps : HTTP localhost
 Client -- Store : presigned S3, loopback
 Apps -- Data
-Workers -- Data
+Media -- Data
+AI -- Data
 Agent -- Data
 Render -- Data
 Apps -- Store
-Workers -- Store
+Media -- Store
+AI -- Store
 Render -- Store
 Render -- Executor : Unix socket,\ntmpfs scratch
 
@@ -69,7 +72,8 @@ legend bottom left
   required reviewers and self-review prevented, and its secrets.
   The workflow, override and scripts exist. A live staging host and its
   TLS ingress are planned and Owner-gated (docs/release/README.md:20, :30, :40).
-  Local Compose: render-worker joins only the internal render_control
-  network, which postgres, redis and seaweed-s3 also join.
+  Local Compose: media-worker, ai-worker and render-worker each join only
+  their own internal network (media_control, analysis_control and
+  render_control). postgres, redis and seaweed-s3 join all three.
 endlegend
 @enduml

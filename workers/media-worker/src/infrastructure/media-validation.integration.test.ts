@@ -292,7 +292,7 @@ test(
       assert.equal(requests, 0);
       console.log("US127_REAL_WORKER_CANARY_REQUESTS", requests);
       assert.deepEqual(
-        (await readdir(directory)).filter((n) => n.startsWith("editagent-probe-")),
+        (await readdir(directory)).filter((n) => n.startsWith("editagent-")),
         [],
       );
       assert.equal(

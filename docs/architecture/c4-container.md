@@ -89,7 +89,7 @@ Media, render, and AI workers use one shared development object-storage key. Tha
 
 ## Target later hardening
 
-Scoped object keys, presigned access, and least-privilege worker isolation remain later backlog. US-122 owns server-generated object keys and presigned URLs. US-422 owns resource-limited worker containers. Neither control is implemented here, and this page does not mark them complete.
+Scoped object keys and presigned access are outside this diagram. US-122 owns server-generated object keys and presigned URLs. US-422 added the resource-limited worker containers; [worker isolation](../security/worker-isolation.md) describes them.
 
 ## What this diagram does not implement
 
