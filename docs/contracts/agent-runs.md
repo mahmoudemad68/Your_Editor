@@ -53,6 +53,21 @@ broker lease handling. Nonterminal PG rows form the durable admission outbox and
 are rechecked by the worker after Redis outages. Readiness probes PG, Redis and the
 AgentRun table; accepting TCP alone is insufficient.
 
+### Delivery and concurrency
+
+One worker process publishes the pending runs and handles up to four of them at the same time
+(`AGENT_RUN_CONCURRENCY` in `packages/agent-core/src/contracts.ts`). A run keeps its place
+until it ends, including the time that it waits for its render. The value is a constant, not
+an environment setting. `checkedRunConcurrency` refuses to start a consumer whose PostgreSQL
+pool is smaller than twice the concurrency plus two, because a run that asks for its render
+can hold two connections. The isolated qualification runner handles one run at a time.
+
+Runs of one timeline are handled one after the other, oldest first. A later one is published
+only when every earlier one has ended, because its edit would make the earlier render fail
+the check of its output. It takes no place in the worker meanwhile, but its 120-second
+deadline still runs from admission. So a run that is admitted on a timeline during a long
+render can fail with `DEADLINE_EXCEEDED`.
+
 Agent leases last five seconds, with a 250 ms heartbeat during controlled tool
 execution. Every write checks generation, owner, deadline, current membership and
 project deletion. Durable cancellation increments generation and immediately makes

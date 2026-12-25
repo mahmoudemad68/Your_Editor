@@ -20,8 +20,7 @@ async function publish(name: string, value: unknown) {
   await rename(`${file}.tmp`, file);
 }
 
-/** The wizard calls the footage ready when the transcript is complete. The silence measurement is a
- * job of its own and may end later. */
+/** The stored result of the analyzers, once the transcript and the audio section are complete. */
 async function analysis(page: Page, project: string, media: string) {
   const deadline = Date.now() + 60_000;
   for (;;) {
@@ -125,6 +124,8 @@ test("wizard → footage → agent run on the cassette → render → a complian
 
     await enter("source-analysis");
     await expect(check("Speech analysed")).toContainText("Done", { timeout: 180_000 });
+    // Silence is measured by jobs of their own, which may end after the transcript.
+    await expect(check("Silence measured")).toContainText("Done", { timeout: 120_000 });
     await expect(readiness.getByRole("status")).toHaveText("Your footage is ready.");
     const editor = page.getByRole("link", { name: "Open editor", exact: true }),
       mediaId = new URL((await editor.getAttribute("href"))!, page.url()).searchParams.get(

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pool } from "pg";
 import {
+  contentHash,
   editingToolManifests,
   fontRoleToolManifest,
+  reframeToolManifest,
   ToolRegistry,
   type ToolManifest,
 } from "@editagent/tool-sdk";
-import { DEFAULT_FONT_IDS, fontSelection } from "@editagent/domain";
+import { DEFAULT_FONT_IDS, Timeline, fontSelection } from "@editagent/domain";
 import { contextFonts, PostgresAgentContextSource } from "./context-postgres.js";
 import { ContextError } from "./context.js";
 
@@ -122,4 +124,69 @@ test("a saved selection removes every other font, default fonts too", () => {
   assert.deepEqual(ids(["inter", ticked.id]), [ticked.id, "inter"]);
   assert.deepEqual(ids([ticked.id]), [ticked.id]);
   assert.deepEqual(ids([]), []);
+});
+
+test("US-410: the snapshot of a run holds only the pinned tools that its level allows", async () => {
+  const uuid = (n: number) => `019a0000-0000-7000-8000-${String(n).padStart(12, "0")}`,
+    [actorId, projectId, runId, timelineId] = [uuid(1), uuid(2), uuid(3), uuid(4)] as const;
+  const snapshot = Timeline.restore({
+      id: timelineId,
+      projectId,
+      createdAt: "0",
+      composition: {
+        width: 320,
+        height: 180,
+        frameRate: { numerator: "25", denominator: "1" },
+        durationUs: "1000000",
+      },
+      sources: [],
+      tracks: [],
+    }).toSnapshot(),
+    sourceSha256 = contentHash(snapshot);
+  // One answer for each query of a run whose owner still has access. No row decides about a tool.
+  const query = async (sql: string) => {
+    const rows = sql.includes("FROM agent_runs")
+      ? [
+          {
+            source_timeline_id: timelineId,
+            source_sha256: sourceSha256,
+            source_snapshot: snapshot,
+          },
+        ]
+      : sql.includes("m.role")
+        ? [{ role: "owner" }]
+        : sql.startsWith("SELECT p.id FROM projects")
+          ? [{ id: projectId }]
+          : [];
+    return { rows, rowCount: rows.length };
+  };
+  const pool = { connect: async () => ({ query, release() {} }) } as unknown as Pool;
+  const manifests = [
+    ...editingToolManifests().filter((m) => m.name === "editing.trim-video"),
+    reframeToolManifest(),
+    fontRoleToolManifest(),
+  ];
+  const source = new PostgresAgentContextSource(pool, registry(manifests), {
+    ...policy(manifests),
+    creativity: ["conservative", "balanced", "creative"],
+  });
+  const visible = (creativity: "conservative" | "balanced" | "creative") =>
+    source.withSnapshot(
+      {
+        actorId,
+        projectId,
+        runId,
+        expectedSourceSha256: sourceSha256,
+        prompt: { id: "agent-plan", version: "1.0.0" },
+        creator: { request: "trim", preferences: "", creativity },
+        budget: { contextWindow: 32768, responseMargin: 1024, toolMargin: 1024 },
+      },
+      (s) => s.tools.map((t) => t.name),
+    );
+  assert.deepEqual(await visible("conservative"), ["editing.trim-video"]);
+  for (const level of ["balanced", "creative"] as const)
+    assert.deepEqual(
+      await visible(level),
+      manifests.map((m) => m.name),
+    );
 });

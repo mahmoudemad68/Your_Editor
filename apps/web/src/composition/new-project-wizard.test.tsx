@@ -76,7 +76,34 @@ async function fill() {
   await step(3);
 }
 const created = { createProject: async () => ({ ok: true as const, data: liveProject() }) };
-const analysed = async () => ({ ok: true as const, data: analysisFixture("1.2.0") });
+type Section = "completed" | "pending" | "failed";
+/** An analysis document. `unmeasured` is a completed audio section that says nothing on silence. */
+function analysisDocument(transcript: Section, audio: Section | "unmeasured") {
+  const document = analysisFixture("1.2.0");
+  const { provenance } = document.sections.transcript;
+  const pending = { status: "not_available" };
+  const failed = document.sections.audio;
+  const completed = {
+    status: "completed",
+    data: {
+      loudness: { integratedLufs: -20, truePeakDbtp: -3 },
+      ...(audio === "completed" ? { silence: [{ startUs: "1000000", endUs: "1500000" }] } : {}),
+    },
+    provenance,
+  };
+  return {
+    ...document,
+    sections: {
+      ...document.sections,
+      transcript: { completed: document.sections.transcript, pending, failed }[transcript],
+      audio: { completed, unmeasured: completed, pending, failed }[audio],
+    },
+  };
+}
+const analysed = async () => ({
+  ok: true as const,
+  data: analysisDocument("completed", "completed"),
+});
 const library = (...videos: ReturnType<typeof readyVideo>[]): Pick<LiveTransports, "media"> => ({
   media: {
     ...liveTransports().media,
@@ -655,4 +682,168 @@ test("the planner state is localized in Arabic", async () => {
   open(liveTransports(), { language: "ar" });
   await screen.findByText(ar.plannerTitle);
   assert.ok(screen.getByText(ar.plannerBody));
+});
+
+/** Opens the footage step of a saved project whose analysis the test controls. */
+function openFootage(language: "en" | "ar" = "en", videos = [readyVideo({ id: ANALYSIS_MEDIA })]) {
+  window.localStorage.setItem(
+    draftKey(USER),
+    JSON.stringify({
+      step: 3,
+      name: "Launch",
+      prompt: PROMPT,
+      brief: { platform: "reels", aspectRatio: "9:16", durationSeconds: 30 },
+      projectId: RUN_PROJECT,
+    }),
+  );
+  const text = messagesFor(language).newProject;
+  const requests: AgentPromptRequest[] = [];
+  const events = new Set<Parameters<LiveTransports["jobEvents"]["subscribe"]>[1]>();
+  let analysis: LiveTransports["loadAnalysis"] = async () => ({
+    ok: false,
+    status: 404,
+    message: "not found",
+  });
+  const paths = open(
+    liveTransports({
+      ...library(...videos),
+      loadAnalysis: (...args) => analysis(...args),
+      jobEvents: {
+        subscribe(_project, listener) {
+          events.add(listener);
+          return () => void events.delete(listener);
+        },
+      },
+    }),
+    { agent: planner(requests), language },
+  );
+  const row = (check: keyof typeof text.checks) =>
+    screen.getByText(text.checks[check]).parentElement?.textContent;
+  return {
+    text,
+    paths,
+    requests,
+    /** Changes the answer without an event, as a finished analysis job does. */
+    answer: (next: LiveTransports["loadAnalysis"]) => void (analysis = next),
+    async change(next: LiveTransports["loadAnalysis"]) {
+      analysis = next;
+      await act(async () => {
+        for (const listener of events) listener.event({ kind: "state" } as never);
+      });
+    },
+    start: () => screen.getByRole("button", { name: text.startRun }),
+    rows: (
+      analysisStatus: keyof typeof text.checkStatus,
+      silenceStatus: keyof typeof text.checkStatus,
+    ) => {
+      assert.equal(row("analysis"), text.checks.analysis + text.checkStatus[analysisStatus]);
+      assert.equal(row("silence"), text.checks.silence + text.checkStatus[silenceStatus]);
+    },
+  };
+}
+const answers =
+  (...sections: Parameters<typeof analysisDocument>): LiveTransports["loadAnalysis"] =>
+  async () => ({ ok: true, data: analysisDocument(...sections) });
+
+for (const language of ["en", "ar"] as const)
+  for (const [audio, status, message] of [
+    ["completed", "done", "ready"],
+    ["failed", "unavailable", "readyWithoutSilence"],
+    ["unmeasured", "unavailable", "readyWithoutSilence"],
+  ] as const)
+    test(`a transcript that completes first waits for the silence: ${audio} (${language})`, async () => {
+      const view = openFootage(language);
+      const { text } = view;
+      await screen.findByText(text.waitingAnalysis);
+      view.rows("working", "working");
+
+      await view.change(answers("completed", "pending"));
+      await waitFor(() => view.rows("done", "working"));
+      assert.ok(screen.getByText(text.waitingAnalysis));
+      assert.equal(view.start().getAttribute("aria-disabled"), "true");
+      fireEvent.click(view.start());
+      await act(async () => undefined);
+      assert.equal(view.requests.length, 0, "no run without a final silence state");
+
+      await view.change(answers("completed", audio));
+      const announced = await screen.findByText(text[message]);
+      assert.equal(announced.getAttribute("role"), "status");
+      view.rows("done", status);
+      assert.equal(screen.queryByRole("alert"), null);
+      assert.equal(screen.queryByRole("link", { name: text.openMedia }), null);
+      assert.equal(view.start().getAttribute("aria-disabled"), null);
+      fireEvent.click(view.start());
+      await waitFor(() =>
+        assert.deepEqual(view.paths, [`/projects/${RUN_PROJECT}/runs/${RUN_ID}`]),
+      );
+      assert.equal(view.requests.length, 1);
+    });
+
+for (const audio of ["completed", "failed"] as const)
+  test(`silence that ends first (${audio}) still waits for the transcript`, async () => {
+    const view = openFootage();
+    await view.change(answers("pending", audio));
+    await waitFor(() => view.rows("working", audio === "completed" ? "done" : "unavailable"));
+    assert.ok(screen.getByText(copy.waitingAnalysis));
+    assert.equal(view.start().getAttribute("aria-disabled"), "true");
+    await view.change(answers("completed", audio));
+    await screen.findByText(audio === "completed" ? copy.ready : copy.readyWithoutSilence);
+  });
+
+for (const [audio, status] of [
+  ["pending", "working"],
+  ["completed", "done"],
+  ["failed", "unavailable"],
+] as const)
+  test(`a failed transcript blocks the start whatever the silence says (${audio})`, async () => {
+    const view = openFootage();
+    await view.change(answers("failed", audio));
+    await screen.findByText(copy.mediaFailed);
+    view.rows("failed", status);
+    assert.ok(screen.getByRole("link", { name: copy.openMedia }));
+    assert.equal(view.start().getAttribute("aria-disabled"), "true");
+  });
+
+test("a failed read keeps the known state while the silence is pending", async () => {
+  const view = openFootage();
+  await view.change(answers("completed", "pending"));
+  await waitFor(() => view.rows("done", "working"));
+  await view.change(async () => ({ ok: false, status: 503, message: "offline" }));
+  await screen.findByText(copy.readinessFailed);
+  view.rows("done", "working");
+  assert.equal(view.start().getAttribute("aria-disabled"), "true");
+  await view.change(answers("completed", "completed"));
+  await screen.findByText(copy.ready);
+  assert.equal(screen.queryByText(copy.readinessFailed), null);
+});
+
+test("without job events the poll finds the end of the silence analysis, and of a retry", async () => {
+  const view = openFootage();
+  await view.change(answers("completed", "pending"));
+  await waitFor(() => view.rows("done", "working"));
+  view.answer(answers("completed", "failed"));
+  await screen.findByText(copy.readyWithoutSilence, {}, { timeout: 10_000 });
+  view.answer(answers("completed", "completed"));
+  await screen.findByText(copy.ready, {}, { timeout: 10_000 });
+  view.rows("done", "done");
+});
+
+test("a silence analysis that runs again makes the footage wait again", async () => {
+  const view = openFootage();
+  await view.change(answers("completed", "failed"));
+  await screen.findByText(copy.readyWithoutSilence);
+  await view.change(answers("completed", "pending"));
+  await screen.findByText(copy.waitingAnalysis);
+  assert.equal(view.start().getAttribute("aria-disabled"), "true");
+});
+
+test("another video does not inherit the silence state of the first one", async () => {
+  const other = readyVideo({ id: RUN_TIMELINE, displayFilename: "other.mp4" });
+  const view = openFootage("en", [readyVideo({ id: ANALYSIS_MEDIA }), other]);
+  await view.change(answers("completed", "completed"));
+  await screen.findByText(copy.ready);
+  view.answer(() => new Promise(() => undefined));
+  fireEvent.change(screen.getByLabelText(copy.sourceLabel), { target: { value: RUN_TIMELINE } });
+  view.rows("waiting", "waiting");
+  assert.equal(view.start().getAttribute("aria-disabled"), "true");
 });

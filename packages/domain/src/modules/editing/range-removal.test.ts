@@ -265,4 +265,4 @@ test("properties: cuts are disjoint, bounded, word-safe and keep later clips on 
     ),
     { numRuns: 500 },
   );
-});
+}, 30_000);

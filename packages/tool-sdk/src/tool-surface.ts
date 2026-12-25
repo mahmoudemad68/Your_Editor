@@ -188,7 +188,7 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
-    "editing.add-music@1.0.0",
+    "editing.add-music@2.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],
       mutating: true,
@@ -205,7 +205,7 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
-    "editing.mix-audio@1.0.0",
+    "editing.mix-audio@2.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],
       mutating: true,

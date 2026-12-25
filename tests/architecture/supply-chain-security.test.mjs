@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,6 +26,13 @@ function read(relativePath) {
 
 function run(command, args, options = {}) {
   return spawnSync(command, args, { encoding: "utf8", ...options });
+}
+
+// t.after also runs when the test fails.
+function temporaryDirectory(t, prefix) {
+  const directory = mkdtempSync(path.join(tmpdir(), prefix));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
 }
 
 test("all compose images and the MinIO test image are the scan matrix", () => {
@@ -109,8 +117,8 @@ test("dependabot only watches directories that exist", () => {
   }
 });
 
-test("a vulnerability ignore file stops the scan before a tool runs", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-ignore-"));
+test("a vulnerability ignore file stops the scan before a tool runs", (t) => {
+  const directory = temporaryDirectory(t, "editagent-ignore-");
   writeFileSync(path.join(directory, ".trivyignore"), "CVE-2020-0001\n");
   const result = run(
     path.join(root, "infra/scripts/supply-chain-scan-image.sh"),
@@ -123,7 +131,7 @@ test("a vulnerability ignore file stops the scan before a tool runs", () => {
   assert.match(result.stderr, /vulnerability ignore file is not allowed/);
 });
 
-test("the security gate rejects a missing or failed scan and accepts a complete pass", () => {
+test("the security gate rejects a missing or failed scan and accepts a complete pass", (t) => {
   const required = execFileSync(path.join(root, "infra/scripts/supply-chain-required-scans.sh"), {
     encoding: "utf8",
   })
@@ -144,7 +152,7 @@ test("the security gate rejects a missing or failed scan and accepts a complete 
     "dependencies",
   ]);
   const gate = path.join(root, "infra/scripts/supply-chain-security-gate.sh");
-  const missing = mkdtempSync(path.join(tmpdir(), "editagent-scans-"));
+  const missing = temporaryDirectory(t, "editagent-scans-");
   for (const service of required.slice(0, -1)) {
     writeFileSync(path.join(missing, service), "pass\n");
   }
@@ -152,7 +160,7 @@ test("the security gate rejects a missing or failed scan and accepts a complete 
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /dependencies/);
 
-  const failed = mkdtempSync(path.join(tmpdir(), "editagent-scans-"));
+  const failed = temporaryDirectory(t, "editagent-scans-");
   for (const service of required) {
     writeFileSync(path.join(failed, service), service === "seaweedfs" ? "fail\n" : "pass\n");
   }
@@ -160,7 +168,7 @@ test("the security gate rejects a missing or failed scan and accepts a complete 
   assert.notEqual(failedResult.status, 0);
   assert.match(failedResult.stderr, /seaweedfs/);
 
-  const passed = mkdtempSync(path.join(tmpdir(), "editagent-scans-"));
+  const passed = temporaryDirectory(t, "editagent-scans-");
   for (const service of required) {
     writeFileSync(path.join(passed, service), "pass\n");
   }
@@ -169,9 +177,9 @@ test("the security gate rejects a missing or failed scan and accepts a complete 
   assert.match(passedResult.stdout, /supply-chain security gate passed/);
 });
 
-test("node and Python reports keep high findings and fail on critical ones", () => {
+test("node and Python reports keep high findings and fail on critical ones", (t) => {
   const nodeReport = path.join(root, "infra/scripts/node-audit-report.py");
-  const highFile = path.join(mkdtempSync(path.join(tmpdir(), "editagent-node-")), "audit.json");
+  const highFile = path.join(temporaryDirectory(t, "editagent-node-"), "audit.json");
   writeFileSync(
     highFile,
     JSON.stringify({
@@ -190,7 +198,7 @@ test("node and Python reports keep high findings and fail on critical ones", () 
   assert.match(high.stdout, /HIGH Node vulnerabilities/);
   assert.match(high.stdout, /CVE-2026-1000/);
 
-  const criticalFile = path.join(mkdtempSync(path.join(tmpdir(), "editagent-node-")), "audit.json");
+  const criticalFile = path.join(temporaryDirectory(t, "editagent-node-"), "audit.json");
   writeFileSync(
     criticalFile,
     JSON.stringify({
@@ -208,21 +216,21 @@ test("node and Python reports keep high findings and fail on critical ones", () 
 
   const unknown = run("python3", [
     nodeReport,
-    writeJson(mkdtempSync(path.join(tmpdir(), "editagent-node-")), { unexpected: true }),
+    writeJson(temporaryDirectory(t, "editagent-node-"), { unexpected: true }),
   ]);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /not recognized/);
 
-  const highPython = pythonAudit("HIGH");
+  const highPython = pythonAudit(t, "HIGH");
   assert.equal(highPython.status, 0, highPython.stderr);
   assert.match(highPython.stdout, /High Python vulnerabilities/);
-  const criticalPython = pythonAudit("CRITICAL");
+  const criticalPython = pythonAudit(t, "CRITICAL");
   assert.equal(criticalPython.status, 1);
   assert.match(criticalPython.stdout, /Critical Python vulnerabilities/);
 });
 
-test("Trivy findings are printed for high and critical rows", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-trivy-"));
+test("Trivy findings are printed for high and critical rows", (t) => {
+  const directory = temporaryDirectory(t, "editagent-trivy-");
   writeFileSync(
     path.join(directory, "trivy-api.json"),
     JSON.stringify({
@@ -266,19 +274,20 @@ test("Trivy findings are printed for high and critical rows", () => {
   assert.match(result.stdout, /critical=1 high=1/);
 });
 
-test("a CVSS 4.0 critical vector fails and an unscored finding cannot pass", () => {
+test("a CVSS 4.0 critical vector fails and an unscored finding cannot pass", (t) => {
   const critical = pythonAuditVector(
+    t,
     "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
     "CVSS_V4",
   );
   assert.equal(critical.status, 1);
   assert.match(critical.stdout, /Critical Python vulnerabilities/);
 
-  const missing = pythonAuditDocument({ id: "PYSEC-2026-1" });
+  const missing = pythonAuditDocument(t, { id: "PYSEC-2026-1" });
   assert.equal(missing.status, 1);
   assert.match(missing.stdout, /no severity/);
 
-  const broken = pythonAuditDocument({
+  const broken = pythonAuditDocument(t, {
     id: "PYSEC-2026-2",
     severity: [{ type: "CVSS_V4", score: "CVSS:4.0/AV:N" }],
   });
@@ -286,12 +295,12 @@ test("a CVSS 4.0 critical vector fails and an unscored finding cannot pass", () 
   assert.match(broken.stdout, /Unparseable Python vulnerability severities/);
 });
 
-test("repository Trivy configuration cannot hide a critical finding", () => {
+test("repository Trivy configuration cannot hide a critical finding", (t) => {
   for (const config of [
     "vulnerability:\n  ignore-unfixed: true\n",
     "ignorefile: custom.trivyignore\n",
   ]) {
-    const directory = mkdtempSync(path.join(tmpdir(), "editagent-trivy-config-"));
+    const directory = temporaryDirectory(t, "editagent-trivy-config-");
     writeFileSync(path.join(directory, "trivy.yaml"), config);
     writeFileSync(path.join(directory, "custom.trivyignore"), "CVE-2026-9999\n");
     const bin = path.join(directory, "bin");
@@ -353,8 +362,8 @@ exit 0
   }
 });
 
-test("a placeholder allowlist does not hide another secret on the same line", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-gitleaks-"));
+test("a placeholder allowlist does not hide another secret on the same line", (t) => {
+  const directory = temporaryDirectory(t, "editagent-gitleaks-");
   const secret = ["xoxb-123456789012", "-1234567890123", "-abcdefghijklmnopqrstuvwx"].join("");
   writeFileSync(path.join(directory, "placeholder.txt"), "password=editagent-dev-password\n");
   writeFileSync(
@@ -362,7 +371,7 @@ test("a placeholder allowlist does not hide another secret on the same line", ()
     `password=editagent-dev-password slack=${secret}\n`,
   );
   const config = path.join(root, ".gitleaks.toml");
-  const gitleaks = gitleaksCommand();
+  const gitleaks = gitleaksCommand(t);
   const placeholder = run(
     gitleaks,
     [
@@ -393,10 +402,10 @@ test("a placeholder allowlist does not hide another secret on the same line", ()
   assert.equal(mixed.status, 1, spawnText(mixed));
 });
 
-test("the six reviewed secret exceptions preserve positive-control detection", () => {
+test("the six reviewed secret exceptions preserve positive-control detection", (t) => {
   const result = run("python3", [
     path.join(root, "infra/scripts/test-secret-exceptions.py"),
-    gitleaksCommand(),
+    gitleaksCommand(t),
   ]);
   assert.equal(result.status, 0, spawnText(result));
   assert.match(result.stdout, /SECRET_EXCEPTION_CONTROLS PASS/);
@@ -433,7 +442,7 @@ test("the Python audit includes locked development dependencies", () => {
   }
 });
 
-test("scanner archives are pinned and are not extracted before a checksum", () => {
+test("scanner archives are pinned and are not extracted before a checksum", (t) => {
   const script = read("infra/scripts/install-supply-chain-tools.sh");
   assert.equal(/curl[^\n]*\|[^\n]*tar/.test(script), false);
   for (const pin of [
@@ -447,10 +456,7 @@ test("scanner archives are pinned and are not extracted before a checksum", () =
     assert.equal(script.includes(pin), true, pin);
   }
   const installer = path.join(root, "infra/scripts/install-supply-chain-tools.sh");
-  const corrupted = path.join(
-    mkdtempSync(path.join(tmpdir(), "editagent-archive-")),
-    "corrupt.tar.gz",
-  );
+  const corrupted = path.join(temporaryDirectory(t, "editagent-archive-"), "corrupt.tar.gz");
   writeFileSync(corrupted, "this is not the gitleaks release archive\n");
   const rejected = run(installer, [
     "--verify-archive",
@@ -468,7 +474,7 @@ test("scanner archives are pinned and are not extracted before a checksum", () =
   assert.notEqual(missing.status, 0);
   assert.match(spawnText(missing), /missing archive: trivy_0.75.0_Linux-64bit.tar.gz/);
 
-  const emptyDir = mkdtempSync(path.join(tmpdir(), "editagent-empty-archive-"));
+  const emptyDir = temporaryDirectory(t, "editagent-empty-archive-");
   const emptyArchive = path.join(emptyDir, "empty.tar.gz");
   writeFileSync(emptyArchive, "");
   const empty = run(installer, [
@@ -480,8 +486,8 @@ test("scanner archives are pinned and are not extracted before a checksum", () =
   assert.match(spawnText(empty), /empty archive: syft_1.54.0_linux_amd64.tar.gz/);
 });
 
-test("a corrupted scanner archive is rejected before tar runs", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-scanner-install-"));
+test("a corrupted scanner archive is rejected before tar runs", (t) => {
+  const directory = temporaryDirectory(t, "editagent-scanner-install-");
   const bin = path.join(directory, "bin");
   const marker = path.join(directory, "tar-ran");
   const fakeBin = path.join(directory, "fake-bin");
@@ -494,6 +500,8 @@ test("a corrupted scanner archive is rejected before tar runs", () => {
     env: {
       ...process.env,
       PATH: `${fakeBin}:/usr/bin:/bin`,
+      // The installer leaves its mktemp directory behind on a checksum mismatch.
+      TMPDIR: directory,
       SUPPLY_CHAIN_BIN: bin,
       SUPPLY_CHAIN_URL_GITLEAKS: `file://${corrupted}`,
     },
@@ -504,8 +512,8 @@ test("a corrupted scanner archive is rejected before tar runs", () => {
   assert.equal(existsSync(path.join(bin, "gitleaks")), false);
 });
 
-test("a preinstalled scanner with the wrong version is rejected", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-scanner-version-"));
+test("a preinstalled scanner with the wrong version is rejected", (t) => {
+  const directory = temporaryDirectory(t, "editagent-scanner-version-");
   const fakeBin = path.join(directory, "path");
   const dest = path.join(directory, "dest");
   const marker = path.join(directory, "curl-ran");
@@ -531,8 +539,8 @@ test("a preinstalled scanner with the wrong version is rejected", () => {
   assert.equal(existsSync(path.join(dest, "gitleaks")), false);
 });
 
-test("a preinstalled scanner at the pinned version is kept", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-scanner-match-"));
+test("a preinstalled scanner at the pinned version is kept", (t) => {
+  const directory = temporaryDirectory(t, "editagent-scanner-match-");
   const fakeBin = path.join(directory, "path");
   const dest = path.join(directory, "dest");
   const marker = path.join(directory, "curl-ran");
@@ -579,7 +587,7 @@ test("media-worker FFmpeg is built without libxml2 or MPEG-DASH", () => {
   assert.match(workflow, /verify-media-ffmpeg\.sh/);
 });
 
-test("redis rejects OpenSSL older than the patched revision", () => {
+test("redis rejects OpenSSL older than the patched revision", (t) => {
   const dockerfile = read("infra/redis/Dockerfile");
   const script = read("infra/redis/require-openssl.sh");
   assert.equal(dockerfile.includes("libcrypto3="), false);
@@ -591,7 +599,7 @@ test("redis rejects OpenSSL older than the patched revision", () => {
   assert.match(dockerfile, /require-openssl\.sh 3\.5\.9-r0/);
   assert.match(script, /apk version -t/);
 
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-openssl-"));
+  const directory = temporaryDirectory(t, "editagent-openssl-");
   const fakeBin = path.join(directory, "bin");
   mkdirSync(fakeBin);
   writeFileSync(
@@ -641,19 +649,23 @@ function spawnText(result) {
   return `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`;
 }
 
-function gitleaksCommand() {
+function gitleaksCommand(t) {
   const found = run("gitleaks", ["version"]);
   if (found.status === 0) {
     return "gitleaks";
   }
-  const bin = mkdtempSync(path.join(tmpdir(), "editagent-gitleaks-bin-"));
+  const bin = temporaryDirectory(t, "editagent-gitleaks-bin-");
   const install = run(
     path.join(root, "infra/scripts/install-supply-chain-tools.sh"),
     ["gitleaks"],
     {
+      // A stalled download must fail here: the runner's 12 minute file limit kills
+      // the process, and then no cleanup runs. Two tests install gitleaks.
+      timeout: 240_000,
       env: {
         ...process.env,
         SUPPLY_CHAIN_BIN: bin,
+        TMPDIR: bin,
         PATH: "/usr/bin:/bin",
       },
     },
@@ -668,15 +680,15 @@ function writeJson(directory, value) {
   return file;
 }
 
-function pythonAuditVector(vector, type) {
-  return pythonAuditDocument({
+function pythonAuditVector(t, vector, type) {
+  return pythonAuditDocument(t, {
     id: "CVE-2026-4000",
     severity: [{ type, score: vector }],
   });
 }
 
-function pythonAuditDocument(document) {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-python-"));
+function pythonAuditDocument(t, document) {
+  const directory = temporaryDirectory(t, "editagent-python-");
   writeFileSync(path.join(directory, `${document.id}.json`), JSON.stringify(document));
   const report = path.join(directory, "report.json");
   writeFileSync(
@@ -690,8 +702,8 @@ function pythonAuditDocument(document) {
   });
 }
 
-function pythonAudit(severity) {
-  const directory = mkdtempSync(path.join(tmpdir(), "editagent-python-"));
+function pythonAudit(t, severity) {
+  const directory = temporaryDirectory(t, "editagent-python-");
   const vector =
     severity === "CRITICAL"
       ? "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"

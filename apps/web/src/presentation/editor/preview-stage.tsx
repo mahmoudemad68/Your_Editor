@@ -37,6 +37,12 @@ import { DemoEffectOverlay } from "./panels/demo-preview";
 
 export type PreviewView = "composition" | "source";
 
+/** Timeline time [from, to) that a range preview plays. */
+export interface PlaybackRange {
+  from: bigint;
+  to: bigint;
+}
+
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
@@ -45,6 +51,8 @@ export interface PlaybackHandle {
    * needed. False when the source cannot be loaded; the stage then shows why.
    */
   playRange(from: bigint, to: bigint): Promise<boolean>;
+  /** Stops a range preview, also while its source still loads. Other playback goes on. */
+  stopRange(): void;
 }
 
 function TransportTime({
@@ -89,6 +97,7 @@ export function PreviewStage({
   projectId,
   media,
   handle,
+  onRangeChange,
 }: {
   mode: "live" | "demo";
   clock: PreviewClock;
@@ -107,6 +116,8 @@ export function PreviewStage({
   projectId: string;
   media: MediaLibraryApi | null;
   handle?: Ref<PlaybackHandle>;
+  /** The range preview that plays or waits for its source, or null once it ended. Must be stable. */
+  onRangeChange?: (range: PlaybackRange | null) => void;
 }) {
   const copyText = useEditorCopy();
   const [view, setView] = useState<PreviewView>(mode === "demo" ? "composition" : "source");
@@ -122,8 +133,8 @@ export function PreviewStage({
   const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
-  // Where a range preview stops. Any other seek, step or play/pause ends the range.
-  const rangeEnd = useRef<bigint | null>(null);
+  // The range preview, if any. Any other seek, step or play/pause ends it.
+  const range = useRef<PlaybackRange | null>(null);
   const playWhenLoaded = useRef(false);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
@@ -134,6 +145,7 @@ export function PreviewStage({
   // The loaded source belongs to one clip; selecting another clip unloads it.
   useEffect(() => {
     if (source && clip?.id !== source.clipId) {
+      stopRange();
       setSource(null);
       setSourceState("idle");
     }
@@ -150,16 +162,15 @@ export function PreviewStage({
       if (usingVideo && element) {
         const sourceUs = BigInt(Math.round(element.currentTime * 1_000_000));
         const at = clipFrom + (sourceUs > clipIn ? sourceUs - clipIn : 0n);
-        const stop = rangeEnd.current;
-        if (stop !== null && at >= stop) {
-          rangeEnd.current = null;
+        const stop = range.current?.to;
+        if (stop !== undefined && at >= stop) {
           element.pause();
           clock.publish(stop);
           setPlaying(false);
           return;
         }
         if (sourceUs >= clipOut || element.ended) {
-          if (loop) {
+          if (loop && !range.current) {
             element.currentTime = Number(clipIn) / 1_000_000;
             clock.publish(clipFrom);
           } else {
@@ -206,6 +217,12 @@ export function PreviewStage({
 
   useEffect(() => clock.onSeek(endRange), [clock]);
 
+  // However playback stopped, the range is over, unless it still waits for its source.
+  useEffect(() => {
+    if (!playing && !playWhenLoaded.current) endRange();
+  }, [playing]);
+  useEffect(() => endRange, []);
+
   useEffect(() => {
     const element = video.current;
     if (!element) return;
@@ -213,9 +230,20 @@ export function PreviewStage({
     element.muted = muted || laneMuted;
   }, [volume, muted, laneMuted, usingVideo]);
 
+  function setRange(next: PlaybackRange | null) {
+    range.current = next;
+    onRangeChange?.(next);
+  }
+
   function endRange() {
-    rangeEnd.current = null;
     playWhenLoaded.current = false;
+    if (range.current) setRange(null);
+  }
+
+  function stopRange() {
+    if (!range.current) return;
+    endRange();
+    setPlaying(false);
   }
 
   function stepFrames(frames: number) {
@@ -232,7 +260,7 @@ export function PreviewStage({
 
   async function playRange(from: bigint, to: bigint) {
     clock.seek(from);
-    rangeEnd.current = to;
+    setRange({ from, to });
     if (usingVideo && video.current?.readyState) {
       setPlaying(true);
       return true;
@@ -244,7 +272,7 @@ export function PreviewStage({
     return false;
   }
 
-  useImperativeHandle(handle, () => ({ toggle, stepFrames, playRange }));
+  useImperativeHandle(handle, () => ({ toggle, stepFrames, playRange, stopRange }));
 
   async function loadSource(): Promise<boolean> {
     if (!media || !clip?.sourceId) return false;
