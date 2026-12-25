@@ -1,5 +1,6 @@
 import {
   isCreativityLevel,
+  requireInputForLevel,
   requireToolForLevel,
   type CreativityLevel,
 } from "./creativity-policy.js";
@@ -27,6 +28,8 @@ export const RUN_PERMISSIONS = Object.freeze({
   "media.read": Object.freeze(["project.read", "asset.read", "analysis.read"] as const),
   "project.write": Object.freeze(["project.read", "timeline.propose"] as const),
   render: Object.freeze(["project.read", "asset.read", "render.create"] as const),
+  // US-409. Apart from project.write, so a run that edits does not also decide the style of later runs.
+  "memory.write": Object.freeze(["project.read", "memory.write"] as const),
 });
 export type RunPermission = keyof typeof RUN_PERMISSIONS;
 
@@ -138,6 +141,7 @@ export class RunToolGuard {
       if (Buffer.byteLength(canonicalJson(call.input)) > MAX_RUN_ARGUMENT_BYTES)
         throw new ToolError("invalid_input", "input: exceeds the run argument limit");
       const input = this.registry.validate(tool, "input", call.input);
+      requireInputForLevel(this.grant.creativity, call.name, input);
       await withAbort(this.authority.authorize(call, tool.manifest.permissions), signal);
       await this.requireReferences(tool, call, input, signal);
       signal.throwIfAborted();

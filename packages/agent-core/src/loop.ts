@@ -10,6 +10,8 @@ import {
   type ToolCall,
   type ToolAuthority,
   type ToolRejection,
+  type MemoryDeviation,
+  MEMORY_TOOL,
   type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
 import {
@@ -30,7 +32,7 @@ import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contr
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
 import { creativityPrompt, packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
-import { executeAgentTool } from "./runtime.js";
+import { executeAgentTool, recordStyleDecision } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
 import {
   decideHighlights,
@@ -59,7 +61,8 @@ import {
   validateShortFormResult,
   ShortFormRefused,
   nextShortFormStep,
-  shortFormCaptionStyle,
+  shortFormCaptions,
+  shortFormDecisions,
   type ShortFormRefusal,
   type ShortFormSkip,
 } from "./short-form.js";
@@ -109,6 +112,10 @@ export interface ControlledLoopDependencies {
   onShortFormRefused?: (refusal: ShortFormRefusal) => void;
   /** Each stage that a short-form run leaves out, with the reason. The run view holds them too. */
   onStageSkipped?: (skip: ShortFormSkip) => void;
+  /** Where a step left the remembered style of the project. The values are closed style values. */
+  onMemoryDeviation?: (
+    deviation: MemoryDeviation & { readonly runId: string; readonly projectId: string },
+  ) => void;
   /** How long the run waits for its render, apart from the deadline of the other phases. */
   renderBudgetMs?: number;
 }
@@ -569,7 +576,7 @@ export async function runControlledAgentLoop(
         pinned = pinnedAnalysis(context, assetId);
       transcript ??= await readTranscript(deps, guard, assetId, pinned, signal);
       const style = p.steps.some((s) => s.id === "captions")
-        ? shortFormCaptionStyle(p.output)
+        ? shortFormCaptions(p.output, context)
         : null;
       const proposal = proposeCleanup(
         await deps.authority.timeline(run.projectId, run.source!.timelineId),
@@ -663,7 +670,14 @@ export async function runControlledAgentLoop(
       await runs.renew(lease);
       // Before the durable step intent, so a rejected call leaves no trace of having started.
       await guard.authorize(tool, signal);
-      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true))) {
+      const warn = (deviations: readonly MemoryDeviation[]) => {
+        for (const d of deviations) {
+          // The name of the field only. Its remembered value is in the context, as untrusted data.
+          feedback.push(`${d.code}:${d.field}`);
+          deps.onMemoryDeviation?.({ runId: id, projectId: run.projectId, ...d });
+        }
+      };
+      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true, warn))) {
         const current = await runs.get(actor, run.projectId, id);
         if (current.state !== "Executing") return;
         feedback.push("tool_rejected_without_timeline_commit");
@@ -673,11 +687,34 @@ export async function runControlledAgentLoop(
       run = await runs.workerView(lease);
     }
     if (run.state === "Executing") {
-      if (plan.schemaVersion === "1.3.0")
+      if (plan.schemaVersion === "1.3.0") {
         validateShortFormResult(
           plan,
           await deps.authority.timeline(run.projectId, run.source!.timelineId),
         );
+        // After the edits, so the memory is tied to the timeline that has the style.
+        if (guard.grant.tools.some((t) => t.name === MEMORY_TOOL.name)) {
+          const captioned = (await runs.stepAttempts(lease)).some(
+            (a) => a.tool === "editing.add-caption" && a.outcome === "succeeded",
+          );
+          for (const input of shortFormDecisions(plan, context, captioned)) {
+            await runs.renew(lease);
+            const code = await recordStyleDecision(
+              guard,
+              {
+                ...MEMORY_TOOL,
+                callerId: actor,
+                projectId: run.projectId,
+                resource: { kind: "timeline", id: run.source!.timelineId },
+                input,
+              },
+              signal,
+            );
+            // The video is complete without it, so the run goes on and only the log says it.
+            if (code) reportRejection(MEMORY_TOOL.name, MEMORY_TOOL.version, code);
+          }
+        }
+      }
       await runs.move(lease, "Rendering");
     }
     run = await runs.workerView(lease);

@@ -291,7 +291,6 @@ erDiagram
   Project ||--o| BrandKit : "scopes"
   Project ||--o{ Timeline : "owns later"
   Project ||--o{ AgentRun : "owns later"
-  Project ||--o{ CreativeMemory : "scopes later"
   Project ||--o{ Critique : "scopes later"
   Timeline ||--|{ Track : "contains later"
   Track ||--o{ Clip : "places later"
@@ -299,6 +298,8 @@ erDiagram
   Tool ||--o{ Effect : "may create later"
   Component ||--o{ Effect : "may draw later"
 ```
+
+`CreativeMemory` has a table since US-409: `project_creative_memory` in `0036_project_creative_memory.sql`, one row for each revision of the [style memory](../contracts/creative-memory.md) of a project. `Timeline` and `AgentRun` have tables too. The reserved `CreativeMemory` class of the agent module is not used for it.
 
 `Clip` in-point and out-point are integer microseconds. A float is rejected by the time kernel.
 

@@ -49,6 +49,7 @@ export { Component } from "./modules/components/index.js";
 export { Critique } from "./modules/critic/index.js";
 export * from "./modules/editing/index.js";
 export * from "./project-document.js";
+export * from "./creative-memory.js";
 export {
   AccountEmailConflict,
   MAX_ACCESS_ROTATIONS,

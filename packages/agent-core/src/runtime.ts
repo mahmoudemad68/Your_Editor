@@ -1,6 +1,11 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
-import { type ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
+import {
+  type MemoryDeviation,
+  type ToolExecutor,
+  ToolError,
+  type ToolCall,
+} from "@editagent/tool-sdk";
 import {
   AgentError,
   AGENT_QUEUE,
@@ -51,6 +56,8 @@ export async function executeAgentTool(
   call: ToolCall,
   signal: AbortSignal,
   recoverConfirmedRejection = false,
+  /** Where a committed step leaves the remembered style of the project (US-409). */
+  onDeviations?: (deviations: readonly MemoryDeviation[]) => void,
 ): Promise<boolean> {
   const run = await runs.workerView(lease);
   if (
@@ -82,6 +89,7 @@ export async function executeAgentTool(
       durationMs: result.record.durationMs ?? 0,
       costMicros: result.record.costMicros,
     });
+    if (result.warnings.length) onDeviations?.(result.warnings);
     return true;
   } catch (error) {
     if (error instanceof ToolError) {
@@ -93,6 +101,25 @@ export async function executeAgentTool(
     throw error;
   } finally {
     clearInterval(timer);
+  }
+}
+
+/** US-409: a style decision of the run. It is audited like a step but is no entry of the step ledger,
+ * which holds timeline commands only. A repeated decision changes nothing, so a resumed run may
+ * record it again. A refusal, such as `memory_conflict`, is returned: the finished edit does not
+ * depend on it. Every other error stops the run. */
+export async function recordStyleDecision(
+  executor: Pick<ToolExecutor, "executeWithIdentity">,
+  call: ToolCall,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    await executor.executeWithIdentity(newAgentId(), call, signal);
+    return null;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ToolError) return error.code;
+    throw error;
   }
 }
 

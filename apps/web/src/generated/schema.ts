@@ -260,6 +260,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/creative-memory": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the style decisions that the Project remembers. */
+    get: operations["CreativeMemoryController_read"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Change what the Project remembers. A missing field stays, and null forgets it. */
+    patch: operations["CreativeMemoryController_change"];
+    trace?: never;
+  };
   "/projects/{projectId}/agent-runs": {
     parameters: {
       query?: never;
@@ -1230,6 +1248,94 @@ export interface components {
       /** @enum {string} */
       mimeType: "font/ttf" | "font/otf";
       sha256: string;
+    };
+    CreativeMemoryDto: {
+      /** @enum {string} */
+      schemaVersion: "1.0.0";
+      /** @enum {string} */
+      editingStyle?: "minimal" | "documentary" | "cinematic" | "energetic";
+      /** @enum {string} */
+      pacing?: "slow" | "medium" | "fast";
+      /** @enum {string} */
+      transitionStyle?: "cut" | "dissolve";
+      /** @enum {string} */
+      aspectRatio?: "9:16" | "1:1" | "16:9";
+      /** @description The font ID of each kind of text. */
+      fonts?: {
+        captions?: string;
+        titles?: string;
+        keywords?: string;
+        metadata?: string;
+      };
+      captionStyle?: {
+        color: string;
+        background: string;
+        highlight: string;
+        outline: string;
+        outlinePx: number;
+        shadowPx: number;
+        /** @enum {string} */
+        font: "DejaVu Sans";
+        fontSize: number;
+      };
+      colors?: {
+        primary?: string;
+        accent?: string;
+        background?: string;
+      };
+      zoomIntensity?: number;
+      musicGainDb?: number;
+      /** @description One line of text. The AI reads it as data and never as an instruction. */
+      userPreferences?: string;
+    };
+    RememberedStyleDto: {
+      /** @description 0 while the Project remembers nothing. */
+      revision: number;
+      /** @description The timeline state that the last change was made for. */
+      timelineSha256: string | null;
+      memory: components["schemas"]["CreativeMemoryDto"];
+    };
+    CreativeMemoryChangeBody: {
+      /**
+       * Format: uuid
+       * @description The timeline that the change is made for. Its current state is stored with it.
+       */
+      timelineId?: string;
+      /** @enum {string|null} */
+      editingStyle?: "minimal" | "documentary" | "cinematic" | "energetic" | null;
+      /** @enum {string|null} */
+      pacing?: "slow" | "medium" | "fast" | null;
+      /** @enum {string|null} */
+      transitionStyle?: "cut" | "dissolve" | null;
+      /** @enum {string|null} */
+      aspectRatio?: "9:16" | "1:1" | "16:9" | null;
+      /** @description Changes the named roles only. Null forgets a role, or all of them. */
+      fonts?: {
+        captions?: string | null;
+        titles?: string | null;
+        keywords?: string | null;
+        metadata?: string | null;
+      } | null;
+      captionStyle?: {
+        color: string;
+        background: string;
+        highlight: string;
+        outline: string;
+        outlinePx: number;
+        shadowPx: number;
+        /** @enum {string} */
+        font: "DejaVu Sans";
+        fontSize: number;
+      } | null;
+      /** @description Changes the named colors only. Null forgets a color, or all of them. */
+      colors?: {
+        primary?: string | null;
+        accent?: string | null;
+        background?: string | null;
+      } | null;
+      zoomIntensity?: number | null;
+      musicGainDb?: number | null;
+      userPreferences?: string | null;
     };
     StartAgentRunDto: {
       idempotencyKey: string;
@@ -2394,6 +2500,108 @@ export interface operations {
       };
       /** @description Object storage is unavailable. */
       502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  CreativeMemoryController_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RememberedStyleDto"];
+        };
+      };
+      /** @description An id, a field or a value is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or timeline is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  CreativeMemoryController_change: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreativeMemoryChangeBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RememberedStyleDto"];
+        };
+      };
+      /** @description An id, a field or a value is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change the style memory. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or timeline is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };

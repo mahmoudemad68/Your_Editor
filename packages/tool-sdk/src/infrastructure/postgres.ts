@@ -517,6 +517,7 @@ export class PostgresToolAuthority implements ToolAuthority {
             "asset.read",
             "analysis.read",
             "render.create",
+            "memory.write",
           ].includes(p),
       ) ||
       !["project", "asset", "timeline", "font"].includes(call.resource.kind)
@@ -538,7 +539,10 @@ export class PostgresToolAuthority implements ToolAuthority {
       role !== "editor"
     )
       throw new ToolError("denied");
-    if (permissions.includes("timeline.propose") && call.resource.kind !== "timeline")
+    if (
+      permissions.some((p) => p === "timeline.propose" || p === "memory.write") &&
+      call.resource.kind !== "timeline"
+    )
       throw new ToolError("denied");
     if (call.resource.kind === "project" && call.resource.id !== call.projectId)
       throw new ToolError("denied");

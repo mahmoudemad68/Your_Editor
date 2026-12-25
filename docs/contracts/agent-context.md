@@ -109,6 +109,15 @@ has every validated font of the project and every default font. An ID in `source
 missing from the list: a role keeps a font that was unticked later. See
 [Fonts the AI may use](font-registry.md#fonts-the-ai-may-use).
 
+## Remembered style (US-409)
+
+`untrustedData.creativeMemory` holds the [style that the project remembers](creative-memory.md): the
+revision, the timeline hash it was written for and the remembered fields, or null. The row is read in
+the same transaction as the timeline and is part of `inputSha256`. The memory is at most a few
+kilobytes and is never truncated, because a context without the style would let a long edit drift. A
+stored memory that does not match its schema fails the build with `invalid_input`. The preferences of
+the user are text that a person wrote, and they are redacted like other text.
+
 ## Budget, source coordinates and privacy
 
 The deterministic estimator is UTF-8 bytes plus 256 framing units. It is a

@@ -29,9 +29,11 @@ import {
   registerCaptionTools,
   registerEditingTools,
   registerHighlightTools,
+  registerMemoryTool,
   registerReframeTool,
   type CaptionEvidenceReader,
   type ExecutionRecord,
+  type MemoryDeviation,
   type ToolAuditRepository,
   type ToolAuthority,
   type ToolRejection,
@@ -51,6 +53,7 @@ import {
   type ProviderCapabilities,
 } from "../provider.js";
 import { checkedStepCommands } from "../step-commands.js";
+import { StyleMemory } from "./style-memory.test.js";
 
 export const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 export const [timelineId, project, asset, track, clip, run, owner, renderJob] = [
@@ -183,6 +186,8 @@ export interface Options {
   /** The render never finishes, or finishes after this many polls. */
   readonly renderPolls?: number;
   readonly renderBudgetMs?: number;
+  /** The style memory of the project (US-409). */
+  readonly memory?: StyleMemory;
   /** Runs once, during the render wait. */
   readonly duringRender?: (saved: Saved) => void;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
@@ -342,6 +347,7 @@ export function world(options: Options = {}, saved = persisted()) {
     refusals: HighlightRunRefusal[] = [],
     shortFormRefusals: ShortFormRefusal[] = [],
     skips: ShortFormSkip[] = [],
+    deviations: MemoryDeviation[] = [],
     recorded: ReplayEntry[] = [],
     receipts: {
       receiptId: string;
@@ -530,6 +536,8 @@ export function world(options: Options = {}, saved = persisted()) {
       throw new ToolError("invalid_subject");
     },
   });
+  registerMemoryTool(registry, options.memory ?? new StyleMemory());
+  if (options.memory) options.memory.timelineSha256 = () => contentHash(timeline.toSnapshot());
   const pinned = options.shortForm
     ? (options.shortForm.tools ?? [
         "editing.select-highlights",
@@ -548,6 +556,7 @@ export function world(options: Options = {}, saved = persisted()) {
         analyses: [{ assetId: asset, sourceSha256: sha, document }],
         tools: pinned.map((name) => registry.lookup(name, "1.0.0").manifest),
         fonts: [],
+        memory: (await options.memory?.read(project)) ?? null,
       }),
   };
   let scoreCalls = 0,
@@ -674,6 +683,7 @@ export function world(options: Options = {}, saved = persisted()) {
     refusals,
     shortFormRefusals,
     skips,
+    deviations,
     recorded,
     receipts,
     effects,
@@ -697,13 +707,22 @@ export function world(options: Options = {}, saved = persisted()) {
           source,
           registry,
           authority,
-          executor: new ToolExecutor(registry, authority, audit),
+          executor: new ToolExecutor(
+            registry,
+            authority,
+            audit,
+            undefined,
+            4,
+            undefined,
+            options.memory,
+          ),
           model,
           render,
           onToolRejected: (r) => rejections.push(r),
           onHighlightRefused: (r) => refusals.push(r),
           onShortFormRefused: (r) => shortFormRefusals.push(r),
           onStageSkipped: (s) => skips.push(s),
+          onMemoryDeviation: (d) => deviations.push(d),
           ...(options.shortForm?.presets ? { presets: options.shortForm.presets } : {}),
           ...(options.evidence === null ? {} : { evidence }),
           ...(options.renderBudgetMs ? { renderBudgetMs: options.renderBudgetMs } : {}),

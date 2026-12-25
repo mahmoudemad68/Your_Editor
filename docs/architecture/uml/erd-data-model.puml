@@ -1,6 +1,7 @@
 @startuml erd_data_model
 ' Logical ERD (information engineering, crow's foot) of the persisted model after
-' apps/api/migrations/0024_timed_caption_commands.sql, grouped by bounded context.
+' apps/api/migrations/0024_timed_caption_commands.sql, grouped by bounded context. Of the later
+' migrations it has only apps/api/migrations/0036_project_creative_memory.sql.
 ' Tables and FKs: apps/api/migrations/0001_projects.sql:20, apps/api/migrations/0002_media_assets.sql:6,
 ' apps/api/migrations/0005_jobs.sql:10, apps/api/migrations/0005_jobs.sql:36, apps/api/migrations/0005_jobs.sql:51,
 ' apps/api/migrations/0006_inspect_publication_outbox.sql:7, apps/api/migrations/0007_identity.sql:24,
@@ -39,7 +40,7 @@
 ' Physical columns, types and constraints: schema-database-*.puml. The infrastructure table
 ' schema_migrations (apps/api/src/infrastructure/migrate.ts:15) is not a domain entity and is omitted.
 !pragma layout smetana
-title EditAgent logical data model (ERD) after migration 0024
+title EditAgent logical data model (ERD) after migration 0024, with 0036
 hide circle
 
 package "Identity" {
@@ -77,9 +78,16 @@ package "Projects" {
     id
     project_id
   }
-  entity "CreativeMemory" as CreativeMemory <<planned>> #FFE6B0 {
-    id
-    project_id
+  entity "CreativeMemory\n(project_creative_memory)" as CreativeMemory {
+    * project_id : PK, FK
+    * revision : PK
+    --
+    * memory
+    timeline_id : FK
+    timeline_sha256
+    * origin
+    * actor_id : FK
+    execution_id : UK, FK
   }
   entity "Critique" as Critique <<planned>> #FFE6B0 {
     id
@@ -326,6 +334,10 @@ AgentRun ||--o{ AgentStep
 AgentRun ||--o{ AgentEvent
 AgentRun ||--o| AgentLoopSession
 AgentLoopSession ||--o{ AgentModelCall
+Project ||--o{ CreativeMemory
+Timeline |o--o{ CreativeMemory
+User ||--o{ CreativeMemory : actor
+ToolExecution |o--o| CreativeMemory
 
 ' Relationships used by the code without a FK (dashed).
 Project |o..o{ Job : subject
@@ -350,7 +362,6 @@ Timeline }o..o{ MediaAsset : snapshot sources
 
 ' Planned (amber, dashed).
 Project ||.[#B07000].o| BrandKit
-Project ||.[#B07000].o{ CreativeMemory
 Project ||.[#B07000].o{ Critique
 Tool ||.[#B07000].o{ Effect
 Component ||.[#B07000].o{ Effect
@@ -361,7 +372,7 @@ legend bottom left
   Solid line: declared FOREIGN KEY. Dashed line: the code relates the rows
   without a FK (for example a shared id or a JSON reference).
   Amber planned entities and lines have no table yet: BrandKit (US-521),
-  CreativeMemory (US-409), Critique (US-511) and Component, from data-model.md.
+  Critique (US-511) and Component, from data-model.md.
   Blue entities live inside the Timeline snapshot JSON, not in tables.
   The grey Tool is the code registry; executions store its name and version.
   A Project always has at least one owner membership (Project.create, revoke).

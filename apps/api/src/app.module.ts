@@ -38,6 +38,8 @@ import {
   RenameProject,
 } from "./application/projects.js";
 import { FontRegistry } from "./application/fonts.js";
+import { ProjectCreativeMemory } from "./application/creative-memory.js";
+import { CreativeMemoryController } from "./presentation/creative-memory.controller.js";
 import { FontsController } from "./presentation/fonts.controller.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MediaLibrary, type DerivedAssetReader } from "./application/media-library.js";
@@ -75,6 +77,7 @@ import { type SessionTokens } from "./application/session-tokens.js";
 
 export interface ApiComposition {
   readonly fonts?: FontRegistry;
+  readonly creativeMemory?: ProjectCreativeMemory;
   readonly timelineCaptions?: TimelineCaptions;
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
   readonly agentRuns?: AgentRuns;
@@ -127,6 +130,7 @@ export class AppModule {
         UploadsController,
         MediaController,
         ...(composition.fonts === undefined ? [] : [FontsController]),
+        ...(composition.creativeMemory === undefined ? [] : [CreativeMemoryController]),
         ...(composition.agentRuns === undefined ? [] : [AgentRunsController]),
         ...(composition.editor === undefined ? [] : [TimelineEditorController]),
         ...(composition.timelineCaptions === undefined ? [] : [TimelineCaptionsController]),
@@ -142,6 +146,9 @@ export class AppModule {
         ...(composition.fonts === undefined
           ? []
           : [{ provide: FontRegistry, useValue: composition.fonts }]),
+        ...(composition.creativeMemory === undefined
+          ? []
+          : [{ provide: ProjectCreativeMemory, useValue: composition.creativeMemory }]),
         ...(composition.timelineCaptions === undefined
           ? []
           : [{ provide: TimelineCaptions, useValue: composition.timelineCaptions }]),
