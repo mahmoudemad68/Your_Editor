@@ -1,7 +1,9 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
+import { Writable } from "node:stream";
 import { test } from "node:test";
 import { type INestApplication } from "@nestjs/common";
+import { CORRELATION_HEADER, createServiceLogger } from "@editagent/shared";
 import {
   instant,
   type Instant,
@@ -19,6 +21,8 @@ import {
 import { InMemoryMediaAssetRepository } from "../application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "../application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
+import { DatabaseUnavailable } from "../application/database-unavailable.js";
+import { type ApiComposition } from "../app.module.js";
 import { createApiApplication } from "../create-api-application.js";
 import { bindActor } from "./actor.js";
 
@@ -182,9 +186,68 @@ test("media details read persisted metadata and enforce membership", async () =>
   }
 });
 
+test("a finished duplicate upload is served when its reanalysis request cannot be recorded", async () => {
+  const projects = new InMemoryProjectRepository();
+  await projects.save(Project.create(PROJECT, "Launch", OWNER, NOW), null);
+  const objects = new MemoryObjectStorage();
+  const sha256 = "ab".repeat(32);
+  const key = `projects/${PROJECT}/media/sha256/${sha256}`;
+  await objects.put(key, new Uint8Array(4), "video/mp4", sha256);
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      lines.push(chunk.toString("utf8"));
+      done();
+    },
+  });
+  const app = await listen(projects, new InMemoryMediaAssetRepository(), {
+    objects,
+    logger: createServiceLogger("api", stream),
+    analysis: {
+      async read() {
+        return null;
+      },
+      async requestReanalysis() {
+        throw new DatabaseUnavailable(new Error("SECRET_CANARY canceling statement"));
+      },
+    },
+  });
+  try {
+    const complete = () =>
+      fetch(url(app, PROJECT, "").replace(/media\/$/, "uploads/complete"), {
+        method: "POST",
+        headers: { "x-test-actor": OWNER, "content-type": "application/json" },
+        body: JSON.stringify({
+          filename: "lecture.mp4",
+          mimeType: "video/mp4",
+          byteSize: 4,
+          sha256,
+        }),
+      });
+    const first = await complete();
+    assert.equal(first.status, 201);
+    const logged = () => lines.filter((line) => line.includes("reanalysis"));
+    assert.deepEqual(logged(), []);
+    const duplicate = await complete();
+    assert.equal(duplicate.status, 201);
+    assert.deepEqual(await duplicate.json(), await first.json());
+    // The lost request is visible to operators only, without the driver's message.
+    assert.equal(logged().length, 1);
+    const line = JSON.parse(logged()[0]!) as Record<string, unknown>;
+    assert.equal(line["message"], "media.reanalysis.not_requested");
+    assert.equal(line["errorCode"], "reanalysis_request_failed");
+    assert.equal(line["subjectId"], ASSET);
+    assert.equal(line["correlationId"], duplicate.headers.get(CORRELATION_HEADER));
+    assert.equal(lines.join("").includes("SECRET_CANARY"), false);
+  } finally {
+    await app.close();
+  }
+});
+
 async function listen(
   projects: InMemoryProjectRepository,
   media: InMemoryMediaAssetRepository,
+  composition: Partial<ApiComposition> = {},
 ): Promise<INestApplication> {
   const app = await createApiApplication(
     {
@@ -195,6 +258,7 @@ async function listen(
       objects: new MemoryObjectStorage(),
       mediaIds: new OneMediaId(),
       presignTtlSeconds: 900,
+      ...composition,
     },
     (use) => {
       use((request, _response, next) => {

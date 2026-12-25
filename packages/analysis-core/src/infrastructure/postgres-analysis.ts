@@ -30,7 +30,9 @@ import {
 import {
   AnalysisAdmissionError,
   failureDetail,
+  isReproducibleFailure,
   legacyAnalysisFailure,
+  terminalFailureCategory,
   type AnalysisFailureCategory,
 } from "../failures.js";
 
@@ -78,11 +80,15 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
   }
 }
 const ANALYZERS = ["transcript", "audio", "speech"] as const;
+/** How long a reanalysis request that raised an error waits behind the others. */
+const FAILED_REQUEST_DELAY_MS = 30_000;
 type AnalysisInput = AnalyzerInput & { artifactId: string };
 type StoredTask = Task & { identity_sha256: string | null; inference_parameters: unknown };
 
 /** Source/result authority is PostgreSQL; Redis publication is recoverable at-least-once. */
 export class PostgresAnalysis implements AnalysisReader {
+  /** Asset id to the time its failed request may be tried again. */
+  private readonly delayed = new Map<string, number>();
   constructor(private readonly pool: Pool) {}
   async admissionFailure(id: string): Promise<"authorization_revoked" | "publication_fenced"> {
     const row = await this.pool.query<{ revoked: boolean }>(
@@ -505,18 +511,24 @@ export class PostgresAnalysis implements AnalysisReader {
     );
   }
 
-  /** Answers durable reanalysis requests. Returns the number of analyzer jobs it created. */
+  /**
+   * Answers durable reanalysis requests. Returns the number of analyzer jobs it created.
+   * `onFailure` names each asset whose request could not be answered this time.
+   */
   async reconcile(
     configuration: AnalysisConfiguration,
     acoustic: AcousticRuntime,
     limit = 8,
+    onFailure: (mediaAssetId: string) => void = () => undefined,
   ): Promise<number> {
+    for (const [id, until] of this.delayed) if (until <= Date.now()) this.delayed.delete(id);
     const requested = await this.pool.query<{ media_asset_id: string }>(
       `SELECT a.media_asset_id FROM media_analyses a JOIN projects p ON p.id=a.project_id
       JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
       WHERE a.reanalysis_requested_by IS NOT NULL AND p.deleted_at IS NULL
-      AND m.validation_status='validated' AND m.content_sha256=a.source_sha256 ORDER BY a.media_asset_id LIMIT $1`,
-      [limit],
+      AND m.validation_status='validated' AND m.content_sha256=a.source_sha256
+      AND a.media_asset_id<>ALL($2::uuid[]) ORDER BY a.media_asset_id LIMIT $1`,
+      [limit, [...this.delayed.keys()]],
     );
     let scheduled = 0;
     for (const { media_asset_id: id } of requested.rows) {
@@ -530,6 +542,8 @@ export class PostgresAnalysis implements AnalysisReader {
       } catch {
         // The request stays recorded. One unusable asset must not hold up the others.
         await c.query("ROLLBACK").catch(() => undefined);
+        this.delayed.set(id, Date.now() + FAILED_REQUEST_DELAY_MS);
+        onFailure(id);
       } finally {
         c.release();
       }
@@ -567,7 +581,7 @@ export class PostgresAnalysis implements AnalysisReader {
     if (allowed.rowCount && analysis.has_audio) {
       const inputs = await this.analysisInputs(c, id);
       const latest = await c.query<StoredTask>(
-        `SELECT DISTINCT ON(t.analyzer) t.*,j.status
+        `SELECT DISTINCT ON(t.analyzer) t.*,j.status,j.failure_reason
         FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.media_asset_id=$1
         ORDER BY t.analyzer,t.generation DESC`,
         [id],
@@ -627,8 +641,8 @@ export class PostgresAnalysis implements AnalysisReader {
           task.input_artifact_id === input.artifactId)
       );
     if (!same) return false;
-    // A failure of the current identity is current: rerunning it is an explicit retry.
-    if (task.status !== "Completed") return true;
+    // Rerunning a failure that this identity determines is left to an explicit retry.
+    if (task.status !== "Completed") return isReproducibleFailure(terminalFailureCategory(task));
     return receiptMatches(task.analyzer, configuration, input, acoustic, {
       result: task.result,
       inferenceParameters: task.inference_parameters,
@@ -791,16 +805,8 @@ export class PostgresAnalysis implements AnalysisReader {
         "SELECT 1 FROM analysis_tasks WHERE media_asset_id=$1 AND analyzer=$2 AND generation>$3",
         [t.media_asset_id, t.analyzer, t.generation],
       );
-      // A cancelled/expired attempt must not inherit an earlier retry's failure.
-      const category =
-        t.status === "Cancelled"
-          ? t.failure_category === "timeout"
-            ? "timeout"
-            : "cancelled"
-          : t.failure_reason === "timed out"
-            ? "timeout"
-            : (t.failure_category ?? "internal");
       if (t.status !== "Completed") {
+        const category = terminalFailureCategory(t);
         t.failure_category = category;
         const previousRetryable =
           typeof t.failure === "object" &&

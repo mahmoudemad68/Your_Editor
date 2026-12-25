@@ -59,6 +59,11 @@ captions pin stay unchanged. Otherwise only the analyzers whose identity changed
 one new generation with the current settings. Changing a version does not reanalyse
 anything by itself; the next request does.
 
+The upload does not depend on that request. The asset is already stored when it is made,
+so if the database cannot record it in time, the API still returns the stored asset and
+logs `media.reanalysis.not_requested` with the asset ID. Existing results stay as they
+are, and the next duplicate upload asks again.
+
 Each task stores an immutable `identity_sha256`, computed before dispatch over:
 
 - the project, the asset's verified source SHA-256 and its duration;
@@ -74,16 +79,28 @@ also names the expected analyzer, runtime, model and input. Anything unproven is
 miss: a task from before migration 0027, a receipt from another runtime version, or a
 CUDA deployment with CPU fallback, where only the worker learns which device ran.
 `packages/analysis-core/src/identity.ts` declares the expected worker versions, and
-tests compare them with the Python sources, `uv.lock` and the acoustic analyzer. A
-change to analyzer output that alters none of these values needs a version bump.
+tests compare them with the Python sources, `uv.lock` and the acoustic analyzer. For
+transcripts that covers Faster-Whisper, CTranslate2, ONNX Runtime, tokenizers, NumPy and
+the ASR algorithm. A change to analyzer output that alters none of these values needs a
+version bump.
+FFmpeg is known only by the version it prints. A build change in
+`workers/media-worker/build-ffmpeg.sh` that can alter acoustic results must therefore bump
+`--extra-version`; a test fails on every recipe change until someone has checked this.
 
 - Requests are answered one at a time under the asset's row lock. Work already in
   flight for the same identity is shared; work for older settings is superseded and
   its late receipt is refused.
+- A request that raises an error stays recorded. The media worker logs
+  `analysis.reanalysis.failed` with the asset ID and tries it again after 30 seconds, so
+  it does not hold up other assets. If the worker cannot read its FFmpeg version, it logs
+  `analysis.reanalysis.paused` once and all requests wait.
 - While a new generation is pending or after it fails, the section says so. The
   older success is not shown as current.
-- A failure of the current identity is not rerun by a duplicate upload. That needs the
-  explicit retry below, which keeps the failed Job's stored configuration.
+- A failure of the current identity is not rerun by a duplicate upload if the input or
+  settings cause it (`invalid_input`, `untrustworthy_alignment`). That needs the explicit
+  retry, which keeps the failed Job's stored configuration. Any other failure, such as a
+  revoked requester, a timeout, a cancellation or an unavailable analyzer, is rerun once
+  per answered request.
 - The audio section is rebuilt from the newest acoustic and speech receipts, so an
   unchanged sibling is reused without running.
 

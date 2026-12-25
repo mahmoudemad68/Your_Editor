@@ -4,6 +4,7 @@ import { PostgresAnalysis, type AnalysisConfiguration } from "@editagent/analysi
 import { createUuidV7, instant, type JobQueue } from "@editagent/domain";
 import { ffmpegVersion } from "@editagent/media-core";
 import { runNextJob, PostgresJobRepository } from "@editagent/job-queue";
+import { type JsonLogger } from "@editagent/shared";
 import { type Pool } from "pg";
 import { ChildProcessJobSupervisor } from "./infrastructure/child-job-supervisor.js";
 
@@ -14,6 +15,7 @@ export async function consumeAnalysis(
   signal: AbortSignal,
   configuration: AnalysisConfiguration,
   ffmpegPath: string,
+  logger: JsonLogger,
 ): Promise<void> {
   const store = new PostgresAnalysis(pool);
   const deps = {
@@ -35,6 +37,7 @@ export async function consumeAnalysis(
     newAttemptId: () => createUuidV7(Date.now(), randomBytes(10)),
   };
   let acoustic: { ffmpegVersion: string } | undefined;
+  let probeFailed = false;
   while (!signal.aborted) {
     try {
       await store.scheduleDerivations(queue, mediaQueue);
@@ -43,9 +46,21 @@ export async function consumeAnalysis(
       // Without it, requests wait: a receipt that cannot be checked must not trigger a rerun.
       acoustic ??= await ffmpegVersion(ffmpegPath, signal).then(
         (version) => ({ ffmpegVersion: version }),
-        () => undefined,
+        () => {
+          // The probe runs again on every pass. Say once that requests are waiting for it.
+          if (!probeFailed && !signal.aborted)
+            logger.error({ errorCode: "ffmpeg_version_unavailable" }, "analysis.reanalysis.paused");
+          probeFailed = true;
+          return undefined;
+        },
       );
-      if (acoustic) await store.reconcile(configuration, acoustic);
+      if (acoustic)
+        await store.reconcile(configuration, acoustic, undefined, (subjectId) => {
+          logger.error(
+            { errorCode: "analysis_reconcile_failed", subjectId },
+            "analysis.reanalysis.failed",
+          );
+        });
       await store.recover(queue);
       await runNextJob(deps, "media-analysis-v1-audio", {
         modulePath: path.join(__dirname, "handlers/analysis-audio.js"),

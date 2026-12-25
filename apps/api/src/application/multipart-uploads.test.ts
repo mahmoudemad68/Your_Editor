@@ -13,6 +13,7 @@ import {
   DomainError,
   UPLOAD_SESSION_TTL_MS,
 } from "@editagent/domain";
+import { DatabaseUnavailable } from "./database-unavailable.js";
 import { MultipartUploads } from "./multipart-uploads.js";
 import { InMemoryUploadSessionRepository } from "./in-memory-upload-sessions.js";
 import { InMemoryProjectRepository } from "./in-memory-project-repository.js";
@@ -44,6 +45,8 @@ async function fixture() {
     media = new InMemoryMediaAssetRepository();
   let now = instant(100n);
   const reanalysis: unknown[] = [];
+  const notRequested: string[] = [];
+  const failure: { error?: Error } = {};
   const p = Project.create(PROJECT, "Edit", OWNER, now)
     .grantMembership(OWNER, EDITOR, "editor", now)
     .grantMembership(OWNER, VIEWER, "viewer", now);
@@ -63,13 +66,17 @@ async function fixture() {
         return null;
       },
       async requestReanalysis(...request) {
+        if (failure.error) throw failure.error;
         reanalysis.push(request);
       },
     },
+    (assetId) => void notRequested.push(assetId),
   );
   return {
     service,
     reanalysis,
+    notRequested,
+    failure,
     sessions,
     objects,
     media,
@@ -145,6 +152,39 @@ test("non-contiguous provider parts reconcile; replay is idempotent and incompat
   providerPart(f, s.id, 3);
   providerPart(f, s.id, 2, PART_SIZE_BYTES, "changed");
   await assert.rejects(() => f.service.get(OWNER, PROJECT, s.id), UploadObjectMismatch);
+});
+test("a duplicate is still completed when its reanalysis request cannot be recorded", async () => {
+  const f = await fixture();
+  const bytes = Buffer.from("the same bytes twice");
+  const declaration = {
+    ...input,
+    byteSize: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+  const upload = async (actor: typeof OWNER) => {
+    const { session } = await f.service.start(actor, PROJECT, declaration);
+    if (session.status === "active")
+      f.objects.multipart.get(session.multipartUploadId)!.parts.set(1, { bytes, etag: "etag" });
+    return session.id;
+  };
+  const first = await f.service.complete(OWNER, PROJECT, await upload(OWNER), "req_1");
+  f.failure.error = new DatabaseUnavailable(new Error("lock wait"));
+  // The Owner resumes a finished session. The Editor finishes a session of their own.
+  for (const actor of [OWNER, EDITOR]) {
+    const id = await upload(actor);
+    assert.equal((await f.service.complete(actor, PROJECT, id, "req_2")).id, first.id);
+    assert.equal(f.sessions.sessions.get(id)!.status, "completed");
+  }
+  assert.deepEqual(f.notRequested, [first.id, first.id]);
+  // The next duplicate asks again, and an unexpected error is not hidden.
+  delete f.failure.error;
+  await f.service.complete(OWNER, PROJECT, await upload(OWNER), "req_3");
+  assert.deepEqual(f.reanalysis, [[first.id, PROJECT, OWNER]]);
+  f.failure.error = new Error("unexpected");
+  await assert.rejects(f.service.complete(OWNER, PROJECT, await upload(OWNER), "req_4"), {
+    message: "unexpected",
+  });
+  assert.equal(f.notRequested.length, 2);
 });
 test("final real bytes SHA-256, serialized idempotent completion and checksum rejection before publication", async () => {
   const f = await fixture();

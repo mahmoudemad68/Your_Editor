@@ -10,6 +10,7 @@ import {
   ACOUSTIC_PARAMETERS,
   PostgresAnalysis,
   analysisConfiguration,
+  legacyAnalysisFailure,
 } from "@editagent/analysis-core";
 import { createUuidV7, mediaAssetId, projectId, userId } from "../../packages/domain/dist/index.js";
 import { PostgresJobRepository } from "../../packages/job-queue/dist/index.js";
@@ -300,8 +301,13 @@ const publish = (job, { result, parameters }) =>
     [job, result, parameters],
   );
 
+const failWith = async (job, category) => {
+  await store.recordFailure(job, 1, legacyAnalysisFailure(category), category);
+  await settle(job, "Failed");
+};
+
 /** Delivers published jobs to a counted worker, as the queues do. Returns what ran. */
-async function work({ fail = [], alter = (value) => value } = {}) {
+async function work({ fail = {}, alter = (value) => value } = {}) {
   const ran = [];
   for (let round = 0; round < 3; round++) {
     await store.recover(queue, 100);
@@ -309,12 +315,12 @@ async function work({ fail = [], alter = (value) => value } = {}) {
       const task = await store.input(job.id);
       if (!task) {
         await start(job.id);
-        await settle(job.id, "Failed");
+        await failWith(job.id, await store.admissionFailure(job.id));
         continue;
       }
       ran.push(task.analyzer);
       await start(job.id);
-      if (fail.includes(task.analyzer)) await settle(job.id, "Failed");
+      if (fail[task.analyzer]) await failWith(job.id, fail[task.analyzer]);
       else {
         await publish(job.id, alter(receipt(task), task));
         await settle(job.id, "Completed");
@@ -564,12 +570,12 @@ test("a superseded generation cannot publish, and a failure hides the older succ
   assert.equal(await reconcile(newest), 1);
   await assert.rejects(publish(running, receipt(intent)), { code: "23514" });
   await settle(running, "Failed");
-  assert.deepEqual(await work({ fail: ["transcript"] }), ["transcript"]);
+  assert.deepEqual(await work({ fail: { transcript: "untrustworthy_alignment" } }), ["transcript"]);
   const failed = await state(it);
   assert.equal(failed.sections.transcript.status, "failed");
   assert.equal(failed.sections.audio.status, "completed");
 
-  // Re-uploading does not rerun a failure of the current settings. The explicit retry does.
+  // Re-uploading does not rerun a failure these settings cause. The explicit retry does.
   await it.upload();
   assert.equal(await reconcile(newest), 0);
   assert.deepEqual(await state(it), failed);
@@ -582,6 +588,39 @@ test("a superseded generation cannot publish, and a failure hides the older succ
   await it.upload();
   assert.equal(await reconcile(newest), 0);
   assert.deepEqual(await state(it), retried);
+});
+
+test("a failure with a passing cause is rerun by the next duplicate upload", async () => {
+  const it = await analysed();
+  const editor = await user();
+  await member(it.project, editor, "editor");
+  await it.upload(editor);
+  assert.equal(await reconcile(NEW_VERSION.transcript), 1);
+  // The requester loses access before the worker starts, so the rerun cannot be published.
+  await pool.query("DELETE FROM project_memberships WHERE project_id=$1 AND user_id=$2", [
+    it.project,
+    editor,
+  ]);
+  assert.deepEqual(await work(), []);
+  assert.equal((await state(it)).sections.transcript.status, "failed");
+  const { failures } = await store.failureDetails(it.asset, it.project, it.sha);
+  assert.deepEqual(
+    failures.map((failure) => failure.category),
+    ["authorization_revoked"],
+  );
+  // An unrelated outage on the next attempt does not make the failure final either.
+  for (const [fail, status] of [
+    [{ transcript: "analyzer_unavailable" }, "failed"],
+    [{}, "completed"],
+  ]) {
+    await Promise.all([it.upload(), it.upload()]);
+    assert.equal(await reconcile(NEW_VERSION.transcript), 1);
+    assert.equal(await reconcile(NEW_VERSION.transcript), 0);
+    assert.deepEqual(await work({ fail }), ["transcript"]);
+    assert.equal((await state(it)).sections.transcript.status, status);
+  }
+  await it.upload();
+  assert.equal(await reconcile(NEW_VERSION.transcript), 0);
 });
 
 test("the stored identity is immutable and well formed", async () => {
@@ -677,7 +716,9 @@ test("the media worker answers requests with its own settings and FFmpeg version
   });
   await it.upload();
   const stop = new globalThis.AbortController();
-  const consuming = consumeAnalysis(pool, queue, "media", stop.signal, BASE, "ffmpeg");
+  const logged = [];
+  const logger = { error: (fields, message) => void logged.push([message, fields]) };
+  const consuming = consumeAnalysis(pool, queue, "media", stop.signal, BASE, "ffmpeg", logger);
   try {
     const deadline = Date.now() + 30000;
     while ((await state(it)).requested !== null) {
@@ -688,6 +729,7 @@ test("the media worker answers requests with its own settings and FFmpeg version
     stop.abort();
     await consuming;
   }
+  assert.deepEqual(logged, []);
   assert.deepEqual((await state(it)).generations, [
     "audio:1",
     "audio:2",

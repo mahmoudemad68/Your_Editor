@@ -49,6 +49,7 @@ import {
 } from "./application/uploads.js";
 import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import { ApiRequestLog } from "./presentation/api-request-log.js";
+import { requestCorrelationId } from "./presentation/correlation.js";
 import {
   HealthController,
   READINESS_PROBE,
@@ -118,6 +119,17 @@ function createFallbackLogger(): JsonLogger {
 @Module({})
 export class AppModule {
   static register(composition: ApiComposition): DynamicModule {
+    const logger = composition.logger ?? createFallbackLogger();
+    const reanalysisNotRequested = (subjectId: string) => {
+      logger.error(
+        {
+          correlationId: requestCorrelationId(),
+          subjectId,
+          errorCode: "reanalysis_request_failed",
+        },
+        "media.reanalysis.not_requested",
+      );
+    };
     return {
       module: AppModule,
       controllers: [
@@ -204,6 +216,7 @@ export class AppModule {
                   composition.presignTtlSeconds,
                   composition.publication,
                   composition.analysis,
+                  reanalysisNotRequested,
                 ),
               },
             ]),
@@ -274,7 +287,7 @@ export class AppModule {
         },
         {
           provide: ApiRequestLog,
-          useValue: new ApiRequestLog(composition.logger ?? createFallbackLogger()),
+          useValue: new ApiRequestLog(logger),
         },
         {
           provide: CompleteMediaUpload,
@@ -286,6 +299,7 @@ export class AppModule {
             composition.clock,
             composition.publication,
             composition.analysis,
+            reanalysisNotRequested,
           ),
         },
       ],
