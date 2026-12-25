@@ -583,9 +583,14 @@ test("a short-form run holds four tools and no other configuration gains them", 
     grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
   assert.equal(every.length, 6);
-  for (const name of ["add-zoom", "set-font-role", "add-music", "mix-audio"]) {
-    assert.ok(REVIEWED_TOOLS.has(`editing.${name}@1.0.0`), name);
-    assert.ok(!every.includes(`editing.${name}`), name);
+  for (const tool of [
+    "editing.add-zoom@1.0.0",
+    "editing.set-font-role@1.0.0",
+    "editing.add-music@2.0.0",
+    "editing.mix-audio@2.0.0",
+  ]) {
+    assert.ok(REVIEWED_TOOLS.has(tool), tool);
+    assert.ok(!every.includes(tool.split("@")[0]!), tool);
   }
   // The older capability names still grant nothing.
   assert.deepEqual(
