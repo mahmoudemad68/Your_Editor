@@ -208,6 +208,43 @@ export function validateCaptionReadability(
       throw new CaptionReadabilityError("reading_speed");
   }
 }
+/** A caption track with another style. When its lines are too wide for the new style, and only then,
+ * the same words are grouped again into shorter lines. Words and their times never change. The rules
+ * keep the shorter line, so a later trim cannot bring back lines that are too wide. */
+export function restyleCaptionTrack(
+  track: CaptionTrackV1,
+  style: CaptionStyleV1,
+  width: number,
+  height: number,
+): CaptionTrackV1 {
+  const next = { ...track, style };
+  try {
+    validateCaptionReadability(next, width, height);
+    return next;
+  } catch (error) {
+    if (!(error instanceof CaptionReadabilityError) || error.reason !== "width") throw error;
+    const zone = safeCaptionZone(width, height, style),
+      room = zone.width - 2 * (8 + style.outlinePx + style.shadowPx),
+      maxCharacters = Math.min(
+        track.rules.maxCharacters,
+        Math.floor(room / (style.fontSize * 1.2)),
+      ),
+      rules = { ...track.rules, maxCharacters };
+    try {
+      return {
+        ...next,
+        rules,
+        blocks: segmentCaptionWords(
+          track.blocks.flatMap((b) => b.lines.flat()),
+          track.sourceDurationUs,
+          rules,
+        ),
+      };
+    } catch (cause) {
+      throw new CaptionReadabilityError(error.reason, cause);
+    }
+  }
+}
 export function segmentCaptionWords(
   words: CaptionWordV1[],
   duration: string,
