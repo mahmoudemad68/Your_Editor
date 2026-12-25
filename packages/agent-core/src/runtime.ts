@@ -1,7 +1,14 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
 import { type ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
-import { AgentError, AGENT_QUEUE, AGENT_JOB_TYPE, AGENT_JOB_TIMEOUT_MS } from "./contracts.js";
+import {
+  AgentError,
+  AGENT_QUEUE,
+  AGENT_JOB_TYPE,
+  AGENT_JOB_TIMEOUT_MS,
+  AGENT_RUN_CONCURRENCY,
+  checkedRunConcurrency,
+} from "./contracts.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
 /** No model, prompt, scripted plan, tool input or executable module is accepted
@@ -151,59 +158,76 @@ export async function consumeControlledAgentRuns(
   signal: AbortSignal,
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
+  concurrency?: number,
 ): Promise<void> {
   runs.requireControlledReplay();
-  return consumeRuns(runs, queue, signal, onError, driver);
+  return consumeRuns(runs, queue, signal, onError, driver, concurrency);
 }
+/** One publisher and `concurrency` deliveries side by side. A run can wait 15 minutes for its
+ * render, and the 120-second deadline of a queued run passes meanwhile. */
 async function consumeRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
   signal: AbortSignal,
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
+  concurrency = AGENT_RUN_CONCURRENCY,
 ): Promise<void> {
+  checkedRunConcurrency(concurrency, runs.pool.options.max);
   const jobs = new PostgresJobRepository(runs.pool);
-  while (!signal.aborted) {
-    try {
-      for (const id of await runs.pendingIds()) {
-        if (signal.aborted) break;
-        await runs.settleUndeliverable(id);
-        await publishAgentRun(runs, queue, id);
-      }
-      const result = await runNextJob(
-        {
-          jobs,
-          queue,
-          now: () => instant(BigInt(Date.now())),
-          newAttemptId: newAgentId,
-          supervisor: {
-            async run(envelope, _handler, jobSignal) {
-              if (
-                envelope.jobType !== AGENT_JOB_TYPE ||
-                envelope.payload.runId !== envelope.jobId ||
-                envelope.subject.kind !== "project"
-              )
-                throw new AgentError("invalid_input");
-              try {
-                await driver(runs, envelope.jobId, AbortSignal.any([signal, jobSignal]));
-              } catch {
-                if (jobSignal.aborted) throw jobSignal.reason;
-                throw new Error("agent_runtime_failed");
-              }
-            },
+  const publish = async () => {
+    for (const id of await runs.unheldIds()) {
+      if (signal.aborted) return;
+      await runs.settleUndeliverable(id);
+    }
+    for (const id of await runs.deliverableIds()) {
+      if (signal.aborted) return;
+      await publishAgentRun(runs, queue, id);
+    }
+  };
+  const deliver = () =>
+    runNextJob(
+      {
+        jobs,
+        queue,
+        now: () => instant(BigInt(Date.now())),
+        newAttemptId: newAgentId,
+        supervisor: {
+          async run(envelope, _handler, jobSignal) {
+            if (
+              envelope.jobType !== AGENT_JOB_TYPE ||
+              envelope.payload.runId !== envelope.jobId ||
+              envelope.subject.kind !== "project"
+            )
+              throw new AgentError("invalid_input");
+            try {
+              await driver(runs, envelope.jobId, AbortSignal.any([signal, jobSignal]));
+            } catch {
+              if (jobSignal.aborted) throw jobSignal.reason;
+              throw new Error("agent_runtime_failed");
+            }
           },
         },
-        AGENT_QUEUE,
-        { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
-      );
-      if (result === "idle") await pause(signal, 200);
-    } catch {
-      if (!signal.aborted) {
-        onError();
-        await pause(signal, 500);
+      },
+      AGENT_QUEUE,
+      { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
+    );
+  const repeat = async (work: () => Promise<"idle" | "done" | void>) => {
+    while (!signal.aborted) {
+      try {
+        if ((await work()) !== "done") await pause(signal, 200);
+      } catch {
+        if (!signal.aborted) {
+          onError();
+          await pause(signal, 500);
+        }
       }
     }
-  }
+  };
+  await Promise.all([
+    repeat(publish),
+    ...Array.from({ length: concurrency }, () => repeat(deliver)),
+  ]);
 }
 function pause(signal: AbortSignal, ms: number): Promise<void> {
   return new Promise((resolve) => {

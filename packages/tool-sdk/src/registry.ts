@@ -12,6 +12,7 @@ import {
   schemaDiagnostics,
   type JsonSchema,
 } from "./validation.js";
+import { levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { type ReviewExemption } from "./unreviewed-tools.js";
 
 export type ToolPermission =
@@ -247,6 +248,10 @@ export class ToolRegistry {
         .map((t) => t.manifest)
         .sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`, "en")),
     );
+  }
+  /** What a run of this level may see. The executor refuses the rest by the same rule. */
+  discoverForLevel(level: CreativityLevel): readonly ToolManifest[] {
+    return Object.freeze(this.discover().filter((m) => levelAllowsTool(level, m.name)));
   }
   exportFunctions(): readonly unknown[] {
     return this.discover().map((m) => ({

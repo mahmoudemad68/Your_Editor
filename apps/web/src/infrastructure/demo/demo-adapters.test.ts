@@ -693,7 +693,10 @@ test("scripted failure scenario fails the render, plan, analysis retry and edit"
       "demo_media_failures_1",
     );
     assert.equal(overview.kind, "success");
-    if (overview.kind === "success") assert.equal(overview.data.transcript.status, "failed");
+    if (overview.kind === "success") {
+      assert.equal(overview.data.transcript.status, "failed");
+      assert.equal(overview.data.silence, "unavailable");
+    }
     const edit = await demo.editor.edit(
       "demo_project_failures",
       "demo_timeline_failures",

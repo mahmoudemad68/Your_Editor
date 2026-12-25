@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, CircleCheck, Circle, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, Circle, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ProjectRecord } from "../project-contract";
 import { useMessages } from "./i18n";
@@ -20,11 +20,13 @@ const checkIcons = {
   working: { Icon: LoaderCircle, tone: "text-status-info-text motion-safe:animate-spin" },
   done: { Icon: CircleCheck, tone: "text-status-success-text" },
   failed: { Icon: CircleAlert, tone: "text-status-danger-text" },
+  unavailable: { Icon: TriangleAlert, tone: "text-status-warning-text" },
 } satisfies Record<CheckStatus, { Icon: typeof Circle; tone: string }>;
 
 /**
  * Last wizard step: upload footage, wait for its analysis, then start the agent run. The run is
- * never requested before the analysis is complete, and never when no planner is configured.
+ * never requested before the speech and silence analysis has ended, and never when no planner is
+ * configured.
  */
 export function NewProjectFootage({
   project,
@@ -61,7 +63,9 @@ export function NewProjectFootage({
 
   const { videos, selected, stale } = readiness;
   const failed = readiness.prepare === "failed" || readiness.analysis === "failed";
-  const ready = readiness.analysis === "done";
+  // Silence that cannot be measured only costs the cleanup, so it must not hold the creator back.
+  const unmeasured = readiness.silence === "unavailable";
+  const ready = readiness.analysis === "done" && (readiness.silence === "done" || unmeasured);
   const planner = agent.availability.startFromPrompt.available && !refused;
   const base = `/projects/${encodeURIComponent(project.id)}`;
   const { unprepared } = readiness;
@@ -129,7 +133,9 @@ export function NewProjectFootage({
         : copy.preparationFailedViewer
       : copy.mediaFailed
     : ready
-      ? copy.ready
+      ? unmeasured
+        ? copy.readyWithoutSilence
+        : copy.ready
       : readiness.prepare === "done"
         ? copy.waitingAnalysis
         : selected
