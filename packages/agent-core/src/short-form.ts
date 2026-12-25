@@ -36,8 +36,9 @@ export const isShortFormRun = (c: LoopConfiguration): c is LoopConfigurationV1_3
 
 type Step = EditPlanV1_3["steps"][number];
 type Skipped = EditPlanV1_3["skipped"][number];
+type Refusal = Exclude<RunRefusal, { code: "revision_refused" }>;
 /** Safe to log: codes, a configured preset id and durations, never request text. */
-export type ShortFormRefusal = RunRefusal & {
+export type ShortFormRefusal = Refusal & {
   readonly runId: string;
   readonly projectId: string;
 };
@@ -47,7 +48,7 @@ export interface ShortFormSkip extends Readonly<SkippedStage> {
 }
 /** The request cannot be met. The run keeps the reason, so the creator sees the cap. */
 export class ShortFormRefused extends PlanningError {
-  constructor(readonly refusal: RunRefusal) {
+  constructor(readonly refusal: Refusal) {
     super("CAPABILITY_UNAVAILABLE");
   }
 }

@@ -1,4 +1,4 @@
-/** Harness of the US-307 and US-308 scenario tests. The real loop, context builder, plan and score validators, run guard,
+/** Harness of the US-307, US-308 and US-415 scenario tests. The real loop, context builder, plan and score validators, run guard,
  * highlight tool and executor run against in-memory ports. Replies come from a synthetic
  * cassette through ReplayProvider. No provider is called and no reply was recorded from one. */
 import {
@@ -15,6 +15,7 @@ import {
   type EditPlan,
   type LoopConfigurationV1_1,
   type LoopConfigurationV1_3,
+  type LoopConfigurationV1_4,
   type ModelAuditV1,
   type PlatformPreset,
   type RunRefusal,
@@ -26,6 +27,7 @@ import {
   ToolExecutor,
   ToolRegistry,
   contentHash,
+  registerAudioTools,
   registerCaptionTools,
   registerEditingTools,
   registerHighlightTools,
@@ -43,6 +45,7 @@ import type { AgentRenderPort } from "../planning.js";
 import type { PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
 import { AgentError } from "../contracts.js";
+import type { RevisionRefusal } from "../revision.js";
 import type { ShortFormRefusal, ShortFormSkip, StepAttempt } from "../short-form.js";
 import {
   requestHash,
@@ -174,6 +177,13 @@ export interface Options {
     readonly presets?: readonly PlatformPreset[];
     readonly tools?: readonly string[];
   };
+  /** Runs the US-415 loop instead, on the timeline that `prepare` makes of the usual one. `reading`
+   * is the reply to each reading request. */
+  readonly revision?: {
+    readonly config: LoopConfigurationV1_4;
+    readonly reading: (call: number) => unknown;
+    readonly prepare?: (timeline: Timeline) => Timeline;
+  };
   /** Measured silence of the source, by the qualified analyzer. Without it there is no audio
    * section, so nothing can be cut out of the speech. */
   readonly silence?: readonly { readonly startUs: string; readonly endUs: string }[];
@@ -209,7 +219,8 @@ export type Saved = ReturnType<typeof persisted>;
 export function world(options: Options = {}, saved = persisted()) {
   const script = options.script ?? lines,
     { segments, durationUs } = transcript(script),
-    config = options.shortForm?.config ?? { ...configuration, ...options.config },
+    config = options.revision?.config ??
+      options.shortForm?.config ?? { ...configuration, ...options.config },
     capabilities = { ...profile, contextWindow: options.contextWindow ?? profile.contextWindow };
   const clipSnapshot = (key: string, start: string, end: string) => ({
     id: key,
@@ -241,7 +252,7 @@ export function world(options: Options = {}, saved = persisted()) {
     },
   };
   const half = String(Math.floor(Number(durationUs) / 80_000) * 40_000);
-  const snapshot: TimelineSnapshot = {
+  const plain: TimelineSnapshot = {
     id: timelineId,
     projectId: project,
     createdAt: "1",
@@ -264,6 +275,9 @@ export function world(options: Options = {}, saved = persisted()) {
       },
     ],
   };
+  const snapshot = options.revision?.prepare
+    ? options.revision.prepare(Timeline.restore(plain)).toSnapshot()
+    : plain;
   const sha = "a".repeat(64),
     document = {
       schemaVersion: "1.2.0",
@@ -326,6 +340,7 @@ export function world(options: Options = {}, saved = persisted()) {
   let timeline = saved.progress?.timeline ?? Timeline.restore(snapshot),
     pending = "",
     planningStop: string | null = null,
+    staleSource = false,
     checkpoint = saved.progress?.checkpoint ?? 0,
     attempts = saved.progress?.attempts ?? 0,
     renderOutcome: string | null = null,
@@ -341,6 +356,7 @@ export function world(options: Options = {}, saved = persisted()) {
     rejections: ToolRejection[] = [],
     refusals: HighlightRunRefusal[] = [],
     shortFormRefusals: ShortFormRefusal[] = [],
+    revisionRefusals: RevisionRefusal[] = [],
     skips: ShortFormSkip[] = [],
     recorded: ReplayEntry[] = [],
     receipts: {
@@ -418,6 +434,13 @@ export function world(options: Options = {}, saved = persisted()) {
       if (saved.plan.schemaVersion === "1.3.0") saved.skipped = [...saved.plan.skipped];
     },
     beginStep: async (_lease: unknown, tool: string, _version: string, input: unknown) => {
+      // The ledger's check: nobody has changed the timeline since the run began or last saved.
+      const basis = receipts.at(-1)?.resultSha256 ?? contentHash(snapshot);
+      if (!saved.progress && contentHash(timeline.toSnapshot()) !== basis) {
+        staleSource = true;
+        saved.state = "Failed";
+        return null;
+      }
       effects.stepIntents++;
       pending = tool;
       return { receiptId: id(++sequence), tool, input };
@@ -478,7 +501,8 @@ export function world(options: Options = {}, saved = persisted()) {
         call.callerId !== owner ||
         call.projectId !== project ||
         (kind === "timeline" && resource !== timelineId) ||
-        (kind === "asset" && (options.deniedAsset || resource !== asset))
+        (kind === "asset" &&
+          (options.deniedAsset || !snapshot.sources.some((s) => s.id === resource)))
       )
         throw new ToolError("denied");
     },
@@ -525,19 +549,36 @@ export function world(options: Options = {}, saved = persisted()) {
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
+  registerAudioTools(registry, authority, {
+    music: async () => {
+      throw new ToolError("invalid_subject");
+    },
+    speech: async (_project, _asset, source, documentSha) => {
+      if (source !== sha || documentSha !== contentHash(document))
+        throw new ToolError("invalid_subject");
+      return { durationUs, regions: [{ startUs: "13000", endUs: "3373000" }] };
+    },
+  });
   registerReframeTool(registry, authority, {
     read: async () => {
       throw new ToolError("invalid_subject");
     },
   });
-  const pinned = options.shortForm
-    ? (options.shortForm.tools ?? [
-        "editing.select-highlights",
+  const pinned = options.revision
+    ? [
         "editing.remove-ranges",
-        "editing.reframe-video",
-        "editing.add-caption",
-      ])
-    : ["editing.select-highlights"];
+        "editing.split-video",
+        "editing.update-caption-style",
+        "editing.mix-audio",
+      ]
+    : options.shortForm
+      ? (options.shortForm.tools ?? [
+          "editing.select-highlights",
+          "editing.remove-ranges",
+          "editing.reframe-video",
+          "editing.add-caption",
+        ])
+      : ["editing.select-highlights"];
   const source: AgentContextSource = {
     withSnapshot: async (_request, read) =>
       read({
@@ -545,8 +586,15 @@ export function world(options: Options = {}, saved = persisted()) {
         projectId: project,
         timeline: snapshot,
         sourceSha256: contentHash(snapshot),
-        analyses: [{ assetId: asset, sourceSha256: sha, document }],
-        tools: pinned.map((name) => registry.lookup(name, "1.0.0").manifest),
+        analyses: snapshot.sources.map((s) =>
+          s.id === asset
+            ? { assetId: asset, sourceSha256: sha, document }
+            : { assetId: s.id, sourceSha256: "d".repeat(64), document: null },
+        ),
+        tools: pinned.map(
+          (name) =>
+            registry.lookup(name, name === "editing.mix-audio" ? "2.0.0" : "1.0.0").manifest,
+        ),
         fonts: [],
       }),
   };
@@ -567,6 +615,8 @@ export function world(options: Options = {}, saved = persisted()) {
     let structured: unknown;
     if (message.task === "read_short_form_request") {
       structured = options.shortForm!.reading(readings++);
+    } else if (message.task === "read_revision_request") {
+      structured = options.revision!.reading(readings++);
     } else if (message.task) {
       const { units } = message.untrustedData;
       const honest = units.map((u) => {
@@ -673,6 +723,7 @@ export function world(options: Options = {}, saved = persisted()) {
     rejections,
     refusals,
     shortFormRefusals,
+    revisionRefusals,
     skips,
     recorded,
     receipts,
@@ -682,6 +733,11 @@ export function world(options: Options = {}, saved = persisted()) {
     evidenceReads: () => evidenceReads,
     outcome: () => ({ state: saved.state, planningStop }),
     timeline: () => timeline,
+    /** Somebody else saves an edit while the run is at work. */
+    editElsewhere: (command: EditCommand) => {
+      timeline = applyCommand(timeline, command).timeline;
+    },
+    stale: () => staleSource,
     attempts: () => attempts,
     /** Transcript text of the result, in output order. */
     spoken: () =>
@@ -703,6 +759,7 @@ export function world(options: Options = {}, saved = persisted()) {
           onToolRejected: (r) => rejections.push(r),
           onHighlightRefused: (r) => refusals.push(r),
           onShortFormRefused: (r) => shortFormRefusals.push(r),
+          onRevisionRefused: (r) => revisionRefusals.push(r),
           onStageSkipped: (s) => skips.push(s),
           ...(options.shortForm?.presets ? { presets: options.shortForm.presets } : {}),
           ...(options.evidence === null ? {} : { evidence }),

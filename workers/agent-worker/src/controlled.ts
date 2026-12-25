@@ -26,6 +26,8 @@ import {
   ToolError,
   HIGHLIGHT_TOOL,
   PostgresCaptionEvidence,
+  PostgresAudioEvidence,
+  registerAudioTools,
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
@@ -73,6 +75,7 @@ export async function consumeControlledWorker(
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
+  registerAudioTools(registry, authority, new PostgresAudioEvidence(c.pool));
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.
@@ -102,6 +105,12 @@ export async function consumeControlledWorker(
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
   ]);
+  const revisions = contextSource([
+    { name: "editing.remove-ranges", version: "1.0.0" },
+    { name: "editing.split-video", version: "1.0.0" },
+    { name: "editing.update-caption-style", version: "1.0.0" },
+    { name: "editing.mix-audio", version: "2.0.0" },
+  ]);
   const executor = new ToolExecutor(
     registry,
     authority,
@@ -120,11 +129,13 @@ export async function consumeControlledWorker(
       {
         runs,
         source:
-          row.configuration_version === "1.3.0"
-            ? shortForm
-            : row.configuration_version === "1.1.0"
-              ? highlights
-              : timedEdits,
+          row.configuration_version === "1.4.0"
+            ? revisions
+            : row.configuration_version === "1.3.0"
+              ? shortForm
+              : row.configuration_version === "1.1.0"
+                ? highlights
+                : timedEdits,
         evidence,
         registry,
         authority,
@@ -162,6 +173,11 @@ export async function consumeControlledWorker(
               maximumDurationUs: r.maximumDurationUs,
             },
             "agent.short_form.refused",
+          ),
+        onRevisionRefused: (r) =>
+          logger.warn(
+            { jobId: r.runId, subjectId: r.projectId, errorCode: `revision_${r.reason}` },
+            "agent.revision.refused",
           ),
         onStageSkipped: (s) =>
           logger.info(

@@ -577,17 +577,17 @@ test("a short-form run holds four tools and no other configuration gains them", 
   const capabilities: Record<Capability, true> = {
     ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
     ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
+    ...{ caption_style: true, audio_mix: true },
   };
   const { creator } = shortFormConfiguration;
   const every = Object.keys(capabilities).flatMap((c) =>
     grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
-  assert.equal(every.length, 6);
+  assert.equal(every.length, 8);
   for (const tool of [
     "editing.add-zoom@1.0.0",
     "editing.set-font-role@1.0.0",
     "editing.add-music@2.0.0",
-    "editing.mix-audio@2.0.0",
   ]) {
     assert.ok(REVIEWED_TOOLS.has(tool), tool);
     assert.ok(!every.includes(tool.split("@")[0]!), tool);

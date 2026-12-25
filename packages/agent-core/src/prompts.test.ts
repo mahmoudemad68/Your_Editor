@@ -193,6 +193,7 @@ test("US-410: each level has its own variant of every run prompt, and it differs
     ["agent-plan", "1.0.0", ["conservative", "creative"]],
     ["agent-plan", "1.1.0", ["conservative", "creative"]],
     ["highlight-score", "1.0.0", ["conservative", "creative"]],
+    ["revise-timeline", "1.0.0", ["conservative", "creative"]],
     // A Conservative short-form run stops before it needs a prompt.
     ["short-form", "1.0.0", ["creative"]],
   ] as const) {
