@@ -17,6 +17,7 @@ import { createRenderReadiness, storageReady } from "./infrastructure/readiness.
 import { RemotionRenderStrategy, FFmpegRenderStrategy } from "./infrastructure/strategy.js";
 import { SelectingRenderStrategy } from "./application/strategy-selection.js";
 import { RenderJobSupervisor } from "./infrastructure/render-supervisor.js";
+import { ContactSheetSupervisor } from "./infrastructure/contact-sheets.js";
 import { RenderFonts, signedGets } from "./infrastructure/font-staging.js";
 import { PostgresRenderAssetResolver } from "./infrastructure/asset-resolver.js";
 import { createEditingRuntime } from "./infrastructure/editing-runtime.js";
@@ -61,12 +62,21 @@ export async function main() {
     costMicros: config.editingCostMicros,
     projectBudgetMicros: config.editingProjectBudgetMicros,
   });
-  const supervisor = new RenderJobSupervisor(
-    strategy,
-    (id, percentage, attempt) => queue.publishProgress(id, { stage: "mix", percentage, attempt }),
+  const supervisor = new ContactSheetSupervisor(
+    objects,
+    (artifact) => strategy.discard(artifact),
+    (rendered) =>
+      new RenderJobSupervisor(
+        strategy,
+        (id, percentage, attempt) =>
+          queue.publishProgress(id, { stage: "mix", percentage, attempt }),
+        shutdown.signal,
+        async (envelope, input, artifact) => {
+          await new PostgresRenderValidation(pool).record(envelope, input, artifact);
+          rendered(input, artifact);
+        },
+      ),
     shutdown.signal,
-    (envelope, input, artifact) =>
-      new PostgresRenderValidation(pool).record(envelope, input, artifact),
   );
   const deps = {
     jobs: new PostgresJobRepository(pool),

@@ -1,5 +1,6 @@
 const { AbortController, structuredClone } = globalThis;
 // Real timeline renders inside the production coordinator; trusted synthetic fixture identities only.
+const { Buffer } = require("node:buffer");
 const process = require("node:process"),
   console = require("node:console");
 const assert = require("node:assert/strict"),
@@ -21,6 +22,9 @@ const { RenderJobSupervisor } = require("./dist/infrastructure/render-supervisor
 const { PostgresRenderAssetResolver } = require("./dist/infrastructure/asset-resolver.js");
 const { publishRenderJob } = require("./dist/infrastructure/publish-render.js");
 const { outputKey } = require("./dist/infrastructure/contract.js");
+const { ContactSheetSupervisor } = require("./dist/infrastructure/contact-sheets.js");
+const { ContactSheetManifestV1Schema, contactSheetKeys } = require("@editagent/schemas");
+const { GetObjectCommand } = require("@aws-sdk/client-s3");
 async function main() {
   const c = loadRenderWorkerConfig(),
     pool = new Pool({ connectionString: c.databaseUrl }),
@@ -41,16 +45,23 @@ async function main() {
     }
   }
   const resolver = new PostgresRenderAssetResolver(pool),
-    strategy = new DiagnosedStrategy(
-      new RenderObjects(s3, c.objectStorage.bucket),
-      300000,
-      resolver,
-    );
+    objects = new RenderObjects(s3, c.objectStorage.bucket),
+    strategy = new DiagnosedStrategy(objects, 300000, resolver);
   const deps = {
     jobs,
     queue,
-    supervisor: new RenderJobSupervisor(strategy, async (id, percentage, attempt) =>
-      queue.publishProgress(id, { stage: "mix", percentage, attempt }),
+    // Contact sheets (US-420) as in the service, with the coordinator's own small FFmpeg build.
+    supervisor: new ContactSheetSupervisor(
+      objects,
+      (artifact) => strategy.discard(artifact),
+      (rendered) =>
+        new RenderJobSupervisor(
+          strategy,
+          async (id, percentage, attempt) =>
+            queue.publishProgress(id, { stage: "mix", percentage, attempt }),
+          undefined,
+          async (_envelope, input, artifact) => rendered(input, artifact),
+        ),
     ),
     now: () => instant(BigInt(Date.now())),
     newAttemptId: newId,
@@ -210,6 +221,28 @@ async function main() {
     await resolver.resolve(project, sources, new AbortController().signal);
     const artifacts = [];
     artifacts.push(await render(input, "cut-offset-gap"));
+    const sheetKeys = contactSheetKeys(artifacts[0].key);
+    const object = async (key) => {
+      const found = await s3.send(
+        new GetObjectCommand({ Bucket: c.objectStorage.bucket, Key: key }),
+      );
+      return {
+        type: found.ContentType,
+        bytes: Buffer.from(await found.Body.transformToByteArray()),
+      };
+    };
+    const manifest = ContactSheetManifestV1Schema.parse(
+      JSON.parse((await object(sheetKeys.manifest)).bytes.toString("utf8")),
+    );
+    assert.equal(manifest.omittedCutPoints, 0);
+    assert.deepEqual(
+      manifest.sheets.flatMap((sheet) => sheet.frames.map((f) => f.frame)),
+      [0, 29, 30, 59, 60],
+    );
+    const sheet = await object(sheetKeys.sheet(0));
+    assert.equal(sheet.type, "image/jpeg");
+    assert.equal(sheet.bytes.length, manifest.sheets[0].byteSize);
+    assert.deepEqual([...sheet.bytes.subarray(0, 3)], [0xff, 0xd8, 0xff]);
     const fractional = structuredClone(input);
     fractional.props.timeline.composition.frameRate = { numerator: "30000", denominator: "1001" };
     fractional.props.timeline.composition.durationUs = "2002000";
@@ -315,6 +348,7 @@ async function main() {
         JSON.stringify({
           artifacts,
           frameMapping: "absolute-rounded-microsecond-clock",
+          contactSheetFrames: manifest.sheets[0].frames.length,
           crossProjectRejected: true,
           unvalidatedRejected: true,
           viewerRejected: true,
