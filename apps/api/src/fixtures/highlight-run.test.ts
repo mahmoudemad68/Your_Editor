@@ -18,6 +18,7 @@ import type {
   HighlightScoresV1,
   LoopConfigurationV1_1,
   LoopConfigurationV1_3,
+  RevisionReading,
   ShortFormReading,
 } from "@editagent/schemas";
 import { qualificationCapabilities } from "./agent-loop-provider.test.js";
@@ -140,7 +141,10 @@ const capabilities: ProviderCapabilities = {
 };
 
 /** Answers the plan or reading request and every scoring request. `requests` counts them. */
-export function highlightModel(snapshot: TimelineSnapshot, reading?: ShortFormReading) {
+export function highlightModel(
+  snapshot: TimelineSnapshot,
+  reading?: ShortFormReading | RevisionReading,
+) {
   let requests = 0;
   const structured = (request: ModelRequest, signal: AbortSignal) => {
     requests++;
@@ -201,7 +205,11 @@ export function highlightModel(snapshot: TimelineSnapshot, reading?: ShortFormRe
         reply: {
           text: null,
           structured:
-            message.task === "read_short_form_request" ? reading : message.task ? scores() : plan(),
+            message.task === "read_short_form_request" || message.task === "read_revision_request"
+              ? reading
+              : message.task
+                ? scores()
+                : plan(),
           calls: [],
         },
         syntheticUsage: { inputTokens: 17, outputTokens: 23 },

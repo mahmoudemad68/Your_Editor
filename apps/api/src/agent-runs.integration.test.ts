@@ -39,6 +39,7 @@ import {
   type HighlightScoresV1,
   type LoopConfiguration,
   type LoopConfigurationV1,
+  type RevisionReading,
   type ShortFormReading,
 } from "@editagent/schemas";
 import {
@@ -58,6 +59,7 @@ import {
 import {
   CommandBus,
   Timeline,
+  projectId,
   userId,
   applyCommand,
   parseCommand,
@@ -86,6 +88,7 @@ import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generat
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
+import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
@@ -1028,12 +1031,13 @@ test(
              * sources, executor and queue consumer. Only the model and the renderer are passed in. */
             const runThroughWorker = async (
               f: Awaited<ReturnType<typeof fixture>>,
-              config: LoopConfiguration,
-              reading?: ShortFormReading,
+              start: LoopConfiguration | ((model: LanguageModel) => Promise<AgentRunView>),
+              reading?: ShortFormReading | RevisionReading,
             ) => {
               const { model, requests } = highlightModel(f.snapshot, reading),
                 { render, starts } = await compose(f, model),
-                run = await enable(f, model, config),
+                run =
+                  typeof start === "function" ? await start(model) : await enable(f, model, start),
                 stop = new AbortController();
               const { consumeControlledWorker } = (await import(
                 pathToFileURL(
@@ -1397,6 +1401,104 @@ test(
                   assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
                 },
               );
+            await loopTest.test(
+              "US-415 a revision through the real agent-worker is one version and one undo, and a stale state is a conflict",
+              async () => {
+                const f = await highlightFixture(true),
+                  versions = new PostgresTimelineVersions(pool),
+                  body = (request: string, stateSha256 = f.hash) => ({
+                    idempotencyKey: newAgentId(),
+                    timelineId: f.id,
+                    stateSha256,
+                    revision: { request, creativity: "balanced" },
+                  }),
+                  stored = async () =>
+                    (
+                      await pool.query<{ version: number; kind: string }>(
+                        "SELECT version,kind FROM editing_timeline_versions WHERE timeline_id=$1 ORDER BY version",
+                        [f.id],
+                      )
+                    ).rows,
+                  first = await stored();
+                // This server has no planner, so the request is refused and none of it is stored.
+                const refused = await post(`/${f.project}/agent-runs`, body("Remove the ending"));
+                assert.equal(refused.status, 503);
+                assert.equal(
+                  ((await refused.json()) as { code: string }).code,
+                  "PLANNER_NOT_CONFIGURED",
+                );
+                assert.equal(
+                  (await pool.query("SELECT 1 FROM agent_runs WHERE project_id=$1", [f.project]))
+                    .rowCount,
+                  0,
+                );
+
+                const admit = (model: LanguageModel) =>
+                  new PostgresAgentRuns(pool, permit, {
+                    profileSha256: contentHash(model.capabilities),
+                  });
+                let model: LanguageModel | undefined;
+                const { id, result, requests, renders } = await runThroughWorker(
+                  f,
+                  async (used) => {
+                    model = used;
+                    const input = body("Remove the part about the coffee machine"),
+                      run = await admit(used).start(owner, f.project, input, newAgentId());
+                    // The same key gives the same run, and another request with it is a conflict.
+                    assert.equal(
+                      (await admit(used).start(owner, f.project, input, newAgentId())).id,
+                      run.id,
+                    );
+                    await assert.rejects(
+                      admit(used).start(
+                        owner,
+                        f.project,
+                        { ...input, revision: { ...input.revision, request: "Remove all of it" } },
+                        newAgentId(),
+                      ),
+                      { code: "conflict" },
+                    );
+                    return run;
+                  },
+                  {
+                    intent: "remove",
+                    reference: { kind: "topic", phrase: "coffee machine", which: "only" },
+                  },
+                );
+                assert.deepEqual(
+                  [result.state, result.stopReason, result.checkpoint, requests, renders],
+                  ["Completed", null, 1, 1, 1],
+                );
+                const revision = (await planningOf(f, id)).revision;
+                assert.equal(revision?.change.kind, "removed");
+                assert.match(revision!.summary.en, /\S/);
+                assert.match(revision!.summary.ar, /\p{Script=Arabic}/u);
+
+                const now = await storedTimeline(f);
+                assert.notEqual(now.state_sha256, f.hash);
+                assert.equal((await stored()).length, first.length + 1);
+
+                // The state that the creator saw is gone, so nothing starts on it.
+                await assert.rejects(
+                  admit(model!).start(
+                    owner,
+                    f.project,
+                    body("Remove the part about the bakery"),
+                    newAgentId(),
+                  ),
+                  { code: "conflict" },
+                );
+                assert.equal((await storedTimeline(f)).state_sha256, now.state_sha256);
+
+                await versions.move(owner, projectId(f.project), f.id, now.state_sha256, {
+                  kind: "undo",
+                });
+                assert.deepEqual(await storedTimeline(f), {
+                  snapshot: f.snapshot,
+                  state_sha256: f.hash,
+                });
+              },
+            );
             await loopTest.test(
               "US-308 a duration above the platform cap stops in the real agent-worker, and the API states the cap",
               async () => {
