@@ -20,7 +20,8 @@ export function createReframeSource(file) {
     ...["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3"],
     ...["-filter_complex", `[0:v][1:v]overlay=x='${LEFT}':y=${y}:eval=frame[v];[2:a]volume=2[a]`],
     ...["-map", "[v]", "-map", "[a]", "-frames:v", String(FRAMES), "-ac", "2", "-c:a", "aac"],
-    ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", file],
+    ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"],
+    ...["-threads", "1", file],
   ]);
   return {
     size: [1920, 1080],

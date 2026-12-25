@@ -44,6 +44,8 @@
     "audio:acceptance": "node tools/audio/acceptance.mjs",
     "audio:qualify": "node tools/audio/qualify.mjs",
     "render:test": "node tools/render/integration.mjs",
+    "render:visual": "node tools/render/visual-regression.mjs",
+    "render:visual:update": "node tools/render/visual-regression.mjs --update",
     "asr:evaluate": "node tools/asr/evaluate.mjs",
     "asr:setup": "uv run --project workers/ai-worker python -m editagent_ai_worker.infrastructure.asr_model",
     "asr:container": "node tools/asr/container.mjs"
