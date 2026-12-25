@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
-import { createUuidV7, instant } from "@editagent/domain";
+import { createUuidV7, instant, jobId } from "@editagent/domain";
 import {
   BullMqJobQueue,
   PostgresJobRepository,
@@ -17,6 +17,7 @@ import { createRenderReadiness, storageReady } from "./infrastructure/readiness.
 import { RemotionRenderStrategy, FFmpegRenderStrategy } from "./infrastructure/strategy.js";
 import { SelectingRenderStrategy } from "./application/strategy-selection.js";
 import { RenderJobSupervisor } from "./infrastructure/render-supervisor.js";
+import { ContactSheets } from "./infrastructure/contact-sheets.js";
 import { RenderFonts, signedGets } from "./infrastructure/font-staging.js";
 import { PostgresRenderAssetResolver } from "./infrastructure/asset-resolver.js";
 import { createEditingRuntime } from "./infrastructure/editing-runtime.js";
@@ -52,10 +53,11 @@ export async function main() {
   const health = startHealthServer(3200, { ready });
   const objects = new RenderObjects(s3, config.objectStorage.bucket),
     assets = new PostgresRenderAssetResolver(pool),
-    fonts = new RenderFonts(pool, signedGets(s3, config.objectStorage.bucket));
+    fonts = new RenderFonts(pool, signedGets(s3, config.objectStorage.bucket)),
+    sheets = new ContactSheets(objects, shutdown.signal);
   const strategy = new SelectingRenderStrategy(
-    new FFmpegRenderStrategy(objects, config.renderTimeoutMs, assets),
-    new RemotionRenderStrategy(objects, config.renderTimeoutMs, assets, fonts),
+    new FFmpegRenderStrategy(objects, config.renderTimeoutMs, assets, sheets),
+    new RemotionRenderStrategy(objects, config.renderTimeoutMs, assets, fonts, sheets),
   );
   const editing = createEditingRuntime(pool, queue, objects, {
     costMicros: config.editingCostMicros,
@@ -68,8 +70,9 @@ export async function main() {
     (envelope, input, artifact) =>
       new PostgresRenderValidation(pool).record(envelope, input, artifact),
   );
+  const jobs = new PostgresJobRepository(pool);
   const deps = {
-    jobs: new PostgresJobRepository(pool),
+    jobs,
     queue,
     supervisor,
     now: () => instant(BigInt(Date.now())),
@@ -97,6 +100,9 @@ export async function main() {
             modulePath: "registered-renderer",
             exportName: "render",
           },
+        ).finally(() =>
+          // The job is settled here. Nothing that happens to its sheets can change it.
+          sheets.finish(async (id) => (await jobs.findById(jobId(id)))?.status === "Completed"),
         );
         if (result === "idle") await new Promise<void>((resolve) => setTimeout(resolve, 100));
       } catch {

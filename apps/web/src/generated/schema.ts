@@ -750,6 +750,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/exports/{jobId}/contact-sheets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["TimelineExportsController_contactSheets"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/media/{mediaId}/analysis/failures": {
     parameters: {
       query?: never;
@@ -5326,6 +5342,90 @@ export interface operations {
             };
             /** @enum {string} */
             validation: "render_worker_ffprobe_v1";
+          };
+        };
+      };
+    };
+  };
+  TimelineExportsController_contactSheets: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        jobId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            schemaVersion: "1.0.0";
+            /** Format: uuid */
+            jobId: string;
+            renderSha256: string;
+            totalFrames: number;
+            intervalUs: string | null;
+            cutPoints: number;
+            omittedCutPoints: number;
+            omittedComponents: number;
+            cell: {
+              width: number;
+              pictureHeight: number;
+              labelHeight: number;
+            };
+            expiresInSeconds: number;
+            sheets: {
+              width: number;
+              height: number;
+              frames: {
+                frame: number;
+                timeUs: string;
+                column: number;
+                row: number;
+                reasons: (
+                  | {
+                      /** @enum {string} */
+                      kind: "cut";
+                      cut: number;
+                      /** @enum {string} */
+                      side: "before" | "after";
+                      cutUs: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: "component";
+                      component: number;
+                      startUs: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: "interval";
+                    }
+                )[];
+              }[];
+              url: string;
+            }[];
+          };
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "export_not_completed" | "contact_sheets_unavailable";
+            message: string;
           };
         };
       };
