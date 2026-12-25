@@ -245,6 +245,38 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       },
     },
   ],
+  [
+    // US-409. It writes the style memory of the project and proposes no edit. There is no text
+    // argument: only a person writes the preferences. The basis is the caller's claim.
+    "memory.record-style@1.0.0",
+    {
+      permissions: ["project.read", "memory.write"],
+      mutating: false,
+      mode: "in-process",
+      arguments: {
+        "/basis": "literal",
+        "/editingStyle": "literal",
+        "/pacing": "literal",
+        "/transitionStyle": "literal",
+        "/aspectRatio": "literal",
+        "/fonts/*/role": "literal",
+        "/fonts/*/fontId": "font",
+        "/captionStyle/color": "color",
+        "/captionStyle/background": "color",
+        "/captionStyle/highlight": "color",
+        "/captionStyle/outline": "color",
+        "/captionStyle/outlinePx": "number",
+        "/captionStyle/shadowPx": "number",
+        "/captionStyle/font": "literal",
+        "/captionStyle/fontSize": "number",
+        "/colors/primary": "color",
+        "/colors/accent": "color",
+        "/colors/background": "color",
+        "/zoomIntensity": "number",
+        "/musicGainDb": "number",
+      },
+    },
+  ],
 ]);
 
 const END = "$(?![\\s\\S])";
