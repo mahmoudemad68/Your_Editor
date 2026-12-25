@@ -110,12 +110,18 @@ export function watchJob(
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
-  const sample = async (): Promise<void> => {
+  const overLimit = async (): Promise<boolean> => {
     const used = groupUsage(group);
-    const exceeded =
+    return (
       used.tasks > limits.tasks ||
       used.memoryBytes > limits.memoryBytes ||
-      (await allocatedBlocks(scratch)) * BLOCK_BYTES > limits.scratchBytes;
+      (await allocatedBlocks(scratch)) * BLOCK_BYTES > limits.scratchBytes
+    );
+  };
+  const sample = async (): Promise<void> => {
+    // A failed measurement must not stop the worker. The next sample tries again, and the
+    // container limits hold meanwhile.
+    const exceeded = await overLimit().catch(() => false);
     if (stopped) return;
     if (exceeded) {
       stopped = true;
