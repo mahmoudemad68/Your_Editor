@@ -94,6 +94,7 @@ test("0007 preserves historical memberships without creating accounts", async ()
       "0033_media_analysis_hash.sql",
       "0034_timeline_versions.sql",
       "0035_assets.sql",
+      "0039_asset_license_rules.sql",
     ]);
 
     const project = await pool.query<{ name: string }>("SELECT name FROM projects WHERE id = $1", [

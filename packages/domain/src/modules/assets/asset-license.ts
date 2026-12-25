@@ -1,4 +1,8 @@
-/** The right to use an asset (US-411). Import and search fail closed on what is not listed here. */
+/**
+ * The right to use an asset (US-411). The rules on names, SPDX ids and URLs decide what may be
+ * registered. They do not apply again when a registered asset is read, because they can change
+ * later and a registered asset cannot.
+ */
 import { DomainError } from "../../kernel/error.js";
 
 /**
@@ -19,8 +23,9 @@ export const SPDX_LICENSE_IDS = Object.freeze(Object.keys(SPDX_LICENSES)) as rea
 
 /**
  * What a named license may not be called. Each pattern is tested on licenseWords(id), so case,
- * separators and versions do not matter. The assets_license constraint of migration 0035 repeats
- * the patterns, and a test compares the two, so they use only syntax that PostgreSQL shares.
+ * separators and versions do not matter. The assets_license constraint repeats the patterns, and a
+ * test compares the two, so they use only syntax that PostgreSQL shares. A change here needs a new
+ * migration that replaces the constraint, as 0039 does.
  */
 export const REFUSED_LICENSE_NAMES: readonly {
   readonly reason: string;
@@ -36,22 +41,37 @@ export const REFUSED_LICENSE_NAMES: readonly {
   },
   {
     reason: "This license has an SPDX id, so it must be stated as an SPDX license.",
-    patterns: [/^(the )?(c ?c( ?zero)?|c ?c ?b ?y|mit|isc|apache)( v)?( licen[cs]e)?( v)?$/],
+    patterns: [/^(the )?(c ?c( ?zero)?|c ?c ?b ?y|mit|isc|apache)( v)?( ?licen[cs]e)?( v)?$/],
   },
   {
     reason:
       "An asset license must allow commercial use and edited copies, without share-alike terms.",
     patterns: [
-      // NC, ND and SA, alone or in a Creative Commons code. A bare "SA" can be a company.
-      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)*n ?[cd]( ?(b ?y|n ?[cd]|s ?a))*( ?v)?( |$)/,
-      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)+s ?a( ?b ?y)?( ?v)?( |$)/,
-      /no[nt]?comm?er[cs]|(^| )(no|non|not) (for )?comm?er[cs]/,
-      /non?deriv|(^| )(no|non) deriv/,
+      // NC, ND and SA, alone or in a Creative Commons code. A bare "SA" can be a company. A code
+      // can also run into the word after it, as in "CCBYNCLicense".
+      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)*n ?[cd]( ?(b ?y|n ?[cd]|s ?a))*( ?v)?( |$|licen)/,
+      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)+s ?a( ?b ?y)?( ?v)?( |$|licen)/,
+      // Up to the letters that common misspellings such as "NonCommerical" still have.
+      /no[nt]?comm?e[cr]|(^| |attribution)(no|non|not) (for )?comm?e[cr]/,
+      /non?der+iv|(^| |attribution)(no|non) der+iv/,
       /share ?alike|copy ?left/,
-      /(^| )([al] ?)?gpl ?v?( |$)|(^| )(gnu|gfdl)( |$)|general public licen[cs]e/,
-      /(^| )(editorial|personal|educational) (use|only)( |$)/,
+      /(^| )([al] ?)?gpl ?v?( |$|licen)|(^| )(gnu|gfdl)( |$)|general public licen[cs]e/,
+      /(^| )mpl ?v?( |$|licen)|mozilla public|^(the )?lal( v)?( ?licen[cs]e)?$|free art licen|licen[cs]e art libre/,
+      /(^| )odbl ?v?( |$|licen)|open database licen|(cdla|licen[cs]e agreement) ?sharing/,
+      /(^| )editorial( |$|licen)/,
+      /(^| )(personal|private|educational|education|academic|research|(non|not|not for) ?profit) ?(use|only|purposes?|licen[cs]e)( |$)/,
     ],
   },
+];
+
+/**
+ * Pages whose terms are refused, whatever the license is called: Creative Commons licenses with NC,
+ * ND or SA, and the GNU licenses. Each pattern is tested on the URL in lower case. The
+ * assets_license_url constraint repeats the patterns, in the same way as the names.
+ */
+export const REFUSED_LICENSE_URLS: readonly RegExp[] = [
+  /(^|[^a-z0-9-])creativecommons\.org\.?(:[0-9]*)?\/+licenses\/+([^/?#]*[^a-z/?#])?(nc|nd|sa)([^a-z]|$)/,
+  /(^|[^a-z0-9-])gnu\.org\.?(:[0-9]*)?\/+(licenses|copyleft)([^a-z]|$)/,
 ];
 
 /** A name without case, digits and separators: "CC-BY_NC 4.0" becomes "cc by nc". */
@@ -75,18 +95,18 @@ export interface AssetLicense {
   readonly attribution: string | null;
 }
 
-export function assetLicense(value: {
+interface LicenseClaim {
   readonly kind: string;
   readonly id: string;
   readonly url: string | null;
   readonly attribution: string | null;
-}): AssetLicense {
+}
+
+/** The license of an asset that is about to be registered. */
+export function assetLicense(value: LicenseClaim): AssetLicense {
   const { kind, id } = value;
-  if (kind !== "spdx" && kind !== "named")
-    throw new DomainError("An asset license must be an SPDX license or a named license.");
   if (kind === "spdx" && !SPDX_LICENSE_IDS.includes(id))
     throw new DomainError(`An SPDX asset license must be one of ${SPDX_LICENSE_IDS.join(", ")}.`);
-  const url = optionalHttpsUrl(value.url, "license");
   if (kind === "named") {
     printable(id, 100, "An asset license name");
     // Letters of other scripts can look like these, so they would hide a refused name.
@@ -97,8 +117,27 @@ export function assetLicense(value: {
     const words = licenseWords(id);
     for (const { reason, patterns } of REFUSED_LICENSE_NAMES)
       if (patterns.some((pattern) => pattern.test(words))) throw new DomainError(reason);
-    if (url === null) throw new DomainError("A named asset license requires the URL of its terms.");
   }
+  const url = optionalHttpsUrl(value.url, "license");
+  if (url !== null && hasRefusedTerms(url))
+    throw new DomainError(
+      "The license URL of an asset must not lead to non-commercial, no-derivatives, share-alike or GNU terms.",
+    );
+  return registeredLicense(value);
+}
+
+/**
+ * The license of a registered asset. It checks the shape and not the rules above: those can grow
+ * after the asset was registered, and one old row must not break every search that finds it.
+ */
+export function registeredLicense(value: LicenseClaim): AssetLicense {
+  const { kind } = value;
+  if (kind !== "spdx" && kind !== "named")
+    throw new DomainError("An asset license must be an SPDX license or a named license.");
+  const id = printable(value.id, 100, "An asset license name");
+  const url = optionalHttpsUrl(value.url, "license");
+  if (kind === "named" && url === null)
+    throw new DomainError("A named asset license requires the URL of its terms.");
   const attribution =
     value.attribution === null
       ? null
@@ -108,6 +147,22 @@ export function assetLicense(value: {
   if (attribution === null && requiresAttribution({ kind, id }))
     throw new DomainError("The license of this asset requires an attribution text.");
   return Object.freeze({ kind, id, url, attribution });
+}
+
+/** Tests the URL as written, as the database does, and as a browser reads it. */
+function hasRefusedTerms(url: string): boolean {
+  let address: string;
+  try {
+    address = new URL(url).href;
+  } catch {
+    throw new DomainError("The license URL of an asset must be a valid URL.");
+  }
+  const plain = address.replace(/%([2-7][0-9a-f])/gi, (_, code: string) =>
+    String.fromCharCode(Number.parseInt(code, 16)),
+  );
+  return [url, plain].some((text) =>
+    REFUSED_LICENSE_URLS.some((pattern) => pattern.test(text.toLowerCase())),
+  );
 }
 
 /** True for every license that is not known to waive credit. */
