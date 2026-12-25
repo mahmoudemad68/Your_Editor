@@ -18,6 +18,8 @@ import {
 import {
   EditPlanV1_4Schema,
   LoopConfigurationV1_4Schema,
+  MAX_SAID_LENGTH,
+  MAX_SAID_WORDS,
   RevisionReadingSchema,
   revisionCaptionColors,
   revisionReadingJsonSchema,
@@ -41,7 +43,15 @@ import {
 } from "./planning.js";
 import { isolatedJson } from "./prompts.js";
 import type { ModelRequest } from "./provider.js";
-import { quotes, topicPassages, type Passage, type SpokenWord } from "./revision-search.js";
+import {
+  normalizeSearchText,
+  quotes,
+  sentencesOf,
+  topicPassages,
+  type Passage,
+  type Span,
+  type SpokenWord,
+} from "./revision-search.js";
 
 export const REVISION_PROMPT = Object.freeze({ id: "revise-timeline", version: "1.0.0" });
 export const isRevisionRun = (c: LoopConfiguration): c is LoopConfigurationV1_4 =>
@@ -249,7 +259,7 @@ type Reference = Extract<RevisionReading, { intent: "remove" }>["reference"];
 const MINIMUM_CLIP_US = 500_000n;
 function removal(reference: Reference, facts: RevisionFacts): Resolved {
   const { original, context, transcripts } = facts,
-    { clip, ranges } =
+    { clip, ranges, said } =
       reference.kind === "topic" ? topicRanges(reference, facts) : timeRange(reference, original),
     assetId = clip.sourceId!,
     wire = JSON.parse(context.serialized) as ContextFacts,
@@ -310,42 +320,91 @@ function removal(reference: Reference, facts: RevisionFacts): Resolved {
       endUs: String(cuts.at(-1)!.endUs),
       cuts: cuts.length,
       removedUs: String(cuts.reduce((sum, c) => sum + c.endUs - c.startUs, 0n)),
+      said: [...said],
     },
   };
 }
 interface Target {
   readonly clip: Clip;
   /** Source microseconds. */
-  readonly ranges: readonly Passage[];
+  readonly ranges: readonly Span[];
+  /** What was found in the transcript. Empty for a time. */
+  readonly said: readonly string[];
 }
+const sourceSpan = (c: Clip): Span => ({ startUs: c.inPoint, endUs: c.outPoint });
 function topicRanges(
   { phrase, which }: Extract<Reference, { kind: "topic" }>,
   { original, transcripts }: RevisionFacts,
 ): Target {
-  const clips = pictureClips(original),
+  const clips = pictureClips(original).sort((a, b) =>
+      a.timelineStartUs < b.timelineStartUs ? -1 : 1,
+    ),
     // A topic that a clip without words may also mention is not known to be found.
     unread = clips.some((c) => !transcripts.get(c.sourceId!)?.words.length);
   if (!clips.length || unread) refuse("transcript_unavailable");
-  let unclear = false;
-  const found = clips
-    .sort((a, b) => (a.timelineStartUs < b.timelineStartUs ? -1 : 1))
-    .flatMap((clip) => {
-      const words = transcripts
-          .get(clip.sourceId!)!
-          .words.filter((w) => w.startUs >= clip.inPoint && w.endUs <= clip.outPoint),
-        search = topicPassages(words, phrase);
-      unclear ||= search.unclear;
-      return search.passages.map((passage) => ({ clip, passage }));
-    });
+  const sentences = new Map(
+      [...new Set(clips.map((c) => c.sourceId!))].map((source) => [
+        source,
+        sentencesOf(transcripts.get(source)!.words),
+      ]),
+    ),
+    search = (inflected: boolean) => {
+      const results = clips.map((clip) => {
+        const others = clips.filter((c) => c.id !== clip.id && c.sourceId === clip.sourceId),
+          { passages, unclear } = topicPassages(
+            sentences.get(clip.sourceId!)!,
+            phrase,
+            inflected,
+            sourceSpan(clip),
+            others.map(sourceSpan),
+          );
+        return { found: passages.map((passage) => ({ clip, passage })), unclear };
+      });
+      return {
+        found: results.flatMap((r) => r.found),
+        unclear: results.some((r) => r.unclear),
+      };
+    },
+    // The words of the creator come first. An inflection counts only when nothing has them.
+    exact = search(false),
+    wide = search(true),
+    { found, unclear } = exact.found.length ? exact : wide;
   if (!found.length) refuse("topic_not_found");
-  if (which === "only" && found.length > 1) refuse("topic_ambiguous");
-  if (unclear) refuse("passage_unclear");
   const chosen = which === "first" ? found.slice(0, 1) : which === "last" ? found.slice(-1) : found,
     { clip } = chosen[0]!;
+  // An earlier split divides this sentence, and a cut in one clip would leave the other half.
+  if (chosen.some((c) => c.passage.divided)) refuse("several_clips");
+  // "The part" is not the only one when an inflection is said somewhere else.
+  if (which === "only" && wide.found.length > 1) refuse("topic_ambiguous");
+  if (unclear) refuse("passage_unclear");
   // One tool call cuts one clip, and a revision is one tool call.
   if (chosen.some((c) => c.clip.id !== clip.id)) refuse("several_clips");
   if (chosen.length > 100) refuse("cut_not_possible");
-  return { clip, ranges: chosen.map((c) => c.passage) };
+  const passages = chosen.map((c) => c.passage);
+  return {
+    clip,
+    ranges: passages.map(({ startUs, endUs }) => ({ startUs, endUs })),
+    said: saidWords(passages),
+  };
+}
+/** The found words for the summary, those that differ from the request first. They are only letters,
+ * marks and digits, and short. */
+function saidWords(passages: readonly Passage[]): string[] {
+  const said = passages.flatMap((p) => p.said),
+    words = new Map<string, string>();
+  for (const { text } of [...said.filter((s) => !s.exact), ...said.filter((s) => s.exact)]) {
+    const key = normalizeSearchText(text);
+    if (!words.has(key)) words.set(key, shortened(text));
+  }
+  return [...words.values()].slice(0, MAX_SAID_WORDS);
+}
+function shortened(word: string): string {
+  let short = "";
+  for (const character of word) {
+    if (short.length + character.length > MAX_SAID_LENGTH) break;
+    short += character;
+  }
+  return short;
 }
 /** Times of a request are times of the video as it plays now, not of the source file. */
 function timeRange(reference: Exclude<Reference, { kind: "topic" }>, original: Timeline): Target {
@@ -365,7 +424,7 @@ function timeRange(reference: Exclude<Reference, { kind: "topic" }>, original: T
   if (covered.length > 1 || clip.timelineStartUs > startUs || clip.timelineEndUs < endUs)
     refuse("several_clips");
   const toSource = clip.inPoint - clip.timelineStartUs;
-  return { clip, ranges: [{ startUs: startUs + toSource, endUs: endUs + toSource }] };
+  return { clip, ranges: [{ startUs: startUs + toSource, endUs: endUs + toSource }], said: [] };
 }
 
 function split(time: bigint, original: Timeline): Resolved {

@@ -492,9 +492,32 @@ has the rules. A run starts with `revision` in the
 
 **Topic search** compares whole words and not meaning. Both sides lose case, Latin accents,
 Arabic vowel marks and tatweel. Forms of alef, ya and ta marbuta count as one letter, and Arabic
-digits equal Latin ones. Common endings and prefixes, such as "prices" and "pricing" or الأسعار
-and بالأسعار, match as well. Broken plurals and synonyms do not. A sentence without a clear end
-within 15 seconds is refused as `passage_unclear`.
+digits equal Latin ones. A sentence without a clear end within 15 seconds is refused as
+`passage_unclear`.
+
+The exact words come first. Only when no sentence has them, these inflections count too:
+
+| Language | Accepted                                                 | Example                | Shortest base |
+| -------- | -------------------------------------------------------- | ---------------------- | ------------- |
+| English  | Plural `-s`, `-es` and `-ies`                            | "price" and "prices"   | 5 letters     |
+| English  | `-ing` in place of a silent `e`                          | "pricing" and "prices" | 5 letters     |
+| Arabic   | The article ال                                           | أسعار and الأسعار      | 3 letters     |
+| Arabic   | ال after ب, ك or ل. In the transcript, also after و or ف | الأسعار and وبالأسعار  | 5 letters     |
+| Arabic   | The endings نا, ها, هم and كم                            | الأسعار and أسعارنا    | 5 letters     |
+
+- Every other likeness is another word, and the request is refused as `topic_not_found`. So "news"
+  never finds "new", "caring" never finds "car", and فكرة never finds الكرة. Other verb forms,
+  short plurals ("shops"), broken plurals and synonyms are refused as well.
+- A leading و or ف always stays on a word of the phrase, because it is a letter of many words.
+- A short list in `packages/agent-core/src/revision-search.ts` has words that look like an inflection and
+  usually mean something else, such as "rights" and "right". They match only themselves. The list
+  cannot be complete, so the summary names the words that were found.
+- "The part about the price" is `topic_ambiguous` when "prices" is said in another place, although
+  the exact word is said once.
+- A sentence that an earlier split or cut divides between two clips is refused as `several_clips`,
+  so no half of it is left.
+- The comparison is by spelling. Two words that differ only in a hamza, a ta marbuta or an alef
+  maqsura, such as على and علي, count as one.
 
 **Refusals.** The run ends with `CAPABILITY_UNAVAILABLE` before a tool call, and
 `planning.refusal` has the reason and a sentence in English and Arabic

@@ -70,7 +70,9 @@ export type RevisionReading = z.infer<typeof RevisionReadingSchema>;
 /** The same closed shape for a provider. The runtime parse stays mandatory. */
 export const revisionReadingJsonSchema = z.toJSONSchema(RevisionReadingSchema);
 
-/** What a revision does, in numbers only. Times are those of the video before the revision. */
+export const MAX_SAID_WORDS = 5;
+export const MAX_SAID_LENGTH = 30;
+/** What a revision does. Times are those of the video before the revision. Only `said` is text. */
 export const RevisionChangeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("removed"),
@@ -80,6 +82,16 @@ export const RevisionChangeSchema = z.discriminatedUnion("kind", [
     endUs: time,
     cuts: whole.min(1).max(100),
     removedUs: time,
+    /** Words of the transcript that a topic was found by, so that a wrong match is visible. Only
+     * letters, marks and digits. A removal by time has none. */
+    said: z
+      .array(
+        z
+          .string()
+          .max(MAX_SAID_LENGTH)
+          .regex(/^[\p{L}\p{N}\p{M}]+$/u),
+      )
+      .max(MAX_SAID_WORDS),
   }),
   z.strictObject({ kind: z.literal("split"), atUs: time }),
   z.strictObject({
@@ -122,22 +134,29 @@ const colorNames: Record<keyof typeof revisionCaptionColors, string> = {
   cyan: "السماوي",
   blue: "الأزرق",
 };
-/** The change in one sentence. It is made from the numbers of the change alone, so it never repeats
- * text of the request or of the transcript. */
+/** The change in one or two sentences. The only text in it that is not ours is the words that a topic
+ * was found by. */
 export function revisionSummary(change: RevisionChange): RevisionText {
   switch (change.kind) {
     case "removed": {
       const from = clock(BigInt(change.startUs)),
         to = clock(BigInt(change.endUs)),
-        length = seconds(BigInt(change.removedUs));
-      return change.cuts === 1
+        length = seconds(BigInt(change.removedUs)),
+        one = change.cuts === 1,
+        en = change.said.map((word) => `“${word}”`).join(", "),
+        ar = change.said.map((word) => `«${word}»`).join("، "),
+        said = {
+          en: en && ` ${one ? "It" : "They"} said ${en}.`,
+          ar: ar && ` ${one ? "ورد فيه" : "ورد فيها"} ${ar}.`,
+        };
+      return one
         ? {
-            en: `Removed ${from} to ${to} (${length} seconds). Nothing else changed.`,
-            ar: `حُذف المقطع من ${from} إلى ${to} (${length} ثانية). لم يتغير أي شيء آخر.`,
+            en: `Removed ${from} to ${to} (${length} seconds).${said.en} Nothing else changed.`,
+            ar: `حُذف المقطع من ${from} إلى ${to} (${length} ثانية).${said.ar} لم يتغير أي شيء آخر.`,
           }
         : {
-            en: `Removed ${change.cuts} parts between ${from} and ${to} (${length} seconds). Nothing else changed.`,
-            ar: `حُذفت أجزاء عددها ${change.cuts} بين ${from} و${to} (${length} ثانية). لم يتغير أي شيء آخر.`,
+            en: `Removed ${change.cuts} parts between ${from} and ${to} (${length} seconds).${said.en} Nothing else changed.`,
+            ar: `حُذفت أجزاء عددها ${change.cuts} بين ${from} و${to} (${length} ثانية).${said.ar} لم يتغير أي شيء آخر.`,
           };
     }
     case "split": {

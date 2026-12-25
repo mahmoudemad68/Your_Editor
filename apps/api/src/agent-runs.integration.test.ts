@@ -1471,8 +1471,8 @@ test(
                 );
                 const revision = (await planningOf(f, id)).revision;
                 assert.equal(revision?.change.kind, "removed");
-                assert.match(revision!.summary.en, /\S/);
-                assert.match(revision!.summary.ar, /\p{Script=Arabic}/u);
+                assert.match(revision!.summary.en, /It said “coffee”, “machine”\./);
+                assert.match(revision!.summary.ar, /ورد فيه «coffee»، «machine»\./);
 
                 const now = await storedTimeline(f);
                 assert.notEqual(now.state_sha256, f.hash);

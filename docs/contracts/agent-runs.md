@@ -155,9 +155,11 @@ described under [Short-form runs](agent-planning.md#short-form-runs-us-308). The
 the run itself still answers 200, because the refusal is known only after admission.
 
 A revision has `planning.revision` once its change is saved: the change in numbers and a summary
-sentence in English and Arabic. A revision that is not done has `planning.refusal` with the code
-`revision_refused`, a `reason` and a `message` in both languages. Neither repeats the request or
-the transcript. See [Revisions](agent-planning.md#revisions-us-415).
+in English and Arabic. After the removal of a topic, both also name the words of the transcript
+that the topic was found by: at most five, each at most 30 characters, and only letters, marks
+and digits. Every reader of the run may read the transcript too. A revision that is not done has `planning.refusal` with the code
+`revision_refused`, a `reason` and a `message` in both languages. A refusal repeats neither the
+request nor the transcript. See [Revisions](agent-planning.md#revisions-us-415).
 
 Exports include source project/timeline identity, original snapshot hash and
 versioned commands with pre/post hashes and receipts, paginated with the same

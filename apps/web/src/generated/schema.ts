@@ -2820,6 +2820,7 @@ export interface operations {
                             endUs: string;
                             cuts: number;
                             removedUs: string;
+                            said: string[];
                           }
                         | {
                             /** @enum {string} */
@@ -3077,6 +3078,7 @@ export interface operations {
                           endUs: string;
                           cuts: number;
                           removedUs: string;
+                          said: string[];
                         }
                       | {
                           /** @enum {string} */
@@ -3349,6 +3351,7 @@ export interface operations {
                           endUs: string;
                           cuts: number;
                           removedUs: string;
+                          said: string[];
                         }
                       | {
                           /** @enum {string} */
@@ -3600,6 +3603,7 @@ export interface operations {
                           endUs: string;
                           cuts: number;
                           removedUs: string;
+                          said: string[];
                         }
                       | {
                           /** @enum {string} */
@@ -3925,6 +3929,7 @@ export interface operations {
                             endUs: string;
                             cuts: number;
                             removedUs: string;
+                            said: string[];
                           }
                         | {
                             /** @enum {string} */
@@ -4546,6 +4551,7 @@ export interface operations {
                             endUs: string;
                             cuts: number;
                             removedUs: string;
+                            said: string[];
                           }
                         | {
                             /** @enum {string} */

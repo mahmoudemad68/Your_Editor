@@ -38,7 +38,7 @@ import {
 import { contentHash, timedCaptionCommand } from "@editagent/tool-sdk";
 import type { AgentExport } from "./contracts.js";
 import { replayAgentCommands } from "./replay.js";
-import { searchTokens, topicPassages, quotes } from "./revision-search.js";
+import { quotes, searchTokens, sentencesOf, topicPassages } from "./revision-search.js";
 import { REVISION_PROMPT, revisionConfiguration } from "./revision.js";
 import {
   asset,
@@ -899,57 +899,182 @@ type MutableSnapshot = TimelineSnapshot & {
   tracks: { clips: { inPoint: string }[] }[];
 };
 
+const spokenWords = (text: string) =>
+  text.split(" ").map((w, n) => ({
+    text: w,
+    startUs: BigInt(n) * 340_000n,
+    endUs: BigInt(n) * 340_000n + 300_000n,
+  }));
+const search = (spoken: string, phrase: string, inflected: boolean) =>
+  topicPassages(sentencesOf(spokenWords(spoken)), phrase, inflected).passages;
+
 test("AC3: topics are found by normalized whole words in both languages", () => {
-  const words = (text: string) =>
-    text.split(" ").map((w, n) => ({
-      text: w,
-      startUs: BigInt(n) * 340_000n,
-      endUs: BigInt(n) * 340_000n + 300_000n,
-    }));
-  const finds = (spoken: string, phrase: string) =>
-    topicPassages(words(spoken), phrase).passages.length === 1;
+  for (const [spoken, phrase] of [
+    ["The café opened.", "cafe"],
+    ["Our PRICES rose.", "prices"],
+    ["ارتفعت أَسْعَارُ الخبز.", "اسعار"],
+    ["هذه مدرســة كبيرة.", "مدرسه"],
+    ["سنة ٢٠٢٥ كانت جيدة.", "2025"],
+  ] as const)
+    assert.equal(search(spoken, phrase, false).length, 1, `${phrase} in ${spoken}`);
+  // The complete set of endings and prefixes that also count.
   for (const [spoken, phrase] of [
     ["We raised our PRICES today.", "pricing"],
     ["One price for all.", "prices"],
-    ["We were planning a party.", "plan"],
     ["Two companies called.", "company"],
-    ["The café opened.", "cafe"],
+    ["Both classes were full.", "class"],
     ["ارتفعت الأَسْعَارُ كثيرا.", "أسعار"],
+    ["ركل الكرة بعيدا.", "كرة"],
     ["تكلمنا عن اسعارنا اليوم.", "الأسعار"],
     ["وبالأسعار الجديدة ربحنا.", "الاسعار"],
+    ["للأسعار أثر كبير.", "أسعار"],
     ["هذه مدرســة كبيرة.", "المدرسه"],
     ["ذهبنا إلى المستشفى.", "مستشفي"],
-    ["سنة ٢٠٢٥ كانت جيدة.", "2025"],
-  ] as const)
-    assert.ok(finds(spoken, phrase), `${phrase} in ${spoken}`);
+  ] as const) {
+    assert.equal(search(spoken, phrase, true).length, 1, `${phrase} in ${spoken}`);
+    assert.equal(search(spoken, phrase, false).length, 0, `${phrase} is not exactly in ${spoken}`);
+  }
   for (const [spoken, phrase] of [
     // Part of a word, another word, or only one of two words.
     ["The surprise was big.", "price"],
     ["A business grew.", "bus"],
     ["The coffee was cold.", "coffee machine"],
     ["The rental car broke.", "rent"],
+    ["We were planning a party.", "plan"],
     ["بعد الظهر خرجنا.", "سعر"],
     ["Anything at all.", "..."],
+    // An ending or a prefix that makes another word.
+    ["Right, so let us start.", "rights"],
+    ["We painted it on canvas.", "canva"],
+    ["The dresses arrived.", "dressing"],
+    ["This is an economic question.", "economics"],
+    ["هذا موضوع هام جدا.", "إلهام"],
+    ["هذا موضوع هام جدا.", "الهام"],
+    ["تكلمت مع والدين آخرين.", "الدين"],
+    // Prefixes that stay on a word of the phrase.
+    ["ارتفعت الأسعار كثيرا.", "وأسعار"],
+    ["ارتفعت أسعار الخبز.", "والأسعار"],
   ] as const)
-    assert.ok(!finds(spoken, phrase), `${phrase} in ${spoken}`);
+    assert.equal(search(spoken, phrase, true).length, 0, `${phrase} in ${spoken}`);
   assert.deepEqual(searchTokens("Don't, STOP!"), ["don", "t", "stop"]);
   assert.ok(quotes("Remove the part about OUR pricing.", "our pricing"));
   assert.ok(!quotes("Remove the part about our pricing.", "the pricing"));
   assert.ok(!quotes("Remove it.", " "));
 });
 
-test("neighbouring sentences about a topic are one part", () => {
-  const spoken = "We sell bread. The price is low. The price is fair. Goodbye now."
-    .split(" ")
-    .map((text, n) => ({
-      text,
-      startUs: BigInt(n) * 340_000n,
-      endUs: BigInt(n) * 340_000n + 300_000n,
-    }));
-  assert.deepEqual(topicPassages(spoken, "price"), {
-    passages: [{ startUs: 3n * 340_000n, endUs: 10n * 340_000n + 300_000n }],
-    unclear: false,
+/** QA-215-1: a word of a request, a sentence with another word that looks like it, and that word. */
+const lookalikes: readonly (readonly [string, string, string])[] = [
+  ["news", "We launched a new camera for our customers this summer.", "new"],
+  ["evening", "It even works offline when you travel.", "even"],
+  ["فكرة", "كسرت الكرة نافذة المحل أمس.", "الكرة"],
+  ["goods", "The weather was good for the whole week.", "good"],
+  ["means", "Some people were mean to us at first.", "mean"],
+  ["caring", "We parked the car behind the building.", "car"],
+  ["feed", "They asked for a fee before the event.", "fee"],
+  ["seed", "You can see the river from here.", "see"],
+  ["وصفة", "كانت أهم صفة لدى المدير هي الصبر.", "صفة"],
+  ["واحد", "لم يتصل بنا أحد في ذلك الشهر.", "أحد"],
+  ["ورقة", "تكلم الطبيب مع المريض بكل رقة.", "رقة"],
+];
+test("QA-215-1: a word that only looks like the topic is never cut", async (t) => {
+  const other = line("Hello there and welcome back to the show."),
+    revising = (word: string, spoken: string) =>
+      revise(
+        `Remove the part about ${word}`,
+        { reading: topic(word), captions: false, music: false },
+        { script: [other, line(spoken), other], silence: [] },
+      );
+  for (const [word, spoken, lookalike] of lookalikes)
+    await t.test(`${word} and ${lookalike}`, async () => {
+      const w = revising(word, spoken);
+      await w.start();
+      assertRefused(w, "topic_not_found");
+      // The other way round too.
+      const reversed = revising(lookalike, spoken.replace(lookalike, word));
+      await reversed.start();
+      assertRefused(reversed, "topic_not_found");
+      // Nothing else stands in the way: the word that is said is found and named.
+      const control = revising(lookalike, spoken);
+      await control.start();
+      assertOneStep(control);
+      assertRemoved(control, [1]);
+      assert.deepEqual((plan(control).change as { said: string[] }).said, [lookalike]);
+    });
+});
+
+test("AC3: the exact word goes before its inflections", async (t) => {
+  const script = [
+      line("Hello there and welcome back to the show."),
+      line("The prices went up in March."),
+      line("My cousin has a shop near the river."),
+      line("One price stayed the same for us."),
+      line("Thank you all for watching until the end."),
+    ],
+    revising = async (which: "only" | "first" | "last" | "every") => {
+      const w = revise(
+        "Remove the part about the price",
+        { reading: topic("price", which), captions: false, music: false },
+        { script, silence: [] },
+      );
+      await w.start();
+      return w;
+    };
+  for (const which of ["first", "last", "every"] as const)
+    await t.test(which, async () => assertRemoved(await revising(which), [3]));
+  // With the plural said elsewhere, "the part" could be either.
+  await t.test("only", async () => assertRefused(await revising("only"), "topic_ambiguous"));
+});
+
+test("QA-215-2: a sentence that an earlier edit divides is not cut in half", async (t) => {
+  const request = "Remove the part where I talk about pricing",
+    /** Between the first five words of the pricing sentence and the rest. */
+    middle = String(BigInt(plainWorld.segments[2]!.words[5]!.startUs) - 20_000n),
+    cutAt = (atUs: string) => (timeline: Timeline) =>
+      applyCommand(
+        timeline,
+        SplitClip(id(403), timelineId, {
+          clipId: clip,
+          atUs,
+          rightClipId: id(404),
+          rightEffectIds: [],
+        }),
+      ).timeline;
+  const revising = async (phrase: string, atUs: string, which: "only" | "first" = "only") => {
+    const w = revise(`${request}, ${phrase}`, { reading: topic(phrase, which), also: cutAt(atUs) });
+    await w.start();
+    return w;
+  };
+  // The topic is in the first half, in the second half, in both, or only in the two together.
+  for (const phrase of ["pricing", "customers", "our customers"])
+    for (const which of ["only", "first"] as const)
+      await t.test(`${phrase}, ${which}`, async () =>
+        assertRefused(await revising(phrase, middle, which), "several_clips"),
+      );
+  await t.test("inside a word", async () => {
+    const last = plainWorld.segments[2]!.words.at(-1)!;
+    assertRefused(
+      await revising("pricing", String(BigInt(last.startUs) + 150_000n)),
+      "several_clips",
+    );
   });
+  await t.test("a split between two sentences does not matter", async () => {
+    const w = await revising("pricing", String(BigInt(plainWorld.segments[2]!.endUs) + 200_000n));
+    assertOneStep(w);
+    assertRemoved(w, [2]);
+  });
+});
+
+test("neighbouring sentences about a topic are one part", () => {
+  const [passage, ...others] = search(
+    "We sell bread. The price is low. The price is fair. Goodbye now.",
+    "price",
+    false,
+  );
+  assert.deepEqual(others, []);
+  assert.deepEqual(
+    [passage!.startUs, passage!.endUs, passage!.divided],
+    [3n * 340_000n, 10n * 340_000n + 300_000n, false],
+  );
 });
 
 test("AC4: hostile requests and hijacked replies stay one harmless change or none", async (t) => {
@@ -1043,8 +1168,15 @@ test("AC5: every change and refusal has a sentence in English and Arabic", async
     await w.start();
     const revision = runRevision(plan(w).change);
     assert.ok(RunRevisionSchema.safeParse(revision).success);
-    assert.match(revision.summary.en, /^Removed \d:\d\d\.\d to \d:\d\d\.\d \([\d.]+ seconds\)\./);
-    assert.match(revision.summary.ar, /^حُذف المقطع من \d:\d\d\.\d إلى \d:\d\d\.\d/);
+    // The word of the video, so that a wrong match is visible.
+    assert.match(
+      revision.summary.en,
+      /^Removed \d:\d\d\.\d to \d:\d\d\.\d \([\d.]+ seconds\)\. It said “prices”\. Nothing else changed\.$/,
+    );
+    assert.match(
+      revision.summary.ar,
+      /^حُذف المقطع من \d:\d\d\.\d إلى \d:\d\d\.\d \([\d.]+ ثانية\)\. ورد فيه «prices»\. لم يتغير أي شيء آخر\.$/,
+    );
     assert.doesNotMatch(JSON.stringify(revision), /pricing/);
     const view = {
       schemaVersion: "1.1.0",
@@ -1081,8 +1213,34 @@ test("AC5: every change and refusal has a sentence in English and Arabic", async
           endUs: "75000000",
           cuts: 2,
           removedUs: "8000000",
+          said: ["rent", "الإيجار"],
         },
-        /^Removed 2 parts between 0:10\.0 and 1:15\.0 \(8 seconds\)\./,
+        /^Removed 2 parts between 0:10\.0 and 1:15\.0 \(8 seconds\)\. They said “rent”, “الإيجار”\. /,
+      ],
+      [
+        {
+          kind: "removed",
+          reference: "time",
+          startUs: "0",
+          endUs: "4000000",
+          cuts: 1,
+          removedUs: "4000000",
+          said: [],
+        },
+        /^Removed 0:00\.0 to 0:04\.0 \(4 seconds\)\. Nothing else changed\.$/,
+      ],
+      [
+        // The longest sentence there can be.
+        {
+          kind: "removed",
+          reference: "topic",
+          startUs: "3599000000",
+          endUs: "3600000000",
+          cuts: 100,
+          removedUs: "3599900000",
+          said: Array.from({ length: 5 }, (_, n) => String(n).repeat(30)),
+        },
+        /^Removed 100 parts/,
       ],
       [{ kind: "split", atUs: "3600000000" }, /at 60:00\.0\./],
       [{ kind: "caption_size", from: 28, to: 35 }, /larger: size 28 to 35/],
@@ -1100,6 +1258,28 @@ test("AC5: every change and refusal has a sentence in English and Arabic", async
       assert.match(summary.ar, /\p{Script=Arabic}/u);
     }
   });
+  await t.test(
+    "the found words are short and only words, whatever the transcript has",
+    async () => {
+      const long = "x".repeat(80),
+        spoken = `The rent,<b> was "RENT" and "${long}" and (الإِيجَار)!`;
+      const w = revise(
+        `Remove the part about ${long} الإيجار`,
+        { reading: topic(`${long} الإيجار`), captions: false, music: false },
+        { script: [line("Hello there."), line(spoken), line("Bye now.")], silence: [] },
+      );
+      await w.start();
+      assertOneStep(w);
+      assert.deepEqual((plan(w).change as { said: string[] }).said, ["x".repeat(30), "الإِيجَار"]);
+      const change = plan(w).change;
+      for (const said of [["a b"], ["<b>"], ["\u202e"], ["x".repeat(31)], Array(6).fill("a")])
+        assert.equal(
+          RunRevisionSchema.safeParse({ ...runRevision(change), change: { ...change, said } })
+            .success,
+          false,
+        );
+    },
+  );
   await t.test("each refusal, as problem details", () => {
     for (const reason of revisionRefusalReason.options) {
       const refusal = RunRefusalSchema.parse({ code: "revision_refused", reason }),
