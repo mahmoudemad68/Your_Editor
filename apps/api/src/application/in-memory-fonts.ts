@@ -3,12 +3,14 @@ import {
   FontConflict,
   type FontId,
   type FontRepository,
+  type FontSelection,
   type ProjectId,
 } from "@editagent/domain";
 
 /** For use-case tests and document generation. */
 export class InMemoryFontRepository implements FontRepository {
   readonly rows = new Map<string, Font>();
+  readonly selections = new Map<ProjectId, FontSelection>();
 
   async find(project: ProjectId, id: FontId): Promise<Font | null> {
     const font = this.rows.get(id);
@@ -32,5 +34,13 @@ export class InMemoryFontRepository implements FontRepository {
 
   async saveTags(font: Font): Promise<void> {
     this.rows.set(font.id, font);
+  }
+
+  async findSelection(project: ProjectId): Promise<FontSelection | null> {
+    return this.selections.get(project) ?? null;
+  }
+
+  async saveSelection(project: ProjectId, selection: FontSelection): Promise<void> {
+    this.selections.set(project, selection);
   }
 }

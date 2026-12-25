@@ -94,15 +94,18 @@ EditCommand in context generation. Normal ToolExecutor checks remain mandatory.
 ## Fonts (US-407)
 
 `source.fontRoles` gives the font ID of each role (`captions`, `titles`, `keywords`, `metadata`), or
-null for the font of the renderer. `untrustedData.selection.fonts` lists the fonts that the project
-may use: ID, origin (`project` or `default`), family, scripts, weights, styles and tags. Assigned
+null for the font of the renderer. `untrustedData.selection.fonts` lists the fonts that the AI
+may use in the project: ID, origin (`project` or `default`), family, scripts, weights, styles and tags. Assigned
 fonts come first, then the 124 newest fonts of the project, then the default fonts. A small budget
 omits fonts from the end, and `truncation.fonts` counts them.
 
 The rows are read in the same transaction as the timeline, and the list is part of `inputSha256`. An
 upload chooses its family name, so the name is untrusted data and is redacted like other text. File
-name, licence text, licence link, storage key and hashes are left out. The font library of US-408 can
-narrow the list later; today every validated font of the project is allowed.
+name, licence text, licence link, storage key and hashes are left out. When a
+person saved a font choice (US-408), the list has only those fonts, default fonts too. Without one it
+has every validated font of the project and every default font. An ID in `source.fontRoles` can be
+missing from the list: a role keeps a font that was unticked later. See
+[Fonts the AI may use](font-registry.md#fonts-the-ai-may-use).
 
 ## Budget, source coordinates and privacy
 

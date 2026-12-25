@@ -65,6 +65,11 @@ def runtime_environment(path):
         ),
         "Staging requires HTTPS origins",
     )
+    # The storage gateway reads "*" as a wildcard in any item, also in https://*.example.
+    require(
+        "*" not in values["AUTH_TRUSTED_ORIGINS"],
+        "Staging requires exact origins without wildcards",
+    )
     require(
         values["S3_PUBLIC_ENDPOINT"].startswith("https://"),
         "Staging requires HTTPS S3 ingress",

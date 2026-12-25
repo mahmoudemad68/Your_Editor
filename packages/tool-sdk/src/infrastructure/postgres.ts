@@ -1,5 +1,5 @@
 import { type Pool, type PoolClient } from "pg";
-import { type Timeline } from "@editagent/domain";
+import { isDefaultFont, type Timeline } from "@editagent/domain";
 import { ToolError, safeErrorCode, checkedId } from "../validation.js";
 import {
   type ExecutionRecord,
@@ -524,7 +524,8 @@ export class PostgresToolAuthority implements ToolAuthority {
       throw new ToolError("denied");
     checkedId(call.callerId);
     checkedId(call.projectId);
-    checkedId(call.resource.id);
+    const defaultFont = call.resource.kind === "font" && isDefaultFont(call.resource.id);
+    if (!defaultFont) checkedId(call.resource.id);
     const r = await this.pool.query<{ role: string }>(
       `SELECT m.role FROM project_memberships m JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.user_id=$2 AND p.deleted_at IS NULL`,
       [call.projectId, call.callerId],
@@ -548,11 +549,15 @@ export class PostgresToolAuthority implements ToolAuthority {
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "font") {
-      // A row exists only for a font that passed validation (US-406).
-      const f = await this.pool.query("SELECT id FROM fonts WHERE id=$1 AND project_id=$2", [
-        call.resource.id,
-        call.projectId,
-      ]);
+      // The fonts the AI may use (US-408): all of them until somebody saves a selection, then only
+      // the selected ones. A row in `fonts` exists only for a validated font (US-406); a default
+      // font has none.
+      const f = await this.pool.query(
+        defaultFont
+          ? "SELECT p.id FROM projects p LEFT JOIN project_font_selections s ON s.project_id=p.id WHERE p.id=$2 AND (s.project_id IS NULL OR s.fonts ? $1::text)"
+          : "SELECT f.id FROM fonts f LEFT JOIN project_font_selections s ON s.project_id=f.project_id WHERE f.id=$1 AND f.project_id=$2 AND (s.project_id IS NULL OR s.fonts ? f.id::text)",
+        [call.resource.id, call.projectId],
+      );
       if (f.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "timeline") {
       const t = await this.timeline(call.projectId, call.resource.id);

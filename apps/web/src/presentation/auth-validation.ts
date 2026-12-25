@@ -48,7 +48,7 @@ const RETURN_ROUTES: readonly { readonly path: RegExp; readonly query: QueryRule
   },
   { path: /^\/projects\/new\/?$/, query: "none" },
   {
-    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/(?:media|runs|renders|settings)/?$`),
+    path: new RegExp(`^/projects/${UUID_V7_SEGMENT}/(?:fonts|media|runs|renders|settings)/?$`),
     query: "none",
   },
   {
