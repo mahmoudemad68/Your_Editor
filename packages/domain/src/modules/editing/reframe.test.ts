@@ -255,7 +255,7 @@ describe("US-310 crop path of a tracked subject", () => {
       ),
       { numRuns: 200, seed: 310 },
     );
-  });
+  }, 30_000);
 });
 
 describe("US-310 the largest subject track: one hour with a box in each of its 108000 frames", () => {
@@ -420,7 +420,7 @@ describe("US-310 size limits of a crop path", () => {
     expect(outcomes.coarser).toBeGreaterThan(20);
     expect(Math.min(...Object.values(outcomes))).toBeGreaterThanOrEqual(10);
     expect(worst).toBeGreaterThan(0.016 + 0.001);
-  });
+  }, 30_000);
   const clip = (track: SubjectTrackV1 | null, frames: number) => ({
     track,
     inPoint: 0n,

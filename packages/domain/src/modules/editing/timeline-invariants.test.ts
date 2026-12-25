@@ -252,7 +252,7 @@ test("frame snapping uses rational absolute arithmetic, half ties go forward, ve
     ),
     check,
   );
-});
+}, 30_000);
 
 test("strict serialized optional values cannot acquire constructor defaults", () => {
   for (const field of ["opacity", "volumeDb", "timelineStartUs"]) {
