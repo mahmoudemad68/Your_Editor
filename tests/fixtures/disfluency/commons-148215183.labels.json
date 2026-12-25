@@ -1,0 +1,52 @@
+{
+  "status": "implementer_labelled_pending_human_review",
+  "basis": "transcript_text_only_no_listening",
+  "labelledBy": "claude-opus-5-6 (US-203 implementer)",
+  "labelledAt": "2026-12-25",
+  "transcript": "commons-148215183.transcript.json",
+  "labels": [
+    {
+      "type": "filler",
+      "firstWord": 156,
+      "lastWord": 156,
+      "text": "So"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 188,
+      "lastWord": 188,
+      "text": "in"
+    },
+    {
+      "type": "filler",
+      "firstWord": 219,
+      "lastWord": 219,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 276,
+      "lastWord": 276,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 423,
+      "lastWord": 423,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 991,
+      "lastWord": 991,
+      "text": "So"
+    }
+  ],
+  "notes": [
+    "Scripted narration: the clip holds almost no disfluencies, so its scores say little.",
+    "Word 21 'So' ('So many people realize'): could be the quantifier 'so many'. Not labelled.",
+    "Word 600 'So' ('So this is a very appropriate website'): draws a conclusion. Not labelled.",
+    "Word 188 'in' ('mathematician. in In Wikidata'): twice in the transcript, probably once in the audio, at the edge of a recognizer chunk.",
+    "Words 847-848 'paste it,' ('and then paste it, insert it for'): perhaps a self-correction. Not labelled."
+  ]
+}

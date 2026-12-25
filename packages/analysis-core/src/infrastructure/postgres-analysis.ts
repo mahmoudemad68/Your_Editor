@@ -3,9 +3,9 @@ import { createUuidV7, Job, jobId, mediaAssetId, instant, type JobQueue } from "
 import { PostgresJobRepository, enqueueJob } from "@editagent/job-queue";
 import {
   parseMediaAnalysis,
-  migrateMediaAnalysisToV1_2,
-  validateMediaAnalysisV1_2,
-  type MediaAnalysisV1_2,
+  migrateMediaAnalysisToV1_3,
+  validateMediaAnalysisV1_3,
+  type MediaAnalysisV1_3,
 } from "@editagent/schemas";
 import { type Pool, type PoolClient } from "pg";
 import {
@@ -53,12 +53,12 @@ type Task = {
   input_sha256: string;
   storage_key: string;
   duration: string;
-  document: MediaAnalysisV1_2;
+  document: MediaAnalysisV1_3;
 };
 
-function currentVersion(document: unknown): MediaAnalysisV1_2 {
+function currentVersion(document: unknown): MediaAnalysisV1_3 {
   const parsed = parseMediaAnalysis(document);
-  return migrateMediaAnalysisToV1_2(parsed);
+  return migrateMediaAnalysisToV1_3(parsed);
 }
 /** The values of `document` and `document_sha256`. The hash is taken from the JSON that is stored. */
 function hashed(document: AnalysisDocument): [string, string] {
@@ -273,8 +273,8 @@ export class PostgresAnalysis implements AnalysisReader {
             retryable: false,
           },
         };
-        const document = validateMediaAnalysisV1_2({
-          schemaVersion: "1.2.0",
+        const document = validateMediaAnalysisV1_3({
+          schemaVersion: "1.3.0",
           mediaAssetId: id,
           source: {
             sha256: m["content_sha256"],
@@ -475,7 +475,7 @@ export class PostgresAnalysis implements AnalysisReader {
         previous.configuration,
         actorId,
       );
-      const current = await c.query<{ document: MediaAnalysisV1_2 }>(
+      const current = await c.query<{ document: MediaAnalysisV1_3 }>(
         "SELECT document FROM media_analyses WHERE media_asset_id=$1",
         [id],
       );

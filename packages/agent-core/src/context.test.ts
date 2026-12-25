@@ -185,7 +185,7 @@ test("hostile content cannot become trusted instructions or add tools; secrets a
   assert.equal(v.untrustedData.creator.request, hostile);
 });
 test("historical versions and missing/failed analyzers never acquire invented measurements", async () => {
-  for (const schemaVersion of ["1.0.0", "1.1.0", "1.2.0"]) {
+  for (const schemaVersion of ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]) {
     const f = contextFixture(1);
     f.document.schemaVersion = schemaVersion;
     parseMediaAnalysis(f.document);

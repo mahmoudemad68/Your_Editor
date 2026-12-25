@@ -259,6 +259,14 @@ function receipt(task) {
             words: [{ text: "hello", startUs: "1000000", endUs: "2000000", confidence: 0.9 }],
           },
         ],
+        disfluencies: {
+          detectorVersion: "us203-v2",
+          lexicons: [
+            { language: "ar", version: "1.1.0" },
+            { language: "en", version: "1.1.0" },
+          ],
+          spans: [],
+        },
       },
       provenance: {
         ...provenance,
