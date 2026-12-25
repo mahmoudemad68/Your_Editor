@@ -432,7 +432,8 @@ describe("US-311 planning", () => {
     // The property is only worth something when zooms were planned, and some were limited.
     expect(planned).toBeGreaterThan(150);
     expect(weaker).toBeGreaterThan(50);
-  });
+    // 400 planned zooms take 2 to 4 s, and took 37 s on an overloaded machine (load 29, 4 cores).
+  }, 60_000);
   it("reads a long track with a long path in one pass", () => {
     const busy = track([
       {

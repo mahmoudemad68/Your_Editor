@@ -6,6 +6,8 @@ export { MIX_SAMPLE_RATE, type SampleRange } from "./mix-file.js";
 /** 5 ms, the same ramp the cut recipe uses. */
 export const JOIN_RAMP_SAMPLES = 240;
 const MAX_SAMPLES = 1800 * MIX_SAMPLE_RATE;
+/** 60 dB, for a very quiet bed. */
+const MAX_BED_GAIN = 1000;
 
 /** One clip's sound. All positions count samples per channel at MIX_SAMPLE_RATE. */
 export interface AudioMixPart {
@@ -19,8 +21,12 @@ export interface AudioMixPart {
   readonly rampOut: boolean;
   /** Part of the music bed: `AudioMixRecipe.music` applies to it. */
   readonly music?: boolean;
+  /** `gain` without the voice level of the mix, if that is part of it. See `writeSoundtrack`. */
+  readonly ownGain?: number;
 }
 export interface MusicBedRecipe {
+  /** Gain of the whole bed on top of those of its parts. Default 1. */
+  readonly gain?: number;
   /** Fades at the start and the end of the whole bed. */
   readonly fadeInSamples: number;
   readonly fadeOutSamples: number;
@@ -29,7 +35,10 @@ export interface MusicBedRecipe {
     readonly separationDb: number;
     readonly attackSamples: number;
     readonly releaseSamples: number;
-    /** Ascending and disjoint. A range can need a larger distance than the others. */
+    /**
+     * Ascending and disjoint. A range can need a larger distance than the others. One with its own
+     * distance ducks the music even if its speech is below `AUDIBLE_POWER`.
+     */
     readonly speech: readonly (SampleRange & { readonly separationDb?: number })[];
   } | null;
 }
@@ -79,7 +88,7 @@ const STEP = 48;
 /** Speech below this power is not audible, for example from a muted clip, and ducks nothing. */
 export const AUDIBLE_POWER = 1e-6;
 /** The encoder and the 16-bit file move levels a little; the required separation has to survive. */
-const SEPARATION_MARGIN_DB = 1;
+export const SEPARATION_MARGIN_DB = 1;
 /**
  * Gain that keeps the music at the required distance in each speech range. It falls before the
  * range and is fully down at its first sample, then holds until its end. Between ranges that are
@@ -98,10 +107,14 @@ function duckingCurve(
   const attack = Math.ceil(ducking.attackSamples / STEP),
     release = Math.ceil(ducking.releaseSamples / STEP);
   let previous: { last: number; db: number } | undefined;
-  ducking.speech.forEach(({ start, end, separationDb = ducking.separationDb }, i) => {
-    const { speech, music } = levels[i]!;
-    if (speech < AUDIBLE_POWER || music === 0) return;
-    const db = 10 * Math.log10(speech / music) - separationDb - SEPARATION_MARGIN_DB;
+  ducking.speech.forEach(({ start, end, separationDb }, i) => {
+    const { speech, music } = levels[i]!,
+      audible = separationDb === undefined ? AUDIBLE_POWER : Number.MIN_VALUE;
+    if (speech < audible || music === 0) return;
+    const db =
+      10 * Math.log10(speech / music) -
+      (separationDb ?? ducking.separationDb) -
+      SEPARATION_MARGIN_DB;
     if (db >= 0) return;
     const first = Math.floor(start / STEP),
       last = Math.ceil(end / STEP),
@@ -120,7 +133,11 @@ function duckingCurve(
     return points[point]! * (1 - rest) + points[point + 1]! * rest;
   };
 }
-/** Squared samples, summed in steps of LEVEL_SAMPLES, of a ducked bed and of the sound above it. */
+/**
+ * Squared samples of a ducked bed and of the sound above it in one speech range. They are summed in
+ * steps of LEVEL_SAMPLES, whose first one can start before the range. Only the range counts: next
+ * to it the music is louder.
+ */
 export interface DuckedLevels {
   readonly speech: Float64Array;
   readonly music: Float64Array;
@@ -128,6 +145,7 @@ export interface DuckedLevels {
 function checkMusic(music: MusicBedRecipe, samples: number): void {
   boundedNumber(music.fadeInSamples, 0, MAX_SAMPLES, true);
   boundedNumber(music.fadeOutSamples, 0, MAX_SAMPLES, true);
+  boundedNumber(music.gain ?? 1, 0, MAX_BED_GAIN);
   if (!music.ducking) return;
   boundedNumber(music.ducking.separationDb, 0, 60);
   boundedNumber(music.ducking.attackSamples, 1, MAX_SAMPLES, true);
@@ -147,12 +165,13 @@ function checkMusic(music: MusicBedRecipe, samples: number): void {
  * with the timeline. A source that ends early leaves silence.
  *
  * Ducked music is decoded twice: once to measure it against the speech that is already in the
- * file, and once to add it. The result then has the levels of both; otherwise it is null.
+ * file, and once to add it. The result then has the levels of both in every speech range;
+ * otherwise it is null.
  */
 export async function writeAudioMix(
   r: AudioMixRecipe,
   options: AudioMixOptions,
-): Promise<DuckedLevels | null> {
+): Promise<readonly DuckedLevels[] | null> {
   boundedNumber(r.samples, 1, MAX_SAMPLES, true);
   if (r.parts.length < 1 || r.parts.length > 2048) throw new Error("Audio mix budget exceeded.");
   for (const part of r.parts) {
@@ -177,48 +196,49 @@ export async function writeAudioMix(
     const start = Math.min(...music.map((p) => p.outputStart)),
       end = Math.max(...music.map((p) => p.outputStart + p.samples));
     const fade = (at: number) =>
+      (bed.gain ?? 1) *
       (at - start < bed.fadeInSamples ? (at - start) / bed.fadeInSamples : 1) *
       (end - 1 - at < bed.fadeOutSamples ? (end - 1 - at) / bed.fadeOutSamples : 1);
-    let duck: ((at: number) => number) | null = null,
-      levels: DuckedLevels | null = null;
-    if (bed.ducking?.speech.length) {
-      const ranges = bed.ducking.speech,
-        energy = new Float64Array(ranges.length);
-      levels = {
-        speech: mix.levels(),
-        music: new Float64Array(Math.ceil(r.samples / LEVEL_SAMPLES)),
-      };
-      await decodeParts(music, options, (b) => {
-        ranges.forEach((range, n) => {
-          const until = Math.min(range.end, b.at + b.count);
-          for (let at = Math.max(range.start, b.at); at < until; at++) {
-            const gain = fade(at);
-            for (let channel = 0; channel < 2; channel++) {
-              const sample = b.value(at - b.at, channel) * gain;
-              if (Number.isFinite(sample)) energy[n]! += sample * sample;
-            }
+    const ranges = bed.ducking?.speech ?? [],
+      firstStep = (range: SampleRange) => Math.floor(range.start / LEVEL_SAMPLES);
+    const measure = (b: UsedBlock, gain: (at: number) => number, into: readonly Float64Array[]) =>
+      ranges.forEach((range, n) => {
+        const until = Math.min(range.end, b.at + b.count),
+          first = firstStep(range),
+          sums = into[n]!;
+        for (let at = Math.max(range.start, b.at); at < until; at++) {
+          const g = gain(at),
+            step = Math.floor(at / LEVEL_SAMPLES) - first;
+          for (let channel = 0; channel < 2; channel++) {
+            const sample = b.value(at - b.at, channel) * g;
+            if (Number.isFinite(sample)) sums[step]! += sample * sample;
           }
-        });
+        }
       });
-      duck = duckingCurve(
+    const speech = ranges.map((range) => mix.levels(range)),
+      silent = () => speech.map((s) => new Float64Array(s.length));
+    let gain = fade;
+    const ducked = silent();
+    if (bed.ducking && ranges.length) {
+      const open = silent();
+      await decodeParts(music, options, (b) => measure(b, fade, open));
+      const power = (sums: Float64Array, { start, end }: SampleRange) =>
+        sums.reduce((sum, step) => sum + step, 0) / (end - start);
+      const duck = duckingCurve(
         r.samples,
         bed.ducking,
         ranges.map((range, n) => ({
-          speech: mix.power(range),
-          music: energy[n]! / (range.end - range.start),
+          speech: power(speech[n]!, range),
+          music: power(open[n]!, range),
         })),
       );
+      gain = (at) => fade(at) * duck(at);
     }
-    await decodeParts(music, options, (b) =>
-      mix.add(b.at, b.count, (i, channel) => {
-        const at = b.at + i,
-          sample = b.value(i, channel) * fade(at) * (duck ? duck(at) : 1);
-        if (levels && Number.isFinite(sample))
-          levels.music[Math.floor(at / LEVEL_SAMPLES)]! += sample * sample;
-        return sample;
-      }),
-    );
-    return levels;
+    await decodeParts(music, options, (b) => {
+      mix.add(b.at, b.count, (i, channel) => b.value(i, channel) * gain(b.at + i));
+      measure(b, gain, ducked);
+    });
+    return ranges.length ? ranges.map((_, n) => ({ speech: speech[n]!, music: ducked[n]! })) : null;
   } finally {
     mix.close();
   }
