@@ -1,4 +1,4 @@
-import type { TranscriptView } from "../../../contracts/analysis-port";
+import type { SilenceMeasurement, TranscriptView } from "../../../contracts/analysis-port";
 import type { AssetSummary } from "../../../contracts/assets-port";
 import type { DemoProvenance, NativeTitle } from "../../../contracts/workspace-mode";
 import type { CaptionStyle, CaptionTrack, EditorTimeline } from "../../../editor-contract";
@@ -208,6 +208,10 @@ function transcript(seed: FixtureSeed): TranscriptView {
   };
 }
 
+/** The samples hold no silence measurement, and the editor says so too. */
+const silence = (seed: FixtureSeed): SilenceMeasurement =>
+  seed.transcriptStatus === "pending" ? "pending" : "unavailable";
+
 export function buildFixture(seed: FixtureSeed): DemoFixture {
   const provenance = provenanceFor(seed.scenarioId, seed.note);
   const projectId = `demo_project_${seed.key}`;
@@ -264,6 +268,7 @@ export function buildFixture(seed: FixtureSeed): DemoFixture {
         mediaAssetId: mediaId,
         sourceSha256: sampleToken(seed.key, "source"),
         transcript: transcript(seed),
+        silence: silence(seed),
         provenance,
       },
     ],
