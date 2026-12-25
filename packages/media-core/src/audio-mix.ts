@@ -88,7 +88,7 @@ const STEP = 48;
 /** Speech below this power is not audible, for example from a muted clip, and ducks nothing. */
 export const AUDIBLE_POWER = 1e-6;
 /** The encoder and the 16-bit file move levels a little; the required separation has to survive. */
-const SEPARATION_MARGIN_DB = 1;
+export const SEPARATION_MARGIN_DB = 1;
 /**
  * Gain that keeps the music at the required distance in each speech range. It falls before the
  * range and is fully down at its first sample, then holds until its end. Between ranges that are

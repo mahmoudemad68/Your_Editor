@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import {
   AUDIBLE_POWER,
+  SEPARATION_MARGIN_DB,
   writeAudioMix,
   type AudioMixOptions,
   type AudioMixPart,
@@ -40,12 +41,16 @@ export class MusicDistanceError extends Error {
 const MAX_ROUNDS = 4;
 /** Encoding changes the distance by about this much. */
 const ENCODING_DB = 0.3;
+/** A correction aims this far above the required distance, because it also moves the last gain. */
+const CORRECTION_DB = 0.5;
 /** `writeAudioMix` accepts no larger distance. */
 const MAX_SEPARATION_DB = 60;
 /** 40 dB. Whoever turns a clip down this far does not want to hear it. */
 const TURNED_DOWN = 0.01;
-const power = (sums: Float64Array, { start, end }: SampleRange) =>
-  sums.reduce((sum, step) => sum + step, 0) / (end - start);
+const total = (sums: Float64Array) => sums.reduce((sum, step) => sum + step, 0);
+/** Level of the speech above the music in one range, in front of the last gain and limiter, in dB. */
+const mixedSeparation = ({ speech, music }: DuckedLevels) =>
+  10 * Math.log10(total(speech) / total(music));
 const ownGain = (part: AudioMixPart) => part.ownGain ?? part.gain;
 const atOwnGain = (part: AudioMixPart): AudioMixPart => ({ ...part, gain: ownGain(part) });
 const turnedDown = (part: AudioMixPart) => ownGain(part) <= TURNED_DOWN;
@@ -168,17 +173,18 @@ export async function writeSoundtrack(
       );
       const most = Math.max(...missing);
       if (most <= 0) return;
-      if (round === MAX_ROUNDS) throw new MusicDistanceError(most);
+      if (round === MAX_ROUNDS) {
+        // The allowance for the encoder is no reason to refuse a mix that has the distance.
+        if (most <= ENCODING_DB) return;
+        throw new MusicDistanceError(most - ENCODING_DB);
+      }
       speech = speech.map((range, i) => {
         if (missing[i]! <= 0) return range;
-        // Speech that only the last gain made audible ducked nothing yet: its own distance does.
-        const { separationDb = ducking.separationDb } = range,
-          faint =
-            range.separationDb === undefined && power(levels![i]!.speech, range) < AUDIBLE_POWER;
-        return {
-          ...range,
-          separationDb: Math.min(MAX_SEPARATION_DB, separationDb + (faint ? 0 : missing[i]!) + 0.5),
-        };
+        // Not from the requested distance: music can be further below the speech already, or, under
+        // speech that only the last gain made audible, not ducked at all.
+        const separationDb =
+          mixedSeparation(levels![i]!) + missing[i]! + CORRECTION_DB - SEPARATION_MARGIN_DB;
+        return { ...range, separationDb: Math.max(0, Math.min(MAX_SEPARATION_DB, separationDb)) };
       });
     }
   } finally {

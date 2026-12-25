@@ -149,6 +149,32 @@ async function mixed(
   assert.ok(truePeakDbtp < goal.maxTruePeakDbtp);
   return sound;
 }
+const FIXTURES = path.join(__dirname, "../../../tests/fixtures/asr");
+/** Speech in seconds, and a level of the music at which the corrections used to run out. */
+const DYNAMIC_SPEECH = [
+  {
+    name: "en",
+    bedDb: -14,
+    regions: [
+      [0, 0.96],
+      [1.2, 1.56],
+      [2.4, 3.39],
+      [3.93, 5.49],
+      [5.67, 6.15],
+      [6.33, 6.63],
+    ],
+  },
+  {
+    name: "ar",
+    bedDb: -14,
+    regions: [
+      [0, 0.15],
+      [1.14, 4.53],
+      [5.1, 5.73],
+      [6.39, 6.93],
+    ],
+  },
+] as const;
 const PULSES = "(exp(-40*mod(t,0.5))*0.7+0.02)*sin(2*PI*300*t)*between(t,1,6)";
 
 test("a quiet recording is brought up like any other, and only silence loses to the music", (t) =>
@@ -256,19 +282,67 @@ test("music goes down under faint speech that only the last gain makes audible",
     }
   }));
 
+test("dynamic speech over music that is almost quiet enough still gets its distance", (t) =>
+  run(async (file) => {
+    // The limiter lowers this speech by several decibels more than the music. The music is already
+    // further below the speech than asked, so a correction has to start from the real distance.
+    const sound = (name: string, inputs: readonly string[], filter: string) =>
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-y", ...inputs, "-af", filter, "-t", String(SECONDS)],
+        ...["-c:a", "pcm_f32le", file(name)],
+      ]);
+    const samples = 7 * RATE,
+      pink = "anoisesrc=color=pink:amplitude=0.6:sample_rate=48000:seed=7";
+    sound("music.wav", ["-f", "lavfi", "-i", pink], "pan=stereo|c0=0*c0|c1=c0");
+    for (const { name, bedDb, regions } of DYNAMIC_SPEECH) {
+      sound(
+        "voice.wav",
+        ["-i", path.join(FIXTURES, `${name}.wav`)],
+        "compand=attacks=0.002:decays=0.05:points=-80/-110|-40/-55|-20/-20|0/8," +
+          "aresample=48000,pan=stereo|c0=c0|c1=0*c0",
+      );
+      const speech = regions.map(([start, end]) => ({
+          start: Math.round(start * RATE),
+          end: Math.round(end * RATE),
+        })),
+        { level } = await mixed(file, {
+          samples,
+          parts: [
+            { ...part(file("voice.wav")), samples },
+            { ...part(file("music.wav"), true), samples, gain: 10 ** (bedDb / 20) },
+          ],
+          music: { ...bed(12), ducking: { ...bed(12).ducking!, speech } },
+          loudness: { ...LOUDNESS, maxTruePeakDbtp: -1.5 },
+        });
+      const least = Math.min(...regions.map(([a, b]) => level("FL", a, b) - level("FR", a, b)));
+      t.diagnostic(`${name}, bed at ${bedDb} dB: music at least ${least.toFixed(1)} dB below`);
+      assert.ok(least >= 12, `${name}: only ${least} dB`);
+    }
+  }));
+
 test("music that stays too loud after every correction is an error", () =>
   run(async (file) => {
     lavfi(file("voice.wav"), `aevalsrc='${PULSES}|0':s=48000`);
     lavfi(file("music.wav"), MUSIC);
     // The limiter takes the peaks of this voice down, and no distance above 60 dB can make up.
-    const speech = [{ start: RATE, end: 6 * RATE }];
+    const speech = [{ start: RATE, end: 6 * RATE }],
+      asking = (separationDb: number) =>
+        writeSoundtrack(
+          {
+            samples: SAMPLES,
+            output: file(`${separationDb}.wav`),
+            parts: [part(file("voice.wav")), part(file("music.wav"), true)],
+            music: { ...bed(60), ducking: { ...bed(60).ducking!, separationDb, speech } },
+            loudness: { ...LOUDNESS, integratedLufs: -5 },
+          },
+          options(),
+        );
     await assert.rejects(
-      mixed(file, {
-        music: { ...bed(60), ducking: { ...bed(60).ducking!, speech } },
-        loudness: { ...LOUDNESS, integratedLufs: -5 },
-      }),
-      (e) => e instanceof MusicDistanceError && e.missingDb > 0.5,
+      asking(60),
+      (e) => e instanceof MusicDistanceError && e.missingDb > 0 && e.missingDb < 1,
     );
+    // Here only the allowance for the encoder is missing, which is no reason to fail.
+    await asking(59.4);
   }));
 
 test("a failed soundtrack leaves no partial files behind", () =>
