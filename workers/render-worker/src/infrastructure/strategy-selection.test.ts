@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderEngine, SelectingRenderStrategy } from "../application/strategy-selection.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
+// Runs with this file until the package's test list names it.
+import "./contact-sheets.test.js";
 type Clip = ReturnType<
   typeof timelineFixture
 >["props"]["timeline"]["tracks"][number]["clips"][number];
