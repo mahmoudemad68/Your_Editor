@@ -311,7 +311,7 @@ and the safe-zone guides of the editor from the same file.
 
 1. The configuration states the audience and the capabilities. The run needs
    `highlights`, `reframe` and `render`. `remove_ranges` and `timed_captions` are optional.
-   The timeline has to hold one plain video clip without captions or a crop path.
+   The timeline has to hold one plain video clip without captions, a crop path or a zoom.
 2. The model reads the request once and returns a platform ID from the presets or null, a
    whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
    message holds the request, the preferences and the preset names. It does not hold the

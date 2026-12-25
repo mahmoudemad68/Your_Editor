@@ -22,8 +22,9 @@ export async function renderFfmpegCut(
   progress: (p: RenderProgress) => void,
 ) {
   const clips = input.props.timeline.tracks.flatMap((track) => track.clips);
-  if (clips.some((clip) => clip.effects.some((effect) => effect.kind === "reframe")))
-    throw new UnsupportedRenderFeatureError("reframe");
+  for (const feature of ["reframe", "zoom"] as const)
+    if (clips.some((clip) => clip.effects.some((effect) => effect.kind === feature)))
+      throw new UnsupportedRenderFeatureError(feature);
   if (renderEngine(input) !== "ffmpeg") throw new Error("Unsupported FFmpeg timeline.");
   const plan = mapTimeline(input),
     timing = plan.timing;

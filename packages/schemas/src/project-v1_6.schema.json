@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_6.schema.json",
+  "title": "Canonical project.json 1.6.0",
+  "description": "Adds zooms (US-311). It may also hold an audio mix (US-314) and font roles (US-407). A document without a zoom keeps its earlier version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.6.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "effect": {
+      "oneOf": [
+        {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/effect"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "clipId", "kind", "value"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "clipId": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "minLength": 36,
+              "maxLength": 36
+            },
+            "kind": {
+              "const": "zoom"
+            },
+            "value": {
+              "$ref": "https://editagent.local/schemas/zoom-v1.schema.json"
+            }
+          }
+        }
+      ]
+    },
+    "clip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "trackId",
+        "kind",
+        "inPoint",
+        "outPoint",
+        "timelineStartUs",
+        "sourceId",
+        "text",
+        "componentId",
+        "opacity",
+        "volumeDb",
+        "effects"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/id"
+        },
+        "trackId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/trackId"
+        },
+        "kind": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/kind"
+        },
+        "inPoint": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/inPoint"
+        },
+        "outPoint": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/outPoint"
+        },
+        "timelineStartUs": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/timelineStartUs"
+        },
+        "sourceId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/sourceId"
+        },
+        "text": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/text"
+        },
+        "componentId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/componentId"
+        },
+        "opacity": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/opacity"
+        },
+        "volumeDb": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/clip/properties/volumeDb"
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/effect"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "caption"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10000,
+                "pattern": "\\S"
+              },
+              "sourceId": {
+                "type": "null"
+              },
+              "componentId": {
+                "type": "null"
+              },
+              "inPoint": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "text": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "graphics"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "componentId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              "sourceId": {
+                "type": "null"
+              },
+              "inPoint": {
+                "const": "0"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "componentId": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": ["video", "overlay", "audio"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "sourceId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "timelineId", "kind", "clips", "transitions"],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/id"
+        },
+        "timelineId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/timelineId"
+        },
+        "kind": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/kind"
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/clip"
+          }
+        },
+        "transitions": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/transitions"
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/id"
+        },
+        "projectId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/projectId"
+        },
+        "createdAt": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/createdAt"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/composition"
+        },
+        "sources": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/sources"
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/track"
+          }
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/audio-mix-v1.schema.json"
+        },
+        "fontRolesV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_5.schema.json#/$defs/fontRoles"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "required": ["tracks"],
+          "properties": {
+            "tracks": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "required": ["clips"],
+                "properties": {
+                  "clips": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": ["effects"],
+                      "properties": {
+                        "effects": {
+                          "type": "array",
+                          "contains": {
+                            "type": "object",
+                            "required": ["kind"],
+                            "properties": {
+                              "kind": {
+                                "const": "zoom"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

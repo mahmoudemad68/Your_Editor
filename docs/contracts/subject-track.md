@@ -31,7 +31,7 @@ The content is untrusted. Unknown fields, numbers that are not finite, boxes out
 - Boxes clipped to the picture, in display orientation. `FaceAnalysis` in the media analysis has normalized boxes; multiply them by the display size.
 - A range without a face as a gap between segments, not as a box with a low confidence. Observations below 0.5 are ignored.
 - Boxes that belong to the same subject. There is no outlier filter for a box that jumps to another face for a few frames.
-- An implementation of `SubjectTrackReader` (`packages/tool-sdk/src/reframe-tool.ts`). It checks that the asset still has the given source hash and the stored document the given track hash, and returns the display size from the media inspection. The tool compares the track with that size and with the source of the timeline.
+- An implementation of `SubjectTrackReader` (`packages/tool-sdk/src/subject-evidence.ts`). It checks that the asset still has the given source hash and the stored document the given track hash, and returns the display size from the media inspection. The tool compares the track with that size and with the source of the timeline.
 
 ## Crop path
 
@@ -67,5 +67,6 @@ No API route offers the tool. A short-form agent run (US-308) is granted it and 
 ## Limits
 
 - Timed captions have a style for one orientation. Reframing a timeline to another orientation is refused while it has such captions; reframe first, then add captions.
+- A timeline with a [zoom](zoom.md) cannot be reframed. Reframe first, then zoom.
 - A clip inserted after reframing has no path and is shown letterboxed until the timeline is reframed again.
 - The FFmpeg renderer has no crop paths. A timeline with a path always renders with Remotion, and the FFmpeg renderer refuses it with `UnsupportedRenderFeatureError`.
