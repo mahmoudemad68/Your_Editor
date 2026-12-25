@@ -303,7 +303,8 @@ describe("US-310 the largest subject track: one hour with a box in each of its 1
     expect(() => plan(track, hour)).toThrow(/size limit/);
     expect(reads.count).toBeGreaterThanOrEqual(hour);
     expect(reads.count).toBeLessThanOrEqual(hour + 1 + Math.ceil(Math.log2(hour)));
-  });
+    // Takes 0.6 s, and took 6 s on an overloaded 4-core machine (load 29).
+  }, 30_000);
 });
 
 describe("US-310 size limits of a crop path", () => {
@@ -459,7 +460,8 @@ describe("US-310 size limits of a crop path", () => {
     expect(used.reduce((a, b) => a + b)).toBeLessThanOrEqual(MAX_TIMELINE_REFRAME_POINTS);
     expect(used.slice(1).some((points) => points < reframePoints(large))).toBe(true);
     expect(used.at(-1)).toBe(reframePoints(large));
-  });
+    // Takes 1 s, and took 7 s on an overloaded 4-core machine (load 22).
+  }, 30_000);
   it("lets another clip give way when a coarser path would jitter", () => {
     const quick = clip(person((t) => 960 + 600 * Math.sin(0.9 * t), 9000).track, 9000),
       slow = clip(person((t) => 960 + 550 * Math.sin(0.5 * t), 8000).track, 8000),
@@ -471,7 +473,8 @@ describe("US-310 size limits of a crop path", () => {
     const paths = planReframes([quick, ...Array<typeof slow>(5).fill(slow)]);
     expect(paths[0]).toEqual(finest);
     expect(sizes(paths).slice(1)).not.toEqual(Array(5).fill(reframePoints(planReframe(slow))));
-  });
+    // Takes 1.5 s, and took 8 s on an overloaded 4-core machine (load 22).
+  }, 30_000);
 });
 
 describe("US-310 ranges without a subject", () => {

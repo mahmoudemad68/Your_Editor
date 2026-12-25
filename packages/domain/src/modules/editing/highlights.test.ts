@@ -211,7 +211,8 @@ test("a maximum below the tolerance caps the result and one above it changes not
   }
   const refused = run(minUs - 1n);
   assert(!refused.ok && refused.refusal.code === "invalid_target");
-});
+  // Takes 0.6 s, and took 5.1 s on an overloaded 4-core machine (load 22). Not a speed guard.
+}, 30_000);
 
 test("cuts use exact frames where the gap allows and exact word boundaries where it does not", () => {
   const onGrid = (time: bigint, rate = fps) => frameTime(firstFrameFrom(time, rate), rate) === time;
