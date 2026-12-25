@@ -2,7 +2,7 @@
 ' Sources: compose.yaml:43, compose.yaml:66, compose.yaml:86, compose.yaml:133, compose.yaml:169, compose.yaml:205,
 ' compose.yaml:247, compose.yaml:289, compose.yaml:318, compose.yaml:348, compose.yaml:382, compose.yaml:388,
 ' compose.yaml:411, compose.yaml:432, compose.yaml:465, compose.yaml:560, compose.staging.yaml:1,
-' .github/workflows/ci.yml:17, .github/workflows/ci.yml:233, .github/workflows/ci.yml:300, .github/workflows/ci.yml:426,
+' .github/workflows/ci.yml:17, .github/workflows/ci.yml:233, .github/workflows/ci.yml:301, .github/workflows/ci.yml:427,
 ' .github/workflows/e2e.yml:26, .github/workflows/supply-chain.yml:21, .github/workflows/supply-chain.yml:152,
 ' .github/workflows/supply-chain.yml:270, .github/workflows/supply-chain.yml:304,
 ' .github/workflows/supply-chain.yml:354, .github/workflows/supply-chain.yml:384, docs/release/README.md:20,

@@ -266,6 +266,7 @@ jobs:
         with:
           cache-python: true
           enable-cache: true
+          version: "0.12.20"
       - name: Install pinned audio runtime
         run: sh tools/test/ensure-ffmpeg.sh
       - name: Prepare immutable offline models
