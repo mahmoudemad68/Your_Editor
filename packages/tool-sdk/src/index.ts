@@ -5,6 +5,7 @@ export * from "./executor.js";
 export * from "./remote.js";
 export * from "./tool-surface.js";
 export * from "./run-permissions.js";
+export * from "./creativity-policy.js";
 export {
   ToolError,
   analysisDocumentHash,

@@ -1,4 +1,9 @@
 import {
+  isCreativityLevel,
+  requireToolForLevel,
+  type CreativityLevel,
+} from "./creativity-policy.js";
+import {
   authorizeFont,
   withAbort,
   type ToolAuthority,
@@ -35,6 +40,8 @@ export interface RunToolGrant {
   readonly callerId: string;
   readonly projectId: string;
   readonly timelineId: string;
+  /** The level stored with the run at its creation. It is not a field of a call. */
+  readonly creativity: CreativityLevel;
   readonly permissions: readonly RunPermission[];
   readonly tools: readonly { readonly name: string; readonly version: string }[];
   /** Assets of this project that this run may reference. Still checked live on every call. */
@@ -55,7 +62,8 @@ function checkedGrant(raw: RunToolGrant): RunToolGrant {
   const g = jsonValue(raw) as unknown as RunToolGrant;
   if (
     Object.keys(g).sort().join() !==
-      "assetIds,callerId,permissions,projectId,runId,timelineId,tools" ||
+      "assetIds,callerId,creativity,permissions,projectId,runId,timelineId,tools" ||
+    !isCreativityLevel(g.creativity) ||
     !Array.isArray(g.permissions) ||
     g.permissions.some((p) => !Object.hasOwn(RUN_PERMISSIONS, p)) ||
     !Array.isArray(g.tools) ||
@@ -85,6 +93,7 @@ export class RunToolGuard {
       const tool = registry.lookup(name, version),
         problems = reviewTool(tool);
       if (problems.length) throw new ToolError("denied", problems.join("; "));
+      requireToolForLevel(this.grant.creativity, name);
       this.requireCovered(tool);
     }
     this.tools = new Set(this.grant.tools.map((t) => `${t.name}@${t.version}`));
@@ -106,7 +115,12 @@ export class RunToolGuard {
     call: ToolCall,
     signal?: AbortSignal,
   ): Promise<ToolExecution> {
-    return this.executor.executeWithIdentity(id, await this.admit(call, id, signal), signal);
+    return this.executor.executeWithIdentity(
+      id,
+      await this.admit(call, id, signal),
+      signal,
+      this.grant.creativity,
+    );
   }
   private async admit(
     raw: ToolCall,
@@ -117,6 +131,7 @@ export class RunToolGuard {
     try {
       const call = checkedCall(raw);
       tool = this.registry.lookup(call.name, call.version);
+      requireToolForLevel(this.grant.creativity, call.name);
       if (!this.tools.has(`${call.name}@${call.version}`)) throw new ToolError("denied");
       this.requireCovered(tool);
       this.requireIdentity(call);
