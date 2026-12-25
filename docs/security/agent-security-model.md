@@ -34,6 +34,33 @@ There is no permission for a shell, a process, a host path, the network, deletio
 
 `editing.set-font-role@1.0.0` is reviewed and registered, but no capability grants it and no run kind lists it. It needs `project.read` and `timeline.propose`, takes a role and a font ID, and cannot add text. A short-form run does not get it for two reasons. Its steps are built by trusted code, and none of them chooses a font. Its reading has no field for a font, so a grant would only widen what a hijacked model can reach. A run without an assignment still renders Arabic with an Arabic-capable font. A later story that adds a font choice to a run has to add a stored capability, a grant and a pinned step.
 
+### Creativity level
+
+US-410. A run has one level, `conservative`, `balanced` or `creative`. It limits the tools of the run further, whatever its capabilities and permissions are. `CREATIVITY_POLICY` and `TOOL_CATEGORIES` in `packages/tool-sdk/src/creativity-policy.ts` are the only definition:
+
+| Tool category     | Tools                                                            | Conservative | Balanced | Creative |
+| ----------------- | ---------------------------------------------------------------- | ------------ | -------- | -------- |
+| `cleanup`         | `remove-ranges`                                                  | Yes          | Yes      | Yes      |
+| `cut`             | `trim-video`, `split-video`, `concat-clips`, `select-highlights` | Yes          | Yes      | Yes      |
+| `caption`         | `add-caption`, `update-caption-style`                            | Yes          | Yes      | Yes      |
+| `audio`           | `normalize-audio`, `add-music`, `mix-audio`                      | Yes          | Yes      | Yes      |
+| `typography`      | `set-font-role`                                                  | No           | Yes      | Yes      |
+| `framing`         | `crop-video`, `resize-video`, `reframe-video`                    | No           | Yes      | Yes      |
+| `motion_graphics` | `add-zoom`. The component tools of US-401 when they exist        | No           | Yes      | Yes      |
+| `b_roll`          | None yet (US-413)                                                | No           | Yes      | Yes      |
+| `speed`           | `change-speed`                                                   | No           | No       | Yes      |
+
+An allowed category is not a grant: a run still needs the capability, and most of these tools have none.
+
+- **Where the level comes from.** It is `creator.creativity` in the configuration that is stored when the controlled loop of a run is admitted. A database trigger refuses a change of that configuration. A plan, a tool call and tool arguments have no field for a level, and one that adds it is refused.
+- **What the run sees.** The context lists only the tools that `ToolRegistry.discoverForLevel` returns.
+- **What is refused.** `RunToolGuard` refuses a grant and a call outside the level with `creativity_denied`. It passes the level to `ToolExecutor`, which checks it again and audits a refusal as `rejected` with the same code. An unknown level allows nothing. A tool without a category is refused at every level.
+- **When a required capability is outside the level.** The run stops with `CAPABILITY_UNAVAILABLE` before a model call, and the worker logs `agent.tool.rejected` with `creativity_denied` for each such tool. A short-form run needs a reframe, so it cannot be Conservative.
+
+The table also has component categories (for US-401) and asset sources (for US-411). Conservative allows no component, and only project uploads and library music. Those registries do not exist yet, so nothing checks these two parts today.
+
+The level also selects a [prompt variant](../contracts/agent-planning.md#creativity-levels-us-410). That is wording and decides nothing.
+
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
 
 In a short-form run (US-308) the model reads the creator's request and scores transcript units. Its reading is one configured platform ID or null, a whole number of seconds or null, and two closed style choices. It never sees the transcript in that call, and it names no tool, frame, cap or safe zone. A hijacked reading can pick another configured platform or a different duration below the cap, but not a value outside the presets.
@@ -100,17 +127,17 @@ Arguments are limited to 16 KiB for each call. The SDK also limits every call to
 
 `RunToolGuard` stands in front of `ToolExecutor`. The agent loop calls it twice for each tool call: before it stores the step intent, and again at execution. The second check does not trust the first. The executor receives the checked, frozen copy of the call.
 
-| Step | Check                                                                                                       | Where                                       |
-| ---- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence                | `validateEditPlan`                          |
-| 2    | The model's tool call equals the planned step                                                               | Agent loop                                  |
-| 3    | Call shape and size, exact tool, permission set, caller, project, timeline                                  | `RunToolGuard`                              |
-| 4    | Closed input schema                                                                                         | `RunToolGuard`                              |
-| 5    | Live membership and role, then every referenced asset                                                       | `RunToolGuard`, using the project authority |
-| 6    | Reviewed tool, authorization, schema, asset arguments, budget, deadline and audit, independently of the run | `ToolExecutor`                              |
-| 6a   | For a media tool: reviewed tool, stored call, authorization and schema again, in the worker that runs it    | `RemoteToolConsumer`                        |
-| 7    | Clip source and caption ownership, and the resulting commands                                               | The tool and `validateCommands`             |
-| 8    | Lease, generation, membership and source hash when the edit is committed                                    | `PostgresAgentRuns`                         |
+| Step | Check                                                                                                                                                     | Where                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence                                                              | `validateEditPlan`                          |
+| 2    | The model's tool call equals the planned step                                                                                                             | Agent loop                                  |
+| 3    | Call shape and size, creativity level, exact tool, permission set, caller, project, timeline                                                              | `RunToolGuard`                              |
+| 4    | Closed input schema                                                                                                                                       | `RunToolGuard`                              |
+| 5    | Live membership and role, then every referenced asset                                                                                                     | `RunToolGuard`, using the project authority |
+| 6    | Reviewed tool, the creativity level that the guard passes, authorization, schema, asset arguments, budget, deadline and audit, independently of the grant | `ToolExecutor`                              |
+| 6a   | For a media tool: reviewed tool, stored call, authorization and schema again, in the worker that runs it                                                  | `RemoteToolConsumer`                        |
+| 7    | Clip source and caption ownership, and the resulting commands                                                                                             | The tool and `validateCommands`             |
+| 8    | Lease, generation, membership and source hash when the edit is committed                                                                                  | `PostgresAgentRuns`                         |
 
 The guard narrows what the project authority allows. It never widens it.
 
@@ -166,16 +193,17 @@ The media tools (crop, resize, concat, speed, loudness) do read files and run FF
 1. Give it the narrowest permissions and only closed arguments. Refer to media by asset ID.
 2. Add it to `REVIEWED_TOOLS`, with a security review of the change. Until then no executor or worker runs it.
 3. If agent runs should use it, map a stored capability to it in `run-grant.ts`.
-4. Add injection cases for its arguments, including an asset of another project.
+4. Give it a category in `TOOL_CATEGORIES`. Until then an agent run cannot use it at any creativity level.
+5. Add injection cases for its arguments, including an asset of another project.
 
 ## Injection suite
 
 The suite is deterministic and calls no provider. Every case asserts the exact rejection and that no audit row, reservation, job, evidence read, step intent, render or timeline change happened. Control cases show that legitimate calls through the same path do have those effects.
 
-| Suite                                       | Drives                                                                                               | Covers                                                                                                                                                                                                           |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/tool-sdk/src/injection.test.ts`   | The guard, the real executor and the real tools, with the call a fully hijacked model would make     | Other tools and self-granted permissions; resources of another project; malicious filenames, traversal, URLs, control characters; oversized and nested arguments; unknown fields, wrong types, executable values |
-| `packages/agent-core/src/injection.test.ts` | The real agent loop, with a hostile English and Arabic transcript and a scripted model that obeys it | Hostile plans and tool calls; escaping of transcript text; filenames kept out of the model input; an asset that leaves the project during the run; runs without a permission                                     |
+| Suite                                       | Drives                                                                                               | Covers                                                                                                                                                                                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/tool-sdk/src/injection.test.ts`   | The guard, the real executor and the real tools, with the call a fully hijacked model would make     | Other tools and self-granted permissions; resources of another project; malicious filenames, traversal, URLs, control characters; oversized and nested arguments; unknown fields, wrong types, executable values; every tool at every creativity level |
+| `packages/agent-core/src/injection.test.ts` | The real agent loop, with a hostile English and Arabic transcript and a scripted model that obeys it | Hostile plans and tool calls; escaping of transcript text; filenames kept out of the model input; an asset that leaves the project during the run; runs without a permission                                                                           |
 
 ## Limits
 
@@ -186,4 +214,5 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 - The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
 - An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.
 - The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.
+- The creativity level belongs to an agent run. `ToolExecutor` checks it only when it receives one, and `RunToolGuard`, the only way from the loop to the executor, always passes it. A call that a person makes through the API has no level. `RemoteToolConsumer` does not know the level: it runs only what an executor queued.
 - Assets derived during a run are not added to its allow-list. A future tool chain that consumes them needs a reviewed rule.
