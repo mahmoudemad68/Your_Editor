@@ -170,6 +170,56 @@ The sanitizer has an executable regression test. Artifact retention is seven
 days; names include the workflow run ID. Startup/test failures still collect
 logs, preserve nonzero exit and always run `down -v --remove-orphans`.
 
+### Prompt-to-reel journey
+
+`apps/web/reel-demo` is the MVP end-to-end test (US-321). It runs in the `real production render`
+job of CI, inside `pnpm render:test --graduation-demo`, and the required `ci` check needs that job.
+The job already has the real API, web app, workers, Small model on the CPU, and renderer. A job of
+its own would build all of those images again, and the walking skeleton has no model and no renderer.
+
+A browser fills in the wizard (prompt, Instagram Reel, 9:16, 45 seconds), uploads the
+[podcast fixture](../../tests/fixtures/podcast/README.md) and waits for its analysis. The packaged
+agent worker then edits and renders it, and the test checks the result against the platform preset.
+
+Two steps are not what a creator does today:
+
+- The replies of the language model come from a [cassette](../../tests/fixtures/podcast/README.md#cassette).
+- The web app has no planner, so the wizard cannot start a run. The test checks that it says so,
+  creates the timeline in the editor, and sends the run request with the browser's session. The
+  driver then gives the run the wizard's prompt. When the wizard can start a run, the test fails at
+  `browser-wizard-planner-boundary` and has to use the button.
+
+The report `.local/reel-public/report.json` names the phase that failed. It holds counts, times,
+codes and hashes, never the transcript.
+
+| Broken stage                       | Phase in the report                    | Check that fails                                                                 |
+| ---------------------------------- | -------------------------------------- | -------------------------------------------------------------------------------- |
+| Sign-up or session                 | `browser-authentication`               | The signed-in header                                                             |
+| Wizard                             | `browser-wizard`                       | The review shows the preset; the stored brief holds it                           |
+| Upload, inspection                 | `browser-upload-inspection`            | "Video checked and prepared" is done within 90 s                                 |
+| Transcript or silence analysis     | `browser-source-analysis`              | "Speech analysed" is done within 180 s; the known words were heard               |
+| Editor, timeline                   | `browser-timeline`                     | A stored timeline with an id and hash                                            |
+| Run admission                      | `browser-run-admission`                | The run route accepts the timeline                                               |
+| Model replies, planning, tools     | `browser-agent-edit`                   | The run reaches `Rendering` within 120 s                                         |
+| Render, output validation          | `browser-render`                       | The run is `Completed` within 420 s                                              |
+| A skipped stage                    | `browser-run-outcome`                  | Only `audio` and an unneeded `cleanup` may be skipped                            |
+| Length, size                       | `browser-preset-compliance`            | 40.5 to 49.5 s, below the platform cap, 1080x1920, sound, the edited timeline    |
+| Highlight selection, caption words | `browser-selected-speech-and-captions` | Opens with the best hook, omits the worst sentence, a caption for each kept word |
+| Result page                        | `browser-playback-download`            | Playback and a download with the validated hash                                  |
+| Agent worker                       | `packaged-agent-worker`                | The packaged worker ends with `PASS`                                             |
+| Downloaded file                    | `independent-media-verification`       | FFprobe finds the same format, size, frames and length                           |
+| Sound of the cut                   | `independent-selected-sound`           | Each clip sounds like the source at its place                                    |
+| Burned-in captions                 | `independent-burned-in-captions`       | Caption pixels in each clip, inside the safe zone                                |
+| Loudness                           | `independent-loudness`                 | Not silent; the preset target once the run has an audio stage                    |
+
+**Loudness is measured and reported, not required yet.** The Reels preset asks for -14 LUFS, but the
+agent has no audio step and reports the `audio` stage as `tool_unavailable`. When the run no longer
+skips that stage, the target becomes a requirement without a change of the test.
+
+The browser test stops after 540 seconds. It needs the services of `pnpm render:test
+--graduation-demo`, so it does not run alone. A nightly run with a live model is deferred: there is
+no approved provider, and the agent loop accepts only replay models today.
+
 ## CI and debugging
 
 Fast CI runs frozen installation, LFS integrity, build/lint/architecture/typecheck,
@@ -197,3 +247,29 @@ inputs. These same runtime builds are already required in supply-chain CI. No
 security ignores or production runtime changes are used to repair those findings.
 The shared Vitest config also participates in Turbo's global cache key, so a
 coverage/configuration edit cannot reuse an older domain gate result.
+
+### Silence review journey
+
+`apps/web/silence-demo` is the end-to-end test of [creator-reviewed silence removal](../contracts/silence-review.md).
+It runs in the `real production render` job of CI, which the required `ci` check needs. That job
+already has the real API, web app, workers, Small model on the CPU, and renderer. The walking
+skeleton has no model and no renderer.
+
+A browser uploads the [silence fixture](../../tests/fixtures/silence/README.md), waits for its
+analysis, reviews the two cuts, confirms them and renders the result. Nothing is confirmed without
+the browser. The report `.local/silence-public/report.json` names the phase that failed:
+
+| Broken stage                           | Phase in the report              | Check that fails                                                                    |
+| -------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
+| Upload or inspection                   | `browser-upload-inspection`      | The video becomes `Ready` within 60 s                                               |
+| Transcript, silence or speech analysis | `browser-source-analysis`        | Analysis complete within 100 s, 18 known words, two silences                        |
+| Proposal                               | `browser-silence-proposal`       | Two cuts, each inside a gap of the fixture                                          |
+| Confirmation                           | `browser-creator-confirmation`   | Nothing changed before the confirmation; the editor shows the new timeline after it |
+| Saved timeline                         | `browser-saved-timeline`         | The stored timeline is shorter by the cuts and keeps every word                     |
+| Render                                 | `browser-render`                 | The export is `Completed` within 90 s                                               |
+| Rendered length                        | `browser-rendered-duration`      | The API reports 6.7 s, less than 4 frames off                                       |
+| Rendered content                       | `browser-export-analysis`        | The same model hears the same 18 words in the uploaded export                       |
+| Downloaded file                        | `independent-media-verification` | FFprobe finds the same hash, frames, length and an audio track                      |
+
+The browser test stops after 330 seconds. It has no route mocks, and it needs the services of
+`pnpm render:test --graduation-demo`, so it does not run alone.

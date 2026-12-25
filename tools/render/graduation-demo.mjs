@@ -11,9 +11,11 @@ import { buildProductImages } from "../test/compose-build.mjs";
 import process from "node:process";
 import console from "node:console";
 import path from "node:path";
+import { runReelProof } from "./reel-proof.mjs";
 import { runAgentLoopProof } from "./agent-loop-proof.mjs";
 import { runCaptionProof } from "./caption-proof.mjs";
 import { runCaptionRepairProof } from "./caption-repair-proof.mjs";
+import { runSilenceProof } from "./silence-proof.mjs";
 
 async function port() {
   const server = createServer();
@@ -428,6 +430,11 @@ export async function runGraduationDemo({
     console.info(
       "CONTROLLED_AGENT_LOOP PASS: actual packaged worker, persisted trim/split, real render, browser and MP4; synthetic replay only.",
     );
+    phase = "prompt-to-reel";
+    await runReelProof({ root, hostEnv, webUrl, launch, probe, codeIdentity });
+    console.info(
+      "PROMPT_TO_REEL PASS: wizard, real Small, packaged agent worker, 45-second 9:16 captioned render, preset compliance and MP4; model replies from a cassette.",
+    );
     phase = "word-caption-qualification";
     await runCaptionProof({
       root,
@@ -470,6 +477,11 @@ export async function runGraduationDemo({
     });
     console.info(
       "CAPTION_REPAIR PASS: real Small, trim/split, fenced and current undo, API restart, persisted reload, render, playback, download and FFprobe.",
+    );
+    phase = "reviewed-silence-removal";
+    const silence = await runSilenceProof({ root, hostEnv, webUrl, launch, probe, codeIdentity });
+    console.info(
+      `SILENCE_REVIEW PASS: real analysis, creator confirmation, render and re-analysis of the export in ${Math.round(silence.testDurationMs / 1000)} s.`,
     );
     return;
   } catch (error) {

@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "file": "speech-gaps.mp4",
+  "purpose": "Human speech with an inserted silence in the middle and one at the end; US-225 reviewed silence removal",
+  "speech": {
+    "file": "../asr/en.wav",
+    "sha256": "c375fcd7041c66cecd7bac197e108e1d1f597edfff32c9942e49579b6243af97",
+    "license": "CC0-1.0",
+    "adaptation": "Two excerpts of the 8-second sample, cut in its natural pauses. Digital silence follows each one."
+  },
+  "frameRate": 30,
+  "durationUs": 10200000,
+  "speechUs": [
+    [0, 1595000],
+    [2400000, 6695000]
+  ],
+  "gapsUs": [
+    [1595000, 3400000],
+    [7695000, 10200000]
+  ],
+  "review": {
+    "paddingUs": 100000,
+    "expectedDurationUs": 6700000,
+    "toleranceFrames": 4
+  },
+  "words": [
+    "for",
+    "some",
+    "time",
+    "to",
+    "come",
+    "i",
+    "think",
+    "about",
+    "these",
+    "past",
+    "two",
+    "decades",
+    "and",
+    "how",
+    "far",
+    "wikipedia",
+    "has",
+    "come"
+  ]
+}
