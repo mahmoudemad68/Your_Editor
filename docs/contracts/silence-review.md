@@ -104,7 +104,8 @@ compute a duration from the silence and the padding.
 `analysisSha256` is the SHA-256 of the canonical JSON of the whole stored analysis. It equals the
 hash that captions and agent runs use for the same document, but it has no size limit of its own: a
 30 minute analysis is about 3 MB, and `contentHash` of the Tool SDK refuses more than 1 MiB. The
-schema of the analysis bounds the document.
+schema of the analysis bounds the document. A request uses the pin that was
+[recorded when the analysis was written](media-analysis.md#recorded-document-hash).
 
 ### Confirmation
 
@@ -154,13 +155,20 @@ closed view of each answer. It drops `confirmedIds` from the history. Of an erro
 only a known closed `code`; a 409 without one reaches the browser without a code and is shown as a
 changed timeline.
 
+### Version history
+
+[Undo, redo and restore](timeline-versions.md#undo-redo-and-restore) of the timeline reach a confirmed
+edit too, with the same rule: only the actor who confirmed it can revert it or bring it back, also when
+later changes lie on top. Everyone else gets 409 `not_undoable` or `not_redoable`.
+
 ## Record
 
 `editing_silence_commands` (migration `0031`) holds one row for each confirmed edit, written in the
 same transaction as the timeline: the actor, the time, the request, the hashes before and after, the
 command with its inverse, and a `confirmation` with `mode: "creator-reviewed"`, the clip, the
 padding, the source and analysis hashes, and the ID and range of each confirmed cut. An undo sets the
-status and the time and keeps the row. The history route returns the IDs, counts, status and whether
+status and the time and keeps the row. The version history does the same when its actor goes back past
+the edit, and clears both when they bring it back, so `committed` means that the cut is in effect. The history route returns the IDs, counts, status and whether
 the caller can undo, and names no actor, like the caption history.
 
 The record shows that a signed-in Owner or Editor sent the confirmation. The server cannot see

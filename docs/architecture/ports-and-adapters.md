@@ -54,12 +54,12 @@ Future port. Operations, recorded now so the boundary stays stable:
 
 ### `IAssetProvider`
 
-Future port. Operations:
+Operations:
 
-- `search(query) → candidates`
-- `fetch(candidate) → quarantined object`
+- `search(query) → candidates`, each with its license, source and trust level
+- `fetch(candidate) → object key, digest, size, type, and whether it is still quarantined`
 
-A chain of providers (local, then internet, then generation) is a later Assets story. The domain sees one port.
+US-411 defines the port and `LocalAssetProvider` in the Assets module. The provider reads the registry through `AssetRepository`, which `PostgresAssetRepository` in the media worker implements. See [asset-registry.md](../contracts/asset-registry.md). A chain of providers (local, then internet, then generation) is a later Assets story. The domain sees one port.
 
 ## Repository ports
 
@@ -78,7 +78,7 @@ Names match the domain interfaces. This slice does not use an `I` prefix. A row 
 | `AnalysisRepository`       | Analysis   | MediaAnalysis             | Later         |
 | `TimelineRepository`       | Editing    | Timeline                  | Later         |
 | `AgentRunRepository`       | Agent      | AgentRun                  | Later         |
-| `AssetRepository`          | Assets     | Asset                     | Later         |
+| `AssetRepository`          | Assets     | Asset                     | Yes           |
 | `ComponentRepository`      | Components | Component manifest record | Later         |
 | `CritiqueRepository`       | Critic     | Critique                  | Later         |
 

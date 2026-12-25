@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://your-editor.example/schemas/asset-pack-v1.schema.json",
+  "title": "Asset pack manifest (US-411)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "name", "assets"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "assets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": { "$ref": "#/$defs/asset" }
+    }
+  },
+  "$defs": {
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "category", "name", "tags", "license", "source"],
+      "properties": {
+        "file": {
+          "description": "Path inside the pack, with forward slashes. No segment starts with a dot.",
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*$"
+        },
+        "category": {
+          "enum": ["music", "sound_effect", "broll", "image", "icon", "lut", "template"]
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "tags": { "type": "array", "maxItems": 20, "items": { "type": "string" } },
+        "music": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bpm", "moods"],
+          "properties": {
+            "bpm": { "type": "integer", "minimum": 20, "maximum": 300 },
+            "moods": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "license": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "id"],
+          "properties": {
+            "kind": { "enum": ["spdx", "named"] },
+            "id": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "url": { "type": "string", "maxLength": 500 },
+            "attribution": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "url": { "type": "string", "maxLength": 500 }
+          }
+        }
+      }
+    }
+  }
+}

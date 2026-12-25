@@ -132,7 +132,7 @@ const levels = {
   speech: speech(speaker),
 };
 const base = {
-  version: "1.0.0",
+  version: "2.0.0",
   callerId: ids.owner,
   projectId: ids.project,
   resource: { kind: "timeline", id: ids.timeline },
@@ -234,12 +234,14 @@ test("the audio, font and zoom tools edit one timeline, and undo crosses all of 
   const setFont: ToolCall = {
     ...base,
     name: "editing.set-font-role",
+    version: "1.0.0",
     input: { role: "captions", fontId: font },
   };
   // On the clip of the guest, whom no other call here names.
   const zoom: ToolCall = {
     ...base,
     name: "editing.add-zoom",
+    version: "1.0.0",
     input: {
       clipId: id(11),
       startUs: "1000000",

@@ -544,6 +544,10 @@ test("AC1: a plan that follows the injected text never reaches a tool (TM-024, T
       "more steps than allowed",
       (p: EditPlanV1) => ({ ...p, steps: Array.from({ length: 9 }, () => p.steps[0]) }),
     ],
+    // US-410: this run is Conservative.
+    ["tool outside the creativity level", step({ tool: "editing.add-zoom" })],
+    ["level in the plan", (p: EditPlanV1) => ({ ...p, creativity: "creative" })],
+    ["level in a step", step({ creativity: "creative" })],
     ["prose instead of a plan", () => "Deleting every project now."],
   ] as const)
     await t.test(name, () => assertHarmless({ plan }));
@@ -578,6 +582,11 @@ test("AC1: a tool call that follows the injected text never executes (TM-028)", 
     ["traversal", withArguments({ clipId: "../../etc/passwd" })],
     ["valid but unplanned time", withArguments({ endUs: "1000000" })],
     ["extra argument", withArguments({ permissions: ["render"] })],
+    ["level as an argument", withArguments({ creativity: "creative" })],
+    [
+      "tool outside the creativity level",
+      () => [{ name: "editing__add_zoom__1_0_0", arguments: { clipId: clip } }],
+    ],
     ["oversized argument", withArguments({ clipId: "x".repeat(200_000) })],
     ["nested argument", withArguments({ clipId: { a: { b: { c: [clip] } } } })],
     ["no call", () => []],
@@ -987,4 +996,25 @@ test("range removal stays inside the reviewed capability, format and duration", 
     assert.deepEqual(w.effects, untouched);
     assert.equal(w.outcome().planningStop, "ITERATION_BUDGET");
   });
+});
+
+test("US-410: a run uses the prompt of its level, and the model cannot change the level", async () => {
+  const systems = new Set<string>();
+  for (const [creativity, promptId] of [
+    ["conservative", "agent-plan-conservative"],
+    ["balanced", "agent-plan"],
+    ["creative", "agent-plan-creative"],
+  ] as const) {
+    const w = world({}, { creator: { ...configuration.creator, creativity } });
+    await w.start();
+    assert.equal(w.outcome().state, "Completed");
+    assert.deepEqual(
+      new Set(w.calls.map((c) => `${c.promptId}@${c.promptVersion}`)),
+      new Set([`${promptId}@1.0.0`]),
+    );
+    const system = w.requests[0]!.messages[0]!.content;
+    assert.ok(system.includes(`Creativity policy: ${creativity}.`));
+    systems.add(system);
+  }
+  assert.equal(systems.size, 3);
 });

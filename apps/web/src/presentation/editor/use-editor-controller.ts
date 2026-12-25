@@ -106,6 +106,11 @@ export function useEditorController({
     clipIn = clip?.inPoint,
     clipOut = clip?.outPoint,
     clipStart = clip?.timelineStartUs;
+  const savedStart = clip ? seconds(clip.timelineStartUs) : null;
+  const savedEnd = clip
+    ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
+    : null;
+  const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
 
   /**
    * The single editing guard (edit-guard.ts). Every entry point asks it, and `mutate` and `step`
@@ -119,6 +124,7 @@ export function useEditorController({
       online,
       running: state === "active",
       captionSaving,
+      trimDraft: draft,
       busy: busy || mutating.current || state === "admitting",
     });
   }
@@ -394,12 +400,6 @@ export function useEditorController({
     }
     return true;
   }
-
-  const savedStart = clip ? seconds(clip.timelineStartUs) : null;
-  const savedEnd = clip
-    ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
-    : null;
-  const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
 
   const saveState: SaveState = !stored
     ? loading
