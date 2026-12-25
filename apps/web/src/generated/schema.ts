@@ -1333,11 +1333,19 @@ export interface components {
       mimeType: "font/ttf" | "font/otf";
       sha256: string;
     };
+    RevisionDto: {
+      /** @description One change to the current video, in English or Arabic. */
+      request: string;
+      /** @enum {string} */
+      creativity: "conservative" | "balanced" | "creative";
+    };
     StartAgentRunDto: {
       idempotencyKey: string;
       /** Format: uuid */
       timelineId?: string;
       stateSha256?: string;
+      /** @description US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured. */
+      revision?: components["schemas"]["RevisionDto"];
     };
     CreateTimelineDto: {
       /** Format: uuid */
@@ -2762,10 +2770,95 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap";
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
                     };
                   };
                 }
@@ -2934,17 +3027,116 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap";
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
                   };
                 };
               };
         };
       };
+      /** @description The timeline changed since stateSha256 was read. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description The request body exceeds 102400 bytes. */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A revision was asked for and no planner is configured. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -3107,10 +3299,95 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap";
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
                   };
                 };
               };
@@ -3273,10 +3550,95 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap";
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
                   };
                 };
               };
@@ -3513,10 +3875,95 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap";
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
                     };
                   };
                 };
@@ -3650,9 +4097,11 @@ export interface operations {
                           | "editing.remove-ranges"
                           | "editing.select-highlights"
                           | "editing.reframe-video"
-                          | "editing.add-caption";
+                          | "editing.add-caption"
+                          | "editing.update-caption-style"
+                          | "editing.mix-audio";
                         /** @enum {string} */
-                        version: "1.0.0";
+                        version: "1.0.0" | "2.0.0";
                         inputSha256: string;
                         outputSha256: string | null;
                         receiptId: string;
@@ -3787,7 +4236,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video and add-caption command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style and mix-audio command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -4047,10 +4496,95 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap";
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
                     };
                   };
                 };
@@ -4184,9 +4718,11 @@ export interface operations {
                           | "editing.remove-ranges"
                           | "editing.select-highlights"
                           | "editing.reframe-video"
-                          | "editing.add-caption";
+                          | "editing.add-caption"
+                          | "editing.update-caption-style"
+                          | "editing.mix-audio";
                         /** @enum {string} */
-                        version: "1.0.0";
+                        version: "1.0.0" | "2.0.0";
                         inputSha256: string;
                         outputSha256: string | null;
                         receiptId: string;
@@ -4501,6 +5037,68 @@ export interface operations {
                                 minDurationUs: string;
                               };
                               blocksSha256: string;
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 2;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "UpdateCaptionStyle";
+                          payload: {
+                            captionId: string;
+                            style: {
+                              color: string;
+                              background: string;
+                              highlight: string;
+                              outline: string;
+                              outlinePx: number;
+                              shadowPx: number;
+                              /** @enum {string} */
+                              font: "DejaVu Sans";
+                              fontSize: number;
+                              /** @enum {string} */
+                              direction: "auto" | "ltr" | "rtl";
+                              /** @enum {string} */
+                              preset: "vertical" | "square" | "landscape";
+                              marginPermille: number;
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 5;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "SetAudioMix";
+                          payload: {
+                            mix: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              voiceGainDb: number;
+                              music: {
+                                trackId: string;
+                                gainDb: number;
+                                fadeInUs: string;
+                                fadeOutUs: string;
+                                ducking: {
+                                  separationDb: number;
+                                  attackUs: string;
+                                  releaseUs: string;
+                                  speech: {
+                                    assetId: string;
+                                    sourceSha256: string;
+                                    documentSha256: string;
+                                    regions: {
+                                      startUs: string;
+                                      endUs: string;
+                                    }[];
+                                  }[];
+                                } | null;
+                              } | null;
                             };
                           };
                         }
