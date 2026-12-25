@@ -16,6 +16,7 @@ import {
 import type { Pool } from "pg";
 import { registerAudioTools } from "./audio-tools.js";
 import { registerCaptionTools } from "./caption-tools.js";
+import { CREATIVITY_POLICY, levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { registerEditingTools } from "./editing-tools.js";
 import { registerFontTools } from "./font-tools.js";
 import { registerHighlightTools } from "./highlight-tools.js";
@@ -28,6 +29,7 @@ import {
 import { PostgresToolAuthority } from "./infrastructure/postgres.js";
 import { registerReframeTool } from "./reframe-tool.js";
 import { ToolRegistry } from "./registry.js";
+import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import type { SubjectTrackReader } from "./subject-evidence.js";
 import {
   MAX_RUN_ARGUMENT_BYTES,
@@ -57,6 +59,7 @@ const widest: RunToolGrant = {
   callerId: owner,
   projectId: project,
   timelineId,
+  creativity: "creative",
   permissions: ["media.read", "project.write", "render"],
   tools: allTools,
   assetIds: [ownAsset],
@@ -1062,10 +1065,15 @@ test("a grant cannot include an unknown, unreviewed or uncovered tool", () => {
     [{ permissions: ["constructor"] }, /Invalid run grant/],
     [{ assetIds: ["../../etc/passwd"] }, /invalid_identity/],
     [{ extra: true }, /Invalid run grant/],
+    [{ creativity: "conservative" }, /creativity_denied/],
+    [{ creativity: "autonomous" }, /Invalid run grant/],
+    [{ creativity: "constructor" }, /Invalid run grant/],
+    [{ creativity: null }, /Invalid run grant/],
   ] as const)
     assert.throws(() => world(change as unknown as Partial<RunToolGrant>), expected);
   const w = world();
   assert.throws(() => (w.guard.grant.assetIds as string[]).push(foreignAsset), TypeError);
+  assert.throws(() => ((w.guard.grant as { creativity: string }).creativity = "x"), TypeError);
   assert.throws(() => (RUN_PERMISSIONS.render as unknown as string[]).push("shell"), TypeError);
 });
 
@@ -1077,4 +1085,183 @@ test("orchestration steps need their own permission", () => {
   w.guard.requirePermission("project.write");
   assert.throws(() => w.guard.requirePermission("render"), /denied/);
   assert.equal(w.rejections.length, 1);
+});
+
+const levels = Object.keys(CREATIVITY_POLICY) as CreativityLevel[];
+const toolsOf = (level: CreativityLevel) => allTools.filter((t) => levelAllowsTool(level, t.name));
+/** The grant of a run whose level allows exactly these tools, and nothing else about it is narrow. */
+const atLevel = (creativity: CreativityLevel) => ({ creativity, tools: toolsOf(creativity) });
+const code = async (attempt: Promise<unknown>) => {
+  try {
+    await attempt;
+    return "none";
+  } catch (error) {
+    assert.ok(error instanceof ToolError);
+    return error.code;
+  }
+};
+
+test("US-410: registry, run guard and executor agree for every level and every tool", async () => {
+  for (const creativity of levels) {
+    const visible = new Set(registry.discoverForLevel(creativity).map((m) => m.name)),
+      w = world(atLevel(creativity));
+    assert.ok(!visible.has("system.shell"));
+    for (const [n, granted] of allTools.entries()) {
+      // Invalid input, so an admitted tool stops at the next check and has no effect.
+      const call: ToolCall = { ...trim, ...granted, input: {} },
+        expected = visible.has(granted.name) ? "invalid_input" : "creativity_denied",
+        label = `${creativity} ${granted.name}`;
+      assert.equal(await code(w.guard.authorize(call)), expected, label);
+      assert.equal(await code(w.guard.executeWithIdentity(id(200 + n), call)), expected, label);
+      assert.equal(
+        await code(w.executor.executeWithIdentity(id(300 + n), call, undefined, creativity)),
+        expected,
+        label,
+      );
+      const grantOne = () =>
+        new RunToolGuard(
+          { ...widest, creativity, tools: [granted] },
+          registry,
+          w.authority,
+          w.executor,
+        );
+      if (visible.has(granted.name)) assert.doesNotThrow(grantOne, label);
+      else assert.throws(grantOne, /creativity_denied/, label);
+    }
+  }
+});
+
+test("US-410 AC1: a Conservative run is refused every tool outside cleanup, cuts, captions and audio", async (t) => {
+  for (const [name, call] of [
+    ["zoom", zoom(ownClip, ownAsset)],
+    ["reframe", reframe(ownAsset)],
+    ["crop", crop],
+    ["font role", fontRole("cairo")],
+  ] as const) {
+    await t.test(`${name}, before the executor`, () =>
+      assertInert({ name, call, code: "creativity_denied", grant: atLevel("conservative") }),
+    );
+    await t.test(`${name}, by the executor alone, with an audit record`, async () => {
+      const w = world(),
+        before = w.effects();
+      assert.equal(
+        await code(w.executor.executeWithIdentity(execution, call, undefined, "conservative")),
+        "creativity_denied",
+      );
+      assert.deepEqual(w.effects(), { ...before, auditRows: 1 });
+      const record = (await w.audit.get(execution))!;
+      assert.deepEqual(
+        [record.outcome, record.code, record.toolName, record.costMicros, record.jobId],
+        ["rejected", "creativity_denied", call.name, 0, null],
+      );
+    });
+  }
+  await t.test("control: a cut and a caption still run", async () => {
+    const w = world(atLevel("conservative"));
+    await w.guard.executeWithIdentity(execution, trim);
+    await w.guard.executeWithIdentity(id(41), caption);
+    assert.deepEqual(w.rejections, []);
+  });
+});
+
+test("US-410: motion graphics and B-roll tools are refused, also before they have a category", async () => {
+  // The tools of US-401 and US-413 do not exist yet. Even a registry that waives the review of a
+  // tool does not waive the policy, and a tool without a category has no level that allows it.
+  let ran = 0;
+  const later = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
+  for (const [n, name] of ["editing.add-component", "editing.add-b-roll"].entries())
+    later.register(manifest({ id: id(80 + n), name }), {
+      mode: "in-process",
+      tool: tool(() => {
+        ran++;
+        return { output: { text: "ran" }, costMicros: 0 };
+      }),
+    });
+  const w = world(),
+    executor = new ToolExecutor(later, w.authority, w.audit);
+  let n = 400;
+  for (const creativity of levels) {
+    assert.deepEqual(later.discoverForLevel(creativity), []);
+    for (const { name, version } of later.discover())
+      assert.equal(
+        await code(
+          executor.executeWithIdentity(
+            id(n++),
+            { ...trim, name, version, input: { text: "x" } },
+            undefined,
+            creativity,
+          ),
+        ),
+        "denied",
+      );
+  }
+  assert.equal(ran, 0);
+});
+
+test("US-410: the run guard hands the level of its run to the executor, which checks it again", async () => {
+  for (const creativity of levels) {
+    const w = world(),
+      passed: unknown[] = [];
+    const guard = new RunToolGuard({ ...widest, ...atLevel(creativity) }, registry, w.authority, {
+      executeWithIdentity: async (...args) => {
+        passed.push(args[3]);
+        throw new ToolError("cancelled");
+      },
+    });
+    assert.equal(await code(guard.executeWithIdentity(execution, trim)), "cancelled");
+    assert.deepEqual(passed, [creativity]);
+  }
+});
+
+test("US-410 AC3: neither a call nor its arguments can raise the level of the run", async (t) => {
+  const grant = atLevel("conservative");
+  for (const c of [
+    {
+      name: "level as a field of the call",
+      call: { ...zoom(ownClip, null), creativity: "creative" },
+      code: "invalid_call",
+    },
+    {
+      name: "level as an argument of a refused tool",
+      call: zoom(ownClip, null, { creativity: "creative" }),
+      code: "creativity_denied",
+    },
+    {
+      name: "level as an argument of an allowed tool",
+      call: trimWith({ creativity: "creative" }),
+      code: "invalid_input",
+    },
+  ])
+    await t.test(c.name, () => assertInert({ ...c, grant }));
+  await t.test("a receipt of a Creative run, replayed under a Conservative run", async () => {
+    const w = world(),
+      call = zoom(ownClip, ownAsset);
+    await w.guard.executeWithIdentity(execution, call);
+    const conservative = new RunToolGuard(
+      { ...widest, ...grant },
+      registry,
+      w.authority,
+      w.executor,
+    );
+    for (const receipt of [execution, id(41)])
+      assert.equal(
+        await code(conservative.executeWithIdentity(receipt, call)),
+        "creativity_denied",
+      );
+    assert.equal(w.effects().auditRows, 1);
+  });
+  await t.test("the executor refuses a level that does not exist", async () => {
+    for (const level of ["autonomous", "", "toString", null])
+      assert.equal(
+        await code(
+          world().executor.executeWithIdentity(
+            execution,
+            trim,
+            undefined,
+            level as CreativityLevel,
+          ),
+        ),
+        "creativity_denied",
+      );
+  });
 });
