@@ -380,6 +380,7 @@ jobs:
           test -s .local/caption-public/boundary-proof.json
           test -s .local/caption-public/repair-report.json
           test -s .local/caption-public/visual/visual-report.json
+          test -s .local/silence-public/report.json
 
       - name: Audit graduation demonstration evidence
         id: graduation-audit
@@ -393,6 +394,9 @@ jobs:
           fi
           if [ -d .local/caption-public ]; then
             python3 tools/test/audit-artifacts.py .local/caption-public
+          fi
+          if [ -d .local/silence-public ]; then
+            python3 tools/test/audit-artifacts.py .local/silence-public
           fi
 
       - name: Upload allowlisted render evidence
@@ -428,6 +432,7 @@ jobs:
             .local/caption-public/boundary-*.png
             .local/caption-public/visual/visual-report.json
             .local/caption-public/visual/*.png
+            .local/silence-public/report.json
 
   ci:
     name: ci

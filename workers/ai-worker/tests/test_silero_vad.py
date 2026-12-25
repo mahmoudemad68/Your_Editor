@@ -260,6 +260,9 @@ def test_model_setup_is_pinned_bounded_exclusive_and_reused(
         return io.BytesIO(model)
 
     monkeypatch.setattr("urllib.request.urlopen", download)
+    monkeypatch.setattr(
+        "editagent_ai_worker.infrastructure.vad_model.packaged_model_path", lambda: None
+    )
     destination = tmp_path / "weights.onnx"
     assert acquire_model(destination) == destination
     assert destination.read_bytes() == model
