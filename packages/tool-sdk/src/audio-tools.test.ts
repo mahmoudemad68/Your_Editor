@@ -20,7 +20,7 @@ import { ToolExecutor, validateCommands, type ToolAuthority, type ToolCall } fro
 import { registerFontTools } from "./font-tools.js";
 import { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";
 import { ToolRegistry } from "./registry.js";
-import { MemoryAudit, ids } from "./test-support.js";
+import { MemoryAudit, ids, recordedAnalysis } from "./test-support.js";
 import { ToolError, contentHash } from "./validation.js";
 import { registerZoomTool } from "./zoom-tool.js";
 
@@ -388,7 +388,7 @@ test("stored speech counts only for the exact, wholly analyzed source", async ()
     speech.scopeStartUs = "0";
     speech.scopeEndUs = document.source.durationUs;
     change(document);
-    return stored({ document, duration: "120000000" }).speech(
+    return stored({ ...recordedAnalysis(document), duration: "120000000" }).speech(
       ids.project,
       document.mediaAssetId,
       "a".repeat(64),
