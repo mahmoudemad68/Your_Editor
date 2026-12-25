@@ -13,6 +13,7 @@ import {
   instant,
   LocalAssetProvider,
   matchesAssetQuery,
+  SPDX_LICENSE_IDS,
 } from "@editagent/domain";
 import { Pool } from "pg";
 import { PostgresAssetRepository } from "./postgres-asset-repository.js";
@@ -92,7 +93,7 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
   const named = clip({
     license: {
       kind: "named",
-      id: "CC0-1.0",
+      id: "Example Stock License",
       url: "https://stock.example/license",
       attribution: "Clip by C",
     },
@@ -132,7 +133,8 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
       { licenseIds: ["CC0-1.0"] },
       { licenseIds: ["CC-BY-4.0", "MIT"] },
       { licenseIds: [] },
-      // The named license borrows an SPDX id. It must not pass as free of credit.
+      // Only SPDX licenses have an id to search by.
+      { licenseIds: ["Example Stock License"] },
       { attributionFree: true },
       { attributionFree: false },
       { trustLevels: ["first_party", "curated"] },
@@ -183,6 +185,35 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
         JSON.stringify(change),
       );
     await insert({ name: "control" });
+    const terms = { license_kind: "named", license_url: "https://a.example/x" };
+    await insert({ ...terms, license_id: "Jamendo SA License" });
+    await insert({ ...terms, license_id: "Canon Commercial License", attribution: "موسيقى" });
+    for (const license_id of [
+      ...SPDX_LICENSE_IDS,
+      "CC-BY-NC-4.0",
+      "CC-BY-ND-4.0",
+      "CC-BY-SA-4.0",
+      "CC-BY-NC-ND-4.0",
+      "cc by nc",
+      "CCBYNC4.0",
+      "BY-SA",
+      "Creative Commons Attribution-NonCommercial 4.0",
+      "Attribution-NoDerivatives",
+      "Share-Alike",
+      "GPL-3.0-only",
+      "Editorial use only",
+      "cc0",
+      "unknown",
+      "Unknown license",
+      "N.A.",
+      "not specified",
+      "-",
+      "?",
+      "СС-BY-NC-4.0",
+    ])
+      await refused({ ...terms, license_id }, "23514");
+    for (const attribution of ["", " ", " A", "-", "2024", "\t"])
+      await refused({ attribution }, "23514");
     for (const column of ["license_kind", "license_id", "source_name", "trust_level"])
       await refused({ [column]: null }, "23502");
     for (const change of [

@@ -17,16 +17,57 @@ const SPDX_LICENSES = {
 export type SpdxLicenseId = keyof typeof SPDX_LICENSES;
 export const SPDX_LICENSE_IDS = Object.freeze(Object.keys(SPDX_LICENSES)) as readonly string[];
 
-/** Words that stand in for a license when nobody knows it. */
-const NOT_A_LICENSE =
-  /^(?:unknown|none|null|n\/?a|noassertion|unlicensed|no licen[cs]e|tbd|other|custom|all rights reserved)$/i;
+/**
+ * What a named license may not be called. Each pattern is tested on licenseWords(id), so case,
+ * separators and versions do not matter. The assets_license constraint of migration 0035 repeats
+ * the patterns, and a test compares the two, so they use only syntax that PostgreSQL shares.
+ */
+export const REFUSED_LICENSE_NAMES: readonly {
+  readonly reason: string;
+  readonly patterns: readonly RegExp[];
+}[] = [
+  {
+    reason: "An asset requires a known license.",
+    patterns: [
+      /^((the |a )?licen[cs]e )?(unknown|none|null|nil|n ?a|no ?assertion|unlicensed|undefined|unspecified|tb[acd]|todo|pending|missing|other|custom|various)( licen[cs]e)?$/,
+      /^((the |a )?licen[cs]e )?(is )?not (known|specified|stated|provided|given|available|applicable|sure)$/,
+      /^([a-z]|(the |a |no |without )?(a )?licen[cs]e|to be (determined|confirmed|announced)|all rights reserved)$/,
+    ],
+  },
+  {
+    reason: "This license has an SPDX id, so it must be stated as an SPDX license.",
+    patterns: [/^(the )?(c ?c( ?zero)?|c ?c ?b ?y|mit|isc|apache)( v)?( licen[cs]e)?( v)?$/],
+  },
+  {
+    reason:
+      "An asset license must allow commercial use and edited copies, without share-alike terms.",
+    patterns: [
+      // NC, ND and SA, alone or in a Creative Commons code. A bare "SA" can be a company.
+      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)*n ?[cd]( ?(b ?y|n ?[cd]|s ?a))*( ?v)?( |$)/,
+      /(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)+s ?a( ?b ?y)?( ?v)?( |$)/,
+      /no[nt]?comm?er[cs]|(^| )(no|non|not) (for )?comm?er[cs]/,
+      /non?deriv|(^| )(no|non) deriv/,
+      /share ?alike|copy ?left/,
+      /(^| )([al] ?)?gpl ?v?( |$)|(^| )(gnu|gfdl)( |$)|general public licen[cs]e/,
+      /(^| )(editorial|personal|educational) (use|only)( |$)/,
+    ],
+  },
+];
+
+/** A name without case, digits and separators: "CC-BY_NC 4.0" becomes "cc by nc". */
+function licenseWords(id: string): string {
+  return id
+    .toLowerCase()
+    .replace(/[^a-z]+/g, " ")
+    .trim();
+}
 
 export const LICENSE_KINDS = ["spdx", "named"] as const;
 export type LicenseKind = (typeof LICENSE_KINDS)[number];
 
 export interface AssetLicense {
   readonly kind: LicenseKind;
-  /** An SPDX id, or the name its publisher gives a license that has none. */
+  /** An SPDX id, or the name its publisher gives a license that has none. See the refused names. */
   readonly id: string;
   /** Where the terms are. A named license requires it. */
   readonly url: string | null;
@@ -48,13 +89,22 @@ export function assetLicense(value: {
   const url = optionalHttpsUrl(value.url, "license");
   if (kind === "named") {
     printable(id, 100, "An asset license name");
-    if (NOT_A_LICENSE.test(id)) throw new DomainError("An asset requires a known license.");
+    // Letters of other scripts can look like these, so they would hide a refused name.
+    if (!/^[ -~]*[A-Za-z][ -~]*$/.test(id))
+      throw new DomainError(
+        "An asset license name must have letters and use only ASCII characters.",
+      );
+    const words = licenseWords(id);
+    for (const { reason, patterns } of REFUSED_LICENSE_NAMES)
+      if (patterns.some((pattern) => pattern.test(words))) throw new DomainError(reason);
     if (url === null) throw new DomainError("A named asset license requires the URL of its terms.");
   }
   const attribution =
     value.attribution === null
       ? null
       : printable(value.attribution, 500, "The attribution of an asset");
+  if (attribution !== null && !/\p{L}/u.test(attribution))
+    throw new DomainError("The attribution of an asset must have letters.");
   if (attribution === null && requiresAttribution({ kind, id }))
     throw new DomainError("The license of this asset requires an attribution text.");
   return Object.freeze({ kind, id, url, attribution });

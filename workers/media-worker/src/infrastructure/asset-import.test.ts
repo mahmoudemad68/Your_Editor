@@ -6,7 +6,13 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { Asset, type AssetCategory, instant } from "@editagent/domain";
+import {
+  Asset,
+  type AssetCategory,
+  instant,
+  REFUSED_LICENSE_NAMES,
+  SPDX_LICENSE_IDS,
+} from "@editagent/domain";
 import { AssetPackInvalid } from "../application/asset-pack.js";
 import { AssetRejected } from "../application/import-asset-pack.js";
 import { MediaRejected } from "../application/validate-media.js";
@@ -67,6 +73,21 @@ test("US-411 links, special files and wrong sizes are refused", { timeout: 20_00
   ] as const)
     await assert.rejects(pack.stage(file, 5, signal()), rejected(code), file);
   assert.deepEqual(await readdir(staging), []);
+});
+
+test("US-411 migration 0035 has the license rules of the domain", async () => {
+  const sql = await readFile(
+    path.resolve(__dirname, "../../../../apps/api/migrations/0035_assets.sql"),
+    "utf8",
+  );
+  const rule = /CONSTRAINT assets_license CHECK \(([\s\S]*?)\n {2}\),/.exec(sql)?.[1] ?? "";
+  const [spdx = "", named = ""] = rule.split("license_kind = 'named'");
+  const quoted = (text: string) => [...text.matchAll(/'([^']*)'/g)].map(([, value]) => value);
+  assert.deepEqual(quoted(spdx.slice(spdx.indexOf(" IN"))), SPDX_LICENSE_IDS);
+  assert.deepEqual(
+    quoted(named.slice(named.indexOf("ARRAY["))),
+    REFUSED_LICENSE_NAMES.flatMap(({ patterns }) => patterns.map(({ source }) => source)),
+  );
 });
 
 test("US-411 a manifest is one small regular JSON file", async (t) => {

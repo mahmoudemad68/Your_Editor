@@ -12,7 +12,9 @@ CREATE TABLE assets (
   license_kind text NOT NULL CHECK (license_kind IN ('spdx', 'named')),
   license_id text NOT NULL CHECK (length(license_id) BETWEEN 1 AND 100 AND license_id = btrim(license_id)),
   license_url text CHECK (license_url ~ '^https://' AND length(license_url) <= 500),
-  attribution text CHECK (length(attribution) BETWEEN 1 AND 500),
+  -- A credit has a letter, of any script: something other than ASCII controls, digits and marks.
+  attribution text CHECK (length(attribution) BETWEEN 1 AND 500 AND attribution = btrim(attribution)
+    AND attribution COLLATE "C" ~ '[^\x01-\x40\x5B-\x60\x7B-\x7F]'),
   source_name text NOT NULL CHECK (length(source_name) BETWEEN 1 AND 200 AND source_name = btrim(source_name)),
   source_url text CHECK (source_url ~ '^https://' AND length(source_url) <= 500),
   trust_level text NOT NULL CHECK (trust_level IN ('first_party', 'curated', 'untrusted')),
@@ -40,11 +42,27 @@ CREATE TABLE assets (
   CONSTRAINT assets_music CHECK (
     (category = 'music') = (bpm IS NOT NULL) AND (bpm IS NULL) = (moods IS NULL)
   ),
-  -- Commercial use and edited copies must be allowed. A named license links to its terms.
+  -- Commercial use and edited copies must be allowed. A named license links to its terms, and its
+  -- name is not a placeholder, an accepted SPDX id or a refused license. The patterns are those of
+  -- REFUSED_LICENSE_NAMES in the domain, tested on the name without case, digits and separators.
   CONSTRAINT assets_license CHECK (
     (license_kind = 'spdx' AND license_id IN
       ('CC0-1.0', 'CC-BY-3.0', 'CC-BY-4.0', 'MIT', 'ISC', 'Apache-2.0')) OR
-    (license_kind = 'named' AND license_url IS NOT NULL)
+    (license_kind = 'named' AND license_url IS NOT NULL
+      AND license_id COLLATE "C" ~ '^[ -~]*[A-Za-z][ -~]*$'
+      AND btrim(regexp_replace(lower(license_id COLLATE "C"), '[^a-z]+', ' ', 'g')) !~ ALL (ARRAY[
+        '^((the |a )?licen[cs]e )?(unknown|none|null|nil|n ?a|no ?assertion|unlicensed|undefined|unspecified|tb[acd]|todo|pending|missing|other|custom|various)( licen[cs]e)?$',
+        '^((the |a )?licen[cs]e )?(is )?not (known|specified|stated|provided|given|available|applicable|sure)$',
+        '^([a-z]|(the |a |no |without )?(a )?licen[cs]e|to be (determined|confirmed|announced)|all rights reserved)$',
+        '^(the )?(c ?c( ?zero)?|c ?c ?b ?y|mit|isc|apache)( v)?( licen[cs]e)?( v)?$',
+        '(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)*n ?[cd]( ?(b ?y|n ?[cd]|s ?a))*( ?v)?( |$)',
+        '(^| )((c ?c|b ?y|attribution|(creative ?)?commons) ?)+s ?a( ?b ?y)?( ?v)?( |$)',
+        'no[nt]?comm?er[cs]|(^| )(no|non|not) (for )?comm?er[cs]',
+        'non?deriv|(^| )(no|non) deriv',
+        'share ?alike|copy ?left',
+        '(^| )([al] ?)?gpl ?v?( |$)|(^| )(gnu|gfdl)( |$)|general public licen[cs]e',
+        '(^| )(editorial|personal|educational) (use|only)( |$)'
+      ]))
   ),
   CONSTRAINT assets_attribution CHECK (
     attribution IS NOT NULL OR (license_kind = 'spdx' AND license_id = 'CC0-1.0')

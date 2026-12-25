@@ -215,7 +215,7 @@ export interface AssetQuery {
   readonly category?: AssetCategory;
   /** The asset has all of them. */
   readonly tags?: readonly string[];
-  /** The asset has one of these license ids. An empty list matches nothing. */
+  /** The asset has one of these SPDX licenses. A named license never matches, nor does an empty list. */
   readonly licenseIds?: readonly string[];
   /** Only assets whose license asks for no credit. */
   readonly attributionFree?: boolean;
@@ -238,7 +238,8 @@ export function matchesAssetQuery(details: AssetDetails, query: AssetQuery): boo
   return (
     (query.category === undefined || details.category === query.category) &&
     (query.tags ?? []).every((tag) => details.tags.includes(tag)) &&
-    (query.licenseIds === undefined || query.licenseIds.includes(details.license.id)) &&
+    (query.licenseIds === undefined ||
+      (details.license.kind === "spdx" && query.licenseIds.includes(details.license.id))) &&
     (query.attributionFree !== true || !requiresAttribution(details.license)) &&
     (query.trustLevels === undefined || query.trustLevels.includes(details.trustLevel))
   );

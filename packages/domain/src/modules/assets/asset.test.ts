@@ -110,7 +110,9 @@ describe("asset license", () => {
   it("requires credit text unless the license waives it", () => {
     expect(assetLicense(CC0).attribution).toBeNull();
     expect(() => assetLicense({ ...CC_BY, attribution: null })).toThrow(/attribution/);
-    expect(() => assetLicense({ ...CC_BY, attribution: "line\nbreak" })).toThrow(DomainError);
+    for (const attribution of ["line\nbreak", "", " ", "\u00a0", "-", "?", "2024"])
+      expect(() => assetLicense({ ...CC_BY, attribution }), attribution).toThrow(DomainError);
+    expect(assetLicense({ ...CC_BY, attribution: "موسيقى" }).attribution).toBe("موسيقى");
     expect(requiresAttribution({ kind: "named", id: "CC0-1.0" })).toBe(true);
     expect(requiresAttribution({ kind: "spdx", id: "constructor" })).toBe(true);
   });
@@ -128,6 +130,68 @@ describe("asset license", () => {
     for (const url of [null, "http://stock.example", "javascript:alert(1)", "https://a b"])
       expect(() => assetLicense({ ...named, url })).toThrow(DomainError);
     expect(() => assetLicense({ ...named, attribution: null })).toThrow(/attribution/);
+  });
+});
+
+describe("the name of a named license", () => {
+  const name = (id: string) => () =>
+    assetLicense({ kind: "named", id, url: "https://a.example/x", attribution: "A" });
+
+  it.each([
+    ..."CC-BY-NC-4.0|CC-BY-NC-ND-4.0|CC-BY-NC-SA-3.0|CC-BY-ND-4.0|CC-BY-SA-4.0".split("|"),
+    ..."cc-by-nc-4.0|CC BY NC 4.0|CC_BY_NC_2.0|CCBYNC4.0|CC-BY-NC-SA-3.0-IGO|CC BY-SA 3.0 DE".split(
+      "|",
+    ),
+    ..."BY-NC|by-sa|CC-NC-1.0|CC-SA-1.0|CC-ND-1.0|C.C. B.Y. N.C.|CC 4.0 BY-NC|CCBYNCv4".split("|"),
+    ..."Creative Commons Attribution-NonCommercial 4.0|Creative Commons BY-SA 4.0".split("|"),
+    ..."Attribution-NC|AttributionNC|Non-Commercial License|NonCommercial|No commercial use".split(
+      "|",
+    ),
+    ..."Not for commercial use|Attribution-NoDerivatives 4.0|No Derivs|No derivative works".split(
+      "|",
+    ),
+    ..."Attribution-ShareAlike 4.0|Share-Alike|share alike".split("|"),
+    ..."GPL-3.0-only|LGPL-2.1-or-later|AGPLv3|GNU General Public License|Copyleft".split("|"),
+    ..."Editorial use only|Personal use only".split("|"),
+  ])("cannot be the refused license %s", (id) => {
+    expect(name(id)).toThrow(/commercial use and edited copies/);
+  });
+
+  it.each([
+    ...SPDX_LICENSE_IDS,
+    ..."cc0-1.0|CC0|CC0 1.0|CC Zero|CC BY 4.0|CC-BY-2.0|mit|MIT License|Apache License 2.0".split(
+      "|",
+    ),
+  ])("cannot borrow the SPDX id %s", (id) => {
+    expect(name(id)).toThrow(/stated as an SPDX license/);
+  });
+
+  it.each([
+    ..."unknown|Unknown license|License unknown|None|N/A|N.A.|n. a.|not specified|Not known".split(
+      "|",
+    ),
+    ..."NOASSERTION|No license|License|TBD|x|All rights reserved|All rights reserved 2024".split(
+      "|",
+    ),
+  ])("cannot be the placeholder %s", (id) => {
+    expect(name(id)).toThrow(/known license/);
+  });
+
+  it.each(["-", "?", "...", "4.0", "غير معروف", "СС-BY-NC-4.0", "CC\u2010BY\u2010NC"])(
+    "has letters and only ASCII, unlike %s",
+    (id) => {
+      expect(name(id)).toThrow(/ASCII/);
+    },
+  );
+
+  it.each([
+    ..."Example Stock License|Pixabay Content License|Pexels License|Jamendo SA License".split("|"),
+    ..."Canon Commercial License|Music licensed by Sarah|MIT No Attribution|Dance Music License".split(
+      "|",
+    ),
+    ..."Standard Commercial License 2.0|Sand and Sample Pack License|Unlicense".split("|"),
+  ])("can be %s", (id) => {
+    expect(name(id)()).toMatchObject({ kind: "named", id });
   });
 });
 
@@ -202,6 +266,10 @@ describe("asset search", () => {
     expect(found({})).toHaveLength(2);
     expect(found({ licenseIds: ["CC0-1.0"] })).toEqual([free]);
     expect(found({ licenseIds: [] })).toEqual([]);
+    // Not through assetDetails, which refuses this name: the filter has to hold by itself.
+    const borrowed = { ...credited, license: { ...CC_BY, kind: "named", id: "CC0-1.0" } as const };
+    expect(matchesAssetQuery(borrowed, { licenseIds: ["CC0-1.0"] })).toBe(false);
+    expect(matchesAssetQuery(borrowed, { attributionFree: true })).toBe(false);
     expect(found({ attributionFree: true })).toEqual([free]);
     expect(found({ attributionFree: false })).toHaveLength(2);
     expect(found({ category: "broll" })).toEqual([credited]);

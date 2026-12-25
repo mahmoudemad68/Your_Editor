@@ -45,13 +45,29 @@ refuses the row. The story that needs one adds its validator, its types and a mi
 A license is one of:
 
 - `spdx`: `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `MIT`, `ISC` or `Apache-2.0`. All of them allow
-  commercial use and edited copies. NonCommercial, NoDerivatives and ShareAlike licenses are not
-  accepted, because an exported video is an edited copy that its creator can sell.
+  commercial use and edited copies.
 - `named`: a license without an SPDX id, such as that of a stock library. The HTTPS URL of its terms
-  is required. Words such as "unknown" or "all rights reserved" are not a license.
+  is required.
 
-Every license except `CC0-1.0` requires the `attribution` text to show. The registry records what a
-pack claims. It cannot prove that the claim is true, which is what the trust level is for.
+The name of a `named` license has at least one letter and only ASCII characters, because letters of
+other scripts can look the same. Case, separators and version numbers are ignored when it is checked,
+and these names are refused:
+
+- NonCommercial, NoDerivatives and ShareAlike licenses, as a code (`CC-BY-NC-4.0`, `by sa`) or in
+  words, and also GPL and other copyleft names, and "editorial", "personal" or "educational" use. An
+  exported video is an edited copy that its creator can sell.
+- `CC0`, `CC-BY`, `MIT`, `ISC` and `Apache` ids of any version. They must be stated as `spdx`, which
+  accepts only the versions above.
+- Placeholders such as "unknown", "N.A.", "not specified" or "all rights reserved".
+
+`REFUSED_LICENSE_NAMES` in `packages/domain/src/modules/assets/asset-license.ts` is the full list.
+The `assets_license` constraint repeats it, and a test compares the two. The list cannot recognise
+every wording or language, and nothing reads the page behind the URL. Whoever imports a pack must
+read the terms of each named license in it.
+
+Every license except `CC0-1.0` requires the `attribution` text to show, which has at least one
+letter. The registry records what a pack claims. It cannot prove that the claim is true, which is
+what the trust level is for.
 
 The source name `project-generated` is reserved for `first_party` assets.
 
@@ -62,9 +78,10 @@ The source name `project-generated` is reserved for `first_party` assets.
 `quarantined: true` have not passed validation and are not for use. `LocalAssetProvider` serves the
 registry, and its bytes are never quarantined. US-507 adds internet providers behind the same port.
 
-`AssetQuery` filters by category, tags (all must match), license ids, `attributionFree` and trust
-levels, and returns 1 to 200 assets (default 50), oldest first. `matchesAssetQuery` defines the
-meaning, and the Postgres repository is tested against it.
+`AssetQuery` filters by category, tags (all must match), SPDX license ids, `attributionFree` and
+trust levels. A named license never matches a license id. A search returns 1 to 200 assets (default
+50), oldest first. `matchesAssetQuery` defines the meaning, and the Postgres repository is tested
+against it.
 
 ## Import
 

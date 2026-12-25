@@ -59,7 +59,7 @@ export class PostgresAssetRepository implements AssetRepository {
     return this.select(
       `WHERE ($1::text IS NULL OR category = $1)
          AND tags @> $2::text[]
-         AND ($3::text[] IS NULL OR license_id = ANY ($3))
+         AND ($3::text[] IS NULL OR (license_kind = 'spdx' AND license_id = ANY ($3)))
          AND ($4::text[] IS NULL OR (license_kind = 'spdx' AND license_id = ANY ($4)))
          AND ($5::text[] IS NULL OR trust_level = ANY ($5))
        ORDER BY created_at, id LIMIT $6`,

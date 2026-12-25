@@ -44,6 +44,11 @@ test("US-411 a pack with one unlicensed asset is refused as a whole", () => {
   invalid({ license: { kind: "spdx", id: "CC-BY-NC-4.0", attribution: "A" } }, /SPDX/);
   invalid({ license: { kind: "spdx", id: "CC-BY-4.0" } }, /attribution/);
   invalid({ license: { kind: "named", id: "unknown", url: "https://a.example" } }, /license/);
+  for (const id of ["CC-BY-NC-4.0", "CC0-1.0", "Editorial use only", "not specified", "-"])
+    invalid(
+      { license: { kind: "named", id, url: "https://a.example/x", attribution: "A" } },
+      /\/assets\/0 .*license/,
+    );
   invalid({ source: undefined }, /source/);
   assert.throws(
     () => parseAssetPack(pack(ASSET, { ...ASSET, license: undefined }), "curated"),
