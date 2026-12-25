@@ -8,7 +8,7 @@
 ' apps/api/migrations/0020_analysis_failure_categories.sql:2, apps/api/migrations/0021_analysis_language_metadata.sql:2,
 ' apps/api/migrations/0022_agent_runs.sql:82, apps/api/migrations/0023_agent_planning.sql:51,
 ' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/migrations/0031_reviewed_silence_commands.sql:4,
-' apps/api/migrations/0034_timeline_versions.sql:4
+' apps/api/migrations/0034_timeline_versions.sql:17
 ' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml, schema-database-jobs-tools.puml or
 ' schema-database-agent.puml;
 ' only their key is repeated so the foreign keys can be drawn.
@@ -128,6 +128,7 @@ package "Editing and rendering" {
     undo_version : integer NULL
     redo_version : integer NULL
     source_version : integer NULL
+    personal_edits : uuid[] NOT NULL DEFAULT '{}'
     created_at : timestamptz NOT NULL DEFAULT now()
     .. constraints ..
     kind IN ('created', 'edit', 'undo', 'redo', 'restore')
@@ -139,7 +140,7 @@ package "Editing and rendering" {
     editing_timeline_version_immutable: no UPDATE or DELETE
     appended by deferred triggers on editing_timelines
     .. migrations ..
-    apps/api/migrations/0034_timeline_versions.sql:4
+    apps/api/migrations/0034_timeline_versions.sql:17
   }
 
   entity "editing_output_intents" as editing_output_intents {

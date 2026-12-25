@@ -70,31 +70,47 @@ The result is byte-equal to the canonical snapshot of the target version, with t
 - A restore can be undone. Restoring the state that is already current saves nothing.
 
 **Personal edits.** Timed captions and [reviewed silence removals](silence-review.md) can be undone
-only by the user who made them. The same holds here, with the same refusal, and for redo. When such
-an edit of somebody else is on top, undo stops there. A restore does not: it is a new change by the
-caller, not an undo of that edit, and every Owner and Editor may make it.
+only by the user who made them, whatever their role. Undo, redo and restore keep that rule. Each
+version records which of these edits are in effect in it. A move to a version where another user's
+edit is no longer in effect, or is in effect again, is refused with 409 and changes nothing:
 
-The routes of those two features keep working. An undo there is an `undo` version here, and an undo
-or redo here updates the status that their histories show. Their undo checks only state hashes, so it
-also accepts a restored state. The edit is then not the latest step of this history, and the change
-is recorded as a `restore`.
+- Undo stops at such an edit, and also at a restore by its author that withdrew it or brought it
+  back. Redo stops in the same way.
+- A restore is refused when any such edit lies between the current version and the target, also under
+  later changes of other kinds. `not_undoable` means that it would revert one, `not_redoable` that it
+  would only bring one back. When two users each have such an edit in between, neither can restore
+  that version; each has to undo their own first.
+- The author can do all three. So can every Owner and Editor when only their own edits, or no
+  personal edits, differ. Plain edits and agent runs are never personal.
+- The rule compares edits, not content. A version whose state equals the current one saves nothing
+  and is never refused.
+
+There is no exception for an author who left the project: their edits stay in effect below later
+versions, and nobody can go back past them.
+
+The routes of those two features keep working. An undo there is an `undo` version here. An undo, redo
+or restore here updates the status that their histories show, so an edit is `committed` exactly while
+it is in effect. Their undo checks only state hashes, so it also accepts a restored state. The edit is
+then not the latest step of this history, and the change is recorded as a `restore`.
 
 An agent run that is active meanwhile no longer matches the timeline, as after any other user edit.
 No tool, agent run, job or worker reaches these routes or their use case.
 
-| 409 `code`        | Meaning                                                             |
-| ----------------- | ------------------------------------------------------------------- |
-| none              | The timeline is no longer in the state `stateSha256`. Load it again |
-| `nothing_to_undo` | The first version, or the oldest one that the history knows         |
-| `nothing_to_redo` | Nothing was undone since the last edit                              |
-| `not_undoable`    | The latest change is a personal edit of another user                |
-| `not_redoable`    | The next change is a personal edit of another user                  |
+| 409 `code`        | Routes        | Meaning                                                             |
+| ----------------- | ------------- | ------------------------------------------------------------------- |
+| none              | All three     | The timeline is no longer in the state `stateSha256`. Load it again |
+| `nothing_to_undo` | Undo          | The first version, or the oldest one that the history knows         |
+| `nothing_to_redo` | Redo          | Nothing was undone since the last edit                              |
+| `not_undoable`    | Undo, restore | It would change a personal edit of another user (restore: revert)   |
+| `not_redoable`    | Redo, restore | It would change a personal edit of another user (restore: repeat)   |
 
 ## Record
 
 `editing_timeline_versions` (migration `0034`) holds one row for each version: its number, kind,
-author (a user ID or an agent run ID), the full canonical commands, the snapshot with its hash, and
-the versions that undo and redo go to from there. The change summary is a generated column over the
+author (a user ID or an agent run ID), the full canonical commands, the snapshot with its hash, the
+versions that undo and redo go to from there, and the IDs of the caption and silence receipts that are
+in effect (`personal_edits`). The first version of an older timeline takes the receipts that are
+`committed` when the migration runs. The change summary is a generated column over the
 commands. A trigger refuses every update and delete.
 
 A deferred trigger on `editing_timelines` appends the row when the transaction commits, so a version
