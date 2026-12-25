@@ -202,7 +202,7 @@ test("a quiet recording is brought up like any other, and only silence loses to 
     assert.ok(level("FL", 2, 10) < -50 && level("FR", 2, 10) > -20);
   }));
 
-test("a clip that was turned down stays down next to a clip whose sound is silent", (t) =>
+test("a clip that was turned down stays down next to a silent clip and a quiet recording", (t) =>
   run(async (file) => {
     lavfi(file("music.wav"), MUSIC);
     lavfi(file("voice.wav"), VOICE.replace("0.03", "0.3"));
@@ -223,9 +223,16 @@ test("a clip that was turned down stays down next to a clip whose sound is silen
       t.diagnostic(`next to ${name}: speech ${speech}, music ${music} dBFS`);
       assert.ok(speech < -50 && music > -20, `speech at ${speech}, music at ${music} dBFS`);
     }
-    // A quiet recording is still heard, whatever else was turned down.
-    const { level } = await mixed(file, { voicePart, more: [part(file("quiet.wav"))] });
-    assert.ok(level("FL", 2, 10) > -20 && level("FL", 2, 10) - level("FR", 2, 10) >= 12);
+    // Next to a quiet recording, only the recording comes up. Each has one half of the timeline.
+    const half = SAMPLES / 2,
+      quiet = { ...part(file("quiet.wav")), samples: half, outputStart: half, sourceStart: half },
+      { level } = await mixed(file, { voicePart: { ...voicePart, samples: half }, more: [quiet] }),
+      down = level("FL", 2, 6),
+      speech = level("FL", 6, 10),
+      music = level("FR", 6, 10);
+    t.diagnostic(`quiet recording ${speech}, music ${music}, clip turned down ${down} dBFS`);
+    assert.ok(speech > -20 && speech - music >= 12, `speech at ${speech}, music at ${music} dBFS`);
+    assert.ok(down < -50, `the clip that was turned down is at ${down} dBFS`);
   }));
 
 test("a voice gain is a balance: it moves the music and never the speech", (t) =>

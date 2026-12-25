@@ -81,7 +81,7 @@ A quiet recording is brought to the target like any other. The voice counts as m
 - It is at or below -70 LUFS, which BS.1770 treats as silence.
 - It is at or below -60 LUFS, and the clips that are not turned down by 40 dB or more are silent by themselves, or there are none. A muted clip therefore stays quiet next to a clip with a silent sound track.
 
-Clips keep their levels relative to each other. Next to a very quiet recording, between -70 and -60 LUFS, a clip that was turned down is raised together with it.
+If the voice is at or below -60 LUFS and those other clips are a quiet recording, only they are brought to the target. The clips that were turned down keep the level they have in the timeline.
 
 Sound under 400 ms cannot be normalized. It keeps the levels of the timeline, with `voiceGainDb` as a plain gain.
 
