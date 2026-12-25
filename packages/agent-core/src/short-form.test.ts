@@ -3,9 +3,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  DEFAULT_CAPTION_STYLE,
   REFRAME_ASPECTS,
   Timeline,
   applyCommand,
+  captionLook,
   projectTimedCaptions,
   proposeRangeRemoval,
   safeCaptionZone,
@@ -49,6 +51,7 @@ import {
   type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
+import { StyleMemory } from "./fixtures/style-memory.test.js";
 import { contextInputHash } from "./context.js";
 import type { ContextFacts } from "./planning.js";
 import { packagedPrompts } from "./prompts.js";
@@ -577,12 +580,13 @@ test("a short-form run holds four tools and no other configuration gains them", 
   const capabilities: Record<Capability, true> = {
     ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
     ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
+    creative_memory: true,
   };
   const { creator } = shortFormConfiguration;
   const every = Object.keys(capabilities).flatMap((c) =>
     grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
-  assert.equal(every.length, 6);
+  assert.equal(every.length, 7);
   for (const tool of [
     "editing.add-zoom@1.0.0",
     "editing.set-font-role@1.0.0",
@@ -1084,4 +1088,92 @@ test("US-410: a Conservative short-form run stops before a model call, because i
   assert.deepEqual(creative.outcome(), completed);
   assert.deepEqual(creative.rejections, []);
   assert.equal(plan(creative).provenance.promptId, "short-form-creative");
+});
+
+const remembering = {
+  requiredCapabilities: [
+    "highlights",
+    "remove_ranges",
+    "reframe",
+    "timed_captions",
+    "creative_memory",
+    "render",
+  ],
+} satisfies Partial<LoopConfigurationV1_3>;
+const captionsOf = (w: World) =>
+  w
+    .timeline()
+    .toSnapshot()
+    .captionsV1!.map((c) => c.style);
+
+test("US-409: a short-form run records its style, and the next run of the project repeats it", async () => {
+  const memory = new StyleMemory(),
+    first = shortForm({ config: remembering }, { memory });
+  await first.start();
+  assert.deepEqual(first.outcome(), completed);
+  const [style] = captionsOf(first);
+  assert.deepEqual((await memory.read(project))!.memory, {
+    schemaVersion: "1.0.0",
+    aspectRatio: "9:16",
+    captionStyle: captionLook(style!),
+  });
+  assert.deepEqual(
+    memory.rows.map((r) => [r.origin, r.timelineSha256]),
+    ["user_request", "agent_decision"].map((origin) => [
+      origin,
+      contentHash(first.timeline().toSnapshot()),
+    ]),
+  );
+  // Somebody chooses another look in the settings. The next runs follow it, on their own layout.
+  const look = { ...captionLook(style!), highlight: "#00ff00", fontSize: 40 };
+  await memory.settings(project, owner, { captionStyle: look });
+  const reopened = new StyleMemory(memory.rows),
+    second = shortForm({ config: remembering }, { memory: reopened }),
+    third = shortForm({ reading: { platform: "square" } }, { memory: reopened });
+  await second.start();
+  await third.start();
+  for (const w of [second, third]) {
+    assert.deepEqual(w.outcome(), completed);
+    assert.deepEqual(
+      captionsOf(w).map((s) => captionLook(s)),
+      [look],
+    );
+  }
+  assert.deepEqual(second.deviations, []);
+  assert.deepEqual(second.rejections, []);
+  // Another ratio than the remembered one is reported, and the edit follows the request.
+  assert.deepEqual(
+    third.deviations.map(({ field, remembered, proposed }) => [field, remembered, proposed]),
+    [["aspectRatio", "9:16", "1:1"]],
+  );
+  // The third run has no grant to write, so only the settings added a revision.
+  assert.equal(memory.rows.length, 3);
+});
+
+test("US-409: a run keeps the style it started with, and its own choice never replaces a newer one", async () => {
+  const memory = new StyleMemory(),
+    chosen = { ...captionLook(DEFAULT_CAPTION_STYLE), highlight: "#00ff00" };
+  let concurrent: Promise<unknown> | null = null;
+  const w = shortForm(
+    {
+      config: remembering,
+      // While the run reads the request, a person saves another look.
+      reading: () => {
+        concurrent ??= memory.settings(project, owner, { captionStyle: chosen });
+        return reel;
+      },
+    },
+    { memory },
+  );
+  await w.start();
+  await concurrent;
+  assert.deepEqual(w.outcome(), completed);
+  assert.notDeepEqual(captionLook(captionsOf(w)[0]!), chosen);
+  assert.deepEqual((await memory.read(project))!.memory.captionStyle, chosen);
+  // The step was compared with the newer memory, and the refused decision is in the log.
+  assert.ok(w.deviations.some((d) => d.field === "captionStyle.highlight"));
+  assert.deepEqual(
+    w.rejections.map((r) => [r.toolName, r.code]),
+    [["memory.record-style", "memory_conflict"]],
+  );
 });

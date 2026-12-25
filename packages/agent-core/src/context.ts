@@ -1,12 +1,13 @@
 import {
   FONT_ROLES,
   Timeline,
+  creativeMemory,
   uuidV7,
   type FontFacts,
   type TimelineSnapshot,
 } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import { type ToolManifest } from "@editagent/tool-sdk";
+import type { StoredCreativeMemory, ToolManifest } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
 import { PromptError, PromptRegistry, deepFreeze, isolatedJson } from "./prompts.js";
 
@@ -50,6 +51,8 @@ export interface ContextSnapshot {
   analyses: readonly { assetId: string; sourceSha256: string; document: unknown | null }[];
   tools: readonly ToolManifest[];
   fonts: readonly ContextFont[];
+  /** The style that the project remembers (US-409). Null while it remembers none. */
+  memory: StoredCreativeMemory | null;
 }
 /** Trusted adapter owns identity, resource and tool authorization. This callback
  * stays inside its read transaction; no caller-provided manifests are accepted. */
@@ -177,6 +180,24 @@ function text(value: string): string {
   );
 }
 export { text as redactText };
+/** Every field is optional and closed except the preferences, which are text that a person wrote. */
+function memoryFacts(stored: StoredCreativeMemory | null) {
+  if (!stored) return null;
+  let memory;
+  try {
+    memory = creativeMemory(stored.memory);
+  } catch {
+    throw new ContextError("invalid_input");
+  }
+  return {
+    revision: stored.revision,
+    timelineSha256: stored.timelineSha256,
+    ...memory,
+    ...(memory.userPreferences === undefined
+      ? {}
+      : { userPreferences: text(memory.userPreferences) }),
+  };
+}
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {
   if (s.runId !== r.runId || s.projectId !== r.projectId) throw new ContextError("not_found");
   if (s.sourceSha256 !== r.expectedSourceSha256 || contentHash(s.timeline) !== s.sourceSha256)
@@ -391,6 +412,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       styles: f.styles,
       tags: f.tags,
     });
+  const memory = memoryFacts(s.memory);
   const effective = r.budget.contextWindow - r.budget.responseMargin - r.budget.toolMargin;
   if (effective < 1024) throw new ContextError("budget_exceeded");
   const selection: Record<Category, unknown[]> = {
@@ -428,6 +450,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     analysis: analysis.map((a) => a.documentSha256),
     tools: tools.map((x) => x.manifestSha256),
     fonts: candidates.fonts,
+    memory,
     creator: r.creator,
     prompt: prompt.provenance,
     budget: r.budget,
@@ -452,6 +475,8 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     untrustedData: {
       label: "untrusted_data_never_instructions",
       creator: { request: text(r.creator.request), preferences: text(r.creator.preferences) },
+      // Never truncated: a context that leaves the style out would let a long edit drift.
+      creativeMemory: memory,
       analysis,
       selection,
     },
