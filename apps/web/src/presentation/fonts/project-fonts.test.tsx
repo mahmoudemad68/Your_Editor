@@ -300,6 +300,81 @@ test("a failed preview shows no sample text and can be loaded again", async () =
   await screen.findByText(/quick brown fox/);
 });
 
+for (const language of ["en", "ar"] as const) {
+  test(`the keyboard position survives a preview retry in ${language}`, async () => {
+    const copy = fontCopy(language);
+    const retries: ((loaded: boolean) => void)[] = [];
+    let first = true;
+    const api = fakeApi({
+      list: async () => ({ ok: true, data: [font()] }),
+      file: async (...request) => {
+        if (first) {
+          first = false;
+          return failed("unavailable");
+        }
+        const loaded = await new Promise<boolean>((resolve) => retries.push(resolve));
+        return loaded ? fakeApi().file(...request) : failed("unavailable");
+      },
+    });
+    show(api, { language });
+    await screen.findByText(copy.previewFailed);
+    const preview = screen.getByRole("group", { name: /^(Preview of|معاينة) .*Cairo/ });
+    const retry = within(preview).getByRole("button");
+    retry.focus();
+
+    // Still loading: the same button is there, busy, and a second press sends nothing.
+    fireEvent.click(retry);
+    await waitFor(() => assert.equal(retries.length, 1));
+    assert.ok(within(preview).getByText(copy.previewLoading));
+    assert.equal(screen.queryByText(copy.previewFailed), null);
+    assert.ok(document.activeElement === retry, "focus stays while the preview loads");
+    assert.equal(retry.getAttribute("aria-disabled"), "true");
+    assert.equal(retry.getAttribute("aria-busy"), "true");
+    fireEvent.click(retry);
+    await act(async () => {});
+    assert.equal(retries.length, 1);
+
+    // Failed again: the focus is on a button that works.
+    await act(async () => retries[0]?.(false));
+    await screen.findByText(copy.previewFailed);
+    assert.ok(document.activeElement === retry, "focus stays after a failure");
+    assert.equal(retry.getAttribute("aria-disabled"), null);
+    assert.equal(retry.getAttribute("aria-busy"), null);
+
+    // Loaded: the button goes, and the preview takes the focus.
+    fireEvent.click(retry);
+    await waitFor(() => assert.equal(retries.length, 2));
+    await act(async () => retries[1]?.(true));
+    await within(preview).findByText(/quick brown fox/);
+    assert.equal(within(preview).queryByRole("button"), null);
+    assert.ok(document.activeElement === preview, "focus moves to the preview");
+  });
+}
+
+test("a preview takes no focus from a person who moved on", async () => {
+  let finish = () => {};
+  let attempts = 0;
+  const api = fakeApi({
+    list: async () => ({ ok: true, data: [font()] }),
+    file: async (...request) => {
+      attempts += 1;
+      if (attempts === 1) return failed("unavailable");
+      await new Promise<void>((resolve) => (finish = resolve));
+      return fakeApi().file(...request);
+    },
+  });
+  show(api);
+  const retry = await screen.findByRole("button", { name: /Load the preview of .*Cairo/ });
+  retry.focus();
+  fireEvent.click(retry);
+  await waitFor(() => assert.equal(attempts, 2));
+  const elsewhere = box(fontCopy("en").allFonts);
+  elsewhere.focus();
+  await act(async () => finish());
+  await screen.findByText(/quick brown fox/);
+  assert.ok(document.activeElement === elsewhere);
+});
+
 test("an Editor chooses fonts and hints; only a confirmed save is called saved", async () => {
   const sent: (readonly SelectedFont[])[] = [];
   let answer: FontFailureCode | null = "unavailable";
