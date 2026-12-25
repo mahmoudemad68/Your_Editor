@@ -301,8 +301,9 @@ jobs:
     name: real production render
     runs-on: ubuntu-24.04
     # Estimated from step timings of 16 runs plus cold image builds: 24m typical, 28m slowest.
-    # The rest is reserve for slow runners.
-    timeout-minutes: 40
+    # The prompt-to-reel test adds 6m, and at most 10m before it stops itself. The rest is
+    # reserve for slow runners.
+    timeout-minutes: 45
     # Narrower than the workflow default: this job only reads the checkout.
     permissions:
       contents: read
@@ -370,6 +371,7 @@ jobs:
         run: |
           test -s .local/graduation-demo-public/report.json
           test -s .local/agent-loop-public/report.json
+          test -s .local/reel-public/report.json
           test -s .local/caption-public/report.json
           test -s .local/caption-public/boundary-proof.json
           test -s .local/caption-public/repair-report.json
@@ -385,6 +387,9 @@ jobs:
           fi
           if [ -d .local/agent-loop-public ]; then
             python3 tools/test/audit-artifacts.py .local/agent-loop-public
+          fi
+          if [ -d .local/reel-public ]; then
+            python3 tools/test/audit-artifacts.py .local/reel-public
           fi
           if [ -d .local/caption-public ]; then
             python3 tools/test/audit-artifacts.py .local/caption-public
@@ -413,6 +418,7 @@ jobs:
             .local/agent-loop-public/timeline.png
             .local/agent-loop-public/playback.png
             .local/agent-loop-public/agent-export.mp4
+            .local/reel-public/report.json
             .local/caption-public/report.json
             .local/caption-public/boundary-proof.json
             .local/caption-public/saved-captions.png
