@@ -22,11 +22,28 @@ export function sandboxDecodeInput(demuxer: "mov" | "matroska"): string[] {
   if (demuxer === "mov") args.push("-enable_drefs", "0", "-use_absolute_path", "0");
   return args;
 }
+const SANDBOX_VIDEO_ARGS = [
+  "-frames:v",
+  "30",
+  "-vf",
+  "scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+  "-filter_threads",
+  "1",
+  "-c:v",
+  "libx264",
+  "-threads",
+  "2",
+  "-preset",
+  "ultrafast",
+  "-pix_fmt",
+  "yuv420p",
+];
 /** Existing hostile-media decode recipe, run only inside the US-127 native sandbox. */
 export function buildSandboxDecodeArgs(
   filePath: string,
   output: string,
   demuxer: "mov" | "matroska",
+  content: "video" | "audio" = "video",
 ): readonly string[] {
   localMediaPath(filePath);
   localMediaPath(output);
@@ -42,28 +59,12 @@ export function buildSandboxDecodeArgs(
     ...sandboxDecodeInput(demuxer),
     "-i",
     filePath,
-    "-map",
-    "0:v",
-    "-map",
-    "0:a?",
+    ...(content === "audio" ? ["-map", "0:a", "-vn"] : ["-map", "0:v", "-map", "0:a?"]),
     "-sn",
     "-dn",
     "-t",
     "1",
-    "-frames:v",
-    "30",
-    "-vf",
-    "scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=320:180:(ow-iw)/2:(oh-ih)/2",
-    "-filter_threads",
-    "1",
-    "-c:v",
-    "libx264",
-    "-threads",
-    "2",
-    "-preset",
-    "ultrafast",
-    "-pix_fmt",
-    "yuv420p",
+    ...(content === "audio" ? [] : SANDBOX_VIDEO_ARGS),
     "-c:a",
     "aac",
     "-ac",

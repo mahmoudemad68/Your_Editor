@@ -1,0 +1,131 @@
+# Asset registry (US-411)
+
+One registry for the assets that an edit can use and that no Project owns: music, sound effects,
+B-roll and icons. Every asset has a license, a source, a content digest and a trust level. Uploaded
+media (US-122) and [fonts](font-registry.md) keep their own registries.
+
+The registry is shared by all Projects. There is no HTTP route yet: an operator imports packs, and
+the search tools of US-412 to US-414 read through `IAssetProvider`.
+
+## Asset
+
+`packages/domain/src/modules/assets/asset.ts` holds the rules. The table `assets`
+(`0035_assets.sql`) repeats those for license, source, category, digest and key. A registered asset
+is immutable, so a license cannot drift from the bytes it covers. A takedown deletes the row.
+
+| Field           | Meaning                                                                                |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `category`      | See the table below                                                                    |
+| `name`          | 1 to 120 printable characters                                                          |
+| `description`   | Optional, at most 500 characters                                                       |
+| `tags`          | At most 20 lowercase words such as `slow-motion`                                       |
+| `music`         | `bpm` (20 to 300, whole) and 1 to 5 `moods`. Required for music and refused elsewhere  |
+| `license`       | See [Licenses](#licenses)                                                              |
+| `source`        | Who published the asset, and an optional HTTPS link                                    |
+| `trustLevel`    | `first_party`, `curated` or `untrusted`. The operator states it, never the pack        |
+| `contentSha256` | Digest of the stored bytes. Unique in the registry                                     |
+| `technical`     | Type, duration in integer microseconds, display size, codecs. Measured, never declared |
+| `validator`     | What accepted the bytes, with the digest of its policy                                 |
+
+The object key is `assets/sha256/<contentSha256>.<extension>`.
+
+| Category                   | Accepted files                                     | Largest file |
+| -------------------------- | -------------------------------------------------- | ------------ |
+| `music`                    | Audio-only MP4 (`.m4a`)                            | 50 MiB       |
+| `sound_effect`             | Audio-only MP4 (`.m4a`)                            | 10 MiB       |
+| `broll`                    | MP4, MOV or WebM with video, with or without audio | 200 MiB      |
+| `icon`                     | SVG made of plain shapes                           | 64 KiB       |
+| `image`, `lut`, `template` | None yet: these categories have no validator       | —            |
+
+Import into a category without a validator is refused with `unsupported_category`, and the database
+refuses the row. The story that needs one adds its validator, its types and a migration.
+
+## Licenses
+
+A license is one of:
+
+- `spdx`: `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0`, `MIT`, `ISC` or `Apache-2.0`. All of them allow
+  commercial use and edited copies. NonCommercial, NoDerivatives and ShareAlike licenses are not
+  accepted, because an exported video is an edited copy that its creator can sell.
+- `named`: a license without an SPDX id, such as that of a stock library. The HTTPS URL of its terms
+  is required. Words such as "unknown" or "all rights reserved" are not a license.
+
+Every license except `CC0-1.0` requires the `attribution` text to show. The registry records what a
+pack claims. It cannot prove that the claim is true, which is what the trust level is for.
+
+The source name `project-generated` is reserved for `first_party` assets.
+
+## Search and providers
+
+`IAssetProvider.search(query)` returns candidates with their license, source and trust level.
+`fetch(candidate)` returns the object key, digest, size, type and `quarantined`. Bytes with
+`quarantined: true` have not passed validation and are not for use. `LocalAssetProvider` serves the
+registry, and its bytes are never quarantined. US-507 adds internet providers behind the same port.
+
+`AssetQuery` filters by category, tags (all must match), license ids, `attributionFree` and trust
+levels, and returns 1 to 200 assets (default 50), oldest first. `matchesAssetQuery` defines the
+meaning, and the Postgres repository is tested against it.
+
+## Import
+
+```sh
+node dist/import-assets.js <packDirectory> [--trust first_party|curated|untrusted]
+```
+
+The command runs in the media worker, which has the sandboxed validator. The default trust level is
+`untrusted`. A pack is a directory with a `manifest.json`
+(`packages/schemas/src/asset-pack-v1.schema.json`):
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Example pack",
+  "assets": [
+    {
+      "file": "music/still-water.m4a",
+      "category": "music",
+      "name": "Still Water",
+      "tags": ["instrumental"],
+      "music": { "bpm": 60, "moods": ["calm"] },
+      "license": { "kind": "spdx", "id": "CC-BY-4.0", "attribution": "Still Water by A. Author" },
+      "source": { "name": "Example Library", "url": "https://library.example/still-water" }
+    }
+  ]
+}
+```
+
+1. The whole manifest is checked first: at most 1 MiB, 1,000 assets and no unknown field. One asset
+   without a license or a source refuses the pack, and nothing is imported.
+2. `file` is a relative path of lowercase names without dot segments. No part of it may be a
+   symbolic link, and it must be a regular file.
+3. The file is copied to a private directory with the size limit of its category, and hashed. Every
+   later step reads that copy.
+4. A digest that is already registered is a duplicate. The first asset stays as it is.
+5. Audio and video pass the [US-127 validation](../../workers/media-worker/VALIDATION.md) in its
+   sandbox. Music and sound effects use its audio-only mode: no video stream, not even cover art. An
+   icon must match an allowlist of SVG shapes and attributes in full, so scripts, styles, links,
+   entities and text are refused.
+6. The object is stored with its digest, then the row. Two imports of the same file at the same time
+   store the same object, and the unique digest lets one row win. The other reports a duplicate.
+
+The command prints one line for each refused file and for each duplicate whose pack claims another
+license or source (`rights-differ`), then the counts. It exits with 1 when a file was refused. A
+storage or database failure stops it, and the same command can be run again.
+
+## Starter pack
+
+`pnpm assets:seed` generates the starter pack in a temporary directory and imports it as
+`first_party`. It needs a built media worker, its environment, and an FFmpeg with the `gradients`
+source, which the media worker image does not have. `pnpm assets:generate <directory>`
+only writes the pack, so it can be imported where the image runs.
+
+The pack has 16 music beds (60 to 140 BPM, with moods), 20 sound effects, 50 four-second B-roll clips
+(25 landscape and 25 portrait) and 24 icons. `tools/assets` computes all of them. Nothing is
+downloaded and no generated media is committed. The license is `CC0-1.0` and the source is
+`project-generated`.
+
+The same FFmpeg build gives the same bytes, so seeding again adds nothing. Another build can encode
+other bytes, and those are new assets.
+
+The pack makes the registry usable in development and tests. Real curated packs are an Owner
+decision.
