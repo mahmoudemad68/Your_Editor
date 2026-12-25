@@ -9,6 +9,8 @@ import {
   type IObjectStorage,
 } from "@editagent/domain";
 import {
+  ContactSheetsConflict,
+  type ContactSheetsConflictCode,
   publicFailureReason,
   TimelineExports,
   type TimelineRenderJobs,
@@ -264,8 +266,10 @@ test("contact sheets follow the download rules and expose links instead of stora
     storage.put(keys.manifest, Buffer.from(JSON.stringify(value)), "application/json", "");
   const read = (actor = OWNER, job = id(6)) => exports.contactSheets(actor, PROJECT, job);
 
+  const refused = (code: ContactSheetsConflictCode) =>
+    assert.rejects(read(), (e) => e instanceof ContactSheetsConflict && e.code === code);
   // A render without sheets, for example one that was made before they existed.
-  await assert.rejects(read(), TimelineConflict);
+  await refused("contact_sheets_unavailable");
   await store({ ...shared, sheets });
   assert.deepEqual(await read(VIEWER), {
     ...shared,
@@ -282,10 +286,10 @@ test("contact sheets follow the download rules and expose links instead of stora
   await assert.rejects(read(STRANGER), ProjectNotFoundError);
   await assert.rejects(read(OWNER, id(7)), ProjectNotFoundError);
   for (status of ["Queued", "Running", "Retrying", "Failed", "Cancelled"] as const)
-    await assert.rejects(read(), TimelineConflict);
+    await refused("export_not_completed");
   status = "Completed";
   await store({ ...shared, jobId: id(7), sheets });
-  await assert.rejects(read(), TimelineConflict);
+  await refused("contact_sheets_unavailable");
   await store({ ...shared, sheets, storageKey: "private" });
   await assert.rejects(read());
   assert.equal(signed.length, 2);

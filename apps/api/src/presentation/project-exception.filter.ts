@@ -3,7 +3,7 @@ import { AgentError } from "@editagent/agent-core";
 import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { SilenceReviewConflict } from "../application/silence-review.js";
-import { RenderUnavailable } from "../application/timeline-exports.js";
+import { ContactSheetsConflict, RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
 import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
@@ -90,7 +90,7 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(403).json({ statusCode: 403, message: exception.message });
       return;
     }
-    if (exception instanceof SilenceReviewConflict) {
+    if (exception instanceof SilenceReviewConflict || exception instanceof ContactSheetsConflict) {
       const { code, message } = exception;
       response.status(409).json({ statusCode: 409, code, message });
       return;

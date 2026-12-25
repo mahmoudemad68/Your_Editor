@@ -4997,6 +4997,20 @@ export interface operations {
           };
         };
       };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "export_not_completed" | "contact_sheets_unavailable";
+            message: string;
+          };
+        };
+      };
     };
   };
   MediaAnalysisController_failures: {

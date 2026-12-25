@@ -63,6 +63,18 @@ export class RenderUnavailable extends Error {
     super("Rendering is not configured. Contact the project operator.");
   }
 }
+const NO_SHEETS = {
+  export_not_completed: "This export is not completed, so it has no contact sheets yet.",
+  contact_sheets_unavailable:
+    "This export has no contact sheets. They are made just after an export completes, and some exports never get them.",
+} as const;
+export type ContactSheetsConflictCode = keyof typeof NO_SHEETS;
+/** A 409 with a closed code, so that a client does not take missing sheets for a changed timeline. */
+export class ContactSheetsConflict extends Error {
+  constructor(readonly code: ContactSheetsConflictCode) {
+    super(NO_SHEETS[code]);
+  }
+}
 
 /** Export authorization surrounds durable Job reads and short-lived object signing. */
 export class TimelineExports {
@@ -142,7 +154,6 @@ export class TimelineExports {
     return { previewUrl: preview.url, downloadUrl: download.url, expiresInSeconds: 60 };
   }
 
-  /** Conflict also covers a completed render without sheets, such as one from before US-420. */
   async contactSheets(
     actor: UserId,
     project: ProjectId,
@@ -151,15 +162,16 @@ export class TimelineExports {
     await this.access(actor, project, false);
     const result = await this.jobs.read(project, id);
     if (!result) throw new ProjectNotFoundError();
-    if (result.job.status !== "Completed" || !result.outputKey) throw new TimelineConflict();
+    if (result.job.status !== "Completed" || !result.outputKey)
+      throw new ContactSheetsConflict("export_not_completed");
     const keys = contactSheetKeys(result.outputKey),
       found = await this.objects.stat(keys.manifest);
     if (!found || found.byteSize > BigInt(MAX_CONTACT_SHEET_MANIFEST_BYTES))
-      throw new TimelineConflict();
+      throw new ContactSheetsConflict("contact_sheets_unavailable");
     const manifest = ContactSheetManifestV1Schema.parse(
       JSON.parse(Buffer.from(await this.objects.get(keys.manifest)).toString("utf8")),
     );
-    if (manifest.jobId !== id) throw new TimelineConflict();
+    if (manifest.jobId !== id) throw new ContactSheetsConflict("contact_sheets_unavailable");
     const { sheets, ...shared } = manifest,
       links = await Promise.all(
         sheets.map((_, index) => this.objects.presignGet(keys.sheet(index), 60)),
