@@ -510,6 +510,27 @@ test(
                   ),
                   AgentError,
                 );
+                // US-410: the creativity level is fixed with the run, also for a direct write.
+                await assert.rejects(
+                  runs.enableControlledReplay(
+                    owner,
+                    f.project,
+                    run.id,
+                    {
+                      ...configuration,
+                      creator: { ...configuration.creator, creativity: "creative" },
+                    },
+                    contentHash(model.capabilities),
+                  ),
+                  AgentError,
+                );
+                await assert.rejects(
+                  pool.query(
+                    `UPDATE agent_loop_sessions SET configuration=jsonb_set(configuration,'{creator,creativity}','"creative"') WHERE run_id=$1`,
+                    [run.id],
+                  ),
+                  /Agent loop identity is immutable/,
+                );
                 assert.equal(
                   (await pool.query("SELECT id FROM agent_model_calls WHERE run_id=$1", [run.id]))
                     .rowCount,
@@ -665,6 +686,7 @@ test(
                     callerId: owner,
                     projectId: f.project,
                     timelineId: f.id,
+                    creativity: "creative",
                     permissions: ["render"],
                     tools: [{ name: "editing.concat-clips", version: "1.0.0" }],
                     assetIds: [own, foreignAsset],

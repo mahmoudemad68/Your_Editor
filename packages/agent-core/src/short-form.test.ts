@@ -578,8 +578,9 @@ test("a short-form run holds four tools and no other configuration gains them", 
     ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
     ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
   };
+  const { creator } = shortFormConfiguration;
   const every = Object.keys(capabilities).flatMap((c) =>
-    grant({ requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
+    grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
   assert.equal(every.length, 6);
   for (const tool of [
@@ -592,7 +593,10 @@ test("a short-form run holds four tools and no other configuration gains them", 
     assert.ok(!every.includes(tool.split("@")[0]!), tool);
   }
   // The older capability names still grant nothing.
-  assert.deepEqual(grant({ requiredCapabilities: ["captions", "remove_silences"] }).tools, []);
+  assert.deepEqual(
+    grant({ creator, requiredCapabilities: ["captions", "remove_silences"] }).tools,
+    [],
+  );
   for (const change of [
     { requiredCapabilities: ["highlights", "render"] },
     { requiredCapabilities: ["highlights", "reframe", "trim"] },
@@ -1063,4 +1067,21 @@ test("the render wait has its own budget", async (t) => {
     assert.ok(AGENT_JOB_TIMEOUT_MS >= AGENT_DEADLINE_MS + AGENT_RENDER_BUDGET_MAX_MS);
     assert.equal(AGENT_RENDER_BUDGET_MS, 900_000);
   });
+});
+
+test("US-410: a Conservative short-form run stops before a model call, because it needs a reframe", async () => {
+  const at = (creativity: "conservative" | "creative") =>
+    shortForm({ config: { creator: { ...shortFormConfiguration.creator, creativity } } });
+  const w = at("conservative");
+  await w.start();
+  assertRefused(w, "CAPABILITY_UNAVAILABLE", 0);
+  assert.deepEqual(
+    w.rejections.map((r) => [r.toolName, r.toolVersion, r.code, r.executionId]),
+    [["editing.reframe-video", "1.0.0", "creativity_denied", null]],
+  );
+  const creative = at("creative");
+  await creative.start();
+  assert.deepEqual(creative.outcome(), completed);
+  assert.deepEqual(creative.rejections, []);
+  assert.equal(plan(creative).provenance.promptId, "short-form-creative");
 });

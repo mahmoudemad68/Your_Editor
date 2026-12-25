@@ -14,6 +14,10 @@ The derivation command remains **operator-only**. US-127 now requires a durable,
 
 The job subject is the source MediaAsset. Payload fields are exactly `mediaAssetId`, `projectId`, `correlationId`, `version: us128-v1`; other fields are rejected. Paths, keys, URLs, commands, credentials and filenames cannot be supplied by jobs. Source/project binding is checked against PostgreSQL, and keys come from trusted persisted source identity.
 
+## Asset packs
+
+`node dist/import-assets.js <packDirectory> [--trust first_party|curated|untrusted]` imports an asset pack into the shared registry (US-411). It is an operator command and not a queue job. See [the asset registry contract](../../docs/contracts/asset-registry.md).
+
 ## Versioned output policy (`us128-v1`)
 
 | Variant | Kind            | Format / parameters                                                                                                                                                                                                                                                                                                                             |
