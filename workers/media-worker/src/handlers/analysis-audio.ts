@@ -129,6 +129,7 @@ export async function handleAudioAnalysis(
     const result = await new FFmpegAudioAnalyzer(
       DEFAULT_AUDIO_ANALYSIS_CONFIG,
       config.ffmpegPath,
+      "supervised",
     ).analyze({
       filePath: staged.filePath,
       durationUs: BigInt(input.duration),

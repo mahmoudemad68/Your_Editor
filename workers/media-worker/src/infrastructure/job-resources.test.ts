@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { type JobEnvelope } from "@editagent/domain";
-import { PermanentJobError } from "../application/job-errors.js";
+import { JobCancelledError, PermanentJobError } from "../application/job-errors.js";
 import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { JOB_LIMIT_MESSAGE, removeStaleJobScratch, type JobLimits } from "./job-resources.js";
 
@@ -16,6 +17,7 @@ const LIMITS: JobLimits = { scratchBytes: 32 * MIB, memoryBytes: 512 * MIB, task
 const HANDLERS = `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const media = require(${JSON.stringify(require.resolve("@editagent/media-core"))});
 const forever = () => new Promise(() => setInterval(() => undefined, 1000));
 const wait = async (file) => {
   while (!fs.existsSync(file)) await new Promise((done) => setTimeout(done, 20));
@@ -42,6 +44,28 @@ exports.disk = async () => {
   fs.writeFileSync(path.join(os.tmpdir(), "nested", "output"), Buffer.alloc(${40 * MIB}, 1));
   await forever();
 };
+exports.audio = async ({ payload }) => {
+  const id = "01900000-0000-7000-8000-000000000001";
+  // The job's own abort signal is not passed on, so only a kill of the group can end FFmpeg.
+  await new media.FFmpegAudioAnalyzer(
+    media.DEFAULT_AUDIO_ANALYSIS_CONFIG, payload.executable, "supervised",
+  ).analyze({
+    filePath: payload.file, durationUs: 1000000n, sourceSha256: payload.sha256,
+    inputSha256: payload.sha256, inputArtifactId: id,
+  });
+};
+`;
+
+/** Stands in for an FFmpeg that hangs in one of the analyzer's two calls while it holds memory. */
+const ffmpegStandIn = (pidFile: string, phase: "version" | "analysis", heldBytes: number) =>
+  `#!${process.execPath}
+const phase = process.argv.includes("-version") ? "version" : "analysis";
+if (phase === "${phase}") {
+  process.on("SIGTERM", () => undefined);
+  require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+  globalThis.held = Buffer.alloc(${heldBytes}, 1);
+  setTimeout(() => process.exit(1), 10000);
+} else process.stdout.write("ffmpeg version 7.1.5\\n");
 `;
 
 async function workspace(t: TestContext) {
@@ -57,11 +81,11 @@ async function workspace(t: TestContext) {
     else process.env["PROBE_TMPDIR"] = saved;
     await rm(root, { recursive: true, force: true });
   });
-  const run = (exportName: string, payload = {}) =>
+  const run = (exportName: string, payload = {}, signal = new AbortController().signal) =>
     new ChildProcessJobSupervisor(LIMITS).run(
       { payload } as JobEnvelope,
       { modulePath, exportName },
-      new AbortController().signal,
+      signal,
     );
   return { root, scratch, run };
 }
@@ -93,6 +117,52 @@ for (const abuse of ["forks", "memory", "disk"])
     await bystander;
     assert.deepEqual(await readdir(scratch), []);
   });
+
+async function audioJob(t: TestContext, phase: "version" | "analysis", heldBytes: number) {
+  const { root, scratch, run } = await workspace(t);
+  const executable = path.join(root, "ffmpeg"),
+    file = path.join(root, "input.wav"),
+    pidFile = path.join(root, "ffmpeg.pid");
+  await writeFile(executable, ffmpegStandIn(pidFile, phase, heldBytes), { mode: 0o755 });
+  await writeFile(file, "audio");
+  const sha256 = createHash("sha256").update("audio").digest("hex");
+  const ffmpegPid = async () => Number(await readFile(pidFile, "utf8").catch(() => "0"));
+  return {
+    scratch,
+    ffmpegPid,
+    start: (signal?: AbortSignal) => run("audio", { executable, file, sha256 }, signal),
+    assertFfmpegGone: async () => {
+      const pid = await ffmpegPid();
+      assert.ok(pid > 0, "FFmpeg did not start");
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    },
+  };
+}
+
+for (const phase of ["version", "analysis"] as const) {
+  test(`US-422 an audio job whose FFmpeg ${phase} call is over the memory limit is killed`, async (t) => {
+    const { scratch, start, assertFfmpegGone } = await audioJob(t, phase, 700 * MIB);
+    await assert.rejects(
+      start(),
+      (error) => error instanceof PermanentJobError && error.message === JOB_LIMIT_MESSAGE,
+    );
+    await assertFfmpegGone();
+    assert.deepEqual(await readdir(scratch), []);
+  });
+
+  test(`US-422 a cancelled audio job leaves no FFmpeg from its ${phase} call`, async (t) => {
+    const { scratch, start, ffmpegPid, assertFfmpegGone } = await audioJob(t, phase, 0);
+    const cancel = new AbortController();
+    const job = start(cancel.signal);
+    // Handled below; an early failure must not be reported as unhandled.
+    job.catch(() => undefined);
+    while (!(await ffmpegPid())) await new Promise((done) => setTimeout(done, 20));
+    cancel.abort(new JobCancelledError());
+    await assert.rejects(job, JobCancelledError);
+    await assertFfmpegGone();
+    assert.deepEqual(await readdir(scratch), []);
+  });
+}
 
 test("US-422 startup removes scratch of dead workers only", async (t) => {
   const { scratch, run, root } = await workspace(t);

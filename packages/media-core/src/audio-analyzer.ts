@@ -12,7 +12,7 @@ import {
   type MediaAnalysisV1_1 as MediaAnalysis,
 } from "@editagent/schemas";
 import { buildFfmpegArgs, boundedNumber, localMediaPath } from "./ffmpeg-builder.js";
-import { FfmpegExecutor } from "./ffmpeg-executor.js";
+import { FfmpegExecutor, type FfmpegProcessGroup } from "./ffmpeg-executor.js";
 import { parseLoudness, parseSilence, PcmBuckets } from "./audio-analysis-parsers.js";
 
 export type CompletedAudioSection = Extract<
@@ -59,9 +59,18 @@ export function audioAnalysisParameters(config: AudioAnalysisConfiguration) {
   };
 }
 /** The version an acoustic receipt from this executable will declare. */
-export async function ffmpegVersion(executable: string, signal: AbortSignal): Promise<string> {
+export async function ffmpegVersion(
+  executable: string,
+  signal: AbortSignal,
+  processGroup: FfmpegProcessGroup = "owned",
+): Promise<string> {
   const version = (
-    await new FfmpegExecutor().execute(["-version"], { executable, timeoutMs: 5000, signal })
+    await new FfmpegExecutor().execute(["-version"], {
+      executable,
+      timeoutMs: 5000,
+      signal,
+      processGroup,
+    })
   ).stdout
     .toString("utf8")
     .split("\n")[0]
@@ -76,6 +85,8 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
   constructor(
     config: AudioAnalysisConfiguration = DEFAULT_AUDIO_ANALYSIS_CONFIG,
     private readonly executable = "ffmpeg",
+    /** Analysis runs in jobs, so unlike the executor it does not leave the caller's group by default. */
+    private readonly processGroup: FfmpegProcessGroup = "supervised",
   ) {
     this.configuration = validateAudioAnalysisConfig(config);
   }
@@ -110,7 +121,7 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
     for await (const chunk of createReadStream(input.filePath, { signal })) hash.update(chunk);
     if (hash.digest("hex") !== input.inputSha256)
       throw new Error("Audio checksum differs from persisted identity.");
-    const version = await ffmpegVersion(this.executable, signal);
+    const version = await ffmpegVersion(this.executable, signal, this.processGroup);
     const config = this.configuration;
     const buckets = new PcmBuckets(config.sampleRate, config.bucketUs, input.durationUs);
     const args = buildFfmpegArgs({
@@ -135,6 +146,7 @@ export class FFmpegAudioAnalyzer implements IAudioAnalyzer<CompletedAudioSection
       executable: this.executable,
       timeoutMs: config.timeoutMs,
       signal,
+      processGroup: this.processGroup,
       maxCaptureBytes: 16777216,
       maxStdoutBytes:
         Number((input.durationUs * BigInt(config.sampleRate) + 999999n) / 1000000n) * 4,

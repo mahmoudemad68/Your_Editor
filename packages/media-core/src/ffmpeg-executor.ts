@@ -42,9 +42,15 @@ export function parseFfmpegProgress(block: string): FfmpegProgress {
     finished: fields["progress"] === "end",
   };
 }
+/**
+ * "owned" (the executor's default) starts FFmpeg in a process group of its own. A supervised job
+ * must pass "supervised": FFmpeg then stays in the job's group, which the supervisor measures and
+ * kills.
+ */
+export type FfmpegProcessGroup = "owned" | "supervised";
 export interface FfmpegExecutionOptions {
   readonly executable?: string;
-  readonly processGroup?: "owned" | "supervised";
+  readonly processGroup?: FfmpegProcessGroup;
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   readonly maxCaptureBytes?: number;

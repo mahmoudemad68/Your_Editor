@@ -1,5 +1,5 @@
 import { boundedNumber, buildFfmpegArgs, localMediaPath } from "./ffmpeg-builder.js";
-import { FfmpegExecutor } from "./ffmpeg-executor.js";
+import { FfmpegExecutor, type FfmpegProcessGroup } from "./ffmpeg-executor.js";
 import { LEVEL_SAMPLES, MIX_SAMPLE_RATE, MixFile, type SampleRange } from "./mix-file.js";
 
 export { MIX_SAMPLE_RATE, type SampleRange } from "./mix-file.js";
@@ -54,7 +54,7 @@ export interface AudioMixRecipe {
 export interface AudioMixOptions {
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
-  readonly processGroup?: "owned" | "supervised";
+  readonly processGroup?: FfmpegProcessGroup;
 }
 /** The part of one decoded block, whose first sample is `position` in its source, that is used. */
 interface UsedBlock {
