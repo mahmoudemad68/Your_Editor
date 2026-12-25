@@ -52,8 +52,10 @@ preconditions. Applying after undo drops the redo suffix. IDs must be unique acr
 applied history; an ID from an evicted or discarded branch is no longer reserved. A default
 100-entry undo limit (explicitly configurable 1–1000) bounds memory. Eviction advances the
 baseline to the evicted entry's post-state, preserving replay of the retained log. This is a
-bounded undo window, not an unbounded audit archive; durable append-only audit policy belongs
-to a later persistence adapter.
+bounded undo window, not an unbounded audit archive. The durable append-only history is the
+[timeline version history](../contracts/timeline-versions.md) of the API. It returns to a stored
+version with `restoreCommand(current, target)`, which builds the same `RestoreTimeline` data as the
+inverse of an edit, and `applyInverse`. `diffTimelines` counts what differs between two states.
 
 `serializeHistory` persists the baseline, complete entries including redo, cursor and limit.
 `CommandBus.restoreHistory` replays and validates **all** entries and inverse snapshots before

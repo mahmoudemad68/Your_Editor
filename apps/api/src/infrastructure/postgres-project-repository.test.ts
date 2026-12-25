@@ -103,6 +103,8 @@ describe("Postgres ProjectRepository", { concurrency: 1 }, () => {
       "0031_reviewed_silence_commands.sql",
       "0032_project_font_selections.sql",
       "0033_media_analysis_hash.sql",
+      "0034_timeline_versions.sql",
+      "0035_assets.sql",
       "0037_media_analysis_disfluencies.sql",
     ]);
     const again = await applyMigrations(pool);
