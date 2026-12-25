@@ -329,8 +329,15 @@ const en = {
       upload: "Footage uploaded",
       prepare: "Video checked and prepared",
       analysis: "Speech analysed",
+      silence: "Silence measured",
     },
-    checkStatus: { done: "Done", waiting: "Waiting", working: "In progress", failed: "Failed" },
+    checkStatus: {
+      done: "Done",
+      waiting: "Waiting",
+      working: "In progress",
+      failed: "Failed",
+      unavailable: "Not available",
+    },
     mediaFailed: "This video could not be processed. Open it for details, or upload another one.",
     openMedia: "Open media",
     preparationFailed:
@@ -342,8 +349,11 @@ const en = {
     readinessFailed: "The footage status could not be refreshed. Trying again.",
     waitingUpload: "Upload a video to continue.",
     waitingPrepare: "Your video is being checked and prepared. This can take a few minutes.",
-    waitingAnalysis: "The speech in your video is being analysed. This can take a few minutes.",
+    waitingAnalysis:
+      "The speech and silence in your video are being analysed. This can take a few minutes.",
     ready: "Your footage is ready.",
+    readyWithoutSilence:
+      "Your footage is ready, but its silence could not be measured. The AI edit will skip the hesitation cleanup.",
     startRun: "Start AI edit",
     starting: "Starting…",
     startFailed: "The AI edit could not start.",
@@ -953,8 +963,15 @@ const ar: Messages = {
       upload: "رُفعت اللقطات",
       prepare: "فُحص الفيديو وجُهّز",
       analysis: "حُلّل الكلام",
+      silence: "قيس الصمت",
     },
-    checkStatus: { done: "تم", waiting: "بالانتظار", working: "قيد التنفيذ", failed: "تعذّر" },
+    checkStatus: {
+      done: "تم",
+      waiting: "بالانتظار",
+      working: "قيد التنفيذ",
+      failed: "تعذّر",
+      unavailable: "غير متاح",
+    },
     mediaFailed: "تعذّرت معالجة هذا الفيديو. افتحه لمعرفة التفاصيل أو ارفع فيديو آخر.",
     openMedia: "فتح الوسائط",
     preparationFailed:
@@ -966,8 +983,10 @@ const ar: Messages = {
     readinessFailed: "تعذّر تحديث حالة اللقطات. تجري إعادة المحاولة.",
     waitingUpload: "ارفع فيديو للمتابعة.",
     waitingPrepare: "يجري فحص الفيديو وتجهيزه. قد يستغرق ذلك بضع دقائق.",
-    waitingAnalysis: "يجري تحليل الكلام في الفيديو. قد يستغرق ذلك بضع دقائق.",
+    waitingAnalysis: "يجري تحليل الكلام والصمت في الفيديو. قد يستغرق ذلك بضع دقائق.",
     ready: "لقطاتك جاهزة.",
+    readyWithoutSilence:
+      "لقطاتك جاهزة، لكن تعذّر قياس الصمت فيها. سيتخطى التحرير بالذكاء الاصطناعي إزالة أصوات التردد.",
     startRun: "بدء التحرير بالذكاء الاصطناعي",
     starting: "جارٍ البدء…",
     startFailed: "تعذّر بدء التحرير بالذكاء الاصطناعي.",

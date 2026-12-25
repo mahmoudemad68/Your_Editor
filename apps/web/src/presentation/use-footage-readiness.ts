@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { SilenceMeasurement } from "../contracts/analysis-port";
 import type { DerivationJob, InspectionJob } from "../job-contract";
 import type { LibraryItem } from "../media-library-contract";
 import { awaitsDerivation, derivationStopped, mediaReadiness } from "./media/readiness";
@@ -11,7 +12,8 @@ const EVENT_DELAY_MS = 250;
 /** Bounds one job request, so a response that never arrives cannot end the reads. */
 const JOB_TIMEOUT_MS = 15_000;
 
-export type CheckStatus = "waiting" | "working" | "done" | "failed";
+/** `unavailable` is final and does not block the edit, unlike `failed`. */
+export type CheckStatus = "waiting" | "working" | "done" | "failed" | "unavailable";
 
 export interface FootageReadiness {
   readonly videos: readonly LibraryItem[];
@@ -19,11 +21,19 @@ export interface FootageReadiness {
   readonly upload: CheckStatus;
   readonly prepare: CheckStatus;
   readonly analysis: CheckStatus;
+  /** Ends separately from `analysis`. Without it an AI edit skips the hesitation cleanup. */
+  readonly silence: CheckStatus;
   /** `prepare` failed only because the preview and audio job ended without them. */
   readonly unprepared: boolean;
   /** The last status read failed. The next one is already scheduled. */
   readonly stale: boolean;
 }
+
+const SILENCE_STATUS = {
+  pending: "working",
+  measured: "done",
+  unavailable: "unavailable",
+} as const satisfies Record<SilenceMeasurement, CheckStatus>;
 
 const WAITING: FootageReadiness = {
   videos: [],
@@ -31,13 +41,14 @@ const WAITING: FootageReadiness = {
   upload: "waiting",
   prepare: "waiting",
   analysis: "waiting",
+  silence: "waiting",
   unprepared: false,
   stale: false,
 };
 
 /**
- * Follows a project's footage until its speech analysis is complete. Job events trigger a read; a
- * slow poll covers analysis jobs and gaps in the event stream.
+ * Follows a project's footage until its speech and silence analysis is complete. Job events trigger
+ * a read; a slow poll covers analysis jobs, gaps in the event stream and a retry after a failure.
  */
 export function useFootageReadiness(projectId: string, mediaId: string | null) {
   const { media, analysis, jobs, jobEvents } = useWorkspace();
@@ -109,8 +120,10 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
         overview.kind === "success" ? overview.data.transcript.status : "not_available";
       const status =
         transcript === "completed" ? "done" : transcript === "failed" ? "failed" : "working";
-      setReadiness({ ...next, upload: "done", prepare: "done", analysis: status });
-      return status === "done";
+      const silence =
+        SILENCE_STATUS[overview.kind === "success" ? overview.data.silence : "pending"];
+      setReadiness({ ...next, upload: "done", prepare: "done", analysis: status, silence });
+      return status === "done" && silence === "done";
     }
 
     async function read() {
@@ -180,6 +193,7 @@ export function useFootageReadiness(projectId: string, mediaId: string | null) {
           selected: chosen,
           prepare: "working" as const,
           analysis: "waiting" as const,
+          silence: "waiting" as const,
           unprepared: false,
         }
       : readiness,
