@@ -47,6 +47,8 @@ const TURNED_DOWN = 0.01;
 const power = (sums: Float64Array, { start, end }: SampleRange) =>
   sums.reduce((sum, step) => sum + step, 0) / (end - start);
 const ownGain = (part: AudioMixPart) => part.ownGain ?? part.gain;
+const atOwnGain = (part: AudioMixPart): AudioMixPart => ({ ...part, gain: ownGain(part) });
+const turnedDown = (part: AudioMixPart) => ownGain(part) <= TURNED_DOWN;
 /** Level of the speech above the music in one range, behind the limiter, in dB. */
 function separation(
   { start, end }: SampleRange,
@@ -115,23 +117,33 @@ export async function writeSoundtrack(
     await rm(raw);
     return 10 ** (Math.max(0, Math.min(-voiceGainDb, room)) / 20);
   };
+  /**
+   * Loudness at or below which the voice counts as missing. A quiet recording is speech, but a clip
+   * that was turned down until nobody hears it is not, and it has to stay down next to a clip whose
+   * sound is silent. So only clips that are not turned down can ask for the lower limit.
+   */
+  const quietVoice = async (): Promise<number> => {
+    const heard = other.filter((p) => !turnedDown(p));
+    if (heard.length === other.length) return SILENT_PROGRAMME_LUFS;
+    if (!heard.length) return QUIET_PROGRAMME_LUFS;
+    await writeAudioMix(
+      { samples, parts: heard.map(atOwnGain), output: raw, float: true },
+      options,
+    );
+    const heardLufs = await programmeLoudness(raw, options);
+    await rm(raw);
+    return heardLufs > SILENT_PROGRAMME_LUFS ? SILENT_PROGRAMME_LUFS : QUIET_PROGRAMME_LUFS;
+  };
   try {
     const { music } = r,
       ducking = music?.ducking;
     if (!ducking?.speech.length || !other.length || !bed.length)
       return void (await normalize(r.parts, output));
-    // Without speech to bring to the goal, the music alone makes the programme. A quiet recording
-    // is speech, but not one that was turned down until nobody hears it.
-    const spoken = await normalize(
-      other.map((p) => ({ ...p, gain: ownGain(p) })),
-      voice,
-      {
-        corrected: false,
-        quietLufs: other.some((p) => ownGain(p) > TURNED_DOWN)
-          ? SILENT_PROGRAMME_LUFS
-          : QUIET_PROGRAMME_LUFS,
-      },
-    );
+    // Without speech to bring to the goal, the music alone makes the programme.
+    const spoken = await normalize(other.map(atOwnGain), voice, {
+      corrected: false,
+      quietLufs: await quietVoice(),
+    });
     if (!spoken) return void (await normalize(r.parts, output));
     const levelled = {
         path: voice,

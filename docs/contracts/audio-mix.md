@@ -76,7 +76,14 @@ The target sets the level of the finished sound, so a voice gain cannot make the
 
 The ducking still holds: under speech the music stays `separationDb` below, whatever `voiceGainDb` says. So the setting is heard between the speech, and under it only when the music is already quieter than `separationDb` asks for.
 
-A quiet recording is brought to the target like any other. The voice counts as missing, and the music alone makes the programme, in two cases: it is at or below -70 LUFS, which BS.1770 treats as silence, or every voice clip is turned down by 40 dB or more and the result is at or below -60 LUFS. Sound under 400 ms cannot be normalized. It keeps the levels of the timeline, with `voiceGainDb` as a plain gain.
+A quiet recording is brought to the target like any other. The voice counts as missing, and the music alone makes the programme, in two cases:
+
+- It is at or below -70 LUFS, which BS.1770 treats as silence.
+- It is at or below -60 LUFS, and the clips that are not turned down by 40 dB or more are silent by themselves, or there are none. A muted clip therefore stays quiet next to a clip with a silent sound track.
+
+Clips keep their levels relative to each other. Next to a very quiet recording, between -70 and -60 LUFS, a clip that was turned down is raised together with it.
+
+Sound under 400 ms cannot be normalized. It keeps the levels of the timeline, with `voiceGainDb` as a plain gain.
 
 ## Limits
 

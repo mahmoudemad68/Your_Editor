@@ -116,9 +116,12 @@ test("music alone, or over a silent voice, is normalized as a whole", () =>
 /** Mixes a voice and music under it, encodes the result and checks AC1. */
 async function mixed(
   file: (name: string) => string,
-  change: Partial<SoundtrackRecipe> & { readonly voicePart?: Partial<AudioMixPart> } = {},
+  change: Partial<SoundtrackRecipe> & {
+    readonly voicePart?: Partial<AudioMixPart>;
+    readonly more?: readonly AudioMixPart[];
+  } = {},
 ) {
-  const { voicePart, ...recipe } = change,
+  const { voicePart, more = [], ...recipe } = change,
     output = file(`${crypto.randomUUID()}.wav`),
     voiceGain = 10 ** ((recipe.voiceGainDb ?? 0) / 20);
   await writeSoundtrack(
@@ -127,6 +130,7 @@ async function mixed(
       output,
       parts: [
         { ...part(file("voice.wav")), gain: voiceGain, ownGain: 1, ...voicePart },
+        ...more,
         part(file("music.wav"), true),
       ],
       music: bed(12),
@@ -170,6 +174,32 @@ test("a quiet recording is brought up like any other, and only silence loses to 
     voice(0.3);
     const { level } = await mixed(file, { voicePart: { ownGain: 0.005, gain: 0.005 } });
     assert.ok(level("FL", 2, 10) < -50 && level("FR", 2, 10) > -20);
+  }));
+
+test("a clip that was turned down stays down next to a clip whose sound is silent", (t) =>
+  run(async (file) => {
+    lavfi(file("music.wav"), MUSIC);
+    lavfi(file("voice.wav"), VOICE.replace("0.03", "0.3"));
+    lavfi(file("silent.wav"), "anullsrc=r=48000:cl=stereo");
+    const float = (name: string, graph: string) =>
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-f", "lavfi", "-i", graph, "-t", String(SECONDS)],
+        ...["-c:a", "pcm_f32le", file(name)],
+      ]);
+    // Noise at about -85 LUFS, and the voice of a quiet recording at about -61 LUFS.
+    float("hiss.wav", "aevalsrc='0.0002*(random(0)-0.5)|0':s=48000");
+    float("quiet.wav", VOICE.replace("0.03", "0.0018"));
+    const voicePart = { ownGain: 0.005, gain: 0.005 };
+    for (const name of ["silent.wav", "hiss.wav"]) {
+      const { level } = await mixed(file, { voicePart, more: [part(file(name))] }),
+        speech = level("FL", 2, 10),
+        music = level("FR", 2, 10);
+      t.diagnostic(`next to ${name}: speech ${speech}, music ${music} dBFS`);
+      assert.ok(speech < -50 && music > -20, `speech at ${speech}, music at ${music} dBFS`);
+    }
+    // A quiet recording is still heard, whatever else was turned down.
+    const { level } = await mixed(file, { voicePart, more: [part(file("quiet.wav"))] });
+    assert.ok(level("FL", 2, 10) > -20 && level("FL", 2, 10) - level("FR", 2, 10) >= 12);
   }));
 
 test("a voice gain is a balance: it moves the music and never the speech", (t) =>
