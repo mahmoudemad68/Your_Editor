@@ -5,6 +5,7 @@
 import { type Instant } from "../../kernel/clock.js";
 import { DomainError } from "../../kernel/error.js";
 import { type FontId, fontId, type ProjectId, projectId } from "../../kernel/id.js";
+import { type FontSelection } from "./font-selection.js";
 
 /** 8 MiB. Exactly this size is accepted. */
 export const MAX_FONT_UPLOAD_BYTES = 8 * 1024 * 1024;
@@ -205,6 +206,10 @@ export interface FontRepository {
   /** Throws FontConflict when the Project already registered this source. */
   save(font: Font): Promise<void>;
   saveTags(font: Font): Promise<void>;
+  /** Null when the Project has no saved selection. */
+  findSelection(project: ProjectId): Promise<FontSelection | null>;
+  /** Replaces the whole selection. The caller has checked that the Project has every font. */
+  saveSelection(project: ProjectId, selection: FontSelection, at: Instant): Promise<void>;
 }
 
 export function supportsArabic(metadata: Pick<FontMetadata, "scripts">): boolean {

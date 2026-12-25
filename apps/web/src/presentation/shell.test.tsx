@@ -178,7 +178,7 @@ test("live navigation marks planned areas consistently and highlights the projec
   const planned = items.filter((item) => item.badge !== undefined);
   assert.deepEqual(
     planned.map((item) => item.label),
-    ["Assets", "Fonts", "Components", "BrandKits"],
+    ["Assets", "Components", "BrandKits"],
   );
   assert.ok(planned.every((item) => item.badge === "Coming later"));
   const projects = items.find((item) => item.key === "projects");
