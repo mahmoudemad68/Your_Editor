@@ -133,29 +133,21 @@ export class MixFile {
     }
     return applied;
   }
-  /** Sum of the squared samples of every step. */
-  levels(): Float64Array {
-    const levels = levelsFor(this.samples);
-    for (let from = 0; from < this.samples; from += MIX_SAMPLE_RATE) {
-      const block = this.read(from, Math.min(MIX_SAMPLE_RATE, this.samples - from));
-      for (let at = 0; at < block.length; at += this.sampleBytes)
-        levels[Math.floor((from + Math.floor(at / this.sampleBytes / 2)) / LEVEL_SAMPLES)]! +=
-          this.sample(block, at) ** 2;
+  /** Sum of the squared samples of the range in every step that it touches. */
+  levels({ start, end }: SampleRange): Float64Array {
+    const first = Math.floor(start / LEVEL_SAMPLES),
+      levels = new Float64Array(Math.ceil(end / LEVEL_SAMPLES) - first);
+    for (let from = start; from < end; from += MIX_SAMPLE_RATE) {
+      const block = this.read(from, Math.min(MIX_SAMPLE_RATE, end - from));
+      for (let at = 0; at < block.length; at += this.sampleBytes) {
+        const n = from + Math.floor(at / this.sampleBytes / 2);
+        levels[Math.floor(n / LEVEL_SAMPLES) - first]! += this.sample(block, at) ** 2;
+      }
     }
     return levels;
   }
   private sample(block: Buffer, at: number): number {
     return this.float ? block.readFloatLE(at) : block.readInt16LE(at) / 32768;
-  }
-  /** Mean over the range of the summed channel power. */
-  power({ start, end }: SampleRange): number {
-    let sum = 0;
-    for (let from = start; from < end; from += MIX_SAMPLE_RATE) {
-      const block = this.read(from, Math.min(MIX_SAMPLE_RATE, end - from));
-      for (let at = 0; at < block.length; at += this.sampleBytes)
-        sum += this.sample(block, at) ** 2;
-    }
-    return sum / (end - start);
   }
 }
 /**
