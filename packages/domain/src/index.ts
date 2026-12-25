@@ -201,6 +201,7 @@ export type {
 export * from "./modules/media/media-validation.js";
 export * from "./modules/assets/default-fonts.js";
 export * from "./modules/assets/font.js";
+export * from "./modules/assets/font-selection.js";
 export * from "./modules/editing/captions.js";
 export * from "./modules/rendering/render-profile.js";
 

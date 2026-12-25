@@ -208,6 +208,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/fonts/selection": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read which fonts the AI may use in this Project. */
+    get: operations["FontsController_selection"];
+    /** Replace the fonts the AI may use in this Project, with their role hints. */
+    put: operations["FontsController_select"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/fonts/{fontId}/tags": {
     parameters: {
       query?: never;
@@ -1190,6 +1208,19 @@ export interface components {
       sha256: string;
       tags?: ("modern" | "clean" | "educational")[];
     };
+    SelectedFontDto: {
+      /** @description A UUIDv7, or the fixed name of a default font. */
+      fontId: string;
+      /** @description The kinds of text this font is meant for. Empty means no hint. */
+      roles: ("captions" | "titles" | "keywords" | "metadata")[];
+    };
+    FontSelectionDto: {
+      /** @description The only fonts the AI may use. Null: nobody chose, so it may use every font. */
+      fonts: components["schemas"]["SelectedFontDto"][] | null;
+    };
+    FontSelectionBody: {
+      fonts: components["schemas"]["SelectedFontDto"][];
+    };
     FontTagsBody: {
       tags: ("modern" | "clean" | "educational")[];
     };
@@ -2150,6 +2181,108 @@ export interface operations {
       };
       /** @description Font validation is busy or ran out of time. The upload is kept: repeat the request after the seconds in Retry-After. */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_selection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontSelectionDto"];
+        };
+      };
+      /** @description The Project id is not a UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_select: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontSelectionBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontSelectionDto"];
+        };
+      };
+      /** @description An id or role is not valid, or a font is repeated. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
         headers: {
           [name: string]: unknown;
         };
