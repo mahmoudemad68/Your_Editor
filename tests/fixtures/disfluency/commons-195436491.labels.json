@@ -3,7 +3,6 @@
   "basis": "transcript_text_only_no_listening",
   "labelledBy": "claude-opus-5-6 (US-203 implementer)",
   "labelledAt": "2026-12-25",
-  "labelledBeforeDetection": true,
   "transcript": "commons-195436491.transcript.json",
   "labels": [
     {

@@ -33,15 +33,26 @@ found labels divided by labels. All detected spans count, at every confidence.
 
 | Clip                | Speech                         | Words | Labels | Detected | Correct | Precision | Recall |
 | ------------------- | ------------------------------ | ----: | -----: | -------: | ------: | --------: | -----: |
-| `commons-195436491` | English podcast, unscripted    |  2018 |     59 |       16 |      14 |      0.88 |   0.24 |
+| `commons-195436491` | English podcast, unscripted    |  2018 |     59 |       15 |      13 |      0.87 |   0.22 |
 | `commons-148215183` | English tutorial, read aloud   |  1168 |      6 |        1 |       1 |      1.00 |   0.17 |
 | `commons-82236797`  | Arabic interview, noisy output |    98 |      3 |        1 |       1 |      1.00 |   0.33 |
 
-Only the podcast has enough speech errors to say anything, and 16 detections are still a small sample: one
-more error would put it at 0.82. Its labels were fixed before the detector first ran on this clip, and the
-rules were not changed after that run. The rules were developed on minutes 10 to 15 of the same recording, so
-the speakers are not new to them. The tutorial was not blind: the first version of the rules also marked "next
-to publish to publish the edit" there (precision 0.50), and that error helped to shape the present rule.
+These are the scores of detector `us203-v2` with lexicons 1.1.0.
+
+**No restart was measured.** The clips have 20 restart labels. The detector found none of them, and none of its
+marks in these clips is a restart. There is therefore no evidence, good or bad, for the precision of the
+restart rules. Only synthetic sentences test them.
+
+Only the podcast has enough speech errors to say anything, and 15 detections are still a small sample: one more
+wrong mark would put it at 0.81. One of the correct ones depends on a debatable label ("Thank you, thank you
+very much" is labelled a repetition). Without it the podcast scores 12 of 15, 0.80.
+
+No clip is a blind test. The implementer reports that the podcast was labelled before the detector first ran on
+it, but the history cannot confirm that: the detector was committed before the labels. The first rules were
+developed on minutes 10 to 15 of the same recording. The present rules (`us203-v2`) were changed after the
+podcast had been scored, because of ordinary sentences that a reviewer wrote, not because of the clip. That
+change scored 14 of 16 before and 13 of 15 after: it lost one correct mark ("this this is"). On the tutorial, the first version of the rules also marked "next to
+publish to publish the edit" (precision 0.50), and that error helped to shape the present rule.
 
 Recall is low on purpose. Most missed labels are "so" and "like" without a comma, and restarts without a
 written break. The words alone do not tell those apart from ordinary speech.
