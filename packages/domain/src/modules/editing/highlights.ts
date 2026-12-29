@@ -14,10 +14,10 @@ export const HIGHLIGHT_MAX_PIECES = 99;
 /** Percent of the requested duration that the result may differ by. */
 export const HIGHLIGHT_TOLERANCE_PERCENT = 10n;
 
-const SENTENCE_PAUSE_US = 700_000n;
+export const SENTENCE_PAUSE_US = 700_000n;
 const JOIN_GAP_US = 1_000_000n;
 const MIN_UNIT_US = 1_200_000n;
-const MAX_SENTENCE_US = 15_000_000n;
+export const MAX_SENTENCE_US = 15_000_000n;
 const MAX_MERGED_US = 30_000_000n;
 const LEAD_US = 80_000n;
 const TAIL_US = 120_000n;
@@ -118,7 +118,7 @@ function checkSource({ words, window }: HighlightSource): void {
 }
 
 /** Latin, Arabic, Urdu, Devanagari and CJK sentence ends, optionally followed by a closing mark. */
-const SENTENCE_END = /[.!?…؟۔।。！？]["'’”»)\]]*$/u;
+export const SENTENCE_END = /[.!?…؟۔।。！？]["'’”»)\]]*$/u;
 
 interface Range {
   readonly from: number;

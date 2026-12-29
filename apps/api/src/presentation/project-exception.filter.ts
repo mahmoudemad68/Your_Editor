@@ -40,6 +40,14 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<HttpReply>();
     if (exception instanceof AgentError) {
       const code = exception.code;
+      if (code === "planner_not_configured") {
+        response.status(503).json({
+          statusCode: 503,
+          code: "PLANNER_NOT_CONFIGURED",
+          message: "The AI planner is not configured on this server. Nothing was changed.",
+        });
+        return;
+      }
       const status =
         code === "not_found"
           ? 404

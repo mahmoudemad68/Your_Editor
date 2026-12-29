@@ -73,6 +73,7 @@ export interface ContextFacts {
     analysis: {
       assetId: string;
       sections?: {
+        transcript?: { status: string };
         audio?: {
           status: string;
           provenance?: { analyzer: string; analyzerVersion: string };

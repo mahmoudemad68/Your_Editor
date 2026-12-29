@@ -84,7 +84,8 @@ from descriptions or creator text. This initial substrate binds timeline-resourc
 tools only. Context contract v1 accepts only the complete reviewed SDK manifests
 for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0`,
 `editing.remove-ranges@1.0.0`, `editing.select-highlights@1.0.0`,
-`editing.reframe-video@1.0.0`, `editing.add-caption@1.0.0` and
+`editing.reframe-video@1.0.0`, `editing.add-caption@1.0.0`,
+`editing.update-caption-style@1.0.0`, `editing.mix-audio@2.0.0` and
 `editing.set-font-role@1.0.0`, including their registered identity, permission set and parameter schemas. A non-timeline,
 unreviewed or altered pin rejects the entire policy deterministically with
 `invalid_policy`; mixed valid/invalid pins never return partial authority. Manifest

@@ -93,6 +93,100 @@ test("source-bound captions are persisted, replayable and undoable without chang
   assert.deepEqual(updated.captionsV1[0]!.blocks, bus.timeline.captionsV1[0]!.blocks);
   assert.throws(() => applyCommand(updated, command));
 });
+test("a caption that grows too wide for its lines groups the same words again", () => {
+  const spoken = captionWords(
+      Array.from({ length: 40 }, (_, n) => ({
+        text: `word${n}`,
+        startUs: String(n * 500_000),
+        endUs: String(n * 500_000 + 400_000),
+        confidence: 0.9,
+      })),
+      "20000000",
+    ),
+    style = { ...DEFAULT_CAPTION_STYLE, preset: "vertical" as const, fontSize: 36 },
+    lines = { ...rules, maxCharacters: 17 };
+  const base = new Timeline(id(1), id(2), "0", {
+    composition: {
+      width: 1080,
+      height: 1920,
+      frameRate: frameRate(25n, 1n),
+      durationUs: 20000000n,
+    },
+    sources: [{ id: id(3), kind: "video", durationUs: "20000000" }],
+    tracks: [
+      new Track(id(4), id(1), "video", [
+        new Clip(id(5), id(4), "0", "20000000", { sourceId: id(3) }),
+      ]),
+    ],
+    captionsV1: [
+      {
+        ...caption(),
+        sourceDurationUs: "20000000",
+        style,
+        rules: lines,
+        blocks: segmentCaptionWords(spoken, "20000000", lines),
+      },
+    ],
+  });
+  const bus = new CommandBus(base),
+    before = base.toSnapshot(),
+    resize = (n: number, fontSize: number) =>
+      UpdateCaptionStyle(id(n), id(1), { captionId: id(6), style: { ...style, fontSize } });
+  // The old lines do not fit the larger size.
+  assert.throws(
+    () =>
+      validateCaptionReadability(
+        { ...base.captionsV1[0]!, style: { ...style, fontSize: 45 } },
+        1080,
+        1920,
+      ),
+    (error) => error instanceof CaptionReadabilityError && error.reason === "width",
+  );
+  bus.apply(resize(9, 45));
+  const saved = bus.timeline.toSnapshot(),
+    [grown] = bus.timeline.captionsV1;
+  assert.equal(grown!.style.fontSize, 45);
+  assert.equal(grown!.rules.maxCharacters, 14);
+  // Every word keeps its text, time and confidence. Only the grouping differs.
+  assert.deepEqual(
+    grown!.blocks.flatMap((b) => b.lines.flat()),
+    spoken,
+  );
+  assert.deepEqual(
+    projectTimedCaptions(saved).flatMap((b) => b.lines.flat()),
+    spoken,
+  );
+  assert.deepEqual(
+    { ...saved, captionsV1: null, version: null },
+    { ...before, captionsV1: null, version: null },
+  );
+  // The shorter lines survive a trim that has to group the words again.
+  const cut = applyCommand(
+    bus.timeline,
+    TrimClip(id(10), id(1), { clipId: id(5), startUs: "1500000", endUs: "18000000" }),
+  ).timeline;
+  assert.deepEqual(
+    projectTimedCaptions(cut.toSnapshot()).flatMap((b) => b.lines.flat()),
+    spoken.slice(3, 36),
+  );
+  assert.deepEqual(replay(base, bus.commandLog()).toSnapshot(), saved);
+  assert.deepEqual(CommandBus.restoreHistory(bus.serializeHistory()).timeline.toSnapshot(), saved);
+  assert.deepEqual(bus.undo().toSnapshot(), before);
+  assert.deepEqual(bus.redo().toSnapshot(), saved);
+  // A size that leaves no room for a readable line is still refused, and so is another orientation.
+  for (const [n, change] of [
+    [11, { fontSize: 96 }],
+    [12, { preset: "landscape" as const }],
+  ] as const)
+    assert.throws(
+      () =>
+        applyCommand(
+          base,
+          UpdateCaptionStyle(id(n), id(1), { captionId: id(6), style: { ...style, ...change } }),
+        ),
+      CaptionReadabilityError,
+    );
+});
 test("trim/split projection excludes removed source words and preserves exact native times/confidence", () => {
   let t = applyCommand(fixture(), AddTimedCaption(id(8), id(1), { caption: caption() })).timeline;
   t = applyCommand(
