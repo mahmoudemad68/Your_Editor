@@ -7,12 +7,13 @@ import {
   type Timeline,
   type UserId,
 } from "@editagent/domain";
-import { contentHash } from "@editagent/tool-sdk";
 import {
-  SilenceReviewConflict,
-  analysisHash,
-  type SilenceEvidence,
-} from "../application/silence-review.js";
+  STORED_ANALYSIS_COLUMNS,
+  contentHash,
+  storedAnalysis,
+  type StoredAnalysisRow,
+} from "@editagent/tool-sdk";
+import { SilenceReviewConflict, type SilenceEvidence } from "../application/silence-review.js";
 import { TimelineConflict, type StoredTimeline } from "../application/timeline-editor.js";
 import type {
   SilenceConfirmation,
@@ -45,21 +46,21 @@ export class PostgresSilenceEdits implements SilenceEditPort {
     lock: "" | "FOR SHARE OF m,a",
   ): Promise<SilenceEvidence | null> {
     const row = (
-      await client.query<{ document: unknown; source_sha256: string }>(
-        `SELECT a.document,a.source_sha256 FROM media_analyses a
+      await client.query<StoredAnalysisRow & { source_sha256: string }>(
+        `SELECT ${STORED_ANALYSIS_COLUMNS},a.source_sha256 FROM media_analyses a
          JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id
          WHERE a.project_id=$1 AND a.media_asset_id=$2 AND a.source_sha256=m.content_sha256
          AND m.validation_status='validated' ${lock}`,
         [project, asset],
       )
     ).rows[0];
-    return row
-      ? {
-          document: parseMediaAnalysis(row.document),
-          sourceSha256: row.source_sha256,
-          analysisSha256: analysisHash(row.document),
-        }
-      : null;
+    if (!row) return null;
+    const { document, sha256 } = storedAnalysis(row);
+    return {
+      document: parseMediaAnalysis(document),
+      sourceSha256: row.source_sha256,
+      analysisSha256: sha256,
+    };
   }
 
   private async transaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {

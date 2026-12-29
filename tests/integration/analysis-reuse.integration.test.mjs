@@ -13,6 +13,7 @@ import {
 } from "@editagent/analysis-core";
 import { createUuidV7, mediaAssetId, projectId, userId } from "../../packages/domain/dist/index.js";
 import { PostgresJobRepository } from "../../packages/job-queue/dist/index.js";
+import { PostgresCaptionEvidence } from "../../packages/tool-sdk/dist/index.js";
 import { contentHash } from "../../packages/tool-sdk/dist/validation.js";
 import { startPostgres } from "./support/containers.mjs";
 
@@ -335,10 +336,12 @@ async function analysed(options) {
 async function state(it) {
   const row = (
     await pool.query(
-      "SELECT document::text AS text,document,revision,reanalysis_requested_by AS requested FROM media_analyses WHERE media_asset_id=$1",
+      "SELECT document::text AS text,document,document_sha256,revision,reanalysis_requested_by AS requested FROM media_analyses WHERE media_asset_id=$1",
       [it.asset],
     )
   ).rows[0];
+  // Every writer records the pin together with the document.
+  assert.equal(row.document_sha256, contentHash(row.document));
   const tasks = (
     await pool.query(
       `SELECT t.job_id,t.analyzer,t.generation::int AS generation,t.identity_sha256,t.initiated_by,t.configuration,t.input_artifact_id,
@@ -664,6 +667,75 @@ test("erasing dependent rows first leaves no identity behind and the next analys
   await store.discover(BASE, 100);
   assert.deepEqual(await work(), ANALYZERS);
   assert.deepEqual((await state(it)).generations, FIRST);
+});
+
+test("the recorded document hash belongs to the exact stored document", async () => {
+  const it = await analysed();
+  const pin = (await state(it)).captionSha256;
+  const row = async () =>
+    (
+      await pool.query(
+        "SELECT document,document_sha256 AS pin,document_text_sha256 AS text FROM media_analyses WHERE media_asset_id=$1",
+        [it.asset],
+      )
+    ).rows[0];
+  const set = (columns, ...values) =>
+    pool.query(`UPDATE media_analyses SET ${columns} WHERE media_asset_id=$1`, [
+      it.asset,
+      ...values,
+    ]);
+  const evidence = new PostgresCaptionEvidence(pool);
+  const current = () =>
+    evidence.current(it.project, it.asset, globalThis.AbortSignal.timeout(5000));
+  const read = (documentSha, source = it.sha) =>
+    evidence.read(it.project, it.asset, source, documentSha, globalThis.AbortSignal.timeout(5000));
+  const first = await row();
+  // Numbers that PostgreSQL prints in another form than JavaScript does.
+  const other = globalThis.structuredClone(first.document);
+  other.sections.transcript.data.segments[0].words[0].confidence = 1.5e-7;
+  other.sections.transcript.data.languageConfidence = 0.1 + 0.2;
+  const otherPin = contentHash(other);
+  assert.equal(first.pin, pin);
+  assert.equal((await current()).documentSha256, pin);
+  assert.equal((await read(pin)).words.length, 1);
+  await assert.rejects(read(pin, sha("x")), { code: "invalid_subject" });
+
+  // One document has one hash, and the text hash is never the caller's.
+  await assert.rejects(set("document_sha256=$2", sha("x")), { code: "23514" });
+  await assert.rejects(set("document_sha256=NULL"), { code: "23514" });
+  await set("document_text_sha256=$2", sha("x"));
+  assert.deepEqual(await row(), first);
+
+  // A new document drops the old hash, also when the writer repeats it.
+  for (const write of [
+    () => set("document=$2", other),
+    () => set("document=$2,document_sha256=$3", other, pin),
+  ]) {
+    await set("document=$2,document_sha256=$3", first.document, pin);
+    assert.deepEqual(await row(), first);
+    await write();
+    assert.deepEqual(await row(), { document: other, pin: null, text: null });
+    assert.equal((await current()).documentSha256, otherPin);
+    // The media worker records what is missing, once.
+    assert.equal(await store.recordMissingHashes(100), 1);
+    assert.equal(await store.recordMissingHashes(100), 0);
+    assert.equal((await row()).pin, otherPin);
+    assert.equal((await current()).documentSha256, otherPin);
+  }
+
+  // Bytes changed behind the trigger: the recorded hashes stay and no longer count.
+  await set("document=$2,document_sha256=$3", first.document, pin);
+  await pool.query("ALTER TABLE media_analyses DISABLE TRIGGER media_analysis_hash_fence");
+  try {
+    await set("document=$2", other);
+  } finally {
+    await pool.query("ALTER TABLE media_analyses ENABLE TRIGGER media_analysis_hash_fence");
+  }
+  // A later write that leaves the document as it is does not renew them either.
+  await set("document=document,revision=revision+1");
+  assert.deepEqual(await row(), { ...first, document: other });
+  assert.equal((await current()).documentSha256, otherPin);
+  await assert.rejects(read(pin), { code: "invalid_subject" });
 });
 
 test("the media worker answers requests with its own settings and FFmpeg version", async () => {

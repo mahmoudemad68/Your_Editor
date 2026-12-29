@@ -97,7 +97,8 @@ export function ProjectFonts({
     const next = new Map(selected);
     edit(next);
     setChoice([...next].map(([fontId, roles]) => ({ fontId, roles })));
-    setSave("idle");
+    // A running save stays running: a second one could overtake it.
+    setSave((current) => (current === "saving" ? current : "idle"));
   }
 
   async function submit(event: FormEvent) {
@@ -228,7 +229,13 @@ export function ProjectFonts({
                 {save === "saving" ? copy.saving : copy.save}
               </Button>
               <p role="status" className="text-sm text-text-secondary">
-                {changed && save === "idle" ? copy.unsaved : save === "saved" ? copy.saved : ""}
+                {save === "saving"
+                  ? ""
+                  : changed
+                    ? copy.unsaved
+                    : save === "saved"
+                      ? copy.saved
+                      : ""}
               </p>
               {typeof save === "object" ? (
                 <p role="alert" className="text-sm text-status-danger-text">

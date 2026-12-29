@@ -47,6 +47,7 @@ export async function consumeAnalysis(
       );
       if (acoustic) await store.reconcile(configuration, acoustic);
       await store.recover(queue);
+      await store.recordMissingHashes();
       await runNextJob(deps, "media-analysis-v1-audio", {
         modulePath: path.join(__dirname, "handlers/analysis-audio.js"),
         exportName: "handleAudioAnalysis",

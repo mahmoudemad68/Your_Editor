@@ -8,6 +8,8 @@ import type {
   RenderProgress,
   IRenderAssetResolver,
   IRenderFonts,
+  IFinishedRenders,
+  RenderArtifact,
   ResolvedAsset,
   VerifiedAsset,
 } from "../application/ports.js";
@@ -31,8 +33,9 @@ class StoredRenderStrategy implements IRenderStrategy {
     private assets?: IRenderAssetResolver,
     private readonly engine: "remotion" | "ffmpeg" = "remotion",
     private readonly fonts?: IRenderFonts,
+    private readonly finished?: IFinishedRenders,
   ) {}
-  async discard(artifact: import("../application/ports.js").RenderArtifact) {
+  async discard(artifact: RenderArtifact) {
     await this.objects.remove(artifact.objectKey, artifact.inputSha256);
   }
   async render(
@@ -91,7 +94,7 @@ class StoredRenderStrategy implements IRenderStrategy {
           undefined,
           hasLoudnessRules(input) ? async () => false : undefined,
         );
-        return {
+        const artifact: RenderArtifact = {
           objectKey: key,
           ...existing,
           loudness: measured.loudness ?? null,
@@ -110,6 +113,8 @@ class StoredRenderStrategy implements IRenderStrategy {
               }
             : {}),
         };
+        await this.finished?.keep({ jobId, input, artifact, file: output });
+        return artifact;
       }
       const assets = await stageAssets(this.objects, fitting, stage.work, signal, {
         jobId,
@@ -166,7 +171,7 @@ class StoredRenderStrategy implements IRenderStrategy {
       );
       const saved = await this.objects.put(key, signature, output, signal);
       signal.throwIfAborted();
-      return {
+      const artifact: RenderArtifact = {
         objectKey: key,
         ...saved,
         loudness: measured.loudness ?? null,
@@ -185,6 +190,8 @@ class StoredRenderStrategy implements IRenderStrategy {
             }
           : {}),
       };
+      await this.finished?.keep({ jobId, input, artifact, file: output });
+      return artifact;
     } catch (error) {
       // The same input renders to the same file, so another attempt cannot repair it.
       if (error instanceof RenderOutputError && !signal.aborted)
@@ -245,13 +252,19 @@ export class RemotionRenderStrategy extends StoredRenderStrategy {
     timeoutMs: number,
     assets?: IRenderAssetResolver,
     fonts?: IRenderFonts,
+    finished?: IFinishedRenders,
   ) {
-    super(objects, timeoutMs, assets, "remotion", fonts);
+    super(objects, timeoutMs, assets, "remotion", fonts, finished);
   }
 }
 /** Never draws text, so it needs no fonts. */
 export class FFmpegRenderStrategy extends StoredRenderStrategy {
-  constructor(objects: RenderObjects, timeoutMs: number, assets: IRenderAssetResolver) {
-    super(objects, timeoutMs, assets, "ffmpeg");
+  constructor(
+    objects: RenderObjects,
+    timeoutMs: number,
+    assets: IRenderAssetResolver,
+    finished?: IFinishedRenders,
+  ) {
+    super(objects, timeoutMs, assets, "ffmpeg", undefined, finished);
   }
 }

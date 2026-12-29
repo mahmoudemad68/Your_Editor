@@ -7,7 +7,7 @@ import {
   EDITING_TIME,
   EDITING_REQUEST,
 } from "./editing-body.js";
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, UnauthorizedException } from "@nestjs/common";
 import { userId } from "@editagent/domain";
 import type { TimelineExports } from "../application/timeline-exports.js";
 import { bindActor } from "./actor.js";
@@ -79,4 +79,19 @@ test("a render takes a closed loudness target and passes it on unchanged", () =>
   for (const raw of [null, "loudness", [loudness]])
     assert.throws(() => start(raw), BadRequestException);
   assert.equal(started.length, 2);
+});
+
+test("contact sheets need a signed-in caller and valid identities", () => {
+  const read: unknown[][] = [],
+    controller = new TimelineExportsController({
+      contactSheets: (...args: unknown[]) => read.push(args),
+    } as unknown as TimelineExports),
+    id = "018f6b6e-7c3a-7000-8000-000000000001",
+    request = {};
+  assert.throws(() => controller.contactSheets(id, id, request), UnauthorizedException);
+  bindActor(request, userId(id));
+  assert.throws(() => controller.contactSheets(id, "../other", request));
+  assert.equal(read.length, 0);
+  controller.contactSheets(id, id, request);
+  assert.deepEqual(read, [[id, id, id]]);
 });

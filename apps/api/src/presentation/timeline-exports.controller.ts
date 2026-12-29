@@ -7,7 +7,7 @@ import {
   ApiResponse,
   type ApiResponseSchemaHost,
 } from "@nestjs/swagger";
-import { renderValidationOpenApiSchema } from "@editagent/schemas";
+import { contactSheetsOpenApiSchema, renderValidationOpenApiSchema } from "@editagent/schemas";
 import {
   isLoudnessTarget,
   LOUDNESS_BOUNDS,
@@ -103,5 +103,29 @@ export class TimelineExportsController {
     @Req() request: object,
   ) {
     return this.exports.validation(requireActor(request), projectId(project), uuidV7(id));
+  }
+  @Get("exports/:jobId/contact-sheets")
+  @ApiResponse({
+    status: 200,
+    schema: contactSheetsOpenApiSchema as ApiResponseSchemaHost["schema"],
+  })
+  @ApiResponse({
+    status: 409,
+    schema: {
+      type: "object",
+      required: ["statusCode", "code", "message"],
+      properties: {
+        statusCode: { type: "integer", enum: [409] },
+        code: { type: "string", enum: ["export_not_completed", "contact_sheets_unavailable"] },
+        message: { type: "string" },
+      },
+    },
+  })
+  contactSheets(
+    @Param("projectId") project: string,
+    @Param("jobId") id: string,
+    @Req() request: object,
+  ) {
+    return this.exports.contactSheets(requireActor(request), projectId(project), uuidV7(id));
   }
 }
