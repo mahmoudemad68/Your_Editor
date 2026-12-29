@@ -52,20 +52,49 @@ export async function importAssets(
   }
 }
 
-/** File names passed the manifest pattern, so they are safe to print. */
+/**
+ * File names passed the manifest pattern, and license names and URLs are printable ASCII without line
+ * breaks, so all of them are safe to print.
+ */
 export function describeImport(results: readonly AssetImportResult[]): string {
   const count = (status: AssetImportResult["status"]) =>
     results.filter((result) => result.status === status).length;
   const lines = results.flatMap((result) => {
     if (result.status === "rejected") return [`rejected ${result.file} ${result.code}`];
-    if (result.status === "duplicate" && !result.sameRights)
-      return [`rights-differ ${result.file} kept ${result.asset.id}`];
-    return [];
+    if (result.status === "imported") return [];
+    const kept = `${result.file} kept ${result.asset.id}`;
+    return [
+      ...(result.sameRights ? [] : [`rights-differ ${kept}`]),
+      ...result.differences.map(
+        (difference) =>
+          `${difference.field}-differs ${kept} as ${difference.kept}, not ${difference.claimed}`,
+      ),
+    ];
   });
+  // Nothing can check the terms of a named license, so the operator gets every one to read.
+  const named = new Map<string, number>();
+  for (const result of results) {
+    if (result.status === "rejected") continue;
+    const { license } = result.asset.details;
+    if (license.kind !== "named") continue;
+    const line = `review-license ${JSON.stringify(license.id)} ${license.url}`;
+    named.set(line, (named.get(line) ?? 0) + 1);
+  }
+  for (const [line, assets] of named) lines.push(`${line} assets=${assets}`);
   lines.push(
     `imported=${count("imported")} duplicate=${count("duplicate")} rejected=${count("rejected")}`,
   );
   return `${lines.join("\n")}\n`;
+}
+
+/** 1 when a person must act: a file was refused, or a pack claims other rights to known bytes. */
+export function importExitCode(results: readonly AssetImportResult[]): 0 | 1 {
+  return results.some(
+    (result) =>
+      result.status === "rejected" || (result.status === "duplicate" && !result.sameRights),
+  )
+    ? 1
+    : 0;
 }
 
 async function main(): Promise<number> {
@@ -79,7 +108,7 @@ async function main(): Promise<number> {
   for (const name of ["SIGINT", "SIGTERM"] as const) process.once(name, () => stop.abort());
   const results = await importAssets(positionals[0]!, trust, stop.signal);
   process.stdout.write(describeImport(results));
-  return results.some(({ status }) => status === "rejected") ? 1 : 0;
+  return importExitCode(results);
 }
 
 if (require.main === module)

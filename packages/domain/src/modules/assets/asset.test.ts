@@ -13,7 +13,12 @@ import {
   maxAssetBytes,
 } from "./asset.js";
 import { AssetUnavailable, LocalAssetProvider } from "./asset-provider.js";
-import { assetLicense, requiresAttribution, SPDX_LICENSE_IDS } from "./asset-license.js";
+import {
+  assetLicense,
+  registeredLicense,
+  requiresAttribution,
+  SPDX_LICENSE_IDS,
+} from "./asset-license.js";
 
 const CONTENT = "ab".repeat(32);
 const CC0 = { kind: "spdx", id: "CC0-1.0", url: null, attribution: null } as const;
@@ -153,13 +158,24 @@ describe("the name of a named license", () => {
     ..."Attribution-ShareAlike 4.0|Share-Alike|share alike".split("|"),
     ..."GPL-3.0-only|LGPL-2.1-or-later|AGPLv3|GNU General Public License|Copyleft".split("|"),
     ..."Editorial use only|Personal use only".split("|"),
+    // FU-209R1: a code that runs into the next word, misspellings, and other limits on use.
+    ..."CCBYNCLicense|CC-BY-NClicense|CCBYSALicense|CC-BY-NDlicence|GPLv3License".split("|"),
+    ..."Attribution-NonCommerical|Non Commerical|NonComercial|AttributionNon Commercial".split("|"),
+    ..."Attribution-NonDerrivative|AttributionNo Derivatives".split("|"),
+    ..."Shutterstock Editorial License|EDITORIAL|Editorial_Licence".split("|"),
+    ..."Research use only|research-use-only|For academic purposes|Education only".split("|"),
+    ..."Non-profit use only|Nonprofit license|Not for profit use|NON PROFIT ONLY".split("|"),
+    ..."Personal license|PersonalLicense|Private use|Educational License".split("|"),
+    ..."LAL-1.3|lal 1.2|Free Art License 1.3|Licence Art Libre|ODbL-1.0|odbl_1.0".split("|"),
+    ..."Open Database License|CDLA-Sharing-1.0|cdla sharing|MPL-2.0|MPLv2|mpl 2.0".split("|"),
+    ..."Community Data License Agreement - Sharing|Mozilla Public License 2.0".split("|"),
   ])("cannot be the refused license %s", (id) => {
     expect(name(id)).toThrow(/commercial use and edited copies/);
   });
 
   it.each([
     ...SPDX_LICENSE_IDS,
-    ..."cc0-1.0|CC0|CC0 1.0|CC Zero|CC BY 4.0|CC-BY-2.0|mit|MIT License|Apache License 2.0".split(
+    ..."cc0-1.0|CC0|CC0 1.0|CC Zero|CC BY 4.0|CC-BY-2.0|mit|MIT License|MITLicense|Apache License 2.0".split(
       "|",
     ),
   ])("cannot borrow the SPDX id %s", (id) => {
@@ -190,8 +206,99 @@ describe("the name of a named license", () => {
       "|",
     ),
     ..."Standard Commercial License 2.0|Sand and Sample Pack License|Unlicense".split("|"),
+    ..."CDLA-Permissive-2.0|Personal and Commercial License|Lal Records License".split("|"),
+    ..."Research Audio License|Profit Music License|No Comment Records License".split("|"),
   ])("can be %s", (id) => {
     expect(name(id)()).toMatchObject({ kind: "named", id });
+  });
+});
+
+describe("the URL of a license", () => {
+  const claims = [
+    CC_BY,
+    { ...CC_BY, id: "MIT" },
+    { kind: "named", id: "Example Stock License", attribution: "A" },
+  ];
+  const cc = "https://creativecommons.org/licenses";
+
+  it.each([
+    ..."by-nc/4.0/|by-nd/4.0|by-sa/4.0/deed.en|by-nc-sa/3.0/igo/|by-nc-nd/4.0/|by-nd-nc/1.0/"
+      .split("|")
+      .map((path) => `${cc}/${path}`),
+    ..."nc/1.0/|nd|sa/1.0/|nd-nc/1.0/|nc-sampling+/1.0/|BY-NC/4.0/|by-nc?x=1|by-sa#top"
+      .split("|")
+      .map((path) => `${cc}/${path}`),
+    "https://www.creativecommons.org/licenses/by-nc/4.0/",
+    "https://CreativeCommons.ORG/Licenses/by-nc/4.0/",
+    "https://creativecommons.org:443/licenses/by-nc/4.0/",
+    "https://creativecommons.org.//licenses//by-nc/4.0/",
+    "https://reader@creativecommons.org/licenses/by-nc/4.0/",
+    "https://creativecommons.org\\licenses\\by-nc\\4.0",
+    "https://creative%63ommons.org/licenses/by-nc/4.0/",
+    `${cc}/by%2Dnc/4.0/`,
+    `${cc}/by-%6Ec/4.0/`,
+    `${cc}/by/../by-nc/4.0/`,
+    `${cc}/by/%2e%2e/by-nc/4.0/`,
+    // The database tests the URL as written, so the domain does too.
+    `${cc}/by-nc/../by/4.0/`,
+    "https://web.archive.org/web/2024/https://creativecommons.org/licenses/by-nc/4.0/",
+    "https://gnu.org/licenses/gpl-3.0.html",
+    "https://www.gnu.org/licenses/",
+    "https://www.gnu.org/copyleft/gpl.html",
+  ])("cannot be %s, whatever the license is called", (url) => {
+    for (const claim of claims)
+      expect(() => assetLicense({ ...claim, url })).toThrow(/must not lead to/);
+  });
+
+  it.each([
+    `${cc}/by/4.0/`,
+    `${cc}/by/3.0/us/legalcode`,
+    "https://creativecommons.org/publicdomain/zero/1.0/",
+    "https://stock.example/licenses/by-nc-free",
+    "https://notcreativecommons.org/licenses/by-nc/4.0/",
+    "https://example.org/100%/terms",
+    "https://pixabay.com/service/license-summary/",
+  ])("can be %s", (url) => {
+    for (const claim of claims) expect(assetLicense({ ...claim, url }).url).toBe(url);
+  });
+
+  it("must be a valid URL", () => {
+    expect(() => assetLicense({ ...CC_BY, url: "https://a.example:port/" })).toThrow(DomainError);
+  });
+});
+
+describe("the license of a registered asset", () => {
+  const old = (change: object) => ({
+    ...clip,
+    source: { name: "stock", url: null },
+    trustLevel: "curated" as const,
+    license: {
+      kind: "named" as const,
+      id: "Shutterstock Editorial License",
+      url: "https://creativecommons.org/licenses/by-nc/4.0/",
+      attribution: "A",
+      ...change,
+    },
+  });
+
+  it("stays readable when the rules for new assets grow", () => {
+    for (const snapshot of [old({}), old({ kind: "spdx", id: "CC-BY-2.0" })]) {
+      expect(() => assetDetails(snapshot)).toThrow(DomainError);
+      expect(Asset.restore(snapshot).toSnapshot()).toEqual(snapshot);
+    }
+  });
+
+  it("still needs its shape", () => {
+    for (const change of [
+      { kind: "other" },
+      { id: "" },
+      { id: "a\nb" },
+      { url: null },
+      { url: "http://a.example" },
+      { attribution: null },
+      { attribution: "-" },
+    ])
+      expect(() => registeredLicense(old(change).license)).toThrow(DomainError);
   });
 });
 

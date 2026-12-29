@@ -202,6 +202,24 @@ test("US-411 a duplicate keeps its first license and reports another claim", asy
   assert.equal(rows[0]!.details.license.id, "CC-BY-4.0");
 });
 
+test("FU-209R1 a duplicate reports another trust level and category", async () => {
+  const { deps, rows } = world();
+  await importAssetPack(entries("x-1.m4a"), signal(), deps);
+  const again = parseAssetPack(
+    pack({ ...ASSET, file: "x-2.m4a", category: "sound_effect", music: undefined }),
+    "untrusted",
+  );
+  const [result] = await importAssetPack(again, signal(), deps);
+  assert.ok(result!.status === "duplicate" && result!.sameRights);
+  assert.deepEqual(result!.differences, [
+    { field: "trust", kept: "curated", claimed: "untrusted" },
+    { field: "category", kept: "music", claimed: "sound_effect" },
+  ]);
+  assert.equal(rows.length, 1);
+  const [same] = await importAssetPack(entries("x-3.m4a"), signal(), deps);
+  assert.ok(same!.status === "duplicate" && same!.differences.length === 0);
+});
+
 test("US-411 a refused file leaves nothing and does not stop the others", async () => {
   const { deps, rows, log } = world();
   const template = { ...ASSET, category: "template", music: undefined, file: "t-1.json" };
