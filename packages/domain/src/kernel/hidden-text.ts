@@ -26,3 +26,10 @@ export const withoutHiddenText = (value: string): string =>
   // The order matters: what a pattern takes out can bring two marks together, which come last.
   [NEVER, ...OUT_OF_PLACE].reduce((text, pattern) => text.replace(pattern, ""), value);
 export const hasHiddenText = (value: string): boolean => withoutHiddenText(value) !== value;
+
+/** One character that is no space, control, format character, combining mark or ignorable one. */
+const VISIBLE = /[^\p{White_Space}\p{Cc}\p{Cf}\p{M}\p{Default_Ignorable_Code_Point}]/u;
+/** Whether a text says anything at all. The marks that `withoutHiddenText` keeps are for use inside
+ * such a text: alone, or with nothing but spaces between them, they are not content. This is a check
+ * of character classes and no proof that a font draws something. */
+export const hasVisibleText = (value: string): boolean => VISIBLE.test(withoutHiddenText(value));

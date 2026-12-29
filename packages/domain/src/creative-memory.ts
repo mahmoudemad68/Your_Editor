@@ -2,7 +2,7 @@
  * Every value is closed: a list, a bounded number, a colour or a font ID. The one text is
  * `userPreferences`. It is data for the agent to read and never an instruction. */
 import { DomainError } from "./kernel/error.js";
-import { hasHiddenText } from "./kernel/hidden-text.js";
+import { hasHiddenText, hasVisibleText } from "./kernel/hidden-text.js";
 import { AUDIO_MIX_LIMITS } from "./modules/editing/audio-mix.js";
 import { DEFAULT_CAPTION_STYLE, captionStyle } from "./modules/editing/captions.js";
 import type { CaptionStyleV1 } from "./modules/editing/captions.js";
@@ -133,7 +133,8 @@ export function creativeMemory(value: unknown): CreativeMemoryV1 {
   return Object.freeze(result) as unknown as CreativeMemoryV1;
 }
 /** Fonts and colors change one role or name at a time, every other field as a whole. New preferences
- * may not hold characters that the next reader of the project cannot see. */
+ * may not hold characters that the next reader of the project cannot see, and need some that this
+ * reader does see. Null forgets them. */
 export function changeCreativeMemory(
   memory: CreativeMemoryV1,
   change: CreativeMemoryChange,
@@ -149,9 +150,14 @@ export function changeCreativeMemory(
         else parts[part] = id;
       if (Object.keys(parts).length) next[name] = parts;
       else delete next[name];
-    } else if (name === "userPreferences" && typeof value === "string" && hasHiddenText(value))
-      throw new DomainError("The preferences have characters that nobody can see.");
-    else next[name] = value;
+    } else {
+      if (name === "userPreferences" && typeof value === "string") {
+        if (hasHiddenText(value))
+          throw new DomainError("The preferences have characters that nobody can see.");
+        if (!hasVisibleText(value)) throw new DomainError("The preferences have no visible text.");
+      }
+      next[name] = value;
+    }
   }
   return creativeMemory(next);
 }

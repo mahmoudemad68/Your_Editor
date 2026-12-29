@@ -122,8 +122,27 @@ describe("creative memory (US-409)", () => {
     );
   });
 
+  it.each([
+    ["one Arabic letter mark", "\u061c"],
+    ["one left-to-right mark", "\u200e"],
+    ["one right-to-left mark", "\u200f"],
+    ["marks with spaces between them", "\u200e \u200f \u061c"],
+    ["vowel marks alone", "\u064e\u0651"],
+  ])("refuses new preferences of %s, and still reads and clears old ones", (_name, value) => {
+    const memory = creativeMemory(full);
+    expect(() => changeCreativeMemory(memory, { userPreferences: value })).toThrow(
+      /no visible text/,
+    );
+    const old = creativeMemory({ ...full, userPreferences: value });
+    expect(changeCreativeMemory(old, { pacing: "fast" }).userPreferences).toBe(value);
+    expect(changeCreativeMemory(old, { userPreferences: null })).not.toHaveProperty(
+      "userPreferences",
+    );
+  });
+
   it("remembers preferences in Arabic and Persian script and with emoji", () => {
     for (const userPreferences of [
+      "\u200fاردو زبان، ۲۰۲۴",
       "أبقِ الشعارَ ظاهرًا، سنة ١٤٤٦ هـ\u200d",
       "می\u200cخواهم آرام باشد",
       "السعر \u200f٥٠\u200e%",

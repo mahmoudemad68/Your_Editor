@@ -185,6 +185,8 @@ test("US-409 AC5: a value outside the schema is refused and nothing changes", as
       { userPreferences: "Ca\u200dlm" },
       { userPreferences: "Calm\ufe0f" },
       { userPreferences: "a\u202eb" },
+      { userPreferences: "\u200e \u061c" },
+      { userPreferences: "\u064e\u0651" },
       { timelineId: "not-an-id", zoomIntensity: 1.2 },
       { timelineId: { id: TIMELINE }, zoomIntensity: 1.2 },
       [{ zoomIntensity: 1.2 }],
