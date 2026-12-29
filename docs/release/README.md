@@ -13,7 +13,7 @@ ghcr.io/<lowercase-owner>/<lowercase-repository>-<service>:sha-<40-character-com
 ghcr.io/<lowercase-owner>/<lowercase-repository>-<service>:main
 ```
 
-Services: api, web, media-worker, render-worker, agent-worker, ai-worker, seaweedfs, postgres, redis. `test-minio` is scanned but never published as a product. A SHA tag that already refers to a different image config is rejected. The mutable `main` alias is for discovery; deployment uses `image@sha256:digest` only.
+Services: api, web, media-worker, render-worker, agent-worker, ai-worker, seaweedfs, postgres, redis. `test-minio` and the four images of the opt-in observability profile are scanned but never published as a product. A SHA tag that already refers to a different image config is rejected. The mutable `main` alias is for discovery; deployment uses `image@sha256:digest` only.
 
 The 90-day `release-<SHA>` artifact contains `release.json`, per-image records, SPDX JSON SBOMs and a release bundle. Each record binds Git SHA, tag, registry digest, scanned image ID, SBOM filename and SHA-256. Assembly requires exactly nine services with matching commit and valid SBOM hashes. Download and retain known-good release bundles outside Actions retention for long-term rollback. GHCR tags/images and the release store must not be pruned while referenced by current/previous releases.
 
@@ -74,7 +74,7 @@ Dry runs use temporary release stores and fake command transports; no SSH/stagin
 
 `x-request-id` is an opaque correlation identifier, not a credential. IDs match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`; invalid/missing values are replaced. Browser SessionClient and upload adapter generate IDs; BFF preserves valid ones, API echoes/binds them, PostgreSQL Job payload/BullMQ envelope retains them and lifecycle logs use them. The real walking skeleton checks the browser-generated upload completion ID against API logs, durable Job and all worker lines for that Job.
 
-TS Pino/AI structlog output JSON with service, level/message and request/job correlation. Application logging accepts operational metadata, not arbitrary error/request/credential objects. Request paths exclude queries. JobEvent v1 and queue semantics are unchanged. Unrelated startup logs do not fabricate Job IDs. Expected HTTP errors keep existing status/contract; unexpected server errors return safe `application/problem+json`, including `traceId` equal to the request correlation ID, not a fabricated exported span ID. OpenTelemetry initializes idempotently without network export.
+TS Pino/AI structlog output JSON with service, level/message and request/job correlation. Application logging accepts operational metadata, not arbitrary error/request/credential objects. Request paths exclude queries. JobEvent v1 and queue semantics are unchanged. Unrelated startup logs do not fabricate Job IDs. Expected HTTP errors keep existing status/contract; unexpected server errors return safe `application/problem+json`, including `traceId` equal to the request correlation ID, not a fabricated exported span ID. OpenTelemetry exports traces and metrics only when it is configured; see [observability](../../infra/observability/README.md) and [trace context of jobs](../contracts/job-trace-context.md). Upgrade every worker before setting `OTEL_EXPORTER_OTLP_ENDPOINT`: an older consumer rejects an envelope with a trace context.
 
 | Service       | Liveness     | Readiness   | Dependency probe            | Compose check |
 | ------------- | ------------ | ----------- | --------------------------- | ------------- |
