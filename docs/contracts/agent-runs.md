@@ -172,7 +172,8 @@ The request and the transcript are divided into words by the same rule:
 
 - An apostrophe between two letters or digits is part of the word, straight or curly. "Don" does
   not find "don't", and "its" does not find "it's". Quotation marks around a word are not part of
-  it. Beside an Arabic letter an apostrophe is always a quotation mark.
+  it. Beside an Arabic letter an apostrophe is always a quotation mark. A height such as 6'2" is one
+  word, with straight, curly or prime marks: "2" does not find it. The mark for inches is ignored.
 - A comma, point, colon or slash between two digits is part of the number, and so are the Arabic
   signs ٬ ٫ and ،. "500" does not find "2,500", "5" does not find "3.5", and "30" does not find
   "5:30". Arabic digits and signs equal the Latin ones, so "2,500" finds ٢٬٥٠٠. The number has to
@@ -193,8 +194,11 @@ summary names the whole number:
 - Without a space they are joined only where a sign of the rule stands between two digits, or an
   apostrophe between two letters that are not Arabic. The sign begins the next record or is a record
   of its own. After a sign at the end of a record a new word begins, as in "2." and "500".
-- A pause of 0.7 seconds or more divides them. A number said with such a pause inside it is then
-  two words: "500" can find the ",500" of "$2,500", and a request for "$2,500" is refused.
+- A pause of 0.7 seconds or more divides letters, but not a number: "$2", a pause and ",500" are
+  still "2,500", however long the pause is. "500" does not find it, and a cut for "$2,500" includes
+  the pause. In a transcript without any spaces this holds for a record that begins with a sign and
+  a digit, or with a percent sign. A sign in a record of its own, such as the "," of "2", "," and
+  "500", and the apostrophe of a height can be punctuation there, so such a pause divides them.
 - The cut keeps the times of the transcript: the start of the first record and the end of the last
   one of the sentence. When an earlier split goes through the sentence, also between the records of
   one number, the request is refused as `several_clips`.
