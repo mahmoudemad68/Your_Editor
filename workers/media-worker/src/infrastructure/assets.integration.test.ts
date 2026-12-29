@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
@@ -15,7 +16,7 @@ import {
   matchesAssetQuery,
   SPDX_LICENSE_IDS,
 } from "@editagent/domain";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { PostgresAssetRepository } from "./postgres-asset-repository.js";
 
 const migrations = path.resolve(__dirname, "../../../../apps/api/migrations");
@@ -80,8 +81,14 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
   const url = new URL(adminUrl);
   url.pathname = `/${database}`;
   const pool = new Pool({ connectionString: url.toString() });
+  const open = new Set<PoolClient>();
+  pool.on("connect", (client) => open.add(client));
+  pool.on("remove", (client) => open.delete(client));
   t.after(async () => {
     await pool.end();
+    // A refused statement makes the pool discard its connection, and end() does not wait for that
+    // connection to close. FORCE would terminate it, and the pool would throw the error.
+    while (open.size > 0) await once(pool, "remove");
     await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
     await admin.end();
   });
