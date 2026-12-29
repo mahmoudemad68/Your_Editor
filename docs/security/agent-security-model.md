@@ -111,7 +111,7 @@ US-409. A project [remembers its style](../contracts/creative-memory.md), and ev
 - **One project.** The project comes from the grant. The store checks the role of the caller, the timeline and every font in the transaction that writes.
 - **No silent replacement.** An `agent_decision` cannot replace a remembered value.
 
-`basis: "user_request"` is a claim of the caller, and nothing can prove it. Today only trusted code calls the tool, and it makes this claim for the aspect ratio of the requested platform. A planner that gets the tool later could be talked into a false claim. It could then replace the style of its own project with other values that its level allows, and later runs would follow them. It could not write text, reach another project or gain a tool. The row names the run's execution, and the settings route can set the values back. A story that offers the tool to a model has to decide whether that needs a confirmation.
+`basis: "user_request"` is a claim of the caller, and nothing can prove it. Today only trusted code calls the tool, and it never makes this claim: everything that a run records rests on what a model read, so it is stored as `agent_decision` and cannot replace a value that a person set. A planner that gets the tool later could be talked into a false claim. It could then replace the style of its own project with other values that its level allows, and later runs would follow them. It could not write text, reach another project or gain a tool. The row names the run's execution, and the settings route can set the values back. A story that offers the tool to a model has to decide whether that needs a confirmation.
 
 ### Silence review is not a tool
 

@@ -184,9 +184,10 @@ export function shortFormCaptions(
     { captionStyle } = rememberedStyle(context);
   return layout && { ...layout, ...captionStyle };
 }
-/** What a finished run leaves for the next ones (US-409). The platform, and so the ratio, is part of
- * the request. The look of the captions is the agent's own choice and is only new when the project
- * remembered none. */
+/** What a finished run leaves for the next ones (US-409). All of it is the agent's own choice, the
+ * ratio too: a model read the platform from the request, so it is no proof of what a person asked
+ * for (QA-214-1). An agent's choice fills an empty field and never replaces a value. Each choice is
+ * a call of its own, so one that is refused does not hold the other back. */
 export function shortFormDecisions(
   plan: EditPlanV1_3,
   context: SuccessfulContext,
@@ -194,7 +195,7 @@ export function shortFormDecisions(
 ): readonly unknown[] {
   const style = captioned ? shortFormCaptions(plan.output, context) : null;
   return [
-    { basis: "user_request", fonts: [], aspectRatio: plan.output.aspect },
+    { basis: "agent_decision", fonts: [], aspectRatio: plan.output.aspect },
     ...(style ? [{ basis: "agent_decision", fonts: [], captionStyle: captionLook(style) }] : []),
   ];
 }

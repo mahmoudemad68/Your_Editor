@@ -52,11 +52,11 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 ## Who writes it
 
-| Origin           | Writer                                            | Rule                                                                                              |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `agent_decision` | The tool, for the agent's own choice              | Fills fields that are empty. A call that would replace a value is refused with `memory_conflict`. |
-| `user_request`   | The tool, for what the user asked for in the chat | Replaces values                                                                                   |
-| `user_settings`  | `PATCH /projects/{projectId}/creative-memory`     | Replaces and forgets values. The only origin that can write `userPreferences`.                    |
+| Origin           | Writer                                                                     | Rule                                                                                              |
+| ---------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `agent_decision` | The tool, for the agent's own choice                                       | Fills fields that are empty. A call that would replace a value is refused with `memory_conflict`. |
+| `user_request`   | The tool, for what the user asked for in the chat. No caller uses it today | Replaces values                                                                                   |
+| `user_settings`  | `PATCH /projects/{projectId}/creative-memory`                              | Replaces and forgets values. The only origin that can write `userPreferences`.                    |
 
 ### Tool
 
@@ -94,7 +94,9 @@ If the memory cannot be read, a call that states a style stops with `execution_f
 
 ## Short-form runs
 
-A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio as `user_request`, because the request names the platform, and the caption look as `agent_decision`. When such a write is refused, the worker logs it and the run continues.
+A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. Both are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform in the request, but a model read that platform, and a reading is no proof of what a person asked for. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
+
+The video still follows the request. Only the memory keeps the older value, until a person changes it in the settings.
 
 The model reads the request without the memory, and no run kind offers it the memory tool. Trusted code makes these two calls.
 

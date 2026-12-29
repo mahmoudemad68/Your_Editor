@@ -1119,7 +1119,7 @@ test("US-409: a short-form run records its style, and the next run of the projec
   });
   assert.deepEqual(
     memory.rows.map((r) => [r.origin, r.timelineSha256]),
-    ["user_request", "agent_decision"].map((origin) => [
+    ["agent_decision", "agent_decision"].map((origin) => [
       origin,
       contentHash(first.timeline().toSnapshot()),
     ]),
@@ -1148,6 +1148,44 @@ test("US-409: a short-form run records its style, and the next run of the projec
   );
   // The third run has no grant to write, so only the settings added a revision.
   assert.equal(memory.rows.length, 3);
+});
+
+test("QA-214-1: a ratio that the model read never replaces one that a person saved", async () => {
+  for (const during of [false, true]) {
+    const memory = new StyleMemory();
+    let saved: Promise<unknown> | null = null;
+    const save = () => (saved ??= memory.settings(project, owner, { aspectRatio: "16:9" }));
+    if (!during) await save();
+    const w = shortForm(
+      {
+        config: remembering,
+        // The model reads a platform with 9:16, and the person saves 16:9.
+        reading: () => {
+          void save();
+          return reel;
+        },
+      },
+      { memory },
+    );
+    await w.start();
+    await saved;
+    assert.deepEqual(w.outcome(), completed);
+    // The video follows the request, and the memory follows the person.
+    assert.equal(plan(w).output.aspect, "9:16");
+    assert.equal((await memory.read(project))!.memory.aspectRatio, "16:9");
+    assert.deepEqual(
+      memory.rows.map((r) => [r.origin, Object.keys(r.change)]),
+      [
+        ["user_settings", ["aspectRatio"]],
+        // The refused ratio does not hold back the look of the captions.
+        ["agent_decision", ["captionStyle"]],
+      ],
+    );
+    assert.deepEqual(
+      w.rejections.map((r) => [r.toolName, r.code]),
+      [["memory.record-style", "memory_conflict"]],
+    );
+  }
 });
 
 test("US-409: a run keeps the style it started with, and its own choice never replaces a newer one", async () => {
