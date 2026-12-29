@@ -38,6 +38,7 @@ import { TimelineSilence } from "./application/timeline-silence.js";
 import { TimelineVersions } from "./application/timeline-versions.js";
 import { createApiApplication } from "./create-api-application.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
+import { atBalanced } from "./fixtures/run-executor.test.js";
 import { SOURCE_SHA, silenceDocument, silenceTimeline } from "./fixtures/silence-timeline.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { applyMigrations } from "./infrastructure/migrate.js";
@@ -362,7 +363,7 @@ test(
             await executeAgentTool(
               runs,
               lease,
-              executor,
+              atBalanced(executor),
               {
                 name: "editing.trim-video",
                 version: "1.0.0",

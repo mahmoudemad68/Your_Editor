@@ -142,8 +142,8 @@ test("proposes one deterministic, undoable command that covers every picture cli
   const s = setup(),
     before = s.timeline.toSnapshot();
   const [first, second] = [
-    await s.executor.executeWithIdentity(id(100), call()),
-    await setup().executor.executeWithIdentity(id(100), call()),
+    await s.executor.executeWithIdentity(id(100), call(), "no_run"),
+    await setup().executor.executeWithIdentity(id(100), call(), "no_run"),
   ];
   assert.deepEqual(first.commands, second.commands);
   assert.equal(first.commands.length, 1);
@@ -186,6 +186,7 @@ test("works without any subject track, for every ratio and fallback", async () =
       const result = await s.executor.executeWithIdentity(
         id(100),
         call({ aspectRatio, noSubject, subjects: [] }),
+        "no_run",
       );
       const command = reframing(result.commands[0]),
         { width, height } = applyCommand(s.timeline, command).timeline.composition;
@@ -199,7 +200,7 @@ test("works without any subject track, for every ratio and fallback", async () =
 
 test("keeps a timeline of many clips inside the path budget", async () => {
   const s = setup({ timeline: fixture(100) });
-  const result = await s.executor.executeWithIdentity(id(100), call());
+  const result = await s.executor.executeWithIdentity(id(100), call(), "no_run");
   const { clips } = reframing(result.commands[0]).payload;
   assert.equal(clips.length, 101);
   const points = clips.reduce((sum, c) => sum + reframePoints(c.reframe), 0);
@@ -248,7 +249,7 @@ function lineup(tracked: number, durationUs: number, plain: number) {
 }
 const points = async (timeline: Timeline, track: unknown) => {
   const s = setup({ timeline, track }),
-    result = await s.executor.executeWithIdentity(id(100), call()),
+    result = await s.executor.executeWithIdentity(id(100), call(), "no_run"),
     command = reframing(result.commands[0]);
   applyCommand(timeline, command);
   return command.payload.clips.map((c) => reframePoints(c.reframe));
@@ -291,7 +292,7 @@ test("refuses arguments outside the closed schema", async () => {
     { width: 1080 },
   ])
     await assert.rejects(
-      setup().executor.executeWithIdentity(id(100), call(change)),
+      setup().executor.executeWithIdentity(id(100), call(change), "no_run"),
       refused("invalid_input"),
     );
 });
@@ -300,7 +301,7 @@ test("refuses a repeated subject and an asset the timeline does not show", async
   for (const subjects of [[subject, subject], [{ ...subject, assetId: id(77) }]]) {
     const s = setup();
     await assert.rejects(
-      s.executor.executeWithIdentity(id(100), call({ subjects })),
+      s.executor.executeWithIdentity(id(100), call({ subjects }), "no_run"),
       refused("invalid_input"),
     );
   }
@@ -308,18 +309,24 @@ test("refuses a repeated subject and an asset the timeline does not show", async
 
 test("authorizes every shown asset, also one that the call does not name", async () => {
   const allowed = setup();
-  await allowed.executor.executeWithIdentity(id(100), call());
+  await allowed.executor.executeWithIdentity(id(100), call(), "no_run");
   assert.ok(allowed.asked.some((x) => x.startsWith(screen)));
   assert.ok(allowed.asked.includes(`${speaker} project.read,asset.read,analysis.read`));
   const s = setup();
   s.denied.add(screen);
-  await assert.rejects(s.executor.executeWithIdentity(id(100), call()), refused("denied"));
+  await assert.rejects(
+    s.executor.executeWithIdentity(id(100), call(), "no_run"),
+    refused("denied"),
+  );
   assert.equal(s.reads(), 0);
 });
 
 test("the executor refuses the command when an unnamed asset loses access during the run", async () => {
   const s = setup({ onRead: () => s.denied.add(screen) });
-  await assert.rejects(s.executor.executeWithIdentity(id(100), call()), refused("denied"));
+  await assert.rejects(
+    s.executor.executeWithIdentity(id(100), call(), "no_run"),
+    refused("denied"),
+  );
   assert.equal(s.reads(), 1);
 });
 
@@ -340,7 +347,7 @@ test("refuses a track that is malformed or describes another source", async () =
     "size differs from the inspected media": { width: 1280 },
   }))
     await assert.rejects(
-      setup(options).executor.executeWithIdentity(id(100), call()),
+      setup(options).executor.executeWithIdentity(id(100), call(), "no_run"),
       refused("invalid_subject"),
       name,
     );
@@ -349,7 +356,7 @@ test("refuses a track that is malformed or describes another source", async () =
 test("refuses a timeline without a picture", async () => {
   const timeline = new Timeline(ids.timeline, ids.project, "0");
   await assert.rejects(
-    setup({ timeline }).executor.executeWithIdentity(id(100), call({ subjects: [] })),
+    setup({ timeline }).executor.executeWithIdentity(id(100), call({ subjects: [] }), "no_run"),
     refused("invalid_input"),
   );
 });

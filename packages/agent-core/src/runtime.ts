@@ -2,7 +2,7 @@ import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
 import {
   type MemoryDeviation,
-  type ToolExecutor,
+  type RunToolGuard,
   ToolError,
   type ToolCall,
 } from "@editagent/tool-sdk";
@@ -45,6 +45,9 @@ export async function runInfrastructure(
     await runs.move(lease, "Failed", "PLANNER_NOT_CONFIGURED");
   else await runs.move(lease, "Failed", "EXECUTION_UNCONFIRMED");
 }
+/** What runs the calls of an agent run. A bare ToolExecutor does not fit: it needs the creativity
+ * level of each call, and only the guard knows the level of the run. */
+type RunExecutor = Pick<RunToolGuard, "executeWithIdentity">;
 /** Shared guarded primitive for controlled ToolExecutor conformance harnesses.
  * The agent loop passes a RunToolGuard, never a bare ToolExecutor.
  * Only registered timeline proposals are supported; no arbitrary external effects.
@@ -52,7 +55,7 @@ export async function runInfrastructure(
 export async function executeAgentTool(
   runs: PostgresAgentRuns,
   lease: RunLease,
-  executor: Pick<ToolExecutor, "executeWithIdentity">,
+  executor: RunExecutor,
   call: ToolCall,
   signal: AbortSignal,
   recoverConfirmedRejection = false,
@@ -109,7 +112,7 @@ export async function executeAgentTool(
  * record it again. A refusal, such as `memory_conflict`, is returned: the finished edit does not
  * depend on it. Every other error stops the run. */
 export async function recordStyleDecision(
-  executor: Pick<ToolExecutor, "executeWithIdentity">,
+  executor: RunExecutor,
   call: ToolCall,
   signal: AbortSignal,
 ): Promise<string | null> {

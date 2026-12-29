@@ -34,14 +34,14 @@ test("durable caller identity admits once and never reexecutes a receipt", async
     audit,
   );
   const attempts = await Promise.allSettled([
-    executor.executeWithIdentity(ids.tool, call),
-    executor.executeWithIdentity(ids.tool, call),
+    executor.executeWithIdentity(ids.tool, call, "no_run"),
+    executor.executeWithIdentity(ids.tool, call, "no_run"),
   ]);
   assert.equal(attempts.filter((x) => x.status === "fulfilled").length, 1);
   assert.equal(effects, 1);
-  await assert.rejects(executor.executeWithIdentity(ids.tool, call));
+  await assert.rejects(executor.executeWithIdentity(ids.tool, call, "no_run"));
   assert.equal(effects, 1);
-  await assert.rejects(executor.executeWithIdentity("not-an-id", call));
+  await assert.rejects(executor.executeWithIdentity("not-an-id", call, "no_run"));
   assert.equal(audit.rows.size, 1);
 });
 test("valid execution and authorized durable-port query", async () => {

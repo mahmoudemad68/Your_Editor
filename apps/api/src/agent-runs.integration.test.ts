@@ -90,6 +90,7 @@ import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
 import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
+import { atBalanced } from "./fixtures/run-executor.test.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
 
@@ -742,7 +743,7 @@ test(
                 assert.deepEqual(await audit(), []);
                 // Without the guard the refusal is audited, but nothing is reserved or queued.
                 await assert.rejects(
-                  executor.executeWithIdentity(newAgentId(), concat(own, foreignAsset)),
+                  executor.executeWithIdentity(newAgentId(), concat(own, foreignAsset), "balanced"),
                   denied,
                 );
                 const refused = {
@@ -3043,7 +3044,7 @@ test(
           const intent = await runs.beginStep(lease, call.name, call.version, call.input);
           assert.ok(intent);
           await assert.rejects(runs.move(lease, "Evaluating"), AgentError);
-          const result = await executor.executeWithIdentity(intent.receiptId, call);
+          const result = await executor.executeWithIdentity(intent.receiptId, call, "balanced");
           await runs.cancel(owner, f.project, run.id);
           await assert.rejects(
             runs.finishStep(lease, intent, {
@@ -3054,7 +3055,7 @@ test(
             }),
             AgentError,
           );
-          await assert.rejects(executor.executeWithIdentity(intent.receiptId, call));
+          await assert.rejects(executor.executeWithIdentity(intent.receiptId, call, "balanced"));
           assert.equal(
             (await pool.query("SELECT state_sha256 FROM editing_timelines WHERE id=$1", [f.id]))
               .rows[0].state_sha256,
@@ -3071,7 +3072,13 @@ test(
             owner,
           ]);
           await assert.rejects(
-            executeAgentTool(runs, lease2, executor, call, new AbortController().signal),
+            executeAgentTool(
+              runs,
+              lease2,
+              atBalanced(executor),
+              call,
+              new AbortController().signal,
+            ),
           );
         },
       );
@@ -3096,14 +3103,18 @@ test(
           const input = { clipId: f.clip, startUs: "200000", endUs: "1800000" },
             intent = await runs.beginStep(lease, "editing.trim-video", "1.0.0", input);
           assert.ok(intent);
-          const result = await executor.executeWithIdentity(intent.receiptId, {
-            name: "editing.trim-video",
-            version: "1.0.0",
-            callerId: owner,
-            projectId: f.project,
-            resource: { kind: "timeline", id: f.id },
-            input,
-          });
+          const result = await executor.executeWithIdentity(
+            intent.receiptId,
+            {
+              name: "editing.trim-video",
+              version: "1.0.0",
+              callerId: owner,
+              projectId: f.project,
+              resource: { kind: "timeline", id: f.id },
+              input,
+            },
+            "balanced",
+          );
           const manual = applyCommand(Timeline.restore(f.snapshot), {
             ...result.commands[0]!,
             id: newAgentId(),
@@ -3167,7 +3178,7 @@ test(
           };
           const intent = await runs.beginStep(lease, call.name, call.version, call.input);
           assert.ok(intent);
-          const result = await executor.executeWithIdentity(intent.receiptId, call);
+          const result = await executor.executeWithIdentity(intent.receiptId, call, "balanced");
           await pool.query(
             `CREATE FUNCTION agent_test_slow_effect() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='${f.id}'::uuid THEN PERFORM pg_sleep(5.2); END IF; RETURN NEW; END; $$; CREATE TRIGGER agent_test_slow_effect BEFORE UPDATE ON editing_timelines FOR EACH ROW EXECUTE FUNCTION agent_test_slow_effect()`,
           );
