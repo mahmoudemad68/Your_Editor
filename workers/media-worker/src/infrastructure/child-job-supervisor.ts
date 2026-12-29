@@ -2,11 +2,14 @@
  * Forks one child per reservation in its own Linux process group.
  * Cooperative abort is requested first. SIGTERM and SIGKILL then go to that
  * group, so a descendant cannot outlive the child and write after Cancelled.
+ * Each job has its own scratch directory, removed after its group is gone, and
+ * its own resource limits; a job that passes one is killed and not retried.
  */
 
 import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { type JobEnvelope } from "@editagent/domain";
 
@@ -18,6 +21,14 @@ import {
   PermanentJobError,
 } from "../application/job-errors.js";
 import { type IsolatedHandler, type JobSupervisor } from "../application/job-supervisor.js";
+import { jobProcessEnvironment, jobScratchRoot } from "./config.js";
+import {
+  createJobScratch,
+  JOB_LIMIT_MESSAGE,
+  JOB_LIMITS,
+  watchJob,
+  type JobLimits,
+} from "./job-resources.js";
 
 const GRACE_MS = 400;
 const TERM_MS = 200;
@@ -26,11 +37,32 @@ const REAP_MS = 1_000;
 type ChildResult = { type: "completed" } | { type: "failed"; name: string; message: string };
 
 export class ChildProcessJobSupervisor implements JobSupervisor {
+  constructor(private readonly limits: JobLimits = JOB_LIMITS) {}
+
   async run(envelope: JobEnvelope, handler: IsolatedHandler, signal: AbortSignal): Promise<void> {
     if (signal.aborted) {
       throw abortReason(signal);
     }
+    const scratch = await createJobScratch(jobScratchRoot());
+    try {
+      await this.supervise(envelope, handler, signal, scratch);
+    } finally {
+      // The job's own result stands if this fails; the next worker start retries the removal.
+      await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  private async supervise(
+    envelope: JobEnvelope,
+    handler: IsolatedHandler,
+    signal: AbortSignal,
+    scratch: string,
+  ): Promise<void> {
+    if (signal.aborted) {
+      throw abortReason(signal);
+    }
     const child = fork(path.join(__dirname, "job-child.js"), [], {
+      env: jobProcessEnvironment(scratch),
       stdio: ["ignore", "ignore", "pipe", "ipc"],
       detached: true,
     });
@@ -65,6 +97,11 @@ export class ChildProcessJobSupervisor implements JobSupervisor {
       modulePath: handler.modulePath,
       exportName: handler.exportName,
     });
+    let limitExceeded = false;
+    const stopWatching = watchJob(pgid, scratch, this.limits, () => {
+      limitExceeded = true;
+      signalGroup(pgid, "SIGKILL");
+    });
     let termTimer: ReturnType<typeof setTimeout> | undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     const requestStop = () => {
@@ -86,6 +123,7 @@ export class ChildProcessJobSupervisor implements JobSupervisor {
     }
     try {
       await Promise.race([once(child, "message"), exited]);
+      stopWatching();
       if (termTimer) {
         clearTimeout(termTimer);
       }
@@ -97,6 +135,7 @@ export class ChildProcessJobSupervisor implements JobSupervisor {
       }
       await ensureGroupGone(pgid, exited);
     } finally {
+      stopWatching();
       if (termTimer) {
         clearTimeout(termTimer);
       }
@@ -126,6 +165,9 @@ export class ChildProcessJobSupervisor implements JobSupervisor {
         throw new JobTimeoutError();
       }
       throw new Error(message.message);
+    }
+    if (limitExceeded) {
+      throw new PermanentJobError(JOB_LIMIT_MESSAGE);
     }
     const detail = Buffer.concat(stderr).toString("utf8").trim();
     throw new Error(detail.length > 0 ? detail : "job process exited before reporting a result");
