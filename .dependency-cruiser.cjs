@@ -5,10 +5,12 @@ module.exports = {
   forbidden,
   options: {
     doNotFollow: {
-      path: "node_modules",
+      path: "node_modules|^packages/composition/dist/",
     },
+    // Imports of a workspace package resolve to its built files, so excluding `dist` also drops the
+    // import. The entry points of the shared composition stay, for its allow-list rules.
     exclude: {
-      path: "(^|/)(dist|dist-test|\\.next|coverage|tests/architecture/fixtures)/",
+      path: "(^|/)(?<!^packages/composition/)dist/|(^|/)(dist-test|\\.next|coverage|tests/architecture/fixtures)/",
     },
     tsPreCompilationDeps: true,
     // Resolve package subpaths, such as `@editagent/composition/react`, the way Node.js does.
