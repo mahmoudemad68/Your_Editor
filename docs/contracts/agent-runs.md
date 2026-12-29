@@ -177,10 +177,28 @@ The request and the transcript are divided into words by the same rule:
   signs ٬ ٫ and ،. "500" does not find "2,500", "5" does not find "3.5", and "30" does not find
   "5:30". Arabic digits and signs equal the Latin ones, so "2,500" finds ٢٬٥٠٠. The number has to
   be written alike otherwise: "2500" does not find "2,500".
-- Currency and percent signs are ignored: "$500" finds "500 dollars".
-- Every other sign divides words. "House" finds "in-house", and "five" finds "twenty-five".
+- A hyphen or an en dash between two digits makes a range or a date, which is one word too. "10"
+  does not find "5-10". The summary has no hyphen, so it names the numbers "5" and "10".
+- Currency and percent signs are ignored: "$500" finds "500 dollars" and also "500 people".
+- Every other sign divides words. "House" finds "in-house", "five" finds "twenty-five", and "19"
+  finds "COVID-19".
 - A possessive is another word: "Sara" does not find "Sara's", because "here's" and "let's" are
   written the same way. "Sara’s" and "Sara's" are equal. In "the owners' shop" the word is "owners".
+
+Speech recognition often divides such a word into several transcript records: " $2" and ",500", or
+" 3", ".5" and "%". They are joined before the search, so the rule above holds for them, and the
+summary names the whole number:
+
+- A space between two records always divides them. The recognizer writes one before each new word.
+- Without a space they are joined only where a sign of the rule stands between two digits, or an
+  apostrophe between two letters that are not Arabic. The sign begins the next record or is a record
+  of its own. After a sign at the end of a record a new word begins, as in "2." and "500".
+- A pause of 0.7 seconds or more divides them.
+- The cut keeps the times of the transcript: the start of the first record and the end of the last
+  one of the sentence. When an earlier split goes through the sentence, also between the records of
+  one number, the request is refused as `several_clips`.
+- In a transcript without any spaces, an opening quotation mark can look like an apostrophe. A
+  quotation of several words is then not found, and the request is refused.
 
 Two reasons ask for a more exact request:
 
@@ -189,8 +207,8 @@ Two reasons ask for a more exact request:
   with times.
 - `topic_ambiguous`: the words, or words that look like them, are in several places. This also
   holds when a sentence with a similar word stands between two sentences with the exact one, and
-  when "Sara's" is said in another place than "Sara". Send a new request for the first, the last
-  or every place, or with times.
+  when "Sara's" is said in another place than "Sara", or "5-10 hours" in another place than "10
+  hours". Send a new request for the first, the last or every place, or with times.
 
 A refused run changes nothing and is not resumed. The new request needs a new idempotency key.
 

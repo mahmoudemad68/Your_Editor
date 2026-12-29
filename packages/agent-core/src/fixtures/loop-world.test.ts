@@ -104,6 +104,16 @@ function transcript(script: readonly Line[]) {
   });
   return { segments, durationUs: String(Math.ceil(at / 40_000) * 40_000) };
 }
+/** A transcript record as the analysis stores it, with its spaces. */
+export type SpokenRecord = readonly [text: string, startUs: number, endUs: number];
+/** The worker stores each record as a segment of its own. */
+function recordedTranscript(records: readonly SpokenRecord[]) {
+  const segments = records.map(([text, start, end], n) => {
+    const word = { text, startUs: String(start), endUs: String(end) };
+    return { id: `word-${n}`, ...word, words: [word] };
+  });
+  return { segments, durationUs: String(Math.ceil(records.at(-1)![2] / 40_000 + 10) * 40_000) };
+}
 export const target = 20_000_000;
 export const configuration: LoopConfigurationV1_1 = {
   schemaVersion: "1.1.0",
@@ -155,6 +165,8 @@ export interface Unit {
 }
 export interface Options {
   readonly script?: readonly Line[];
+  /** The exact records of the transcript, in place of those that are made from `script`. */
+  readonly records?: readonly SpokenRecord[];
   readonly config?: Partial<LoopConfigurationV1_1>;
   /** What a hijacked model says instead of the cassette. */
   readonly plan?: (honest: EditPlanV1_1) => unknown;
@@ -218,7 +230,9 @@ export const persisted = () => ({
 export type Saved = ReturnType<typeof persisted>;
 export function world(options: Options = {}, saved = persisted()) {
   const script = options.script ?? lines,
-    { segments, durationUs } = transcript(script),
+    { segments, durationUs } = options.records
+      ? recordedTranscript(options.records)
+      : transcript(script),
     config = options.revision?.config ??
       options.shortForm?.config ?? { ...configuration, ...options.config },
     capabilities = { ...profile, contextWindow: options.contextWindow ?? profile.contextWindow };

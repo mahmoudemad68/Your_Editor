@@ -42,24 +42,31 @@ export const normalizeSearchText = (text: string): string => oneLetter(withoutMa
 const ALI_OR_ON = /^[وف]?(?:[بك]?ال|لل|[بكل])?علي$/;
 /** A sign that belongs to the word around it, so that "Don" is no part of "don't" and "500" none of
  * "2,500": an apostrophe, except beside an Arabic letter, where it is a quotation mark, and between
- * digits a decimal, thousands, time, date or fraction sign. */
+ * digits a decimal, thousands, time, date or fraction sign, or the hyphen or dash of a range. */
 const JOINT =
   "(?<=[\\p{L}\\p{N}\\p{M}])(?<!\\p{Script=Arabic})['’](?=[\\p{L}\\p{N}])(?!\\p{Script=Arabic})" +
-  "|(?<=\\p{N})[.,:/٫٬،](?=\\p{N})";
+  "|(?<=\\p{N})[.,:/٫٬،‐–-](?=\\p{N})";
 const WORD = new RegExp(`(?:[\\p{L}\\p{N}]|${JOINT})+`, "gu");
 const BETWEEN_WORDS = new RegExp(`(?!${JOINT})[^\\p{L}\\p{N}\\p{M}]`, "gu");
-/** The text with one sign for each of these. Other signs that are typed as an apostrophe go before
- * the decomposition, which would make a space of some. ".5" is "0.5", and not "5". */
-const withJoints = (text: string): string =>
+/** The text with one sign for each of these, and without invisible characters. Other signs that are
+ * typed as an apostrophe go before the decomposition, which would make a space of some. */
+const plainSigns = (text: string): string =>
   text
+    .replace(/\p{Cf}/gu, "")
     .replace(/[‘‛ʼʹ′´`]/g, "'")
     .normalize("NFKC")
-    .replace(/⁄/g, "/")
-    .replace(/(?<![\p{L}\p{N}\p{M}.٫])[.٫](?=\p{N})/gu, "0.");
+    .replace(/⁄/g, "/");
+/** ".5" is "0.5", and not "5". */
+const withJoints = (text: string): string =>
+  plainSigns(text).replace(/(?<![\p{L}\p{N}\p{M}.٫])[.٫](?=\p{N})/gu, "0.");
 /** The comparable words of a text, for a request and a transcript alike. */
 export const searchTokens = (text: string): string[] =>
   (withoutMarks(withJoints(text)).match(WORD) ?? []).map((word) => {
-    const key = oneLetter(word).replace(/’/g, "'").replace(/[٬،]/g, ",").replace(/٫/g, ".");
+    const key = oneLetter(word)
+      .replace(/’/g, "'")
+      .replace(/[٬،]/g, ",")
+      .replace(/٫/g, ".")
+      .replace(/[‐–]/g, "-");
     return ALI_OR_ON.test(key) ? key.slice(0, -1) + word.at(-1)! : key;
   });
 
@@ -72,11 +79,12 @@ interface Token {
 function tokensOf(word: string): Token[] {
   const keys = searchTokens(word);
   if (keys.length !== 1) return keys.map((key) => ({ key, letters: key, text: key }));
-  const text = withJoints(word)
-    .replace(/\p{Cf}/gu, "")
-    .replace(BETWEEN_WORDS, "");
+  const text = withJoints(word).replace(BETWEEN_WORDS, "");
   return [{ key: keys[0]!, letters: text.replace(/[\p{M}ـ]/gu, ""), text }];
 }
+
+/** The numbers of a range such as "5-10", or the word itself. */
+const numbersOf = (word: string): string[] => word.split(/(?<=\p{N})[‐–-](?=\p{N})/u);
 
 /** How a spoken word may answer a word of the phrase.
  *
@@ -127,6 +135,7 @@ const MIN_ARTICLE_BASE = 3;
  *   are letters of too many words, such as "فكرة" and "وصفة", to take them from the phrase.
  * - An English word before "'s", "'ll" and the like. "Sara's" may be about Sara, but "let's" and
  *   "here's" are written the same way. "Don't" is not "Don" with an ending.
+ * - The numbers of a spoken range or date. "5-10 hours" may be the part about 10 hours.
  */
 function bases({ key, letters }: Token, side: "phrase" | "spoken"): Set<string> {
   const found = new Set([key]),
@@ -135,6 +144,7 @@ function bases({ key, letters }: Token, side: "phrase" | "spoken"): Set<string> 
     };
   if (OWN_MEANING.has(key)) return found;
   add(key.replace(/'(?:s|d|m|ll|re|ve)$/, ""), 1);
+  if (side === "spoken") for (const number of numbersOf(key)) add(number, 1);
   if (/^[a-z]+$/.test(key)) {
     if (/(?:ss|x|zz|ch|sh)es$/.test(key)) add(key.slice(0, -2));
     // "economics" is not several of "economic".
@@ -163,25 +173,79 @@ export function quotes(text: string, phrase: string): boolean {
 }
 
 interface Sentence {
-  readonly words: readonly (Span & { readonly tokens: readonly Token[] })[];
+  /** The records of the transcript, unchanged. Every time comes from them. */
+  readonly words: readonly Span[];
+  /** `first` and `last` are the records that a word is made of. */
+  readonly tokens: readonly (Token & { readonly first: number; readonly last: number })[];
+}
+/** Speech recognition writes "$2,500" as the records " $2" and ",500", and "o'clock" as " o" and
+ * "'clock". It puts a space before each new word and none before the rest of one, but a transcript
+ * from elsewhere may have no spaces at all. So a space always divides, and records without one are
+ * joined only where the sign between them belongs to one word: a sign of `JOINT` between two digits,
+ * or an apostrophe between two letters that are not Arabic. The sign leads the next record or is a
+ * record of its own. After a number that ends in a sign, as in "2." and "500", a new word begins. */
+const NUMBER_SIGN = "[.,:/٫٬،‐–-]";
+const ENDS_IN_DIGIT = /\p{Nd}$/u;
+const NUMBER_GOES_ON = new RegExp(`^${NUMBER_SIGN}\\p{Nd}`, "u");
+const ENDS_IN_LETTER = /(?!\p{Script=Arabic})\p{L}\p{M}*$/u;
+const LETTERS_GO_ON = /^['’](?!\p{Script=Arabic})\p{L}/u;
+const LONE_SIGN = new RegExp(`^(?:${NUMBER_SIGN}|['’])$`, "u");
+/** Without any spaces in the transcript, "'Don'" is a quotation and not the rest of a word. */
+const QUOTATION = /.['’][^\p{L}\p{N}'’]*$/u;
+/** Far more than any number has. It keeps a hostile transcript from being one endless word. */
+const MAX_JOINED = 1000;
+/** Index of the last record of the word, or the words, that the record `from` begins. */
+function endOfWord(
+  words: readonly SpokenWord[],
+  /** `plainSigns` of each record, with its spaces, which no pattern above lets through. */
+  texts: readonly string[],
+  from: number,
+  spaced: boolean,
+): number {
+  const near = (at: number) =>
+      at + 1 < words.length && words[at + 1]!.startUs - words[at]!.endUs < SENTENCE_PAUSE_US,
+    goesOn = (text: string, rest: string) =>
+      (ENDS_IN_DIGIT.test(text) && NUMBER_GOES_ON.test(rest)) ||
+      (ENDS_IN_LETTER.test(text) && LETTERS_GO_ON.test(rest) && (spaced || !QUOTATION.test(rest)));
+  let at = from;
+  // A currency sign before the number and a percent sign after it are parts of the same place.
+  if (/^\s*\p{Sc}$/u.test(texts[at]!) && near(at) && /^\p{Nd}/u.test(texts[at + 1]!)) at++;
+  while (near(at) && at - from < MAX_JOINED) {
+    const text = texts[at]!,
+      next = texts[at + 1]!;
+    if (goesOn(text, next)) at++;
+    else if (LONE_SIGN.test(next) && near(at + 1) && goesOn(text, next + texts[at + 2]!)) at += 2;
+    else break;
+  }
+  return near(at) && ENDS_IN_DIGIT.test(texts[at]!) && /^[%٪]/.test(texts[at + 1]!) ? at + 1 : at;
 }
 /** The sentences of a whole source, for every search in it. */
 export function sentencesOf(words: readonly SpokenWord[]): Sentence[] {
-  const sentences: Sentence[] = [];
-  for (let from = 0, i = 0; i < words.length; i++) {
-    const next = words[i + 1];
+  const sentences: Sentence[] = [],
+    texts = words.map((w) => plainSigns(w.text)),
+    spaced = texts.some((text) => /^\s/.test(text));
+  let from = 0,
+    tokens: Sentence["tokens"][number][] = [];
+  for (let i = 0; i < words.length;) {
+    // The point of "3", "." and "5" is inside a word, so words come before the end of a sentence.
+    const end = endOfWord(words, texts, i, spaced),
+      next = words[end + 1],
+      whole = words
+        .slice(i, end + 1)
+        .map((w) => w.text)
+        .join("");
+    for (const token of tokensOf(whole))
+      tokens.push({ ...token, first: i - from, last: end - from });
+    i = end + 1;
     if (
       next &&
-      !SENTENCE_END.test(words[i]!.text.trim()) &&
-      next.startUs - words[i]!.endUs < SENTENCE_PAUSE_US
+      !SENTENCE_END.test(words[end]!.text.trim()) &&
+      next.startUs - words[end]!.endUs < SENTENCE_PAUSE_US
     )
       continue;
-    sentences.push({
-      words: words
-        .slice(from, i + 1)
-        .map(({ text, startUs, endUs }) => ({ startUs, endUs, tokens: tokensOf(text) })),
-    });
-    from = i + 1;
+    sentences.push({ words: words.slice(from, i), tokens });
+    from = i;
+    tokens = [];
   }
   return sentences;
 }
@@ -210,16 +274,16 @@ export function topicPassages(
     elsewhere = (w: Span) => others.some((o) => w.startUs < o.endUs && w.endUs > o.startUs);
   let unclear = false,
     previous = false;
-  for (const { words } of sentences) {
+  for (const { words, tokens } of sentences) {
     const here = words.filter(inside);
     if (!wanted.length || !here.length) {
       previous = false;
       continue;
     }
-    const rest =
-        here.length === words.length ? [] : words.filter((w) => !inside(w) && elsewhere(w)),
-      spoken = [...here, ...rest]
-        .flatMap((w) => w.tokens)
+    const plays = words.map((w) => inside(w) || elsewhere(w)),
+      // A word counts only when each of its records plays, here or in another part.
+      spoken = tokens
+        .filter((t) => plays.slice(t.first, t.last + 1).every(Boolean))
         .map((s) => ({ ...s, bases: match === "possible" ? [...bases(s, "spoken")] : [] })),
       answers = wanted.map((w) =>
         spoken.filter(
@@ -241,10 +305,12 @@ export function topicPassages(
         said: [
           ...(joined?.said ?? []),
           ...answers.flatMap((a, n) =>
-            a.map(({ key, text }) => ({ text, exact: key === wanted[n]!.key })),
+            a.flatMap(({ key, text }) =>
+              numbersOf(text).map((said) => ({ text: said, exact: key === wanted[n]!.key })),
+            ),
           ),
         ],
-        divided: rest.length > 0 || (joined?.divided ?? false),
+        divided: words.some((w, n) => plays[n] && !inside(w)) || (joined?.divided ?? false),
       });
     }
     previous = found;

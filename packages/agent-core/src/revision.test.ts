@@ -61,8 +61,10 @@ import {
   world,
   type Line,
   type Options,
+  type SpokenRecord,
   type World,
 } from "./fixtures/loop-world.test.js";
+import { kitchenSpeech, longSpeech } from "./fixtures/captured-speech.test.js";
 import {
   others,
   pieces,
@@ -1057,13 +1059,22 @@ test("QA-215R2-1: a contraction and a number are one word, in a request and in a
       ["$2,500. 2.5, 1,000,000! 3.5%", "2,500", "2.5", "1,000,000", "3.5"],
       ["٢٬٥٠٠ ٢،٥٠٠ ٢٫٥ ۲٬۵۰۰", "2,500", "2,500", "2.5", "2,500"],
       ["5:30 24/7 .5 wait...5 2½", "5:30", "24/7", "0.5", "wait", "5", "21/2"],
+      [
+        "5-10 5–10 ٥-١٠ 2024-12-25 twenty-five COVID-19",
+        "5-10",
+        "5-10",
+        "5-10",
+        "2024-12-25",
+      ].concat("twenty five covid 19".split(" ")),
+      // Invisible characters around a sign.
+      ["٢\u200f٫٥ 2\u200e.5", "2.5", "2.5"],
       // Between other characters these signs divide, as before.
       [
         "bread,milk and/or a:b in-house 5.Then",
         ..."bread milk and or a b in house 5 then".split(" "),
       ],
       ["قال'سلام' و’مرحبا’ خبز،حليب ثم/بعد", ..."قال سلام و مرحبا خبز حليب ثم بعد".split(" ")],
-    ] as const)
+    ] as [string, ...string[]][])
       assert.deepEqual(searchTokens(text), words, text);
   });
   for (const [phrase, spoken, said] of [
@@ -1110,6 +1121,386 @@ test("QA-215R2-1: a contraction and a number are one word, in a request and in a
     const text = "x".repeat(29) + "'s";
     assertCut(await removing(text, [`We saw ${text} shop.`]), [0], ["x".repeat(29)]);
   });
+});
+
+/** Transcript records of these sentences. "$2|,500" stands for the two records "$2" and ",500". The
+ * worker writes a space before each word and none before the rest of one, which is `spaced`. Other
+ * transcripts have no spaces. */
+function records(sentences: readonly string[], spaced: boolean): SpokenRecord[] {
+  let at = 13_000;
+  return sentences.flatMap((sentence) => {
+    const made = sentence.split(" ").flatMap((word) =>
+      word.split("|").map((text, n): SpokenRecord => {
+        const start = at;
+        at += 340_000;
+        return [(spaced && !n ? " " : "") + text, start, start + 300_000];
+      }),
+    );
+    at += 460_000;
+    return made;
+  });
+}
+const wordsOf = (from: readonly SpokenRecord[]) =>
+  from.map(([text, startUs, endUs]) => ({
+    text,
+    startUs: BigInt(startUs),
+    endUs: BigInt(endUs),
+  }));
+async function removingFrom(
+  spoken: readonly SpokenRecord[],
+  phrase: string,
+  which: "only" | "first" | "last" | "every" = "only",
+  also?: (timeline: Timeline) => Timeline,
+): Promise<World> {
+  const w = revise(
+    `Remove the part about ${phrase}`,
+    { reading: topic(phrase, which), captions: false, music: false, ...(also ? { also } : {}) },
+    { records: spoken, silence: [] },
+  );
+  await w.start();
+  return w;
+}
+/** The records from `first` to `last` are gone, every other one still plays, and the cut has exactly
+ * the first start and the last end of the transcript. One undo restores the edit. */
+function assertRecordsCut(
+  w: World,
+  spoken: readonly SpokenRecord[],
+  gone: readonly (readonly [first: number, last: number])[],
+  said: readonly string[],
+) {
+  assertOneStep(w);
+  const { ranges } = plan(w).steps[0]!.input as { ranges: { startUs: string; endUs: string }[] };
+  assert.deepEqual(
+    ranges.map(({ startUs, endUs }) => [Number(startUs), Number(endUs)]),
+    gone.map(([first, last]) => [spoken[first]![1], spoken[last]![2]]),
+  );
+  assert.deepEqual(
+    w.spoken(),
+    spoken.filter((_, n) => !gone.some(([a, b]) => n >= a && n <= b)).map(([text]) => text),
+  );
+  assert.deepEqual((plan(w).change as { said: string[] }).said, said);
+  const { summary } = runRevision(plan(w).change);
+  for (const word of said) {
+    assert.ok(summary.en.includes(`“${word}”`));
+    assert.ok(summary.ar.includes(`«${word}»`));
+  }
+}
+const selectors = ["only", "first", "last", "every"] as const;
+const shapes = [
+  ["with spaces", true],
+  ["without spaces", false],
+] as const;
+
+test("QA-215R3-1: transcript records are joined to words before the search", async (t) => {
+  /** Each word with the records that it is made of. */
+  const found = (spoken: readonly SpokenRecord[]) =>
+    sentencesOf(wordsOf(spoken)).map(({ tokens }) =>
+      tokens.map(({ key, first, last }) => `${key} ${first}-${last}`),
+    );
+  for (const [shape, spaced] of shapes)
+    await t.test(shape, () => {
+      for (const [sentence, ...words] of [
+        ["$2|,500 now", "2,500 0-1", "now 2-2"],
+        ["$|2|,500 now", "2,500 0-2", "now 3-3"],
+        ["a 3|.5|% rise", "a 0-0", "3.5 1-3", "rise 4-4"],
+        ["a 5|% rise", "a 0-0", "5 1-2", "rise 3-3"],
+        ["1|,000|,000|. ", "1,000,000 0-2"],
+        ["1|,|000|,000 loaves", "1,000,000 0-3", "loaves 4-4"],
+        // The point is a record of its own and no sentence end.
+        ["3|.|5 kilos", "3.5 0-2", "kilos 3-3"],
+        ["3|.5|. ", "3.5 0-1"],
+        ["5|:30 and 5|:|30", "5:30 0-1", "and 2-2", "5:30 3-5"],
+        ["12|/05|/2024 or 24|/7", "12/05/2024 0-2", "or 3-3", "24/7 4-5"],
+        ["5|-10 or 5|–10 or 5|-|10", "5-10 0-1", "or 2-2", "5-10 3-4", "or 5-5", "5-10 6-8"],
+        ["o|'clock and O|’|Brien|'s", "o'clock 0-1", "and 2-2", "o'brien's 3-6"],
+        ["rock|'n|'roll", "rock'n'roll 0-2"],
+        // Western and Arabic digits: thousands, a decimal and a time.
+        ["2|,500 ٢|٬٥٠٠ ٢|،|٥٠٠", "2,500 0-1", "2,500 2-3", "2,500 4-6"],
+        ["3|.5 ٣|٫٥ ٣|٫|٥", "3.5 0-1", "3.5 2-3", "3.5 4-6"],
+        ["5|:30 ٥|:٣٠ ٥|:|٣٠", "5:30 0-1", "5:30 2-3", "5:30 4-6"],
+        ["١|٬٠٠٠|٬٠٠٠ ٥|٪", "1,000,000 0-2", "5 3-4"],
+        // Not one word: another kind of sign, letters on a side, or no sign at all.
+        ["and|/or in|-house R|&D", ..."and 0-0,or 1-1,in 2-2,house 3-3,r 4-4,d 5-5".split(",")],
+        ["Node|.js COVID|-19", "node 0-0", "js 1-1", "covid 2-2", "19 3-3"],
+        ["2|500 ab|cd", "2 0-0", "500 1-1", "ab 2-2", "cd 3-3"],
+        ["قال|'سلام", "قال 0-0", "سلام 1-1"],
+        // A number that ends in a comma is a word of a list.
+        ["2,|500", "2 0-0", "500 1-1"],
+      ] as const)
+        assert.deepEqual(found(records([sentence.trim()], spaced)).flat(), words, sentence);
+      // A point at the end of a number ends the sentence.
+      assert.deepEqual(found(records(["We sold 2.|500 came"], spaced)), [
+        ["we 0-0", "sold 1-1", "2 2-2"],
+        ["500 0-0", "came 1-1"],
+      ]);
+    });
+  await t.test("a space always divides", () => {
+    for (const [texts, ...words] of [
+      [
+        [" 2", " ,500"],
+        ["2 0-0", "500 1-1"],
+      ],
+      [
+        ["2 ", ",500"],
+        ["2 0-0", "500 1-1"],
+      ],
+      [
+        [" 3", "\u00a0.5"],
+        ["3 0-0", "0.5 1-1"],
+      ],
+      [[" 2.", " 500"], ["2 0-0"], ["500 0-0"]],
+      [[" 3", ".", " 5"], ["3 0-0"], ["5 0-0"]],
+      [[" 3", " .", "5"], ["3 0-0"], ["5 0-0"]],
+      [
+        [" 2", ",", " 500"],
+        ["2 0-0", "500 2-2"],
+      ],
+      [
+        [" o", " 'clock"],
+        ["o 0-0", "clock 1-1"],
+      ],
+    ] as [string[], ...string[][]][])
+      assert.deepEqual(
+        found(texts.map((text, n) => [text, n * 300_000, (n + 1) * 300_000])),
+        words,
+        JSON.stringify(texts),
+      );
+  });
+  await t.test("a pause of 0.7 seconds or another record divides", () => {
+    const after = (...pauses: number[]) => {
+      const texts = pauses.length > 1 ? [" 3", ".", "5"] : [" 3", ".5"];
+      let at = 0;
+      return found(
+        texts.map((text, n) => {
+          const start = at + (n ? pauses[n - 1]! : 0);
+          at = start + 200_000;
+          return [text, start, at];
+        }),
+      );
+    };
+    assert.deepEqual(after(699_999), [["3.5 0-1"]]);
+    assert.deepEqual(after(700_000), [["3 0-0"], ["0.5 0-0"]]);
+    assert.deepEqual(after(699_999, 699_999), [["3.5 0-2"]]);
+    assert.deepEqual(after(0, 700_000), [["3 0-0"], ["5 0-0"]]);
+    assert.deepEqual(after(700_000, 0), [["3 0-0"], [], ["5 0-0"]]);
+    assert.deepEqual(found(records(["2 uh|,500"], true)), [["2 0-0", "uh 1-1", "500 2-2"]]);
+  });
+  await t.test(
+    "quotation marks are told from an apostrophe by the space or the second mark",
+    () => {
+      assert.deepEqual(found(records(["Then 'Don' came"], false)).flat()[1], "don 1-1");
+      assert.deepEqual(found(records(["Then 'Don Smith' came"], true)).flat()[1], "don 1-1");
+      // Both signs belong to the word here, and only the spaces show it.
+      assert.deepEqual(found(records(["the O|'Briens' house"], true)).flat()[1], "o'briens 1-2");
+    },
+  );
+});
+
+test("QA-215R3-1: a piece of a number is never cut, and the whole number is", async (t) => {
+  /** The whole number, how it is shown, what must not find it, and a sentence. */
+  const rows = [
+    ["$2,500", "2,500", ["500", "$500", "2", "$2"], "We paid $2|,500 for it."],
+    ["2,500 dollars", "2,500 dollars", ["500 dollars"], "We paid 2|,500 dollars."],
+    ["3.5%", "3.5", ["3%", "5%", "3"], "Sales grew by 3|.5|% last year."],
+    ["1,000,000", "1,000,000", ["000", "1,000"], "We sold 1|,|000|,000 loaves."],
+    ["5:30", "5:30", ["30", "5"], "We met at 5|:30 in the morning."],
+    ["12/05/2024", "12/05/2024", ["12", "2024"], "It was 12|/05|/2024 in Cairo."],
+    ["o'clock", "o'clock", ["clock"], "He came at five o|'clock."],
+    ["O'Brien", "O’Brien", ["Brien"], "Then O|’|Brien came."],
+    ["2,500 جنيه", "2,500 جنيه", ["500 جنيه", "٥٠٠"], "دفعنا 2|,500 جنيه للفرن."],
+    ["2,500", "٢٬٥٠٠", ["٥٠٠", "2"], "دفعنا ٢|٬٥٠٠ جنيه للفرن."],
+    ["٣٫٥", "٣٫٥", ["٣", "5"], "زادت ٣|٫|٥|٪ هذا العام."],
+    ["٥:٣٠", "٥:٣٠", ["٣٠", "الساعة ٥"], "التقينا الساعة ٥|:٣٠ صباحا."],
+  ] as const;
+  for (const [shape, spaced] of shapes)
+    for (const [whole, shown, parts, sentence] of rows) {
+      const spoken = records([opening[0], sentence, opening[0]], spaced),
+        first = opening[0].split(" ").length,
+        last = spoken.length - first - 1;
+      await t.test(`${whole}, ${shape}`, async () => {
+        assertRecordsCut(
+          await removingFrom(spoken, whole),
+          spoken,
+          [[first, last]],
+          shown.split(" "),
+        );
+        // "Every" is refused as not found only when no selector finds a place.
+        for (const part of parts)
+          assertRefused(await removingFrom(spoken, part, "every"), "topic_not_found");
+        // One row for all selectors.
+        if (whole !== "$2,500") return;
+        for (const which of selectors) {
+          assertRecordsCut(
+            await removingFrom(spoken, whole, which),
+            spoken,
+            [[first, last]],
+            [shown],
+          );
+          assertRefused(await removingFrom(spoken, "500", which), "topic_not_found");
+        }
+      });
+    }
+});
+
+test("QA-215R3-1: a whole number beside a divided one elsewhere", async (t) => {
+  const greeting = opening[0],
+    first = greeting.split(" ").length;
+  for (const [phrase, exact, partial, said] of [
+    ["500 dollars", "The lamp was 500 dollars.", "We paid 2|,500 dollars.", ["500", "dollars"]],
+    ["3%", "It fell by 3|% then.", "It grew by 3|.5|% then.", ["3"]],
+    ["٥٠٠", "دفعنا ٥٠٠ جنيه.", "دفعنا ٢|٬٥٠٠ جنيه.", ["٥٠٠"]],
+  ] as const)
+    for (const [shape, spaced] of shapes)
+      for (const before of [true, false])
+        await t.test(`${phrase} ${before ? "before" : "after"}, ${shape}`, async () => {
+          const spoken = records(
+              [greeting, ...(before ? [exact, partial] : [partial, exact]), greeting],
+              spaced,
+            ),
+            length = records([exact], spaced).length,
+            from = before ? first : first + records([partial], spaced).length;
+          for (const which of spaced ? selectors : (["only"] as const))
+            assertRecordsCut(
+              await removingFrom(spoken, phrase, which),
+              spoken,
+              [[from, from + length - 1]],
+              said,
+            );
+        });
+  await t.test("two places with the same divided number", async () => {
+    const spoken = records(
+        [greeting, "We paid $2|,500.", greeting, "Then $2|,500 more.", greeting],
+        true,
+      ),
+      one = [first, first + 3] as const,
+      two = [2 * first + 4, 2 * first + 7] as const;
+    assertRefused(await removingFrom(spoken, "$2,500"), "topic_ambiguous");
+    for (const [which, gone] of [
+      ["first", [one]],
+      ["last", [two]],
+      ["every", [one, two]],
+    ] as const)
+      assertRecordsCut(await removingFrom(spoken, "$2,500", which), spoken, gone, ["2,500"]);
+  });
+});
+
+test("QA-215R3-1: a split inside a divided number refuses the whole request", async (t) => {
+  const spoken = records([opening[0], "We paid $|2|,|500 now.", opening[0]], true),
+    first = opening[0].split(" ").length,
+    cutAt = (atUs: number) => (timeline: Timeline) =>
+      applyCommand(
+        timeline,
+        SplitClip(id(403), timelineId, {
+          clipId: clip,
+          atUs: String(atUs),
+          rightClipId: id(404),
+          rightEffectIds: [],
+        }),
+      ).timeline;
+  for (let n = first + 1; n < first + 7; n++)
+    for (const [where, atUs] of [
+      ["before", spoken[n]![1] - 20_000],
+      ["inside", spoken[n]![1] + 150_000],
+    ] as const)
+      await t.test(`${where} “${spoken[n]![0]}”`, async () => {
+        for (const which of where === "before" ? selectors : (["only"] as const))
+          assertRefused(await removingFrom(spoken, "$2,500", which, cutAt(atUs)), "several_clips");
+        assertRefused(await removingFrom(spoken, "500", "only", cutAt(atUs)), "topic_not_found");
+      });
+  await t.test("a number that only plays in part is not said", () => {
+    const words = wordsOf(records(["We paid $2|,500 now."], true)),
+      // An earlier cut took the second record out of the video.
+      parts = [
+        { startUs: 0n, endUs: words[2]!.endUs },
+        { startUs: words[4]!.startUs, endUs: words[4]!.endUs },
+      ] as const,
+      passages = (phrase: string) =>
+        topicPassages(sentencesOf(words), phrase, "possible", parts[0], [parts[1]]).passages;
+    for (const phrase of ["2,500", "2", "500"]) assert.deepEqual(passages(phrase), [], phrase);
+    assert.equal(passages("paid")[0]!.divided, true);
+  });
+});
+
+test("QA-215R3-2: a range of numbers is one word", async (t) => {
+  const greeting = opening[0],
+    first = greeting.split(" ").length;
+  for (const [shape, spaced] of shapes)
+    for (const range of spaced ? ["5|-10", "5–10"] : ["5|-10"])
+      await t.test(`${range}, ${shape}`, async () => {
+        const sentence = `We are open ${range} hours.`,
+          spoken = records([greeting, sentence, greeting], spaced),
+          length = records([sentence], spaced).length;
+        // The summary has no hyphen, so it names both numbers.
+        assertRecordsCut(
+          await removingFrom(spoken, "5-10 hours"),
+          spoken,
+          [[first, first + length - 1]],
+          ["5", "10", "hours"],
+        );
+        for (const phrase of ["10 hours", "5"])
+          assertRefused(await removingFrom(spoken, phrase, "every"), "topic_not_found");
+        // It may still be the part that was meant, before or after an exact place.
+        for (const before of [true, false]) {
+          const exact = "It took 10 hours.",
+            both = records(
+              before
+                ? [greeting, exact, greeting, sentence, greeting]
+                : [greeting, sentence, greeting, exact, greeting],
+              spaced,
+            ),
+            from = before ? first : 2 * first + length;
+          assertRefused(await removingFrom(both, "10 hours"), "topic_ambiguous");
+          for (const which of ["first", "last", "every"] as const)
+            assertRecordsCut(
+              await removingFrom(both, "10 hours", which),
+              both,
+              [[from, from + 3]],
+              ["10", "hours"],
+            );
+        }
+      });
+  await t.test("other hyphens divide, as before", () => {
+    for (const [spoken, phrase] of [
+      ["We did it in-house.", "house"],
+      ["It cost twenty-five dollars.", "five dollars"],
+      ["That was before COVID-19 came.", "19"],
+    ] as const)
+      assert.equal(search(spoken, phrase, "exact").length, 1, phrase);
+  });
+});
+
+test("QA-215R3-1: requests about recorded speech, as the recognizer wrote it", async (t) => {
+  for (const [phrase, first, last, said] of [
+    ["$2,500", 7, 13, "2,500"],
+    ["2,500", 7, 13, "2,500"],
+    ["$40", 14, 17, "40"],
+    ["3.5%", 18, 25, "3.5"],
+    ["5.30", 26, 35, "5.30"],
+    ["don't", 36, 42, "don't"],
+    ["$25", 43, 46, "25"],
+  ] as const)
+    await t.test(phrase, async () => {
+      assertRecordsCut(
+        await removingFrom(kitchenSpeech, phrase),
+        kitchenSpeech,
+        [[first, last]],
+        [said],
+      );
+    });
+  for (const [spoken, phrase, reason] of [
+    ...["500", "$500", "2", "$2", "3%", "5%", "5", "30", "Don"].map(
+      (phrase) => [kitchenSpeech, phrase, "topic_not_found"] as const,
+    ),
+    ...["2 million", "5 million", "10 hours", "5 hours"].map(
+      (phrase) => [longSpeech, phrase, "topic_not_found"] as const,
+    ),
+    // Found, but in a sentence of 21 seconds without an end.
+    [longSpeech, "2.5 million", "passage_unclear"],
+    [longSpeech, "5-10 hours", "passage_unclear"],
+  ] as const)
+    await t.test(`${phrase}: ${reason}`, async () =>
+      assertRefused(await removingFrom(spoken, phrase, "every"), reason),
+    );
 });
 
 test("QA-215R2-2: a lookalike between two places does not make them one", async (t) => {
