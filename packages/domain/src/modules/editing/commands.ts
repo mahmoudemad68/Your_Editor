@@ -13,7 +13,7 @@ import {
   type TimelineDocumentVersion,
   type TimelineSnapshot,
 } from "./timeline.js";
-import { object, list, text, numeric, unique } from "./validation.js";
+import { object, list, text, numeric, unique, canonical } from "./validation.js";
 import {
   restoreCaptionTrack,
   captionStyle,
@@ -182,16 +182,6 @@ function freeze<T>(value: T): T {
     for (const child of Object.values(value)) freeze(child);
     Object.freeze(value);
   }
-  return value;
-}
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-    );
   return value;
 }
 export function serializeCommand(value: EditCommand): string {
@@ -628,8 +618,7 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const command = parseCommand(value);
   if (command.timelineId !== timeline.id)
     throw new DomainError("Command timeline identity differs.");
-  const before = timeline.toSnapshot(),
-    s = timeline.toSnapshot();
+  const s = timeline.toSnapshot();
   switch (command.type) {
     case "AddMusic": {
       const { source, clips, mix } = command.payload,
@@ -811,12 +800,19 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   return Object.freeze({
     timeline: result,
     command,
-    inverse: freeze({
-      schemaVersion: newestVersion(timelineVersion(timeline), timelineVersion(result)),
-      type: "RestoreTimeline" as const,
-      expected: result.toSnapshot(),
-      restore: before,
-    }),
+    inverse: restoreCommand(result, timeline),
+  });
+}
+/**
+ * Brings `current` back to `target` exactly when `applyInverse` runs it. It is the inverse of an
+ * edit, and also how a stored version returns.
+ */
+export function restoreCommand(current: Timeline, target: Timeline): InverseCommand {
+  return freeze({
+    schemaVersion: newestVersion(timelineVersion(target), timelineVersion(current)),
+    type: "RestoreTimeline" as const,
+    expected: current.toSnapshot(),
+    restore: target.toSnapshot(),
   });
 }
 export function applyInverse(timeline: Timeline, value: unknown): Timeline {

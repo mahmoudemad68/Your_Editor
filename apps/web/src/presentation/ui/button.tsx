@@ -58,12 +58,15 @@ type NativeProps = ButtonHTMLAttributes<HTMLButtonElement> &
   ButtonOptions & {
     asChild?: false;
     loading?: boolean;
+    /** While `loading`, ignore clicks but keep focus. A disabled button would lose it. */
+    focusableWhenLoading?: boolean;
     icon?: ReactNode;
   };
 type SlottedProps = ButtonHTMLAttributes<HTMLButtonElement> &
   Pick<ButtonOptions, "variant" | "size"> & {
     asChild: true;
     loading?: boolean;
+    focusableWhenLoading?: never;
     icon?: never;
     iconOnly?: never;
   };
@@ -87,6 +90,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     asChild,
     disabled,
     loading,
+    focusableWhenLoading,
     icon,
     children,
     type = "button",
@@ -101,6 +105,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     className,
   );
   const blocked = Boolean(disabled || loading);
+  const focusable = Boolean(loading && focusableWhenLoading && !disabled);
 
   if (asChild) {
     return (
@@ -132,8 +137,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       type={type}
       className={classes}
-      disabled={blocked}
+      disabled={blocked && !focusable}
+      aria-disabled={focusable || props["aria-disabled"]}
       aria-busy={loading || props["aria-busy"]}
+      onClick={focusable ? (event) => event.preventDefault() : props.onClick}
       data-loading={loading || undefined}
     >
       {loading ? (

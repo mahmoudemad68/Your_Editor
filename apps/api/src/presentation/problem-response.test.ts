@@ -14,6 +14,7 @@ import { InMemoryMediaAssetRepository } from "../application/in-memory-media-rep
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { InMemoryUploadSessionRepository } from "../application/in-memory-upload-sessions.js";
+import { ContactSheetsConflict } from "../application/timeline-exports.js";
 import { ObjectStorageUnavailable } from "../application/upload-errors.js";
 import { instant, projectId, mediaAssetId, Project, userId } from "@editagent/domain";
 import { bindActor } from "./actor.js";
@@ -446,4 +447,21 @@ test("uploads are declared in small JSON, so the body limit does not cap media s
     const signed = (await part.json()) as { url: string };
     assert.equal(new URL(signed.url).origin, "http://storage.test");
   });
+});
+
+test("missing contact sheets are a 409 with their own code, not a changed timeline", () => {
+  for (const code of ["export_not_completed", "contact_sheets_unavailable"] as const) {
+    const sent: unknown[] = [];
+    new ProjectExceptionFilter(capturedLogger().logger).catch(new ContactSheetsConflict(code), {
+      switchToHttp: () => ({
+        getResponse: () => ({
+          status: (status: number) => ({ json: (body: object) => sent.push({ status, ...body }) }),
+        }),
+      }),
+    } as never);
+    const { message, ...rest } = sent[0] as { message: string };
+    assert.deepEqual(rest, { status: 409, statusCode: 409, code });
+    assert.match(message, /contact sheets/);
+    assert.doesNotMatch(message, /timeline changed/);
+  }
 });

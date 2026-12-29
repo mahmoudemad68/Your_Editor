@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
+import { storedAnalysis, type StoredAnalysisRow } from "./infrastructure/stored-analysis.js";
 import { ToolError, analysisDocumentHash, contentHash } from "./validation.js";
 import { ids } from "./test-support.js";
 
@@ -70,18 +72,33 @@ function analysis(energyPoints: number, letters = 0) {
     },
   });
 }
-const read = (document: unknown, documentSha: string, sha = sourceSha) =>
+const textSha = (text: string) => createHash("sha256").update(text).digest("hex");
+/** The row that the writer and the trigger of migration 0033 leave for a document. */
+function recorded(document: unknown): StoredAnalysisRow {
+  const text = JSON.stringify(document);
+  return {
+    document: text,
+    document_sha256: analysisDocumentHash(document),
+    document_text_sha256: textSha(text),
+  };
+}
+const unrecorded = (document: unknown): StoredAnalysisRow => ({
+  document: JSON.stringify(document),
+  document_sha256: null,
+  document_text_sha256: null,
+});
+const reader = (row: StoredAnalysisRow) =>
   new PostgresCaptionEvidence({
     query: async (_sql: string, values: unknown[]) => ({
-      rows: values[2] === sourceSha ? [{ document, duration: durationUs }] : [],
+      rows: [null, sourceSha].includes(values[2] as string | null)
+        ? [{ ...row, source_sha256: sourceSha, duration: durationUs }]
+        : [],
     }),
-  } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]).read(
-    ids.project,
-    ids.tool,
-    sha,
-    documentSha,
-    new AbortController().signal,
-  );
+  } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]);
+const readRow = (row: StoredAnalysisRow, documentSha: string, sha = sourceSha) =>
+  reader(row).read(ids.project, ids.tool, sha, documentSha, new AbortController().signal);
+const read = (document: unknown, documentSha: string, sha = sourceSha) =>
+  readRow(recorded(document), documentSha, sha);
 
 test("the evidence of a 30 minute analysis is read, and only for its exact pin", async () => {
   const document = analysis(36_000),
@@ -101,10 +118,42 @@ test("the evidence of a 30 minute analysis is read, and only for its exact pin",
   assert.ok(audio.status === "completed" && transcript.status === "completed");
   audio.data.energyCurve!.at(-1)!.rmsDbfs -= 0.01;
   transcript.data.segments.at(-1)!.words.at(-1)!.text = "other";
-  for (const changed of [quieter, reworded])
+  for (const changed of [quieter, reworded]) {
     await assert.rejects(read(changed, pin), failsWith("invalid_subject"));
+    // The stored bytes changed and the recorded hashes did not: they vouch for nothing.
+    const tampered = { ...recorded(document), document: JSON.stringify(changed) };
+    await assert.rejects(readRow(tampered, pin), failsWith("invalid_subject"));
+    assert.equal(storedAnalysis(tampered).sha256, analysisDocumentHash(changed));
+  }
   await assert.rejects(read(document, "e".repeat(64)), failsWith("invalid_subject"));
   await assert.rejects(read(document, pin, "e".repeat(64)), failsWith("invalid_subject"));
+});
+
+test("the recorded pin is used as it is while it belongs to the bytes that were read", async () => {
+  const document = analysis(10),
+    row = recorded(document),
+    // A value that no hash gives shows that nothing was computed.
+    marked = { ...row, document_sha256: "9".repeat(64) };
+  assert.deepEqual(storedAnalysis(marked), { document, sha256: "9".repeat(64) });
+  const pin = analysisDocumentHash(document);
+  for (const other of [
+    unrecorded(document),
+    { ...marked, document_text_sha256: null },
+    { ...marked, document_text_sha256: textSha("other") },
+    { ...marked, document: row.document + " " },
+  ])
+    assert.deepEqual(storedAnalysis(other), { document, sha256: pin });
+
+  const signal = new AbortController().signal,
+    current = await reader(row).current(ids.project, ids.tool, signal);
+  assert.equal(current.sourceSha256, sourceSha);
+  assert.equal(current.documentSha256, pin);
+  // An analysis from before the migration has the same pin and stays readable.
+  assert.deepEqual(
+    await reader(unrecorded(document)).current(ids.project, ids.tool, signal),
+    current,
+  );
+  assert.deepEqual(await readRow(unrecorded(document), pin), await readRow(row, pin));
 });
 
 test("a stored analysis is pinned the same way on both sides of 1 MiB", async () => {

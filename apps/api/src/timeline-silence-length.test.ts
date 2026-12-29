@@ -6,11 +6,10 @@ import { test } from "node:test";
 import type { Pool } from "pg";
 import { Project, instant, projectId, userId } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import { ToolError, contentHash } from "@editagent/tool-sdk";
+import { ToolError, analysisDocumentHash, contentHash } from "@editagent/tool-sdk";
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "./application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
-import { analysisHash } from "./application/silence-review.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
 import { createApiApplication } from "./create-api-application.js";
 import {
@@ -21,6 +20,7 @@ import {
   longSilenceDocument,
   silenceTimeline,
 } from "./fixtures/silence-timeline.js";
+import { analysisRow } from "./fixtures/stored-analysis.js";
 import { bindActor } from "./presentation/actor.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
@@ -46,7 +46,7 @@ function database(initial: unknown, seconds: number) {
           String(seconds * 1_000_000);
     }),
     state = {
-      document: initial,
+      analysis: analysisRow(initial),
       member: true,
       row: { snapshot: timeline.toSnapshot() as unknown, state_sha256: stateSha256 },
       receipts: 0,
@@ -55,7 +55,7 @@ function database(initial: unknown, seconds: number) {
     const rows = (...found: unknown[]) => ({ rows: found, rowCount: found.length });
     if (/^(BEGIN|COMMIT|ROLLBACK|SET LOCAL)/.test(sql)) return rows();
     if (sql.includes("FROM media_analyses"))
-      return rows({ document: state.document, source_sha256: SOURCE_SHA });
+      return rows({ ...state.analysis, source_sha256: SOURCE_SHA });
     if (sql.includes("FOR UPDATE OF t")) return state.member ? rows(state.row) : rows();
     if (sql.includes("FROM editing_timelines")) return rows(state.row);
     if (sql.startsWith("SELECT * FROM editing_silence_commands")) return rows();
@@ -157,9 +157,20 @@ test("a 30 minute analysis is proposed, pinned and confirmed", async () => {
       { audio } = changed.sections;
     assert.ok(audio.status === "completed");
     audio.data.waveformPeaks!.at(-1)!.maximum += 0.01;
-    api.state.document = changed;
+    api.state.analysis = analysisRow(changed);
     await stale();
-    api.state.document = document;
+    // The same change of the stored bytes alone, with the recorded hashes of the reviewed document.
+    api.state.analysis = { ...analysisRow(document), document: JSON.stringify(changed) };
+    await stale();
+    assert.notEqual((await api.propose()).body.analysisSha256, proposal.analysisSha256);
+    // An analysis from before migration 0033 has the same pin.
+    api.state.analysis = {
+      ...analysisRow(document),
+      document_sha256: null,
+      document_text_sha256: null,
+    };
+    assert.deepEqual((await api.propose()).body, proposal);
+    api.state.analysis = analysisRow(document);
     // The membership ended between the access check and the lock.
     api.state.member = false;
     await stale();
@@ -199,19 +210,20 @@ test("an analysis is pinned the same way on both sides of 1 MiB", async () => {
     at = sized(LIMIT),
     above = sized(LIMIT + 1);
   // Up to the limit the pin is the hash that every other feature uses for the same document.
-  for (const document of [below, at]) assert.equal(analysisHash(document), contentHash(document));
+  for (const document of [below, at])
+    assert.equal(analysisDocumentHash(document), contentHash(document));
   assert.throws(() => contentHash(above), tooLarge);
-  assert.equal(new Set([below, at, above].map(analysisHash)).size, 3);
+  assert.equal(new Set([below, at, above].map(analysisDocumentHash)).size, 3);
   // Key order is not content: PostgreSQL returns jsonb keys in its own order.
   const reordered = Object.fromEntries(Object.entries(above).reverse());
-  assert.equal(analysisHash(reordered), analysisHash(above));
+  assert.equal(analysisDocumentHash(reordered), analysisDocumentHash(above));
   const api = await serve(below, seconds);
   try {
     for (const document of [below, at, above]) {
-      api.state.document = document;
+      api.state.analysis = analysisRow(document);
       const { status, body } = await api.propose();
       assert.equal(status, 200);
-      assert.equal(body.analysisSha256, analysisHash(document));
+      assert.equal(body.analysisSha256, analysisDocumentHash(document));
       assert.equal(body.cuts.length, 100);
     }
   } finally {

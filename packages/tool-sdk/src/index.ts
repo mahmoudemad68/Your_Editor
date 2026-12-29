@@ -31,4 +31,9 @@ export {
   PostgresCreativeMemoryStore,
   readCreativeMemory,
 } from "./infrastructure/creative-memory.js";
+export {
+  STORED_ANALYSIS_COLUMNS,
+  storedAnalysis,
+  type StoredAnalysisRow,
+} from "./infrastructure/stored-analysis.js";
 export { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";

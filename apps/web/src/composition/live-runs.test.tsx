@@ -570,6 +570,148 @@ for (const language of ["en", "ar"] as const) {
   });
 }
 
+/** Opens the run list. The test answers every request itself, in the order it chooses. */
+async function openRunList(language: "en" | "ar" = "en") {
+  type Page = ReturnType<typeof runPage> | ReturnType<typeof refused>;
+  const requests: {
+    before: string | undefined;
+    aborted: () => boolean | undefined;
+    answer: (page: Page) => Promise<void>;
+  }[] = [];
+  const list = (_project: string, before?: string, signal?: AbortSignal) =>
+    new Promise<Page>((resolve) => {
+      requests.push({
+        before,
+        aborted: () => signal?.aborted,
+        answer: (page) => act(async () => resolve(page)),
+      });
+    });
+  mount(liveTransports({ agentRuns: { list } }), <LiveRunList projectId={RUN_PROJECT} />, language);
+  const copy = messagesFor(language).liveRuns;
+  const button = (name: string) => screen.getByRole("button", { name });
+  const press = (name: string) => {
+    button(name).focus();
+    fireEvent.click(button(name));
+  };
+  await requests[0]!.answer(runPage([agentRun({ id: olderRunId(9) })], true));
+  return {
+    copy,
+    requests,
+    button,
+    press,
+    /** Ids of the runs on screen, in order. */
+    shown: () =>
+      screen
+        .queryAllByRole("listitem")
+        .map((item) => item.querySelector("a")!.getAttribute("href")!.split("/").at(-1)),
+    announced: () =>
+      screen
+        .getAllByRole("status")
+        .map((region) => region.textContent)
+        .filter(Boolean),
+    count: (runs: number) =>
+      copy.shown(new Intl.NumberFormat(messagesFor(language).locale).format(runs)),
+  };
+}
+
+for (const language of ["en", "ar"] as const) {
+  test(`${language}: "Show older runs" keeps focus while it loads and after it fails`, async () => {
+    const { copy, requests, button, press, shown, announced, count } = await openRunList(language);
+    assert.deepEqual(announced(), [count(1)]);
+    press(copy.older);
+    const busy = button(copy.olderLoading);
+    // A disabled button would lose focus in a browser. The test DOM does not show that.
+    assert.equal(busy.hasAttribute("disabled"), false);
+    assert.equal(busy.getAttribute("aria-disabled"), "true");
+    assert.equal(busy.getAttribute("aria-busy"), "true");
+    assert.ok(document.activeElement === busy);
+    assert.deepEqual(announced(), [copy.olderLoading, count(1)]);
+    fireEvent.click(busy);
+    assert.equal(requests.length, 2);
+
+    await requests[1]!.answer(refused(502, "AGENT_RUN_REQUEST_FAILED"));
+    assert.ok(screen.getByRole("alert").textContent!.includes(copy.olderFailed));
+    assert.ok(document.activeElement === button(copy.older));
+    assert.equal(button(copy.older).getAttribute("aria-disabled"), null);
+    assert.deepEqual(announced(), [count(1)]);
+
+    press(copy.older);
+    assert.equal(screen.queryByRole("alert"), null);
+    await requests[2]!.answer(runPage([agentRun({ id: olderRunId(8) })]));
+    assert.deepEqual(shown(), [olderRunId(9), olderRunId(8)]);
+    assert.ok(screen.getAllByRole("listitem")[1]!.contains(document.activeElement));
+  });
+
+  test(`${language}: older runs asked for during a refresh continue the refreshed list`, async () => {
+    const { copy, requests, button, press, shown } = await openRunList(language);
+    press(copy.refresh);
+    press(copy.older);
+    assert.ok(document.activeElement === button(copy.olderLoading));
+    assert.deepEqual(
+      requests.map(({ before }) => before),
+      [undefined, undefined],
+    );
+
+    // A new run pushed run 9 to the next page.
+    await requests[1]!.answer(runPage([agentRun({ id: olderRunId(10) })], true));
+    assert.equal(requests[2]!.before, olderRunId(10));
+    assert.ok(document.activeElement === button(copy.olderLoading));
+    await requests[2]!.answer(
+      runPage([agentRun({ id: olderRunId(9) }), agentRun({ id: olderRunId(8) })]),
+    );
+    assert.deepEqual(shown(), [olderRunId(10), olderRunId(9), olderRunId(8)]);
+    assert.ok(screen.getAllByRole("listitem")[1]!.contains(document.activeElement));
+    assert.equal(requests.length, 3);
+  });
+}
+
+test("a refresh during the loading of older runs asks for them again, after the new list", async () => {
+  const { copy, requests, button, press, shown } = await openRunList();
+  press(copy.older);
+  press(copy.refresh);
+  assert.equal(requests[1]!.aborted(), true);
+  // The late answer belongs to the old list.
+  await requests[1]!.answer(runPage([agentRun({ id: olderRunId(8) })]));
+  assert.deepEqual(shown(), [olderRunId(9)]);
+  assert.ok(button(copy.olderLoading));
+
+  await requests[2]!.answer(runPage([agentRun({ id: olderRunId(10) })], true));
+  assert.equal(requests[3]!.before, olderRunId(10));
+  await requests[3]!.answer(runPage([agentRun({ id: olderRunId(9) })]));
+  assert.deepEqual(shown(), [olderRunId(10), olderRunId(9)]);
+  // The user went on to Refresh, so the new runs do not take focus from it.
+  assert.ok(document.activeElement === button(copy.refresh));
+});
+
+test("a refresh that fails while older runs wait shows its error and keeps focus on the page", async () => {
+  const { copy, requests, button, press, shown } = await openRunList();
+  press(copy.refresh);
+  press(copy.older);
+  await requests[1]!.answer(refused(502, "AGENT_RUN_REQUEST_FAILED"));
+  assert.ok(screen.getByRole("alert").textContent!.includes(copy.loadFailed));
+  assert.ok(document.activeElement === button(copy.refresh));
+
+  // The list starts again without the older runs that were asked for before it failed.
+  press(messagesFor("en").common.retry);
+  await requests[2]!.answer(runPage([agentRun({ id: olderRunId(9) })], true));
+  assert.deepEqual(shown(), [olderRunId(9)]);
+  assert.ok(document.activeElement === button(copy.refresh));
+  assert.ok(button(copy.older));
+  assert.equal(requests.length, 3);
+});
+
+test("a refusal of only the older runs is shown once the list is read again", async () => {
+  const { copy, requests, button, press, shown } = await openRunList();
+  press(copy.older);
+  await requests[1]!.answer(refused(404, "AGENT_RUN_ACCESS"));
+  assert.equal(screen.queryByRole("alert"), null);
+  await requests[2]!.answer(runPage([agentRun({ id: olderRunId(9) })], true));
+  assert.ok(screen.getByRole("alert").textContent!.includes(copy.olderFailed));
+  assert.deepEqual(shown(), [olderRunId(9)]);
+  assert.ok(document.activeElement === button(copy.older));
+  assert.equal(requests.length, 3);
+});
+
 test("losing access while older runs load hides the list", async () => {
   let lost = false;
   mount(

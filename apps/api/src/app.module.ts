@@ -6,6 +6,8 @@ import { TimelineCaptions } from "./application/timeline-captions.js";
 import { TimelineCaptionsController } from "./presentation/timeline-captions.controller.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
 import { TimelineSilenceController } from "./presentation/timeline-silence.controller.js";
+import { TimelineVersions } from "./application/timeline-versions.js";
+import { TimelineVersionsController } from "./presentation/timeline-versions.controller.js";
 import { TimelineEditorController } from "./presentation/timeline-editor.controller.js";
 import { TimelineExports } from "./application/timeline-exports.js";
 import { TimelineExportsController } from "./presentation/timeline-exports.controller.js";
@@ -80,6 +82,7 @@ export interface ApiComposition {
   readonly creativeMemory?: ProjectCreativeMemory;
   readonly timelineCaptions?: TimelineCaptions;
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
+  readonly timelineVersions?: Pick<TimelineVersions, "list" | "read" | "diff" | "move">;
   readonly agentRuns?: AgentRuns;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
   readonly timelineExports?: Pick<TimelineExports, "start" | "read" | "cancel" | "download">;
@@ -135,6 +138,7 @@ export class AppModule {
         ...(composition.editor === undefined ? [] : [TimelineEditorController]),
         ...(composition.timelineCaptions === undefined ? [] : [TimelineCaptionsController]),
         ...(composition.timelineSilence === undefined ? [] : [TimelineSilenceController]),
+        ...(composition.timelineVersions === undefined ? [] : [TimelineVersionsController]),
         ...(composition.timelineExports === undefined ? [] : [TimelineExportsController]),
         ...(composition.analysis === undefined ? [] : [MediaAnalysisController]),
         ...(composition.inspectionJobs === undefined ? [] : [InspectionJobController]),
@@ -155,6 +159,9 @@ export class AppModule {
         ...(composition.timelineSilence === undefined
           ? []
           : [{ provide: TimelineSilence, useValue: composition.timelineSilence }]),
+        ...(composition.timelineVersions === undefined
+          ? []
+          : [{ provide: TimelineVersions, useValue: composition.timelineVersions }]),
         ...(composition.agentRuns === undefined
           ? []
           : [{ provide: AGENT_RUNS, useValue: composition.agentRuns }]),

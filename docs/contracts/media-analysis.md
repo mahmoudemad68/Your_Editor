@@ -233,6 +233,31 @@ Both runtimes test the same minimal, complete, partial-failure, US-202 and large
 documents, including Unicode and optional-field preservation. The frozen 1.0.0 graph
 and reader content hashes are regression-tested against merged PR #40.
 
+## Recorded document hash
+
+Captions, silence reviews and agent runs pin the SHA-256 of the canonical JSON of the whole stored
+document. That hash takes more than 100 ms for a 30 minute analysis, so it is computed once.
+`media_analyses` has two columns for it (migration `0033`):
+
+| Column                 | Content                                                 | Set by                                           |
+| ---------------------- | ------------------------------------------------------- | ------------------------------------------------ |
+| `document_sha256`      | the pin                                                 | the writer, in the statement that writes the row |
+| `document_text_sha256` | SHA-256 of `document::text`, the exact bytes of the pin | a trigger; a value from a client is ignored      |
+
+- **Reading.** `storedAnalysis` of the Tool SDK hashes the text it received, which takes a few
+  milliseconds, and uses the recorded pin only if that equals `document_text_sha256`. Otherwise it
+  computes the pin from the document. A document that was changed without its hashes, even with the
+  trigger disabled, therefore gets its own pin, and every edit that holds the old one is refused.
+- **Writing.** An unchanged document keeps its hashes; another `document_sha256` for it is refused
+  with SQLSTATE `23514`. A new document without a new hash clears both columns.
+- **Missing hashes.** Both columns are null for a row from before the migration and after a write by a
+  worker of an earlier release. Such a row stays readable with the same pin. The media worker records
+  the hash (`recordMissingHashes`), under the row lock and at most eight rows in each round.
+
+The document, its schema and `revision` are not affected, and the value of the pin is the same as before.
+The trigger does not check that a new `document_sha256` is the canonical hash of its document. That
+rests on the analysis store (`PostgresAnalysis`) being the only code that writes the column.
+
 ## Boundaries and known limitations
 
 The US-202 QA F4 newline discrepancy is fixed minimally in its JSON Schema patterns; generated

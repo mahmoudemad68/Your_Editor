@@ -35,6 +35,8 @@ export { default as subjectTrackV1Schema } from "./subject-track-v1.schema.json"
 export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";
 export { default as editHistoryV1_2Schema } from "./edit-history-v1_2.schema.json";
 
+export { default as assetPackV1Schema } from "./asset-pack-v1.schema.json";
+
 export { default as speechAnalysisSchema } from "./speech-analysis.schema.json";
 
 export { default as mediaAnalysisSchema } from "./media-analysis.schema.json";
@@ -94,3 +96,4 @@ export * from "./analysis-failure-details.js";
 export * from "./agent-run.js";
 export * from "./agent-planning.js";
 export * from "./platform-presets.js";
+export * from "./contact-sheets.js";

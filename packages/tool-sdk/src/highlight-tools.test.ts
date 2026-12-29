@@ -299,7 +299,17 @@ test("a completed analysis without a recognized word is no_transcript from the r
       },
     };
     const reader = new PostgresCaptionEvidence({
-        query: async () => ({ rows: [{ document, duration: durationUs }] }),
+        query: async () => ({
+          rows: [
+            {
+              document: JSON.stringify(document),
+              document_sha256: null,
+              document_text_sha256: null,
+              source_sha256: input.sourceSha256,
+              duration: durationUs,
+            },
+          ],
+        }),
       } as unknown as ConstructorParameters<typeof PostgresCaptionEvidence>[0]),
       analysisSha256 = contentHash(document);
     const evidence = await reader.read(

@@ -34,7 +34,7 @@ export function RunPanel({
     return runId ? (
       <LiveRunDetail key={runId} projectId={projectId} runId={runId} />
     ) : (
-      <LiveRunList projectId={projectId} />
+      <LiveRunList key={projectId} projectId={projectId} />
     );
   const base = `/demo/projects/${encodeURIComponent(projectId)}/runs`;
   return runId ? (

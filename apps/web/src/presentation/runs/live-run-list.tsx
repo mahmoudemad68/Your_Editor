@@ -2,6 +2,7 @@
 
 import { Film, ListChecks, Play, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { CapabilityOutcome } from "../../contracts/capability-outcome";
 import type { RunHistoryEntry, RunHistoryPage } from "../../contracts/history-port";
 import { useMessages } from "../i18n";
 import { Banner } from "../ui/banner";
@@ -19,7 +20,7 @@ import { RunBadge } from "./run-badge";
 import { useRunRequest } from "./use-run-request";
 import { openPath, useStartRun } from "./use-start-run";
 
-/** Pages loaded after `first`. A refresh replaces `first`, which drops them. */
+/** Pages loaded after `first`. A refresh starts again from a new `first`, without them. */
 interface OlderRuns extends RunHistoryPage {
   readonly first: RunHistoryPage;
 }
@@ -39,62 +40,104 @@ export function LiveRunList({
     (signal: AbortSignal) => history.listRuns(projectId, { signal }),
     [history, projectId],
   );
-  const { outcome, reload } = useRunRequest<RunHistoryPage>(load);
+  const [refreshing, setRefreshing] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const hadFocus = useRef(false);
+  const beforeRefresh = useCallback(() => {
+    hadFocus.current = section.current?.contains(document.activeElement) ?? false;
+    setRefreshing(false);
+  }, []);
+  const { outcome, reload } = useRunRequest<RunHistoryPage>(load, undefined, beforeRefresh);
   const { start, starting, error } = useStartRun(projectId, navigate);
   const first = outcome?.kind === "success" ? outcome.data : undefined;
   const [older, setOlder] = useState<OlderRuns>();
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [olderError, setOlderError] = useState<string>();
-  const olderRequest = useRef<AbortController | null>(null);
+  const [olderWanted, setOlderWanted] = useState(false);
+  const [olderFailure, setOlderFailure] = useState<CapabilityOutcome<RunHistoryPage>>();
+  const refreshButton = useRef<HTMLButtonElement>(null);
+  const olderButton = useRef<HTMLButtonElement>(null);
+  const focusAtPress = useRef<Element | null>(null);
   const list = useRef<HTMLUListElement>(null);
   const extra = older && older.first === first ? older : undefined;
   const runs = first && [...first.runs, ...(extra?.runs ?? [])];
   const hasMore = (extra ?? first)?.hasMore ?? false;
-  useEffect(() => () => olderRequest.current?.abort(), [projectId]);
+  const loadingOlder = olderWanted && hasMore;
+
+  // A new first page can remove the focused run or button. Refresh is always there.
+  useLayoutEffect(() => {
+    if (hadFocus.current && document.activeElement === document.body)
+      refreshButton.current?.focus();
+    hadFocus.current = false;
+  }, [outcome]);
 
   // The button can be gone after the last page, so focus goes to the first run that was added.
   const focusIndex = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (focusIndex.current === undefined) return;
-    list.current?.children[focusIndex.current]?.querySelector("a")?.focus();
+    const items = list.current?.children;
+    (items?.[focusIndex.current] ?? items?.[items.length - 1])?.querySelector("a")?.focus();
     focusIndex.current = undefined;
   }, [older]);
 
+  // The error appears above the button and can push it, with its focus, out of view.
+  useLayoutEffect(() => {
+    const button = olderButton.current;
+    if (olderFailure && button && button === document.activeElement)
+      button.scrollIntoView?.({ block: "nearest" });
+  }, [olderFailure, refreshing]);
+
+  // Older runs continue the list on screen. A refresh replaces that list, so the request waits
+  // for the refresh, or is dropped and sent again, and then continues the refreshed list.
+  useEffect(() => {
+    if (!olderWanted || refreshing || !first || !hasMore) return;
+    const shown = [...first.runs, ...(extra?.runs ?? [])];
+    const last = shown.at(-1);
+    if (!last) return;
+    const controller = new AbortController();
+    const land = (result: CapabilityOutcome<RunHistoryPage>) => {
+      if (controller.signal.aborted) return;
+      setOlderWanted(false);
+      if (result.kind === "success") {
+        // The user may have moved on while this loaded. Their focus is then left alone.
+        const active = document.activeElement;
+        if (active === focusAtPress.current || active === document.body)
+          focusIndex.current = shown.length;
+        setOlder({
+          first,
+          runs: [...(extra?.runs ?? []), ...result.data.runs],
+          hasMore: result.data.hasMore,
+        });
+        return;
+      }
+      setOlderFailure(result);
+      // Access may be lost for the whole list. If it is not, the failure shows after the refresh.
+      if (isAccessDenied(result)) {
+        setRefreshing(true);
+        reload();
+      }
+    };
+    void history
+      .listRuns(projectId, { beforeRunId: last.runId, signal: controller.signal })
+      .then(land, () => land({ kind: "error", message: "", retryable: true }));
+    return () => controller.abort();
+    // `reload` is new on every render and only sets state.
+  }, [extra, first, hasMore, history, olderWanted, projectId, refreshing]);
+
   function refresh() {
-    olderRequest.current?.abort();
-    olderRequest.current = null;
-    setLoadingOlder(false);
-    setOlderError(undefined);
+    // A request for older runs outlives a refresh, but not a list that has none to add.
+    if (!hasMore) setOlderWanted(false);
+    setOlderFailure(undefined);
+    setRefreshing(true);
     reload();
   }
 
-  async function loadOlder() {
-    const last = runs?.at(-1);
-    if (!first || !runs || !last || olderRequest.current) return;
-    const controller = new AbortController();
-    olderRequest.current = controller;
-    setLoadingOlder(true);
-    setOlderError(undefined);
-    const result = await history.listRuns(projectId, {
-      beforeRunId: last.runId,
-      signal: controller.signal,
-    });
-    if (controller.signal.aborted) return;
-    olderRequest.current = null;
-    setLoadingOlder(false);
-    if (result.kind === "success") {
-      focusIndex.current = runs.length;
-      setOlder({
-        first,
-        runs: [...(extra?.runs ?? []), ...result.data.runs],
-        hasMore: result.data.hasMore,
-      });
-    } else if (isAccessDenied(result)) refresh();
-    else setOlderError(runRequestError(result, t.language));
+  function loadOlder() {
+    focusAtPress.current = document.activeElement;
+    setOlderFailure(undefined);
+    setOlderWanted(true);
   }
 
   return (
-    <section aria-labelledby="live-runs" className="grid gap-ui-16 pt-ui-8">
+    <section ref={section} aria-labelledby="live-runs" className="grid gap-ui-16 pt-ui-8">
       <header className="flex flex-wrap items-start justify-between gap-ui-12">
         <div className="min-w-0">
           <h2 id="live-runs" className="text-latin-heading-2 font-semibold tracking-tight">
@@ -103,7 +146,7 @@ export function LiveRunList({
           <p className="ui-body mt-ui-8 text-text-secondary">{copy.intro}</p>
         </div>
         <div className="flex flex-wrap gap-ui-8">
-          <Button size="md" icon={<RefreshCw size={16} />} onClick={refresh}>
+          <Button ref={refreshButton} size="md" icon={<RefreshCw size={16} />} onClick={refresh}>
             {copy.refresh}
           </Button>
           {agent.availability.startRun?.available && (
@@ -154,16 +197,31 @@ export function LiveRunList({
           ))}
         </ul>
       )}
-      {olderError && (
-        <Banner role="alert" variant="error" title={copy.olderFailed} description={olderError} />
+      {olderFailure && runs && !refreshing && (
+        <Banner
+          role="alert"
+          variant="error"
+          title={copy.olderFailed}
+          description={runRequestError(olderFailure, t.language)}
+        />
       )}
       {(hasMore || extra) && runs && (
         <div className="flex flex-wrap items-center gap-ui-12">
           {hasMore && (
-            <Button size="md" loading={loadingOlder} onClick={() => void loadOlder()}>
+            <Button
+              size="md"
+              ref={olderButton}
+              className="scroll-my-ui-16"
+              loading={loadingOlder}
+              focusableWhenLoading
+              onClick={loadOlder}
+            >
               {loadingOlder ? copy.olderLoading : copy.older}
             </Button>
           )}
+          <span role="status" className="sr-only">
+            {loadingOlder && copy.olderLoading}
+          </span>
           <p role="status" className="ui-caption text-text-secondary">
             {copy.shown(new Intl.NumberFormat(t.locale).format(runs.length))}
           </p>
