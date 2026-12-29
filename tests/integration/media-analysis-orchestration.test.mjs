@@ -234,6 +234,7 @@ test(
         S3_REGION: services.minio.region,
         EDITAGENT_ASR_MODEL: "tiny",
         EDITAGENT_ASR_MODEL_ROOT: path.join(root, ".local/asr-models"),
+        EDITAGENT_EMBEDDING_MODEL_ROOT: path.join(root, ".local/embedding-models"),
       };
       const store = new PostgresAnalysis(pool);
       await pool.query("UPDATE media_assets SET validation_policy_signature=$2 WHERE id=$1", [
@@ -317,6 +318,7 @@ test(
           REDIS_URL: "redis://redis:6379",
           S3_ENDPOINT: "http://s3:9000",
           EDITAGENT_ASR_MODEL_ROOT: "/app/.venv/share/editagent/asr-models",
+          EDITAGENT_EMBEDDING_MODEL_ROOT: "/app/.venv/share/editagent/embedding-models",
         };
         const args = [
           "run",
@@ -358,6 +360,7 @@ test(
           "S3_REGION",
           "EDITAGENT_ASR_MODEL",
           "EDITAGENT_ASR_MODEL_ROOT",
+          "EDITAGENT_EMBEDDING_MODEL_ROOT",
         ])
           args.push("-e", `${key}=${containerEnv[key]}`);
         args.push("editagent-ai-asr:test");

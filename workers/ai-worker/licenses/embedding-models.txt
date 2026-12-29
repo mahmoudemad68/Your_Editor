@@ -1,0 +1,15 @@
+The image holds two embedding models under the Apache License 2.0 (Apache-2.0.txt).
+Neither file is changed. The pinned revisions and digests are in
+editagent_ai_worker/infrastructure/embedding_model.py.
+
+paraphrase-multilingual-mpnet-base-v2
+  Authors: the sentence-transformers authors
+  Source:  https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2
+  Files:   text.onnx (their quantized ONNX export) and text-tokenizer.json
+
+SigLIP 2 base, patch 16, 224 pixels
+  Authors: Google
+  Source:  https://huggingface.co/google/siglip2-base-patch16-224
+  Export:  https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX
+  Files:   picture.onnx, picture-query.onnx (quantized ONNX exports) and
+           picture-query-tokenizer.json

@@ -31,6 +31,54 @@ export function assertValidationSandbox(): void {
   if (checked.status !== 0 || checked.error !== undefined)
     throw new Error("Required media validation sandbox is unavailable.");
 }
+/**
+ * One FFmpeg run in the native sandbox, which may open only the input and the output. "-" is the
+ * standard output, and its bytes are returned.
+ */
+export async function runSandboxedFfmpeg(
+  args: readonly string[],
+  run: {
+    readonly ffmpeg: string;
+    readonly policy: ValidationPolicy;
+    readonly input: string;
+    readonly output: string;
+  },
+  signal: AbortSignal,
+): Promise<Buffer> {
+  const { policy } = run;
+  try {
+    const { stdout } = await new FfmpegExecutor().execute(args, {
+      executable: await executablePath(run.ffmpeg),
+      signal,
+      timeoutMs: policy.decodeTimeoutMs,
+      processGroup: "supervised",
+      sandbox: {
+        executable: SANDBOX_PATH,
+        prefix: [
+          String(policy.cpuSeconds),
+          String(policy.memoryBytes),
+          String(policy.decodeOutputBytes),
+          run.input,
+          run.output,
+        ],
+        env: { LANG: "C", LC_ALL: "C", OMP_NUM_THREADS: "2", MALLOC_ARENA_MAX: "2" },
+      },
+    });
+    return stdout;
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    if (error instanceof FfmpegError && (error.code === "unavailable" || error.exitCode === 125))
+      throw new Error("Media validation infrastructure unavailable.", { cause: error });
+    if (
+      error instanceof FfmpegError &&
+      (error.exitSignal !== null || [137, 152, 153].includes(error.exitCode ?? 0))
+    )
+      throw new MediaRejected("resource_limit_exceeded");
+    if (error instanceof FfmpegError && (error.code === "timeout" || error.code === "output_limit"))
+      throw new MediaRejected("resource_limit_exceeded");
+    throw new MediaRejected("decode_validation_failed");
+  }
+}
 /** No raw command diagnostics escape this adapter. Kernel sandbox denies network
  * sockets and all opens except staged input/output and trusted ELF libraries. */
 export class SandboxedMediaValidator implements MediaValidator {
@@ -123,46 +171,11 @@ export class SandboxedMediaValidator implements MediaValidator {
     const output = path.join(directory, "decode.mp4");
     try {
       await writeFile(output, "", { mode: 0o600, flag: "wx" });
-      try {
-        await new FfmpegExecutor().execute(
-          buildSandboxDecodeArgs(filePath, output, demuxer, this.content),
-          {
-            executable: await executablePath(this.ffmpeg),
-            signal,
-            timeoutMs: this.policy.decodeTimeoutMs,
-            processGroup: "supervised",
-            sandbox: {
-              executable: SANDBOX_PATH,
-              prefix: [
-                String(this.policy.cpuSeconds),
-                String(this.policy.memoryBytes),
-                String(this.policy.decodeOutputBytes),
-                filePath,
-                output,
-              ],
-              env: { LANG: "C", LC_ALL: "C", OMP_NUM_THREADS: "2", MALLOC_ARENA_MAX: "2" },
-            },
-          },
-        );
-      } catch (error) {
-        if (signal.aborted) throw signal.reason;
-        if (
-          error instanceof FfmpegError &&
-          (error.code === "unavailable" || error.exitCode === 125)
-        )
-          throw new Error("Media validation infrastructure unavailable.", { cause: error });
-        if (
-          error instanceof FfmpegError &&
-          (error.exitSignal !== null || [137, 152, 153].includes(error.exitCode ?? 0))
-        )
-          throw new MediaRejected("resource_limit_exceeded");
-        if (
-          error instanceof FfmpegError &&
-          (error.code === "timeout" || error.code === "output_limit")
-        )
-          throw new MediaRejected("resource_limit_exceeded");
-        throw new MediaRejected("decode_validation_failed");
-      }
+      await runSandboxedFfmpeg(
+        buildSandboxDecodeArgs(filePath, output, demuxer, this.content),
+        { ffmpeg: this.ffmpeg, policy: this.policy, input: filePath, output },
+        signal,
+      );
       if ((await stat(output)).size < 32) throw new MediaRejected("decode_validation_failed");
     } finally {
       await rm(directory, { recursive: true, force: true });
