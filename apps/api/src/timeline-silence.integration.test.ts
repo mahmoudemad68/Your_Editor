@@ -12,7 +12,7 @@ import {
   projectId,
   userId,
 } from "@editagent/domain";
-import type { AnalysisDocument } from "@editagent/analysis-core";
+import { PostgresAnalysis, type AnalysisDocument } from "@editagent/analysis-core";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { TimelineEditor } from "./application/timeline-editor.js";
@@ -258,6 +258,15 @@ test(
         ]);
       // A new analysis after the review makes it stale, although the timeline is the same.
       await saveAnalysis(silenceDocument({ asset: source, words: [[4_200_000, 5_800_000]] }));
+      assert.deepEqual(await code(await post(route, body)), [409, "stale_proposal"]);
+      // The reviewed analysis with its recorded hash gives the same proposal.
+      await saveAnalysis(silenceDocument({ asset: source }));
+      assert.equal(await new PostgresAnalysis(pool).recordMissingHashes(), 1);
+      assert.deepEqual(await (await get(proposalRoute)).json(), proposal);
+      // That hash does not hide a document that was changed behind the trigger.
+      await pool.query("ALTER TABLE media_analyses DISABLE TRIGGER media_analysis_hash_fence");
+      await saveAnalysis(silenceDocument({ asset: source, words: [[4_200_000, 5_800_000]] }));
+      await pool.query("ALTER TABLE media_analyses ENABLE TRIGGER media_analysis_hash_fence");
       assert.deepEqual(await code(await post(route, body)), [409, "stale_proposal"]);
       await saveAnalysis(silenceDocument({ asset: source }));
       assert.equal(await state(), initial.stateSha256);

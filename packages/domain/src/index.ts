@@ -3,6 +3,7 @@ export { instant } from "./kernel/clock.js";
 export type { Instant } from "./kernel/clock.js";
 export {
   agentRunId,
+  assetId,
   brandKitId,
   clipId,
   componentId,
@@ -23,6 +24,7 @@ export {
 } from "./kernel/id.js";
 export type {
   AgentRunId,
+  AssetId,
   BrandKitId,
   ClipId,
   ComponentId,
@@ -49,6 +51,7 @@ export { Component } from "./modules/components/index.js";
 export { Critique } from "./modules/critic/index.js";
 export * from "./modules/editing/index.js";
 export * from "./project-document.js";
+export * from "./creative-memory.js";
 export {
   AccountEmailConflict,
   MAX_ACCESS_ROTATIONS,
@@ -199,6 +202,17 @@ export type {
 } from "./modules/media/index.js";
 
 export * from "./modules/media/media-validation.js";
+export * from "./modules/assets/asset.js";
+export {
+  type AssetLicense,
+  assetLicense,
+  type LicenseKind,
+  requiresAttribution,
+  REFUSED_LICENSE_NAMES,
+  SPDX_LICENSE_IDS,
+  type SpdxLicenseId,
+} from "./modules/assets/asset-license.js";
+export * from "./modules/assets/asset-provider.js";
 export * from "./modules/assets/default-fonts.js";
 export * from "./modules/assets/font.js";
 export * from "./modules/assets/font-selection.js";

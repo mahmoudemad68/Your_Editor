@@ -25,6 +25,7 @@ import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { TimelineCaptions } from "./application/timeline-captions.js";
 import { createApiApplication } from "./create-api-application.js";
 import { longAnalysis } from "./fixtures/long-analysis.js";
+import { analysisRow } from "./fixtures/stored-analysis.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { PostgresCaptionEdits } from "./infrastructure/postgres-caption-edits.js";
@@ -57,7 +58,8 @@ function shortCut(seconds: number): TimelineSnapshot {
 function database(initial: unknown, seconds: number) {
   const snapshot = shortCut(seconds),
     state = {
-      document: initial,
+      analysis: analysisRow(initial),
+      reads: 0,
       row: { snapshot: snapshot as unknown, state_sha256: contentHash(snapshot) },
       receipt: null as Record<string, unknown> | null,
       executed: [] as unknown[],
@@ -65,12 +67,18 @@ function database(initial: unknown, seconds: number) {
   const answer = (sql: string, values: unknown[]): unknown[] => {
     const json = (n: number) => JSON.parse(values[n] as string) as unknown;
     if (sql.includes("SELECT m.role FROM")) return [{ role: "owner" }];
-    if (sql.includes("a.document,m.duration"))
-      return values[2] === SOURCE_SHA
-        ? [{ document: state.document, duration: String(seconds * 1_000_000) }]
+    if (sql.includes("a.document::text")) {
+      state.reads++;
+      return [null, SOURCE_SHA].includes(values[2] as string | null)
+        ? [
+            {
+              ...state.analysis,
+              source_sha256: SOURCE_SHA,
+              duration: String(seconds * 1_000_000),
+            },
+          ]
         : [];
-    if (sql.startsWith("SELECT source_sha256,document"))
-      return [{ document: state.document, source_sha256: SOURCE_SHA }];
+    }
     if (sql.includes("SELECT t.snapshot")) return [state.row];
     if (sql.startsWith("UPDATE editing_timelines")) {
       const at = sql.includes("snapshot=$3") ? 2 : 1;
@@ -184,6 +192,7 @@ test("captions of a 30 minute analysis are pinned, added and undone", async () =
       sourceSha256: SOURCE_SHA,
       analysisSha256: configurationHash(document),
     });
+    assert.equal(api.state.reads, 1);
 
     const pin = source.analysisSha256,
       refused = async (change: object = {}) => {
@@ -202,12 +211,24 @@ test("captions of a 30 minute analysis are pinned, added and undone", async () =
     assert.ok(audio.status === "completed" && transcript.status === "completed");
     audio.data.waveformPeaks!.at(-1)!.maximum += 0.01;
     transcript.data.segments.at(-1)!.words.at(-1)!.text = "other";
-    for (const changed of [louder, reworded]) {
-      api.state.document = changed;
-      await refused();
-      assert.notEqual((await api.source()).body.analysisSha256, pin);
-    }
-    api.state.document = document;
+    for (const changed of [louder, reworded])
+      for (const stored of [
+        analysisRow(changed),
+        // The same change of the stored bytes alone, with the recorded hashes of the pinned document.
+        { ...analysisRow(document), document: JSON.stringify(changed) },
+      ]) {
+        api.state.analysis = stored;
+        await refused();
+        assert.equal((await api.source()).body.analysisSha256, configurationHash(changed));
+      }
+    // An analysis from before migration 0033 has the same pin.
+    api.state.analysis = {
+      ...analysisRow(document),
+      document_sha256: null,
+      document_text_sha256: null,
+    };
+    assert.deepEqual((await api.source()).body, source);
+    api.state.analysis = analysisRow(document);
     const stale = await api.call("", addition("e".repeat(64), pin));
     assert.equal(stale.status, 409);
     assert.deepEqual(api.state.executed, []);
@@ -257,7 +278,7 @@ test("an analysis is pinned the same way on both sides of 1 MiB", async () => {
       // The caption reader has its own copy of the hash, because of the layer rules.
       assert.equal(analysisDocumentHash(document), configurationHash(document));
       // Key order is not content: PostgreSQL returns jsonb keys in its own order.
-      api.state.document = Object.fromEntries(Object.entries(document).reverse());
+      api.state.analysis = analysisRow(Object.fromEntries(Object.entries(document).reverse()));
       const { status, body } = await api.source();
       assert.equal(status, 200);
       assert.equal(body.analysisSha256, configurationHash(document));

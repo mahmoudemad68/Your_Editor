@@ -55,7 +55,7 @@ An accepted duplicate upload is a second analysis request for the asset that alr
 exists. The API records it on `media_analyses` (`reanalysis_requested_by`); the media
 worker answers it, because that process holds the deployed analyzer settings. If every
 result is current, no Job is created and the document, its revision and the hash that
-captions pin stay unchanged. Otherwise only the analyzers whose identity changed get
+captions pin (`media_analyses.document_sha256`) stay unchanged. Otherwise only the analyzers whose identity changed get
 one new generation with the current settings. Changing a version does not reanalyse
 anything by itself; the next request does.
 

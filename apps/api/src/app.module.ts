@@ -6,6 +6,8 @@ import { TimelineCaptions } from "./application/timeline-captions.js";
 import { TimelineCaptionsController } from "./presentation/timeline-captions.controller.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
 import { TimelineSilenceController } from "./presentation/timeline-silence.controller.js";
+import { TimelineVersions } from "./application/timeline-versions.js";
+import { TimelineVersionsController } from "./presentation/timeline-versions.controller.js";
 import { TimelineEditorController } from "./presentation/timeline-editor.controller.js";
 import { TimelineExports } from "./application/timeline-exports.js";
 import { TimelineExportsController } from "./presentation/timeline-exports.controller.js";
@@ -38,6 +40,8 @@ import {
   RenameProject,
 } from "./application/projects.js";
 import { FontRegistry } from "./application/fonts.js";
+import { ProjectCreativeMemory } from "./application/creative-memory.js";
+import { CreativeMemoryController } from "./presentation/creative-memory.controller.js";
 import { FontsController } from "./presentation/fonts.controller.js";
 import { GetMediaDetails } from "./application/media-details.js";
 import { MediaLibrary, type DerivedAssetReader } from "./application/media-library.js";
@@ -75,8 +79,10 @@ import { type SessionTokens } from "./application/session-tokens.js";
 
 export interface ApiComposition {
   readonly fonts?: FontRegistry;
+  readonly creativeMemory?: ProjectCreativeMemory;
   readonly timelineCaptions?: TimelineCaptions;
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
+  readonly timelineVersions?: Pick<TimelineVersions, "list" | "read" | "diff" | "move">;
   readonly agentRuns?: AgentRuns;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
   readonly timelineExports?: Pick<TimelineExports, "start" | "read" | "cancel" | "download">;
@@ -127,10 +133,12 @@ export class AppModule {
         UploadsController,
         MediaController,
         ...(composition.fonts === undefined ? [] : [FontsController]),
+        ...(composition.creativeMemory === undefined ? [] : [CreativeMemoryController]),
         ...(composition.agentRuns === undefined ? [] : [AgentRunsController]),
         ...(composition.editor === undefined ? [] : [TimelineEditorController]),
         ...(composition.timelineCaptions === undefined ? [] : [TimelineCaptionsController]),
         ...(composition.timelineSilence === undefined ? [] : [TimelineSilenceController]),
+        ...(composition.timelineVersions === undefined ? [] : [TimelineVersionsController]),
         ...(composition.timelineExports === undefined ? [] : [TimelineExportsController]),
         ...(composition.analysis === undefined ? [] : [MediaAnalysisController]),
         ...(composition.inspectionJobs === undefined ? [] : [InspectionJobController]),
@@ -142,12 +150,18 @@ export class AppModule {
         ...(composition.fonts === undefined
           ? []
           : [{ provide: FontRegistry, useValue: composition.fonts }]),
+        ...(composition.creativeMemory === undefined
+          ? []
+          : [{ provide: ProjectCreativeMemory, useValue: composition.creativeMemory }]),
         ...(composition.timelineCaptions === undefined
           ? []
           : [{ provide: TimelineCaptions, useValue: composition.timelineCaptions }]),
         ...(composition.timelineSilence === undefined
           ? []
           : [{ provide: TimelineSilence, useValue: composition.timelineSilence }]),
+        ...(composition.timelineVersions === undefined
+          ? []
+          : [{ provide: TimelineVersions, useValue: composition.timelineVersions }]),
         ...(composition.agentRuns === undefined
           ? []
           : [{ provide: AGENT_RUNS, useValue: composition.agentRuns }]),

@@ -198,6 +198,7 @@ test("tools are defined and registered only in reviewed files", () => {
     "packages/tool-sdk/src/font-tools.ts": ["FontRoleTool"],
     "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],
     "packages/tool-sdk/src/infrastructure/isolated-tool.ts": ["IsolatedTool"],
+    "packages/tool-sdk/src/memory-tool.ts": ["RecordStyleTool"],
     "packages/tool-sdk/src/reframe-tool.ts": ["ReframeTool"],
     "packages/tool-sdk/src/zoom-tool.ts": ["ZoomTool"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["MediaEditingTool"],
@@ -214,6 +215,7 @@ test("tools are defined and registered only in reviewed files", () => {
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/font-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/highlight-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/memory-tool.ts": ["registry.register"],
     "packages/tool-sdk/src/reframe-tool.ts": ["registry.register"],
     "packages/tool-sdk/src/zoom-tool.ts": ["registry.register"],
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["registry.register"],
@@ -444,8 +446,31 @@ test("reviewed silence removal is reachable only through the authenticated API",
       .filter((file) => !file.startsWith("apps/web/")),
     [
       "apps/api/src/infrastructure/postgres-silence-edits.ts",
+      // US-417: undo, redo and restore over the creator's own edit, which update its receipt.
+      "apps/api/src/infrastructure/postgres-timeline-versions.ts",
       "apps/api/src/presentation/timeline-silence.controller.ts",
     ],
+  );
+});
+
+test("undo, redo and restore are reachable only through the authenticated API", () => {
+  // US-417: they can bring back a confirmed silence removal, so no agent run may reach them either.
+  assert.deepEqual(
+    filesThatMention(production, "TimelineVersions", "PostgresTimelineVersions", "restoreCommand"),
+    [
+      "apps/api/src/app.module.ts",
+      "apps/api/src/application/timeline-versions.ts",
+      "apps/api/src/infrastructure/postgres-timeline-versions.ts",
+      "apps/api/src/main.ts",
+      "apps/api/src/presentation/timeline-versions.controller.ts",
+      "packages/domain/src/modules/editing/commands.ts",
+    ],
+  );
+  assert.deepEqual(
+    production
+      .filter(({ source }) => /editing_timeline_versions/.test(source))
+      .map(({ file }) => file),
+    ["apps/api/src/infrastructure/postgres-timeline-versions.ts"],
   );
 });
 

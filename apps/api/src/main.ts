@@ -46,14 +46,18 @@ import { TimelineCaptions } from "./application/timeline-captions.js";
 import { PostgresCaptionEdits } from "./infrastructure/postgres-caption-edits.js";
 import { PostgresSilenceEdits } from "./infrastructure/postgres-silence-edits.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
+import { TimelineVersions } from "./application/timeline-versions.js";
+import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { TimelineExports } from "./application/timeline-exports.js";
 import { GetMediaDetails } from "./application/media-details.js";
+import { ProjectCreativeMemory } from "./application/creative-memory.js";
 import { FontRegistry } from "./application/fonts.js";
 import {
   bundledFonts,
   NodeFontIdGenerator,
   ThreadFontInspector,
 } from "./infrastructure/font-inspector.js";
+import { PostgresCreativeMemories } from "./infrastructure/postgres-creative-memories.js";
 import { PostgresFontRepository } from "./infrastructure/postgres-font-repository.js";
 
 export async function bootstrap(): Promise<void> {
@@ -143,10 +147,12 @@ export async function bootstrap(): Promise<void> {
       clock,
       config.objectStorage.presignTtlSeconds,
     ),
+    creativeMemory: new ProjectCreativeMemory(projects, new PostgresCreativeMemories(pool)),
     timelineCaptions: new TimelineCaptions(new PostgresCaptionEdits(pool)),
     timelineSilence: new TimelineSilence(projects, timelines, new PostgresSilenceEdits(pool), () =>
       createUuidV7(Date.now(), randomBytes(10)),
     ),
+    timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool)),
     agentRuns: new PostgresAgentRuns(pool),
     editor,
     timelineExports: new TimelineExports(projects, editor, renders, objects, (key, ttl) =>

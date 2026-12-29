@@ -330,6 +330,9 @@ export class QueueToolDispatcher implements RemoteToolDispatcher {
           throw new ToolError("cleanup_unconfirmed");
         return;
       }
+      // An attempt that was Running at the first fence can still settle as Retrying, for example when
+      // the Job timeout beats this deadline. Only the queue would redeliver it, so fence it here too.
+      if (job.status === "Retrying") await this.calls.fence(id);
       await delay(25);
     }
     throw new ToolError("cleanup_unconfirmed");

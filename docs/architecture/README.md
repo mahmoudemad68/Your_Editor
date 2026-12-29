@@ -101,7 +101,7 @@ The enforceable rules, with the dependency-cruiser and import-linter names, are 
 
 ## Ports and adapters
 
-Ports are inner interfaces. Adapters are outer implementations. The catalogue covers `IObjectStorage`, `IJobQueue`, the repository ports, `IChatModel` and the other model ports, the perception ports, `IMediaProbe` / `IMediaCommandBuilder` / `IMediaProcessor`, `IRenderStrategy`, and the future `ISandbox` and `IAssetProvider` ports. See [ports-and-adapters.md](ports-and-adapters.md).
+Ports are inner interfaces. Adapters are outer implementations. The catalogue covers `IObjectStorage`, `IJobQueue`, the repository ports, `IChatModel` and the other model ports, the perception ports, `IMediaProbe` / `IMediaCommandBuilder` / `IMediaProcessor`, `IRenderStrategy`, `IAssetProvider`, and the future `ISandbox` port. See [ports-and-adapters.md](ports-and-adapters.md).
 
 Recording a port here does not implement it. Redis, PostgreSQL, MinIO, LLM SDKs, FFmpeg, and Remotion are not wired in this slice.
 

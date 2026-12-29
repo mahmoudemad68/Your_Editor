@@ -15,3 +15,4 @@ export * from "./zoom-plan.js";
 export * from "./range-removal.js";
 export * from "./range-removal-command.js";
 export * from "./audio-mix.js";
+export * from "./timeline-diff.js";
