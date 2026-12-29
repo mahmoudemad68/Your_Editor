@@ -2,7 +2,7 @@
 
 US-311. `editing.add-zoom` adds one zoom to a picture clip. The zoom is planned once, stored on the timeline with the requested intensity, and shown by the Remotion renderer. It detects nothing: it reads a persisted [subject track](subject-track.md) when the call names one.
 
-**Nothing produces a subject track yet** (US-207). Until it exists, a caller can only zoom at a point or at the center of the frame, and nothing then checks where a face is.
+**Nothing produces a subject track yet.** [Face tracks](face-tracking.md) exist, but nothing turns one into a subject track. Until something does, a caller can only zoom at a point or at the center of the frame, and nothing then checks where a face is.
 
 ## One zoom
 

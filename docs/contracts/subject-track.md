@@ -2,7 +2,7 @@
 
 US-310. A subject track says where one subject is in a source video. `editing.reframe-video` turns it into a crop path, stores the path on the timeline, and the Remotion renderer shows it.
 
-**Nothing produces a subject track yet.** Face detection and tracking is US-207. Until it exists, a caller can only reframe without a subject, and no result on real faces has been measured.
+**Nothing produces a subject track yet.** [Face tracks](face-tracking.md) (US-207) are in the media analysis, but nobody chooses the subject among them and no `SubjectTrackReader` exists. Until then a caller can only reframe without a subject, and no crop path has been measured on real faces.
 
 ## Subject track 1.0.0
 
@@ -25,7 +25,7 @@ Times are integer microseconds in source time, as canonical decimal strings (ADR
 
 The content is untrusted. Unknown fields, numbers that are not finite, boxes outside the picture, unordered times and documents above a limit are rejected as a whole.
 
-### What US-207 has to provide
+### What a producer has to provide
 
 - One track with one chosen subject for each source. Choosing the speaker among several faces is not part of reframing.
 - Boxes clipped to the picture, in display orientation. `FaceAnalysis` in the media analysis has normalized boxes; multiply them by the display size.
