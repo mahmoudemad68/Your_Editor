@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TimelineSnapshot } from "@editagent/domain";
-import { previewCompositionProps, previewFontIds, previewSources } from "./index.js";
+import {
+  previewCompositionProps,
+  previewFontIds,
+  previewSources,
+  sourceStartFrame,
+} from "./index.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 type Clip = TimelineSnapshot["tracks"][number]["clips"][number];
@@ -61,6 +66,69 @@ test("the preview asks only for the pictures its timeline uses", () => {
   const still = timeline();
   still.tracks[0]!.clips[0]!.sourceId = id(5);
   assert.deepEqual(previewSources(still), [{ id: id(5), kind: "image" }]);
+});
+
+/** What a browser shows: it cuts the time to whole microseconds and never rounds up. */
+const browserFrame = (seconds: number, start: (frame: number) => number) => {
+  const time = Math.floor(seconds * 1e6);
+  let shown = 0;
+  while (Math.round(start(shown + 1) * 1e6) <= time) shown += 1;
+  return shown;
+};
+
+test("every frame after a trim to a frame boundary reads that source frame", () => {
+  const rate = { numerator: 30, denominator: 1 };
+  for (const [offsetUs, first] of [
+    [0, 0],
+    [666667, 20],
+    [1833333, 55],
+  ] as const) {
+    const start = sourceStartFrame({ sourceOffsetFrames: (offsetUs * 30) / 1e6 }, 0, rate);
+    for (let frame = 0; frame < 90; frame += 1)
+      assert.equal(
+        browserFrame((start + frame) / 30, (n) => n / 30),
+        first + frame,
+      );
+  }
+  // A position between two boundaries still shows the frame that contains it.
+  assert.equal(
+    browserFrame(sourceStartFrame({ sourceOffsetFrames: 20.9 }, 0, rate) / 30, (n) => n / 30),
+    20,
+  );
+});
+
+test("a 30 fps proxy shows the source frame that the render shows, at every pair of rates", () => {
+  const rates = [
+    [24, 1],
+    [24000, 1001],
+    [25, 1],
+    [30000, 1001],
+    [30, 1],
+  ] as const;
+  for (const [numerator, denominator] of [...rates, [60, 1] as const])
+    for (const [sourceNumerator, sourceDenominator] of rates) {
+      const rate = { numerator, denominator },
+        fps = numerator / denominator,
+        sourceFps = sourceNumerator / sourceDenominator,
+        proxy = {
+          name: "proxy",
+          sourceFrameRate: { numerator: sourceNumerator, denominator: sourceDenominator },
+        };
+      // FFmpeg's `fps=30:round=near` puts source frame `n` on this proxy frame.
+      const proxyStart = (n: number) => Math.round((n * 30) / sourceFps + 1e-9) / 30;
+      for (const offset of [0, 7, 7.4])
+        for (let frame = 0; frame < 600; frame += 1) {
+          const clip = { sourceOffsetFrames: offset },
+            at = sourceStartFrame(clip, frame, rate, proxy) + frame,
+            render = sourceStartFrame(clip, frame, rate) + frame;
+          assert.ok(at >= 0);
+          assert.equal(
+            browserFrame(at / fps, proxyStart),
+            Math.floor((render / fps) * sourceFps),
+            `${sourceFps} in ${fps}, frame ${frame}`,
+          );
+        }
+    }
 });
 
 test("the preview is silent and names every asset by its source id", () => {

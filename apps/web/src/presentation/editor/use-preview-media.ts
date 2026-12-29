@@ -10,8 +10,10 @@ export type PreviewMediaState =
   | { status: "unavailable" }
   /** `message` is the media route's own error code; null when the browser could not play a link. */
   | { status: "error"; message: string | null }
-  | { status: "ready"; urls: ReadonlyMap<string, string> };
+  | { status: "ready"; urls: ReadonlyMap<string, string>; frameRates: FrameRates };
 
+/** Constant rate of a video's original, by source id. A proxy has its own rate. */
+export type FrameRates = ReadonlyMap<string, { numerator: number; denominator: number }>;
 export interface PreviewSource {
   readonly id: string;
   readonly kind: string;
@@ -87,14 +89,20 @@ export function usePreviewMedia({
       ([results, files]) => {
         if (signal.aborted) return;
         const urls = new Map<string, string>();
+        const frameRates = new Map<string, { numerator: number; denominator: number }>();
         let lifetime = Infinity;
         for (const [index, result] of results.entries()) {
           if (!result.ok) return setState({ status: "error", message: result.message });
           const { id, kind } = pictures[index]!;
-          const { image, proxy, expiresInSeconds } = result.data;
+          const { image, proxy, frameRate, expiresInSeconds } = result.data;
           const picture = kind === "image" ? image : proxy;
           if (!picture?.available || !picture.url) return setState({ status: "unavailable" });
           urls.set(id, picture.url);
+          if (frameRate)
+            frameRates.set(id, {
+              numerator: Number(frameRate.numerator),
+              denominator: Number(frameRate.denominator),
+            });
           lifetime = Math.min(lifetime, expiresInSeconds);
         }
         for (const [index, file] of files.entries()) {
@@ -103,7 +111,7 @@ export function usePreviewMedia({
           lifetime = Math.min(lifetime, file.data.expiresInSeconds);
         }
         replacing.current = false;
-        setState({ status: "ready", urls });
+        setState({ status: "ready", urls, frameRates });
         if (Number.isFinite(lifetime))
           timer = setTimeout(
             () => setExpiring(true),

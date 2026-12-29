@@ -18,7 +18,11 @@ import type {
   TextFaces,
   TimelineInput,
 } from "../application/ports.js";
-import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
+import {
+  sourceStartFrame,
+  type MappedClip,
+  type TimelinePlan,
+} from "../application/timeline-mapping.js";
 import { pictureLayout, zoomTransform, type ObjectFit } from "../application/picture-layout.js";
 import type { ReframeV1, ZoomV1 } from "@editagent/domain";
 export interface TimelineCompositionProps extends Record<string, unknown> {
@@ -85,7 +89,7 @@ const Zoomed: React.FC<{
     </AbsoluteFill>
   </AbsoluteFill>
 );
-function content(m: MappedClip, p: TimelineCompositionProps, url: MediaSource) {
+function content(m: MappedClip, frame: number, p: TimelineCompositionProps, url: MediaSource) {
   const c = m.clip;
   if (c.kind === "caption")
     return (
@@ -160,12 +164,14 @@ function content(m: MappedClip, p: TimelineCompositionProps, url: MediaSource) {
       <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />
     ));
   return picture((objectFit) => (
-    <OffthreadVideo
-      src={a.proxy ? url(a.proxy.name) : src}
-      trimBefore={m.sourceOffsetFrames}
-      muted
-      style={{ width: "100%", height: "100%", objectFit }}
-    />
+    // What `trimBefore` does, but that refuses a start before the file.
+    <Sequence layout="none" from={-sourceStartFrame(m, frame, p.plan.timing.frameRate, a.proxy)}>
+      <OffthreadVideo
+        src={a.proxy ? url(a.proxy.name) : src}
+        muted
+        style={{ width: "100%", height: "100%", objectFit }}
+      />
+    </Sequence>
   ));
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
@@ -179,9 +185,9 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
   return (
     <AbsoluteFill style={{ opacity: m.opacity * alpha }}>
       {hold ? (
-        <Freeze frame={m.durationInFrames - 1}>{content(m, p, url)}</Freeze>
+        <Freeze frame={m.durationInFrames - 1}>{content(m, m.durationInFrames - 1, p, url)}</Freeze>
       ) : (
-        content(m, p, url)
+        content(m, f, p, url)
       )}
     </AbsoluteFill>
   );

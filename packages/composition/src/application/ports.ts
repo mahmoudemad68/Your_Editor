@@ -45,13 +45,18 @@ export interface TimelineInput {
   };
 }
 export type RenderInput = FixtureInput | TimelineInput;
+/** Silent US-128 picture proxy of a source. */
+export interface CompositionProxy {
+  readonly name: string;
+  /** Constant rate of the original. Absent when it is variable or the host does not know it. */
+  readonly sourceFrameRate?: { readonly numerator: number; readonly denominator: number };
+}
 /** What the composition needs to know about one source. The media source turns names into URLs. */
 export interface CompositionAsset {
   readonly sourceId: string;
   readonly kind: SourceSnapshot["kind"];
   readonly name: string;
-  /** Silent US-128 picture proxy of the same source. */
-  readonly proxy?: { readonly name: string };
+  readonly proxy?: CompositionProxy;
 }
 /** One font file and the characters that it draws. The media source turns its name into a URL. */
 export interface TextFace {

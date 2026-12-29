@@ -149,16 +149,27 @@ export function CompositionPreview({
     playing,
   });
 
+  // The exact source frame matters at rest. In motion a clip keeps one offset, so the Player does
+  // not lay out its sequences anew at every frame.
+  const frameRates = links.status === "ready" && !playing ? links.frameRates : null;
   const inputProps = useMemo((): TimelineCompositionProps | null => {
     if (!composition) return null;
-    const { props } = composition;
+    const props = {
+      ...composition.props,
+      assets: composition.props.assets.map((asset) => {
+        const sourceFrameRate = frameRates?.get(asset.sourceId);
+        return asset.proxy && sourceFrameRate
+          ? { ...asset, proxy: { ...asset.proxy, sourceFrameRate } }
+          : asset;
+      }),
+    };
     if (!captionsHidden) return props;
     const { captionsV1: _hidden, ...plan } = props.plan;
     return {
       ...props,
       plan: { ...plan, clips: plan.clips.filter((mapped) => mapped.clip.kind !== "caption") },
     };
-  }, [composition, captionsHidden]);
+  }, [composition, captionsHidden, frameRates]);
   // A new version can need a link that is still on its way.
   const linked =
     composition !== null &&
