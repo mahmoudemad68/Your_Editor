@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { addAbortSignal, Readable } from "node:stream";
 import {
   CreateBucketCommand,
   CreateMultipartUploadCommand,
@@ -16,13 +17,14 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   contentSha256,
-  type IObjectStorage,
   type StoragePart,
   type ObjectStat,
   type PresignedGet,
   type PresignedPut,
   type PresignPutRequest,
 } from "@editagent/domain";
+import type { FontObjectStorage } from "../application/fonts.js";
+import { UploadObjectMismatch } from "../application/upload-errors.js";
 
 export interface S3ObjectStorageConfig {
   readonly endpoint: string;
@@ -37,7 +39,7 @@ export interface S3ObjectStorageConfig {
  * S3-compatible adapter. API calls use the internal endpoint.
  * Presigned browser URLs use the public endpoint. The bucket stays private.
  */
-export class S3ObjectStorage implements IObjectStorage {
+export class S3ObjectStorage implements FontObjectStorage {
   private readonly bucket: string;
   private readonly internal: S3Client;
   private readonly publicClient: S3Client;
@@ -85,6 +87,40 @@ export class S3ObjectStorage implements IObjectStorage {
     return response.Body.transformToByteArray();
   }
 
+  async readFontUpload(
+    key: string,
+    byteSize: number,
+    mimeType: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null> {
+    try {
+      const response = await this.internal.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+        { abortSignal: signal },
+      );
+      const stream = response.Body;
+      if (!(stream instanceof Readable)) throw new Error("Object body is missing.");
+      try {
+        if (response.ContentLength !== byteSize || response.ContentType !== mimeType)
+          throw new UploadObjectMismatch();
+        const bytes = new Uint8Array(byteSize);
+        let offset = 0;
+        for await (const chunk of addAbortSignal(signal, stream) as AsyncIterable<Uint8Array>) {
+          if (chunk.byteLength > byteSize - offset) throw new UploadObjectMismatch();
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        if (offset !== byteSize) throw new UploadObjectMismatch();
+        return bytes;
+      } finally {
+        stream.destroy();
+      }
+    } catch (error) {
+      if (isMissingObject(error)) return null;
+      throw error;
+    }
+  }
+
   async presignPut(request: PresignPutRequest): Promise<PresignedPut> {
     const checksum = sha256HexToBase64(request.checksumSha256Hex);
     const command = new PutObjectCommand({
@@ -93,10 +129,11 @@ export class S3ObjectStorage implements IObjectStorage {
       ContentType: request.contentType,
       ChecksumSHA256: checksum,
       ...(request.onlyIfAbsent ? { IfNoneMatch: "*" } : {}),
+      ...(request.byteSize === undefined ? {} : { ContentLength: request.byteSize }),
     });
     const url = await getSignedUrl(this.publicClient, command, {
       expiresIn: request.expiresInSeconds,
-      signableHeaders: new Set(["content-type", "if-none-match"]),
+      signableHeaders: new Set(["content-type", "if-none-match", "content-length"]),
       unhoistableHeaders: new Set(["x-amz-checksum-sha256"]),
     });
     const requiredHeaders: Record<string, string> = {

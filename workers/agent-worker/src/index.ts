@@ -15,6 +15,8 @@ export async function main(): Promise<void> {
   const logger = createServiceLogger("agent-worker");
   const pool = new Pool({
     connectionString: config.databaseUrl,
+    // The least that AGENT_RUN_CONCURRENCY needs; see checkedRunConcurrency.
+    max: 10,
     connectionTimeoutMillis: 1000,
     query_timeout: 2000,
   });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { proxyMediaAnalysis } from "./analysis-proxy";
 import { proxyEditor } from "./editor-proxy";
-import { proxyInspectionJob, proxyJobEvents } from "./job-proxy";
+import { proxyDerivationJob, proxyInspectionJob, proxyJobEvents } from "./job-proxy";
 import { proxyMultipart } from "./multipart-proxy";
 import {
   beginUpload,
@@ -85,6 +85,8 @@ test("editor, analysis, job and multipart proxies reject demo identifiers before
     assert.equal((await proxyMediaAnalysis(get, LIVE, demo, fetchSpy)).status, 400);
     assert.equal((await proxyInspectionJob(get, demo, LIVE, false, fetchSpy)).status, 400);
     assert.equal((await proxyInspectionJob(get, LIVE, demo, true, fetchSpy)).status, 400);
+    assert.equal((await proxyDerivationJob(get, demo, LIVE, false, fetchSpy)).status, 400);
+    assert.equal((await proxyDerivationJob(get, LIVE, demo, true, fetchSpy)).status, 400);
     assert.equal((await proxyJobEvents(get, demo, fetchSpy)).status, 400);
     assert.deepEqual(await proxyMultipart(get, demo, [LIVE]), {
       ok: false,

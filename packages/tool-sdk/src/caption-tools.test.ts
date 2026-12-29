@@ -6,6 +6,7 @@ import {
   Track,
   frameRate,
   DEFAULT_CAPTION_STYLE,
+  DomainError,
   applyCommand,
   serializeCommand,
 } from "@editagent/domain";
@@ -13,8 +14,10 @@ import { ToolRegistry } from "./registry.js";
 import { ToolExecutor, type ToolAuthority } from "./executor.js";
 import { ToolError, contentHash } from "./validation.js";
 import {
+  captionRules,
   captionToolManifests,
   registerCaptionTools,
+  timedCaptionCommand,
   type CaptionEvidenceReader,
 } from "./caption-tools.js";
 import { MemoryAudit, ids } from "./test-support.js";
@@ -247,4 +250,118 @@ test("instruction-like transcript words remain literal data, never execution aut
   assert.equal(command.payload.caption.createdBy, ids.owner);
   assert.equal(result.record.toolName, "editing.add-caption");
   assert.equal(s.timeline().captionsV1.length, 0);
+});
+
+/** The style of a short-form run on a vertical frame. */
+const VERTICAL = { ...DEFAULT_CAPTION_STYLE, fontSize: 36, preset: "vertical" as const };
+/** Speech of the given length in a 1080x1920 cut that keeps the given ranges of the source. */
+function longSource(minutes: number, kept: readonly (readonly [number, number])[]) {
+  const durationUs = String(minutes * 60_000_000),
+    us = (seconds: number) => String(seconds * 1_000_000);
+  let at = 0;
+  const clips = kept.map(([from, to], n) => {
+    const start = at;
+    at += to - from;
+    return new Clip(id(700 + n), ids.track, us(from), us(to), {
+      sourceId: ids.tool,
+      timelineStartUs: us(start),
+    });
+  });
+  const timeline = new Timeline(ids.timeline, ids.project, "0", {
+    composition: {
+      width: 1080,
+      height: 1920,
+      frameRate: frameRate(25n, 1n),
+      durationUs: BigInt(us(at)),
+    },
+    sources: [{ id: ids.tool, kind: "video", durationUs }],
+    tracks: [new Track(ids.track, ids.timeline, "video", clips)],
+  });
+  const words = Array.from({ length: minutes * 60 * 2 }, (_, n) => ({
+    text: `word${n}`,
+    startUs: String(n * 500_000),
+    endUs: String(n * 500_000 + 450_000),
+    confidence: 0.9,
+  }));
+  const request = {
+    commandId: id(800),
+    createdBy: ids.owner,
+    assetId: ids.tool,
+    sourceSha256: input.sourceSha256,
+    documentSha256: input.analysisSha256,
+    style: VERTICAL,
+    evidence: { version: "1.2.0" as const, durationUs, words },
+  };
+  const texts = (command: ReturnType<typeof timedCaptionCommand>) => {
+    assert.equal(command.type, "AddTimedCaption");
+    if (command.type !== "AddTimedCaption") throw new Error("fixture_invalid");
+    return command.payload.caption.blocks.flatMap((b) => b.lines.flat().map((w) => w.text));
+  };
+  return { timeline, words, request, texts };
+}
+test("a source longer than one caption command holds still gets the captions of its cut", () => {
+  // One minute fits as a whole, so a later edit can bring back any part of it.
+  const short = longSource(1, [[10, 20]]);
+  assert.equal(
+    short.texts(timedCaptionCommand(short.timeline, short.request)).length,
+    short.words.length,
+  );
+  for (const minutes of [6, 30]) {
+    const long = longSource(minutes, [
+        [100, 120],
+        [200, 225],
+      ]),
+      command = timedCaptionCommand(long.timeline, long.request);
+    assert.ok(serializeCommand(command).length <= 65_536);
+    assert.deepEqual(
+      long.texts(command),
+      long.words
+        .filter((_, n) => (n >= 200 && n < 240) || (n >= 400 && n < 450))
+        .map((w) => w.text),
+    );
+    assert.equal(applyCommand(long.timeline, command).timeline.captionsV1.length, 1);
+    assert.equal(
+      serializeCommand(timedCaptionCommand(long.timeline, long.request)),
+      serializeCommand(command),
+    );
+  }
+});
+test("speech that cannot be read outside the cut does not cost the captions of the cut", () => {
+  const { timeline, words, request, texts } = longSource(1, [[10, 20]]),
+    unreadable = words.map((w, n) => (n === 90 ? { ...w, text: "x".repeat(80) } : w));
+  assert.equal(
+    texts(
+      timedCaptionCommand(timeline, {
+        ...request,
+        evidence: { ...request.evidence, words: unreadable },
+      }),
+    ).length,
+    20,
+  );
+  // Inside the cut it is still an error: the words may not be dropped in silence.
+  const inside = words.map((w, n) => (n === 25 ? { ...w, text: "x".repeat(80) } : w));
+  assert.throws(
+    () =>
+      timedCaptionCommand(timeline, {
+        ...request,
+        evidence: { ...request.evidence, words: inside },
+      }),
+    DomainError,
+  );
+});
+test("a word too wide for a vertical frame is split over the captions", () => {
+  const { timeline, words, request, texts } = longSource(1, [[0, 60]]),
+    { maxCharacters } = captionRules(1080, 1920, VERTICAL),
+    long = "Donaudampfschifffahrtsgesellschaft",
+    spoken = [
+      ...words.slice(0, 4),
+      { text: long, startUs: "2000000", endUs: "4000000", confidence: 0.9 },
+      ...words.slice(8),
+    ];
+  assert.ok(long.length > maxCharacters);
+  const shown = texts(
+    timedCaptionCommand(timeline, { ...request, evidence: { ...request.evidence, words: spoken } }),
+  );
+  assert.ok(shown.every((t) => t.length <= maxCharacters));
+  assert.equal(shown.join(""), spoken.map((w) => w.text).join(""));
 });

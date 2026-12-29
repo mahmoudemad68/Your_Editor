@@ -3,7 +3,11 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { ConfigurationError, loadAgentWorkerConfig, loadControlledReplayConfig } from "./config.js";
-import { AgentError, assertControlledReplayPermit } from "@editagent/agent-core";
+import {
+  AGENT_RENDER_BUDGET_MS,
+  AgentError,
+  assertControlledReplayPermit,
+} from "@editagent/agent-core";
 
 const databaseUrl = "postgresql://editagent:editagent-dev-password@postgres:5432/editagent";
 const redisUrl = "redis://redis:6379/0";
@@ -29,6 +33,29 @@ test("controlled replay configuration is explicit, non-production and cannot be 
   ])
     assert.throws(() => loadControlledReplayConfig({ ...env, ...change }), AgentError);
   assert.throws(() => loadControlledReplayConfig({ ...env, DATABASE_URL: "" }), ConfigurationError);
+});
+
+test("the render budget is 15 minutes, can be configured and refuses any other value", () => {
+  const load = (EDITAGENT_AGENT_RENDER_BUDGET_MS?: string) =>
+    loadControlledReplayConfig({
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: redisUrl,
+      NODE_ENV: "test",
+      EDITAGENT_RUNTIME: "development",
+      EDITAGENT_REPLAY_QUALIFICATION: "isolated-v1",
+      EDITAGENT_AGENT_RENDER_BUDGET_MS,
+    }).renderBudgetMs;
+  assert.equal(AGENT_RENDER_BUDGET_MS, 900_000);
+  assert.deepEqual([load(), load(" "), load("600000")], [900_000, 900_000, 600_000]);
+  assert.deepEqual([load("1000"), load("3600000")], [1000, 3_600_000]);
+  for (const value of ["0", "999", "3600001", "15m", "-1000", "1e6", "1000.5", "Infinity"])
+    assert.throws(
+      () => load(value),
+      (error: unknown) =>
+        error instanceof ConfigurationError &&
+        error.message.includes("EDITAGENT_AGENT_RENDER_BUDGET_MS"),
+      value,
+    );
 });
 
 test("agent-worker configuration fails when DATABASE_URL is missing", () => {

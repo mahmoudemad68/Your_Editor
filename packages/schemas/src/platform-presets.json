@@ -1,0 +1,60 @@
+{
+  "schemaVersion": "1.0.0",
+  "presets": [
+    {
+      "id": "tiktok",
+      "names": ["TikTok", "تيك توك"],
+      "width": 1080,
+      "height": 1920,
+      "aspect": "9:16",
+      "maxDurationUs": "60000000",
+      "defaultDurationUs": "30000000",
+      "safeZonePermille": { "left": 60, "right": 180, "top": 100, "bottom": 220 },
+      "loudness": { "integratedLufs": -14, "toleranceLu": 1, "maxTruePeakDbtp": -1.5 }
+    },
+    {
+      "id": "reels",
+      "names": ["Instagram Reel", "Reels", "ريلز"],
+      "width": 1080,
+      "height": 1920,
+      "aspect": "9:16",
+      "maxDurationUs": "90000000",
+      "defaultDurationUs": "30000000",
+      "safeZonePermille": { "left": 60, "right": 140, "top": 140, "bottom": 220 },
+      "loudness": { "integratedLufs": -14, "toleranceLu": 1, "maxTruePeakDbtp": -1.5 }
+    },
+    {
+      "id": "shorts",
+      "names": ["YouTube Short", "Shorts", "شورتس"],
+      "width": 1080,
+      "height": 1920,
+      "aspect": "9:16",
+      "maxDurationUs": "60000000",
+      "defaultDurationUs": "30000000",
+      "safeZonePermille": { "left": 60, "right": 120, "top": 120, "bottom": 200 },
+      "loudness": { "integratedLufs": -14, "toleranceLu": 1, "maxTruePeakDbtp": -1.5 }
+    },
+    {
+      "id": "square",
+      "names": ["Square video", "فيديو مربع"],
+      "width": 1080,
+      "height": 1080,
+      "aspect": "1:1",
+      "maxDurationUs": "600000000",
+      "defaultDurationUs": "30000000",
+      "safeZonePermille": { "left": 80, "right": 80, "top": 80, "bottom": 160 },
+      "loudness": { "integratedLufs": -14, "toleranceLu": 1, "maxTruePeakDbtp": -1.5 }
+    },
+    {
+      "id": "landscape",
+      "names": ["Landscape video", "Widescreen", "فيديو أفقي"],
+      "width": 1920,
+      "height": 1080,
+      "aspect": "16:9",
+      "maxDurationUs": "600000000",
+      "defaultDurationUs": "30000000",
+      "safeZonePermille": { "left": 60, "right": 60, "top": 80, "bottom": 140 },
+      "loudness": { "integratedLufs": -14, "toleranceLu": 1, "maxTruePeakDbtp": -1.5 }
+    }
+  ]
+}

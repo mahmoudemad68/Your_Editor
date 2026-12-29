@@ -1,7 +1,19 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
 import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
-import { type ToolExecutor, ToolError, type ToolCall } from "@editagent/tool-sdk";
-import { AgentError, AGENT_QUEUE, AGENT_JOB_TYPE, AGENT_DEADLINE_MS } from "./contracts.js";
+import {
+  type MemoryDeviation,
+  type ToolExecutor,
+  ToolError,
+  type ToolCall,
+} from "@editagent/tool-sdk";
+import {
+  AgentError,
+  AGENT_QUEUE,
+  AGENT_JOB_TYPE,
+  AGENT_JOB_TIMEOUT_MS,
+  AGENT_RUN_CONCURRENCY,
+  checkedRunConcurrency,
+} from "./contracts.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
 /** No model, prompt, scripted plan, tool input or executable module is accepted
@@ -35,7 +47,7 @@ export async function runInfrastructure(
 }
 /** Shared guarded primitive for controlled ToolExecutor conformance harnesses.
  * The agent loop passes a RunToolGuard, never a bare ToolExecutor.
- * Only registered trim/split proposals are supported; no arbitrary external effects.
+ * Only registered timeline proposals are supported; no arbitrary external effects.
  * A started intent without an atomic checkpoint is never executed a second time. */
 export async function executeAgentTool(
   runs: PostgresAgentRuns,
@@ -44,6 +56,8 @@ export async function executeAgentTool(
   call: ToolCall,
   signal: AbortSignal,
   recoverConfirmedRejection = false,
+  /** Where a committed step leaves the remembered style of the project (US-409). */
+  onDeviations?: (deviations: readonly MemoryDeviation[]) => void,
 ): Promise<boolean> {
   const run = await runs.workerView(lease);
   if (
@@ -75,6 +89,7 @@ export async function executeAgentTool(
       durationMs: result.record.durationMs ?? 0,
       costMicros: result.record.costMicros,
     });
+    if (result.warnings.length) onDeviations?.(result.warnings);
     return true;
   } catch (error) {
     if (error instanceof ToolError) {
@@ -86,6 +101,25 @@ export async function executeAgentTool(
     throw error;
   } finally {
     clearInterval(timer);
+  }
+}
+
+/** US-409: a style decision of the run. It is audited like a step but is no entry of the step ledger,
+ * which holds timeline commands only. A repeated decision changes nothing, so a resumed run may
+ * record it again. A refusal, such as `memory_conflict`, is returned: the finished edit does not
+ * depend on it. Every other error stops the run. */
+export async function recordStyleDecision(
+  executor: Pick<ToolExecutor, "executeWithIdentity">,
+  call: ToolCall,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    await executor.executeWithIdentity(newAgentId(), call, signal);
+    return null;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof ToolError) return error.code;
+    throw error;
   }
 }
 
@@ -103,6 +137,9 @@ export async function publishAgentRun(
     )
   ).rows[0];
   if (!row) return;
+  const jobs = new PostgresJobRepository(runs.pool);
+  // A delivery published by an earlier release keeps the timeout it was stored with.
+  const published = await jobs.findById(jobId(id));
   const input = {
     id,
     queueName: AGENT_QUEUE,
@@ -110,13 +147,13 @@ export async function publishAgentRun(
     idempotencyKey: `agent.run.v1.${id}`,
     payload: { runId: id, correlationId: row.correlation_id },
     subject: { kind: "project" as const, projectId: projectId(row.project_id) },
-    timeoutMs: AGENT_DEADLINE_MS,
+    timeoutMs: published?.timeoutMs ?? AGENT_JOB_TIMEOUT_MS,
     maxAttempts: 3,
     backoffBaseMs: 400,
   };
   await enqueueJob(
     {
-      jobs: new PostgresJobRepository(runs.pool),
+      jobs,
       queue,
       now: () => instant(BigInt(Date.now())),
       newAttemptId: newAgentId,
@@ -128,7 +165,7 @@ export async function publishAgentRun(
     },
     input,
   );
-  const stored = await new PostgresJobRepository(runs.pool).findById(jobId(id));
+  const stored = await jobs.findById(jobId(id));
   if (stored?.status === "Running" || stored?.status === "Retrying")
     await queue.enqueue({ ...input, id: jobId(id) });
 }
@@ -148,59 +185,76 @@ export async function consumeControlledAgentRuns(
   signal: AbortSignal,
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
+  concurrency?: number,
 ): Promise<void> {
   runs.requireControlledReplay();
-  return consumeRuns(runs, queue, signal, onError, driver);
+  return consumeRuns(runs, queue, signal, onError, driver, concurrency);
 }
+/** One publisher and `concurrency` deliveries side by side. A run can wait 15 minutes for its
+ * render, and the 120-second deadline of a queued run passes meanwhile. */
 async function consumeRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
   signal: AbortSignal,
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
+  concurrency = AGENT_RUN_CONCURRENCY,
 ): Promise<void> {
+  checkedRunConcurrency(concurrency, runs.pool.options.max);
   const jobs = new PostgresJobRepository(runs.pool);
-  while (!signal.aborted) {
-    try {
-      for (const id of await runs.pendingIds()) {
-        if (signal.aborted) break;
-        await runs.settleUndeliverable(id);
-        await publishAgentRun(runs, queue, id);
-      }
-      const result = await runNextJob(
-        {
-          jobs,
-          queue,
-          now: () => instant(BigInt(Date.now())),
-          newAttemptId: newAgentId,
-          supervisor: {
-            async run(envelope, _handler, jobSignal) {
-              if (
-                envelope.jobType !== AGENT_JOB_TYPE ||
-                envelope.payload.runId !== envelope.jobId ||
-                envelope.subject.kind !== "project"
-              )
-                throw new AgentError("invalid_input");
-              try {
-                await driver(runs, envelope.jobId, AbortSignal.any([signal, jobSignal]));
-              } catch {
-                if (jobSignal.aborted) throw jobSignal.reason;
-                throw new Error("agent_runtime_failed");
-              }
-            },
+  const publish = async () => {
+    for (const id of await runs.unheldIds()) {
+      if (signal.aborted) return;
+      await runs.settleUndeliverable(id);
+    }
+    for (const id of await runs.deliverableIds()) {
+      if (signal.aborted) return;
+      await publishAgentRun(runs, queue, id);
+    }
+  };
+  const deliver = () =>
+    runNextJob(
+      {
+        jobs,
+        queue,
+        now: () => instant(BigInt(Date.now())),
+        newAttemptId: newAgentId,
+        supervisor: {
+          async run(envelope, _handler, jobSignal) {
+            if (
+              envelope.jobType !== AGENT_JOB_TYPE ||
+              envelope.payload.runId !== envelope.jobId ||
+              envelope.subject.kind !== "project"
+            )
+              throw new AgentError("invalid_input");
+            try {
+              await driver(runs, envelope.jobId, AbortSignal.any([signal, jobSignal]));
+            } catch {
+              if (jobSignal.aborted) throw jobSignal.reason;
+              throw new Error("agent_runtime_failed");
+            }
           },
         },
-        AGENT_QUEUE,
-        { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
-      );
-      if (result === "idle") await pause(signal, 200);
-    } catch {
-      if (!signal.aborted) {
-        onError();
-        await pause(signal, 500);
+      },
+      AGENT_QUEUE,
+      { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
+    );
+  const repeat = async (work: () => Promise<"idle" | "done" | void>) => {
+    while (!signal.aborted) {
+      try {
+        if ((await work()) !== "done") await pause(signal, 200);
+      } catch {
+        if (!signal.aborted) {
+          onError();
+          await pause(signal, 500);
+        }
       }
     }
-  }
+  };
+  await Promise.all([
+    repeat(publish),
+    ...Array.from({ length: concurrency }, () => repeat(deliver)),
+  ]);
 }
 function pause(signal: AbortSignal, ms: number): Promise<void> {
   return new Promise((resolve) => {

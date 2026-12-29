@@ -1,19 +1,26 @@
 import type { EditorCopy } from "../copy";
 import type { DemoPanelTimeline } from "../../../contracts/demo-panels-port";
+import type { Language } from "../../../contracts/locale";
+import {
+  PLATFORM_PRESETS,
+  platformName,
+  platformPreset,
+  type TargetPlatform,
+} from "../../../contracts/platform-presets";
 import type { CaptionTrack, EditorTimeline } from "../../../editor-contract";
 import { captionItems, type TimelineItem } from "../track-model";
 
-export const CAPTION_GUIDES = {
-  TikTok: { left: 6, right: 18, top: 10, bottom: 22 },
-  Reels: { left: 6, right: 14, top: 14, bottom: 22 },
-  Shorts: { left: 6, right: 12, top: 12, bottom: 20 },
-} as const;
-export type CaptionPlatform = keyof typeof CAPTION_GUIDES;
+/** Safe zone of a configured preset, in percent of the frame. */
+export function captionGuide(platform: TargetPlatform) {
+  const { left, right, top, bottom } = (platformPreset(platform) ?? PLATFORM_PRESETS[0]!)
+    .safeZonePermille;
+  return { left: left / 10, right: right / 10, top: top / 10, bottom: bottom / 10 };
+}
 
-export function safeZoneLabel(platform: CaptionPlatform, copyText: EditorCopy) {
-  const { left, right, top, bottom } = CAPTION_GUIDES[platform];
+export function safeZoneLabel(platform: TargetPlatform, copyText: EditorCopy, language: Language) {
+  const { left, right, top, bottom } = captionGuide(platform);
   return copyText("{platform} safe-zone guide · L {left}% · R {right}% · T {top}% · B {bottom}%", {
-    platform,
+    platform: platformName(platform, language),
     left,
     right,
     top,

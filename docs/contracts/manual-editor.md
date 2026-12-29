@@ -22,6 +22,10 @@ Routes under `/projects/:projectId`:
 - `GET /timelines/:timelineId`: canonical snapshot and `stateSha256`.
 - `POST /timelines/:timelineId/trim`: hash, clip ID and `startUs`/`endUs`.
 - `POST /timelines/:timelineId/split`: hash, clip ID and `atUs`.
+- `/timelines/:timelineId/silence-removals`: silences proposed for review and cut only when
+  the creator confirms them; see [Creator-reviewed silence removal](silence-review.md).
+- `/timelines/:timelineId/versions`, `/undo` and `/redo`: every saved state with its author, and the
+  way back to it; see [Timeline version history](timeline-versions.md).
 - `POST /timelines/:timelineId/render`: hash, stable `req_` request identity and an
   optional `profile` (`preview` or `final`, default `final`). Repeating a request
   identity with another profile is a conflict.
@@ -33,6 +37,8 @@ Routes under `/projects/:projectId`:
 - `POST /exports/:jobId/cancel`: the existing cancellation lifecycle.
 - `GET /exports/:jobId/download`: authenticated, 60-second preview/download links
   for a Completed project-owned render. Membership is rechecked after signing.
+- `GET /exports/:jobId/contact-sheets`: the frames around each cut of a Completed
+  render as pictures, with the same access rules; see [Contact sheets](contact-sheets.md).
 
 Caller identity comes from the existing session middleware. Cookie mutations
 retain CSRF enforcement. The BFF forwards only cookies, CSRF and correlation to
@@ -52,6 +58,8 @@ upload, inspection, actual Small analysis, durable trim/split/reload, production
 render, browser playback and browser download. Independent FFprobe checks the
 downloaded media's codecs, dimensions, duration, frame count and frame clock.
 No domain rows or successful job states are inserted by the demo harness.
+The same run ends with the creator-reviewed silence removal journey described in
+[the testing guide](../testing/README.md#silence-review-journey).
 The disposable MinIO fixture uses server-side loopback-only CORS because its
 pinned release rejects bucket-CORS writes. The harness requires actual PUT/GET
 preflights for the browser origin; production SeaweedFS policy is unchanged.

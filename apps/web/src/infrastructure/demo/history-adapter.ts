@@ -57,7 +57,7 @@ export function createDemoHistoryAdapter(
         if (projectId !== fixture.project.id) return notFound();
         const outcome = await archive.list(options?.signal);
         return outcome.kind === "success"
-          ? success([...activity.runs(), ...outcome.data])
+          ? success({ runs: [...activity.runs(), ...outcome.data], hasMore: false })
           : outcome;
       }),
     listPromptSummaries: (projectId, options) =>

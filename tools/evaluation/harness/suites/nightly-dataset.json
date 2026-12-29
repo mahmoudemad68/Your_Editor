@@ -5,7 +5,7 @@
   "description": "Six licensed dataset videos that a runner can download from Wikimedia Commons without credentials. Two of them have Owner-approved silence and word references for the edited window.",
   "datasetVersion": "evaluation-dataset-v1",
   "prompt": {
-    "id": "agent-plan",
+    "id": "agent-plan-conservative",
     "version": "1.0.0"
   },
   "composition": {

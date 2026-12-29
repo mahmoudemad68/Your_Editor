@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, afterEach, test } from "node:test";
-import { proxyInspectionJob, proxyJobEvents } from "./job-proxy";
+import { proxyDerivationJob, proxyInspectionJob, proxyJobEvents } from "./job-proxy";
 import {
   JobStreamRegistry,
   jobStreamRegistry,
@@ -120,6 +120,34 @@ test("BFF downstream request abort propagates upstream; retry forwards CSRF, no 
       return Response.json({ jobId: PROJECT });
     },
   );
+});
+test("the derivation proxy forwards only cookie and CSRF to its fixed routes and hides upstream errors", async () => {
+  for (const [retry, path, method] of [
+    [false, "derivation-job", "GET"],
+    [true, "derivation/retry", "POST"],
+  ] as const) {
+    const response = await proxyDerivationJob(
+      new Request("http://web.test/", {
+        method,
+        headers: { cookie: "session", "x-editagent-csrf": "csrf", "x-user-id": "evil" },
+      }),
+      PROJECT,
+      PROJECT,
+      retry,
+      async (url, init) => {
+        assert.ok(String(url).endsWith(`/projects/${PROJECT}/media/${PROJECT}/${path}`));
+        assert.equal(init?.method, method);
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("cookie"), "session");
+        assert.equal(headers.get("x-editagent-csrf"), "csrf");
+        assert.equal(headers.get("x-user-id"), null);
+        return Response.json({ detail: "private" }, { status: 409 });
+      },
+    );
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.doesNotMatch(await response.text(), /private/);
+  }
 });
 test("bounded active-stream registry installs one signal pair and aborts all idempotently", () => {
   const registry = new JobStreamRegistry();

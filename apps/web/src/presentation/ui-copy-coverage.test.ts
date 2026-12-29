@@ -14,6 +14,7 @@ import {
 } from "./editor/capability-copy";
 import { mediaArabicCopy } from "./media/copy";
 import { exportCopy } from "./export/export-copy";
+import { fontCopy } from "./fonts/copy";
 import { globalCopy } from "./global/copy";
 import { switchCopy } from "./language-switcher";
 import { readinessLabels } from "./media/readiness";
@@ -143,6 +144,12 @@ const exceptionGroups: readonly (readonly [
     "message",
     ["Upstream failed.", "conflicting snapshot"],
     "Test fixture or simulated transport response",
+  ],
+  [
+    "src/presentation/fonts/font-preview.tsx",
+    "JSX child",
+    ["The quick brown fox jumps over the lazy dog", "الخط الجميل يجعل الفيديو أوضح"],
+    "Font specimens, each in the language of its own script in both interface languages",
   ],
   [
     "src/presentation/global/global-states.test.tsx",
@@ -814,6 +821,7 @@ const catalogueDefinitions = {
   "src/presentation/route-metadata-copy.ts": ["en", "ar"],
   "src/presentation/media/readiness.ts": ["readinessLabels"],
   "src/presentation/export/export-copy.ts": ["en", "ar"],
+  "src/presentation/fonts/copy.ts": ["en", "ar"],
   "src/presentation/global/copy.ts": ["en", "ar"],
   "src/presentation/language-switcher.tsx": ["switchCopy"],
 } satisfies Record<string, readonly string[]>;
@@ -1550,6 +1558,7 @@ test("Arabic and English catalogues have matching keys, nonempty values and para
     parity(globalCopy.en, globalCopy.ar, "global"),
     parity(switchCopy.en, switchCopy.ar, "language switch"),
     parity(exportCopy("en"), exportCopy("ar"), "export"),
+    parity(fontCopy("en"), fontCopy("ar"), "fonts"),
     parity(capabilityEnglish, capabilityArabic, "capabilities"),
     parity(englishKeys(editorArabicCopy), editorArabicCopy, "editor"),
     parity(englishKeys(mediaArabicCopy), mediaArabicCopy, "media"),

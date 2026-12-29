@@ -13,7 +13,7 @@ make up
 curl --fail --silent --show-error http://localhost:3000/ready
 ```
 
-Open `http://localhost:3000/welcome`. Keep the demo flag unset on this process. The default trusted sign-in origin is `http://localhost:3000`. Keep the browser at that origin if using the default local Compose configuration.
+Open `http://localhost:3000/welcome`. Keep the demo flag unset on this process. The default trusted sign-in origins are `http://localhost:3000` and `http://127.0.0.1:3000`. Keep the browser at one of them if using the default local Compose configuration.
 
 Before the presentation, register or sign in locally and prepare an authorized project. Upload a short MP4 with clear recorded speech. The accepted live video containers are MP4, MOV, MKV and WebM, up to 4 GiB. The worker enforces the 30-minute duration during inspection. Rehearse with a source that has confirmed inspection, private preview and completed Small speech evidence. Keep a saved editable timeline and a previously completed live export ready for time-sensitive playback. The app still uses the current job's authorization when opening a prior known result. Use the [graduation browser spec](../../../apps/web/graduation-demo/journey.spec.ts) and [caption browser spec](../../../apps/web/caption-demo/journey.spec.ts) as reference for the real workflow. The repository's Compose-backed proof entry point is `pnpm render:test --graduation-demo`. It runs a proof harness and is separate from the stage walkthrough.
 

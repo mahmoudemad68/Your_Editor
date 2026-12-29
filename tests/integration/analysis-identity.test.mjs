@@ -1,6 +1,6 @@
 /** US-423: the identity scheduled in TypeScript must describe the locked Python workers. */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { ANALYZER_RUNTIMES, ASR_MODEL_REVISIONS } from "../../packages/analysis-core/dist/index.js";
 
@@ -35,6 +35,28 @@ test("transcript identity names the worker's versions, profiles and models", () 
       ),
       revision,
     );
+});
+
+test("transcript identity names the detector and every lexicon file the worker ships", () => {
+  const { detectorVersion, lexicons } = ANALYZER_RUNTIMES.transcript.disfluencies;
+  assert.equal(
+    only(
+      read("src/editagent_ai_worker/domain/analysis/disfluency.py"),
+      /^DETECTOR_VERSION = "([^"]+)"\r?$/gm,
+    ),
+    detectorVersion,
+  );
+  const directory = new URL("src/editagent_ai_worker/infrastructure/lexicons/", worker);
+  assert.deepEqual(
+    readdirSync(directory)
+      .sort()
+      .map((file) => {
+        const { language, version } = JSON.parse(readFileSync(new URL(file, directory), "utf8"));
+        assert.equal(file, `${language}.json`);
+        return { language, version };
+      }),
+    lexicons,
+  );
 });
 
 test("speech identity names the worker's adapter, runtime and model", () => {

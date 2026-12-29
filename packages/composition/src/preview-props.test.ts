@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TimelineSnapshot } from "@editagent/domain";
-import { previewCompositionProps, previewSources } from "./index.js";
+import { previewCompositionProps, previewFontIds, previewSources } from "./index.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 type Clip = TimelineSnapshot["tracks"][number]["clips"][number];
@@ -62,18 +62,14 @@ test("the preview asks only for the pictures its timeline uses", () => {
 
 test("the preview is silent and names every asset by its source id", () => {
   const props = previewCompositionProps(timeline());
-  assert.deepEqual(
-    props.plan.clips.map((mapped) => mapped.clip.id),
-    [id(20)],
-  );
+  assert.equal(props.audioMix, null);
   assert.deepEqual(props.assets[0], {
     sourceId: id(3),
     kind: "video",
     name: id(3),
-    audioPresent: false,
     proxy: { name: id(3) },
   });
-  assert.ok(props.assets.every((asset) => !asset.audioPresent && asset.name === asset.sourceId));
+  assert.ok(props.assets.every((asset) => asset.name === asset.sourceId));
   assert.deepEqual(
     [props.width, props.height, props.durationInFrames, props.fps],
     [640, 360, 30, 30000 / 1001],
@@ -84,4 +80,45 @@ test("a timeline the renderer refuses has no preview", () => {
   const invalid = timeline();
   invalid.tracks[0]!.clips[0]!.sourceId = id(99);
   assert.throws(() => previewCompositionProps(invalid));
+});
+
+/** The timeline with one caption, and a font for captions and one for a role that draws nothing. */
+function captioned(text: string): TimelineSnapshot {
+  const value = timeline(),
+    video = value.tracks[0]!.clips[0]!;
+  value.tracks.push({
+    id: id(12),
+    timelineId: id(1),
+    kind: "caption",
+    clips: [{ ...video, id: id(22), trackId: id(12), kind: "caption", sourceId: null, text }],
+    transitions: [],
+  });
+  value.fontRolesV1 = { captions: id(30), titles: id(31) };
+  return value;
+}
+
+test("only fonts chosen for drawn text are needed", () => {
+  assert.deepEqual(previewFontIds(timeline()), []);
+  assert.deepEqual(previewCompositionProps(timeline()).textFaces, { captions: [], titles: [] });
+  assert.deepEqual(previewFontIds(captioned("Hello")), [id(30)]);
+});
+
+test("a script that the chosen font does not support comes from a fallback font", () => {
+  const fonts = [
+    { id: "inter", scripts: ["Latn", "Cyrl"] },
+    { id: "noto-sans-arabic", scripts: ["Arab"] },
+    { id: id(30), scripts: ["Latn"] },
+  ];
+  const faces = (text: string) => previewCompositionProps(captioned(text), fonts).textFaces;
+  const chosen = { name: id(30), unicodeRange: "U+0-10FFFF" };
+  assert.deepEqual(faces("Hello, 2026"), { captions: [chosen], titles: [] });
+  assert.deepEqual(faces("Hi \u0628 \u0416"), {
+    captions: [
+      { name: "noto-sans-arabic", unicodeRange: "U+628,U+FB50-FDFF,U+FE70-FEFF" },
+      { name: "inter", unicodeRange: "U+416" },
+      chosen,
+    ],
+    titles: [],
+  });
+  assert.throws(() => previewCompositionProps(captioned("Hello"), []));
 });

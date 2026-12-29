@@ -78,6 +78,8 @@ registerRoot(() => (
             },
           },
           assets: [],
+          audioMix: null,
+          textFaces: null,
           components: [],
           background: "#000000",
           captionStyle: {

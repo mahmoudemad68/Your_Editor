@@ -1,11 +1,12 @@
 # Transcription and durable MediaAnalysis (US-201 / US-210)
 
 The JSON Schemas and generated bindings in `packages/schemas` own the persisted
-contract. New documents use MediaAnalysis **1.2.0** with optional
-[local language observations](segment-language-evidence.md). Published 1.0.0 and
-1.1.0 readers and the explicit 1.0.0 → 1.1.0 migration remain available. Stored
+contract. New documents use MediaAnalysis **1.3.0** with optional
+[local language observations](segment-language-evidence.md) (1.2.0) and
+[disfluency marks](transcript-disfluencies.md) (1.3.0). Published 1.0.0, 1.1.0 and
+1.2.0 readers and the explicit 1.0.0 → 1.1.0 migration remain available. Stored
 documents retain their declared version on reads; a new analyzer write validates
-and upgrades the envelope to 1.2.0 without inventing language observations for
+and upgrades the envelope to 1.3.0 without inventing language observations or marks for
 old transcript receipts. Unknown versions fail closed. Timestamps are source-coordinate
 integer microseconds serialized as decimal strings. Model, application, dataset
 and schema versions are distinct.
@@ -55,7 +56,7 @@ An accepted duplicate upload is a second analysis request for the asset that alr
 exists. The API records it on `media_analyses` (`reanalysis_requested_by`); the media
 worker answers it, because that process holds the deployed analyzer settings. If every
 result is current, no Job is created and the document, its revision and the hash that
-captions pin stay unchanged. Otherwise only the analyzers whose identity changed get
+captions pin (`media_analyses.document_sha256`) stay unchanged. Otherwise only the analyzers whose identity changed get
 one new generation with the current settings. Changing a version does not reanalyse
 anything by itself; the next request does.
 
@@ -129,7 +130,11 @@ native-host execution fails the qualification rather than disappearing from it.
 
 `pnpm asr:setup --root .local/asr-models --model small` acquires immutable
 Systran model revisions at setup/build time, checking the size and SHA-256 of
-weights, tokenizer, vocabulary and configuration. Production startup verifies the
+weights, tokenizer, vocabulary and configuration. Each file gets at most five
+attempts, with waits of 2, 5, 15 and 30 seconds, and only for a transient transport
+failure: HTTP 408, 429 or 5xx, a timeout, a reset or a cut body. Every retry is logged to
+stderr. Any other HTTP status and a complete body with the wrong size or hash fail at once.
+The model directory appears only after every file is verified. Production startup verifies the
 bundle; inference has no model download or remote-code path. The image includes
 the selected model in the virtualenv share directory. Model-root configuration
 is an operator setting, never a Job payload.

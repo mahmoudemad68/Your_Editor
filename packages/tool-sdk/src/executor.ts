@@ -1,4 +1,11 @@
-import { applyCommand, parseCommand, type Timeline, type EditCommand } from "@editagent/domain";
+import {
+  applyCommand,
+  isDefaultFont,
+  parseCommand,
+  uuidV7,
+  type Timeline,
+  type EditCommand,
+} from "@editagent/domain";
 import { randomBytes } from "node:crypto";
 import { createUuidV7, DomainError } from "@editagent/domain";
 import {
@@ -9,6 +16,13 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
+import {
+  requireInputForLevel,
+  requireToolForLevel,
+  type CreativityLevel,
+} from "./creativity-policy.js";
+import { hasRememberedStyle, memoryDeviations, type MemoryDeviation } from "./memory-deviation.js";
+import type { CreativeMemoryReader } from "./memory-store.js";
 import { REVIEWED_TOOLS, argumentReferences, requireReviewedTool } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
@@ -20,11 +34,12 @@ export interface ToolCall {
   readonly resource: ToolContext["resource"];
   readonly input: unknown;
 }
+/** What an authority is asked about. A font is never the subject of a call, only named by one. */
+export interface AuthorityRequest extends Pick<ToolCall, "callerId" | "projectId"> {
+  readonly resource: ToolCall["resource"] | { readonly kind: "font"; readonly id: string };
+}
 export interface ToolAuthority {
-  authorize(
-    call: Pick<ToolCall, "callerId" | "projectId" | "resource">,
-    permissions: readonly ToolPermission[],
-  ): Promise<void>;
+  authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void>;
   timeline(projectId: string, timelineId: string): Promise<Timeline>;
 }
 export type ExecutionOutcome =
@@ -113,6 +128,24 @@ export interface ToolExecution {
   readonly record: ExecutionRecord;
   readonly output: unknown;
   readonly commands: readonly EditCommand[];
+  /** Where the call leaves the remembered style of the project (US-409). The call ran unchanged. */
+  readonly warnings: readonly MemoryDeviation[];
+}
+/** The authority answers for every font, default ones too, because a project can leave any of them
+ * out of the fonts the AI may use (US-408). */
+export async function authorizeFont(
+  authority: ToolAuthority,
+  { callerId, projectId }: Pick<ToolCall, "callerId" | "projectId">,
+  id: string,
+): Promise<void> {
+  try {
+    if (!isDefaultFont(id)) uuidV7(id);
+  } catch {
+    throw new ToolError("denied");
+  }
+  await authority.authorize({ callerId, projectId, resource: { kind: "font", id } }, [
+    "project.read",
+  ]);
 }
 const idOrNull = (s: string): string | null => {
   try {
@@ -133,6 +166,8 @@ export class ToolExecutor {
     private readonly remote?: RemoteToolDispatcher,
     private readonly maximumConcurrency = 4,
     private readonly onRecord?: (record: ExecutionRecord) => void | Promise<void>,
+    /** Without it no call is compared with the remembered style. An agent composition passes it. */
+    private readonly memory?: CreativeMemoryReader,
   ) {
     if (
       !Number.isSafeInteger(maximumConcurrency) ||
@@ -151,15 +186,18 @@ export class ToolExecutor {
   }
   /** Trusted durable coordinators persist this identity BEFORE calling. The audit
    * primary key admits it once; a duplicate/unknown outcome never reruns a tool.
-   * This identity is deliberately not part of the public ToolCall input contract. */
+   * This identity is deliberately not part of the public ToolCall input contract.
+   * `creativity` is the level of the agent run that makes the call, from its durable record. The
+   * run guard always passes it. A call that a person makes belongs to no run and has none. */
   async executeWithIdentity(
     id: string,
     call: ToolCall,
     signal?: AbortSignal,
+    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     try {
       checkedId(id);
-      return await this.executeOwned(call, signal, id);
+      return await this.executeOwned(call, signal, id, creativity);
     } catch (error) {
       if (error instanceof ToolError) throw error;
       throw new ToolError("audit_recovery_failed");
@@ -169,6 +207,7 @@ export class ToolExecutor {
     call: ToolCall,
     signal?: AbortSignal,
     identity?: string,
+    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     const id = identity ?? createUuidV7(Date.now(), randomBytes(10));
     let malformed = false;
@@ -260,6 +299,7 @@ export class ToolExecutor {
         throw new ToolError("denied");
       const tool = this.registry.lookup(call.name, call.version);
       requireReviewedTool(this.registry, tool);
+      if (creativity !== undefined) requireToolForLevel(creativity, tool.manifest.name);
       timeout = setTimeout(
         () => controller.abort(new ToolError("timed_out")),
         Math.max(0, startedAtMs + tool.manifest.timeoutMs - Date.now()),
@@ -275,7 +315,12 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
-      await withAbort(this.authorizeAssets(tool, call, input), controller.signal);
+      if (creativity !== undefined) requireInputForLevel(creativity, tool.manifest.name, input);
+      await withAbort(this.authorizeReferences(tool, call, input), controller.signal);
+      const warnings = await withAbort(
+        this.deviations(tool.manifest.name, call.projectId, input),
+        controller.signal,
+      );
       if (controller.signal.aborted) throw controller.signal.reason;
       if (this.active >= this.maximumConcurrency) throw new ToolError("capacity_exceeded");
       this.active++;
@@ -322,7 +367,7 @@ export class ToolExecutor {
         costBasis: "actual",
       });
       this.emit(record);
-      if (record.outcome === "succeeded") return { record, output, commands };
+      if (record.outcome === "succeeded") return { record, output, commands, warnings };
       closed = record;
     } catch (error) {
       const code = controller.signal.aborted
@@ -366,16 +411,18 @@ export class ToolExecutor {
     const code = closed.code ?? "execution_failed";
     throw new ToolError(code, `Tool execution ${id}: ${code}`);
   }
-  /** Refuses an asset of another project before anything is reserved, started or queued. The
-   * argument paths come from the reviewed list. Only an exempt test registry can bring a tool
-   * outside it this far. */
-  private async authorizeAssets(
+  /** Refuses an asset of another project or a font the AI may not use before anything is reserved,
+   * started or queued. The argument paths come from the reviewed list. Only an exempt test registry
+   * can bring a tool outside it this far. */
+  private async authorizeReferences(
     tool: RegisteredTool,
     call: ToolCall,
     input: unknown,
   ): Promise<void> {
     if (!REVIEWED_TOOLS.has(`${tool.manifest.name}@${tool.manifest.version}`)) return;
-    for (const id of argumentReferences(tool, input).asset)
+    const { asset, font } = argumentReferences(tool, input);
+    for (const id of font) await authorizeFont(this.authority, call, id);
+    for (const id of asset)
       await this.authority.authorize(
         {
           callerId: call.callerId,
@@ -384,6 +431,15 @@ export class ToolExecutor {
         },
         ["project.read", "asset.read"],
       );
+  }
+  private async deviations(
+    toolName: string,
+    projectId: string,
+    input: unknown,
+  ): Promise<readonly MemoryDeviation[]> {
+    if (!this.memory || !hasRememberedStyle(toolName)) return [];
+    const remembered = await this.memory.read(projectId);
+    return remembered ? memoryDeviations(remembered.memory, toolName, input) : [];
   }
   private emit(record: ExecutionRecord): void {
     try {
@@ -510,6 +566,40 @@ export async function validateCommands(
         { ...call, resource: { kind: "asset", id: command.payload.caption.assetId } },
         ["project.read", "asset.read", "analysis.read"],
       );
+    }
+    if (command.type === "AddMusic" || command.type === "SetAudioMix") {
+      const { mix } = command.payload,
+        read = ["project.read", "asset.read"] as const;
+      if (command.type === "AddMusic")
+        await authority.authorize(
+          { ...call, resource: { kind: "asset", id: command.payload.source.id } },
+          read,
+        );
+      for (const { assetId } of mix.music?.ducking?.speech ?? [])
+        await authority.authorize({ ...call, resource: { kind: "asset", id: assetId } }, [
+          ...read,
+          "analysis.read",
+        ]);
+    }
+    if (command.type === "SetFontRole")
+      await authorizeFont(authority, call, command.payload.fontId);
+    if (command.type === "AddZoom") {
+      const clips = timeline.tracks.flatMap((t) => t.clips),
+        source = clips.find((c) => c.id === command.payload.clipId)?.sourceId;
+      if (!source) throw new ToolError("invalid_commands");
+      await authority.authorize({ ...call, resource: { kind: "asset", id: source } }, [
+        "project.read",
+        "asset.read",
+      ]);
+    }
+    if (command.type === "ReframeTimeline") {
+      // It changes every picture clip, so an asset that lost access during the run blocks it.
+      const pictures = timeline.tracks.filter((t) => t.kind === "video" || t.kind === "overlay");
+      for (const asset of new Set(pictures.flatMap((t) => t.clips.map((c) => c.sourceId!))))
+        await authority.authorize({ ...call, resource: { kind: "asset", id: asset } }, [
+          "project.read",
+          "asset.read",
+        ]);
     }
     if (
       command.type === "UpdateCaptionStyle" &&

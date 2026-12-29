@@ -7,11 +7,14 @@
  */
 
 import type { ReactNode } from "react";
+import { browserAgentRunApi } from "../presentation/agent-run-api";
+import { agentRunEvents } from "../presentation/agent-run-stream";
 import { browserProjectApi, request } from "../presentation/browser-project-api";
 import { browserEditorApi } from "../presentation/editor-api";
 import { projectJobEvents } from "../presentation/job-event-stream";
 import { browserJobStatusApi } from "../presentation/job-status-api";
 import { browserMediaLibraryApi } from "../presentation/media-library-api";
+import { browserSilenceApi } from "../presentation/silence-api";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { createLiveWorkspace, type LiveWorkspace } from "./live-capabilities";
 
@@ -23,8 +26,11 @@ function getLiveWorkspace(): LiveWorkspace {
     projects: browserProjectApi,
     media: browserMediaLibraryApi,
     editor: browserEditorApi,
+    silence: browserSilenceApi,
     jobs: browserJobStatusApi,
     jobEvents: projectJobEvents,
+    agentRuns: browserAgentRunApi,
+    agentRunEvents,
     loadAnalysis: (projectId, mediaAssetId, signal) =>
       request<unknown>(
         `/api/projects/${encodeURIComponent(projectId)}/media/${encodeURIComponent(mediaAssetId)}/analysis`,

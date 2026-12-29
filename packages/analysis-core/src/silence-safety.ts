@@ -4,6 +4,11 @@ import { type AnalysisDocument } from "./contracts.js";
 
 export const SILENCE_REMOVAL_QUALIFICATION = "NOT_MET" as const;
 export const SILENCE_WORD_PADDING_US = 50000n;
+/** The only producer whose `silence` field is acoustic evidence. */
+export const ACOUSTIC_SILENCE_PRODUCER = Object.freeze({
+  analyzer: "ffmpeg-audio",
+  analyzerVersion: "us204-v1",
+});
 
 /** Preparatory rejection boundary only. No cut planning, editing or qualification override. */
 export function assertSafeAutomaticSilenceRemoval(
@@ -25,8 +30,9 @@ export function assertSafeAutomaticSilenceRemoval(
   if (!ranges.length) return; // A no-op removes no source content.
   if (
     validated.sections.audio.status !== "completed" ||
-    validated.sections.audio.provenance.analyzer !== "ffmpeg-audio" ||
-    validated.sections.audio.provenance.analyzerVersion !== "us204-v1" ||
+    validated.sections.audio.provenance.analyzer !== ACOUSTIC_SILENCE_PRODUCER.analyzer ||
+    validated.sections.audio.provenance.analyzerVersion !==
+      ACOUSTIC_SILENCE_PRODUCER.analyzerVersion ||
     !validated.sections.audio.data.silence
   )
     throw new Error("Acoustic-silence evidence is unavailable; NON_SPEECH is insufficient.");

@@ -1,7 +1,7 @@
 import type { RenderOutputFailure } from "@editagent/domain";
 
 /**
- * A finished render that broke its contract. `code` is the only part that leaves the worker; the
+ * A render that cannot keep its contract, before or after it ran. `code` is the only part that leaves the worker; the
  * message is internal diagnostics.
  */
 export class RenderOutputError extends Error {

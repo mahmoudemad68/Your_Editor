@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { TextDecoder } from "node:util";
-import { contentHash, canonicalJson } from "@editagent/tool-sdk";
+import { contentHash, canonicalJson, type CreativityLevel } from "@editagent/tool-sdk";
 
 export type PromptFailure =
   | "invalid_template"
@@ -232,5 +232,12 @@ export function loadPromptDirectory(directory: string): PromptRegistry {
     throw new PromptError("bundle_unavailable");
   }
 }
+/** The variant of a run prompt for its creativity level (US-410), under the same version. The base
+ * prompt is the balanced one. Each other variant is that text plus the rules of its level, and it
+ * accepts no other level. Wording only: the tools are decided by the creativity policy. */
+export const creativityPrompt = (
+  { id, version }: { readonly id: string; readonly version: string },
+  level: CreativityLevel,
+) => ({ id: level === "balanced" ? id : `${id}-${level}`, version });
 export const packagedPrompts = (): PromptRegistry =>
   loadPromptDirectory(path.join(__dirname, "prompts"));

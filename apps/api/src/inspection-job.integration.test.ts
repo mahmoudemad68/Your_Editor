@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { Pool } from "pg";
 import {
   createUuidV7,
+  frameRate,
   instant,
   Job,
   jobId,
@@ -88,6 +89,8 @@ test(
         return found;
       },
       retry: adapter.retry.bind(adapter),
+      latestDerivation: adapter.latestDerivation.bind(adapter),
+      retryDerivation: adapter.retryDerivation.bind(adapter),
     };
     const app = await createApiApplication(
       {
@@ -157,6 +160,8 @@ test(
       const base = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}`;
       const route = (p: string = project, m = media as string, retry = false) =>
         `${base}/projects/${p}/media/${m}/${retry ? "inspection/retry" : "inspection-job"}`;
+      const derivationRoute = (retry = false) =>
+        `${base}/projects/${project}/media/${media}/${retry ? "derivation/retry" : "derivation-job"}`;
       const headers = async (actor = owner) => ({
         cookie: `editagent_access=${(await issueSessionAccess(tokens, sessions, actor, now())).token}; editagent_csrf=fixture-csrf`,
         "x-editagent-csrf": "fixture-csrf",
@@ -322,6 +327,140 @@ test(
       await new Promise((r) => setTimeout(r, 50));
       assert.ok(events.some((e) => (e as { status: string }).status === "Queued"));
       assert.ok(events.some((e) => (e as { status: string }).status === "Cancelled"));
+
+      // The media.derive job has its own chain, invisible to the inspection reads above.
+      const getDerivation = async (actor = owner) =>
+        fetch(derivationRoute(), { headers: await headers(actor) });
+      const retryDerivation = async (actor = owner) =>
+        fetch(derivationRoute(true), { method: "POST", headers: await headers(actor) });
+      const inspected = (await mediaRepo.findById(media))!;
+      await mediaRepo.saveInspection(
+        inspected.recordInspection(
+          {
+            duration: 2_000_000n,
+            container: "MP4",
+            videoCodec: "h264",
+            audioCodec: null,
+            width: 640,
+            height: 360,
+            displayWidth: 640,
+            displayHeight: 360,
+            rotation: 0,
+            frameRate: frameRate(30n, 1n),
+            frameRateMode: "constant",
+            colorSpace: null,
+            audioChannels: null,
+            sampleRate: null,
+            streams: [
+              {
+                codecType: "video",
+                codecName: "h264",
+                width: 640,
+                height: 360,
+                sampleRate: null,
+                channels: null,
+              },
+            ],
+          },
+          now(),
+        ),
+        0n,
+      );
+      assert.deepEqual(await (await getDerivation()).json(), { job: null });
+      const deriveKey = `media.derive.${project}.${media}.us128-v1`;
+      const deriveRow = (id: string, status: Job["status"], key: string) =>
+        jobs.save(
+          new Job(
+            id,
+            { kind: "media-asset", mediaAssetId: media },
+            status,
+            now(),
+            now(),
+            status === "Failed" ? "ffmpeg /path?secret=raw" : null,
+            status === "Queued" ? 0 : 3,
+            queueName,
+            "media.derive",
+            key,
+            1_800_000,
+            3,
+            {
+              version: "us128-v1",
+              mediaAssetId: media,
+              projectId: project,
+              correlationId: "analysis-recovery",
+            },
+          ),
+        );
+      const deriveId = newId();
+      await deriveRow(deriveId, "Failed", deriveKey);
+      for (const actor of [owner, editor, viewer]) {
+        const response = await getDerivation(actor);
+        assert.equal(response.status, 200);
+        const raw = await response.text();
+        assert.doesNotMatch(raw, /ffmpeg|secret|payload|us128|recovery/);
+        const { job } = JSON.parse(raw);
+        assert.equal(job.jobId, deriveId);
+        assert.equal(job.jobType, "media.derive");
+        assert.equal(job.status, "Failed");
+        assert.equal(job.reason, "processing_failed");
+      }
+      assert.equal((await getDerivation(stranger)).status, 404);
+      assert.equal((await fetch(derivationRoute())).status, 401);
+      assert.equal((await adapter.latest(media))!.jobId, successor.id);
+
+      assert.equal((await retryDerivation()).status, 409, "the source is not validated yet");
+      await pool.query(
+        "UPDATE media_assets SET validation_status='validated',validation_policy_signature=$2,validation_source_sha256=content_sha256,validation_checked_at=updated_at WHERE id=$1",
+        [media, "c".repeat(64)],
+      );
+      assert.equal((await retryDerivation(viewer)).status, 403);
+      assert.equal((await retryDerivation(stranger)).status, 404);
+      const withoutCsrf = await headers();
+      delete (withoutCsrf as Partial<typeof withoutCsrf>)["x-editagent-csrf"];
+      assert.equal(
+        (await fetch(derivationRoute(true), { method: "POST", headers: withoutCsrf })).status,
+        403,
+      );
+      const deriveSnapshot = (await jobs.findById(jobId(deriveId)))!.toSnapshot();
+      const accepted = await retryDerivation(editor);
+      assert.equal(accepted.status, 201);
+      const derivation = (await accepted.json()) as { jobId: string; status: string };
+      assert.equal(derivation.status, "Queued");
+      assert.equal((await retryDerivation()).status, 409, "refused while the successor is active");
+      const raced = await Promise.all(
+        ["race-a", "race-b"].map((correlation) =>
+          adapter.retryDerivation(project, media, deriveId, correlation),
+        ),
+      );
+      assert.deepEqual(
+        raced.map((job) => job.jobId),
+        [derivation.jobId, derivation.jobId],
+      );
+      assert.deepEqual((await jobs.findById(jobId(deriveId)))!.toSnapshot(), deriveSnapshot);
+      const deriveJobs = await pool.query<{ total: string; intents: string }>(
+        `SELECT count(*) AS total, count(p.job_id) AS intents FROM jobs j
+         LEFT JOIN analysis_derivation_publications p ON p.job_id = j.id
+         WHERE j.job_type = 'media.derive' AND j.subject_id = $1`,
+        [media],
+      );
+      assert.deepEqual(deriveJobs.rows[0], { total: "2", intents: "2" });
+      const reservedDerivation = await queue.reserve(queueName);
+      assert.ok(reservedDerivation);
+      assert.equal(reservedDerivation.envelope.jobId, derivation.jobId);
+      assert.equal(reservedDerivation.envelope.jobType, "media.derive");
+      assert.deepEqual(Object.keys(reservedDerivation.envelope.payload).sort(), [
+        "correlationId",
+        "mediaAssetId",
+        "projectId",
+        "version",
+      ]);
+      await queue.complete(reservedDerivation.receipt);
+      // An active job of the same source is reported before a newer job that already ended.
+      await deriveRow(newId(), "Failed", `${deriveKey}.other`);
+      assert.equal((await adapter.latestDerivation(media))!.jobId, derivation.jobId);
+      assert.equal((await retryDerivation()).status, 409);
+      await cancelJob(deps, derivation.jobId);
+
       console.log(
         "US131_RETRY_EVIDENCE",
         JSON.stringify({

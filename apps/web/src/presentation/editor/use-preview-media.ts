@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FontApi } from "../../contracts/fonts-port";
 import type { MediaLibraryApi } from "../../media-library-contract";
 import { MediaRequestQueue } from "../media/request-queue";
 
@@ -15,20 +16,29 @@ export type PreviewMediaState =
 const REFRESH_AT = 0.8;
 const MAX_TIMER_MS = 2_147_483_647;
 
+/** Stands for all text fonts in the set of failed links: the composition loads them together. */
+const FONTS = "fonts";
+
 /**
- * Signed proxy URLs for the sources of a composition, from the existing authorized preview route.
+ * Signed URLs for the picture proxies and the text fonts of a composition, by source and font id.
+ * Both come from the existing authorized routes.
  * Links are replaced before they expire, but never while the preview plays, because a new `src`
  * reloads the video. A link that fails is replaced once; a second failure is shown to the user.
  */
 export function usePreviewMedia({
   projectId,
   sourceIds,
+  fontIds,
   media,
+  fonts,
   playing,
 }: {
   projectId: string;
+  /** Null while the composition is unknown. */
   sourceIds: readonly string[] | null;
+  fontIds: readonly string[];
   media: MediaLibraryApi | null;
+  fonts: FontApi;
   playing: boolean;
 }) {
   const [state, setState] = useState<PreviewMediaState>({ status: "loading" });
@@ -37,12 +47,13 @@ export function usePreviewMedia({
   /** Sources whose link failed and has not worked since. */
   const failed = useRef(new Set<string>());
   const replacing = useRef(false);
-  const key = sourceIds?.join(" ") ?? null;
+  const key = sourceIds && JSON.stringify([sourceIds, fontIds]);
 
   useEffect(() => {
     if (key === null) return;
-    const ids = key === "" ? [] : key.split(" ");
-    if (ids.length && !media) {
+    const [sources, typefaces] = JSON.parse(key) as [string[], string[]];
+    const ids = [...sources, ...typefaces];
+    if (sources.length && !media) {
       setState({ status: "unavailable" });
       return;
     }
@@ -57,10 +68,17 @@ export function usePreviewMedia({
         : { status: "loading" },
     );
     const queue = new MediaRequestQueue(4);
-    void Promise.all(
-      ids.map((id) => queue.run(signal, () => media!.getMediaPreview(projectId, id, { signal }))),
-    ).then(
-      (results) => {
+    void Promise.all([
+      Promise.all(
+        sources.map((id) =>
+          queue.run(signal, () => media!.getMediaPreview(projectId, id, { signal })),
+        ),
+      ),
+      Promise.all(
+        typefaces.map((id) => queue.run(signal, () => fonts.file(projectId, id, signal))),
+      ),
+    ]).then(
+      ([results, files]) => {
         if (signal.aborted) return;
         const urls = new Map<string, string>();
         let lifetime = Infinity;
@@ -68,8 +86,13 @@ export function usePreviewMedia({
           if (!result.ok) return setState({ status: "error", message: result.message });
           const { proxy, expiresInSeconds } = result.data;
           if (!proxy?.available || !proxy.url) return setState({ status: "unavailable" });
-          urls.set(ids[index]!, proxy.url);
+          urls.set(sources[index]!, proxy.url);
           lifetime = Math.min(lifetime, expiresInSeconds);
+        }
+        for (const [index, file] of files.entries()) {
+          if (!file.ok) return setState({ status: "error", message: null });
+          urls.set(typefaces[index]!, file.data.url);
+          lifetime = Math.min(lifetime, file.data.expiresInSeconds);
         }
         replacing.current = false;
         setState({ status: "ready", urls });
@@ -87,7 +110,7 @@ export function usePreviewMedia({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [key, media, projectId, request]);
+  }, [key, media, fonts, projectId, request]);
 
   useEffect(() => {
     if (expiring && !playing) setRequest((value) => value + 1);
@@ -108,17 +131,15 @@ export function usePreviewMedia({
       )?.[0],
     [urls],
   );
-  const onLinkFailed = useCallback(
-    (src: string) => {
-      if (replacing.current) return; // Several clips can report the same expiry.
-      const id = sourceOf(src);
-      if (!id || failed.current.has(id)) return setState({ status: "error", message: null });
-      failed.current.add(id);
-      replacing.current = true;
-      setRequest((value) => value + 1);
-    },
-    [sourceOf],
-  );
+  const replace = useCallback((id: string | undefined) => {
+    if (replacing.current) return; // Several clips can report the same expiry.
+    if (!id || failed.current.has(id)) return setState({ status: "error", message: null });
+    failed.current.add(id);
+    replacing.current = true;
+    setRequest((value) => value + 1);
+  }, []);
+  const onLinkFailed = useCallback((src: string) => replace(sourceOf(src)), [replace, sourceOf]);
+  const onFontFailed = useCallback(() => replace(FONTS), [replace]);
   const onLinkLoaded = useCallback(
     (src: string) => {
       const id = sourceOf(src);
@@ -127,5 +148,5 @@ export function usePreviewMedia({
     [sourceOf],
   );
 
-  return { state, retry, onLinkFailed, onLinkLoaded };
+  return { state, retry, onLinkFailed, onFontFailed, onLinkLoaded };
 }

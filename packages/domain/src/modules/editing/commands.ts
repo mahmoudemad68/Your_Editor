@@ -1,17 +1,46 @@
 import { DomainError } from "../../kernel/error.js";
 import { uuidV7 } from "../../kernel/id.js";
 import { microseconds } from "../../kernel/time.js";
-import { Caption, Clip, Timeline, type ClipSnapshot, type TimelineSnapshot } from "./timeline.js";
-import { object, list, text, numeric, unique } from "./validation.js";
+import {
+  Caption,
+  Clip,
+  Timeline,
+  newestVersion,
+  requireVersion,
+  timelineVersion,
+  type ClipSnapshot,
+  type SourceSnapshot,
+  type TimelineDocumentVersion,
+  type TimelineSnapshot,
+} from "./timeline.js";
+import { object, list, text, numeric, unique, canonical } from "./validation.js";
 import {
   restoreCaptionTrack,
   captionStyle,
+  restyleCaptionTrack,
   type CaptionTrackV1,
   type CaptionStyleV1,
 } from "./captions.js";
+import {
+  REFRAME_ASPECTS,
+  reframeAspect,
+  restoreReframe,
+  sliceReframe,
+  type ReframeAspect,
+  type ReframeV1,
+} from "./reframe.js";
+import { fontRole, restoreFontRoles, roleFontId, type FontRole } from "./font-roles.js";
+import { restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
+import {
+  MAX_RANGE_REMOVALS,
+  RANGE_REMOVAL_SOURCES,
+  type RangeRemovalSource,
+} from "./range-removal.js";
+import { AUDIO_MIX_LIMITS, restoreAudioMix, type AudioMixV1, type MusicClip } from "./audio-mix.js";
 
+type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 interface Base {
-  readonly schemaVersion: 1 | 2;
+  readonly schemaVersion: CommandVersion;
   readonly id: string;
   readonly timelineId: string;
 }
@@ -20,8 +49,52 @@ export interface FragmentIds {
   rightClipId: string;
   rightEffectIds: string[];
 }
+export interface ClipReframe {
+  clipId: string;
+  effectId: string;
+  reframe: ReframeV1;
+}
+/** A range as its requester stated it, in source-media microseconds. */
+export interface RequestedRemoval {
+  startUs: string;
+  endUs: string;
+  source: RangeRemovalSource;
+}
+/** One cut in composition microseconds, before any cut of the same command has rippled. */
+export interface RangeRemoval {
+  startUs: string;
+  endUs: string;
+  fragments: FragmentIds[];
+  /** The requests that produced this cut. */
+  requested: RequestedRemoval[];
+}
 export type EditCommand = Base &
   (
+    | {
+        /** Adds the music source, its own audio track and the mix. Replaces an earlier bed. */
+        readonly type: "AddMusic";
+        readonly payload: { source: SourceSnapshot; clips: MusicClip[]; mix: AudioMixV1 };
+      }
+    | {
+        /** Replaces levels, fades and ducking. The music track stays the same. */
+        readonly type: "SetAudioMix";
+        readonly payload: { mix: AudioMixV1 };
+      }
+    | {
+        /** Adds one zoom to a picture clip. The clip keeps its other zooms and its crop path. */
+        readonly type: "AddZoom";
+        readonly payload: { clipId: string; effectId: string; zoom: ZoomV1 };
+      }
+    | {
+        /** Selects the output ratio and replaces the crop path of every picture clip. */
+        readonly type: "ReframeTimeline";
+        readonly payload: { aspect: ReframeAspect; clips: ClipReframe[] };
+      }
+    | {
+        /** Chooses the font of one kind of text by its registry ID. */
+        readonly type: "SetFontRole";
+        readonly payload: { role: FontRole; fontId: string };
+      }
     | { readonly type: "AddTimedCaption"; readonly payload: { caption: CaptionTrackV1 } }
     | {
         readonly type: "UpdateCaptionStyle";
@@ -48,6 +121,15 @@ export type EditCommand = Base &
         readonly type: "DeleteRange";
         readonly payload: { startUs: string; endUs: string; fragments: FragmentIds[] };
       }
+    | {
+        readonly type: "RemoveRanges";
+        readonly payload: {
+          clipId: string;
+          removals: RangeRemoval[];
+          /** Requests that no cut covers. */
+          skipped: RequestedRemoval[];
+        };
+      }
     | { readonly type: "InsertClip"; readonly payload: { clip: ClipSnapshot } }
     | {
         readonly type: "SetProperty";
@@ -69,7 +151,7 @@ export type EditCommand = Base &
       }
   );
 export interface InverseCommand {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   type: "RestoreTimeline";
   expected: TimelineSnapshot;
   restore: TimelineSnapshot;
@@ -80,7 +162,7 @@ export interface AppliedEdit {
   readonly command: EditCommand;
 }
 export interface CommandLog {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   timelineId: string;
   commands: EditCommand[];
 }
@@ -89,7 +171,7 @@ export interface HistoryEntry {
   inverse: InverseCommand;
 }
 export interface CommandHistory {
-  schemaVersion: 1 | "1.1.0";
+  schemaVersion: TimelineDocumentVersion;
   snapshot: TimelineSnapshot;
   entries: HistoryEntry[];
   cursor: number;
@@ -103,16 +185,6 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
-    );
-  return value;
-}
 export function serializeCommand(value: EditCommand): string {
   return JSON.stringify(canonical(parseCommand(value)));
 }
@@ -122,6 +194,52 @@ function range(start: string, end: string): void {
   if (BigInt(end) <= BigInt(start)) throw new DomainError("Command range must be positive.");
 }
 const ids = (value: unknown) => list(value).map(id);
+const fragmentIds = (value: unknown): FragmentIds[] => {
+  const fragments = list(value).map((item) => {
+    const f = object(item, ["clipId", "rightClipId", "rightEffectIds"]);
+    return {
+      clipId: id(f.clipId),
+      rightClipId: id(f.rightClipId),
+      rightEffectIds: ids(f.rightEffectIds),
+    };
+  });
+  unique(fragments.map((f) => f.clipId));
+  return fragments;
+};
+const requestedRemovals = (value: unknown): RequestedRemoval[] => {
+  const requested = list(value).map((item) => {
+    const r = object(item, ["startUs", "endUs", "source"]),
+      startUs = time(r.startUs),
+      endUs = time(r.endUs),
+      source = r.source as RangeRemovalSource;
+    range(startUs, endUs);
+    if (!RANGE_REMOVAL_SOURCES.includes(source))
+      throw new DomainError("Unknown range removal source.");
+    return { startUs, endUs, source };
+  });
+  if (requested.length > MAX_RANGE_REMOVALS)
+    throw new DomainError("Range removal provenance exceeds its explicit bound.");
+  return requested;
+};
+function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddZoom") return 7;
+  if (type === "SetFontRole") return 6;
+  if (type === "AddMusic" || type === "SetAudioMix") return 5;
+  if (type === "ReframeTimeline") return 4;
+  if (type === "RemoveRanges") return 3;
+  return type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1;
+}
+/** The oldest log and history version that admits each command version. */
+const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>> = {
+  1: 1,
+  2: "1.1.0",
+  3: "1.2.0",
+  4: "1.3.0",
+  5: "1.4.0",
+  6: "1.5.0",
+  7: "1.6.0",
+};
+const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
   const d = object(typeof value === "string" ? JSON.parse(value) : value, [
     "schemaVersion",
@@ -130,16 +248,87 @@ export function parseCommand(value: unknown): EditCommand {
     "type",
     "payload",
   ]);
-  const timed = d.type === "AddTimedCaption" || d.type === "UpdateCaptionStyle";
-  if (d.schemaVersion !== (timed ? 2 : 1))
+  const schemaVersion = commandVersion(d.type);
+  if (d.schemaVersion !== schemaVersion)
     throw new DomainError("Unsupported command schema version.");
   const base = {
-    schemaVersion: d.schemaVersion as 1 | 2,
+    schemaVersion,
     id: id(d.id),
     timelineId: id(d.timelineId),
   };
   let command: EditCommand;
   switch (d.type) {
+    case "AddMusic": {
+      const p = object(d.payload, ["source", "clips", "mix"]),
+        source = object(p.source, ["id", "kind", "durationUs"]),
+        mix = restoreAudioMix(p.mix),
+        clips = list(p.clips).map((item) => {
+          const c = object(item, ["clipId", "inPoint", "outPoint", "timelineStartUs"]),
+            inPoint = time(c.inPoint),
+            outPoint = time(c.outPoint);
+          range(inPoint, outPoint);
+          return {
+            clipId: id(c.clipId),
+            inPoint,
+            outPoint,
+            timelineStartUs: time(c.timelineStartUs),
+          };
+        });
+      if (source.kind !== "video" && source.kind !== "audio")
+        throw new DomainError("Music needs a source with sound.");
+      if (!mix.music || clips.length < 1 || clips.length > AUDIO_MIX_LIMITS.maxMusicClips)
+        throw new DomainError("Adding music needs its settings and a bounded clip list.");
+      command = {
+        ...base,
+        type: d.type,
+        payload: {
+          source: { id: id(source.id), kind: source.kind, durationUs: time(source.durationUs) },
+          clips,
+          mix,
+        },
+      };
+      break;
+    }
+    case "SetAudioMix": {
+      const p = object(d.payload, ["mix"]);
+      command = { ...base, type: d.type, payload: { mix: restoreAudioMix(p.mix) } };
+      break;
+    }
+    case "AddZoom": {
+      const p = object(d.payload, ["clipId", "effectId", "zoom"]);
+      command = {
+        ...base,
+        type: d.type,
+        payload: { clipId: id(p.clipId), effectId: id(p.effectId), zoom: restoreZoom(p.zoom) },
+      };
+      break;
+    }
+    case "ReframeTimeline": {
+      const p = object(d.payload, ["aspect", "clips"]),
+        aspect = reframeAspect(p.aspect);
+      const clips = list(p.clips).map((item) => {
+        const c = object(item, ["clipId", "effectId", "reframe"]);
+        return {
+          clipId: id(c.clipId),
+          effectId: id(c.effectId),
+          reframe: restoreReframe(c.reframe),
+        };
+      });
+      unique(clips.map((c) => c.clipId));
+      if (clips.length === 0 || clips.some((c) => c.reframe.aspect !== aspect))
+        throw new DomainError("Reframing needs clips, and paths of its own aspect.");
+      command = { ...base, type: d.type, payload: { aspect, clips } };
+      break;
+    }
+    case "SetFontRole": {
+      const p = object(d.payload, ["role", "fontId"]);
+      command = {
+        ...base,
+        type: d.type,
+        payload: { role: fontRole(p.role), fontId: roleFontId(p.fontId) },
+      };
+      break;
+    }
     case "AddTimedCaption": {
       const p = object(d.payload, ["caption"]);
       command = { ...base, type: d.type, payload: { caption: restoreCaptionTrack(p.caption) } };
@@ -190,21 +379,40 @@ export function parseCommand(value: unknown): EditCommand {
       const startUs = time(p.startUs),
         endUs = time(p.endUs);
       range(startUs, endUs);
-      const fragments = list(p.fragments).map((item) => {
-        const f = object(item, ["clipId", "rightClipId", "rightEffectIds"]);
-        return {
-          clipId: id(f.clipId),
-          rightClipId: id(f.rightClipId),
-          rightEffectIds: ids(f.rightEffectIds),
-        };
-      });
-      unique(fragments.map((f) => f.clipId));
+      const fragments = fragmentIds(p.fragments);
       command = { ...base, type: d.type, payload: { startUs, endUs, fragments } };
+      break;
+    }
+    case "RemoveRanges": {
+      const p = object(d.payload, ["clipId", "removals", "skipped"]);
+      const removals = list(p.removals).map((item) => {
+        const r = object(item, ["startUs", "endUs", "fragments", "requested"]),
+          startUs = time(r.startUs),
+          endUs = time(r.endUs),
+          requested = requestedRemovals(r.requested);
+        range(startUs, endUs);
+        if (!requested.length) throw new DomainError("Every removal needs its requested ranges.");
+        return { startUs, endUs, fragments: fragmentIds(r.fragments), requested };
+      });
+      if (removals.length < 1 || removals.length > MAX_RANGE_REMOVALS)
+        throw new DomainError("Range removal needs a bounded, nonempty removal list.");
+      if (removals.some((r, i) => i > 0 && BigInt(r.startUs) <= BigInt(removals[i - 1]!.endUs)))
+        throw new DomainError("Removals must be ascending, disjoint and not adjacent.");
+      command = {
+        ...base,
+        type: d.type,
+        payload: { clipId: id(p.clipId), removals, skipped: requestedRemovals(p.skipped) },
+      };
       break;
     }
     case "InsertClip": {
       const p = object(d.payload, ["clip"]);
-      command = { ...base, type: d.type, payload: { clip: Clip.restore(p.clip).toSnapshot() } };
+      const clip = Clip.restore(p.clip).toSnapshot();
+      if (clip.effects.some((e) => e.kind === "reframe"))
+        throw new DomainError("Reframe paths enter a timeline only through ReframeTimeline.");
+      if (clip.effects.some((e) => e.kind === "zoom"))
+        throw new DomainError("Zooms enter a timeline only through AddZoom.");
+      command = { ...base, type: d.type, payload: { clip } };
       break;
     }
     case "SetProperty": {
@@ -250,7 +458,7 @@ function make<K extends EditCommand["type"]>(
   payload: Payload<K>,
 ): EditCommand {
   return parseCommand({
-    schemaVersion: type === "AddTimedCaption" || type === "UpdateCaptionStyle" ? 2 : 1,
+    schemaVersion: commandVersion(type),
     id: commandId,
     timelineId,
     type,
@@ -265,6 +473,8 @@ export const MoveClip = (id: string, timeline: string, payload: Payload<"MoveCli
   make("MoveClip", id, timeline, payload);
 export const DeleteRange = (id: string, timeline: string, payload: Payload<"DeleteRange">) =>
   make("DeleteRange", id, timeline, payload);
+export const RemoveRanges = (id: string, timeline: string, payload: Payload<"RemoveRanges">) =>
+  make("RemoveRanges", id, timeline, payload);
 export const InsertClip = (id: string, timeline: string, payload: Payload<"InsertClip">) =>
   make("InsertClip", id, timeline, payload);
 export const SetProperty = (id: string, timeline: string, payload: Payload<"SetProperty">) =>
@@ -281,6 +491,19 @@ export const UpdateCaptionStyle = (
   timeline: string,
   payload: Payload<"UpdateCaptionStyle">,
 ) => make("UpdateCaptionStyle", id, timeline, payload);
+export const ReframeTimeline = (
+  id: string,
+  timeline: string,
+  payload: Payload<"ReframeTimeline">,
+) => make("ReframeTimeline", id, timeline, payload);
+export const AddMusic = (id: string, timeline: string, payload: Payload<"AddMusic">) =>
+  make("AddMusic", id, timeline, payload);
+export const SetAudioMix = (id: string, timeline: string, payload: Payload<"SetAudioMix">) =>
+  make("SetAudioMix", id, timeline, payload);
+export const SetFontRole = (id: string, timeline: string, payload: Payload<"SetFontRole">) =>
+  make("SetFontRole", id, timeline, payload);
+export const AddZoom = (id: string, timeline: string, payload: Payload<"AddZoom">) =>
+  make("AddZoom", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -305,26 +528,174 @@ function crop(
     throw new DomainError("Trim/split range exceeds clip.");
   if (effectIds.length !== clip.effects.length)
     throw new DomainError("Every copied effect needs an explicit ID.");
+  const inPoint = intrinsic ? 0n : BigInt(clip.inPoint) + start - oldStart,
+    outPoint = inPoint + stop - start;
   return {
     ...clip,
     id: newId,
     timelineStartUs: String(start),
-    inPoint: intrinsic ? "0" : String(BigInt(clip.inPoint) + start - oldStart),
-    outPoint: intrinsic ? String(stop - start) : String(BigInt(clip.inPoint) + stop - oldStart),
-    effects: clip.effects.map((effect, i) => ({ ...effect, id: effectIds[i]!, clipId: newId })),
+    inPoint: String(inPoint),
+    outPoint: String(outPoint),
+    effects: clip.effects.map((effect, i) => {
+      const identity = { id: effectIds[i]!, clipId: newId };
+      return effect.kind === "reframe"
+        ? { ...effect, ...identity, value: sliceReframe(effect.value, inPoint, outPoint) }
+        : { ...effect, ...identity };
+    }),
   };
 }
+const musicEnd = (c: MusicClip) =>
+  BigInt(c.timelineStartUs) + BigInt(c.outPoint) - BigInt(c.inPoint);
 function extend(snapshot: TimelineSnapshot, clip: ClipSnapshot): void {
   if (end(clip) > BigInt(snapshot.composition.durationUs))
     snapshot.composition.durationUs = String(end(clip));
+}
+/** Takes the current music bed out, with its source when nothing else uses it. */
+function removeMusic(s: TimelineSnapshot): void {
+  const trackId = s.audioMixV1?.music?.trackId,
+    track = s.tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  s.tracks = s.tracks.filter((t) => t !== track);
+  const old = new Set(track.clips.map((c) => c.sourceId)),
+    used = new Set<string | null>([
+      ...s.tracks.flatMap((t) => t.clips.map((c) => c.sourceId)),
+      ...(s.captionsV1 ?? []).map((c) => c.assetId),
+    ]);
+  s.sources = s.sources.filter((source) => !old.has(source.id) || used.has(source.id));
+}
+/** Removes one composition window from every track and closes the gap. */
+function rippleDelete(
+  s: TimelineSnapshot,
+  p: { startUs: string; endUs: string; fragments: FragmentIds[] },
+): void {
+  const a = BigInt(p.startUs),
+    b = BigInt(p.endUs),
+    width = b - a,
+    used = new Set<string>();
+  if (b > BigInt(s.composition.durationUs))
+    throw new DomainError("Delete range exceeds composition.");
+  for (const track of s.tracks) {
+    const original = track.clips,
+      first = new Map<string, string>(),
+      last = new Map<string, string>();
+    track.clips = [];
+    for (const clip of original) {
+      const start = BigInt(clip.timelineStartUs),
+        stop = end(clip);
+      let pieces: ClipSnapshot[] = [];
+      if (stop <= a) pieces = [clip];
+      else if (start >= b) pieces = [{ ...clip, timelineStartUs: String(start - width) }];
+      else if (start < a && stop > b) {
+        const fragment = p.fragments.find((f) => f.clipId === clip.id);
+        if (!fragment) throw new DomainError("Ripple split needs explicit fragment/effect IDs.");
+        used.add(clip.id);
+        const left = crop(clip, start, a),
+          right = crop(clip, b, stop, fragment.rightClipId, fragment.rightEffectIds);
+        right.timelineStartUs = String(a);
+        pieces = [left, right];
+      } else if (start < a) pieces = [crop(clip, start, a)];
+      else if (stop > b) {
+        const right = crop(clip, b, stop);
+        right.timelineStartUs = String(a);
+        pieces = [right];
+      }
+      if (pieces.length) {
+        first.set(clip.id, pieces[0]!.id);
+        last.set(clip.id, pieces[pieces.length - 1]!.id);
+        track.clips.push(...pieces);
+      }
+    }
+    track.transitions = track.transitions.flatMap((t) => {
+      const from = original.find((c) => c.id === t.fromClipId)!,
+        join = end(from);
+      if ((join >= a && join <= b) || !last.has(t.fromClipId) || !first.has(t.toClipId)) return [];
+      return [{ ...t, fromClipId: last.get(t.fromClipId)!, toClipId: first.get(t.toClipId)! }];
+    });
+  }
+  if (used.size !== p.fragments.length) throw new DomainError("Unused ripple fragment identities.");
+  s.composition.durationUs = String(BigInt(s.composition.durationUs) - width);
 }
 export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   const command = parseCommand(value);
   if (command.timelineId !== timeline.id)
     throw new DomainError("Command timeline identity differs.");
-  const before = timeline.toSnapshot(),
-    s = timeline.toSnapshot();
+  const s = timeline.toSnapshot();
   switch (command.type) {
+    case "AddMusic": {
+      const { source, clips, mix } = command.payload,
+        trackId = mix.music!.trackId;
+      removeMusic(s);
+      const known = s.sources.find((v) => v.id === source.id);
+      if (known && (known.kind !== source.kind || known.durationUs !== source.durationUs))
+        throw new DomainError("Music source differs from the timeline's own.");
+      if (!known) s.sources.push(source);
+      if (clips.some((c) => musicEnd(c) > BigInt(s.composition.durationUs)))
+        throw new DomainError("Music cannot outlast the composition.");
+      s.tracks.push({
+        id: trackId,
+        timelineId: s.id,
+        kind: "audio",
+        clips: clips.map((c) => ({
+          id: c.clipId,
+          trackId,
+          kind: "audio",
+          inPoint: c.inPoint,
+          outPoint: c.outPoint,
+          timelineStartUs: c.timelineStartUs,
+          sourceId: source.id,
+          text: null,
+          componentId: null,
+          opacity: 1,
+          volumeDb: 0,
+          effects: [],
+        })),
+        transitions: [],
+      });
+      s.audioMixV1 = mix;
+      break;
+    }
+    case "SetAudioMix": {
+      const { mix } = command.payload;
+      if (mix.music?.trackId !== s.audioMixV1?.music?.trackId)
+        throw new DomainError("The mix has to keep the current music track.");
+      s.audioMixV1 = mix;
+      break;
+    }
+    case "AddZoom": {
+      const { clipId, effectId, zoom } = command.payload,
+        { clip } = locate(s, clipId);
+      if (BigInt(zoom.startUs) < BigInt(clip.inPoint) || BigInt(zoom.endUs) > BigInt(clip.outPoint))
+        throw new DomainError("Zoom is outside the source range of its clip.");
+      clip.effects.push({ id: effectId, clipId, kind: "zoom", value: zoom });
+      break;
+    }
+    case "ReframeTimeline": {
+      const { aspect, clips } = command.payload,
+        paths = new Map(clips.map((c) => [c.clipId, c]));
+      // A zoom was planned for what the old frame shows, so in a new one it could cut the subject.
+      if (s.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.kind === "zoom"))))
+        throw new DomainError("Reframe the timeline before adding zooms.");
+      Object.assign(s.composition, REFRAME_ASPECTS[aspect]);
+      for (const track of s.tracks) {
+        if (track.kind !== "video" && track.kind !== "overlay") continue;
+        for (const clip of track.clips) {
+          const path = paths.get(clip.id);
+          if (!path) throw new DomainError("Reframing has to cover every picture clip.");
+          paths.delete(clip.id);
+          clip.effects = [
+            ...clip.effects.filter((e) => e.kind !== "reframe"),
+            { id: path.effectId, clipId: clip.id, kind: "reframe", value: path.reframe },
+          ];
+        }
+      }
+      if (paths.size) throw new DomainError("Reframing refers to a missing picture clip.");
+      break;
+    }
+    case "SetFontRole": {
+      const { role, fontId } = command.payload;
+      s.fontRolesV1 = restoreFontRoles({ ...s.fontRolesV1, [role]: fontId });
+      break;
+    }
     case "AddTimedCaption": {
       const caption = command.payload.caption;
       if ((s.captionsV1 ?? []).some((c) => c.id === caption.id || c.assetId === caption.assetId))
@@ -333,9 +704,13 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       break;
     }
     case "UpdateCaptionStyle": {
-      const caption = s.captionsV1?.find((c) => c.id === command.payload.captionId);
-      if (!caption) throw new DomainError("Caption does not exist.");
-      caption.style = command.payload.style;
+      const { captionId, style } = command.payload,
+        { width, height } = s.composition;
+      if (!s.captionsV1?.some((c) => c.id === captionId))
+        throw new DomainError("Caption does not exist.");
+      s.captionsV1 = s.captionsV1.map((c) =>
+        c.id === captionId ? restyleCaptionTrack(c, style, width, height) : c,
+      );
       break;
     }
     case "TrimClip": {
@@ -394,81 +769,66 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       break;
     }
     case "DeleteRange": {
+      rippleDelete(s, command.payload);
+      break;
+    }
+    case "RemoveRanges": {
       const p = command.payload,
-        a = BigInt(p.startUs),
-        b = BigInt(p.endUs),
-        width = b - a,
-        used = new Set<string>();
-      if (b > BigInt(s.composition.durationUs))
-        throw new DomainError("Delete range exceeds composition.");
-      for (const track of s.tracks) {
-        const original = track.clips,
-          first = new Map<string, string>(),
-          last = new Map<string, string>();
-        track.clips = [];
-        for (const clip of original) {
-          const start = BigInt(clip.timelineStartUs),
-            stop = end(clip);
-          let pieces: ClipSnapshot[] = [];
-          if (stop <= a) pieces = [clip];
-          else if (start >= b) pieces = [{ ...clip, timelineStartUs: String(start - width) }];
-          else if (start < a && stop > b) {
-            const fragment = p.fragments.find((f) => f.clipId === clip.id);
-            if (!fragment)
-              throw new DomainError("Ripple split needs explicit fragment/effect IDs.");
-            used.add(clip.id);
-            const left = crop(clip, start, a),
-              right = crop(clip, b, stop, fragment.rightClipId, fragment.rightEffectIds);
-            right.timelineStartUs = String(a);
-            pieces = [left, right];
-          } else if (start < a) pieces = [crop(clip, start, a)];
-          else if (stop > b) {
-            const right = crop(clip, b, stop);
-            right.timelineStartUs = String(a);
-            pieces = [right];
-          }
-          if (pieces.length) {
-            first.set(clip.id, pieces[0]!.id);
-            last.set(clip.id, pieces[pieces.length - 1]!.id);
-            track.clips.push(...pieces);
-          }
-        }
-        track.transitions = track.transitions.flatMap((t) => {
-          const from = original.find((c) => c.id === t.fromClipId)!,
-            join = end(from);
-          if ((join >= a && join <= b) || !last.has(t.fromClipId) || !first.has(t.toClipId))
-            return [];
-          return [{ ...t, fromClipId: last.get(t.fromClipId)!, toClipId: first.get(t.toClipId)! }];
-        });
-      }
-      if (used.size !== p.fragments.length)
-        throw new DomainError("Unused ripple fragment identities.");
-      s.composition.durationUs = String(BigInt(s.composition.durationUs) - width);
+        { clip } = locate(s, p.clipId),
+        start = BigInt(clip.timelineStartUs),
+        stop = end(clip);
+      if (!clip.sourceId) throw new DomainError("Range removal needs a media clip.");
+      if (p.removals.some((r) => BigInt(r.startUs) < start || BigInt(r.endUs) > stop))
+        throw new DomainError("Removal is outside its clip.");
+      if (
+        [...p.removals.flatMap((r) => r.requested), ...p.skipped].some(
+          (r) =>
+            BigInt(r.startUs) < BigInt(clip.inPoint) || BigInt(r.endUs) > BigInt(clip.outPoint),
+        )
+      )
+        throw new DomainError("Requested range is outside its clip.");
+      // Last first: the earlier removals keep their coordinates, and a clip that several removals
+      // split keeps its ID on the leftmost piece, so fragments always name original clips.
+      for (const removal of [...p.removals].reverse()) rippleDelete(s, removal);
       break;
     }
   }
+  // Only now: a cut names the effects of the original clips, also the ones it leaves unused.
+  const shown = (clip: ClipSnapshot) => (e: ClipSnapshot["effects"][number]) =>
+    e.kind !== "zoom" || zoomOverlaps(e.value, clip.inPoint, clip.outPoint);
+  for (const track of s.tracks)
+    track.clips = track.clips.map((c) =>
+      c.effects.every(shown(c)) ? c : { ...c, effects: c.effects.filter(shown(c)) },
+    );
   // Construct everything before returning or updating a bus: failures cannot publish partial state.
   const result = Timeline.restore(s);
   return Object.freeze({
     timeline: result,
     command,
-    inverse: freeze({
-      schemaVersion:
-        before.captionsV1?.length || result.captionsV1.length ? ("1.1.0" as const) : (1 as const),
-      type: "RestoreTimeline" as const,
-      expected: result.toSnapshot(),
-      restore: before,
-    }),
+    inverse: restoreCommand(result, timeline),
+  });
+}
+/**
+ * Brings `current` back to `target` exactly when `applyInverse` runs it. It is the inverse of an
+ * edit, and also how a stored version returns.
+ */
+export function restoreCommand(current: Timeline, target: Timeline): InverseCommand {
+  return freeze({
+    schemaVersion: newestVersion(timelineVersion(target), timelineVersion(current)),
+    type: "RestoreTimeline" as const,
+    expected: current.toSnapshot(),
+    restore: target.toSnapshot(),
   });
 }
 export function applyInverse(timeline: Timeline, value: unknown): Timeline {
   const d = object(value, ["schemaVersion", "type", "expected", "restore"]);
-  if ((d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0") || d.type !== "RestoreTimeline")
-    throw new DomainError("Unsupported inverse command.");
+  if (d.type !== "RestoreTimeline") throw new DomainError("Unsupported inverse command.");
   const expected = Timeline.restore(d.expected),
     restore = Timeline.restore(d.restore);
-  if (d.schemaVersion === 1 && (expected.captionsV1.length || restore.captionsV1.length))
-    throw new DomainError("Caption inverse requires schema 1.1.0.");
+  requireVersion(
+    d.schemaVersion,
+    newestVersion(timelineVersion(expected), timelineVersion(restore)),
+  );
   if (
     restore.id !== timeline.id ||
     restore.projectId !== timeline.projectId ||
@@ -483,8 +843,7 @@ export function parseCommandLog(value: unknown): CommandLog {
     "timelineId",
     "commands",
   ]);
-  if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-    throw new DomainError("Unsupported log schema version.");
+  requireVersion(d.schemaVersion, 1);
   const commands = list(d.commands);
   if (commands.length > 1000) throw new DomainError("Command log exceeds its explicit bound.");
   const parsed = commands.map((command, index) => {
@@ -494,8 +853,10 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: malformed command.`);
     }
   });
-  if (d.schemaVersion === 1 && parsed.some((c) => c.schemaVersion === 2))
-    throw new DomainError("Caption commands require log 1.1.0.");
+  const schemaVersion = requireVersion(
+    d.schemaVersion,
+    newestVersion(...parsed.map(commandDocument)),
+  );
   const timelineId = id(d.timelineId),
     seen = new Set<string>();
   parsed.forEach((command, index) => {
@@ -503,7 +864,7 @@ export function parseCommandLog(value: unknown): CommandLog {
       throw new DomainError(`Replay failed at command index ${index}: command identity differs.`);
     seen.add(command.id);
   });
-  return freeze({ schemaVersion: d.schemaVersion as 1 | "1.1.0", timelineId, commands: parsed });
+  return freeze({ schemaVersion, timelineId, commands: parsed });
 }
 export function replay(snapshot: Timeline | TimelineSnapshot, log: unknown): Timeline {
   let current = snapshot instanceof Timeline ? snapshot : Timeline.restore(snapshot);
@@ -574,7 +935,7 @@ export class CommandBus {
   }
   commandLog(): CommandLog {
     return freeze({
-      schemaVersion: this.entries.some((e) => e.command.schemaVersion === 2) ? "1.1.0" : 1,
+      schemaVersion: newestVersion(...this.entries.map((e) => commandDocument(e.command))),
       timelineId: this.current.id,
       commands: this.entries.slice(0, this.cursor).map((e) => e.command),
     });
@@ -585,11 +946,10 @@ export class CommandBus {
   serializeHistory(): string {
     return JSON.stringify(
       canonical({
-        schemaVersion:
-          this.entries.some((e) => e.command.schemaVersion === 2) ||
-          this.baseline.captionsV1?.length
-            ? "1.1.0"
-            : 1,
+        schemaVersion: newestVersion(
+          timelineVersion(Timeline.restore(this.baseline)),
+          ...this.entries.map((e) => commandDocument(e.command)),
+        ),
         snapshot: this.baseline,
         entries: this.entries,
         cursor: this.cursor,
@@ -605,23 +965,20 @@ export class CommandBus {
       "cursor",
       "maxEntries",
     ]);
-    if (d.schemaVersion !== 1 && d.schemaVersion !== "1.1.0")
-      throw new DomainError("Unsupported history schema version.");
+    requireVersion(d.schemaVersion, 1);
     const bus = new CommandBus(Timeline.restore(d.snapshot), numeric(d.maxEntries, 1, 1000, true)),
       entries = list(d.entries);
     if (entries.length > bus.maxEntries)
       throw new DomainError("History exceeds its explicit bound.");
     const cursor = numeric(d.cursor, 0, entries.length, true);
-    if (d.schemaVersion === 1 && bus.baseline.captionsV1?.length)
-      throw new DomainError("Caption history requires schema 1.1.0.");
+    requireVersion(d.schemaVersion, timelineVersion(bus.current));
     let current = bus.current;
     const checked: HistoryEntry[] = [];
     for (let index = 0; index < entries.length; index++) {
       try {
         const e = object(entries[index], ["command", "inverse"]),
           applied = applyCommand(current, e.command);
-        if (d.schemaVersion === 1 && applied.command.schemaVersion === 2)
-          throw new DomainError("Caption history requires schema 1.1.0.");
+        requireVersion(d.schemaVersion, commandDocument(applied.command));
         const before = applyInverse(applied.timeline, e.inverse);
         if (JSON.stringify(before.toSnapshot()) !== JSON.stringify(current.toSnapshot()))
           throw new DomainError("History inverse differs.");

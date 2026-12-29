@@ -1,12 +1,13 @@
 import "../presentation/dom-setup";
 import assert from "node:assert/strict";
-import { afterEach, before, beforeEach, mock, test } from "node:test";
+import { afterEach, before, beforeEach, mock, test, type TestContext } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { EditorApi, EditorTimeline } from "../editor-contract";
 import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 import { ManualEditor } from "../presentation/manual-editor";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
+import { liveTransports } from "../live-transports-test-fixture";
 import { createLiveWorkspace } from "./live-capabilities";
 
 // happy-dom has no media playback; the Player only needs the calls to exist.
@@ -109,6 +110,7 @@ function open(previews: (call: number) => Preview, first = saved("a")) {
     download: ok(null),
   } as EditorApi;
   const workspace = createLiveWorkspace({
+    ...liveTransports(),
     projects: {
       listProjects: ok([{ id: PROJECT, name: "Launch", role: "owner" }]),
     } as unknown as ProjectApi,
@@ -120,8 +122,6 @@ function open(previews: (call: number) => Preview, first = saved("a")) {
       },
     },
     editor,
-    jobs: { snapshot: async () => null, retry: ok(null) },
-    jobEvents: { subscribe: () => () => undefined },
     loadAnalysis: async () => ({ ok: false, status: 404, message: "Analysis is not available." }),
   });
   render(
@@ -220,6 +220,119 @@ test("a link that stops working is replaced once, then reported without its URL"
   assert.equal(alert.textContent, "The composition preview could not be loaded.");
   assert.equal(document.body.innerHTML.includes("sig=secret"), false);
   assert.equal(asked.length, 2);
+});
+
+const FONT = id(30);
+/** The saved timeline with an English and Arabic caption in an uploaded, English-only font. */
+function withFont(sha: string) {
+  const version = saved(sha, "Hello \u0645\u0631\u062d\u0628\u0627");
+  Object.assign(version.timeline, { fontRolesV1: { captions: FONT } });
+  return version;
+}
+/** Answers the font routes of the site, and stands in for the browser's own font loading. */
+function fontServer(t: TestContext, loads: (url: string) => boolean = () => true) {
+  const requests: string[] = [];
+  const active = new Set<{ family: string; source: string; range: string | undefined }>();
+  class TestFontFace {
+    readonly range: string | undefined;
+    constructor(
+      readonly family: string,
+      readonly source: string,
+      descriptors?: FontFaceDescriptors,
+    ) {
+      this.range = descriptors?.unicodeRange;
+    }
+    async load() {
+      if (!loads(this.source)) throw new Error(this.source);
+      return this;
+    }
+  }
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const path = String(input);
+    const base = `/api/projects/${PROJECT}/fonts`;
+    if (!path.startsWith(base)) return Response.json({ ok: false }, { status: 404 });
+    requests.push(path);
+    const font = path.slice(base.length + 1).replace("/file", "");
+    const data =
+      path === base
+        ? {
+            fonts: [
+              { id: FONT, scripts: ["Latn"] },
+              { id: "inter", scripts: ["Latn", "Cyrl"] },
+              { id: "noto-sans-arabic", scripts: ["Arab"] },
+            ],
+          }
+        : {
+            url: `https://storage.test/${font}-${requests.length}?sig=secret`,
+            expiresInSeconds: 900,
+            mimeType: "font/ttf",
+            sha256: "f".repeat(64),
+          };
+    return Response.json({ ok: true, data });
+  });
+  const previous = {
+    FontFace: Object.getOwnPropertyDescriptor(globalThis, "FontFace"),
+    fonts: Object.getOwnPropertyDescriptor(document, "fonts"),
+  };
+  Object.defineProperty(globalThis, "FontFace", { value: TestFontFace, configurable: true });
+  Object.defineProperty(document, "fonts", { value: active, configurable: true });
+  t.after(() => {
+    cleanup();
+    for (const [name, target] of [
+      ["FontFace", globalThis],
+      ["fonts", document],
+    ] as const) {
+      const descriptor = previous[name];
+      if (descriptor) Object.defineProperty(target, name, descriptor);
+      else Reflect.deleteProperty(target, name);
+    }
+  });
+  return { requests, active };
+}
+
+test("the chosen font and its Arabic fallback load through signed links", async (t) => {
+  const { requests, active } = fontServer(t);
+  open(link, withFont("a"));
+  // The composition stays empty until its text can be drawn.
+  await waitFor(async () => assert.ok((await canvas()).querySelector("video")));
+  const base = `/api/projects/${PROJECT}/fonts`;
+  // The list says which fallback is needed. Fonts without a character to draw are not asked for.
+  assert.equal(requests[0], base);
+  assert.deepEqual(requests.slice(1).sort(), [
+    `${base}/${FONT}/file`,
+    `${base}/noto-sans-arabic/file`,
+  ]);
+  const faces = [...active];
+  assert.deepEqual(new Set(faces.map((face) => face.family)), new Set(["ea-captions"]));
+  // The browser asks the face that was added last first.
+  assert.match(faces.at(-1)!.source, /^url\("https:\/\/storage\.test\/noto-sans-arabic-/);
+  assert.match(faces.at(-1)!.range!, /U\+645/);
+  assert.match(faces[0]!.source, new RegExp(FONT));
+  cleanup();
+  assert.equal(active.size, 0);
+});
+
+test("a timeline without a chosen font asks for no font", async (t) => {
+  const { requests } = fontServer(t);
+  open(link);
+  await video();
+  assert.deepEqual(requests, []);
+});
+
+test("a font that does not load is asked for once more, then reported without its URL", async (t) => {
+  let broken = true;
+  const { requests, active } = fontServer(t, () => !broken);
+  open(link, withFont("a"));
+  await screen.findByRole("region", { name: "Preview" });
+  const alert = await stage().findByRole("alert");
+  assert.equal(alert.textContent, "The composition preview could not be loaded.");
+  assert.equal(document.body.innerHTML.includes("sig=secret"), false);
+  assert.equal(requests.filter((path) => path.endsWith(`${FONT}/file`)).length, 2);
+  assert.equal(active.size, 0);
+  broken = false;
+  fireEvent.click(stage().getByRole("button", { name: "Retry" }));
+  await waitFor(async () => assert.ok((await canvas()).querySelector("video")));
+  assert.equal(active.size, 2);
 });
 
 /** Lets promises settle and React render without moving the fake clock. */

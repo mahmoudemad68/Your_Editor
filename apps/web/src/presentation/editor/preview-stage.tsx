@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { DemoEffect } from "../../contracts/demo-panels-port";
+import type { TargetPlatform } from "../../contracts/platform-presets";
 import type { CaptionStyle, EditorTimeline } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
 import { Button, IconButton } from "../ui/button";
@@ -31,15 +32,28 @@ import {
   type TimelineClipData,
 } from "./time";
 import type { TimelineItem } from "./track-model";
-import { safeZoneLabel, type CaptionPlatform } from "./panels/caption-model";
+import { safeZoneLabel } from "./panels/caption-model";
 import { DemoCaptionOverlay, SafeZoneFrame } from "./panels/caption-preview";
 import { DemoEffectOverlay } from "./panels/demo-preview";
 
 export type PreviewView = "composition" | "source";
 
+/** Timeline time [from, to) that a range preview plays. */
+export interface PlaybackRange {
+  from: bigint;
+  to: bigint;
+}
+
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
+  /**
+   * Plays timeline time [from, to) of the selected clip once, and loads its source first when
+   * needed. False when the source cannot be loaded; the stage then shows why.
+   */
+  playRange(from: bigint, to: bigint): Promise<boolean>;
+  /** Stops a range preview, also while its source still loads. Other playback goes on. */
+  stopRange(): void;
 }
 
 function TransportTime({
@@ -85,6 +99,7 @@ export function PreviewStage({
   media,
   saved,
   handle,
+  onRangeChange,
 }: {
   mode: "live" | "demo";
   clock: PreviewClock;
@@ -96,7 +111,7 @@ export function PreviewStage({
   captions: readonly TimelineItem[];
   captionsHidden: boolean;
   captionStyles: ReadonlyMap<string, CaptionStyle>;
-  captionPlatform?: CaptionPlatform | undefined;
+  captionPlatform?: TargetPlatform | undefined;
   highlightCaptions: boolean;
   effects?: Partial<Record<DemoEffect["kind"], DemoEffect>> | undefined;
   muted: boolean;
@@ -105,6 +120,8 @@ export function PreviewStage({
   /** The version the live composition shows: the newest saved one, even while a draft is kept. */
   saved: EditorTimeline;
   handle?: Ref<PlaybackHandle>;
+  /** The range preview that plays or waits for its source, or null once it ended. Must be stable. */
+  onRangeChange?: (range: PlaybackRange | null) => void;
 }) {
   const copyText = useEditorCopy();
   const [view, setView] = useState<PreviewView>("composition");
@@ -120,10 +137,14 @@ export function PreviewStage({
   const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
+  // The range preview, if any. Any other seek, step or play/pause ends it.
+  const range = useRef<PlaybackRange | null>(null);
+  const playWhenLoaded = useRef(false);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
   const clipOut = clip ? BigInt(clip.outPoint) : 0n;
-  const usingVideo = view === "source" && Boolean(source && clip && source.clipId === clip.id);
+  const sourceLoaded = Boolean(source && clip && source.clipId === clip.id);
+  const usingVideo = view === "source" && sourceLoaded;
   const composed = mode === "live" && view === "composition";
   const [composedReady, setComposedReady] = useState(false);
   const canPlay = duration > 0n && (mode === "demo" || usingVideo || (composed && composedReady));
@@ -131,6 +152,7 @@ export function PreviewStage({
   // The loaded source belongs to one clip; selecting another clip unloads it.
   useEffect(() => {
     if (source && clip?.id !== source.clipId) {
+      stopRange();
       setSource(null);
       setSourceState("idle");
     }
@@ -147,8 +169,15 @@ export function PreviewStage({
       if (usingVideo && element) {
         const sourceUs = BigInt(Math.round(element.currentTime * 1_000_000));
         const at = clipFrom + (sourceUs > clipIn ? sourceUs - clipIn : 0n);
+        const stop = range.current?.to;
+        if (stop !== undefined && at >= stop) {
+          element.pause();
+          clock.publish(stop);
+          setPlaying(false);
+          return;
+        }
         if (sourceUs >= clipOut || element.ended) {
-          if (loop) {
+          if (loop && !range.current) {
             element.currentTime = Number(clipIn) / 1_000_000;
             clock.publish(clipFrom);
           } else {
@@ -193,12 +222,36 @@ export function PreviewStage({
     [clock, usingVideo, clipFrom, clipIn, clipOut],
   );
 
+  useEffect(() => clock.onSeek(endRange), [clock]);
+
+  // However playback stopped, the range is over, unless it still waits for its source.
+  useEffect(() => {
+    if (!playing && !playWhenLoaded.current) endRange();
+  }, [playing]);
+  useEffect(() => endRange, []);
+
   useEffect(() => {
     const element = video.current;
     if (!element) return;
     element.volume = volume / 100;
     element.muted = muted || laneMuted;
   }, [volume, muted, laneMuted, usingVideo]);
+
+  function setRange(next: PlaybackRange | null) {
+    range.current = next;
+    onRangeChange?.(next);
+  }
+
+  function endRange() {
+    playWhenLoaded.current = false;
+    if (range.current) setRange(null);
+  }
+
+  function stopRange() {
+    if (!range.current) return;
+    endRange();
+    setPlaying(false);
+  }
 
   function stepFrames(frames: number) {
     setPlaying(false);
@@ -207,28 +260,46 @@ export function PreviewStage({
 
   function toggle() {
     if (!canPlay) return;
+    endRange();
     if (!playing && clock.get() >= duration) clock.seek(0n);
     setPlaying((value) => !value);
   }
 
-  useImperativeHandle(handle, () => ({ toggle, stepFrames }));
+  async function playRange(from: bigint, to: bigint) {
+    clock.seek(from);
+    setRange({ from, to });
+    if (usingVideo && video.current?.readyState) {
+      setPlaying(true);
+      return true;
+    }
+    // A range preview needs the sound of the source. The live composition is silent.
+    setView("source");
+    playWhenLoaded.current = true;
+    if (sourceLoaded || sourceState === "loading") return true;
+    if (await loadSource()) return true;
+    endRange();
+    return false;
+  }
 
-  async function loadSource() {
-    if (!media || !clip?.sourceId) return;
+  useImperativeHandle(handle, () => ({ toggle, stepFrames, playRange, stopRange }));
+
+  async function loadSource(): Promise<boolean> {
+    if (!media || !clip?.sourceId) return false;
     setSourceState("loading");
     setSourceMessage(null);
     const result = await media.getMediaPreview(projectId, clip.sourceId);
     if (!result.ok) {
       setSourceState("error");
       setSourceMessage(localizeWorkspaceMessage(result.message, language));
-      return;
+      return false;
     }
     if (!result.data.proxy.available || !result.data.proxy.url) {
       setSourceState("unavailable");
-      return;
+      return false;
     }
     setSource({ url: result.data.proxy.url, clipId: clip.id });
     setSourceState("idle");
+    return true;
   }
 
   const ratio = width > 0 && height > 0 ? `${width} / ${height}` : "16 / 9";
@@ -248,6 +319,7 @@ export function PreviewStage({
           label={copyText("Preview source")}
           value={view}
           onValueChange={(value) => {
+            stopRange();
             setPlaying(false);
             setView(value as PreviewView);
           }}
@@ -313,8 +385,13 @@ export function PreviewStage({
                 const inside = at >= clipFrom && at < clipFrom + (clipOut - clipIn);
                 event.currentTarget.currentTime =
                   Number(inside ? clipIn + (at - clipFrom) : clipIn) / 1_000_000;
+                if (playWhenLoaded.current) {
+                  playWhenLoaded.current = false;
+                  setPlaying(true);
+                }
               }}
               onError={() => {
+                endRange();
                 setSource(null);
                 setPlaying(false);
                 setSourceState("error");
@@ -407,7 +484,7 @@ export function PreviewStage({
       </div>
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
-          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText)}</bdi>
+          <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText, language)}</bdi>
         </p>
       ) : null}
       {/* Media transport keeps its left-to-right order in RTL, like the timeline's time axis. */}

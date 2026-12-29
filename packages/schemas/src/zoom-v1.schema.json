@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/zoom-v1.schema.json",
+  "title": "Zoom of one clip 1.0.0",
+  "description": "Times are source microseconds. The domain additionally validates the length, the moves, and that the window lies in the frame and is not smaller than the intensity asks for.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "startUs",
+    "endUs",
+    "easeInUs",
+    "easeOutUs",
+    "easing",
+    "intensity",
+    "window"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "startUs": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,15})$(?![\\s\\S])",
+      "maxLength": 16
+    },
+    "endUs": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,15})$(?![\\s\\S])",
+      "maxLength": 16
+    },
+    "easeInUs": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,15})$(?![\\s\\S])",
+      "maxLength": 16
+    },
+    "easeOutUs": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,15})$(?![\\s\\S])",
+      "maxLength": 16
+    },
+    "easing": {
+      "type": "string",
+      "enum": ["linear", "ease-in", "ease-out", "ease-in-out"]
+    },
+    "intensity": {
+      "description": "Requested magnification at the peak.",
+      "type": "number",
+      "minimum": 1.01,
+      "maximum": 3
+    },
+    "window": {
+      "description": "Part of the frame that fills the frame at the peak, in millionths of the frame.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "size"],
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 666666
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 666666
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 333334,
+          "maximum": 990100
+        }
+      }
+    }
+  }
+}

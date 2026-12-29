@@ -24,10 +24,14 @@ import { verifyStorageReadiness, verifyStorageStartup } from "./readiness-proof.
 import { verifyEditingArtifacts } from "./editing-verify.mjs";
 import { registerAudioCutFixtures } from "./audio-cut-fixtures.mjs";
 import { verifyAudioCutArtifacts } from "./audio-cut-verify.mjs";
+import { verifyMix } from "./audio-mix-check.mjs";
+import { verifyFontFallback } from "./font-check.mjs";
 import { prepareProfileFixtures } from "./profile-fixtures.mjs";
+import { verifyBlurredReframe, verifyTrackedReframe, verifyTrackedZoom } from "./reframe-check.mjs";
 import { prepareCutFixtures } from "./editing-fixtures.mjs";
 import { assertCoordinatorMemory } from "./coordinator-memory.mjs";
 import { verifySeccompProfile, verifyRenderedUnderProfile } from "./seccomp-proof.mjs";
+import { verifyRenderContainers } from "./isolation-proof.mjs";
 import {
   solidHash,
   verifyGoldenFrames,
@@ -478,6 +482,12 @@ try {
     executorFlags,
     image: "editagent-render-executor:test",
   });
+  const isolation = await verifyRenderContainers({
+    coordinator,
+    coordinatorImage: "editagent-render-coordinator:test",
+    executor,
+  });
+  console.log("US422_RENDER_ISOLATION", JSON.stringify(isolation));
   const script = await readFile(new URL("./proof.cjs", import.meta.url), "utf8");
   async function runProof(step, script) {
     return await new Promise((resolve, reject) => {
@@ -669,7 +679,17 @@ try {
       assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
       assert.equal(Number(video.nb_frames), artifact.seconds * 30);
       assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+      if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
+      if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
+      if (artifact.mix) artifact.sound = verifyMix(file, artifact.mix);
+      if (artifact.label === "zoom-tracked")
+        artifact.pixels = verifyTrackedZoom(file, artifact.zoom);
     }
+    profileReport.fontPixels = verifyFontFallback(
+      ...["fonts-project", "fonts-inter", "fonts-installed"].map(
+        (label) => `${artifactDir}/${label}.mp4`,
+      ),
+    );
     await writeFile(
       artifactDir + "/profile-report.json",
       JSON.stringify(profileReport, null, 2) + "\n",

@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { DEFAULT_CAPTION_STYLE, editorPresentation } from "@editagent/domain";
+import { BUNDLED_FONTS, readBundledFont } from "@editagent/font-core";
 import {
+  mapTimeline,
   previewCompositionProps,
+  previewFontIds,
   timelineCompositionProps,
   type TimelineCompositionProps,
   type TimelineInput,
 } from "@editagent/composition";
 import { outputTiming } from "../application/render-profile.js";
 import { parseRenderInput } from "./contract.js";
+import { planTextFaces } from "./text-faces.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -115,15 +122,19 @@ function renderProps(
   assert.equal(input.compositionId, "TimelineV1");
   return timelineCompositionProps(
     input as TimelineInput,
-    timeline.sources.map(({ id: sourceId, kind }) => ({
-      sourceId,
-      kind,
-      name: `${sourceId}.original`,
-      audioPresent: true,
-      ...(profile === "preview" && kind === "video"
-        ? { proxy: { name: `${sourceId}.proxy` } }
-        : {}),
-    })),
+    mapTimeline(input as TimelineInput),
+    {
+      assets: timeline.sources.map(({ id: sourceId, kind }) => ({
+        sourceId,
+        kind,
+        name: `${sourceId}.original`,
+        ...(profile === "preview" && kind === "video"
+          ? { proxy: { name: `${sourceId}.proxy` } }
+          : {}),
+      })),
+      audioMix: "mix.wav",
+      textFaces: { captions: [], titles: [] },
+    },
     outputTiming(input),
   );
 }
@@ -132,23 +143,19 @@ for (const profile of [undefined, "final", "preview"] as const)
   test(`the preview draws what a ${profile ?? "default"} render of the same timeline draws`, () => {
     const timeline = savedTimeline();
     // The API returns the saved timeline as JSON.
-    const { assets, width, height, ...preview } = previewCompositionProps(
+    const { assets, audioMix, width, height, ...preview } = previewCompositionProps(
       JSON.parse(JSON.stringify(timeline)) as typeof timeline,
     );
     const {
       assets: rendered,
+      audioMix: _mix,
       width: _outputWidth,
       height: _outputHeight,
       ...render
     } = renderProps(timeline, profile);
     // The picture is the same; only sound, media locations and the encoded size differ.
-    assert.deepEqual(preview, {
-      ...render,
-      plan: {
-        ...render.plan,
-        clips: render.plan.clips.filter((mapped) => mapped.clip.kind !== "audio"),
-      },
-    });
+    assert.deepEqual(preview, render);
+    assert.equal(audioMix, null);
     assert.equal(preview.plan.clips[0]!.holdFrames, 5);
     assert.ok(preview.plan.captionsV1?.length);
     assert.deepEqual([width, height], [render.plan.timing.width, render.plan.timing.height]);
@@ -157,3 +164,60 @@ for (const profile of [undefined, "final", "preview"] as const)
       rendered.map(({ sourceId, kind }) => [sourceId, kind]),
     );
   });
+
+test("the preview gives each character of a chosen font to the font that the renderer gives it", async (t) => {
+  const work = await mkdtemp(path.join(tmpdir(), "preview-parity-"));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  // Stands in for the font of the executor image, which is last in the chain.
+  const installed = path.join(work, "installed.ttf");
+  const last = BUNDLED_FONTS.find((font) => font.id === "cairo")!;
+  await writeFile(installed, await readBundledFont(last));
+  const registry = BUNDLED_FONTS.map(({ id: fontId, metadata }) => ({
+    id: fontId,
+    scripts: metadata.scripts,
+  }));
+  /** The first face that has a character draws it. */
+  const drawnBy = (faces: readonly { name: string; unicodeRange: string }[], character: string) =>
+    faces.find(({ unicodeRange }) =>
+      unicodeRange.split(",").some((range) => {
+        const [first, end] = range
+          .slice(2)
+          .split("-")
+          .map((hex) => parseInt(hex, 16));
+        const code = character.codePointAt(0)!;
+        return code >= first! && code <= (end ?? first!);
+      }),
+    )?.name;
+  const cases = (["inter", "montserrat", "noto-sans-arabic", "cairo"] as const).flatMap((chosen) =>
+    ["مرحبا ٢٠٢٦،", "(hi) 26 é?", "سنة 2026"].map((text) => ({ chosen, text })),
+  );
+  for (const { chosen, text } of cases) {
+    const timeline = savedTimeline();
+    timeline.captionsV1![0]!.blocks[0]!.lines[0]![0]!.text = text;
+    timeline.fontRolesV1 = { captions: chosen };
+    assert.deepEqual(previewFontIds(timeline), [chosen]);
+    const input = parseRenderInput({
+      schemaVersion: 1,
+      renderVersion: "a".repeat(64),
+      compositionId: "TimelineV1",
+      correlationId: "preview-parity",
+      props: { timeline, ...editorPresentation() },
+    }) as TimelineInput;
+    const rendered = await planTextFaces(
+      input,
+      mapTimeline(input),
+      [],
+      await mkdtemp(path.join(work, "render-")),
+      installed,
+    );
+    const preview = previewCompositionProps(timeline, registry).textFaces!;
+    for (const character of text) {
+      const name = drawnBy(rendered.captions, character);
+      assert.equal(
+        drawnBy(preview.captions, character),
+        BUNDLED_FONTS.find((font) => name?.startsWith(font.sha256))?.id,
+        `${chosen}: ${character}`,
+      );
+    }
+  }
+});

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/edit-command-v4.schema.json",
+  "title": "Reframe edit command v4",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "timelineId", "type", "payload"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 4
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "timelineId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "type": {
+      "type": "string",
+      "const": "ReframeTimeline"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aspect", "clips"],
+      "properties": {
+        "aspect": {
+          "type": "string",
+          "enum": ["9:16", "1:1", "16:9"]
+        },
+        "clips": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2048,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["clipId", "effectId", "reframe"],
+            "properties": {
+              "clipId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "minLength": 36,
+                "maxLength": 36
+              },
+              "effectId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "minLength": 36,
+                "maxLength": 36
+              },
+              "reframe": {
+                "$ref": "https://editagent.local/schemas/reframe-v1.schema.json"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,4 +1,11 @@
 import {
+  isCreativityLevel,
+  requireInputForLevel,
+  requireToolForLevel,
+  type CreativityLevel,
+} from "./creativity-policy.js";
+import {
+  authorizeFont,
   withAbort,
   type ToolAuthority,
   type ToolCall,
@@ -6,7 +13,7 @@ import {
   type ToolExecutor,
 } from "./executor.js";
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
-import { argumentReferences, reviewTool } from "./tool-surface.js";
+import { argumentReferences, changesEveryPictureClip, reviewTool } from "./tool-surface.js";
 import {
   ToolError,
   canonicalJson,
@@ -21,6 +28,8 @@ export const RUN_PERMISSIONS = Object.freeze({
   "media.read": Object.freeze(["project.read", "asset.read", "analysis.read"] as const),
   "project.write": Object.freeze(["project.read", "timeline.propose"] as const),
   render: Object.freeze(["project.read", "asset.read", "render.create"] as const),
+  // US-409. Apart from project.write, so a run that edits does not also decide the style of later runs.
+  "memory.write": Object.freeze(["project.read", "memory.write"] as const),
 });
 export type RunPermission = keyof typeof RUN_PERMISSIONS;
 
@@ -34,6 +43,8 @@ export interface RunToolGrant {
   readonly callerId: string;
   readonly projectId: string;
   readonly timelineId: string;
+  /** The level stored with the run at its creation. It is not a field of a call. */
+  readonly creativity: CreativityLevel;
   readonly permissions: readonly RunPermission[];
   readonly tools: readonly { readonly name: string; readonly version: string }[];
   /** Assets of this project that this run may reference. Still checked live on every call. */
@@ -54,7 +65,8 @@ function checkedGrant(raw: RunToolGrant): RunToolGrant {
   const g = jsonValue(raw) as unknown as RunToolGrant;
   if (
     Object.keys(g).sort().join() !==
-      "assetIds,callerId,permissions,projectId,runId,timelineId,tools" ||
+      "assetIds,callerId,creativity,permissions,projectId,runId,timelineId,tools" ||
+    !isCreativityLevel(g.creativity) ||
     !Array.isArray(g.permissions) ||
     g.permissions.some((p) => !Object.hasOwn(RUN_PERMISSIONS, p)) ||
     !Array.isArray(g.tools) ||
@@ -84,6 +96,7 @@ export class RunToolGuard {
       const tool = registry.lookup(name, version),
         problems = reviewTool(tool);
       if (problems.length) throw new ToolError("denied", problems.join("; "));
+      requireToolForLevel(this.grant.creativity, name);
       this.requireCovered(tool);
     }
     this.tools = new Set(this.grant.tools.map((t) => `${t.name}@${t.version}`));
@@ -105,7 +118,12 @@ export class RunToolGuard {
     call: ToolCall,
     signal?: AbortSignal,
   ): Promise<ToolExecution> {
-    return this.executor.executeWithIdentity(id, await this.admit(call, id, signal), signal);
+    return this.executor.executeWithIdentity(
+      id,
+      await this.admit(call, id, signal),
+      signal,
+      this.grant.creativity,
+    );
   }
   private async admit(
     raw: ToolCall,
@@ -116,12 +134,14 @@ export class RunToolGuard {
     try {
       const call = checkedCall(raw);
       tool = this.registry.lookup(call.name, call.version);
+      requireToolForLevel(this.grant.creativity, call.name);
       if (!this.tools.has(`${call.name}@${call.version}`)) throw new ToolError("denied");
       this.requireCovered(tool);
       this.requireIdentity(call);
       if (Buffer.byteLength(canonicalJson(call.input)) > MAX_RUN_ARGUMENT_BYTES)
         throw new ToolError("invalid_input", "input: exceeds the run argument limit");
       const input = this.registry.validate(tool, "input", call.input);
+      requireInputForLevel(this.grant.creativity, call.name, input);
       await withAbort(this.authority.authorize(call, tool.manifest.permissions), signal);
       await this.requireReferences(tool, call, input, signal);
       signal.throwIfAborted();
@@ -151,8 +171,9 @@ export class RunToolGuard {
     )
       throw new ToolError("denied");
   }
-  /** Every asset the call names, directly or through a clip or caption, has to be in the run's
-   * allow-list and has to belong to the project now. */
+  /** Every asset the call names, directly or through a clip or caption, and every asset that an
+   * unnamed change touches has to be in the run's allow-list and has to belong to the project now.
+   * A font has to be one that the AI may use in the project. */
   private async requireReferences(
     tool: RegisteredTool,
     call: ToolCall,
@@ -160,9 +181,10 @@ export class RunToolGuard {
     signal: AbortSignal,
   ): Promise<void> {
     const named = argumentReferences(tool, input),
-      assets = new Set(named.asset);
+      assets = new Set(named.asset),
+      everyPicture = changesEveryPictureClip(tool);
     if (call.resource.kind === "asset") assets.add(call.resource.id);
-    if (named.clip.length || named.caption.length) {
+    if (named.clip.length || named.caption.length || everyPicture) {
       if (call.resource.kind !== "timeline") throw new ToolError("denied");
       const timeline = await withAbort(
         this.authority.timeline(call.projectId, call.resource.id),
@@ -171,6 +193,11 @@ export class RunToolGuard {
       if (timeline.projectId !== call.projectId || timeline.id !== call.resource.id)
         throw new ToolError("denied");
       const clips = timeline.tracks.flatMap((t) => t.clips);
+      if (everyPicture)
+        for (const clip of timeline.tracks
+          .filter((t) => t.kind === "video" || t.kind === "overlay")
+          .flatMap((t) => t.clips))
+          if (clip.sourceId) assets.add(clip.sourceId);
       for (const id of named.clip) {
         const clip = clips.find((c) => c.id === id);
         if (!clip) throw new ToolError("denied");
@@ -184,6 +211,7 @@ export class RunToolGuard {
         assets.add(caption.assetId);
       }
     }
+    for (const id of named.font) await withAbort(authorizeFont(this.authority, call, id), signal);
     if (assets.size && !this.covered.has("asset.read")) throw new ToolError("denied");
     for (const id of assets) {
       if (!this.grant.assetIds.includes(id)) throw new ToolError("denied");

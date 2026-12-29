@@ -15,32 +15,131 @@ A run holds a `RunToolGrant` (`packages/tool-sdk/src/run-permissions.ts`). It na
 | `media.read`    | `project.read`, `asset.read`, `analysis.read` | Refer to media and analysis of the run                                                                                                        |
 | `project.write` | `project.read`, `timeline.propose`            | Propose commands for the run's timeline. The tool returns a proposal; the run commits it in a fenced transaction. Source media never changes. |
 | `render`        | `project.read`, `asset.read`, `render.create` | Create new derived media or the final render                                                                                                  |
+| `memory.write`  | `project.read`, `memory.write`                | Write the style memory of the project. No timeline or media changes.                                                                          |
 
 There is no permission for a shell, a process, a host path, the network, deletion, or writing a source asset. A manifest that asks for one is rejected at registration.
 
 `runToolGrant` (`packages/agent-core/src/run-grant.ts`) derives the grant from the durable run: the capabilities stored at admission, the run's actor, and the frozen source timeline. A resumed run gets the same grant. Model output is not an input.
 
-| Stored capability             | Permission sets               | Tool                                               |
-| ----------------------------- | ----------------------------- | -------------------------------------------------- |
-| `trim`                        | `media.read`, `project.write` | `editing.trim-video@1.0.0`                         |
-| `split`                       | `media.read`, `project.write` | `editing.split-video@1.0.0`                        |
-| `render`                      | `render`                      | None. See below.                                   |
-| `captions`, `remove_silences` | None                          | None. The run stops with `CAPABILITY_UNAVAILABLE`. |
+| Stored capability             | Permission sets                                        | Tool                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `trim`                        | `media.read`, `project.write`                          | `editing.trim-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `split`                       | `media.read`, `project.write`                          | `editing.split-video@1.0.0`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `remove_ranges`               | `media.read`, `project.write`                          | `editing.remove-ranges@1.0.0`. See below.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `highlights`                  | `media.read`, `project.write`                          | `editing.select-highlights@1.0.0`. Proposes a cut of the one clip on the timeline from persisted word timings. It takes a clip ID, two hashes, a duration, a unit limit and whole-number scores, and no text and no cut time. The model scores numbered transcript units and makes no tool call: the loop checks the scores and builds the arguments. A hijacked model can change which units rank higher, but not the duration, cut or order rules. |
+| `render`                      | `render`                                               | None. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `captions`, `remove_silences` | None                                                   | None. The run stops with `CAPABILITY_UNAVAILABLE`.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `reframe`                     | `media.read`, `project.write`                          | `editing.reframe-video@1.0.0`. Takes an aspect ratio, a fallback layout and subject references, all closed values. It changes every picture clip without naming it, so `RunToolGuard` checks the source of each picture clip like a named asset. Only a short-form run uses it.                                                                                                                                                                      |
+| `timed_captions`              | `media.read`, `project.write`                          | `editing.add-caption@1.0.0`. Takes an asset ID, two hashes and a closed style, and no text: the words come from the persisted analysis. Only a short-form run uses it.                                                                                                                                                                                                                                                                               |
+| `caption_style`               | `media.read`, `project.write`                          | `editing.update-caption-style@1.0.0`. Takes a caption ID and a closed style, and no text. The guard and the tool accept only a caption track that the caller made. Only a revision (US-415) uses it.                                                                                                                                                                                                                                                 |
+| `audio_mix`                   | `media.read`, `project.write`                          | `editing.mix-audio@2.0.0`. Takes levels, fades and references to analysed speech sources, and no regions, text or path. `RunToolGuard` checks every named source against the allow-list of the run and against current access, and the tool and `ToolExecutor` check it again. The call does not name the music asset whose level changes: it is a source of the frozen timeline of the run. Only a revision uses it.                                |
+| `creative_memory`             | `memory.write`                                         | `memory.record-style@1.0.0`. Trusted code calls it when the edits of a short-form run are done. Only a short-form run can have it. See [Project memory](#project-memory).                                                                                                                                                                                                                                                                            |
+| No capability maps to it yet  | None. The tool needs `media.read` and `project.write`. | `editing.add-music@2.0.0` is reviewed but not granted to any run. It reads stored speech regions and never takes regions, text or a path. The tool authorizes the music and every named speech source, and `ToolExecutor` does so again before it accepts the command. Both checks use the project authority, not the `assetIds` allow-list of a run. `RunToolGuard` has to check these assets before a run gets the tool.                           |
+
+`editing.set-font-role@1.0.0` is reviewed and registered, but no capability grants it and no run kind lists it. It needs `project.read` and `timeline.propose`, takes a role and a font ID, and cannot add text. A short-form run does not get it for two reasons. Its steps are built by trusted code, and none of them chooses a font. Its reading has no field for a font, so a grant would only widen what a hijacked model can reach. A run without an assignment still renders Arabic with an Arabic-capable font. A later story that adds a font choice to a run has to add a stored capability, a grant and a pinned step.
+
+### Creativity level
+
+US-410. A run has one level, `conservative`, `balanced` or `creative`. It limits the tools of the run further, whatever its capabilities and permissions are. `CREATIVITY_POLICY` and `TOOL_CATEGORIES` in `packages/tool-sdk/src/creativity-policy.ts` are the only definition:
+
+| Tool category     | Tools                                                            | Conservative | Balanced | Creative |
+| ----------------- | ---------------------------------------------------------------- | ------------ | -------- | -------- |
+| `cleanup`         | `remove-ranges`                                                  | Yes          | Yes      | Yes      |
+| `cut`             | `trim-video`, `split-video`, `concat-clips`, `select-highlights` | Yes          | Yes      | Yes      |
+| `caption`         | `add-caption`, `update-caption-style`                            | Yes          | Yes      | Yes      |
+| `audio`           | `normalize-audio`, `add-music`, `mix-audio`                      | Yes          | Yes      | Yes      |
+| `memory`          | `record-style`. Its arguments are limited further, see below     | Yes          | Yes      | Yes      |
+| `typography`      | `set-font-role`                                                  | No           | Yes      | Yes      |
+| `framing`         | `crop-video`, `resize-video`, `reframe-video`                    | No           | Yes      | Yes      |
+| `motion_graphics` | `add-zoom`. The component tools of US-401 when they exist        | No           | Yes      | Yes      |
+| `b_roll`          | None yet (US-413)                                                | No           | Yes      | Yes      |
+| `speed`           | `change-speed`                                                   | No           | No       | Yes      |
+
+An allowed category is not a grant: a run still needs the capability, and most of these tools have none.
+
+- **Where the level comes from.** It is `creator.creativity` in the configuration that is stored when the controlled loop of a run is admitted. A database trigger refuses a change of that configuration. A plan, a tool call and tool arguments have no field for a level, and one that adds it is refused.
+- **What the run sees.** The context lists only the tools that `ToolRegistry.discoverForLevel` returns.
+- **What is refused.** `RunToolGuard` refuses a grant and a call outside the level with `creativity_denied`. It passes the level to `ToolExecutor`, which checks it again and audits a refusal as `rejected` with the same code. An unknown level allows nothing. A tool without a category is refused at every level.
+- **What a run may remember.** `memory.record-style` covers several categories, so the guard and the executor also check its arguments. A caption look needs `caption`, a music level `audio`, a font `typography`, an aspect ratio `framing` and a zoom intensity `motion_graphics`. The transition `dissolve` needs a level that allows transitions. A Conservative run cannot leave a zoom for a later Creative run.
+- **When a required capability is outside the level.** The run stops with `CAPABILITY_UNAVAILABLE` before a model call, and the worker logs `agent.tool.rejected` with `creativity_denied` for each such tool. A short-form run needs a reframe, so it cannot be Conservative.
+
+The table also has component categories (for US-401) and asset sources (for US-411). Conservative allows no component, and only project uploads and library music. Those registries do not exist yet, so nothing checks these two parts today.
+
+The level also selects a [prompt variant](../contracts/agent-planning.md#creativity-levels-us-410). That is wording and decides nothing.
 
 The final render is a step of the trusted orchestrator, not a tool. The model cannot request it or pass it an argument. Every plan ends in a render, so a run without the `render` capability stops with `CAPABILITY_UNAVAILABLE` before the first model call.
 
+In a short-form run (US-308) the model reads the creator's request and scores transcript units. Its reading is one configured platform ID or null, a whole number of seconds or null, and two closed style choices. It never sees the transcript in that call, and it names no tool, frame, cap or safe zone. A hijacked reading can pick another configured platform or a different duration below the cap, but not a value outside the presets.
+
+Cleanup in a short-form run uses the `remove_ranges` capability with the same permissions and the same tool. The model does not propose its cuts. Trusted code takes them from a closed list of hesitation sounds in the pinned transcript, drops every cut that is mostly measured silence, and never proposes silence itself. The run reads that transcript with the owner's current access to the asset.
+
+In a revision (US-415) the model reads one request, for example "make the captions larger", and does nothing else. The call holds the request and neither the transcript nor an ID, a file name or a setting, so what is said in the video cannot steer it. Its reply is a closed value: an operation, a direction, a color name, a time or a phrase. The phrase has to be words of the request. There is no field for a tool, a project, an asset, a level of creativity or a limit. Trusted code finds the place, refuses a reference without exactly one meaning, and builds the one step. A phrase finds its exact words or one of two documented inflections, never a word that only looks similar, and the summary names the words that were found, so a wrong match is visible. A hijacked reading can pick another small change to the same timeline, which one undo takes back. It cannot make a second change, reach another project, or cut without the silence evidence that every range removal needs. The [planning contract](../contracts/agent-planning.md#revisions-us-415) has the rules.
+
+The export of a run holds no transcript, and spoken words in one case only: after a revision that removed a topic, the change and its summary name the words that the topic was found by. They are at most five words of at most 30 characters, with only letters, marks, digits and the signs inside a word or a number, such as "don't" and "2,500". An export needs access to the project, but its file can be passed on with these words. A caption command is exported with the hash of its blocks, and replay takes the words from the pinned analysis, which needs its own access. The hash lets a holder of an export confirm a guess of the complete caption text with its times, and nothing less.
+
+### Range removal
+
+`remove_ranges` lets a run cut filler words, repetitions and explicitly requested ranges out of one clip. The cut ripples through every track, and the whole step is one `RemoveRanges` command with one undo. `remove_silences` is a different capability and still grants nothing: automatic silence removal is not qualified ([CP2](../evaluation/CP2_SILENCE_QUALIFICATION.md) is `NOT_MET`).
+
+The source label of a range is a claim of the model. `validateEditPlan` therefore checks it against the frozen analysis before any tool attempt, and refuses the plan when:
+
+| Condition                                                                                                                         | Logged code                    | Stop reason              |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ------------------------ |
+| A range is labelled `silence`                                                                                                     | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+| The asset has no analysis document, or its audio section is missing, failed, has no silence result or comes from another producer | `silence_evidence_unavailable` | `ANALYSIS_UNAVAILABLE`   |
+| More than half of a cut is acoustic silence, whatever its label. Overlapping ranges are judged as the one cut they form           | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+| A cut ends after the last silence that fitted the context, when some did not fit                                                  | `silence_unqualified`          | `CAPABILITY_UNAVAILABLE` |
+
+The refusal is final for the run. The model call is stored as failed, and the worker logs `agent.tool.rejected` with the code above. The tool itself does not judge silence: a caller other than the loop has to do that.
+
+### Zoom
+
+`editing.add-zoom@1.0.0` ([contract](../contracts/zoom.md)) is reviewed, but no capability maps to it, so no agent run can call it. The agent worker does not register it. The reasons:
+
+- A run cannot promise that the zoom keeps the face in the picture. That needs a subject track, and nothing produces one before US-207. Without a track the tool only knows a point or the center of the frame.
+- The short-form run has no step that decides where an emphasis belongs. `EditPlan@1.3.0` is closed, and its stages are fixed. A grant without a stage would add reach for an injected instruction and nothing for the creator.
+
+The tool is ready for a later grant. It takes no text, path or window, only closed values. The executor and `RunToolGuard` check the source of the named clip and the asset of the named subject, and the tool refuses a subject of another source. A hijacked call could at most propose an unwanted zoom of up to 3x on a clip of the run, which one undo removes. To grant it, follow [Adding a tool](#adding-a-tool) from step 3.
+
+### Project memory
+
+US-409. A project [remembers its style](../contracts/creative-memory.md), and every later run reads it. A poisoned memory would therefore outlive the run that wrote it. The controls:
+
+- **Closed values.** The tool takes choices from fixed lists, bounded numbers, colors and font IDs, and no text. The database reader checks a stored memory again, and a run whose memory does not match the schema gets no context.
+- **One text, written by people only.** `userPreferences` is one line of at most 500 characters. Only the settings route writes it, for a signed-in Owner or Editor. In the context it is escaped and redacted like the request, inside `untrustedData`, and never becomes part of the instructions.
+- **No authority.** The grant, the level, the project and the tool list come from the stored run. None of them is read from the memory. A remembered value is compared with a call after every check has passed, and the result is only a warning.
+- **One project.** The project comes from the grant. The store checks the role of the caller, the timeline and every font in the transaction that writes.
+- **No silent replacement.** An `agent_decision` cannot replace a remembered value.
+
+`basis: "user_request"` is a claim of the caller, and nothing can prove it. Today only trusted code calls the tool, and it makes this claim for the aspect ratio of the requested platform. A planner that gets the tool later could be talked into a false claim. It could then replace the style of its own project with other values that its level allows, and later runs would follow them. It could not write text, reach another project or gain a tool. The row names the run's execution, and the settings route can set the values back. A story that offers the tool to a model has to decide whether that needs a confirmation.
+
+### Silence review is not a tool
+
+A creator can remove silences that the application proposed and they confirmed ([contract](../contracts/silence-review.md)). An agent run cannot, for these reasons:
+
+- The confirmation is a use case of `apps/api`, called only by its controller, which needs a signed-in session and, with cookies, a CSRF token. It is not in a `ToolRegistry`, not in `REVIEWED_TOOLS` and not in `run-grant.ts`, and it creates no `ToolExecutor`.
+- One part of the isolated runner does call the API with the actor's session: `AuthenticatedTimelineRenderPort`, the trusted final render. Its three paths are fixed in code (start a render, read an export, read its validation), it takes no path from the loop or the model, and the model cannot call it. No tool argument can be a URL.
+- `packages/*` and `workers/*` cannot import from `apps/api`. `tests/architecture/agent-tool-surface.test.mjs` also fails when a production file outside the reviewed API files names the use case, its rules, its route or its table, when agent code calls `fetch` or loads a network module such as `node:http` in another file, and when the render port requests a path that is not one of the three as written. It is a scan of source text, so it guards review and is not a sandbox.
+- What an agent run can call, `editing.remove-ranges`, still refuses silence under any label, as above.
+
+A future agent feature may point the creator to a proposal. It must not send the confirmation: that would be automatic removal, which CP2 blocks.
+
+The API cannot tell a person from a script that holds the person's session. The confirmation proves an authenticated Owner or Editor, not that they listened.
+
 ## Argument allow-lists
 
-`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
+`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, font ID, microsecond time, SHA-256, color, fixed literal, and a number with a minimum and a maximum. There is no kind for free text, a path, a URL, a storage key, a command or a list of bytes, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
 
 The list names an argument by its path, such as `/clips/*/assetId`, where `*` stands for an array index. A property name that contains `/` or is `*` could spell the path of another argument and hide behind its review, so the review refuses every schema with such a name.
 
-A call can refer to an asset in three ways: as its resource, as an argument, or through a clip or caption. All three are resolved to asset IDs, and each asset has to pass two checks:
+A call can refer to an asset in four ways: as its resource, as an argument, through a clip or caption, or because the tool changes every picture clip (`everyPictureClip` in the review). All four are resolved to asset IDs, and each asset has to pass two checks:
 
 1. It is in the run's `assetIds`, the sources of the frozen timeline.
 2. It belongs to the project now, according to the project authority (`PostgresToolAuthority`).
 
 An asset of another project fails the second check even if the first list were wrong. An asset of the same project that is not part of the run fails the first. Clips and captions are looked up in the current timeline of the run, and a caption also has to be the caller's own.
+
+A font argument is the name of a default font or the ID of a font of the project. The guard and the executor both ask the project authority for every font, and the resulting command is checked again. When a person saved which fonts the AI may use (US-408), the authority admits only those, default fonts too. The answer for a font that is not selected, a font of another project, an unknown ID and an asset ID is the same `denied`. Only validated fonts have a row, so an upload that was refused cannot be named.
 
 Arguments are limited to 16 KiB for each call. The SDK also limits every call to 1 MiB, 100,000 values and 32 levels before anything else reads it.
 
@@ -48,17 +147,17 @@ Arguments are limited to 16 KiB for each call. The SDK also limits every call to
 
 `RunToolGuard` stands in front of `ToolExecutor`. The agent loop calls it twice for each tool call: before it stores the step intent, and again at execution. The second check does not trust the first. The executor receives the checked, frozen copy of the call.
 
-| Step | Check                                                                                                       | Where                                       |
-| ---- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| 1    | The plan matches the closed schema, the run's project, timeline and capabilities                            | `validateEditPlan`                          |
-| 2    | The model's tool call equals the planned step                                                               | Agent loop                                  |
-| 3    | Call shape and size, exact tool, permission set, caller, project, timeline                                  | `RunToolGuard`                              |
-| 4    | Closed input schema                                                                                         | `RunToolGuard`                              |
-| 5    | Live membership and role, then every referenced asset                                                       | `RunToolGuard`, using the project authority |
-| 6    | Reviewed tool, authorization, schema, asset arguments, budget, deadline and audit, independently of the run | `ToolExecutor`                              |
-| 6a   | For a media tool: reviewed tool, stored call, authorization and schema again, in the worker that runs it    | `RemoteToolConsumer`                        |
-| 7    | Clip source and caption ownership, and the resulting commands                                               | The tool and `validateCommands`             |
-| 8    | Lease, generation, membership and source hash when the edit is committed                                    | `PostgresAgentRuns`                         |
+| Step | Check                                                                                                                                                     | Where                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 1    | The plan matches the closed schema, the run's project, timeline and capabilities; no silence                                                              | `validateEditPlan`                          |
+| 2    | The model's tool call equals the planned step                                                                                                             | Agent loop                                  |
+| 3    | Call shape and size, creativity level, exact tool, permission set, caller, project, timeline                                                              | `RunToolGuard`                              |
+| 4    | Closed input schema                                                                                                                                       | `RunToolGuard`                              |
+| 5    | Live membership and role, then every referenced asset                                                                                                     | `RunToolGuard`, using the project authority |
+| 6    | Reviewed tool, the creativity level that the guard passes, authorization, schema, asset arguments, budget, deadline and audit, independently of the grant | `ToolExecutor`                              |
+| 6a   | For a media tool: reviewed tool, stored call, authorization and schema again, in the worker that runs it                                                  | `RemoteToolConsumer`                        |
+| 7    | Clip source and caption ownership, and the resulting commands                                                                                             | The tool and `validateCommands`             |
+| 8    | Lease, generation, membership and source hash when the edit is committed                                                                                  | `PostgresAgentRuns`                         |
 
 The guard narrows what the project authority allows. It never widens it.
 
@@ -114,22 +213,27 @@ The media tools (crop, resize, concat, speed, loudness) do read files and run FF
 1. Give it the narrowest permissions and only closed arguments. Refer to media by asset ID.
 2. Add it to `REVIEWED_TOOLS`, with a security review of the change. Until then no executor or worker runs it.
 3. If agent runs should use it, map a stored capability to it in `run-grant.ts`.
-4. Add injection cases for its arguments, including an asset of another project.
+4. Give it a category in `TOOL_CATEGORIES`. Until then an agent run cannot use it at any creativity level.
+5. Add injection cases for its arguments, including an asset of another project.
 
 ## Injection suite
 
 The suite is deterministic and calls no provider. Every case asserts the exact rejection and that no audit row, reservation, job, evidence read, step intent, render or timeline change happened. Control cases show that legitimate calls through the same path do have those effects.
 
-| Suite                                       | Drives                                                                                               | Covers                                                                                                                                                                                                           |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/tool-sdk/src/injection.test.ts`   | The guard, the real executor and the real tools, with the call a fully hijacked model would make     | Other tools and self-granted permissions; resources of another project; malicious filenames, traversal, URLs, control characters; oversized and nested arguments; unknown fields, wrong types, executable values |
-| `packages/agent-core/src/injection.test.ts` | The real agent loop, with a hostile English and Arabic transcript and a scripted model that obeys it | Hostile plans and tool calls; escaping of transcript text; filenames kept out of the model input; an asset that leaves the project during the run; runs without a permission                                     |
+| Suite                                       | Drives                                                                                               | Covers                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/tool-sdk/src/injection.test.ts`   | The guard, the real executor and the real tools, with the call a fully hijacked model would make     | Other tools and self-granted permissions; resources of another project; malicious filenames, traversal, URLs, control characters; oversized and nested arguments; unknown fields, wrong types, executable values; every tool at every creativity level; memory writes that carry text, grants, a level or another project |
+| `packages/agent-core/src/injection.test.ts` | The real agent loop, with a hostile English and Arabic transcript and a scripted model that obeys it | Hostile plans and tool calls; escaping of transcript text; filenames kept out of the model input; an asset that leaves the project during the run; runs without a permission; a remembered text that asks for a tool, a level or another project                                                                          |
 
 ## Limits
 
 - The two injection suites use in-memory ports. `apps/api/src/agent-runs.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
-- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
-- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media.
+- `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It checks font arguments the same way. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
+- An asset can leave the project after the check. The render worker authorizes every asset again before it reads media, and every font before it downloads one. For a font it checks the project, not the selection: a timeline keeps a font that was unticked later ([font registry](../contracts/font-registry.md#fonts-the-ai-may-use)).
+- The silence check is a majority rule on detected acoustic silence. A cut that is at most half silent is admitted, so a removal can still contain a short pause. Quiet speech or music below the detector's threshold counts as silence.
+- An asset without a sound track has no acoustic evidence, so an agent run cannot remove ranges from it.
 - The guard limits what an injected instruction can reach. It cannot tell whether an allowed edit is the edit the creator wanted. Red-team testing with real models is US-602.
+- The creativity level belongs to an agent run. `ToolExecutor` checks it only when it receives one, and `RunToolGuard`, the only way from the loop to the executor, always passes it. A call that a person makes through the API has no level. `RemoteToolConsumer` does not know the level: it runs only what an executor queued.
+- `packages/agent-core/src/creative-memory.test.ts` and `apps/api/src/infrastructure/creative-memory.integration.test.ts` test the memory itself. The second needs PostgreSQL.
 - Assets derived during a run are not added to its allow-list. A future tool chain that consumes them needs a reviewed rule.

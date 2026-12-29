@@ -62,6 +62,20 @@ export const proxyErrorCopy = {
     "The upload service is unavailable.",
     mediaArabicCopy["The upload service is unavailable."],
   ],
+  AGENT_RUN_INVALID: ["This run request is not valid.", "طلب التشغيل هذا غير صالح."],
+  AGENT_RUN_ACCESS: ["This run is not available to you.", "هذا التشغيل غير متاح لك."],
+  AGENT_RUN_ROLE: [
+    "Only an Owner or Editor can start or stop a run.",
+    "يمكن للمالك أو المحرر فقط بدء التشغيل أو إيقافه.",
+  ],
+  AGENT_RUN_CONFLICT: [
+    "The run could not start. The timeline changed, or too many runs are active in this project.",
+    "تعذّر بدء التشغيل. تغيّر الخط الزمني، أو توجد تشغيلات نشطة كثيرة في هذا المشروع.",
+  ],
+  AGENT_RUN_REQUEST_FAILED: [
+    "The run service did not complete the request. Try again.",
+    "لم تُكمل خدمة التشغيل الطلب. حاول مجددًا.",
+  ],
 } satisfies Record<ProxyError, readonly [string, string]>;
 
 export function localizeProxyError(message: string, language: Language): string | undefined {

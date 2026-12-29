@@ -5,6 +5,8 @@ export type {
   ComponentBinding,
   FixtureInput,
   RenderInput,
+  TextFace,
+  TextFaces,
   TimelineInput,
 } from "@editagent/composition";
 export interface RenderProgress {
@@ -38,6 +40,17 @@ export interface IRenderStrategy {
     progress: (value: RenderProgress) => void,
   ): Promise<RenderArtifact>;
 }
+/** A validated and stored render whose local file still exists. */
+export interface FinishedRender {
+  readonly jobId: string;
+  readonly input: RenderInput;
+  readonly artifact: RenderArtifact;
+  readonly file: string;
+}
+export interface IFinishedRenders {
+  /** May move the file away, before the renderer deletes its workspace. Never fails the render. */
+  keep(render: FinishedRender): Promise<void>;
+}
 
 /** Private fixed-operation recipe. Public callers never supply paths or executable filters. */
 export interface MediaEditInput {
@@ -68,6 +81,18 @@ export interface VerifiedAsset {
    * provenance always come from the original named above.
    */
   readonly proxy?: StagedFile;
+}
+/** A project font for the text of one render. Default fonts are part of the image instead. */
+export interface VerifiedFont extends StagedFile {
+  readonly fontId: string;
+}
+export interface ResolvedFont extends VerifiedFont {
+  readonly objectKey: string;
+}
+export interface IRenderFonts {
+  /** Finds validated fonts of the project. Nothing is downloaded, so the sizes can be checked. */
+  resolve(projectId: string, fontIds: readonly string[]): Promise<ResolvedFont[]>;
+  stage(fonts: readonly ResolvedFont[], work: string, signal: AbortSignal): Promise<void>;
 }
 export interface ResolvedAsset extends Omit<VerifiedAsset, "proxy"> {
   readonly objectKey: string;

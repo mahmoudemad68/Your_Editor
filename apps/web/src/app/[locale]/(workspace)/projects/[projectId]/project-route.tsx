@@ -1,6 +1,8 @@
 "use client";
 
 import { browserProjectApi } from "../../../../../presentation/browser-project-api";
+import { browserFontApi } from "../../../../../presentation/fonts/font-api";
+import { ProjectFonts } from "../../../../../presentation/fonts/project-fonts";
 import { MediaDetail } from "../../../../../presentation/media/media-detail-page";
 import { MediaPanel } from "../../../../../presentation/media/media-page";
 import { RunPanel } from "../../../../../presentation/runs/run-pages";
@@ -16,6 +18,7 @@ export function LiveProjectRoute({
   demoEditorHref,
   deepLink,
   mediaId,
+  runId,
   renderJobId,
   renderTimelineId,
 }: {
@@ -24,6 +27,7 @@ export function LiveProjectRoute({
   demoEditorHref: string | null;
   deepLink?: string;
   mediaId?: string;
+  runId?: string;
   renderJobId?: string;
   renderTimelineId?: string;
 }) {
@@ -50,7 +54,10 @@ export function LiveProjectRoute({
             />
           )
         }
-        runs={<RunPanel projectId={id} />}
+        renderFonts={(project) => (
+          <ProjectFonts project={project} api={browserFontApi} hashFile={hashFileInWorker} />
+        )}
+        runs={<RunPanel projectId={id} runId={runId?.toLowerCase()} />}
         renderRenders={(project) => (
           <RenderWorkspace
             key={`${project.id}:${renderJobId ?? ""}:${renderTimelineId ?? ""}`}

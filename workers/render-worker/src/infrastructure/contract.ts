@@ -1,5 +1,16 @@
 import Ajv from "ajv/dist/2020.js";
-import { renderJobSchema, projectSchema } from "@editagent/schemas";
+import {
+  renderJobSchema,
+  projectSchema,
+  projectV1_1Schema,
+  projectV1_3Schema,
+  projectV1_4Schema,
+  audioMixV1Schema,
+  projectV1_5Schema,
+  projectV1_6Schema,
+  reframeV1Schema,
+  zoomV1Schema,
+} from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
 import { PermanentJobError } from "@editagent/job-queue";
 import type { RenderInput, RenderProgress } from "../application/ports.js";
@@ -16,7 +27,17 @@ export class TimelineRenderContractError extends PermanentJobError {
 }
 function renderValidator() {
   return (validator ??= new Ajv({ strict: true, strictRequired: false, allErrors: false })
-    .addSchema(projectSchema)
+    .addSchema([
+      projectSchema,
+      projectV1_1Schema,
+      projectV1_3Schema,
+      projectV1_4Schema,
+      audioMixV1Schema,
+      projectV1_5Schema,
+      projectV1_6Schema,
+      reframeV1Schema,
+      zoomV1Schema,
+    ])
     .compile(renderJobSchema));
 }
 export function parseRenderInput(value: unknown): RenderInput {

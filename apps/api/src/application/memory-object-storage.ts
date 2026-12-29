@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  type IObjectStorage,
   type StoragePart,
   type ObjectStat,
   type PresignedGet,
   type PresignedPut,
   type PresignPutRequest,
 } from "@editagent/domain";
+import type { FontObjectStorage } from "./fonts.js";
+import { UploadObjectMismatch } from "./upload-errors.js";
 
 interface StoredObject {
   readonly body: Uint8Array;
@@ -15,7 +16,7 @@ interface StoredObject {
 }
 
 /** In-memory object store for use-case tests. It does not speak S3. */
-export class MemoryObjectStorage implements IObjectStorage {
+export class MemoryObjectStorage implements FontObjectStorage {
   readonly objects = new Map<string, StoredObject>();
   readonly publicEndpoint: string;
 
@@ -37,6 +38,20 @@ export class MemoryObjectStorage implements IObjectStorage {
     if (stored === undefined) {
       throw new Error("missing object");
     }
+    return stored.body;
+  }
+
+  async readFontUpload(
+    key: string,
+    byteSize: number,
+    mimeType: string,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null> {
+    signal.throwIfAborted();
+    const stored = this.objects.get(key);
+    if (stored === undefined) return null;
+    if (stored.body.byteLength !== byteSize || stored.contentType !== mimeType)
+      throw new UploadObjectMismatch();
     return stored.body;
   }
 

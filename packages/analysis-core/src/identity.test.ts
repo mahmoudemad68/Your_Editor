@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analysisConfiguration, type AnalysisConfiguration } from "./configuration.js";
-import { analyzerIdentity, inputVariant, receiptMatches } from "./identity.js";
+import { ANALYZER_RUNTIMES, analyzerIdentity, inputVariant, receiptMatches } from "./identity.js";
 import { type Analyzer } from "./contracts.js";
 
 const ANALYZERS: readonly Analyzer[] = ["transcript", "audio", "speech"];
@@ -84,4 +84,68 @@ test("a missing, failed or malformed receipt never matches", () => {
         ),
         false,
       );
+});
+
+test("a transcript is current only when this release's disfluency rules marked it", () => {
+  const pinned = ANALYZER_RUNTIMES.transcript;
+  const input = {
+    projectId: "project",
+    sourceSha256: "a".repeat(64),
+    durationUs: "8000000",
+    variant: "asr",
+    inputSha256: "b".repeat(64),
+  };
+  const matches = (data: object) =>
+    receiptMatches(
+      "transcript",
+      base,
+      input,
+      { ffmpegVersion: "7" },
+      {
+        result: {
+          status: "completed",
+          data: { language: "en", segments: [], ...data },
+          provenance: {
+            analyzer: pinned.analyzer,
+            analyzerVersion: pinned.analyzerVersion,
+            sourceSha256: input.sourceSha256,
+            inputSha256: input.inputSha256,
+            runtime: pinned.runtime,
+            runtimeVersion: pinned.runtimeVersion,
+            model: { name: `faster-whisper-${base.asr.model}`, version: base.modelRevision },
+          },
+        },
+        inferenceParameters: {
+          asr: {
+            ...base.asr,
+            effectiveDevice: base.asr.device,
+            effectiveComputeType: base.asr.compute_type,
+            alignmentAlgorithm: base.asrAlgorithm,
+            nativeCpuProfile: pinned.nativeCpuProfile,
+            numpyCpuProfile: pinned.numpyCpuProfile,
+            numpyVersion: pinned.numpyVersion,
+          },
+        },
+      },
+    );
+  const { detectorVersion, lexicons } = pinned.disfluencies;
+  const span = { type: "filler", startUs: "0", endUs: "1", confidence: 0.9 };
+  for (const spans of [[], [span]])
+    assert.equal(matches({ disfluencies: { detectorVersion, lexicons, spans } }), true);
+  // An earlier release's worker wrote no marks, or marks by other rules or another lexicon.
+  assert.equal(matches({}), false);
+  assert.equal(
+    matches({ disfluencies: { detectorVersion: "us203-v0", lexicons, spans: [] } }),
+    false,
+  );
+  assert.equal(
+    matches({
+      disfluencies: {
+        detectorVersion,
+        lexicons: [{ language: "ar", version: "1.0.0" }],
+        spans: [],
+      },
+    }),
+    false,
+  );
 });

@@ -5,3 +5,14 @@ export * from "./timeline.js";
 
 export * from "./commands.js";
 export * from "./captions.js";
+export * from "./highlights.js";
+export * from "./font-roles.js";
+export * from "./reframe.js";
+export * from "./reframe-path.js";
+export * from "./subject-track.js";
+export * from "./zoom.js";
+export * from "./zoom-plan.js";
+export * from "./range-removal.js";
+export * from "./range-removal-command.js";
+export * from "./audio-mix.js";
+export * from "./timeline-diff.js";

@@ -19,6 +19,7 @@ COPY packages/shared/package.json packages/shared/package.json
 COPY packages/tool-sdk/package.json packages/tool-sdk/package.json
 COPY packages/media-core/package.json packages/media-core/package.json
 COPY packages/composition/package.json packages/composition/package.json
+COPY packages/font-core/package.json packages/font-core/package.json
 COPY packages/job-queue/package.json packages/job-queue/package.json
 COPY packages/analysis-core/package.json packages/analysis-core/package.json
 COPY packages/agent-core/package.json packages/agent-core/package.json
@@ -33,6 +34,7 @@ COPY tsconfig.base.json ./
 COPY workers/agent-worker workers/agent-worker
 COPY packages/shared packages/shared
 COPY packages/agent-core packages/agent-core
+COPY packages/analysis-core packages/analysis-core
 COPY packages/job-queue packages/job-queue
 COPY packages/tool-sdk packages/tool-sdk
 COPY packages/domain packages/domain
@@ -42,6 +44,7 @@ COPY prompts prompts
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py
+COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py
 RUN pnpm --filter @editagent/agent-worker... build \
     && find /app -type f \( -name '*.test.ts' -o -name '*.test.js' -o -name '*.test.js.map' -o -name '*.test.d.ts' -o -name '*.test.d.ts.map' \) -delete \
     && pnpm --filter @editagent/agent-worker --prod deploy --legacy /out \

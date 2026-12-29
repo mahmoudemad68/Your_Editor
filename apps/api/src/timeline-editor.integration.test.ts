@@ -331,6 +331,18 @@ test(
       assert.equal((await post(renderPath, { ...request, profile: "preview" })).status, 409);
       for (const profile of ["4k", "final\n", "", null, { crf: 0 }])
         assert.equal((await post(renderPath, { ...request, profile })).status, 400);
+      const loudness = { integratedLufs: -14, toleranceLu: 1, maxTruePeakDbtp: -1 };
+      for (const bad of [
+        null,
+        "-14",
+        [],
+        { integratedLufs: -14 },
+        { ...loudness, integratedLufs: 0 },
+        { ...loudness, filter: "volume=9" },
+      ])
+        assert.equal((await post(renderPath, { ...request, loudness: bad })).status, 400);
+      // The target is part of the request: the same ID cannot start another render.
+      assert.equal((await post(renderPath, { ...request, loudness })).status, 409);
       const admitted = (
         await pool.query("SELECT payload,timeout_ms FROM jobs WHERE id=$1", [first.jobId])
       ).rows[0];
@@ -979,7 +991,7 @@ async function checkCaptionLifecycle(p: {
     for (const text of [
       "INSERT INTO tool_cost_reservations",
       "SET execution_start='started'",
-      "SELECT a.document,m.duration",
+      "SELECT a.document::text",
     ]) {
       const stall = stallStatement(bounded, text);
       const requestId = newId();

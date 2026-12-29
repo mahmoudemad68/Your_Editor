@@ -36,6 +36,12 @@ export type TranscriptView =
   | { readonly status: "not_available" }
   | { readonly status: "failed"; readonly reason: string };
 
+/**
+ * Silence measurement of the source. It comes from other jobs than the transcript, so it can end
+ * later. `unavailable` is final until someone runs the analysis again.
+ */
+export type SilenceMeasurement = "pending" | "measured" | "unavailable";
+
 export interface AudioPeakView {
   readonly atUs: MicrosecondString;
   readonly minimum: number;
@@ -47,6 +53,7 @@ export interface AnalysisOverview {
   /** Source identity the analysis belongs to. Demo values are `demo_`-prefixed tokens. */
   readonly sourceSha256: string;
   readonly transcript: TranscriptView;
+  readonly silence: SilenceMeasurement;
   readonly waveformPeaks?: readonly AudioPeakView[];
   readonly provenance: Provenance;
 }

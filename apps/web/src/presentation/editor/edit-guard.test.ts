@@ -84,3 +84,13 @@ test("clip effects and audio commands honour their own track locks and shared wr
     assert.equal(editBlockReason(intent, { ...idle, online: false }), GUARD_REASON.offline);
   }
 });
+
+test("an unsaved trim draft blocks only the silence edit that would discard it", () => {
+  assert.deepEqual(allowed({ trimDraft: true }), ALL);
+  assert.equal(editBlockReason("silence", idle), null);
+  assert.equal(editBlockReason("silence", { ...idle, trimDraft: true }), GUARD_REASON.trimDraft);
+  assert.equal(
+    editBlockReason("silence", { ...idle, trimDraft: true, running: true }),
+    GUARD_REASON.running,
+  );
+});

@@ -5,7 +5,7 @@ import { useMessages } from "../i18n";
 import { AppShell } from "../shell";
 import { Badge } from "../ui/badge";
 
-export type PlannedSection = "assets" | "fonts" | "components" | "brandKits";
+export type PlannedSection = "assets" | "components" | "brandKits";
 
 /**
  * Honest placeholder for a workspace area a later batch builds. It is protected exactly like the

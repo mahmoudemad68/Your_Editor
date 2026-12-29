@@ -11,7 +11,7 @@ import type {
   MediaPreview,
   SpriteLayout,
 } from "../media-library-contract";
-import type { JobEventStream, JobStatusApi } from "../job-contract";
+import type { JobEventStream, MediaJobApi } from "../job-contract";
 import { projectJobEvents } from "./job-event-stream";
 import { browserMediaLibraryApi } from "./media-library-api";
 import { displayText, displayTextOr, isolateText } from "./text/display-text";
@@ -22,9 +22,16 @@ import { SearchField, Select } from "./ui/fields";
 import { SegmentedControl } from "./ui/tabs";
 import { EmptyState, ErrorState, Skeleton } from "./ui/surfaces";
 import { demoAddSampleVideoLabel } from "./media/media-language";
-import { useLibraryInspection } from "./media/inspection";
+import { useDerivationWatch, useLibraryInspection } from "./media/inspection";
 import { MediaRequestQueue } from "./media/request-queue";
-import { mediaReadiness, readinessLabels, type MediaReadiness } from "./media/readiness";
+import { readSignal, useOwedRead, useSilenceFallback } from "./media/silence";
+import {
+  awaitsDerivation,
+  derivationStopped,
+  mediaReadiness,
+  readinessLabels,
+  type MediaReadiness,
+} from "./media/readiness";
 
 const PAGE_SIZE = 24;
 
@@ -51,7 +58,10 @@ export function spriteFrame(normalizedX: number, layout: SpriteLayout) {
   return { index, column: index % layout.columns, row: Math.floor(index / layout.columns) };
 }
 
-/** Durable snapshot on mount/upload/reconnect/Job state changes. One shared Project SSE. */
+/**
+ * Durable snapshot on mount/upload/reconnect/Job state changes, and after Job event silence
+ * while a source is still processing. One shared Project SSE.
+ */
 type MediaLibraryProps = {
   projectId: string;
   refreshToken?: number;
@@ -60,7 +70,7 @@ type MediaLibraryProps = {
   dedicated?: boolean;
   legacyActions?: boolean;
   demo?: boolean;
-  jobApi?: JobStatusApi;
+  jobApi?: MediaJobApi;
   canRetry?: boolean;
 };
 
@@ -99,24 +109,63 @@ function ProjectMediaLibrary({
   const statusFilterRef = useRef<HTMLSelectElement>(null);
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
-    requestRef.current?.abort();
-    const request = new AbortController();
-    requestRef.current = request;
-    try {
-      const result = await api.listMedia(projectId, { signal: request.signal });
-      if (request.signal.aborted) return;
-      if (result.ok) {
-        setItems(result.data);
-        setError(null);
-      } else {
-        if ([401, 403, 404].includes(result.status)) setItems(null);
-        setError(localizeWorkspaceMessage(result.message, language));
+  const readAgain = useRef(false);
+  const missedReads = useRef(0);
+  const [rowsOwed, rows] = useOwedRead();
+  const load = useCallback(
+    async (background = false) => {
+      if (background && requestRef.current) {
+        // The active read may predate the change that asked for this one.
+        readAgain.current = true;
+        return;
       }
-    } catch {
-      if (!request.signal.aborted) setError(copyText("The media library could not be reached."));
-    }
-  }, [api, projectId, language, copyText]);
+      readAgain.current = false;
+      requestRef.current?.abort();
+      const request = new AbortController();
+      requestRef.current = request;
+      const answered = rows.begin();
+      const fail = (message: string) => {
+        // One missed background read changes nothing for the reader; the next one follows.
+        if (background && ++missedReads.current < 2) return;
+        setError(message);
+      };
+      try {
+        const result = await api.listMedia(projectId, { signal: readSignal(request.signal) });
+        if (request.signal.aborted) return;
+        if (result.ok) {
+          missedReads.current = 0;
+          answered();
+          setItems(result.data);
+          setError(null);
+        } else {
+          const message = localizeWorkspaceMessage(result.message, language);
+          if ([401, 403, 404].includes(result.status)) {
+            answered();
+            setItems(null);
+            setError(message);
+          } else fail(message);
+        }
+      } catch {
+        if (!request.signal.aborted) fail(copyText("The media library could not be reached."));
+      } finally {
+        if (requestRef.current === request) {
+          requestRef.current = null;
+          if (readAgain.current && !request.signal.aborted) void load(true);
+        }
+      }
+    },
+    [api, projectId, language, copyText, rows],
+  );
+  const loadSilent = useCallback(() => load(true), [load]);
+  const loadRecovered = useCallback(() => {
+    // A row that still shows an earlier failure would not ask for another read by itself.
+    rows.owe();
+    void load(true);
+  }, [load, rows]);
+  const silence = useSilenceFallback(
+    !demo && (rowsOwed || Boolean(items?.some((item) => libraryStatus(item) === "Processing"))),
+    loadSilent,
+  );
   useEffect(() => {
     setItems(null);
     void load();
@@ -127,26 +176,44 @@ function ProjectMediaLibrary({
   }, [refreshToken, load]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let connection: object | null = {};
     const reconcile = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void load(), 200);
+      const current = connection;
+      timer = setTimeout(
+        () =>
+          void load().then(() => {
+            // Silence counts again once the read that follows a reconnect has ended.
+            if (current && current === connection) silence.opened();
+          }),
+        200,
+      );
     };
+    silence.opened();
     const stop = stream.subscribe(projectId, {
-      reconcile,
+      reconcile() {
+        connection = {};
+        reconcile();
+      },
+      interrupted() {
+        connection = null;
+        // The reconnect reads the rows, so a follow-up that was still waiting is not needed.
+        readAgain.current = false;
+        silence.interrupted();
+      },
       event: (event) => {
-        if (
-          event.kind === "state" &&
-          ["media.inspect", "media.derive"].includes(event.jobType) &&
-          ["Completed", "Failed", "Cancelled"].includes(event.status)
-        )
-          reconcile();
+        if (event.kind !== "state" || !["media.inspect", "media.derive"].includes(event.jobType))
+          return;
+        silence.news();
+        if (["Completed", "Failed", "Cancelled"].includes(event.status)) reconcile();
       },
     });
     return () => {
+      connection = null;
       clearTimeout(timer);
       stop();
     };
-  }, [stream, projectId, load]);
+  }, [stream, projectId, load, silence]);
   const {
     jobs,
     sampledIds,
@@ -155,7 +222,14 @@ function ProjectMediaLibrary({
     retry,
     retrying,
     error: inspectionError,
-  } = useLibraryInspection(projectId, jobApi, stream);
+  } = useLibraryInspection(projectId, jobApi, stream, loadRecovered);
+  const derivation = useLibraryInspection(projectId, jobApi, stream, null, "media.derive");
+  const { jobs: derivations, sampledIds: sampledDerivations } = derivation;
+  const readinessOf = useCallback(
+    (item: LibraryItem) =>
+      mediaReadiness(item, { inspection: jobs[item.id], derivation: derivations[item.id] }, demo),
+    [demo, derivations, jobs],
+  );
   const lastStatuses = useRef(new Map<string, { label: string; sampled: boolean }>());
   const pendingChanges = useRef(
     new Map<string, { id: string; name: string | null; label: string }>(),
@@ -171,9 +245,11 @@ function ProjectMediaLibrary({
     const statuses = new Map<string, { label: string; sampled: boolean }>();
     let changed = false;
     for (const item of items) {
-      const readiness = dedicated ? mediaReadiness(item, jobs[item.id], demo) : undefined;
+      const readiness = dedicated ? readinessOf(item) : undefined;
       const label = readiness ?? libraryStatus(item);
-      const sampled = Boolean(readiness && sampledIds.has(item.id));
+      const sampled = Boolean(
+        readiness && (sampledIds.has(item.id) || sampledDerivations.has(item.id)),
+      );
       const old = previous.get(item.id);
       statuses.set(item.id, { label, sampled });
       // The durable row can precede its first job response, including after paging or filtering.
@@ -193,7 +269,7 @@ function ProjectMediaLibrary({
         pendingChanges.current.clear();
       }, 100);
     }
-  }, [arabic, copyText, dedicated, demo, items, jobs, sampledIds]);
+  }, [arabic, copyText, dedicated, items, readinessOf, sampledDerivations, sampledIds]);
   const base = `${demo ? "/demo" : ""}/projects/${encodeURIComponent(projectId)}`;
   const visible = items?.filter((item) => {
     const matches = (item.displayFilename ?? "")
@@ -202,7 +278,7 @@ function ProjectMediaLibrary({
     return (
       matches &&
       (kind === "all" || item.kind === kind) &&
-      (filter === "all" || mediaReadiness(item, jobs[item.id], demo) === filter)
+      (filter === "all" || readinessOf(item) === filter)
     );
   });
   if (dedicated && visible) {
@@ -221,6 +297,14 @@ function ProjectMediaLibrary({
     .sort()
     .join(",");
   useEffect(() => observeWindow(inspectionKey), [observeWindow, inspectionKey]);
+  useDerivationWatch(
+    derivation,
+    (jobApi ? (windowItems ?? []) : [])
+      .filter((item) => item.kind === "video" && awaitsDerivation(item))
+      .map((item) => item.id),
+    () => void load(true),
+  );
+  const retryError = inspectionError ?? derivation.error;
 
   function changePage(value: number) {
     setPage(value);
@@ -278,6 +362,7 @@ function ProjectMediaLibrary({
             onClick={() => {
               void load();
               refreshWindow();
+              derivation.refreshWindow();
             }}
           >
             {copyText("Refresh library")}
@@ -390,10 +475,10 @@ function ProjectMediaLibrary({
           />
         </div>
       )}
-      {inspectionError && (
+      {retryError && (
         <p role="alert" className="mt-ui-12 text-status-danger-text">
-          <bdi dir="auto" lang={contentLanguage(copyText(inspectionError))}>
-            {copyText(inspectionError)}
+          <bdi dir="auto" lang={contentLanguage(copyText(retryError))}>
+            {copyText(retryError)}
           </bdi>
         </p>
       )}
@@ -428,7 +513,14 @@ function ProjectMediaLibrary({
           }
         >
           {windowItems.map((item) => {
-            const readiness = dedicated ? mediaReadiness(item, jobs[item.id], demo) : undefined;
+            const readiness = dedicated ? readinessOf(item) : undefined;
+            const unprepared =
+              readiness === "failed" && derivationStopped(item, derivations[item.id]);
+            const retryInspection =
+              canRetry &&
+              readiness === "failed" &&
+              jobs[item.id]?.status === "Failed" &&
+              item.validationStatus !== "rejected";
             return (
               <li className="min-w-0" key={item.id}>
                 <MediaCard
@@ -442,15 +534,17 @@ function ProjectMediaLibrary({
                   compact={dedicated}
                   legacyActions={legacyActions}
                   readiness={readiness}
-                  retrying={retrying === item.id}
+                  unprepared={unprepared}
+                  retrying={retrying === item.id || derivation.retrying === item.id}
                   retryFocus={filter === "failed" ? statusFilterRef : undefined}
                   onRetry={
-                    canRetry &&
-                    readiness === "failed" &&
-                    jobs[item.id]?.status === "Failed" &&
-                    item.validationStatus !== "rejected"
-                      ? () => void retry(item.id)
-                      : undefined
+                    unprepared
+                      ? canRetry
+                        ? () => void derivation.retry(item.id)
+                        : undefined
+                      : retryInspection
+                        ? () => void retry(item.id)
+                        : undefined
                   }
                 />
               </li>
@@ -493,6 +587,7 @@ export function MediaCard({
   compact = false,
   legacyActions = !compact,
   readiness,
+  unprepared = false,
   retrying,
   retryFocus,
   onRetry,
@@ -507,6 +602,8 @@ export function MediaCard({
   compact?: boolean;
   legacyActions?: boolean;
   readiness?: MediaReadiness | undefined;
+  /** The video is fine, but its previews and speech audio could not be made. */
+  unprepared?: boolean;
   retrying?: boolean;
   retryFocus?: React.RefObject<HTMLElement | null> | undefined;
   onRetry?: (() => void) | undefined;
@@ -629,7 +726,9 @@ export function MediaCard({
       ? copyText(item.rejectionMessage ?? "Media was rejected.")
       : inspectionFailed
         ? copyText(item.inspectionError ? "Inspection failed" : "Inspection failed.")
-        : null;
+        : unprepared
+          ? copyText("The preview and audio for this video could not be prepared.")
+          : null;
   const inspectionDetail =
     inspectionFailed && item.validationStatus !== "rejected" ? item.inspectionError : null;
   return (
@@ -812,7 +911,7 @@ export function MediaCard({
               onRetry();
             }}
           >
-            {copyText("Retry inspection")}
+            {unprepared ? copyText("Retry preparation") : copyText("Retry inspection")}
           </Button>
         )}
         {error ? (

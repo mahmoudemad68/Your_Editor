@@ -1,0 +1,370 @@
+{
+  "status": "implementer_labelled_pending_human_review",
+  "basis": "transcript_text_only_no_listening",
+  "labelledBy": "claude-opus-5-6 (US-203 implementer)",
+  "labelledAt": "2026-12-25",
+  "transcript": "commons-195436491.transcript.json",
+  "labels": [
+    {
+      "type": "filler",
+      "firstWord": 0,
+      "lastWord": 0,
+      "text": "Okay."
+    },
+    {
+      "type": "filler",
+      "firstWord": 17,
+      "lastWord": 18,
+      "text": "So basically,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 53,
+      "lastWord": 54,
+      "text": "You know,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 58,
+      "lastWord": 61,
+      "text": "I think has been,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 64,
+      "lastWord": 64,
+      "text": "like"
+    },
+    {
+      "type": "filler",
+      "firstWord": 85,
+      "lastWord": 85,
+      "text": "like"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 97,
+      "lastWord": 97,
+      "text": "it's"
+    },
+    {
+      "type": "restart",
+      "firstWord": 98,
+      "lastWord": 100,
+      "text": "it's just because"
+    },
+    {
+      "type": "restart",
+      "firstWord": 104,
+      "lastWord": 105,
+      "text": "you are"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 106,
+      "lastWord": 106,
+      "text": "this"
+    },
+    {
+      "type": "filler",
+      "firstWord": 114,
+      "lastWord": 115,
+      "text": "Okay so"
+    },
+    {
+      "type": "restart",
+      "firstWord": 127,
+      "lastWord": 129,
+      "text": "it's an African,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 130,
+      "lastWord": 134,
+      "text": "the fact that it's on"
+    },
+    {
+      "type": "restart",
+      "firstWord": 230,
+      "lastWord": 236,
+      "text": "there are lots of participants that were"
+    },
+    {
+      "type": "filler",
+      "firstWord": 262,
+      "lastWord": 262,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 291,
+      "lastWord": 291,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 303,
+      "lastWord": 303,
+      "text": "so"
+    },
+    {
+      "type": "filler",
+      "firstWord": 355,
+      "lastWord": 355,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 362,
+      "lastWord": 363,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 392,
+      "lastWord": 392,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 414,
+      "lastWord": 414,
+      "text": "so"
+    },
+    {
+      "type": "filler",
+      "firstWord": 447,
+      "lastWord": 448,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 452,
+      "lastWord": 452,
+      "text": "like"
+    },
+    {
+      "type": "filler",
+      "firstWord": 468,
+      "lastWord": 469,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 477,
+      "lastWord": 477,
+      "text": "like"
+    },
+    {
+      "type": "restart",
+      "firstWord": 516,
+      "lastWord": 517,
+      "text": "I really,"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 541,
+      "lastWord": 542,
+      "text": "Thank you,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 598,
+      "lastWord": 600,
+      "text": "How do you,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 629,
+      "lastWord": 630,
+      "text": "there's nothing,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 673,
+      "lastWord": 673,
+      "text": "So"
+    },
+    {
+      "type": "filler",
+      "firstWord": 725,
+      "lastWord": 725,
+      "text": "So"
+    },
+    {
+      "type": "restart",
+      "firstWord": 726,
+      "lastWord": 727,
+      "text": "the first,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 733,
+      "lastWord": 734,
+      "text": "I was"
+    },
+    {
+      "type": "filler",
+      "firstWord": 735,
+      "lastWord": 735,
+      "text": "like"
+    },
+    {
+      "type": "filler",
+      "firstWord": 746,
+      "lastWord": 746,
+      "text": "like"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 821,
+      "lastWord": 823,
+      "text": "I don't know"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1048,
+      "lastWord": 1049,
+      "text": "Okay so"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1055,
+      "lastWord": 1055,
+      "text": "so"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1105,
+      "lastWord": 1107,
+      "text": "how do Africans,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1122,
+      "lastWord": 1122,
+      "text": "So"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1212,
+      "lastWord": 1214,
+      "text": "how we can,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1215,
+      "lastWord": 1216,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1238,
+      "lastWord": 1238,
+      "text": "like"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1268,
+      "lastWord": 1270,
+      "text": "you were quickly,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1346,
+      "lastWord": 1347,
+      "text": "So yeah,"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 1470,
+      "lastWord": 1473,
+      "text": "I think it says."
+    },
+    {
+      "type": "repetition",
+      "firstWord": 1474,
+      "lastWord": 1477,
+      "text": "I think it says."
+    },
+    {
+      "type": "restart",
+      "firstWord": 1487,
+      "lastWord": 1489,
+      "text": "we wanted to,"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 1503,
+      "lastWord": 1505,
+      "text": "I remember now."
+    },
+    {
+      "type": "restart",
+      "firstWord": 1544,
+      "lastWord": 1548,
+      "text": "it was a session around,"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 1569,
+      "lastWord": 1572,
+      "text": "It was an experiment."
+    },
+    {
+      "type": "filler",
+      "firstWord": 1733,
+      "lastWord": 1734,
+      "text": "you know,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1799,
+      "lastWord": 1800,
+      "text": "there's probably,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1815,
+      "lastWord": 1816,
+      "text": "so yeah,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1848,
+      "lastWord": 1849,
+      "text": "it's sometimes,"
+    },
+    {
+      "type": "restart",
+      "firstWord": 1867,
+      "lastWord": 1871,
+      "text": "it's just going to be,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1961,
+      "lastWord": 1962,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 1983,
+      "lastWord": 1984,
+      "text": "you know,"
+    },
+    {
+      "type": "filler",
+      "firstWord": 2001,
+      "lastWord": 2002,
+      "text": "So yeah,"
+    }
+  ],
+  "notes": [
+    "Unscripted conversation between two or more speakers. The recognizer misheard many words and wrote no um or uh at all.",
+    "Emphasis, not labelled: 'go on, go on,', 'Amazing amazing.', 'far, far', 'really, really, really', 'yeah, yeah', 'yes, yes', and the quoted 'I need to run, I need to run.'",
+    "Quotation, not labelled: 'I'm like, hey', 'you were like, I saw', 'always like, oh', 'more of like, okay,'.",
+    "A 'so' that draws a conclusion or joins 'and so' is not labelled, nor is the hedge 'kind of'.",
+    "Doubtful, not labelled: 'for me, the moment for me', 'my real strength or my real passion', 'the thing is,', 'or that that was not it', 'so because so far', 'trying to...'."
+  ]
+}

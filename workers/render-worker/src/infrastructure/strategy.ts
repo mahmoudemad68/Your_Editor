@@ -2,20 +2,23 @@ import { readFile } from "node:fs/promises";
 import { PermanentJobError } from "@editagent/job-queue";
 import { FFprobeMediaProbe } from "@editagent/media-core";
 import path from "node:path";
+import { compositionTiming, projectFontIds } from "@editagent/composition";
 import type {
   IRenderStrategy,
   RenderInput,
   RenderProgress,
   IRenderAssetResolver,
+  IRenderFonts,
+  IFinishedRenders,
+  RenderArtifact,
   ResolvedAsset,
   VerifiedAsset,
 } from "../application/ports.js";
 import { parseRenderInput, outputKey } from "./contract.js";
-import { renderSignature, stageAssets } from "./asset-staging.js";
+import { fitWorkspace, renderSignature, stageAssets } from "./asset-staging.js";
 import { remoteRender } from "./remote-render.js";
 import { RenderObjects, workspace } from "./storage.js";
 import { validateOutput } from "./probe-output.js";
-import { compositionTiming } from "@editagent/composition";
 import { renderEngine } from "../application/strategy-selection.js";
 import { expectedTimelineAudio } from "./audio-contract.js";
 import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";
@@ -28,8 +31,10 @@ class StoredRenderStrategy implements IRenderStrategy {
     private timeoutMs: number,
     private assets?: IRenderAssetResolver,
     private readonly engine: "remotion" | "ffmpeg" = "remotion",
+    private readonly fonts?: IRenderFonts,
+    private readonly finished?: IFinishedRenders,
   ) {}
-  async discard(artifact: import("../application/ports.js").RenderArtifact) {
+  async discard(artifact: RenderArtifact) {
     await this.objects.remove(artifact.objectKey, artifact.inputSha256);
   }
   async render(
@@ -66,6 +71,10 @@ class StoredRenderStrategy implements IRenderStrategy {
       )
     )
       throw new PermanentJobError("Caption source provenance differs from verified media.");
+    const fontIds = projectFontIds(input);
+    if (fontIds.length > 0 && !this.fonts) throw new PermanentJobError("Font staging unavailable.");
+    const fonts = fontIds.length > 0 ? await this.fonts!.resolve(projectId, fontIds) : [];
+    const fitting = fitWorkspace(resolved, fonts);
     const audioSources = new Set(resolved.filter((a) => a.audioPresent).map((a) => a.sourceId));
     const audioPresent = expectedTimelineAudio(input, audioSources);
     const signature = renderSignature(input, resolved);
@@ -84,7 +93,7 @@ class StoredRenderStrategy implements IRenderStrategy {
           undefined,
           hasLoudnessRules(input) ? async () => false : undefined,
         );
-        return {
+        const artifact: RenderArtifact = {
           objectKey: key,
           ...existing,
           loudness: measured.loudness ?? null,
@@ -103,11 +112,22 @@ class StoredRenderStrategy implements IRenderStrategy {
               }
             : {}),
         };
+        await this.finished?.keep({ jobId, input, artifact, file: output });
+        return artifact;
       }
-      const assets = await stageAssets(this.objects, resolved, stage.work, signal, {
+      const assets = await stageAssets(this.objects, fitting, stage.work, signal, {
         jobId,
         correlationId: input.correlationId,
       });
+      // Font downloads use up the time of the render itself, not extra time.
+      const deadline = Date.now() + this.timeoutMs;
+      if (fonts.length > 0)
+        await this.fonts!.stage(
+          fonts,
+          stage.work,
+          AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]),
+        );
+      const timeoutMs = Math.max(1, deadline - Date.now());
       let engine = this.engine;
       if (engine === "ffmpeg" && renderEngine(input) !== "ffmpeg") engine = "remotion";
       if (engine === "ffmpeg") {
@@ -131,11 +151,12 @@ class StoredRenderStrategy implements IRenderStrategy {
       await remoteRender(
         stage.token,
         input,
-        this.timeoutMs,
+        timeoutMs,
         signal,
         progress,
         assets.map(stagedIdentity),
         engine,
+        fonts.map(({ objectKey: _key, ...font }) => font),
       );
       const measured = await validateOutput(
         output,
@@ -149,7 +170,7 @@ class StoredRenderStrategy implements IRenderStrategy {
       );
       const saved = await this.objects.put(key, signature, output, signal);
       signal.throwIfAborted();
-      return {
+      const artifact: RenderArtifact = {
         objectKey: key,
         ...saved,
         loudness: measured.loudness ?? null,
@@ -168,6 +189,8 @@ class StoredRenderStrategy implements IRenderStrategy {
             }
           : {}),
       };
+      await this.finished?.keep({ jobId, input, artifact, file: output });
+      return artifact;
     } catch (error) {
       // The same input renders to the same file, so another attempt cannot repair it.
       if (error instanceof RenderOutputError && !signal.aborted)
@@ -221,9 +244,26 @@ function renderProof(
     validation: "render_worker_ffprobe_v1",
   });
 }
-export class RemotionRenderStrategy extends StoredRenderStrategy {}
+export class RemotionRenderStrategy extends StoredRenderStrategy {
+  /** Without `fonts`, a render that needs a project font is refused. */
+  constructor(
+    objects: RenderObjects,
+    timeoutMs: number,
+    assets?: IRenderAssetResolver,
+    fonts?: IRenderFonts,
+    finished?: IFinishedRenders,
+  ) {
+    super(objects, timeoutMs, assets, "remotion", fonts, finished);
+  }
+}
+/** Never draws text, so it needs no fonts. */
 export class FFmpegRenderStrategy extends StoredRenderStrategy {
-  constructor(objects: RenderObjects, timeoutMs: number, assets: IRenderAssetResolver) {
-    super(objects, timeoutMs, assets, "ffmpeg");
+  constructor(
+    objects: RenderObjects,
+    timeoutMs: number,
+    assets: IRenderAssetResolver,
+    finished?: IFinishedRenders,
+  ) {
+    super(objects, timeoutMs, assets, "ffmpeg", undefined, finished);
   }
 }

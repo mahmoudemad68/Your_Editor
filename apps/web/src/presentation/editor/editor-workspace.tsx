@@ -23,6 +23,7 @@ import type { CapabilityMessageParameters } from "../../contracts/capability-out
 import { isDemoId } from "../../contracts/identifiers";
 import type { WorkspaceCapabilities } from "../../contracts/capabilities";
 import type { Language } from "../../contracts/locale";
+import type { TargetPlatform } from "../../contracts/platform-presets";
 import type { EditorApi } from "../../editor-contract";
 import type { LibraryItem } from "../../media-library-contract";
 import type { ProjectRecord } from "../../project-contract";
@@ -45,14 +46,15 @@ import type { ClipMenuAction } from "./clip-menu";
 import { Inspector } from "./inspector";
 import { PanelDraftContext } from "./panel-draft";
 import { createPreviewClock } from "./preview-clock";
-import { PreviewStage, type PlaybackHandle } from "./preview-stage";
+import { PreviewStage, type PlaybackHandle, type PlaybackRange } from "./preview-stage";
 import { ProjectBar } from "./project-bar";
 import { ResourcePanel, ToolRail, type ResourceKind } from "./resource-panel";
 import { AssetsPanel } from "./panels/assets-panel";
 import { AudioPanel } from "./panels/audio-panel";
 import { CaptionsPanel } from "./panels/captions-panel";
 import { EffectsPanel } from "./panels/effects-panel";
-import { demoCaptionView, type CaptionPlatform } from "./panels/caption-model";
+import { SilencePanel } from "./panels/silence-panel";
+import { demoCaptionView } from "./panels/caption-model";
 import { demoToolLanes } from "./panels/demo-preview";
 import { PanelPortal } from "./panels/panel-ui";
 import { ShortcutsDialog } from "./shortcuts";
@@ -67,6 +69,7 @@ import {
   type TrackKind,
 } from "./track-model";
 import { useEditorController } from "./use-editor-controller";
+import { useSilenceReview } from "./use-silence-review";
 
 export type EditorLayout = "wide" | "desktop" | "compact" | "mobile";
 
@@ -76,6 +79,7 @@ const QUERIES: readonly [EditorLayout, string][] = [
   ["compact", "(min-width: 48rem)"],
 ];
 const PANEL_TOOLS = [
+  { kind: "silences", label: "Silences" },
   { kind: "captions", label: "Captions" },
   { kind: "effects", label: "Effects" },
   { kind: "audio", label: "Audio" },
@@ -139,6 +143,10 @@ function isTyping(target: EventTarget | null) {
 const DEMO_NO_RESULT = "This sample has no prepared result for that edit.";
 const LIVE_NO_COMMAND = "The live editor has no command for this yet.";
 
+type OwnUndoKey =
+  | "Caption edits have their own undo in Captions or the Inspector."
+  | "Silence edits have their own undo in Silences.";
+
 type WorkspaceMessage =
   | { kind: "copy"; key: EditorCopyKey }
   | { kind: "blocked"; reason: string }
@@ -156,7 +164,8 @@ type WorkspaceMessage =
       fallback: "Undo is not available here." | "Redo is not available here.";
       reason: string;
       parameters: CapabilityMessageParameters | undefined;
-      captionUndo?: boolean;
+      /** Edits that have their own undo, which this control does not reach. */
+      ownUndo?: readonly OwnUndoKey[];
     };
 
 function workspaceMessageText(message: WorkspaceMessage, language: Language) {
@@ -182,9 +191,7 @@ function workspaceMessageText(message: WorkspaceMessage, language: Language) {
         copyText(message.fallback),
         message.parameters,
       );
-      return message.captionUndo
-        ? `${reason} ${copyText("Caption edits have their own undo in Captions or the Inspector.")}`
-        : reason;
+      return [reason, ...(message.ownUndo ?? []).map((key) => copyText(key))].join(" ");
     }
   }
 }
@@ -288,6 +295,7 @@ export function EditorWorkspace({
   useViewportOffset(rootRef);
   const clock = useMemo(() => createPreviewClock(), []);
   const playback = useRef<PlaybackHandle>(null);
+  const [previewRange, setPreviewRange] = useState<PlaybackRange | null>(null);
   const renderButton = useRef<HTMLButtonElement>(null);
   const previewRegion = useRef<HTMLDivElement>(null);
   const [leftOpen, setLeftOpen] = useState(true);
@@ -296,7 +304,7 @@ export function EditorWorkspace({
   const [rightTab, setRightTab] = useState("inspector");
   const [toolBody, setToolBody] = useState<HTMLDivElement | null>(null);
   const [toolInspector, setToolInspector] = useState<HTMLDivElement | null>(null);
-  const [captionPlatform, setCaptionPlatform] = useState<CaptionPlatform>("Reels");
+  const [captionPlatform, setCaptionPlatform] = useState<TargetPlatform>("reels");
   const [captionHighlight, setCaptionHighlight] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -416,6 +424,23 @@ export function EditorWorkspace({
     onUnavailable: controller.clearProtected,
     onFailure: controller.onCaptionFailure,
     run: (action) => controller.runPanelAction("caption", action),
+  });
+
+  const silences = useSilenceReview({
+    api: workspace?.silence ?? null,
+    projectId,
+    stored,
+    clipId: clip?.sourceId ? clip.id : null,
+    open: activeTool === "silences",
+    run: (action) => controller.runPanelAction("silence", action),
+    reload: async () => {
+      if (stored && !controller.blockReason("reload")) await controller.load(stored.timeline.id);
+    },
+    onSaved: controller.onSaved,
+    onDenied: (message) => {
+      controller.setError({ code: message });
+      controller.clearProtected();
+    },
   });
 
   async function saveDemoEdit(edit: DemoPanelEdit) {
@@ -630,7 +655,15 @@ export function EditorWorkspace({
         fallback: "Undo is not available here.",
         reason: undoAvailability?.message ?? "",
         parameters: undoAvailability?.parameters,
-        captionUndo: mode === "live",
+        ownUndo:
+          mode === "live"
+            ? [
+                "Caption edits have their own undo in Captions or the Inspector.",
+                ...(workspace?.silence
+                  ? (["Silence edits have their own undo in Silences."] as const)
+                  : []),
+              ]
+            : [],
       }
     : controller.undoDepth === 0
       ? { kind: "copy", key: "Nothing to undo." }
@@ -861,6 +894,24 @@ export function EditorWorkspace({
       : copyText("the whole timeline");
   function renderTool(kind: ResourceKind) {
     switch (kind) {
+      case "silences":
+        return (
+          <SilencePanel
+            review={silences}
+            mode={mode}
+            rate={rate}
+            clipLabel={clip && stored ? clipLabel(stored, clip.id, copyText) : null}
+            canEdit={!readOnly && !(projects && !currentProjectLookup)}
+            blocked={guard("silence")}
+            reloadBlocked={guard("reload")}
+            onPreview={async (startUs, endUs) =>
+              (await playback.current?.playRange(startUs, endUs)) ?? false
+            }
+            previewing={previewRange}
+            onStopPreview={() => playback.current?.stopRange()}
+            onSelectClip={controller.setSelected}
+          />
+        );
       case "captions":
         return (
           <CaptionsPanel
@@ -989,6 +1040,7 @@ export function EditorWorkspace({
       media={workspace?.media ?? null}
       saved={review ?? stored}
       handle={playback}
+      onRangeChange={setPreviewRange}
     />
   ) : timelineLoading ? (
     <div aria-hidden="true" className="grid h-full place-items-center p-ui-16">

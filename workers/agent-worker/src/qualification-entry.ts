@@ -2,10 +2,19 @@
  * admission input or normal environment configuration. No live/paid model. */
 import { Pool } from "pg";
 import { BullMqJobQueue } from "@editagent/job-queue";
-import { AgentError, PostgresAgentRuns, type ProviderCapabilities } from "@editagent/agent-core";
+import {
+  AGENT_DEADLINE_MS,
+  AgentError,
+  PostgresAgentRuns,
+  type ProviderCapabilities,
+} from "@editagent/agent-core";
 import { consumeControlledWorker } from "./controlled.js";
 import { AuthenticatedTimelineRenderPort } from "./render-port.js";
-import { ControlledReplayScenario } from "./replay-scenario.js";
+import {
+  ControlledReplayScenario,
+  ShortFormCassette,
+  type ShortFormCassetteData,
+} from "./replay-scenario.js";
 import { loadControlledReplayConfig } from "./infrastructure/config.js";
 
 async function main(): Promise<void> {
@@ -33,7 +42,9 @@ async function main(): Promise<void> {
     apiOrigin: string;
     accessToken: string;
     csrf: string;
-    plan: unknown;
+    /** A fixed plan with timed steps, or the cassette of a short-form run. */
+    plan?: unknown;
+    cassette?: ShortFormCassetteData;
     capabilities: ProviderCapabilities;
   };
   if (
@@ -53,13 +64,15 @@ async function main(): Promise<void> {
   });
   const queue = new BullMqJobQueue(config.redisUrl),
     stop = new AbortController();
-  const deadline = setTimeout(() => stop.abort(), 125000);
+  const deadline = setTimeout(() => stop.abort(), AGENT_DEADLINE_MS + config.renderBudgetMs + 5000);
   process.once("SIGTERM", () => stop.abort());
   process.once("SIGINT", () => stop.abort());
   let consumed: Promise<void> | undefined;
   try {
     const runs = new PostgresAgentRuns(pool, config.permit),
-      model = new ControlledReplayScenario(input.capabilities, input.plan, config.permit);
+      model = input.cassette
+        ? new ShortFormCassette(input.capabilities, input.cassette, config.permit)
+        : new ControlledReplayScenario(input.capabilities, input.plan, config.permit);
     const current = await runs.get(input.actorId, input.projectId, input.runId);
     if (current.runtime.driver !== "controlled-loop-v1") throw new AgentError("forbidden");
     const render = new AuthenticatedTimelineRenderPort(
@@ -86,6 +99,9 @@ async function main(): Promise<void> {
         },
         render,
         permit: config.permit,
+        renderBudgetMs: config.renderBudgetMs,
+        // This process has the model of one run, and refuses any other.
+        concurrency: 1,
       },
       stop.signal,
       () => {

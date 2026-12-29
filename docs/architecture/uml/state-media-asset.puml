@@ -7,7 +7,7 @@
 ' workers/media-worker/src/application/validate-media.ts:66, workers/media-worker/src/handlers/media-jobs.ts:79,
 ' workers/media-worker/src/handlers/media-jobs.ts:106, workers/media-worker/src/inspect.ts:33,
 ' workers/media-worker/src/enqueue-inspect.ts:13, packages/job-queue/src/application/publish-media-inspect.ts:67,
-' apps/api/src/application/inspection-job.ts:55, docs/contracts/media-inspection-jobs.md:36,
+' apps/api/src/application/inspection-job.ts:62, docs/contracts/media-inspection-jobs.md:36,
 ' packages/analysis-core/src/infrastructure/postgres-analysis.ts:143
 !pragma layout smetana
 title MediaAsset upload, inspection and validation

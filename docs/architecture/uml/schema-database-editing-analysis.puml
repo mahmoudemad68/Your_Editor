@@ -1,5 +1,5 @@
 @startuml schema_database_editing_analysis
-' Physical PostgreSQL schema after apps/api/migrations/0024_timed_caption_commands.sql, part 3 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0034_timeline_versions.sql, part 3 of 4:
 ' editing, rendering proof and media analysis.
 ' Sources: apps/api/migrations/0018_editing_media.sql:23, apps/api/migrations/0018_editing_media.sql:31,
 ' apps/api/migrations/0018_editing_media.sql:47, apps/api/migrations/0019_media_analysis.sql:2,
@@ -7,11 +7,13 @@
 ' apps/api/migrations/0019_media_analysis.sql:81, apps/api/migrations/0019_media_analysis.sql:84,
 ' apps/api/migrations/0020_analysis_failure_categories.sql:2, apps/api/migrations/0021_analysis_language_metadata.sql:2,
 ' apps/api/migrations/0022_agent_runs.sql:82, apps/api/migrations/0023_agent_planning.sql:51,
-' apps/api/migrations/0024_timed_caption_commands.sql:3
-' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml or schema-database-jobs-tools.puml;
+' apps/api/migrations/0024_timed_caption_commands.sql:3, apps/api/migrations/0031_reviewed_silence_commands.sql:4,
+' apps/api/migrations/0034_timeline_versions.sql:17
+' Blue-grey <<ref>> boxes are tables defined in schema-database-core.puml, schema-database-jobs-tools.puml or
+' schema-database-agent.puml;
 ' only their key is repeated so the foreign keys can be drawn.
 !pragma layout smetana
-title EditAgent PostgreSQL schema after migration 0024: editing and analysis
+title EditAgent PostgreSQL schema after migration 0034: editing and analysis
 hide circle
 
 package "Referenced from the other schema files" {
@@ -31,6 +33,9 @@ package "Referenced from the other schema files" {
     id PK
   }
   entity "tool_executions" as tool_executions_ref <<ref>> #C8D4E3 {
+    id PK
+  }
+  entity "agent_runs" as agent_runs_ref <<ref>> #C8D4E3 {
     id PK
   }
 }
@@ -81,6 +86,63 @@ package "Editing and rendering" {
     apps/api/migrations/0024_timed_caption_commands.sql:3
   }
 
+  entity "editing_silence_commands" as editing_silence_commands {
+    id : uuid NOT NULL PK
+    project_id : uuid NOT NULL FK projects(id)
+    timeline_id : uuid NOT NULL FK editing_timelines(id)
+    actor_id : uuid NOT NULL FK users(id)
+    request_id : uuid NOT NULL
+    input_sha256 : text NOT NULL
+    basis_sha256 : text NOT NULL
+    result_sha256 : text NOT NULL
+    confirmation : jsonb NOT NULL
+    command : jsonb NOT NULL
+    inverse : jsonb NOT NULL
+    status : text NOT NULL DEFAULT 'committed'
+    created_at : timestamptz NOT NULL DEFAULT now()
+    undone_at : timestamptz NULL
+    .. constraints ..
+    UNIQUE (project_id, actor_id, request_id)
+    confirmation.mode = 'creator-reviewed', confirmation.cuts is an array
+    command.type = 'RemoveRanges'
+    status IN ('committed', 'undone'); undone_at set only when undone
+    .. indexes ..
+    editing_silence_commands_pkey (id)
+    editing_silence_commands_project_id_actor_id_request_id_key
+    editing_silence_history (project_id, timeline_id, created_at, id)
+    .. migrations ..
+    apps/api/migrations/0031_reviewed_silence_commands.sql:4
+  }
+
+  entity "editing_timeline_versions" as editing_timeline_versions {
+    timeline_id : uuid NOT NULL PK FK editing_timelines(id)
+    version : integer NOT NULL PK
+    kind : text NOT NULL
+    author_kind : text NOT NULL
+    actor_id : uuid NULL FK users(id)
+    agent_run_id : uuid NULL FK agent_runs(id)
+    commands : jsonb NOT NULL DEFAULT '[]'
+    summary : jsonb NOT NULL GENERATED from commands
+    snapshot : jsonb NOT NULL
+    state_sha256 : text NOT NULL
+    undo_version : integer NULL
+    redo_version : integer NULL
+    source_version : integer NULL
+    personal_edits : uuid[] NOT NULL DEFAULT '{}'
+    created_at : timestamptz NOT NULL DEFAULT now()
+    .. constraints ..
+    kind IN ('created', 'edit', 'undo', 'redo', 'restore')
+    author_kind 'user' has only actor_id, 'agent' only agent_run_id, 'system' neither
+    undo, redo and source versions are below version; undo and redo have a source
+    .. indexes ..
+    editing_timeline_versions_pkey (timeline_id, version)
+    .. triggers ..
+    editing_timeline_version_immutable: no UPDATE or DELETE
+    appended by deferred triggers on editing_timelines
+    .. migrations ..
+    apps/api/migrations/0034_timeline_versions.sql:17
+  }
+
   entity "editing_output_intents" as editing_output_intents {
     execution_id : uuid NOT NULL PK FK tool_executions(id)
     asset_id : uuid NOT NULL UK GENERATED from descriptor
@@ -125,13 +187,14 @@ package "Analysis" {
     revision : bigint NOT NULL DEFAULT 0
     .. constraints ..
     FOREIGN KEY (media_asset_id, project_id) REFERENCES media_assets(id, project_id)
-    document schemaVersion IN ('1.0.0', '1.1.0', '1.2.0') (0021)
+    document schemaVersion IN ('1.0.0', '1.1.0', '1.2.0', '1.3.0') (0037)
     document mediaAssetId and source.sha256 match the columns
     .. indexes ..
     media_analyses_pkey (media_asset_id)
     .. migrations ..
     apps/api/migrations/0019_media_analysis.sql:2
     apps/api/migrations/0021_analysis_language_metadata.sql:2
+    apps/api/migrations/0037_media_analysis_disfluencies.sql:2
   }
 
   entity "analysis_tasks" as analysis_tasks {
@@ -188,6 +251,12 @@ projects_ref ||--o{ editing_timelines : project_id
 projects_ref ||--o{ editing_caption_commands : project_id
 editing_timelines ||--o{ editing_caption_commands : timeline_id
 users_ref ||--o{ editing_caption_commands : actor_id
+projects_ref ||--o{ editing_silence_commands : project_id
+editing_timelines ||--o{ editing_silence_commands : timeline_id
+users_ref ||--o{ editing_silence_commands : actor_id
+editing_timelines ||--o{ editing_timeline_versions : timeline_id
+users_ref |o--o{ editing_timeline_versions : actor_id
+agent_runs_ref |o--o{ editing_timeline_versions : agent_run_id
 tool_executions_ref ||--o| editing_output_intents : execution_id
 jobs_ref ||--o| render_output_validations : job_id
 projects_ref ||--o{ render_output_validations : project_id
@@ -207,7 +276,7 @@ legend bottom left
   No enum or domain types exist: enumerations are text plus CHECK.
   Times are integer epoch milliseconds (bigint) unless typed timestamptz.
   Blue-grey ref boxes repeat only the key of a table drawn in the
-  core or jobs-tools schema file.
+  core, jobs-tools or agent schema file.
   Index names ending in _pkey or _key are PostgreSQL's generated names.
 endlegend
 @enduml

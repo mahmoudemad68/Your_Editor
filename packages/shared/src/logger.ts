@@ -36,6 +36,8 @@ const LOG_FIELDS = new Set([
   "integratedLufs",
   "loudnessRangeLu",
   "truePeakDbtp",
+  "requestedDurationUs",
+  "maximumDurationUs",
 ]);
 
 export function createServiceLogger(service: string, stream?: Writable): JsonLogger {

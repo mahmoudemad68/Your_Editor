@@ -198,6 +198,17 @@ test("Web config parses the API base URL", () => {
   assert.equal(config.port, 3000);
 });
 
+test("Web config takes only the origin of the storage endpoint", () => {
+  const parse = (endpoint?: string) =>
+    parseWebConfig({ API_BASE_URL: "http://api:3001", S3_PUBLIC_ENDPOINT: endpoint });
+  assert.equal(
+    parse("https://storage.test:9443/path?x=1").storageOrigin,
+    "https://storage.test:9443",
+  );
+  assert.equal(parse().storageOrigin, undefined);
+  assertConfigError(() => parse("storage.test; script-src *"), "S3_PUBLIC_ENDPOINT");
+});
+
 test("Agent worker config fails when DATABASE_URL or REDIS_URL is missing or invalid", () => {
   assertConfigError(() => parseAgentWorkerConfig({ REDIS_URL: redisUrl }), "DATABASE_URL");
   assertConfigError(() => parseAgentWorkerConfig({ DATABASE_URL: databaseUrl }), "REDIS_URL");

@@ -174,7 +174,7 @@ test("archived sample runs are marked archived (QA-UII1-6)", async () => {
   try {
     const runs = await demo.history.listRuns(PROJECT);
     assert.equal(runs.kind, "success");
-    const archived = runs.kind === "success" ? runs.data.filter((run) => run.archived) : [];
+    const archived = runs.kind === "success" ? runs.data.runs.filter((run) => run.archived) : [];
     assert.ok(archived.length > 0, "the scenario has an archived sample run");
     for (const run of archived) assert.equal(run.archived, true);
   } finally {
@@ -186,7 +186,7 @@ test("history.undoChange and history.undo are scripted independently (QA-UII1-6)
   const runId = async (demo: NonNullable<ReturnType<typeof createDemoWorkspace>>) => {
     const runs = await demo.history.listRuns(PROJECT);
     assert.equal(runs.kind, "success");
-    return runs.kind === "success" ? runs.data.find((run) => run.archived)!.runId : "";
+    return runs.kind === "success" ? runs.data.runs.find((run) => run.archived)!.runId : "";
   };
   const changeFails = createDemoWorkspace(SCENARIO, {
     stepMs: 1,

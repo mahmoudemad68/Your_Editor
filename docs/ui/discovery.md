@@ -49,22 +49,22 @@ There are **five page routes** and **21 route-handler files**. Page source under
 
 Handler URLs below are web/BFF URLs, not Nest API prefixes. `P=/api/projects/:projectId`, `M=P/media/:mediaAssetId`.
 
-| Handler files expressed as URL                                                | Methods                | Composition/dependency                                                             |
-| ----------------------------------------------------------------------------- | ---------------------- | ---------------------------------------------------------------------------------- |
-| `/auth/login`, `/auth/register`, `/auth/refresh`, `/auth/logout` (four files) | POST                   | `composition/auth-proxy.ts` → fixed API auth routes; cookies/origin/CSRF preserved |
-| `/auth/me`                                                                    | GET                    | auth-proxy → current session                                                       |
-| `/api/projects`                                                               | GET, POST              | project-actions → infrastructure/project-api → generated OpenAPI client            |
-| `P`                                                                           | PATCH, DELETE          | rename/soft-delete; **no GET project-by-id**                                       |
-| `P/uploads`, `P/uploads/complete` (two files)                                 | POST                   | bounded upload declaration → project-actions; bytes go directly to signed storage  |
-| `P/uploads/multipart/[[...path]]`                                             | GET, POST, DELETE      | multipart-proxy; start/state/sign/record/complete/abort fixed paths                |
-| `P/media`                                                                     | GET                    | project-actions listMedia                                                          |
-| `M`                                                                           | GET                    | project-actions getMediaDetails                                                    |
-| `M/preview`                                                                   | GET                    | project-actions signed proxy/poster/sprite descriptors                             |
-| `M/analysis`, `M/analysis/failures` (two files)                               | GET                    | analysis-proxy schema validation and safe errors                                   |
-| `M/inspection-job`, `M/inspection/retry` (two files)                          | GET; POST respectively | job-proxy snapshots/retry                                                          |
-| `P/jobs/events`                                                               | GET SSE                | job-proxy; bounded stream lifecycle                                                |
-| `P/editor/[[...path]]`                                                        | GET, POST              | editor-proxy allowlist; maps timeline, captions and export operations to API       |
-| `/health`, `/ready` (two files)                                               | GET                    | liveness; API readiness composition respectively                                   |
+| Handler files expressed as URL                                                | Methods                | Composition/dependency                                                                       |
+| ----------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------- |
+| `/auth/login`, `/auth/register`, `/auth/refresh`, `/auth/logout` (four files) | POST                   | `composition/auth-proxy.ts` → fixed API auth routes; cookies/origin/CSRF preserved           |
+| `/auth/me`                                                                    | GET                    | auth-proxy → current session                                                                 |
+| `/api/projects`                                                               | GET, POST              | project-actions → infrastructure/project-api → generated OpenAPI client                      |
+| `P`                                                                           | PATCH, DELETE          | rename/soft-delete; **no GET project-by-id**                                                 |
+| `P/uploads`, `P/uploads/complete` (two files)                                 | POST                   | bounded upload declaration → project-actions; bytes go directly to signed storage            |
+| `P/uploads/multipart/[[...path]]`                                             | GET, POST, DELETE      | multipart-proxy; start/state/sign/record/complete/abort fixed paths                          |
+| `P/media`                                                                     | GET                    | project-actions listMedia                                                                    |
+| `M`                                                                           | GET                    | project-actions getMediaDetails                                                              |
+| `M/preview`                                                                   | GET                    | project-actions signed proxy/poster/sprite descriptors                                       |
+| `M/analysis`, `M/analysis/failures` (two files)                               | GET                    | analysis-proxy schema validation and safe errors                                             |
+| `M/inspection-job`, `M/inspection/retry` (two files)                          | GET; POST respectively | job-proxy snapshots/retry                                                                    |
+| `P/jobs/events`                                                               | GET SSE                | job-proxy; bounded stream lifecycle                                                          |
+| `P/editor/[[...path]]`                                                        | GET, POST              | editor-proxy allowlist; maps timeline, silence review, captions and export operations to API |
+| `/health`, `/ready` (two files)                                               | GET                    | liveness; API readiness composition respectively                                             |
 
 There is no BFF route for AgentRuns, analysis retry, export validation, run/render lists, membership management, preferences, fonts, assets or BrandKits. API paths appearing in generated types do not automatically create accessible same-origin web routes.
 

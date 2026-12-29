@@ -22,8 +22,16 @@ export interface StoredTimeline {
 }
 export interface TimelineStore {
   load(project: ProjectId, id: string): Promise<StoredTimeline>;
-  /** Atomically fence the expected snapshot and current Owner/Editor membership. */
-  save(actor: UserId, timeline: Timeline, expectedSha256: string | null): Promise<string>;
+  /**
+   * Atomically fence the expected snapshot and current Owner/Editor membership. The version history
+   * records the actor and the command that produced the timeline.
+   */
+  save(
+    actor: UserId,
+    timeline: Timeline,
+    expectedSha256: string | null,
+    command?: EditCommand,
+  ): Promise<string>;
 }
 export interface TimelineProposals {
   propose(
@@ -144,7 +152,7 @@ export class TimelineEditor {
     )
       throw new DomainError("The editing proposal does not match the requested operation.");
     const next = applyCommand(stored.timeline, command).timeline;
-    const hash = await this.store.save(actor, next, expectedSha256);
+    const hash = await this.store.save(actor, next, expectedSha256, command);
     return this.response(next, hash);
   }
 

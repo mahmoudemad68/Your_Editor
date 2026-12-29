@@ -8,7 +8,7 @@ import {
   contentHash,
   editingToolManifests,
   validateEditingParameters,
-  type EditingToolName,
+  type MediaToolName,
   type ToolContext,
   type ITool,
   type ToolResult,
@@ -30,7 +30,7 @@ interface Output {
 /** Coordinator owns authorization/storage. Decoding and transformations remain in the networkless executor. */
 export class MediaEditingTool implements ITool {
   constructor(
-    private readonly operation: Exclude<EditingToolName, "trim_video" | "split_video">,
+    private readonly operation: MediaToolName,
     private readonly pool: Pool,
     private readonly authority: ToolAuthority,
     private readonly objects: RenderObjects,

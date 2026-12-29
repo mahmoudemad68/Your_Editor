@@ -1,6 +1,10 @@
 import { parseAgentWorkerConfig, type AgentWorkerConfig, type EnvSource } from "@editagent/shared";
 import { ConfigurationError } from "@editagent/shared";
-import { createControlledReplayPermit } from "@editagent/agent-core";
+import {
+  AGENT_RENDER_BUDGET_MS,
+  checkedRenderBudget,
+  createControlledReplayPermit,
+} from "@editagent/agent-core";
 
 export type { AgentWorkerConfig };
 export { ConfigurationError } from "@editagent/shared";
@@ -24,9 +28,22 @@ export function loadControlledReplayConfig(env: EnvSource = process.env) {
     );
   return Object.freeze({
     permit,
+    renderBudgetMs: renderBudget(env.EDITAGENT_AGENT_RENDER_BUDGET_MS),
     databaseUrl: env.DATABASE_URL.trim(),
     redisUrl: env.REDIS_URL.trim(),
   });
+}
+/** Whole milliseconds, one second to one hour. */
+function renderBudget(value: string | undefined): number {
+  if (!value?.trim()) return AGENT_RENDER_BUDGET_MS;
+  try {
+    return checkedRenderBudget(/^[0-9]{1,8}$/.test(value.trim()) ? Number(value) : Number.NaN);
+  } catch {
+    throw new ConfigurationError(
+      "agent-worker",
+      "EDITAGENT_AGENT_RENDER_BUDGET_MS must be a whole number of milliseconds from 1000 to 3600000.",
+    );
+  }
 }
 /** Fixed allowlisted diagnostics; never echo validation input or exception text. */
 export function agentStartupMessage(error: unknown, env: EnvSource = process.env): string {

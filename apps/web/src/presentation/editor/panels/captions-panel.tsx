@@ -12,11 +12,16 @@ import type {
   DemoPanelEditorApi,
   DemoPanelTimeline,
 } from "../../../contracts/demo-panels-port";
+import {
+  PLATFORM_PRESETS,
+  platformName,
+  type TargetPlatform,
+} from "../../../contracts/platform-presets";
 import type { CaptionTrack } from "../../../editor-contract";
 import { CaptionControlsForm, type LiveCaptionControls } from "../../caption-controls";
 import { Button } from "../../ui/button";
 import { seconds, secondsToUs, timecode, type FrameRate } from "../time";
-import { blockText, CAPTION_GUIDES, type CaptionPlatform } from "./caption-model";
+import { blockText } from "./caption-model";
 import { CaptionGuide, CaptionText } from "./caption-preview";
 import { CaptionSidecar } from "./caption-sidecar";
 import { CaptionStyleFields, initialCaptionStyle, validCaptionColors } from "./caption-style";
@@ -202,14 +207,15 @@ export function CaptionsPanel({
   demo: DemoPanelEditorApi | null;
   onSave: SaveDemoEdit;
   blocked: string | null;
-  platform: CaptionPlatform;
-  setPlatform: (value: CaptionPlatform) => void;
+  platform: TargetPlatform;
+  setPlatform: (value: TargetPlatform) => void;
   highlight: boolean;
   setHighlight: (value: boolean) => void;
   captionsAvailable: boolean;
   inspectorTarget: HTMLElement | null;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   const [selection, setSelection] = useState<{ page: number; index: number }>({
     page: 0,
     index: 0,
@@ -344,11 +350,11 @@ export function CaptionsPanel({
             <select
               className={panelField}
               value={platform}
-              onChange={(event) => setPlatform(event.target.value as CaptionPlatform)}
+              onChange={(event) => setPlatform(event.target.value)}
             >
-              {Object.keys(CAPTION_GUIDES).map((name) => (
-                <option key={name} lang="en">
-                  {name}
+              {PLATFORM_PRESETS.map(({ id }) => (
+                <option key={id} value={id}>
+                  {platformName(id, language)}
                 </option>
               ))}
             </select>

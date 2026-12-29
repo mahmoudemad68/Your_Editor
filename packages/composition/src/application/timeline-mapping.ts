@@ -6,6 +6,9 @@ import {
   type FrameRate,
   projectTimedCaptions,
   type ProjectedCaptionV1,
+  type ReframeV1,
+  type AudioMixV1,
+  type ZoomV1,
 } from "@editagent/domain";
 import type { RenderInput, TimelineInput } from "./ports.js";
 /** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
@@ -38,6 +41,13 @@ export function compositionTiming(input: RenderInput) {
     durationInFrames: firstFrameAt(BigInt(c.durationUs), rate),
   };
 }
+/** Linear gain of a clip with that of its track. */
+export function clipVolume(clip: ClipSnapshot, trackGainDb: number): number {
+  const gain = clip.effects
+    .filter((e) => e.kind === "gain")
+    .reduce((v, e) => v + e.value, clip.volumeDb + trackGainDb);
+  return Math.pow(10, Math.min(12, Math.max(-60, gain)) / 20);
+}
 export interface MappedClip {
   clip: ClipSnapshot;
   from: number;
@@ -48,8 +58,14 @@ export interface MappedClip {
   fadeInFrames: number;
   holdFrames: number;
   layer: number;
+  /** Crop path of a reframed clip (US-310); its times are source microseconds. */
+  reframe?: ReframeV1;
+  /** Zooms of the clip (US-311), one at a time; their times are source microseconds too. */
+  zooms?: ZoomV1[];
 }
 export interface TimelinePlan {
+  /** Voice level, music bed and ducking (US-314). Clip volumes include its gains. */
+  audioMixV1?: AudioMixV1;
   captionsV1?: ProjectedCaptionV1[];
   clips: MappedClip[];
   timing: ReturnType<typeof compositionTiming>;
@@ -102,9 +118,12 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
     const bindings = new Map(input.props.components.map((b) => [b.componentId, b]));
     if (bindings.size !== input.props.components.length)
       throw new Error("Duplicate component binding.");
-    const clips: MappedClip[] = [];
+    const clips: MappedClip[] = [],
+      mix = snapshot.audioMixV1;
     stage = "clip_mapping";
     snapshot.tracks.forEach((track, layer) => {
+      const trackGain =
+        (track.id === mix?.music?.trackId ? mix.music.gainDb : mix?.voiceGainDb) ?? 0;
       for (const clip of track.clips) {
         if (clip.text !== null && clip.text.length > 1000)
           throw new Error("Caption render budget exceeded.");
@@ -119,9 +138,8 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
         const opacity = clip.effects
           .filter((e) => e.kind === "opacity")
           .reduce((v, e) => v * e.value, clip.opacity);
-        const gain = clip.effects
-          .filter((e) => e.kind === "gain")
-          .reduce((v, e) => v + e.value, clip.volumeDb);
+        const reframe = clip.effects.find((e) => e.kind === "reframe")?.value;
+        const zooms = clip.effects.flatMap((e) => (e.kind === "zoom" ? [e.value] : []));
         const incoming = track.transitions.find(
           (t) => t.toClipId === clip.id && t.kind === "dissolve",
         );
@@ -140,10 +158,12 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
           durationInFrames: until - from,
           sourceOffsetFrames: (Number(sourceOffsetUs) * fps) / 1000000,
           opacity,
-          volume: Math.pow(10, Math.min(12, Math.max(-60, gain)) / 20),
+          volume: clipVolume(clip, trackGain),
           fadeInFrames,
           holdFrames,
           layer,
+          ...(reframe ? { reframe } : {}),
+          ...(zooms.length ? { zooms } : {}),
         });
       }
     });
@@ -156,7 +176,12 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
       captionFrameBoundaries({ clips, timing, captionsV1 }).length > 4096
     )
       throw new Error("Caption frame budget exceeded.");
-    return { clips, timing, ...(captionsV1.length ? { captionsV1 } : {}) };
+    return {
+      clips,
+      timing,
+      ...(captionsV1.length ? { captionsV1 } : {}),
+      ...(mix ? { audioMixV1: mix } : {}),
+    };
   } catch (cause) {
     throw new TimelineMappingError(stage, cause);
   }

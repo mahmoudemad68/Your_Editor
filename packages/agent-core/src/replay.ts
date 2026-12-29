@@ -1,11 +1,18 @@
-import { applyCommand, parseCommand, Timeline } from "@editagent/domain";
+import { applyCommand, Timeline } from "@editagent/domain";
 import { contentHash } from "@editagent/tool-sdk";
 import { AgentError, type AgentExport } from "./contracts.js";
+import { restoredCaption, type PinnedTranscripts } from "./export-commands.js";
+import { checkedStepCommands } from "./step-commands.js";
 
 /** Offline command replay, never a tool invocation or publication API. The
  * operator supplies an authorized immutable original snapshot matching the hash.
- * Every intermediate hash must match the atomic ledger receipt. */
-export function replayAgentCommands(original: unknown, pages: readonly AgentExport[]): Timeline {
+ * Every intermediate hash must match the atomic ledger receipt. An export has no words, so a run
+ * with captions also needs the analysis that its caption command pins. */
+export function replayAgentCommands(
+  original: unknown,
+  pages: readonly AgentExport[],
+  transcripts?: PinnedTranscripts,
+): Timeline {
   if (pages.length === 0 || pages.length > 256) throw new AgentError("invalid_input");
   let timeline = Timeline.restore(original);
   const first = pages[0]!,
@@ -35,26 +42,27 @@ export function replayAgentCommands(original: unknown, pages: readonly AgentExpo
       if (event.sequence !== ++sequence || event.runId !== first.run.id)
         throw new AgentError("invalid_input");
     }
-    const succeeded = new Set(
+    const succeeded = new Map(
       page.events
         .filter((e) => e.kind === "tool_result" && e.tool?.outcome === "succeeded")
-        .map((e) => e.tool!.receiptId),
+        .map((e) => [e.tool!.receiptId, e.tool!.name]),
     );
     if (succeeded.size !== page.replay.commands.length) throw new AgentError("invalid_input");
     for (const receipt of page.replay.commands) {
+      const tool = succeeded.get(receipt.receiptId);
       if (
-        !succeeded.has(receipt.receiptId) ||
+        tool === undefined ||
         receipts.has(receipt.receiptId) ||
-        receipt.basisSha256 !== contentHash(timeline.toSnapshot()) ||
-        receipt.commands.length !== 1
+        receipt.basisSha256 !== contentHash(timeline.toSnapshot())
       )
         throw new AgentError("conflict");
-      for (const raw of receipt.commands) {
-        const command = parseCommand(raw);
-        if (command.id !== receipt.receiptId || !["TrimClip", "SplitClip"].includes(command.type))
-          throw new AgentError("invalid_input");
+      const commands = receipt.commands.map((command) =>
+        command.type === "AddTimedCaption"
+          ? restoredCaption(timeline, command, transcripts)
+          : command,
+      );
+      for (const command of checkedStepCommands(tool, receipt.receiptId, commands))
         timeline = applyCommand(timeline, command).timeline;
-      }
       if (contentHash(timeline.toSnapshot()) !== receipt.resultSha256)
         throw new AgentError("conflict");
       receipts.add(receipt.receiptId);

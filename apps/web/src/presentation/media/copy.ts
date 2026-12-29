@@ -6,6 +6,15 @@ export const mediaArabicCopy = {
   unknown: "غير معروف",
   Retry: "إعادة المحاولة",
   "Inspection could not be retried.": "تعذّرت إعادة محاولة الفحص.",
+  "Preview preparation could not be retried.": "تعذّرت إعادة تجهيز المعاينة.",
+  "Preview preparation failed": "تعذّر تجهيز المعاينة",
+  "The preview and audio for this video could not be prepared.":
+    "تعذّر تجهيز المعاينة والصوت لهذا الفيديو.",
+  "The video passed its checks, but its preview and audio could not be prepared. Speech analysis may stay unavailable until this succeeds.":
+    "اجتاز الفيديو الفحص، لكن تعذّر تجهيز المعاينة والصوت. قد يبقى تحليل الكلام غير متاح إلى أن ينجح التجهيز.",
+  "Ask the project owner or an editor to retry the preparation.":
+    "اطلب من مالك المشروع أو أحد المحررين إعادة التجهيز.",
+  "Retry preparation": "إعادة التجهيز",
   "Job status could not be refreshed. Reconnecting will reconcile it.":
     "تعذّر تحديث حالة المهمة. ستُحدّث عند إعادة الاتصال.",
   "The uploaded object does not match the declared upload.": "الملف المرفوع لا يطابق بيانات الرفع.",

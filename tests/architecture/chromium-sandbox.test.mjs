@@ -245,11 +245,21 @@ test("a live process name with parentheses still yields its parent PID", async (
     "process.title = 'a (b) c'; setInterval(() => {}, 1000);",
   ]);
   track(child.pid);
-  await delay(100);
-  const parsed = parseProcStat(readFileSync(`/proc/${child.pid}/stat`, "utf8"));
-  assert.equal(parsed.pid, child.pid);
-  assert.equal(parsed.ppid, process.pid);
-  assert.match(readFileSync(`/proc/${child.pid}/stat`, "utf8"), /\(a \(b\) c\)/);
+  try {
+    const renamed = /\(a \(b\) c\)/;
+    const deadline = Date.now() + 10_000;
+    let stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
+    while (!renamed.test(stat) && Date.now() < deadline) {
+      await delay(25);
+      stat = readFileSync(`/proc/${child.pid}/stat`, "utf8");
+    }
+    const parsed = parseProcStat(stat);
+    assert.equal(parsed.pid, child.pid);
+    assert.equal(parsed.ppid, process.pid);
+    assert.match(stat, renamed);
+  } finally {
+    child.kill("SIGKILL");
+  }
 });
 
 test("an unrelated browser started first is ignored", { timeout: 15_000 }, async () => {

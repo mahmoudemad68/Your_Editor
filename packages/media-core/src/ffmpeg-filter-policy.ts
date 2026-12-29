@@ -78,10 +78,15 @@ function validate(part: string) {
     case "asettb":
       return exact("1/48000")(v);
     case "tpad":
-      return options(v, { stop_mode: exact("clone"), stop_duration: duration }, [
-        "stop_mode",
-        "stop_duration",
-      ]);
+      return options(
+        v,
+        {
+          stop_mode: exact("clone"),
+          stop_duration: duration,
+          stop: (n) => decimal(n, 0, 20, true),
+        },
+        ["stop_mode", v.includes(":stop=") ? "stop" : "stop_duration"],
+      );
     case "trim":
       return options(v, {
         start: duration,
@@ -148,7 +153,15 @@ function validate(part: string) {
       return;
     }
     case "select":
-      if (!/^'eq\(n,[0-9]{1,6}\)(?:\+eq\(n,[0-9]{1,6}\)){0,19}'$/.test(v)) bad();
+      if (/^'eq\(n,[0-9]{1,6}\)(?:\+eq\(n,[0-9]{1,6}\)){0,19}'$/.test(v)) return;
+      // Kept frame ranges of one cut decoder. Numbers only, in bounded groups.
+      if (
+        v.length > 28000 ||
+        !/^'\(between\(n,[0-9]{1,6},[0-9]{1,6}\)(?:\+between\(n,[0-9]{1,6},[0-9]{1,6}\)){0,31}\)(?:\+\(between\(n,[0-9]{1,6},[0-9]{1,6}\)(?:\+between\(n,[0-9]{1,6},[0-9]{1,6}\)){0,31}\)){0,31}'$/.test(
+          v,
+        )
+      )
+        bad();
       return;
     case "tile":
       if (!/^[1-5]x(?:[1-9]|1[0-9]|20):nb_frames=(?:[1-9]|1[0-9]|20)$/.test(v)) bad();
@@ -189,7 +202,8 @@ function validate(part: string) {
       dimension(p[0]!);
       dimension(p[1]!);
       decimal(p[2]!, 0, 4096, true);
-      decimal(p[3]!, 0, 4096, true);
+      // Contact sheets walk down one picture in strips, one strip for each frame.
+      if (!/^n\*[1-9][0-9]?$/.test(p[3]!)) decimal(p[3]!, 0, 4096, true);
       return;
     }
     case "atempo":

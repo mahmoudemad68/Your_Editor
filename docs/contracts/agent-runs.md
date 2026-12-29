@@ -9,8 +9,8 @@ US-301/302/304/305 and CP1 remain separate dependencies. CP2 remains NOT_MET.
 
 `POST /projects/{projectId}/agent-runs` accepts only an `idempotencyKey` (16–96
 ASCII letters, digits, hyphens or underscores) and optionally BOTH `timelineId`
-and `stateSha256`. No prompts, tools, scripts or caller-selected executable paths
-are accepted. Owner/Editor can start/cancel; current project members can read.
+and `stateSha256`. With both of them it also accepts a `revision`, described below. No
+other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
 Foreign and nonexistent resources produce the same 404. Cookie mutation requests
 retain the existing CSRF guard. Authentication uses the existing session boundary:
 an access token is refused once its session signs out.
@@ -21,6 +21,19 @@ project are admitted under a project advisory lock. The original Timeline snapsh
 and content hash are captured inside the admission transaction, never reconstructed
 from a changed timeline. Snapshots remain private database data.
 
+`revision` is `{ request, creativity }` (US-415): one change to the current video in 1 to 1,000
+characters, and the [creativity level](../security/agent-security-model.md#creativity-level).
+The server sets every other part of the configuration.
+
+- A server without a planner answers 503 with the code `PLANNER_NOT_CONFIGURED` and stores
+  nothing. Production has no planner, so this is its answer today. Membership is checked first, so
+  a person outside the project still gets 404.
+- A `stateSha256` that is not the current state of the timeline is 409. A timeline that changes
+  after admission ends the run with `STALE_SOURCE` or a failed step, and the change of the other
+  person stays.
+- An idempotency key stands for its request text and level too. The same key with another
+  request is 409.
+
 Oversized and unreadable bodies are refused before admission, as described in
 [HTTP request bodies](http-request-bodies.md).
 
@@ -29,7 +42,14 @@ Evaluating → Completed. Executing may skip Rendering and enter Evaluating for 
 command-only run. Any nonterminal state may become Failed or Cancelled. Terminal
 states cannot be reopened. Retries resume a checkpoint; they do not rewind states.
 There are at most 64 tool steps, 256 events, three broker attempts and a 120-second
-run admission deadline. This does not change the separate 600,000 ms ASR deadline.
+deadline from admission to the end of the last model or tool step. This does not change
+the separate 600,000 ms ASR deadline.
+
+A controlled run that asks for a render waits for it on a budget of its own, 15 minutes by
+default; see [Render budget](agent-planning.md#render-budget). `deadlineAtMs` stays the
+120-second deadline, so a run in Rendering or Evaluating can be alive after it. A render over
+its budget ends the run as `Failed` with `DEADLINE_EXCEEDED` and the planning stop reason
+`RENDER_BUDGET`. States and transitions are the same as before.
 
 Stop reasons are `PLANNER_NOT_CONFIGURED`, `CANCELLED`, `ACCESS_REVOKED`,
 `DEADLINE_EXCEEDED`, `EXECUTION_UNCONFIRMED`, `TOOL_FAILED`, `STALE_SOURCE`,
@@ -46,13 +66,30 @@ broker lease handling. Nonterminal PG rows form the durable admission outbox and
 are rechecked by the worker after Redis outages. Readiness probes PG, Redis and the
 AgentRun table; accepting TCP alone is insufficient.
 
+### Delivery and concurrency
+
+One worker process publishes the pending runs and handles up to four of them at the same time
+(`AGENT_RUN_CONCURRENCY` in `packages/agent-core/src/contracts.ts`). A run keeps its place
+until it ends, including the time that it waits for its render. The value is a constant, not
+an environment setting. `checkedRunConcurrency` refuses to start a consumer whose PostgreSQL
+pool is smaller than twice the concurrency plus two, because a run that asks for its render
+can hold two connections. The isolated qualification runner handles one run at a time.
+
+Runs of one timeline are handled one after the other, oldest first. A later one is published
+only when every earlier one has ended, because its edit would make the earlier render fail
+the check of its output. It takes no place in the worker meanwhile, but its 120-second
+deadline still runs from admission. So a run that is admitted on a timeline during a long
+render can fail with `DEADLINE_EXCEEDED`.
+
 Agent leases last five seconds, with a 250 ms heartbeat during controlled tool
 execution. Every write checks generation, owner, deadline, current membership and
 project deletion. Durable cancellation increments generation and immediately makes
 the run terminal. The database admission trigger orders stable ToolExecutor receipt
-creation with cancellation/revocation. Only existing `editing.trim-video@1.0.0` and
-`editing.split-video@1.0.0` proposals are admitted by the guarded primitive.
-Production does not select or execute either tool without a future qualified planner.
+creation with cancellation/revocation. The guarded primitive admits only
+`editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and, in the controlled loop,
+the tools that the [security model](../security/agent-security-model.md) lists by capability. Records of the `infrastructure-v1` driver stay at 1.0.0
+and refuse range removal; 1.1.0 step, event and export records can name it.
+Production does not select or execute any of them without a future qualified planner.
 
 A tool intent and stable execution identity are persisted before invocation. The
 Tool SDK audit primary key admits that identity once; duplicate identity requests
@@ -68,6 +105,22 @@ images. No request or environment configuration enables them in the production
 composition root. SQL and Redis transport failures are not reported as successful
 agent work. A completed Job means its infrastructure driver finished, not that its
 AgentRun succeeded; consumers must read AgentRun state and stopReason.
+
+## Project run history
+
+`GET /projects/{projectId}/agent-runs` returns
+`{ schemaVersion: "1.0.0", runs, hasMore }` (`AgentRunListV1Schema`): the project's
+runs, newest first by server admission time, in the same view as `GET .../{runId}`.
+`limit` defaults to 50, maximum 100. `hasMore` reports that older runs exist. To read them,
+send the id of the last run as `before`; the page then starts at the next older run. A `before`
+that is not a run of this project is 400, also when the run exists in another project. Any
+current member can read the history. A foreign, deleted or unknown project produces the same 404. The page contains no events, prompts or snapshots, and no cost: model providers report no
+billed cost, so there is no total to give.
+
+The web app lists these runs in the Runs tab of a project (US-318). Each run links to its
+recorded steps and, when it requested one, to its render. The duration is the time from
+admission to the final state, `updatedAtMs - createdAtMs`. The tab says that prompts are not
+shown and that the cost is not available.
 
 ## Audit, export and replay
 
@@ -85,16 +138,92 @@ have unknown timing/output/cost. No LLM ran, so tokens are null with
 `tokenMeasurement=not_applicable` and `decision=no_llm`, not fabricated zeros.
 The internal correlation UUID is generated by the server. The request correlation
 is represented only by its SHA-256, preventing arbitrary header text entering audit.
-No raw tool input, transcript, prompt, storage key, media, stack or account data is
-included. Trim/split command payloads contain IDs and coordinates only.
+No raw tool input, complete transcript, prompt, storage key, media, stack or account data is
+included. The export of a revision that removed a topic does hold a few spoken words: the ones
+that the topic was found by, described below.
+Trim, split, highlight and reframe command payloads contain IDs, coordinates and
+closed settings only; a `RemoveRanges` payload also has the closed source label of each
+requested range. An `AddTimedCaption` command is exported without its caption blocks, which
+hold the spoken words and their times. `blocksSha256` stands in their place, next to the
+hash of the analysis that the words came from.
+
+The `render_result` event of a controlled run has `renderWaitMs`, the time from the render
+request to its result.
+
+A 1.1 view can hold two more facts about a short-form run in `planning`. `skippedStages`
+lists each stage that the result went without, with its reason. `refusal` is an RFC 9457
+problem with status 422 for a request that cannot be met, and it states the cap. Both are
+described under [Short-form runs](agent-planning.md#short-form-runs-us-308). The request for
+the run itself still answers 200, because the refusal is known only after admission.
+
+A revision has `planning.revision` once its change is saved: the change in numbers and a summary
+in English and Arabic. After the removal of a topic, both also name the words of the transcript
+that the topic was found by: at most five, each at most 30 characters, and only letters, marks
+and digits, with the signs inside a word or a number such as "don't" and "2,500". Every reader of
+the run may read the transcript too, but an export with these words can be passed on. A revision that is not done has `planning.refusal` with the code
+`revision_refused`, a `reason` and a `message` in both languages. A refusal repeats neither the
+request nor the transcript. See [Revisions](agent-planning.md#revisions-us-415).
+
+A topic is found by its exact words. Two inflections count as well, "pricing" for "prices" and
+أسعار for الأسعار, and never the other way round. A word that only looks like the topic never leads
+to a cut.
+
+The request and the transcript are divided into words by the same rule:
+
+- An apostrophe between two letters or digits is part of the word, straight or curly. "Don" does
+  not find "don't", and "its" does not find "it's". Quotation marks around a word are not part of
+  it. Beside an Arabic letter an apostrophe is always a quotation mark.
+- A comma, point, colon or slash between two digits is part of the number, and so are the Arabic
+  signs ٬ ٫ and ،. "500" does not find "2,500", "5" does not find "3.5", and "30" does not find
+  "5:30". Arabic digits and signs equal the Latin ones, so "2,500" finds ٢٬٥٠٠. The number has to
+  be written alike otherwise: "2500" does not find "2,500".
+- A hyphen or an en dash between two digits makes a range or a date, which is one word too. "10"
+  does not find "5-10". The summary has no hyphen, so it names the numbers "5" and "10".
+- Currency and percent signs are ignored: "$500" finds "500 dollars" and also "500 people".
+- Every other sign divides words. "House" finds "in-house", "five" finds "twenty-five", and "19"
+  finds "COVID-19".
+- A possessive is another word: "Sara" does not find "Sara's", because "here's" and "let's" are
+  written the same way. "Sara’s" and "Sara's" are equal. In "the owners' shop" the word is "owners".
+
+Speech recognition often divides such a word into several transcript records: " $2" and ",500", or
+" 3", ".5" and "%". They are joined before the search, so the rule above holds for them, and the
+summary names the whole number:
+
+- A space between two records always divides them. The recognizer writes one before each new word.
+- Without a space they are joined only where a sign of the rule stands between two digits, or an
+  apostrophe between two letters that are not Arabic. The sign begins the next record or is a record
+  of its own. After a sign at the end of a record a new word begins, as in "2." and "500".
+- A pause of 0.7 seconds or more divides them. A number said with such a pause inside it is then
+  two words: "500" can find the ",500" of "$2,500", and a request for "$2,500" is refused.
+- The cut keeps the times of the transcript: the start of the first record and the end of the last
+  one of the sentence. When an earlier split goes through the sentence, also between the records of
+  one number, the request is refused as `several_clips`.
+- In a transcript without any spaces, an opening quotation mark can look like an apostrophe. A
+  quotation of several words is then not found, and the request is refused.
+
+Two reasons ask for a more exact request:
+
+- `topic_not_found`: no sentence has the words. A plural, a possessive, another ending or the
+  article ال is another word. Send a new request with the word as it is spoken in the video, or
+  with times.
+- `topic_ambiguous`: the words, or words that look like them, are in several places. This also
+  holds when a sentence with a similar word stands between two sentences with the exact one, and
+  when "Sara's" is said in another place than "Sara", or "5-10 hours" in another place than "10
+  hours". Send a new request for the first, the last or every place, or with times.
+
+A refused run changes nothing and is not resumed. The new request needs a new idempotency key.
 
 Exports include source project/timeline identity, original snapshot hash and
 versioned commands with pre/post hashes and receipts, paginated with the same
 through-sequence. Obtain the immutable original snapshot through an authorized
 project-data channel; it is deliberately not dumped into the default export.
-`replayAgentCommands(original, pages)` validates the original hash, contiguous full
-event sequence, receipts and every intermediate command hash. It applies domain
-commands offline. It never invokes tools, publishes changes or repeats effects.
+`replayAgentCommands(original, pages, transcripts)` validates the original hash, contiguous
+full event sequence, receipts and every intermediate command hash. It applies domain
+commands offline. A run with captions also needs `transcripts`, a lookup that returns the
+words of the pinned analysis. The operator reads that analysis through the same authorized
+channel as the snapshot. Replay builds the caption command again with the code of the tool,
+and refuses it unless it equals the exported one, hash of the blocks included. Without the
+analysis, for example after it was replaced, such a run cannot be replayed from its export. It never invokes tools, publishes changes or repeats effects.
 All pages must be supplied, in order, from the first page through nextCursor=null.
 
 ## SSE reconnect and limits

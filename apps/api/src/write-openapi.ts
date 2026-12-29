@@ -14,10 +14,18 @@ import {
 } from "./application/in-memory-identity.js";
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "./application/in-memory-project-repository.js";
+import { ProjectCreativeMemory } from "./application/creative-memory.js";
+import { FontRegistry } from "./application/fonts.js";
+import { InMemoryFontRepository } from "./application/in-memory-fonts.js";
 import { LoginRateLimit } from "./application/login-rate-limit.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { createOpenApiDocument } from "./create-api-application.js";
 import { Argon2idHasher } from "./infrastructure/argon2id-hasher.js";
+import {
+  bundledFonts,
+  NodeFontIdGenerator,
+  ThreadFontInspector,
+} from "./infrastructure/font-inspector.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
@@ -33,9 +41,32 @@ async function main(): Promise<void> {
   const users = new InMemoryUserRepository();
   const sessions = new InMemoryRefreshSessionRepository(users);
   const rateLimit = new LoginRateLimit(30, 60_000);
+  const projects = new InMemoryProjectRepository();
+  const objects = new MemoryObjectStorage();
   const document = await createOpenApiDocument({
+    fonts: new FontRegistry(
+      projects,
+      new InMemoryFontRepository(),
+      objects,
+      new ThreadFontInspector(),
+      bundledFonts,
+      new NodeFontIdGenerator(),
+      clock,
+      900,
+    ),
+    creativeMemory: new ProjectCreativeMemory(projects, {
+      async find() {
+        throw new Error("Document generation only.");
+      },
+      async save() {
+        throw new Error("Document generation only.");
+      },
+    }),
     agentRuns: {
       async start() {
+        throw new Error("Document generation only.");
+      },
+      async list() {
         throw new Error("Document generation only.");
       },
       async get() {
@@ -71,6 +102,34 @@ async function main(): Promise<void> {
         throw new Error("Document generation only.");
       },
     }),
+    timelineSilence: {
+      async propose() {
+        throw new Error("Document generation only.");
+      },
+      async apply() {
+        throw new Error("Document generation only.");
+      },
+      async undo() {
+        throw new Error("Document generation only.");
+      },
+      async history() {
+        throw new Error("Document generation only.");
+      },
+    },
+    timelineVersions: {
+      async list() {
+        throw new Error("Document generation only.");
+      },
+      async read() {
+        throw new Error("Document generation only.");
+      },
+      async diff() {
+        throw new Error("Document generation only.");
+      },
+      async move() {
+        throw new Error("Document generation only.");
+      },
+    },
     editor: {
       async create() {
         throw new Error("Document generation only.");
@@ -105,7 +164,13 @@ async function main(): Promise<void> {
       async latest() {
         return null;
       },
+      async latestDerivation() {
+        return null;
+      },
       async retry() {
+        throw new Error("Document generation only.");
+      },
+      async retryDerivation() {
         throw new Error("Document generation only.");
       },
     },
@@ -115,11 +180,11 @@ async function main(): Promise<void> {
       },
       async close() {},
     },
-    projects: new InMemoryProjectRepository(),
+    projects,
     clock,
     ids: new NodeProjectIdGenerator(),
     media: new InMemoryMediaAssetRepository(),
-    objects: new MemoryObjectStorage(),
+    objects,
     mediaIds: new NodeMediaAssetIdGenerator(),
     uploadSessions: new InMemoryUploadSessionRepository(),
     presignTtlSeconds: 900,

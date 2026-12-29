@@ -5,10 +5,35 @@ export * from "./executor.js";
 export * from "./remote.js";
 export * from "./tool-surface.js";
 export * from "./run-permissions.js";
-export { ToolError, contentHash, canonicalJson, jsonValue } from "./validation.js";
+export * from "./creativity-policy.js";
+export {
+  ToolError,
+  analysisDocumentHash,
+  contentHash,
+  canonicalJson,
+  jsonValue,
+} from "./validation.js";
 export { PostgresToolAuditRepository, PostgresToolAuthority } from "./infrastructure/postgres.js";
 export { PostgresRemoteCallStore } from "./infrastructure/remote-store.js";
 export { IsolatedTool } from "./infrastructure/isolated-tool.js";
 export * from "./editing-tools.js";
 export * from "./caption-tools.js";
+export * from "./highlight-tools.js";
+export * from "./reframe-tool.js";
+export * from "./audio-tools.js";
+export * from "./font-tools.js";
+export * from "./zoom-tool.js";
+export * from "./memory-store.js";
+export * from "./memory-tool.js";
+export * from "./memory-deviation.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
+export {
+  PostgresCreativeMemoryStore,
+  readCreativeMemory,
+} from "./infrastructure/creative-memory.js";
+export {
+  STORED_ANALYSIS_COLUMNS,
+  storedAnalysis,
+  type StoredAnalysisRow,
+} from "./infrastructure/stored-analysis.js";
+export { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";

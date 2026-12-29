@@ -13,10 +13,12 @@ controlled replay worker exercises the same queue, PostgreSQL, context and tool
 execution path in isolated non-production qualification. No hosted call, key request,
 paid inference or production enablement is authorized.
 
-The executable scope is original-source observation, validated trim/split plans,
-fenced timeline command effects, existing render-job orchestration and verified MP4
-output. Full US-305 AC1 (remove silences and add captions) remains
-`NOT_MET_DEPENDENCY`: US-312/313 and US-309/US-223 are unavailable. CP1 remains
+The executable scope is original-source observation, validated trim, split and
+range-removal plans (US-309, see "Range removal" below), highlight plans (US-307, see
+"Highlight runs" below), fenced timeline command effects, existing render-job
+orchestration and verified MP4 output. Full US-305 AC1 (remove silences and add captions)
+remains `NOT_MET_DEPENDENCY`: US-312/313 and US-223 are unavailable. US-309 adds the
+removal of filler, repetition and explicit ranges, not of silence. CP1 remains
 NOT_VERIFIED, CP2 NOT_MET and Tiny Arabic NOT_QUALIFIED. Unsupported requested
 capabilities must stop explicitly before effects; they are not silently substituted.
 
@@ -24,7 +26,8 @@ capabilities must stop explicitly before effects; they are not silently substitu
 
 Reuse `PostgresAgentRuns` and BullMQ outbox/delivery, five-second leases, generation
 and membership fences, `beginStep`/`finishStep`, immutable original Timeline,
-`PostgresAgentContextSource`, pinned `PromptRegistry`, canonical trim/split manifests,
+`PostgresAgentContextSource`, pinned `PromptRegistry`, canonical trim, split and
+remove-ranges manifests,
 stable ToolExecutor identities, existing render service, authenticated audit/SSE and
 paginated command export. Provider ports, protocol adapters, bounded planning,
 provider receipts and render integration are new in this batch.
@@ -98,7 +101,70 @@ identity does not assert that an unknown-outcome request reached that provider.
 reviewed tool manifest hashes, sequential dependencies and pinned prompt/context
 hashes. Validation uses pure domain commands and exact frame coordinates. Existing
 trim/split tools preserve composition duration; a request to resize it fails with
-`CAPABILITY_UNAVAILABLE`. No model has render, storage, shell or network authority.
+`CAPABILITY_UNAVAILABLE`. Only range-removal and highlight runs change the
+duration. No model has render, storage, shell or network authority.
+
+### Creativity levels (US-410)
+
+`creator.creativity` in the stored configuration decides which tools a run can have. The
+[security model](../security/agent-security-model.md#creativity-level) has the table and says where it
+is enforced. A run whose required capabilities go beyond its level stops with
+`CAPABILITY_UNAVAILABLE` before a model call.
+
+Each level also has its own prompt, under the same version as the base prompt:
+
+| Base prompt             | Conservative                         | Balanced        | Creative                         |
+| ----------------------- | ------------------------------------ | --------------- | -------------------------------- |
+| `agent-plan@1.0.0`      | `agent-plan-conservative@1.0.0`      | The base prompt | `agent-plan-creative@1.0.0`      |
+| `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
+| `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
+| `short-form@1.0.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.0.0`      |
+| `revise-timeline@1.0.0` | `revise-timeline-conservative@1.0.0` | The base prompt | `revise-timeline-creative@1.0.0` |
+
+A variant is the text of the base prompt plus the rules of its level, and it accepts only that
+level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
+part of the frozen context, so a Conservative or Creative run whose context was frozen before this
+change stops with `PLAN_INVALID` when it is resumed.
+
+### Range removal (US-309)
+
+A run whose stored configuration has the `remove_ranges` capability uses
+`EditPlan@1.2.0` and prompt `agent-plan@1.1.0`. Trim and split runs keep plan and prompt
+1.0.0, highlight runs use `EditPlan@1.1.0`, and each format is refused in a run of another
+kind. Version 1.2.0 extends 1.0.0 with one step, `editing.remove-ranges@1.0.0`:
+
+| Field           | Meaning                                                                                                  |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| `clipId`        | The clip to cut                                                                                          |
+| `ranges`        | 1 to 100 half-open ranges in **source** microseconds, each labelled `filler`, `repetition` or `explicit` |
+| `minimumClipUs` | Shortest piece the cuts may leave, 100,000 to 10,000,000                                                 |
+
+The label `silence` also parses, only so that it gets its own refusal. The model
+cannot send padding or evidence hashes. The loop has no transcript reader yet, so its
+cuts do not snap to words.
+
+Validation plans the same cuts as the tool and applies them to a copy of the Timeline:
+
+- **Order.** Trim and split steps come before every removal, because their times use
+  the original Timeline.
+- **Coverage.** Each range lies inside a declared segment. A range that the tool would
+  skip makes the plan invalid.
+- **Duration.** A cut starts on a frame and lasts a whole number of exact steps of the
+  frame rate: one frame at 25 and 50 fps, three at 24, 30 and 60 fps and their 1001
+  variants. It can therefore be shorter than the requested range by up to one frame
+  plus one step. `targetDurationUs` may lie anywhere from the original duration minus
+  the requested ranges up to the duration that the cuts really leave, with one more
+  frame per cut at either end for the model's own rounding.
+- **Silence.** CP2 is `NOT_MET`, so silence is refused under any label. The check uses
+  the merged cuts and needs a measured audio section from the qualified analyzer in the
+  frozen context. Without that evidence the run stops with `ANALYSIS_UNAVAILABLE`; for
+  detected silence it stops with `CAPABILITY_UNAVAILABLE`. Neither is retried. The
+  [security model](../security/agent-security-model.md#range-removal) lists the
+  conditions.
+
+A committed removal is one `RemoveRanges` command with one undo. It stores every cut
+with the requested ranges behind it. `remove_silences` still stops the run before a
+model call.
 
 Migration `0023_agent_planning.sql` adds private immutable configuration, frozen
 context, validated plan and model-call ledgers. Original observations are frozen
@@ -182,13 +248,311 @@ container with `NODE_ENV=test`, `EDITAGENT_RUNTIME=development` and
 `EDITAGENT_REPLAY_QUALIFICATION=isolated-v1`. It accepts bounded ephemeral stdin,
 not API planning input or a production enablement flag. Production `index.js` and
 its Docker CMD continue to run only infrastructure admission. The 120-second
-AgentRun deadline, 600-second ASR deadline and CI budgets remain unchanged.
+AgentRun deadline of the model and tool phase, the 600-second ASR deadline and the CI budgets
+remain unchanged. The render wait has its own [budget](#render-budget).
 
 The existing worker configuration boundary reads those flags once and creates an
 in-process replay permit. Core services and worker ports receive that permit;
 they never read environment variables. Default API/production repositories have
 no permit and refuse controlled activation. A serialized copy cannot grant
 authority. The architecture rule and its allowlist remain unchanged.
+
+## Highlight runs (US-307)
+
+A run whose stored configuration is `LoopConfiguration@1.1.0` turns one video clip into
+a shorter cut. It uses the same queue, leases, ledgers, tool executor, render step and
+replay-only gate as a trim or split run, and it needs no migration. It is granted only
+`editing.select-highlights@1.0.0`, with the permissions that trim and split already use.
+
+1. The configuration states the target duration (3 to 600 seconds), the audience and the
+   capabilities `highlights` and `render`. A transcript is required.
+2. The loop reads the persisted word timings of the clip's source and divides them into
+   numbered sentence units. An impossible request stops with `CAPABILITY_UNAVAILABLE`
+   before any model call. The reason code goes to the worker log. A completed analysis
+   without a recognized word is refused as `no_transcript`.
+3. `EditPlan@1.1.0` has exactly one step. It names the clip, the stored duration and the
+   tool, and it has no time field. The plan request holds the run context, which includes
+   word timings.
+4. The model scores the units in batches: relevance, clarity and hook from 0 to 100, with
+   a short rationale. A scoring request holds unit numbers, text and lengths, and no
+   timestamps. A reply that does not cover exactly the requested units is refused whole.
+   A batch is limited by the reply size and by the provider's context window, with the same
+   byte estimate that the provider port checks. When the calls left after one plan and one
+   repair cannot cover every batch, the run is refused as `source_too_long` in step 2.
+5. Deterministic code selects the units. The result is within 10% of the target, opens
+   with one of the five strongest hooks, keeps the other units in source order and cuts
+   only between words. Each piece begins on a composition frame, so the renderer trims
+   nothing from its first word, and it grows into the silence beside it to last a whole
+   number of frames. Without that room the timeline has a gap of less than one frame
+   before the next piece. The renderer shows no blank frame there, but a render through
+   Remotion can play that part of a frame past the cut. A unit is shortened at a word
+   boundary only when no set of whole units fits. When no result meets these rules, the run stops with the same code as in
+   step 2.
+6. The tool repeats that selection from the scores. It proposes one or more `InsertClip`
+   commands followed by one `DeleteRange` from zero. `finishStep` accepts no other shape
+   from this tool and commits all commands, the receipt and the checkpoint in one
+   transaction.
+
+The commands are in `agent_steps.commands` and in the AgentExport 1.1 receipt. Applying
+them to the original snapshot gives the published timeline, and each one has a domain
+inverse. The agent-run API has no undo operation.
+
+Scores and rationales are stored in `agent_model_calls.validated_result`. The last scoring
+reply also holds the decision: the pieces, their units and roles, or the refusal. Audit
+pages and exports do not return them. Treat a rationale as untrusted model text.
+
+Selection runs without yielding, so its cost is bounded for the largest accepted input:
+240 units, 99 pieces and 54,000 words. The last word of a shortened unit and the split
+of a long sentence are found without scanning every word, and a unit test keeps the worst
+known cases below 2 seconds. That is under the 5-second lease and the 10-second tool
+timeout.
+
+## Short-form runs (US-308)
+
+A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, such as
+"45-second Reel", into one plan. It uses the same queue, leases, ledgers, executor, render
+step and replay-only gate as the other runs. `EditPlan@1.2.0` belongs to range removal
+(US-309), and no configuration has version 1.2.0. Migration
+`0030_agent_short_form_outcomes.sql` adds the render deadline, the stages that were left out
+and the refusal to the private session record.
+
+### Platform presets
+
+`packages/schemas/src/platform-presets.json` holds the presets: frame size, aspect ratio,
+longest and default duration, safe zone and loudness target. The values for TikTok, Reels
+and Shorts and the loudness target come from SRS section 9. The default duration of 30
+seconds, and the whole `square` and `landscape` presets apart from their loudness target,
+are choices of this repository.
+
+A new platform is one more entry in that file. The loop, the model's reply format and the
+checks read it from there. The frame must be one that the reframe tool can make, so a new
+aspect ratio is a code change. The web app takes the platform list of the new-project wizard
+and the safe-zone guides of the editor from the same file.
+
+### Steps
+
+1. The configuration states the audience and the capabilities. The run needs
+   `highlights`, `reframe` and `render`. `remove_ranges`, `timed_captions` and `creative_memory`
+   are optional. The last one lets the run [record its style](creative-memory.md#short-form-runs).
+   The timeline has to hold one plain video clip without captions, a crop path or a zoom.
+2. The model reads the request once and returns a platform ID from the presets or null, a
+   whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
+   message holds the request, the preferences and the preset names. It does not hold the
+   transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
+3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
+   values, the steps, and every stage that was left out with its reason.
+4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
+   narrows the 10% tolerance, so a 60-second TikTok is never longer than 60 seconds.
+5. The other tool arguments come from the plan, the frozen context and, for cleanup, the
+   pinned transcript. The model makes no tool call.
+6. Before the render the loop checks the frame, the duration and the cap of the edited
+   timeline. The render proof then binds the file to that timeline.
+
+A resumed run builds the plan again from the stored reading. If a preset changed in the
+meantime the plans differ, and the run stops with `PLAN_INVALID`.
+
+### Stages
+
+| Stage        | Tool                              | When it is left out                                                                                    |
+| ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `highlights` | `editing.select-highlights@1.0.0` | Never                                                                                                  |
+| `cleanup`    | `editing.remove-ranges@1.0.0`     | See "Cleanup" below                                                                                    |
+| `reframe`    | `editing.reframe-video@1.0.0`     | Never                                                                                                  |
+| `captions`   | `editing.add-caption@1.0.0`       | `not_requested`, `not_granted`, `no_safe_layout`, or `tool_rejected` when the tool refuses at run time |
+| `audio`      | None yet                          | Always, as `tool_unavailable`, until US-314 gives the timeline a loudness step                         |
+
+A stage that is left out never passes in silence. The run view lists it in
+`planning.skippedStages`, and the worker logs it as `agent.stage.skipped`. A reason that is
+known before the first edit is also in the plan. `tool_rejected`, `nothing_to_remove`,
+`length_limit` and `tool_limit` are known later, so they are in the view and the log only. A
+run without its captions therefore still completes, and its view says so.
+
+To connect a stage, add its step to `STAGES` in `packages/agent-core/src/short-form.ts`, its
+arguments to `shortFormStepInput`, and the tool to the plan schema and the allow-lists.
+
+### Cleanup
+
+Cleanup cuts hesitation sounds out of the selected clips with the tool of US-309, its
+permissions and its one `RemoveRanges` command per clip. The plan has one `cleanup` step
+without a clip or a range, because the clips exist only after the selection. The loop works
+out the ranges of one clip at a time and calls the tool until nothing is left to cut. Each
+call is a tool attempt of its own, with its own receipt and undo.
+
+- **What is cut.** Only sounds: `um`, `uh`, `uhm`, `erm`, `hmm`, and `ممم` with their longer
+  spellings. Words that can carry meaning stay, such as "er", "like" and `يعني`. The words come
+  from the pinned transcript, and the model has no part in the choice.
+- **Silence is never cut.** CP2 is `NOT_MET`. No range is proposed for silence, and a cut that
+  is mostly measured silence is dropped, by the same check that refuses it in a model's plan.
+- **Length.** A cut stays out when the result would fall below 90% of the planned duration,
+  when it would leave a piece shorter than one second, or when it would make the captions of
+  a clip unreadable.
+
+| Reason                 | Meaning                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `not_granted`          | The configuration has no `remove_ranges` capability                                       |
+| `evidence_unavailable` | The source has no measured silence, so nothing shows that a cut would not be silence      |
+| `language_unsupported` | The transcript is not labelled English or Arabic. "um" is a word in other languages       |
+| `nothing_to_remove`    | No hesitation can be cut                                                                  |
+| `length_limit`         | At least one more cut would make the result too short. Earlier cuts can be there          |
+| `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
+| `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
+
+### Refusals
+
+An unsupported platform or a duration above the cap stops the run with
+`CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
+reason, and `GET .../agent-runs/{runId}` returns it in `planning.refusal` as an RFC 9457
+problem that states the cap:
+
+```json
+{
+  "type": "urn:editagent:problem:duration-above-cap",
+  "title": "Duration above the platform limit",
+  "status": 422,
+  "detail": "The requested 90 seconds is above the TikTok limit of 60 seconds.",
+  "code": "duration_above_cap",
+  "platform": "tiktok",
+  "requestedDurationUs": "90000000",
+  "maximumDurationUs": "60000000"
+}
+```
+
+An unsupported platform has the type `urn:editagent:problem:platform-unsupported` and no
+cap. The response itself is 200: the platform and the duration are known only after the
+worker has read the request. The web app shows its own English or Arabic text from the
+fields, not `detail`. The worker logs the same facts as `agent.short_form.refused`.
+
+### Captions
+
+- **Long sources.** The caption command holds at most 65,536 characters, which is about five
+  minutes of speech. The tool captions the whole source when that fits, so a later edit can
+  bring back any part of it. Otherwise it captions the words that the clips keep. A clip that
+  is made longer afterwards then has no captions in the new part.
+- **Long words.** A word wider than a caption line is split into parts of about the same
+  length that never break a letter from its marks. The parts share the time of the word.
+- **What still fails.** Captions are left out as `tool_rejected` when the kept speech alone does
+  not fit one command, or when words are spoken too fast to read at 24 characters per second.
+
+### Render budget
+
+Admission, model calls and tools share the 120 seconds of `AGENT_DEADLINE_MS`. The render
+wait does not count against them. A 45-second captioned 1080x1920 final render took 326.7
+seconds ([measurement](rendering-validation.md#us-315-preview-and-final-profiles)), so no
+such run could finish inside 120 seconds.
+
+- The budget starts when the run asks for its render, and it covers the check of the output.
+  It is stored with the request, so a restarted worker does not start it again.
+- The default is 15 minutes, a little under three times the measured render.
+  `EDITAGENT_AGENT_RENDER_BUDGET_MS` sets it for the controlled worker, from 1,000 to
+  3,600,000. The render worker's own job limit still applies.
+- Cancellation ends the wait at the next heartbeat and cancels the render job.
+- A render over the budget fails the run with `DEADLINE_EXCEEDED` and the planning stop
+  reason `RENDER_BUDGET`, and its job is cancelled.
+- The `render_result` audit event has the time that the run waited in `renderWaitMs`.
+- A worker handles four runs at the same time (`AGENT_RUN_CONCURRENCY`), so a run that waits
+  for its render does not hold back a queued run. While four runs are at work, a fifth one can
+  still pass its own 120-second deadline and fail. More `agent-worker` processes add places.
+  See [Delivery and concurrency](agent-runs.md#delivery-and-concurrency).
+- The budget also covers the time that the render job is queued. One render worker renders one
+  job at a time, so several long renders in a row can use up the budget of the last run.
+
+### Limits
+
+- **Loudness is not enforced.** The target is in the preset and the plan. No timeline tool
+  sets it, and `render-job/1` has no field for it. The render rejects only a broken mix or a
+  silent output; see [rendering](rendering.md).
+- There is no subject track before US-207, so `fill` crops the center and `fit` shows the
+  whole picture on a blurred background.
+- The configuration allows at most eight tool calls in one short-form run. Cleanup leaves
+  room for the later stages and can therefore stop early.
+
+## Revisions (US-415)
+
+A revision makes one small change to an existing edit, such as "make the captions larger" or
+"remove the part where I talk about pricing". It never builds the edit again. The configuration is
+`LoopConfiguration@1.4.0`, the plan is `EditPlan@1.4.0`, and `packages/agent-core/src/revision.ts`
+has the rules. A run starts with `revision` in the
+[admission body](agent-runs.md#admission-and-state).
+
+1. The model gets the request text and nothing else. It answers with a `RevisionReading`, a closed
+   value that repeats what was asked. It is a structured reply through the provider port, so any
+   configured provider can give it.
+2. Trusted code finds what the reading refers to in the frozen timeline and the pinned analysis.
+   A reference without exactly one meaning is refused with a reason. Nothing is guessed.
+3. The plan has exactly one step with one command. So a revision is one version and one undo
+   ([timeline versions](timeline-versions.md)).
+
+| Request                       | Resolved to                                                                                                                                                      | Tool                                 |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Remove a topic                | The sentences that say the words. Neighboring ones are one place. Two places need "first", "last" or "every" in the request.                                     | `editing.remove-ranges@1.0.0`        |
+| Remove a time or a length     | A range of the video as it plays now, in whole microseconds. The tool moves its ends to the nearest word edge and frame. "First" and "last" count from the ends. | `editing.remove-ranges@1.0.0`        |
+| Split at a time               | The one clip that plays then.                                                                                                                                    | `editing.split-video@1.0.0`          |
+| Captions larger or smaller    | A quarter larger or a fifth smaller, or the nearest size that stays readable. The words can [wrap differently](timed-captions.md#readability-and-safe-zones).    | `editing.update-caption-style@1.0.0` |
+| Caption color                 | One of nine named colors. The highlight takes the old color if the two would be equal.                                                                           | `editing.update-caption-style@1.0.0` |
+| Music or voice louder/quieter | 6 dB, up to the limits of the [mix](audio-mix.md). Fades, ducking and the other level stay.                                                                      | `editing.mix-audio@2.0.0`            |
+
+**Topic search** compares whole words and not meaning. Both sides lose case, Latin accents,
+Arabic vowel marks and tatweel. Forms of alef, ya and ta marbuta count as one letter, and Arabic
+digits equal Latin ones. A contraction such as "don't", a possessive such as "Sara's" and a number
+such as "2,500", "3.5", "5:30" or "5-10" are one word each, and no part of them is found. This also
+holds when speech recognition divides one into several transcript records, such as "$2" and ",500".
+The [run contract](agent-runs.md) has the exact rule. A sentence without a clear end within 15
+seconds is refused as `passage_unclear`.
+
+The exact words come first. Only when no sentence has them, a phrase word also finds the spoken
+word of a permitted pair:
+
+| Word of the phrase | Spoken word | Needed for                                   |
+| ------------------ | ----------- | -------------------------------------------- |
+| pricing            | prices      | "Remove the part where I talk about pricing" |
+| أسعار              | الأسعار     | The same request in Arabic                   |
+
+- A pair counts for whole words and in this direction only. Nothing is derived from it: "prices"
+  does not find "pricing", "pricing" does not find "price", and no other word in "-ing" or with
+  the article ال is accepted.
+- Every other likeness is refused as `topic_not_found`, whichever part was asked for, even when
+  it is in one place only. No spelling rule can tell "orders" from "in order to", or حمد from
+  الحمد. So plurals, other verb forms, the article ال, prefixes, pronoun endings, broken plurals
+  and synonyms need a second request with the spoken word, or with times.
+- Every word of the phrase needs its own match. One unsupported word refuses the phrase.
+- A likeness still counts as a possible second place. "The part about the orders" is
+  `topic_ambiguous` when "order" is said in another place, before or after, although the exact
+  word is said once. Plurals, "-ing" in place of a silent "e", "'s", "'ll" and the like, ال with
+  its prefixes, the endings نا, ها, هم and كم, and the numbers of a range count for this. Two places
+  with the exact word are always ambiguous, also when a likeness stands between them.
+- "First", "last" and "every" choose among the places that answer the phrase. When the exact word
+  is said anywhere, those are its places only. A place with a likeness stays in the video, and the
+  summary names the words that were found.
+- A sentence that an earlier split or cut divides between two clips is refused as `several_clips`,
+  so no half of it is left.
+- The comparison is by spelling. Two words that differ only in a hamza, a ta marbuta or a final ya
+  count as one, for example منى (a name) and مني ("from me"). The name علي and the word على ("on")
+  are the exception. Alone, after a prefix and in a phrase, they never find each other.
+- Two words with the same spelling and different meanings are one word.
+
+**Refusals.** The run ends with `CAPABILITY_UNAVAILABLE` before a tool call, and
+`planning.refusal` has the reason and a sentence in English and Arabic
+(`packages/schemas/src/revision.ts`). These requests are always refused, because the timeline has
+nothing that they could change:
+
+- B-roll ("replace the B-roll at second 21"). It arrives with US-413 and US-527.
+- Pace ("make it faster after the hook"). No run is granted `change-speed`.
+- Parts such as the hook ("a shorter hook"). The timeline does not mark them.
+- The words of captions, and two changes in one request.
+
+**Safety.** The [silence gate](#range-removal-us-309) of every range removal applies: a source without measured
+sound, or a range that is mostly silent, is refused. The security model describes
+[what a hijacked reading can do](../security/agent-security-model.md). A tool failure ends the run,
+because a revision has one tool attempt.
+
+**Limits**
+
+- One revision cuts one clip. A range over several clips is refused.
+- A time that the model reads is not compared with the digits in the request. It is checked
+  against the length of the video only. The summary states the times that were cut.
+- Only the person who made the captions can change their style, as in the editor.
+- The tests use constructed readings. They show what a reading does, not that a model reads well.
+- Every revision ends in a render, like the other run kinds.
 
 ## Reproducible self-tests and evidence boundaries
 
@@ -201,7 +565,9 @@ authority. The architecture rule and its allowlist remain unchanged.
   concurrent admission, native cache accounting, SSRF denial and unknown outcomes.
 - Real lifecycle: existing `agent-runs.integration.test.js` uses PostgreSQL,
   Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
-  tests establish no actual-media validity. Linux CI additionally retains all
+  tests establish no actual-media validity. Two highlight runs and two short-form runs go
+  through the composition that agent-worker ships (`consumeControlledWorker`): one of each
+  completes and one is refused. A third short-form run covers cleanup. Linux CI additionally retains all
   historical AgentRun/context authorization and recovery regressions.
 - Packaged conformance: `sh infra/scripts/verify-agent-provider.sh IMAGE` runs the
   same committed cases (only import locations change) against actual deployed
@@ -212,6 +578,9 @@ authority. The architecture rule and its allowlist remain unchanged.
   existing browser editor, plays/downloads the output, and independently checks
   H.264/AAC, 320x180, 25fps, 200 frames and eight seconds with FFprobe. The proposed
   plan is a declared replay fixture, not natural-language understanding.
+- Short-form cut from actual media: the same command then runs the
+  [prompt-to-reel journey](../testing/README.md#prompt-to-reel-journey). The packaged worker
+  turns one minute of speech into a captioned 45-second Reel with replies from a cassette.
 - Public CI evidence is allowlisted to the sanitized report, two screenshots and
   licensed sample MP4 under `.local/agent-loop-public/`. Private sessions, contexts,
   prompts, DB contents and raw provider data are never uploaded. A report's code

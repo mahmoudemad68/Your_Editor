@@ -10,7 +10,7 @@ import { createDemoWorkspace } from "../infrastructure/demo/workspace";
 import { DemoEditor } from "../presentation/editor/demo-editor";
 import { EditorWorkspace } from "../presentation/editor/editor-workspace";
 import { AssetsPanel } from "../presentation/editor/panels/assets-panel";
-import { CAPTION_GUIDES, serializeSidecar } from "../presentation/editor/panels/caption-model";
+import { captionGuide, serializeSidecar } from "../presentation/editor/panels/caption-model";
 import { CaptionSidecar } from "../presentation/editor/panels/caption-sidecar";
 import { initialCaptionStyle } from "../presentation/editor/panels/caption-style";
 import { ResourcePanel } from "../presentation/editor/resource-panel";
@@ -376,11 +376,11 @@ test("demo captions save a reversible correction and download both formats while
     );
     assert.ok(properties("Captions").getByText(/Simulated word highlight/));
     fireEvent.change(properties("Captions").getByLabelText("Platform guide"), {
-      target: { value: "Shorts" },
+      target: { value: "shorts" },
     });
-    assert.deepEqual(CAPTION_GUIDES.Shorts, { left: 6, right: 12, top: 12, bottom: 20 });
+    assert.deepEqual(captionGuide("shorts"), { left: 6, right: 12, top: 12, bottom: 20 });
     assert.match(
-      properties("Captions").getByText(/Shorts safe-zone guide/).textContent ?? "",
+      properties("Captions").getByText(/YouTube Short safe-zone guide/).textContent ?? "",
       /R 12% · T 12% · B 20%/,
     );
     fireEvent.click(captions.getByRole("button", { name: /Correct selected cue/ }));

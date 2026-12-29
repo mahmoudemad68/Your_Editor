@@ -3,12 +3,14 @@ import { frameTime } from "@editagent/domain";
 import {
   FFprobeMediaProbe,
   FfmpegExecutor,
+  MAX_CUT_DECODERS,
   buildCutRenderArgs,
   type CutSegment,
 } from "@editagent/media-core";
-import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
 import { mapTimeline } from "@editagent/composition";
-import { renderEngine } from "../application/strategy-selection.js";
+import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
+import { renderEngine, UnsupportedRenderFeatureError } from "../application/strategy-selection.js";
+import { renderAudioMix } from "./audio-mix.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";
 
 /** Runs only inside the credential-free, constrained executor, never the coordinator. */
@@ -19,6 +21,10 @@ export async function renderFfmpegCut(
   signal: AbortSignal,
   progress: (p: RenderProgress) => void,
 ) {
+  const clips = input.props.timeline.tracks.flatMap((track) => track.clips);
+  for (const feature of ["reframe", "zoom"] as const)
+    if (clips.some((clip) => clip.effects.some((effect) => effect.kind === feature)))
+      throw new UnsupportedRenderFeatureError(feature);
   if (renderEngine(input) !== "ffmpeg") throw new Error("Unsupported FFmpeg timeline.");
   const plan = mapTimeline(input),
     timing = plan.timing;
@@ -39,6 +45,22 @@ export async function renderFfmpegCut(
       throw new Error("Missing cut video stream.");
     metadata.set(asset.sourceId, p.audioCodec !== null);
   }
+  // Up to one decoder per clip, each segment brings and ramps its own sound, unless the levels of
+  // the whole soundtrack have to change.
+  const mixed =
+    plan.clips.length > MAX_CUT_DECODERS ||
+    plan.audioMixV1 !== undefined ||
+    input.loudness !== undefined;
+  const audioMix = mixed
+    ? await renderAudioMix(
+        plan,
+        assets,
+        new Set([...metadata].flatMap(([sourceId, audible]) => (audible ? [sourceId] : []))),
+        work,
+        signal,
+        input.loudness,
+      )
+    : null;
   const segments: CutSegment[] = [];
   let cursor = 0;
   for (const m of plan.clips) {
@@ -48,7 +70,7 @@ export async function renderFfmpegCut(
     if (!asset) throw new Error("Missing cut source.");
     const startUs =
       BigInt(m.clip.inPoint) + frameTime(BigInt(m.from), rate) - BigInt(m.clip.timelineStartUs);
-    const hasAudio = metadata.get(asset.sourceId) === true;
+    const hasAudio = !mixed && metadata.get(asset.sourceId) === true;
     segments.push({
       path: path.join(work, asset.proxy?.name ?? asset.name),
       // A proxy has no sound; the original's audio keeps preview and final aligned.
@@ -70,6 +92,7 @@ export async function renderFfmpegCut(
     segments,
     background: input.props.background,
     output: path.join(work, "output.mp4"),
+    ...(audioMix === null ? {} : { audioMix: path.join(work, audioMix) }),
   });
   await new FfmpegExecutor(1).execute(args, {
     signal,

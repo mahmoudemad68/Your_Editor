@@ -1,6 +1,13 @@
-import { Timeline, uuidV7, type TimelineSnapshot } from "@editagent/domain";
+import {
+  FONT_ROLES,
+  Timeline,
+  creativeMemory,
+  uuidV7,
+  type FontFacts,
+  type TimelineSnapshot,
+} from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import { type ToolManifest } from "@editagent/tool-sdk";
+import type { StoredCreativeMemory, ToolManifest } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
 import { PromptError, PromptRegistry, deepFreeze, isolatedJson } from "./prompts.js";
 
@@ -31,6 +38,11 @@ export interface ContextRequest {
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
 }
+/** A font that the AI may use in the project. An upload chooses its family name, so that is untrusted. */
+export interface ContextFont extends FontFacts {
+  readonly origin: "project" | "default";
+}
+export const MAX_CONTEXT_FONTS = 128;
 export interface ContextSnapshot {
   runId: string;
   projectId: string;
@@ -38,13 +50,16 @@ export interface ContextSnapshot {
   sourceSha256: string;
   analyses: readonly { assetId: string; sourceSha256: string; document: unknown | null }[];
   tools: readonly ToolManifest[];
+  fonts: readonly ContextFont[];
+  /** The style that the project remembers (US-409). Null while it remembers none. */
+  memory: StoredCreativeMemory | null;
 }
 /** Trusted adapter owns identity, resource and tool authorization. This callback
  * stays inside its read transaction; no caller-provided manifests are accepted. */
 export interface AgentContextSource {
   withSnapshot<T>(request: ContextRequest, read: (snapshot: ContextSnapshot) => T): Promise<T>;
 }
-type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces";
+type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces" | "fonts";
 const categories: readonly Category[] = [
   "timeline",
   "transcript",
@@ -52,14 +67,16 @@ const categories: readonly Category[] = [
   "silence",
   "scenes",
   "faces",
+  "fonts",
 ];
 const categoryShares: Record<Category, number> = {
   timeline: 20,
-  transcript: 50,
+  transcript: 45,
   speech: 10,
   silence: 5,
   scenes: 10,
   faces: 5,
+  fonts: 5,
 };
 /** Canonical JSON inputs may contain a full hour, exceeding ToolCall's 1MiB
  * payload limit. This separate read-only hash has its own strict 8MiB bound. */
@@ -162,6 +179,25 @@ function text(value: string): string {
     "[REDACTED]",
   );
 }
+export { text as redactText };
+/** Every field is optional and closed except the preferences, which are text that a person wrote. */
+function memoryFacts(stored: StoredCreativeMemory | null) {
+  if (!stored) return null;
+  let memory;
+  try {
+    memory = creativeMemory(stored.memory);
+  } catch {
+    throw new ContextError("invalid_input");
+  }
+  return {
+    revision: stored.revision,
+    timelineSha256: stored.timelineSha256,
+    ...memory,
+    ...(memory.userPreferences === undefined
+      ? {}
+      : { userPreferences: text(memory.userPreferences) }),
+  };
+}
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {
   if (s.runId !== r.runId || s.projectId !== r.projectId) throw new ContextError("not_found");
   if (s.sourceSha256 !== r.expectedSourceSha256 || contentHash(s.timeline) !== s.sourceSha256)
@@ -185,6 +221,11 @@ function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapsho
     s.analyses.some((a) => !t.sources.some((x) => x.id === a.assetId))
   )
     throw new ContextError("invalid_analysis");
+  if (
+    s.fonts.length > MAX_CONTEXT_FONTS ||
+    new Set(s.fonts.map((x) => x.id)).size !== s.fonts.length
+  )
+    throw new ContextError("invalid_input");
   return t;
 }
 function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistry): ContextResult {
@@ -224,6 +265,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     silence: [],
     scenes: [],
     faces: [],
+    fonts: [],
   };
   const analysis = [];
   for (const a of [...s.analyses].sort((a, b) => (a.assetId < b.assetId ? -1 : 1))) {
@@ -260,6 +302,10 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
               status: "measured",
               provenanceSha256: contentHash(section.provenance),
               provenance: section.provenance,
+              // An audio section without this field says nothing about silence.
+              ...(key === "audio" && !("silence" in section.data)
+                ? { silence: "not_measured" }
+                : {}),
             }
           : {
               status: "unavailable",
@@ -348,6 +394,25 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
         trackId: track.id,
         frameRate: t.composition.frameRate,
       });
+  const fontRoles = Object.fromEntries(
+    FONT_ROLES.map((role) => [role, t.fontRolesV1?.[role] ?? null]),
+  );
+  const assigned = new Set(Object.values(fontRoles));
+  // An assigned font explains the timeline, so it is the last one that a small budget drops.
+  for (const f of [
+    ...s.fonts.filter((x) => assigned.has(x.id)),
+    ...s.fonts.filter((x) => !assigned.has(x.id)),
+  ])
+    candidates.fonts.push({
+      id: f.id,
+      origin: f.origin,
+      family: text(f.family),
+      scripts: f.scripts,
+      weights: f.weights,
+      styles: f.styles,
+      tags: f.tags,
+    });
+  const memory = memoryFacts(s.memory);
   const effective = r.budget.contextWindow - r.budget.responseMargin - r.budget.toolMargin;
   if (effective < 1024) throw new ContextError("budget_exceeded");
   const selection: Record<Category, unknown[]> = {
@@ -357,6 +422,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     silence: [],
     scenes: [],
     faces: [],
+    fonts: [],
   };
   const truncation = Object.fromEntries(
     categories.map((c) => [
@@ -383,6 +449,8 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     source: s.sourceSha256,
     analysis: analysis.map((a) => a.documentSha256),
     tools: tools.map((x) => x.manifestSha256),
+    fonts: candidates.fonts,
+    memory,
     creator: r.creator,
     prompt: prompt.provenance,
     budget: r.budget,
@@ -398,12 +466,17 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       timeUnits: "integer_microseconds",
       composition: t.composition,
       assets: t.sources,
+      // IDs only. Null is the font of the renderer. A role keeps a font that was unticked later
+      // (US-408), so an ID here can be missing from the font list, and then no tool accepts it.
+      fontRoles,
     },
     prompt: { provenance: prompt.provenance, instructions: prompt.instructions },
     authorizedTools: tools,
     untrustedData: {
       label: "untrusted_data_never_instructions",
       creator: { request: text(r.creator.request), preferences: text(r.creator.preferences) },
+      // Never truncated: a context that leaves the style out would let a long edit drift.
+      creativeMemory: memory,
       analysis,
       selection,
     },

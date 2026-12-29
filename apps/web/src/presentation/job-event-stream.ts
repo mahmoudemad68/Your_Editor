@@ -15,7 +15,7 @@ export function parseJobEvent(data: string, project: string): JobEvent | null {
   }
 }
 export const JOB_RECONNECT_BACKOFF_MS = [250, 500, 1000, 2000, 5000] as const;
-function wait(ms: number, signal: AbortSignal) {
+export function wait(ms: number, signal: AbortSignal) {
   return new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);

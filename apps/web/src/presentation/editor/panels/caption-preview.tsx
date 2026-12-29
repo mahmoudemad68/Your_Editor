@@ -2,17 +2,13 @@
 
 import { useEditorCopy } from "../copy";
 
+import type { TargetPlatform } from "../../../contracts/platform-presets";
 import type { CaptionStyle } from "../../../editor-contract";
 import { cn } from "../../cn";
+import { usePreferences } from "../../preferences-provider";
 import { usePreviewTime, type PreviewClock } from "../preview-clock";
 import type { TimelineItem } from "../track-model";
-import {
-  CAPTION_GUIDES,
-  captionLanguage,
-  demoHighlight,
-  safeZoneLabel,
-  type CaptionPlatform,
-} from "./caption-model";
+import { captionGuide, captionLanguage, demoHighlight, safeZoneLabel } from "./caption-model";
 import { isHexColor } from "./caption-style";
 import { panelNote } from "./panel-ui";
 
@@ -26,8 +22,8 @@ export function CaptionText({ text }: { text: string }) {
 }
 
 /** Physical percentages describe the video frame, independent of interface direction. */
-export function SafeZoneFrame({ platform }: { platform: CaptionPlatform }) {
-  const zone = CAPTION_GUIDES[platform];
+export function SafeZoneFrame({ platform }: { platform: TargetPlatform }) {
+  const zone = captionGuide(platform);
   return (
     <div
       aria-hidden="true"
@@ -112,13 +108,14 @@ export function CaptionGuide({
   highlight,
   demo,
 }: {
-  platform: CaptionPlatform;
+  platform: TargetPlatform;
   style: CaptionStyle;
   text: string;
   highlight: boolean;
   demo: boolean;
 }) {
   const copyText = useEditorCopy();
+  const { language } = usePreferences();
   return (
     <figure className="grid gap-ui-8">
       <div className="relative isolate overflow-hidden rounded-6 bg-[#29252a] [container-type:inline-size] aspect-[16/9]">
@@ -126,7 +123,7 @@ export function CaptionGuide({
         <SampleText style={style} text={text} active={highlight ? 0 : -1} compact />
       </div>
       <figcaption className={panelNote} dir="auto">
-        <bdi dir="auto">{safeZoneLabel(platform, copyText)}</bdi>
+        <bdi dir="auto">{safeZoneLabel(platform, copyText, language)}</bdi>
         <span className="block">
           {demo ? copyText("Illustrative demo style sample") : copyText("Caption style sample")}
           {highlight ? ` · ${copyText("Simulated word highlight")}` : ""}

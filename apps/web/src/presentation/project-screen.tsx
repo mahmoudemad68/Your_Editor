@@ -19,7 +19,7 @@ import { Breadcrumb, Skeleton } from "./ui/surfaces";
 import { Switch } from "./ui/choices";
 import { Tabs } from "./ui/tabs";
 
-export type ProjectTab = "media" | "runs" | "renders" | "settings";
+export type ProjectTab = "media" | "fonts" | "runs" | "renders" | "settings";
 
 type ScreenState =
   | { status: "loading" }
@@ -89,6 +89,7 @@ export function ProjectScreen({
   initialTab = "media",
   demoEditorHref = null,
   renderMedia,
+  renderFonts,
   runs,
   renderRenders,
 }: {
@@ -100,6 +101,8 @@ export function ProjectScreen({
   /** Shown as "Explore editor demo" only when the server enabled the demo. */
   demoEditorHref?: string | null;
   renderMedia?: (project: ProjectRecord) => ReactNode;
+  /** Without it, as in the demo, the project has no Fonts tab. */
+  renderFonts?: (project: ProjectRecord) => ReactNode;
   runs?: ReactNode;
   renderRenders?: (project: ProjectRecord) => ReactNode;
 }) {
@@ -155,6 +158,7 @@ export function ProjectScreen({
               </>
             )
           }
+          fonts={renderFonts?.(project)}
           runs={runs}
           renders={renderRenders?.(project)}
           settings={
@@ -311,12 +315,13 @@ function StateSection({
   );
 }
 
-/** Header, actions and the Media / Runs / Renders / Settings tabs of a loaded project. */
+/** Header, actions and the Media / Fonts / Runs / Renders / Settings tabs of a loaded project. */
 export function ProjectDetails({
   project,
   initialTab,
   actions,
   media,
+  fonts,
   runs,
   renders,
   settings,
@@ -327,6 +332,7 @@ export function ProjectDetails({
   initialTab: ProjectTab;
   actions: ReactNode;
   media: ReactNode;
+  fonts?: ReactNode;
   runs?: ReactNode;
   renders?: ReactNode;
   settings: ReactNode;
@@ -391,6 +397,15 @@ export function ProjectDetails({
               </div>
             ),
           },
+          ...(fonts
+            ? [
+                {
+                  value: "fonts",
+                  label: t.shell.fonts,
+                  panel: visited.has("fonts") || initialTab === "fonts" ? fonts : null,
+                },
+              ]
+            : []),
           {
             value: "runs",
             label: t.project.runs,

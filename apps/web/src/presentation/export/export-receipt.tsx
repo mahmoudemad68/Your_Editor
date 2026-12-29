@@ -21,6 +21,7 @@ export function ExportReceipt({
   locale,
   timeline,
   demoCaptions,
+  autoOpen = false,
 }: {
   projectId: string;
   jobId: string;
@@ -29,6 +30,8 @@ export function ExportReceipt({
   locale: ExportLocale;
   timeline?: EditorTimeline;
   demoCaptions?: DemoExportSettings["captions"];
+  /** Request the output links on mount instead of waiting for the button. */
+  autoOpen?: boolean;
 }) {
   const copy = exportCopy(locale);
   const demo = mode === "demo";
@@ -39,7 +42,14 @@ export function ExportReceipt({
   const [waiting, setWaiting] = useState(false);
   const request = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  const openOnMount = useRef(autoOpen ? open : null);
+  useEffect(() => {
+    void openOnMount.current?.();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, []);
   useEffect(() => {
     if (link?.kind !== "live") return;
     const timer = setTimeout(

@@ -4,15 +4,19 @@ import { ToolError, type JsonSchema } from "./validation.js";
 
 /** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
  * URL, a storage key, a command or a list of bytes: a tool that needs one cannot pass this
- * review. `number` is a bounded integer or decimal. */
+ * review. `number` is a bounded integer or decimal. `font` is the ID of a registered font or the
+ * name of a default one. */
 export type ArgumentKind =
-  "asset" | "clip" | "caption" | "time_us" | "sha256" | "color" | "literal" | "number";
+  "asset" | "clip" | "caption" | "font" | "time_us" | "sha256" | "color" | "literal" | "number";
 export interface ReviewedTool {
   readonly permissions: readonly ToolPermission[];
   readonly mutating: boolean;
   readonly mode: "in-process" | "remote";
   /** Every argument that holds a value, by path. `*` stands for an array index. */
   readonly arguments: Readonly<Record<string, ArgumentKind>>;
+  /** True for a tool that changes every picture clip of its timeline without naming them. The run
+   * guard then checks the source of each of those clips like a named asset. */
+  readonly everyPictureClip?: true;
 }
 const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
 const media: Pick<ReviewedTool, "permissions" | "mutating" | "mode"> = {
@@ -34,6 +38,19 @@ const style: Readonly<Record<string, ArgumentKind>> = {
   "/style/marginPermille": "number",
 };
 const size: Readonly<Record<string, ArgumentKind>> = { "/width": "number", "/height": "number" };
+/** US-314: levels, fades and ducking of a mix. */
+const mix: Readonly<Record<string, ArgumentKind>> = {
+  "/voiceGainDb": "number",
+  "/musicGainDb": "number",
+  "/fadeInUs": "time_us",
+  "/fadeOutUs": "time_us",
+  "/separationDb": "number",
+  "/attackUs": "time_us",
+  "/releaseUs": "time_us",
+  "/speech/*/assetId": "asset",
+  "/speech/*/sourceSha256": "sha256",
+  "/speech/*/analysisSha256": "sha256",
+};
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
  * executable: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
@@ -92,6 +109,26 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    // US-309. The source label is a closed literal and the caller's claim, not evidence: an
+    // automatic caller has to refuse silence itself while CP2 is NOT_MET.
+    "editing.remove-ranges@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/clipId": "clip",
+        "/ranges/*/startUs": "time_us",
+        "/ranges/*/endUs": "time_us",
+        "/ranges/*/source": "literal",
+        "/paddingUs": "time_us",
+        "/minimumClipUs": "time_us",
+        "/sourceSha256": "sha256",
+        "/analysisSha256": "sha256",
+      },
+    },
+  ],
+  [
     "editing.add-caption@1.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],
@@ -114,11 +151,140 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       arguments: { "/captionId": "caption", ...style },
     },
   ],
+  [
+    "editing.select-highlights@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/clipId": "clip",
+        "/sourceSha256": "sha256",
+        "/analysisSha256": "sha256",
+        "/targetDurationUs": "time_us",
+        "/maximumDurationUs": "time_us",
+        "/maxUnits": "number",
+        "/scores/*/unit": "number",
+        "/scores/*/relevance": "number",
+        "/scores/*/clarity": "number",
+        "/scores/*/hook": "number",
+      },
+    },
+  ],
+  [
+    "editing.reframe-video@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/aspectRatio": "literal",
+        "/noSubject": "literal",
+        "/subjects/*/assetId": "asset",
+        "/subjects/*/sourceSha256": "sha256",
+        "/subjects/*/trackSha256": "sha256",
+      },
+      everyPictureClip: true,
+    },
+  ],
+  [
+    "editing.add-music@2.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/assetId": "asset",
+        "/sourceStartUs": "time_us",
+        "/sourceEndUs": "time_us",
+        "/startUs": "time_us",
+        "/endUs": "time_us",
+        "/fit": "literal",
+        ...mix,
+      },
+    },
+  ],
+  [
+    "editing.mix-audio@2.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: mix,
+    },
+  ],
+  [
+    // US-407. The guard and the executor check that the AI may use the font in the project.
+    "editing.set-font-role@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: { "/role": "literal", "/fontId": "font" },
+    },
+  ],
+  [
+    "editing.add-zoom@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/clipId": "clip",
+        "/startUs": "time_us",
+        "/endUs": "time_us",
+        "/easeInUs": "time_us",
+        "/easeOutUs": "time_us",
+        "/easing": "literal",
+        "/intensity": "number",
+        "/subjects/*/assetId": "asset",
+        "/subjects/*/sourceSha256": "sha256",
+        "/subjects/*/trackSha256": "sha256",
+        "/point/xPermille": "number",
+        "/point/yPermille": "number",
+      },
+    },
+  ],
+  [
+    // US-409. It writes the style memory of the project and proposes no edit. There is no text
+    // argument: only a person writes the preferences. The basis is the caller's claim.
+    "memory.record-style@1.0.0",
+    {
+      permissions: ["project.read", "memory.write"],
+      mutating: false,
+      mode: "in-process",
+      arguments: {
+        "/basis": "literal",
+        "/editingStyle": "literal",
+        "/pacing": "literal",
+        "/transitionStyle": "literal",
+        "/aspectRatio": "literal",
+        "/fonts/*/role": "literal",
+        "/fonts/*/fontId": "font",
+        "/captionStyle/color": "color",
+        "/captionStyle/background": "color",
+        "/captionStyle/highlight": "color",
+        "/captionStyle/outline": "color",
+        "/captionStyle/outlinePx": "number",
+        "/captionStyle/shadowPx": "number",
+        "/captionStyle/font": "literal",
+        "/captionStyle/fontSize": "number",
+        "/colors/primary": "color",
+        "/colors/accent": "color",
+        "/colors/background": "color",
+        "/zoomIntensity": "number",
+        "/musicGainDb": "number",
+      },
+    },
+  ],
 ]);
 
 const END = "$(?![\\s\\S])";
 const hex = (n: number) => "[a-f0-9]".repeat(n);
 const UUID = `^${hex(8)}-${hex(4)}-7${hex(3)}-[89ab]${hex(3)}-${hex(12)}$`;
+/** A default name and a UUID both fit, a path, a URL and a family name do not. `authorizeFont`
+ * then refuses everything that the AI may not use in the project. */
+const FONT = `^[a-z0-9-]+${END}`;
 const TIME = `^0${END}|^[1-9]${END}|^[1-9][0-9]+${END}`;
 const COLOR = `^#${hex(6)}${END}`;
 /** The declared kind has to be what the schema enforces, not only what the entry claims. */
@@ -131,6 +297,8 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
     case "clip":
     case "caption":
       return exactly(36) && pattern === UUID;
+    case "font":
+      return pattern === FONT && node.maxLength === 36;
     case "time_us":
       return pattern === TIME && (node.maxLength as number) <= 16;
     case "sha256":
@@ -206,12 +374,20 @@ export function assertReviewedToolSurface(registry: ToolRegistry): void {
   const problems = reviewToolSurface(registry);
   if (problems.length) throw new ToolError("invalid_manifest", problems.join("; "));
 }
+/** Whether the review says that the tool changes clips that a call does not name. */
+export const changesEveryPictureClip = (tool: RegisteredTool): boolean =>
+  REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.everyPictureClip === true;
 /** Project resources named by a schema-validated input, found by reviewed path. */
 export function argumentReferences(
   tool: RegisteredTool,
   input: unknown,
-): Readonly<Record<"asset" | "clip" | "caption", readonly string[]>> {
-  const found = { asset: new Set<string>(), clip: new Set<string>(), caption: new Set<string>() };
+): Readonly<Record<"asset" | "clip" | "caption" | "font", readonly string[]>> {
+  const found = {
+    asset: new Set<string>(),
+    clip: new Set<string>(),
+    caption: new Set<string>(),
+    font: new Set<string>(),
+  };
   const collect = (value: unknown, path: readonly string[], kind: keyof typeof found): void => {
     const [head, ...rest] = path;
     if (head === undefined) {
@@ -225,7 +401,12 @@ export function argumentReferences(
   const reviewed = REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`);
   if (!reviewed) throw new ToolError("denied");
   for (const [path, kind] of Object.entries(reviewed.arguments))
-    if (kind === "asset" || kind === "clip" || kind === "caption")
+    if (kind === "asset" || kind === "clip" || kind === "caption" || kind === "font")
       collect(input, path.split("/").slice(1), kind);
-  return { asset: [...found.asset], clip: [...found.clip], caption: [...found.caption] };
+  return {
+    asset: [...found.asset],
+    clip: [...found.clip],
+    caption: [...found.caption],
+    font: [...found.font],
+  };
 }

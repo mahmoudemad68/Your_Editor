@@ -165,7 +165,10 @@ export async function runAgentLoopProof({
       projectId: result.projectId,
       runId,
       expectedSourceSha256: sourceSha256,
-      prompt: { id: "agent-plan", version: "1.0.0" },
+      prompt: core.creativityPrompt(
+        { id: "agent-plan", version: "1.0.0" },
+        configuration.creator.creativity,
+      ),
       creator: configuration.creator,
       budget: { contextWindow: 65536, responseMargin: 3072, toolMargin: 4096 },
     });
@@ -446,7 +449,10 @@ export async function runAgentLoopProof({
             projectId: result.projectId,
             runId: started.id,
             expectedSourceSha256: created.stateSha256,
-            prompt: { id: "agent-plan", version: "1.0.0" },
+            prompt: core.creativityPrompt(
+              { id: "agent-plan", version: "1.0.0" },
+              configuration.creator.creativity,
+            ),
             creator: configuration.creator,
             budget: { contextWindow: 65536, responseMargin: 3072, toolMargin: 4096 },
           });

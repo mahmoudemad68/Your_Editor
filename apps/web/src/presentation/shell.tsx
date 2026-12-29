@@ -323,7 +323,6 @@ export function liveNavigation(currentPath: string, t: Messages): ShellNavGroup[
           icon: Type,
           href: "/fonts",
           current: at("/fonts"),
-          badge: later,
         },
         {
           key: "components",

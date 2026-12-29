@@ -1,12 +1,12 @@
 import { type Pool, type PoolClient } from "pg";
-import { type Timeline } from "@editagent/domain";
+import { isDefaultFont, type Timeline } from "@editagent/domain";
 import { ToolError, safeErrorCode, checkedId } from "../validation.js";
 import {
   type ExecutionRecord,
   type ExecutionOutcome,
   type ToolAuditRepository,
   type ToolAuthority,
-  type ToolCall,
+  type AuthorityRequest,
   type CleanupStatus,
   type CostBasis,
   type AuditSettlement,
@@ -506,10 +506,7 @@ export class PostgresToolAuthority implements ToolAuthority {
     private readonly pool: Pool,
     private readonly loadTimeline: (projectId: string, timelineId: string) => Promise<Timeline>,
   ) {}
-  async authorize(
-    call: Pick<ToolCall, "callerId" | "projectId" | "resource">,
-    permissions: readonly ToolPermission[],
-  ): Promise<void> {
+  async authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void> {
     if (
       !Array.isArray(permissions) ||
       permissions.some(
@@ -520,14 +517,16 @@ export class PostgresToolAuthority implements ToolAuthority {
             "asset.read",
             "analysis.read",
             "render.create",
+            "memory.write",
           ].includes(p),
       ) ||
-      !["project", "asset", "timeline"].includes(call.resource.kind)
+      !["project", "asset", "timeline", "font"].includes(call.resource.kind)
     )
       throw new ToolError("denied");
     checkedId(call.callerId);
     checkedId(call.projectId);
-    checkedId(call.resource.id);
+    const defaultFont = call.resource.kind === "font" && isDefaultFont(call.resource.id);
+    if (!defaultFont) checkedId(call.resource.id);
     const r = await this.pool.query<{ role: string }>(
       `SELECT m.role FROM project_memberships m JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.user_id=$2 AND p.deleted_at IS NULL`,
       [call.projectId, call.callerId],
@@ -540,7 +539,10 @@ export class PostgresToolAuthority implements ToolAuthority {
       role !== "editor"
     )
       throw new ToolError("denied");
-    if (permissions.includes("timeline.propose") && call.resource.kind !== "timeline")
+    if (
+      permissions.some((p) => p === "timeline.propose" || p === "memory.write") &&
+      call.resource.kind !== "timeline"
+    )
       throw new ToolError("denied");
     if (call.resource.kind === "project" && call.resource.id !== call.projectId)
       throw new ToolError("denied");
@@ -550,6 +552,17 @@ export class PostgresToolAuthority implements ToolAuthority {
         [call.resource.id, call.projectId],
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
+    } else if (call.resource.kind === "font") {
+      // The fonts the AI may use (US-408): all of them until somebody saves a selection, then only
+      // the selected ones. A row in `fonts` exists only for a validated font (US-406); a default
+      // font has none.
+      const f = await this.pool.query(
+        defaultFont
+          ? "SELECT p.id FROM projects p LEFT JOIN project_font_selections s ON s.project_id=p.id WHERE p.id=$2 AND (s.project_id IS NULL OR s.fonts ? $1::text)"
+          : "SELECT f.id FROM fonts f LEFT JOIN project_font_selections s ON s.project_id=f.project_id WHERE f.id=$1 AND f.project_id=$2 AND (s.project_id IS NULL OR s.fonts ? f.id::text)",
+        [call.resource.id, call.projectId],
+      );
+      if (f.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "timeline") {
       const t = await this.timeline(call.projectId, call.resource.id);
       if (t.projectId !== call.projectId || t.id !== call.resource.id)

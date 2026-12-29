@@ -11,6 +11,7 @@ import {
   type PromptRegistry,
   assertControlledReplayPermit,
   type ControlledReplayPermit,
+  type ContextToolPolicy,
 } from "@editagent/agent-core";
 import {
   PostgresToolAuditRepository,
@@ -18,6 +19,17 @@ import {
   ToolExecutor,
   ToolRegistry,
   registerEditingTools,
+  registerHighlightTools,
+  registerCaptionTools,
+  registerFontTools,
+  registerMemoryTool,
+  registerReframeTool,
+  ToolError,
+  HIGHLIGHT_TOOL,
+  PostgresCaptionEvidence,
+  PostgresAudioEvidence,
+  registerAudioTools,
+  PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
@@ -32,6 +44,10 @@ export interface ControlledWorkerComposition {
   render: AgentRenderPort;
   prompts?: PromptRegistry;
   permit: ControlledReplayPermit;
+  /** How long a run waits for its render. Default: AGENT_RENDER_BUDGET_MS. */
+  renderBudgetMs?: number;
+  /** How many runs are handled at the same time. Default: AGENT_RUN_CONCURRENCY. */
+  concurrency?: number;
 }
 /** Library entry for explicitly invoked isolated qualification. Normal index.ts
  * never imports/selects this function, even if environment flags are injected.
@@ -53,26 +69,66 @@ export async function consumeControlledWorker(
     if (!row || contentHash(row.snapshot) !== row.state_sha256) throw new AgentError("fenced");
     return Timeline.restore(row.snapshot);
   });
-  const registry = registerEditingTools(new ToolRegistry(), authority);
+  const evidence = new PostgresCaptionEvidence(c.pool);
+  const registry = registerHighlightTools(
+    // The transcript lets the cuts of a cleanup snap to words. The cost is the default.
+    registerEditingTools(new ToolRegistry(), authority, undefined, evidence),
+    authority,
+    evidence,
+  );
+  registerCaptionTools(registry, authority, evidence);
+  registerAudioTools(registry, authority, new PostgresAudioEvidence(c.pool));
+  // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
+  registerFontTools(registry, authority);
+  // No subject track is stored before US-207. A call that names one is refused.
+  registerReframeTool(registry, authority, {
+    async read() {
+      throw new ToolError("invalid_subject");
+    },
+  });
+  // No run kind pins it: trusted code records the style of a finished run that has the grant.
+  const memory = new PostgresCreativeMemoryStore(c.pool);
+  registerMemoryTool(registry, memory);
   assertReviewedToolSurface(registry);
   // Standard output carries the qualification receipt, so rejections go to standard error.
   const logger = createServiceLogger("agent-worker", process.stderr);
-  const source = new PostgresAgentContextSource(c.pool, registry, {
-    pins: [
-      { name: "editing.trim-video", version: "1.0.0" },
-      { name: "editing.split-video", version: "1.0.0" },
-    ],
-    creativity: ["conservative", "balanced", "creative"],
-  });
+  // A run is shown only the tools of its own kind. The run grant narrows them again.
+  const contextSource = (pins: ContextToolPolicy["pins"]) =>
+    new PostgresAgentContextSource(c.pool, registry, {
+      pins,
+      creativity: ["conservative", "balanced", "creative"],
+    });
+  const timedEdits = contextSource([
+    { name: "editing.trim-video", version: "1.0.0" },
+    { name: "editing.split-video", version: "1.0.0" },
+    { name: "editing.remove-ranges", version: "1.0.0" },
+  ]);
+  const highlights = contextSource([HIGHLIGHT_TOOL]);
+  const shortForm = contextSource([
+    HIGHLIGHT_TOOL,
+    { name: "editing.remove-ranges", version: "1.0.0" },
+    { name: "editing.reframe-video", version: "1.0.0" },
+    { name: "editing.add-caption", version: "1.0.0" },
+  ]);
+  const revisions = contextSource([
+    { name: "editing.remove-ranges", version: "1.0.0" },
+    { name: "editing.split-video", version: "1.0.0" },
+    { name: "editing.update-caption-style", version: "1.0.0" },
+    { name: "editing.mix-audio", version: "2.0.0" },
+  ]);
   const executor = new ToolExecutor(
     registry,
     authority,
     new PostgresToolAuditRepository(c.pool, 1_000_000),
+    undefined,
+    undefined,
+    undefined,
+    memory,
   );
-  await consumeControlledAgentRuns(runs, c.queue, signal, onError, async (_runs, id, jobSignal) => {
+  const drive = async (_runs: PostgresAgentRuns, id: string, jobSignal: AbortSignal) => {
     const row = (
-      await c.pool.query<{ runtime_driver: string }>(
-        "SELECT runtime_driver FROM agent_runs WHERE id=$1",
+      await c.pool.query<{ runtime_driver: string; configuration_version: string | null }>(
+        "SELECT r.runtime_driver,s.configuration->>'schemaVersion' AS configuration_version FROM agent_runs r LEFT JOIN agent_loop_sessions s ON s.run_id=r.id WHERE r.id=$1",
         [id],
       )
     ).rows[0];
@@ -81,7 +137,15 @@ export async function consumeControlledWorker(
     await runControlledAgentLoop(
       {
         runs,
-        source,
+        source:
+          row.configuration_version === "1.4.0"
+            ? revisions
+            : row.configuration_version === "1.3.0"
+              ? shortForm
+              : row.configuration_version === "1.1.0"
+                ? highlights
+                : timedEdits,
+        evidence,
         registry,
         authority,
         executor,
@@ -97,10 +161,62 @@ export async function consumeControlledWorker(
             },
             "agent.tool.rejected",
           ),
+        onHighlightRefused: (r) =>
+          logger.warn(
+            {
+              jobId: r.runId,
+              subjectId: r.projectId,
+              component: `${HIGHLIGHT_TOOL.name}@${HIGHLIGHT_TOOL.version}`,
+              errorCode: `highlight_${r.code}`,
+            },
+            "agent.highlights.refused",
+          ),
+        onShortFormRefused: (r) =>
+          logger.warn(
+            {
+              jobId: r.runId,
+              subjectId: r.projectId,
+              component: r.platform ?? "no_platform",
+              errorCode: `short_form_${r.code}`,
+              requestedDurationUs: r.requestedDurationUs,
+              maximumDurationUs: r.maximumDurationUs,
+            },
+            "agent.short_form.refused",
+          ),
+        onRevisionRefused: (r) =>
+          logger.warn(
+            { jobId: r.runId, subjectId: r.projectId, errorCode: `revision_${r.reason}` },
+            "agent.revision.refused",
+          ),
+        onStageSkipped: (s) =>
+          logger.info(
+            {
+              jobId: s.runId,
+              subjectId: s.projectId,
+              stage: s.stage,
+              errorCode: `stage_${s.reason}`,
+            },
+            "agent.stage.skipped",
+          ),
+        onMemoryDeviation: (d) =>
+          logger.warn(
+            {
+              jobId: d.runId,
+              subjectId: d.projectId,
+              component: d.field,
+              errorCode: d.code,
+              remembered: d.remembered,
+              proposed: d.proposed,
+              tolerance: d.tolerance,
+            },
+            "agent.memory.deviation",
+          ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
+        ...(c.renderBudgetMs === undefined ? {} : { renderBudgetMs: c.renderBudgetMs }),
       },
       id,
       jobSignal,
     );
-  });
+  };
+  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency);
 }

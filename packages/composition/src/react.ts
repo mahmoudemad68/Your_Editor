@@ -1,6 +1,6 @@
 /** The one `TimelineV1` implementation, used by the render bundle and the Remotion Player. */
 export { TimelineComposition } from "./composition/timeline.js";
-export { UnicodeText, textRuns } from "./composition/unicode-text.js";
+export { UnicodeText } from "./composition/unicode-text.js";
 export {
   WordCaption,
   WORD_CAPTION_COMPONENT,

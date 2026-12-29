@@ -1,5 +1,10 @@
 /** Inputs of the shared composition. No browser, queue, SQL or object-storage types. */
-import type { RenderProfile, SourceSnapshot, TimelineSnapshot } from "@editagent/domain";
+import type {
+  LoudnessTarget,
+  RenderProfile,
+  SourceSnapshot,
+  TimelineSnapshot,
+} from "@editagent/domain";
 export interface FixtureInput {
   readonly schemaVersion: 1;
   readonly renderVersion: string;
@@ -24,6 +29,8 @@ export interface TimelineInput {
   readonly compositionId: "TimelineV1";
   /** Absent only on jobs admitted before US-315; those keep their original output settings. */
   readonly profile?: RenderProfile;
+  /** Platform loudness (US-314). Absent means that the mix keeps the levels of the timeline. */
+  readonly loudness?: LoudnessTarget;
   readonly correlationId: string;
   readonly props: {
     timeline: TimelineSnapshot;
@@ -43,7 +50,14 @@ export interface CompositionAsset {
   readonly sourceId: string;
   readonly kind: SourceSnapshot["kind"];
   readonly name: string;
-  readonly audioPresent: boolean;
   /** Silent US-128 picture proxy of the same source. */
   readonly proxy?: { readonly name: string };
 }
+/** One font file and the characters that it draws. The media source turns its name into a URL. */
+export interface TextFace {
+  readonly name: string;
+  /** A CSS `unicode-range` value. */
+  readonly unicodeRange: string;
+}
+/** The faces of each kind of text, best first. A character outside them uses the installed fonts. */
+export type TextFaces = Readonly<Record<"captions" | "titles", readonly TextFace[]>>;

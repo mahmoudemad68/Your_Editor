@@ -7,7 +7,7 @@ import { analysisFixture, ANALYSIS_MEDIA, ANALYSIS_PROJECT } from "../analysis-t
 import { MediaAnalysisPanel } from "./media-analysis";
 
 test("completed EN/AR transcript remains visible when audio analysis fails, for both schema versions", async () => {
-  for (const version of ["1.0.0", "1.1.0", "1.2.0"]) {
+  for (const version of ["1.0.0", "1.1.0", "1.2.0", "1.3.0"]) {
     cleanup();
     render(
       <MediaAnalysisPanel

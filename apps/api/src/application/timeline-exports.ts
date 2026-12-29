@@ -3,6 +3,7 @@ import {
   Timeline,
   type IObjectStorage,
   type JobStatus,
+  type LoudnessTarget,
   type ProjectId,
   type ProjectRepository,
   type RenderOutputFailure,
@@ -11,7 +12,13 @@ import {
 } from "@editagent/domain";
 import { TimelineConflict, TimelineEditor } from "./timeline-editor.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
-import { RenderValidationV1Schema } from "@editagent/schemas";
+import {
+  ContactSheetManifestV1Schema,
+  contactSheetKeys,
+  MAX_CONTACT_SHEET_MANIFEST_BYTES,
+  RenderValidationV1Schema,
+  type ContactSheetsResponse,
+} from "@editagent/schemas";
 
 export interface TimelineRenderSnapshot {
   readonly jobId: string;
@@ -39,6 +46,7 @@ export interface TimelineRenderJobs {
     timeline: Timeline,
     requestId: string,
     profile: RenderProfile,
+    loudness?: LoudnessTarget,
   ): Promise<TimelineRenderSnapshot>;
   read(
     project: ProjectId,
@@ -53,6 +61,18 @@ export interface TimelineRenderJobs {
 export class RenderUnavailable extends Error {
   constructor() {
     super("Rendering is not configured. Contact the project operator.");
+  }
+}
+const NO_SHEETS = {
+  export_not_completed: "This export is not completed, so it has no contact sheets yet.",
+  contact_sheets_unavailable:
+    "This export has no contact sheets. They are made just after an export completes, and some exports never get them.",
+} as const;
+export type ContactSheetsConflictCode = keyof typeof NO_SHEETS;
+/** A 409 with a closed code, so that a client does not take missing sheets for a changed timeline. */
+export class ContactSheetsConflict extends Error {
+  constructor(readonly code: ContactSheetsConflictCode) {
+    super(NO_SHEETS[code]);
   }
 }
 
@@ -81,11 +101,19 @@ export class TimelineExports {
     expectedSha256: string,
     requestId: string,
     profile: RenderProfile = "final",
+    /** Without a target the export keeps the levels of the timeline. */
+    loudness?: LoudnessTarget,
   ) {
     await this.access(actor, project, true);
     const stored = await this.editor.read(actor, project, timeline);
     if (stored.stateSha256 !== expectedSha256) throw new TimelineConflict();
-    return this.jobs.enqueue(actor, Timeline.restore(stored.timeline), requestId, profile);
+    return this.jobs.enqueue(
+      actor,
+      Timeline.restore(stored.timeline),
+      requestId,
+      profile,
+      loudness,
+    );
   }
 
   async read(actor: UserId, project: ProjectId, id: string) {
@@ -124,5 +152,40 @@ export class TimelineExports {
     ]);
     await this.access(actor, project, false);
     return { previewUrl: preview.url, downloadUrl: download.url, expiresInSeconds: 60 };
+  }
+
+  async contactSheets(
+    actor: UserId,
+    project: ProjectId,
+    id: string,
+  ): Promise<ContactSheetsResponse> {
+    await this.access(actor, project, false);
+    const result = await this.jobs.read(project, id);
+    if (!result) throw new ProjectNotFoundError();
+    if (result.job.status !== "Completed" || !result.outputKey)
+      throw new ContactSheetsConflict("export_not_completed");
+    const keys = contactSheetKeys(result.outputKey),
+      found = await this.objects.stat(keys.manifest);
+    if (!found || found.byteSize > BigInt(MAX_CONTACT_SHEET_MANIFEST_BYTES))
+      throw new ContactSheetsConflict("contact_sheets_unavailable");
+    const manifest = ContactSheetManifestV1Schema.parse(
+      JSON.parse(Buffer.from(await this.objects.get(keys.manifest)).toString("utf8")),
+    );
+    if (manifest.jobId !== id) throw new ContactSheetsConflict("contact_sheets_unavailable");
+    const { sheets, ...shared } = manifest,
+      links = await Promise.all(
+        sheets.map((_, index) => this.objects.presignGet(keys.sheet(index), 60)),
+      );
+    await this.access(actor, project, false);
+    return {
+      ...shared,
+      expiresInSeconds: 60,
+      sheets: sheets.map(({ width, height, frames }, index) => ({
+        url: links[index]!.url,
+        width,
+        height,
+        frames,
+      })),
+    };
   }
 }

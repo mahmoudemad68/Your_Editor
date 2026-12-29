@@ -1,12 +1,16 @@
 import React, { useLayoutEffect, useRef } from "react";
 import { useCurrentFrame, useDelayRender } from "remotion";
 import { captionWordAtFrame, safeCaptionZone, type ProjectedCaptionV1 } from "@editagent/domain";
+import type { TextFaces } from "../application/ports.js";
+import { captionText } from "../application/render-text.js";
+import { textStyle } from "./text-faces.js";
 import { UnicodeText } from "./unicode-text.js";
 
 export const WORD_CAPTION_COMPONENT = "word-captions-v1";
 export interface WordCaptionPropsV1 {
   schemaVersion: "1.0.0";
   caption: ProjectedCaptionV1;
+  textFaces?: TextFaces | null;
   width: number;
   height: number;
   frameRate: { numerator: string; denominator: string };
@@ -27,7 +31,7 @@ export const WordCaption: React.FC<WordCaptionPropsV1> = (p) => {
       numerator: BigInt(p.frameRate.numerator),
       denominator: BigInt(p.frameRate.denominator),
     });
-  const display = c.lines.map((l) => l.map((w) => w.text.trim()).join(" ")).join("\n");
+  const display = captionText(c);
   const zone = safeCaptionZone(p.width, p.height, c.style);
   const name = `caption-${c.captionId}-${c.sourceClipId}`;
   const { delayRender, continueRender, cancelRender } = useDelayRender();
@@ -152,7 +156,7 @@ export const WordCaption: React.FC<WordCaptionPropsV1> = (p) => {
         data-caption-text="true"
         style={{
           whiteSpace: "pre",
-          fontFamily: '"DejaVu Sans", "Noto Color Emoji", sans-serif',
+          ...textStyle(p.textFaces, "captions"),
           fontSize: c.style.fontSize,
           lineHeight: 1.5,
           textAlign: "center",

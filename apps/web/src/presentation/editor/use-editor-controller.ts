@@ -86,7 +86,9 @@ export function useEditorController({
     [split, setSplit] = useState("0");
   const [issue, setError] = useState<EditorIssue | null>(null);
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | null>(null);
+  const [pending, setPending] = useState<Operation | "reload" | "undo" | "redo" | "silence" | null>(
+    null,
+  );
   const [captionSaving, setCaptionSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [review, setReview] = useState<EditorTimeline | null>(null);
@@ -111,6 +113,11 @@ export function useEditorController({
     clipIn = clip?.inPoint,
     clipOut = clip?.outPoint,
     clipStart = clip?.timelineStartUs;
+  const savedStart = clip ? seconds(clip.timelineStartUs) : null;
+  const savedEnd = clip
+    ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
+    : null;
+  const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
 
   /**
    * The single editing guard (edit-guard.ts). Every entry point asks it, and `mutate` and `step`
@@ -124,6 +131,7 @@ export function useEditorController({
       online,
       running: state === "active",
       captionSaving,
+      trimDraft: draft,
       busy: busy || mutating.current || state === "admitting",
     });
   }
@@ -344,7 +352,7 @@ export function useEditorController({
 
   /** Shares the synchronous command lock and cancellation lifetime with timeline edits. */
   async function runPanelAction<T>(
-    intent: "caption" | "panel" | "audio",
+    intent: "caption" | "panel" | "audio" | "silence",
     action: (signal: AbortSignal) => Promise<T>,
   ): Promise<T | null> {
     if (!allow(intent)) return null;
@@ -353,12 +361,14 @@ export function useEditorController({
     active.current = current;
     setBusy(true);
     setCaptionSaving(intent === "caption");
+    if (intent === "silence") setPending(intent);
     try {
       return await action(current.signal);
     } finally {
       mutating.current = false;
       setBusy(false);
       setCaptionSaving(false);
+      if (intent === "silence") setPending(null);
     }
   }
 
@@ -397,12 +407,6 @@ export function useEditorController({
     }
     return true;
   }
-
-  const savedStart = clip ? seconds(clip.timelineStartUs) : null;
-  const savedEnd = clip
-    ? seconds(String(BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint)))
-    : null;
-  const draft = Boolean(clip && (start !== savedStart || end !== savedEnd));
 
   useSavedVersion({
     enabled: Boolean(onNewVersion) && online,

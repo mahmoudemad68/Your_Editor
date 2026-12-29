@@ -10,9 +10,11 @@ import { localizeWorkspaceMessage, usePreferences } from "../i18n";
 import { contentLanguage } from "../text/content-language";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/surfaces";
+import { browserFontApi } from "../fonts/font-api";
 import { useEditorCopy } from "./copy";
 import type { PreviewClock } from "./preview-clock";
 import { frameAt, frameUs } from "./time";
+import { usePreviewFonts } from "./use-preview-fonts";
 import { usePreviewMedia } from "./use-preview-media";
 
 /** Remotion, the composition and the domain mapping stay out of the page's own bundle. */
@@ -27,14 +29,7 @@ async function loadPlayer() {
 type Runtime = Awaited<ReturnType<typeof loadPlayer>>;
 type Snapshot = Parameters<Runtime["previewCompositionProps"]>[0];
 
-/** A font the composition needs. The caller supplies a signed URL. */
-export interface PreviewFont {
-  readonly family: string;
-  readonly url: string;
-  readonly weight?: string;
-  readonly style?: string;
-}
-const NO_FONTS: readonly PreviewFont[] = [];
+const NO_IDS: readonly string[] = [];
 
 function useRuntime() {
   const [runtime, setRuntime] = useState<Runtime | null>(null);
@@ -57,39 +52,6 @@ function useRuntime() {
       setFailed(false);
       setAttempt((value) => value + 1);
     },
-  };
-}
-
-/** Registers the fonts before the first frame, so text never paints in a fallback and moves. */
-function useFonts(fonts: readonly PreviewFont[]) {
-  const [loaded, setLoaded] = useState<readonly PreviewFont[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!fonts.length) return;
-    let alive = true;
-    const faces = fonts.map(
-      ({ family, url, weight = "normal", style = "normal" }) =>
-        new FontFace(family, `url(${JSON.stringify(url)})`, { weight, style }),
-    );
-    setFailed(false);
-    Promise.all(faces.map((face) => face.load())).then(
-      () => {
-        if (!alive) return;
-        for (const face of faces) document.fonts.add(face);
-        setLoaded(fonts);
-      },
-      () => alive && setFailed(true),
-    );
-    return () => {
-      alive = false;
-      for (const face of faces) document.fonts.delete(face);
-    };
-  }, [fonts, attempt]);
-  return {
-    ready: !fonts.length || loaded === fonts,
-    failed: failed && fonts.length > 0,
-    retry: () => setAttempt((value) => value + 1),
   };
 }
 
@@ -117,7 +79,6 @@ export function CompositionPreview({
   playing,
   loop,
   captionsHidden,
-  fonts = NO_FONTS,
   onPlayingChange,
   onReadyChange,
 }: {
@@ -128,41 +89,63 @@ export function CompositionPreview({
   playing: boolean;
   loop: boolean;
   captionsHidden: boolean;
-  fonts?: readonly PreviewFont[];
   onPlayingChange: (playing: boolean) => void;
   onReadyChange: (ready: boolean) => void;
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
   const { runtime, failed: runtimeFailed, retry: retryRuntime } = useRuntime();
-  const { ready: fontsReady, failed: fontsFailed, retry: retryFonts } = useFonts(fonts);
   const [player, setPlayer] = useState<PlayerRef | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
 
-  // `null` while the runtime loads; "invalid" when the renderer would refuse this timeline too.
-  const mapped = useMemo(() => {
+  // The route returns the canonical snapshot; the mapping validates every field again.
+  const snapshot = saved.timeline as unknown as Snapshot;
+  // `null` while something loads; "invalid" when the renderer would refuse this timeline too.
+  const chosen = useMemo(() => {
     if (!runtime) return null;
     try {
-      // The route returns the canonical snapshot; the mapping validates every field again.
-      const snapshot = saved.timeline as unknown as Snapshot;
+      return runtime.previewFontIds(snapshot);
+    } catch {
+      return "invalid" as const;
+    }
+  }, [runtime, snapshot]);
+  const {
+    fonts,
+    failed: fontsFailed,
+    retry: retryFonts,
+  } = usePreviewFonts({
+    projectId,
+    chosen: chosen === "invalid" ? NO_IDS : (chosen ?? NO_IDS),
+    api: browserFontApi,
+  });
+  const mapped = useMemo(() => {
+    if (chosen === "invalid") return chosen;
+    if (!runtime || !chosen || !fonts) return null;
+    try {
+      const props = runtime.previewCompositionProps(snapshot, fonts);
+      const faces = Object.values(props.textFaces ?? {}).flat();
       return {
-        props: runtime.previewCompositionProps(snapshot),
+        props,
         sources: runtime.previewSources(snapshot),
+        fonts: [...new Set(faces.map((face) => face.name))],
       };
     } catch {
       return "invalid" as const;
     }
-  }, [runtime, saved]);
+  }, [runtime, snapshot, chosen, fonts]);
   const composition = mapped === "invalid" ? null : mapped;
   const {
     state: links,
     retry,
     onLinkFailed,
+    onFontFailed,
     onLinkLoaded,
   } = usePreviewMedia({
     projectId,
     sourceIds: composition?.sources ?? null,
+    fontIds: composition?.fonts ?? NO_IDS,
     media,
+    fonts: browserFontApi,
     playing,
   });
 
@@ -176,7 +159,12 @@ export function CompositionPreview({
       plan: { ...plan, clips: plan.clips.filter((mapped) => mapped.clip.kind !== "caption") },
     };
   }, [composition, captionsHidden]);
-  const urls = links.status === "ready" ? links.urls : null;
+  // A new version can need a link that is still on its way.
+  const linked =
+    composition !== null &&
+    links.status === "ready" &&
+    [...composition.sources, ...composition.fonts].every((name) => links.urls.has(name));
+  const urls = linked ? links.urls : null;
   // One component identity per set of links: the Player remounts its tree when this changes.
   const Scene = useMemo(() => {
     if (!runtime || !urls) return null;
@@ -188,12 +176,12 @@ export function CompositionPreview({
     };
     return function Scene(props: TimelineCompositionProps) {
       return (
-        <MediaSourceProvider resolve={resolve}>
+        <MediaSourceProvider resolve={resolve} onFontError={onFontFailed}>
           <TimelineComposition {...props} />
         </MediaSourceProvider>
       );
     };
-  }, [runtime, urls]);
+  }, [runtime, urls, onFontFailed]);
 
   const ready = Boolean(player);
   useEffect(() => {
@@ -243,7 +231,7 @@ export function CompositionPreview({
 
   // Media events do not bubble. Capturing them here replaces an expired link and keeps Remotion
   // from throwing an error that carries the signed URL.
-  const shown = Scene !== null && inputProps !== null && fontsReady;
+  const shown = Scene !== null && inputProps !== null;
   useEffect(() => {
     const node = canvas.current;
     if (!shown || !node) return;
@@ -335,6 +323,8 @@ export function CompositionPreview({
         compositionHeight={inputProps.height}
         fps={inputProps.fps}
         durationInFrames={inputProps.durationInFrames}
+        // Owner decision, 2026-12-29: docs/contracts/rendering.md, "Remotion licence record".
+        acknowledgeRemotionLicense
         loop={loop}
         controls={false}
         clickToPlay={false}

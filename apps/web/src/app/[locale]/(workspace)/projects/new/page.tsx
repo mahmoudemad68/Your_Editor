@@ -1,14 +1,14 @@
 "use client";
 
-import { browserProjectApi } from "../../../../../presentation/browser-project-api";
 import { NewProjectWizard } from "../../../../../presentation/new-project";
 import { AppShell } from "../../../../../presentation/shell";
+import { hashFileInWorker } from "../../../../../presentation/upload-hash";
 
-/** New project wizard (Figma B/19–B/23). Only the name is sent to the Project API. */
+/** New project wizard: project, footage and the start of its first agent run. */
 export default function NewProjectPage() {
   return (
     <AppShell currentPath="/projects/new">
-      <NewProjectWizard api={browserProjectApi} />
+      <NewProjectWizard hashFile={hashFileInWorker} />
     </AppShell>
   );
 }

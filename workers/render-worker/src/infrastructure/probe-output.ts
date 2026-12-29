@@ -10,7 +10,12 @@ import {
 import type { ProgrammeLoudness, RenderInput } from "../application/ports.js";
 import { MAX_OUTPUT_BYTES, outputTiming } from "../application/render-profile.js";
 import { RenderOutputError } from "../application/render-output-error.js";
-import { assertLoudness, LOUDNESS_LOG_BYTES, parseProgrammeLoudness } from "./output-loudness.js";
+import {
+  assertLoudness,
+  assertLoudnessTarget,
+  LOUDNESS_LOG_BYTES,
+  parseProgrammeLoudness,
+} from "./output-loudness.js";
 /**
  * Checks a finished file against its contract. Every refusal is a RenderOutputError with a closed
  * code. `sourcesAudible` turns on the loudness rules; edit derivatives do not use them.
@@ -192,6 +197,8 @@ export async function validateOutput(
     if (sourcesAudible) {
       loudness = parseProgrammeLoudness(decoded.stderr, decodedAudioSamples);
       await assertLoudness(loudness, sourcesAudible);
+      if (input.compositionId === "TimelineV1" && input.loudness)
+        assertLoudnessTarget(loudness, input.loudness);
     }
   }
   let decodedFrames = 0;

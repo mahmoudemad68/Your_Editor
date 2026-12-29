@@ -1,17 +1,37 @@
 import { type Pool } from "pg";
-import { Timeline } from "@editagent/domain";
+import {
+  DEFAULT_FONTS,
+  FONT_SCRIPTS,
+  FONT_STYLES,
+  FONT_TAGS,
+  Timeline,
+  allowedFonts,
+  fontSelection,
+  type FontScript,
+  type FontSelection,
+  type FontStyle,
+  type FontTag,
+} from "@editagent/domain";
 import {
   contentHash,
   PostgresToolAuthority,
   ToolError,
+  audioToolManifests,
+  captionToolManifests,
   editingToolManifests,
+  fontRoleToolManifest,
+  highlightToolManifest,
+  readCreativeMemory,
+  reframeToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
   ContextError,
+  MAX_CONTEXT_FONTS,
   validateContextRequest,
   type ContextRequest,
   type AgentContextSource,
+  type ContextFont,
   type ContextSnapshot,
 } from "./context.js";
 
@@ -19,14 +39,61 @@ import {
  * reviewed SDK manifests, not tool descriptions or a permissive permission test.
  * New tools/versions require explicit scope review before this allowlist grows. */
 const timelineManifests = new Map(
-  editingToolManifests()
-    .filter(
-      (m) =>
-        ["editing.trim-video", "editing.split-video"].includes(m.name) && m.version === "1.0.0",
+  [
+    ...editingToolManifests(),
+    ...captionToolManifests(),
+    ...audioToolManifests(),
+    highlightToolManifest(),
+    reframeToolManifest(),
+    fontRoleToolManifest(),
+  ]
+    .filter((m) =>
+      [
+        "editing.trim-video@1.0.0",
+        "editing.split-video@1.0.0",
+        "editing.remove-ranges@1.0.0",
+        "editing.select-highlights@1.0.0",
+        "editing.reframe-video@1.0.0",
+        "editing.add-caption@1.0.0",
+        "editing.update-caption-style@1.0.0",
+        "editing.mix-audio@2.0.0",
+        "editing.set-font-role@1.0.0",
+      ].includes(`${m.name}@${m.version}`),
     )
     .map((m) => [`${m.name}@${m.version}`, contentHash(m)]),
 );
 
+export interface FontRow {
+  id: string;
+  family: string;
+  weights: number[];
+  styles: string[];
+  scripts: string[];
+  tags: string[];
+}
+/** What the AI may use in a project: its own validated fonts, newest first, then the default fonts,
+ * without every font that a saved selection leaves out (US-408). */
+export function contextFonts(
+  rows: readonly FontRow[],
+  selection: FontSelection | null,
+): readonly ContextFont[] {
+  // Fixed vocabularies in a fixed order, so equal fonts always give an equal context.
+  const known = <T extends string>(all: readonly T[], values: readonly string[]) =>
+    all.filter((value) => values.includes(value));
+  const fonts: ContextFont[] = [
+    ...rows.map((row) => ({
+      id: row.id,
+      origin: "project" as const,
+      family: row.family,
+      weights: row.weights,
+      styles: known<FontStyle>(FONT_STYLES, row.styles),
+      scripts: known<FontScript>(FONT_SCRIPTS, row.scripts),
+      tags: known<FontTag>(FONT_TAGS, row.tags),
+    })),
+    ...DEFAULT_FONTS.map((font) => ({ ...font, origin: "default" as const })),
+  ];
+  return allowedFonts(fonts, selection);
+}
 export interface ContextToolPolicy {
   readonly pins: readonly { name: string; version: string }[];
   readonly creativity: readonly ContextRequest["creator"]["creativity"][];
@@ -100,18 +167,40 @@ export class PostgresAgentContextSource implements AgentContextSource {
         [r.projectId, timeline.sources.map((x) => x.id)],
       );
       if (assets.rowCount !== timeline.sources.length) throw new ContextError("not_found");
+      // Read once, so the project fonts and the default fonts follow the same choice.
+      const chosen = (
+        await db.query<{ fonts: Record<string, string[]> }>(
+          "SELECT fonts FROM project_font_selections WHERE project_id=$1",
+          [r.projectId],
+        )
+      ).rows[0];
+      const selection = chosen
+        ? fontSelection(Object.entries(chosen.fonts).map(([fontId, roles]) => ({ fontId, roles })))
+        : null;
+      // Only validated fonts have a row, and their content never changes. The selection comes before
+      // the limit: otherwise newer fonts that are not selected would push out a selected one.
+      const fonts = await db.query<FontRow>(
+        "SELECT id::text,family,weights,styles,scripts,tags FROM fonts WHERE project_id=$1 AND ($3::text[] IS NULL OR id::text=ANY($3)) ORDER BY created_at DESC,id DESC LIMIT $2",
+        [
+          r.projectId,
+          MAX_CONTEXT_FONTS - DEFAULT_FONTS.length,
+          selection?.map((font) => font.fontId) ?? null,
+        ],
+      );
       if (!this.policy.creativity.includes(r.creator.creativity))
         throw new ContextError("invalid_policy");
       const authority = new PostgresToolAuthority(db as unknown as Pool, async (project, id) => {
         if (project !== r.projectId || id !== timeline.id) throw new ToolError("denied");
         return Timeline.restore(timeline);
       });
-      const tools = [];
+      const tools = [],
+        visible = this.registry.discoverForLevel(r.creator.creativity);
       for (const pin of this.policy.pins) {
         const registered = this.registry.lookup(pin.name, pin.version);
         if (timelineManifests.get(`${pin.name}@${pin.version}`) !== registered.fingerprint)
           throw new ContextError("invalid_policy");
         const m = registered.manifest;
+        if (!visible.includes(m)) continue;
         // This substrate supports existing timeline-scoped tools only. Other resource
         // consumers need their own bound, reviewed context policy before exposure.
         try {
@@ -139,6 +228,8 @@ export class PostgresAgentContextSource implements AgentContextSource {
           document: a.document,
         })),
         tools,
+        fonts: contextFonts(fonts.rows, selection),
+        memory: await readCreativeMemory(db, r.projectId),
       });
       await db.query("COMMIT");
       return output;

@@ -9,10 +9,14 @@ import {
   captionStyle,
   captionWords,
   segmentCaptionWords,
+  fitCaptionWords,
+  retainedCaptionWords,
   safeCaptionZone,
   type CaptionStyleV1,
   type CaptionTrackV1,
   type CaptionWordV1,
+  type EditCommand,
+  type Timeline,
 } from "@editagent/domain";
 import {
   ToolRegistry,
@@ -119,6 +123,85 @@ function derivedId(execution: string): string {
       .subarray(0, 10),
   );
 }
+/** Limit of one serialized command: the longest string that the SDK schema subset allows. */
+const MAX_CAPTION_COMMAND = 65_536;
+/** Line and reading limits of a caption with this style in a frame of this size. */
+export function captionRules(
+  width: number,
+  height: number,
+  style: CaptionStyleV1,
+): CaptionTrackV1["rules"] {
+  const zone = safeCaptionZone(width, height, style),
+    maxCharacters = Math.min(
+      32,
+      Math.floor(
+        (zone.width - 2 * (8 + style.outlinePx + style.shadowPx)) / (style.fontSize * 1.2),
+      ),
+    );
+  if (maxCharacters < 8) throw new ToolError("invalid_input");
+  return { maxCharacters, maxLines: 2, maxCharactersPerSecond: 24, minDurationUs: "500000" };
+}
+export interface TimedCaptionRequest {
+  readonly commandId: string;
+  readonly createdBy: string;
+  readonly assetId: string;
+  readonly sourceSha256: string;
+  readonly documentSha256: string;
+  readonly style: CaptionStyleV1;
+  readonly evidence: Awaited<ReturnType<CaptionEvidenceReader["read"]>>;
+}
+/** The one caption command that a timeline, a style and a pinned analysis give. It is deterministic,
+ * so an offline replay with the same analysis builds the same blocks.
+ *
+ * It captions the whole source, because a later edit can bring back a part that is cut now. When
+ * that does not fit one command, or a part outside the cut has no readable layout, it captions
+ * the words that the clips of the source keep. */
+export function timedCaptionCommand(timeline: Timeline, request: TimedCaptionRequest): EditCommand {
+  const { evidence, style, assetId } = request,
+    rules = captionRules(timeline.composition.width, timeline.composition.height, style),
+    words = captionWords(evidence.words, evidence.durationUs);
+  const build = (chosen: readonly CaptionWordV1[]) => {
+    const caption: CaptionTrackV1 = {
+      schemaVersion: "1.0.0",
+      id: derivedId(request.commandId),
+      createdBy: request.createdBy,
+      assetId,
+      sourceSha256: request.sourceSha256,
+      sourceDurationUs: evidence.durationUs,
+      evidence: {
+        kind: "media-analysis",
+        documentSha256: request.documentSha256,
+        version: evidence.version,
+      },
+      style,
+      rules,
+      blocks: segmentCaptionWords(
+        fitCaptionWords(chosen, rules.maxCharacters),
+        evidence.durationUs,
+        rules,
+      ),
+    };
+    const command = AddTimedCaption(request.commandId, timeline.id, { caption });
+    applyCommand(timeline, command);
+    if (serializeCommand(command).length > MAX_CAPTION_COMMAND)
+      throw new DomainError("The caption command is too long.");
+    return command;
+  };
+  try {
+    return build(words);
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error;
+    const kept = retainedCaptionWords(
+      words,
+      timeline.tracks
+        .flatMap((t) => t.clips)
+        .filter((c) => c.kind === "video" && c.sourceId === assetId)
+        .map((c) => ({ startUs: c.inPoint, endUs: c.outPoint })),
+    );
+    if (!kept.length || kept.length === words.length) throw error;
+    return build(kept);
+  }
+}
 class CaptionTool implements ITool {
   constructor(
     private readonly name: string,
@@ -186,33 +269,15 @@ class CaptionTool implements ITool {
         signal,
       );
       if (evidence.durationUs !== String(source.durationUs)) throw new ToolError("invalid_subject");
-      const zone = safeCaptionZone(timeline.composition.width, timeline.composition.height, style);
-      const maxCharacters = Math.min(
-        32,
-        Math.floor(
-          (zone.width - 2 * (8 + style.outlinePx + style.shadowPx)) / (style.fontSize * 1.2),
-        ),
-      );
-      if (maxCharacters < 8) throw new ToolError("invalid_input");
-      const words = captionWords(evidence.words, evidence.durationUs),
-        rules = { maxCharacters, maxLines: 2, maxCharactersPerSecond: 24, minDurationUs: "500000" };
-      const caption: CaptionTrackV1 = {
-        schemaVersion: "1.0.0",
-        id: derivedId(context.executionId),
+      command = timedCaptionCommand(timeline, {
+        commandId: context.executionId,
         createdBy: context.callerId,
         assetId: asset,
         sourceSha256: input.sourceSha256 as string,
-        sourceDurationUs: evidence.durationUs,
-        evidence: {
-          kind: "media-analysis",
-          documentSha256: input.analysisSha256 as string,
-          version: evidence.version,
-        },
+        documentSha256: input.analysisSha256 as string,
         style,
-        rules,
-        blocks: segmentCaptionWords(words, evidence.durationUs, rules),
-      };
-      command = AddTimedCaption(context.executionId, timeline.id, { caption });
+        evidence,
+      });
     } else {
       const caption = timeline.captionsV1.find(
         (c) => c.id === input.captionId && c.createdBy === context.callerId,
@@ -231,7 +296,7 @@ class CaptionTool implements ITool {
     }
     applyCommand(timeline, command);
     const serialized = serializeCommand(command);
-    if (serialized.length > 65536) throw new ToolError("invalid_input");
+    if (serialized.length > MAX_CAPTION_COMMAND) throw new ToolError("invalid_input");
     signal.throwIfAborted();
     return {
       costMicros: 0,

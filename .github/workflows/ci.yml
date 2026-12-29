@@ -57,7 +57,11 @@ jobs:
         with:
           lfs: true
 
+      # The Compose default plus the page origin of the Playwright suite (127.0.0.1:3030), which
+      # uploads from the browser to this gateway.
       - name: Start SeaweedFS
+        env:
+          AUTH_TRUSTED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3030
         run: |
           set -eu
           ./infra/seaweedfs/start-storage.sh
@@ -149,6 +153,8 @@ jobs:
         run: python3 -m unittest discover -s tools/audio -p 'test_*.py'
 
       - name: Check SeaweedFS S3 contract
+        env:
+          AUTH_TRUSTED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:3030
         run: node tests/architecture/seaweedfs-s3-contract.mjs
 
       - name: Build
@@ -301,8 +307,9 @@ jobs:
     name: real production render
     runs-on: ubuntu-24.04
     # Estimated from step timings of 16 runs plus cold image builds: 24m typical, 28m slowest.
-    # The rest is reserve for slow runners.
-    timeout-minutes: 40
+    # The prompt-to-reel test adds 6m, and at most 10m before it stops itself. The rest is
+    # reserve for slow runners.
+    timeout-minutes: 45
     # Narrower than the workflow default: this job only reads the checkout.
     permissions:
       contents: read
@@ -370,10 +377,18 @@ jobs:
         run: |
           test -s .local/graduation-demo-public/report.json
           test -s .local/agent-loop-public/report.json
+          test -s .local/reel-public/report.json
           test -s .local/caption-public/report.json
           test -s .local/caption-public/boundary-proof.json
           test -s .local/caption-public/repair-report.json
           test -s .local/caption-public/visual/visual-report.json
+          test -s .local/silence-public/report.json
+
+      # Reference frames of every component and fixture timeline (US-425). This only compares: a
+      # reference changes through a commit, see docs/testing/visual-regression.md.
+      - name: Compare renders with the reference frames
+        id: visual
+        run: pnpm render:visual
 
       - name: Audit graduation demonstration evidence
         id: graduation-audit
@@ -385,8 +400,14 @@ jobs:
           if [ -d .local/agent-loop-public ]; then
             python3 tools/test/audit-artifacts.py .local/agent-loop-public
           fi
+          if [ -d .local/reel-public ]; then
+            python3 tools/test/audit-artifacts.py .local/reel-public
+          fi
           if [ -d .local/caption-public ]; then
             python3 tools/test/audit-artifacts.py .local/caption-public
+          fi
+          if [ -d .local/silence-public ]; then
+            python3 tools/test/audit-artifacts.py .local/silence-public
           fi
 
       - name: Upload allowlisted render evidence
@@ -409,6 +430,7 @@ jobs:
             .local/agent-loop-public/timeline.png
             .local/agent-loop-public/playback.png
             .local/agent-loop-public/agent-export.mp4
+            .local/reel-public/report.json
             .local/caption-public/report.json
             .local/caption-public/boundary-proof.json
             .local/caption-public/saved-captions.png
@@ -422,6 +444,26 @@ jobs:
             .local/caption-public/boundary-*.png
             .local/caption-public/visual/visual-report.json
             .local/caption-public/visual/*.png
+            .local/silence-public/report.json
+
+      - name: Audit visual differences
+        id: visual-audit
+        if: ${{ failure() && steps.visual.outcome == 'failure' }}
+        run: python3 tools/test/audit-artifacts.py .local/visual-regression-public
+
+      - name: Upload expected, actual and difference images
+        if: ${{ failure() && steps.visual-audit.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-differences-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          # Frames of the synthetic render fixtures only.
+          path: |
+            .local/visual-regression-public/report.json
+            .local/visual-regression-public/*/expected.png
+            .local/visual-regression-public/*/actual.png
+            .local/visual-regression-public/*/difference.png
 
   ci:
     name: ci

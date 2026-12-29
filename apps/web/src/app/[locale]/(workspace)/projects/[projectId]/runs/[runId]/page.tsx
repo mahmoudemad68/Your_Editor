@@ -16,6 +16,7 @@ export default async function Page({
     <LiveProjectRoute
       projectId={projectId}
       tab="runs"
+      runId={runId}
       deepLink={`runs/${runId.toLowerCase()}`}
       demoEditorHref={demoEditorEntry()}
     />

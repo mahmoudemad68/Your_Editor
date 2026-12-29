@@ -1,9 +1,12 @@
-import { InspectionRetryConflict } from "../application/inspection-job.js";
+import { DerivationRetryConflict, InspectionRetryConflict } from "../application/inspection-job.js";
 import { AgentError } from "@editagent/agent-core";
+import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
-import { RenderUnavailable } from "../application/timeline-exports.js";
+import { SilenceReviewConflict } from "../application/silence-review.js";
+import { TimelineHistoryConflict } from "../application/timeline-versions.js";
+import { ContactSheetsConflict, RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
-import { DomainError, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
+import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
 import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "../application/project-access.js";
@@ -16,6 +19,7 @@ import {
 } from "../application/upload-errors.js";
 
 interface HttpReply {
+  setHeader?(name: string, value: string): void;
   status(code: number): {
     json(body: unknown): void;
     type?(value: string): void;
@@ -36,6 +40,14 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<HttpReply>();
     if (exception instanceof AgentError) {
       const code = exception.code;
+      if (code === "planner_not_configured") {
+        response.status(503).json({
+          statusCode: 503,
+          code: "PLANNER_NOT_CONFIGURED",
+          message: "The AI planner is not configured on this server. Nothing was changed.",
+        });
+        return;
+      }
       const status =
         code === "not_found"
           ? 404
@@ -88,12 +100,28 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       return;
     }
     if (
+      exception instanceof SilenceReviewConflict ||
+      exception instanceof TimelineHistoryConflict ||
+      exception instanceof ContactSheetsConflict
+    ) {
+      const { code, message } = exception;
+      response.status(409).json({ statusCode: 409, code, message });
+      return;
+    }
+    if (
       exception instanceof InspectionRetryConflict ||
+      exception instanceof DerivationRetryConflict ||
       exception instanceof TimelineConflict ||
       exception instanceof ProjectConflict ||
       exception instanceof MediaAssetConflict
     ) {
       response.status(409).json({ statusCode: 409, message: exception.message });
+      return;
+    }
+    if (exception instanceof FontRejected) {
+      response
+        .status(422)
+        .json({ statusCode: 422, message: exception.message, code: exception.code });
       return;
     }
     if (exception instanceof UploadPolicyError) {
@@ -104,9 +132,16 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(409).json({ statusCode: 409, message: exception.message });
       return;
     }
+    if (exception instanceof FontRateLimited) {
+      response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
+      response.status(429).json({ statusCode: 429, message: exception.message });
+      return;
+    }
     // Not 409: here that means the upload cannot succeed as declared, and the browser
     // stops. It retries a 503.
-    if (exception instanceof UploadSessionBusy) {
+    if (exception instanceof UploadSessionBusy || exception instanceof FontInspectionBusy) {
+      if (exception instanceof FontInspectionBusy)
+        response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
       response.status(503).json({ statusCode: 503, message: exception.message });
       return;
     }

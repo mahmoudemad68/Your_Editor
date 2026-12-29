@@ -26,6 +26,17 @@ import {
   validateCaptionReadability,
   type CaptionTrackV1,
 } from "./captions.js";
+import {
+  MAX_TIMELINE_REFRAME_POINTS,
+  REFRAME_ASPECTS,
+  reframeCovers,
+  reframePoints,
+  restoreReframe,
+  type ReframeV1,
+} from "./reframe.js";
+import { restoreFontRoles, type FontRolesV1 } from "./font-roles.js";
+import { restoreAudioMix, type AudioMixV1 } from "./audio-mix.js";
+import { MAX_TIMELINE_ZOOMS, restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
 
 export const trackKinds = Object.freeze([
   "video",
@@ -55,12 +66,14 @@ export interface SourceSnapshot {
   kind: "video" | "audio" | "image";
   durationUs: string;
 }
-export interface EffectSnapshot {
-  id: string;
-  clipId: string;
-  kind: "opacity" | "gain";
-  value: number;
-}
+export type EffectSnapshot = { id: string; clipId: string } & EffectParameters;
+type EffectParameters =
+  | { kind: "opacity"; value: number }
+  | { kind: "gain"; value: number }
+  /** Keyframed crop path (US-310). Needs project, log and history version 1.3.0. */
+  | { kind: "reframe"; value: ReframeV1 }
+  /** Zoom or punch-in (US-311). Needs project, log and history version 1.6.0. */
+  | { kind: "zoom"; value: ZoomV1 };
 export interface TransitionSnapshot {
   id: string;
   fromClipId: string;
@@ -91,6 +104,10 @@ export interface TrackSnapshot {
 }
 export interface TimelineSnapshot {
   captionsV1?: CaptionTrackV1[];
+  /** Voice level, music bed and ducking (US-314). Needs document version 1.4.0. */
+  audioMixV1?: AudioMixV1;
+  /** Fonts by kind of text (US-407). Needs document version 1.5.0. */
+  fontRolesV1?: FontRolesV1;
   id: string;
   projectId: string;
   createdAt: string;
@@ -107,28 +124,62 @@ export interface TimelineSnapshot {
 export class Effect {
   readonly id: EffectId;
   readonly clipId: ClipId;
-  readonly kind: "opacity" | "gain";
-  readonly value: number;
-  constructor(id: string, clip: string, kind: "opacity" | "gain" = "opacity", value = 1) {
+  readonly kind: EffectSnapshot["kind"];
+  readonly value: EffectSnapshot["value"];
+  constructor(
+    id: string,
+    clip: string,
+    kind: EffectSnapshot["kind"] = "opacity",
+    value: EffectSnapshot["value"] = 1,
+  ) {
     this.id = effectId(id);
     this.clipId = clipId(clip);
-    if (kind !== "opacity" && kind !== "gain") throw new DomainError("Unsupported effect kind.");
+    if (kind !== "opacity" && kind !== "gain" && kind !== "reframe" && kind !== "zoom")
+      throw new DomainError("Unsupported effect kind.");
     this.kind = kind;
-    this.value = kind === "opacity" ? numeric(value, 0, 1) : numeric(value, -60, 12);
+    this.value =
+      kind === "reframe"
+        ? freeze(restoreReframe(value))
+        : kind === "zoom"
+          ? freeze(restoreZoom(value))
+          : numeric(value, kind === "opacity" ? 0 : -60, kind === "opacity" ? 1 : 12);
     Object.freeze(this);
   }
   static create(id: EffectId, clip: ClipId): Effect {
     return new Effect(id, clip);
   }
+  /** The crop path, or null for another effect. */
+  get reframe(): ReframeV1 | null {
+    return this.kind === "reframe" ? (this.value as ReframeV1) : null;
+  }
+  /** The zoom, or null for another effect. */
+  get zoom(): ZoomV1 | null {
+    return this.kind === "zoom" ? (this.value as ZoomV1) : null;
+  }
   toSnapshot(): EffectSnapshot {
-    return { id: this.id, clipId: this.clipId, kind: this.kind, value: this.value };
+    return {
+      id: this.id,
+      clipId: this.clipId,
+      kind: this.kind,
+      value: structuredClone(this.value),
+    } as EffectSnapshot;
   }
   static restore(value: unknown): Effect {
     const d = object(value, ["id", "clipId", "kind", "value"]);
-    if (d.kind !== "opacity" && d.kind !== "gain")
-      throw new DomainError("Unsupported effect kind.");
-    return new Effect(text(d.id), text(d.clipId), d.kind, numeric(d.value, -60, 12));
+    return new Effect(
+      text(d.id),
+      text(d.clipId),
+      d.kind as EffectSnapshot["kind"],
+      d.value as EffectSnapshot["value"],
+    );
   }
+}
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.values(value).forEach(freeze);
+    Object.freeze(value);
+  }
+  return value;
 }
 
 export interface ClipOptions {
@@ -208,6 +259,22 @@ export class Clip {
       }),
     );
     unique(this.effects.map((effect) => effect.id));
+    const paths = this.effects.flatMap((effect) => effect.reframe ?? []);
+    if (
+      paths.length > 1 ||
+      (paths.length && this.kind !== "video" && this.kind !== "overlay") ||
+      paths.some((path) => !reframeCovers(path, this.inPoint, this.outPoint))
+    )
+      throw new DomainError("A picture clip takes one reframe path that covers its source range.");
+    const zooms = this.effects.flatMap((effect) => effect.zoom ?? []);
+    if (
+      (zooms.length && this.kind !== "video" && this.kind !== "overlay") ||
+      zooms.some((zoom) => !zoomOverlaps(zoom, this.inPoint, this.outPoint)) ||
+      zooms
+        .sort((a, b) => Number(BigInt(a.startUs) - BigInt(b.startUs)))
+        .some((zoom, i) => i > 0 && zoomOverlaps(zoom, zooms[i - 1]!.startUs, zooms[i - 1]!.endUs))
+    )
+      throw new DomainError("Zooms need a picture clip that shows them, one at a time.");
     Object.freeze(this);
   }
   get durationUs(): Microseconds {
@@ -442,14 +509,20 @@ export class Track {
     );
   }
 }
+const zoomCount = (tracks: readonly Track[]) =>
+  tracks.flatMap((t) => t.clips.flatMap((c) => c.effects.filter((e) => e.zoom))).length;
 export interface TimelineOptions {
   captionsV1?: readonly CaptionTrackV1[];
+  audioMixV1?: AudioMixV1;
+  fontRolesV1?: FontRolesV1;
   composition?: Composition;
   sources?: readonly TimelineSource[];
   tracks?: readonly Track[];
 }
 export class Timeline {
   readonly captionsV1: readonly CaptionTrackV1[];
+  readonly audioMixV1: AudioMixV1 | null;
+  readonly fontRolesV1: Readonly<FontRolesV1> | null;
   readonly id: TimelineId;
   readonly projectId: ProjectId;
   readonly createdAt: Instant;
@@ -466,7 +539,11 @@ export class Timeline {
     createdAt: Instant | string,
     options: TimelineOptions = {},
   ) {
-    object(options, [], ["composition", "sources", "tracks", "captionsV1"]);
+    object(
+      options,
+      [],
+      ["composition", "sources", "tracks", "captionsV1", "audioMixV1", "fontRolesV1"],
+    );
     this.id = timelineId(id);
     this.projectId = projectId(project);
     this.createdAt = instant(createdAt);
@@ -513,6 +590,20 @@ export class Timeline {
         return Track.restore(track.toSnapshot());
       }),
     );
+    const paths = this.tracks.flatMap((track) =>
+        track.clips.flatMap((clip) => clip.effects.flatMap((effect) => effect.reframe ?? [])),
+      ),
+      { width, height } = this.composition;
+    if (
+      paths.reduce((sum, path) => sum + reframePoints(path), 0) > MAX_TIMELINE_REFRAME_POINTS ||
+      paths.some(({ aspect }) => {
+        const target = REFRAME_ASPECTS[aspect];
+        return width * target.height !== height * target.width;
+      })
+    )
+      throw new DomainError("Reframe paths exceed their bound or differ from the composition.");
+    if (zoomCount(this.tracks) > MAX_TIMELINE_ZOOMS)
+      throw new DomainError("Zooms exceed their explicit bound.");
     const ids: string[] = [this.id];
     for (const track of this.tracks) {
       ids.push(track.id);
@@ -544,14 +635,25 @@ export class Timeline {
       ids.push(caption.id);
     }
     unique(ids);
-    const freeze = (v: unknown): void => {
-      if (v && typeof v === "object") {
-        Object.values(v).forEach(freeze);
-        Object.freeze(v);
-      }
-    };
     freeze(this.captionsV1);
+    this.audioMixV1 =
+      options.audioMixV1 === undefined ? null : freeze(restoreAudioMix(options.audioMixV1));
+    this.checkMusic();
+    this.fontRolesV1 =
+      options.fontRolesV1 === undefined ? null : freeze(restoreFontRoles(options.fontRolesV1));
     Object.freeze(this);
+  }
+  private checkMusic(): void {
+    const music = this.audioMixV1?.music;
+    if (!music) return;
+    if (!this.tracks.some((t) => t.id === music.trackId && t.kind === "audio"))
+      throw new DomainError("The music bed needs its own audio track.");
+    for (const speech of music.ducking?.speech ?? []) {
+      const source = this.sources.find((s) => s.id === speech.assetId),
+        last = speech.regions.at(-1);
+      if (!source || (last && BigInt(last.endUs) > source.durationUs))
+        throw new DomainError("Speech evidence is outside its source.");
+    }
   }
   static create(
     id: TimelineId,
@@ -566,6 +668,8 @@ export class Timeline {
       ...(this.captionsV1.length
         ? { captionsV1: structuredClone(this.captionsV1) as CaptionTrackV1[] }
         : {}),
+      ...(this.audioMixV1 ? { audioMixV1: structuredClone(this.audioMixV1) } : {}),
+      ...(this.fontRolesV1 ? { fontRolesV1: { ...this.fontRolesV1 } } : {}),
       id: this.id,
       projectId: this.projectId,
       createdAt: String(this.createdAt),
@@ -590,7 +694,7 @@ export class Timeline {
     const d = object(
         value,
         ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
-        ["captionsV1"],
+        ["captionsV1", "audioMixV1", "fontRolesV1"],
       ),
       c = object(d.composition, ["width", "height", "frameRate", "durationUs"]),
       f = object(c.frameRate, ["numerator", "denominator"]);
@@ -598,6 +702,8 @@ export class Timeline {
       ...(d.captionsV1 === undefined
         ? {}
         : { captionsV1: validateCaptionTracks(list(d.captionsV1)) }),
+      ...(d.audioMixV1 === undefined ? {} : { audioMixV1: restoreAudioMix(d.audioMixV1) }),
+      ...(d.fontRolesV1 === undefined ? {} : { fontRolesV1: restoreFontRoles(d.fontRolesV1) }),
       composition: {
         width: c.width as number,
         height: c.height as number,
@@ -618,4 +724,49 @@ export class Timeline {
       tracks: list(d.tracks).map(Track.restore),
     });
   }
+}
+
+/**
+ * Version of every document that carries a timeline snapshot. 1.2.0 is only needed by logs and
+ * histories with range removals (US-309): a project keeps the result, not the command.
+ */
+export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0";
+/** Oldest first. Only the order counts, so numbers may be missing. */
+const documentVersions: readonly unknown[] = [
+  1,
+  "1.1.0",
+  "1.2.0",
+  "1.3.0",
+  "1.4.0",
+  "1.5.0",
+  "1.6.0",
+];
+/** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing,
+ * 1.4.0 for an audio mix, 1.5.0 for font roles, 1.6.0 for a zoom. A newer one holds all that an
+ * older one does, so the newest feature decides. */
+export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (zoomCount(timeline.tracks)) return "1.6.0";
+  if (timeline.fontRolesV1) return "1.5.0";
+  if (timeline.audioMixV1) return "1.4.0";
+  if (timeline.tracks.some((t) => t.clips.some((c) => c.effects.some((e) => e.reframe))))
+    return "1.3.0";
+  return timeline.captionsV1.length ? "1.1.0" : 1;
+}
+export function newestVersion(
+  ...versions: readonly TimelineDocumentVersion[]
+): TimelineDocumentVersion {
+  return documentVersions[
+    Math.max(0, ...versions.map((v) => documentVersions.indexOf(v)))
+  ] as TimelineDocumentVersion;
+}
+/** Rejects an unknown version and content that the declared version cannot represent. */
+export function requireVersion(
+  declared: unknown,
+  needed: TimelineDocumentVersion,
+): TimelineDocumentVersion {
+  const index = documentVersions.indexOf(declared);
+  if (index < 0) throw new DomainError("Unsupported document schema version.");
+  if (index < documentVersions.indexOf(needed))
+    throw new DomainError(`Document content requires schema ${needed}.`);
+  return declared as TimelineDocumentVersion;
 }

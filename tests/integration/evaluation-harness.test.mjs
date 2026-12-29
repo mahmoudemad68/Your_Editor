@@ -801,7 +801,7 @@ test("the CLI edits, renders and scores the synthetic clips", (t) => {
   const report = JSON.parse(readFileSync(resolve(out, "metrics.json"), "utf8"));
   assert.match(report.commit.sha, /^[0-9a-f]{40}$/);
   assert.equal(report.planner.kind, "fixture");
-  assert.equal(report.prompt.id, "agent-plan");
+  assert.equal(report.prompt.id, "agent-plan-conservative");
   assert.equal(report.items.length, 5);
   for (const item of report.items) {
     assert.equal(item.status, "COMPLETED");

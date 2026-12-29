@@ -373,7 +373,8 @@ function DemoRuns({ projectId }: { projectId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     void workspace.history.listRuns(projectId, { signal: controller.signal }).then((outcome) => {
-      if (!controller.signal.aborted) setEntries(outcome.kind === "success" ? outcome.data : []);
+      if (!controller.signal.aborted)
+        setEntries(outcome.kind === "success" ? outcome.data.runs : []);
     });
     return () => controller.abort();
   }, [workspace, projectId]);

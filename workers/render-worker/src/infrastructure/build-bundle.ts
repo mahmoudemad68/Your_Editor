@@ -66,6 +66,7 @@ async function main() {
       "shared",
       "schemas",
       "media-core",
+      "font-core",
       "job-queue",
       "tool-sdk",
       "composition",

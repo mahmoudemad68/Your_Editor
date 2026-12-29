@@ -12,10 +12,16 @@ import {
   schemaDiagnostics,
   type JsonSchema,
 } from "./validation.js";
+import { levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { type ReviewExemption } from "./unreviewed-tools.js";
 
 export type ToolPermission =
-  "project.read" | "timeline.propose" | "asset.read" | "analysis.read" | "render.create";
+  | "project.read"
+  | "timeline.propose"
+  | "asset.read"
+  | "analysis.read"
+  | "render.create"
+  | "memory.write";
 export type ToolCapability = "editing" | "render" | "audio" | "vision" | "transcription";
 export interface ToolManifest {
   readonly schemaVersion: 1;
@@ -96,6 +102,7 @@ const permissions: readonly string[] = [
   "asset.read",
   "analysis.read",
   "render.create",
+  "memory.write",
 ];
 const capabilities: readonly string[] = ["editing", "render", "audio", "vision", "transcription"];
 const functionName = (m: Pick<ToolManifest, "name" | "version">): string =>
@@ -247,6 +254,10 @@ export class ToolRegistry {
         .map((t) => t.manifest)
         .sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`, "en")),
     );
+  }
+  /** What a run of this level may see. The executor refuses the rest by the same rule. */
+  discoverForLevel(level: CreativityLevel): readonly ToolManifest[] {
+    return Object.freeze(this.discover().filter((m) => levelAllowsTool(level, m.name)));
   }
   exportFunctions(): readonly unknown[] {
     return this.discover().map((m) => ({

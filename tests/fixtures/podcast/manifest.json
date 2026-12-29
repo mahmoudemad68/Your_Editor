@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "file": "podcast.mp4",
+  "purpose": "One minute of continuous human speech over a podcast cover picture; US-321 prompt-to-reel",
+  "speech": {
+    "file": "../asr/en-chunks.wav",
+    "sha256": "8686fa55c9a1dd06b886ea8bf06ebebfb787a160c617392d42d93caeb96f8ea0",
+    "license": "CC-BY-SA-4.0",
+    "adaptation": "The committed 60-second excerpt, unchanged, encoded as AAC under a generated picture."
+  },
+  "width": 1280,
+  "height": 720,
+  "frameRate": 25,
+  "durationUs": 60000000,
+  "sentences": [
+    "In Wikidata, references provide source information that shows where the information for a particular statement originated.",
+    "They are created inside of a statement group by clicking on plus add reference.",
+    "So in this example, we have the date of death of Catherine Johnson with a value of 24 February 2020.",
+    "There are three references for this information.",
+    "And shown here, we have the first one as a reference URL to a NASA website.",
+    "In the second reference, we have a listing for the Daily Mail, a newspaper.",
+    "So how do you add a reference to wiki data?",
+    "First, inside the wiki data entry, next to the statement that needs a reference, click on plus add-"
+  ]
+}

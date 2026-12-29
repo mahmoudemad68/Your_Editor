@@ -157,7 +157,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/projects/{projectId}/agent-runs": {
+  "/projects/{projectId}/fonts": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the default fonts and the Project's validated fonts. */
+    get: operations["FontsController_index"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/uploads": {
     parameters: {
       query?: never;
       header?: never;
@@ -165,6 +182,110 @@ export interface paths {
       cookie?: never;
     };
     get?: never;
+    put?: never;
+    /** Begin a direct font upload. The browser PUTs bytes to object storage. */
+    post: operations["FontsController_begin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/uploads/complete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Validate the uploaded font and register it. The same source returns the registered font. */
+    post: operations["FontsController_complete"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/selection": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read which fonts the AI may use in this Project. */
+    get: operations["FontsController_selection"];
+    /** Replace the fonts the AI may use in this Project, with their role hints. */
+    put: operations["FontsController_select"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/{fontId}/tags": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Replace the category tags of a Project font. */
+    put: operations["FontsController_tag"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/fonts/{fontId}/file": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Issue a temporary private GET URL for a validated or default font. */
+    get: operations["FontsController_file"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/creative-memory": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the style decisions that the Project remembers. */
+    get: operations["CreativeMemoryController_read"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Change what the Project remembers. A missing field stays, and null forgets it. */
+    patch: operations["CreativeMemoryController_change"];
+    trace?: never;
+  };
+  "/projects/{projectId}/agent-runs": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["AgentRunsController_list"];
     put?: never;
     post: operations["AgentRunsController_start"];
     delete?: never;
@@ -413,6 +534,160 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals/proposal": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Propose silences of one clip for review. Changes nothing. */
+    get: operations["TimelineSilenceController_propose"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Confirmed silence edits of the timeline, newest first, at most 100. */
+    get: operations["TimelineSilenceController_history"];
+    put?: never;
+    /** Remove the silences the creator confirmed, as one undoable edit. */
+    post: operations["TimelineSilenceController_apply"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/silence-removals/{commandId}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo the caller's own edit while it is the latest timeline change. */
+    post: operations["TimelineSilenceController_undo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Versions of the timeline, newest first, 100 a page. */
+    get: operations["TimelineVersionsController_list"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One version with its timeline. */
+    get: operations["TimelineVersionsController_read"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}/diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Counts what a version changed. */
+    get: operations["TimelineVersionsController_diff"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/versions/{version}/restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Save the exact timeline of an earlier version as the newest version. */
+    post: operations["TimelineVersionsController_restore"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/undo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Undo the latest change, by any user or agent run. */
+    post: operations["TimelineVersionsController_undo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/timelines/{timelineId}/redo": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Redo the change that was undone last. */
+    post: operations["TimelineVersionsController_redo"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/timelines/{timelineId}/render": {
     parameters: {
       query?: never;
@@ -485,6 +760,22 @@ export interface paths {
       cookie?: never;
     };
     get: operations["TimelineExportsController_validation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/exports/{jobId}/contact-sheets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["TimelineExportsController_contactSheets"];
     put?: never;
     post?: never;
     delete?: never;
@@ -588,6 +879,40 @@ export interface paths {
     put?: never;
     /** Queue a successor of the latest failed/cancelled inspection. History remains immutable. */
     post: operations["InspectionJobController_retry"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/media/{mediaAssetId}/derivation-job": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Read the persisted preview and audio derivation Job, without payload or failure details. */
+    get: operations["InspectionJobController_showDerivation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/projects/{projectId}/media/{mediaAssetId}/derivation/retry": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Queue a successor of the latest failed/cancelled derivation. History remains immutable. */
+    post: operations["InspectionJobController_retryDerivation"];
     delete?: never;
     options?: never;
     head?: never;
@@ -948,11 +1273,201 @@ export interface components {
       streams: components["schemas"]["MediaStreamDto"][] | null;
       inspectionError: string | null;
     };
+    FontDto: {
+      /** @description A UUIDv7, or the fixed name of a default font. */
+      id: string;
+      /** @enum {string} */
+      source: "project" | "default";
+      family: string;
+      /** @description CSS weights, ascending. */
+      weights: number[];
+      styles: ("normal" | "italic" | "oblique")[];
+      /** @description ISO 15924 codes. */
+      scripts: ("Latn" | "Arab" | "Cyrl" | "Grek" | "Hebr")[];
+      supportsArabic: boolean;
+      /** @description One file covers every listed weight. */
+      variable: boolean;
+      /** @description License text the font declares. It is not verified. */
+      licenseDescription: string | null;
+      licenseUrl: string | null;
+      tags: ("modern" | "clean" | "educational")[];
+      /** @enum {string} */
+      format: "ttf" | "otf";
+      /** @description Size of the served font in bytes. */
+      byteSize: number;
+      /** @description SHA-256 of the served font. */
+      sha256: string;
+      displayFilename: string | null;
+      /** @description Used for Arabic text when the chosen font lacks it. */
+      arabicFallback: boolean;
+    };
+    FontListDto: {
+      fonts: components["schemas"]["FontDto"][];
+    };
+    FontDeclarationBody: {
+      /** @example Cairo-Bold.ttf */
+      filename: string;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      /** @example 1234 */
+      byteSize: number;
+      /** @example abababababababababababababababababababababababababababababababab */
+      sha256: string;
+    };
+    FontRejectionDto: {
+      /** @example 422 */
+      statusCode: number;
+      message: string;
+      /** @enum {string} */
+      code:
+        | "empty_font"
+        | "file_size_limit_exceeded"
+        | "unsupported_format"
+        | "compressed_font_unsupported"
+        | "format_mismatch"
+        | "malformed_font"
+        | "checksum_mismatch"
+        | "table_limit_exceeded"
+        | "missing_table"
+        | "variable_font_unsupported"
+        | "resource_limit_exceeded"
+        | "unusable_metadata";
+    };
+    CompleteFontBody: {
+      /** @example Cairo-Bold.ttf */
+      filename: string;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      /** @example 1234 */
+      byteSize: number;
+      /** @example abababababababababababababababababababababababababababababababab */
+      sha256: string;
+      tags?: ("modern" | "clean" | "educational")[];
+    };
+    SelectedFontDto: {
+      /** @description A UUIDv7, or the fixed name of a default font. */
+      fontId: string;
+      /** @description The kinds of text this font is meant for. Empty means no hint. */
+      roles: ("captions" | "titles" | "keywords" | "metadata")[];
+    };
+    FontSelectionDto: {
+      /** @description The only fonts the AI may use. Null: nobody chose, so it may use every font. */
+      fonts: components["schemas"]["SelectedFontDto"][] | null;
+    };
+    FontSelectionBody: {
+      fonts: components["schemas"]["SelectedFontDto"][];
+    };
+    FontTagsBody: {
+      tags: ("modern" | "clean" | "educational")[];
+    };
+    FontFileDto: {
+      url: string;
+      expiresInSeconds: number;
+      /** @enum {string} */
+      mimeType: "font/ttf" | "font/otf";
+      sha256: string;
+    };
+    CreativeMemoryDto: {
+      /** @enum {string} */
+      schemaVersion: "1.0.0";
+      /** @enum {string} */
+      editingStyle?: "minimal" | "documentary" | "cinematic" | "energetic";
+      /** @enum {string} */
+      pacing?: "slow" | "medium" | "fast";
+      /** @enum {string} */
+      transitionStyle?: "cut" | "dissolve";
+      /** @enum {string} */
+      aspectRatio?: "9:16" | "1:1" | "16:9";
+      /** @description The font ID of each kind of text. */
+      fonts?: {
+        captions?: string;
+        titles?: string;
+        keywords?: string;
+        metadata?: string;
+      };
+      captionStyle?: {
+        color: string;
+        background: string;
+        highlight: string;
+        outline: string;
+        outlinePx: number;
+        shadowPx: number;
+        /** @enum {string} */
+        font: "DejaVu Sans";
+        fontSize: number;
+      };
+      colors?: {
+        primary?: string;
+        accent?: string;
+        background?: string;
+      };
+      zoomIntensity?: number;
+      musicGainDb?: number;
+      /** @description One line of text. The AI reads it as data and never as an instruction. */
+      userPreferences?: string;
+    };
+    RememberedStyleDto: {
+      /** @description 0 while the Project remembers nothing. */
+      revision: number;
+      /** @description The timeline state that the last change was made for. */
+      timelineSha256: string | null;
+      memory: components["schemas"]["CreativeMemoryDto"];
+    };
+    CreativeMemoryChangeBody: {
+      /**
+       * Format: uuid
+       * @description The timeline that the change is made for. Its current state is stored with it.
+       */
+      timelineId?: string;
+      /** @enum {string|null} */
+      editingStyle?: "minimal" | "documentary" | "cinematic" | "energetic" | null;
+      /** @enum {string|null} */
+      pacing?: "slow" | "medium" | "fast" | null;
+      /** @enum {string|null} */
+      transitionStyle?: "cut" | "dissolve" | null;
+      /** @enum {string|null} */
+      aspectRatio?: "9:16" | "1:1" | "16:9" | null;
+      /** @description Changes the named roles only. Null forgets a role, or all of them. */
+      fonts?: {
+        captions?: string | null;
+        titles?: string | null;
+        keywords?: string | null;
+        metadata?: string | null;
+      } | null;
+      captionStyle?: {
+        color: string;
+        background: string;
+        highlight: string;
+        outline: string;
+        outlinePx: number;
+        shadowPx: number;
+        /** @enum {string} */
+        font: "DejaVu Sans";
+        fontSize: number;
+      } | null;
+      /** @description Changes the named colors only. Null forgets a color, or all of them. */
+      colors?: {
+        primary?: string | null;
+        accent?: string | null;
+        background?: string | null;
+      } | null;
+      zoomIntensity?: number | null;
+      musicGainDb?: number | null;
+      userPreferences?: string | null;
+    };
+    RevisionDto: {
+      /** @description One change to the current video, in English or Arabic. */
+      request: string;
+      /** @enum {string} */
+      creativity: "conservative" | "balanced" | "creative";
+    };
     StartAgentRunDto: {
       idempotencyKey: string;
       /** Format: uuid */
       timelineId?: string;
       stateSha256?: string;
+      /** @description US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured. */
+      revision?: components["schemas"]["RevisionDto"];
     };
     CreateTimelineDto: {
       /** Format: uuid */
@@ -990,6 +1505,198 @@ export interface components {
     UndoCaptionDto: {
       stateSha256: string;
     };
+    SilenceSpanDto: {
+      /** @description Decimal microseconds, inclusive. */
+      startUs: string;
+      /** @description Decimal microseconds, exclusive. */
+      endUs: string;
+    };
+    SilenceCutDto: {
+      /** @description Confirm the cut with this ID. */
+      id: string;
+      /** @description What the edit removes, in time of the current timeline. */
+      timeline: components["schemas"]["SilenceSpanDto"];
+      /** @description The same cut in the source media. */
+      source: components["schemas"]["SilenceSpanDto"];
+      /** @description The measured silence that contains the cut, in the source media. */
+      silence: components["schemas"]["SilenceSpanDto"];
+      /** @description Loudest measured level inside the cut, or null. It is not a confidence. */
+      loudestRmsDbfs: number | null;
+    };
+    SilenceProposalDto: {
+      /** @enum {string} */
+      mode: "creator-reviewed";
+      /** Format: uuid */
+      timelineId: string;
+      /** Format: uuid */
+      clipId: string;
+      stateSha256: string;
+      analysisSha256: string;
+      /** @description Decimal microseconds, 50000 to 1000000: sound kept at each end of a silence and around speech. */
+      paddingUs: string;
+      cuts: components["schemas"]["SilenceCutDto"][];
+      /** @description Later silences of the clip that do not fit one edit. */
+      remaining: number;
+    };
+    SilenceReceiptDto: {
+      /** Format: uuid */
+      id: string;
+      /** @enum {string} */
+      status: "committed" | "undone";
+      /** Format: date-time */
+      createdAt: string;
+      confirmedIds: string[];
+      cutCount: number;
+      /** @description Decimal microseconds. */
+      removedUs: string;
+      /** @description The caller's own edit, and still the latest timeline change. */
+      undoable: boolean;
+    };
+    ConfirmSilenceDto: {
+      /**
+       * Format: uuid
+       * @description A repeat with this ID returns the same edit.
+       */
+      requestId: string;
+      stateSha256: string;
+      analysisSha256: string;
+      /** Format: uuid */
+      clipId: string;
+      /** @description The paddingUs of the proposal. */
+      paddingUs: string;
+      /** @description IDs of the proposed cuts that the creator confirmed. */
+      confirmedIds: string[];
+    };
+    ConfirmedSilenceDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+      /**
+       * Format: uuid
+       * @description Undo the edit with this ID.
+       */
+      commandId: string;
+      cutCount: number;
+      /** @description Decimal microseconds. */
+      removedUs: string;
+    };
+    UndoSilenceDto: {
+      stateSha256: string;
+    };
+    SilenceTimelineDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+    };
+    TimelineVersionAuthorDto: {
+      /**
+       * @description `system`: the author was never recorded, as for a state older than the history.
+       * @enum {string}
+       */
+      kind: "user" | "agent" | "system";
+      /** @description The caller made this version. Other members are not named. */
+      self: boolean;
+      /** Format: uuid */
+      agentRunId: string | null;
+    };
+    TimelineVersionDto: {
+      version: number;
+      /** @enum {string} */
+      kind: "created" | "edit" | "undo" | "redo" | "restore";
+      author: components["schemas"]["TimelineVersionAuthorDto"];
+      /** @description Types of the edit commands, in order. Only an `edit` has any. */
+      commands: string[];
+      /** @description The version that an undo, redo or restore brought back. */
+      sourceVersion: number | null;
+      stateSha256: string;
+      /** Format: date-time */
+      createdAt: string;
+    };
+    TimelineHistoryDto: {
+      /** @description The current state. Send it with the next change. */
+      stateSha256: string;
+      currentVersion: number;
+      /** @description Whether the caller can undo now. */
+      canUndo: boolean;
+      /** @description Whether the caller can redo now. */
+      canRedo: boolean;
+      versions: components["schemas"]["TimelineVersionDto"][];
+    };
+    TimelineVersionSnapshotDto: {
+      version: number;
+      /** @enum {string} */
+      kind: "created" | "edit" | "undo" | "redo" | "restore";
+      author: components["schemas"]["TimelineVersionAuthorDto"];
+      /** @description Types of the edit commands, in order. Only an `edit` has any. */
+      commands: string[];
+      /** @description The version that an undo, redo or restore brought back. */
+      sourceVersion: number | null;
+      stateSha256: string;
+      /** Format: date-time */
+      createdAt: string;
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+    };
+    DurationChangeDto: {
+      /** @description Decimal microseconds. */
+      before: string;
+      /** @description Decimal microseconds. */
+      after: string;
+    };
+    FrameSizeDto: {
+      width: number;
+      height: number;
+    };
+    FrameChangeDto: {
+      before: components["schemas"]["FrameSizeDto"];
+      after: components["schemas"]["FrameSizeDto"];
+    };
+    EntityChangesDto: {
+      added: number;
+      removed: number;
+      changed: number;
+    };
+    TimelineDiffDto: {
+      from: number;
+      to: number;
+      durationUs: components["schemas"]["DurationChangeDto"];
+      frame: components["schemas"]["FrameChangeDto"];
+      sources: components["schemas"]["EntityChangesDto"];
+      tracks: components["schemas"]["EntityChangesDto"];
+      clips: components["schemas"]["EntityChangesDto"];
+      transitions: components["schemas"]["EntityChangesDto"];
+      /** @description Timed caption tracks. */
+      captions: components["schemas"]["EntityChangesDto"];
+      audioMixChanged: boolean;
+      fontRolesChanged: boolean;
+    };
+    MoveTimelineDto: {
+      /** @description The current state that the caller sees. */
+      stateSha256: string;
+    };
+    MovedTimelineDto: {
+      /** @description Canonical timeline. */
+      timeline: {
+        [key: string]: unknown;
+      };
+      stateSha256: string;
+      /** @description The current version after the change. */
+      version: number;
+    };
+    LoudnessTargetDto: {
+      /** @example -14 */
+      integratedLufs: number;
+      /** @example 1 */
+      toleranceLu: number;
+      /** @example -1 */
+      maxTruePeakDbtp: number;
+    };
     RenderTimelineDto: {
       stateSha256: string;
       requestId: string;
@@ -998,12 +1705,12 @@ export interface components {
        * @enum {string}
        */
       profile?: "preview" | "final";
+      /** @description Normalizes the sound to this programme loudness; an export that misses it fails. Without it the levels of the timeline stay. */
+      loudness?: components["schemas"]["LoudnessTargetDto"];
     };
     InspectionJobDto: {
       /** Format: uuid */
       jobId: string;
-      /** @enum {string} */
-      jobType: "media.inspect";
       /** @enum {string} */
       status: "Queued" | "Running" | "Retrying" | "Completed" | "Failed" | "Cancelled";
       attempt: number;
@@ -1015,9 +1722,31 @@ export interface components {
       updatedAt: string;
       /** @description Last allocated live event sequence; no replay is implied. */
       sequence: number;
+      /** @enum {string} */
+      jobType: "media.inspect";
     };
     InspectionJobResponseDto: {
       job: components["schemas"]["InspectionJobDto"] | null;
+    };
+    DerivationJobDto: {
+      /** Format: uuid */
+      jobId: string;
+      /** @enum {string} */
+      status: "Queued" | "Running" | "Retrying" | "Completed" | "Failed" | "Cancelled";
+      attempt: number;
+      /** @enum {string|null} */
+      reason: "processing_failed" | "cancelled" | null;
+      /** @description Persisted creation time in epoch milliseconds, decimal string. */
+      createdAt: string;
+      /** @description Persisted update time in epoch milliseconds, decimal string. */
+      updatedAt: string;
+      /** @description Last allocated live event sequence; no replay is implied. */
+      sequence: number;
+      /** @enum {string} */
+      jobType: "media.derive";
+    };
+    DerivationJobResponseDto: {
+      job: components["schemas"]["DerivationJobDto"] | null;
     };
     UploadPartResponseDto: {
       partNumber: number;
@@ -1580,6 +2309,791 @@ export interface operations {
       };
     };
   };
+  FontsController_index: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontListDto"];
+        };
+      };
+      /** @description The Project id is not a UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_begin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontDeclarationBody"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["BeginUploadResponseDto"];
+        };
+      };
+      /** @description The filename, MIME type, size, or SHA-256 is invalid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The declared type is a WOFF or WOFF2 web font. Nothing was signed. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontRejectionDto"];
+        };
+      };
+    };
+  };
+  FontsController_complete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CompleteFontBody"];
+      };
+    };
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontDto"];
+        };
+      };
+      /** @description The declared upload or a tag is not allowed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The stored object is missing or mismatched. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The font was refused. The upload was discarded. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontRejectionDto"];
+        };
+      };
+      /** @description The account asked for too many validations. Retry-After has the seconds. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Object storage is unavailable. */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Font validation is busy or ran out of time. The upload is kept: repeat the request after the seconds in Retry-After. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_selection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontSelectionDto"];
+        };
+      };
+      /** @description The Project id is not a UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_select: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontSelectionBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontSelectionDto"];
+        };
+      };
+      /** @description An id or role is not valid, or a font is repeated. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_tag: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        fontId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["FontTagsBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontDto"];
+        };
+      };
+      /** @description An id is not a UUIDv7 or a tag is not allowed. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change fonts. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  FontsController_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        fontId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FontFileDto"];
+        };
+      };
+      /** @description An id is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or font is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Object storage is unavailable. */
+      502: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  CreativeMemoryController_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RememberedStyleDto"];
+        };
+      };
+      /** @description An id, a field or a value is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or timeline is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  CreativeMemoryController_change: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreativeMemoryChangeBody"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RememberedStyleDto"];
+        };
+      };
+      /** @description An id, a field or a value is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Only an Owner or Editor can change the style memory. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The Project or timeline is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  AgentRunsController_list: {
+    parameters: {
+      query?: {
+        limit?: number;
+        /** @description A run of this project. The page starts at the next older run. */
+        before?: string;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Newest-first run history of the project for current members. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            schemaVersion: "1.0.0";
+            runs: (
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.0.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "infrastructure-v1";
+                    /** @enum {string} */
+                    planner: "not_configured";
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  schemaVersion: "1.1.0";
+                  id: string;
+                  projectId: string;
+                  /** @enum {string} */
+                  state:
+                    | "Pending"
+                    | "Observing"
+                    | "Planning"
+                    | "Executing"
+                    | "Rendering"
+                    | "Evaluating"
+                    | "Completed"
+                    | "Failed"
+                    | "Cancelled";
+                  revision: number;
+                  sequence: number;
+                  checkpoint: number;
+                  generation: number;
+                  /** @enum {string|null} */
+                  stopReason:
+                    | "PLANNER_NOT_CONFIGURED"
+                    | "CANCELLED"
+                    | "ACCESS_REVOKED"
+                    | "DEADLINE_EXCEEDED"
+                    | "EXECUTION_UNCONFIRMED"
+                    | "TOOL_FAILED"
+                    | "STALE_SOURCE"
+                    | "STEP_LIMIT"
+                    | "INTERNAL"
+                    | null;
+                  createdAtMs: number;
+                  updatedAtMs: number;
+                  deadlineAtMs: number;
+                  source: {
+                    timelineId: string;
+                    stateSha256: string;
+                  } | null;
+                  runtime: {
+                    /** @enum {string} */
+                    driver: "controlled-loop-v1";
+                    /** @enum {string} */
+                    planner: "replay_only";
+                  };
+                  planning: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    /** @enum {string|null} */
+                    stopReason:
+                      | "PROVIDER_INVALID_RESPONSE"
+                      | "PROVIDER_UNAVAILABLE"
+                      | "PROVIDER_OUTCOME_UNCONFIRMED"
+                      | "PROVIDER_REFUSED"
+                      | "PLAN_INVALID"
+                      | "CAPABILITY_UNAVAILABLE"
+                      | "ITERATION_BUDGET"
+                      | "TOOL_BUDGET"
+                      | "TOKEN_BUDGET"
+                      | "COST_BUDGET"
+                      | "RENDER_FAILED"
+                      | "RENDER_UNCONFIRMED"
+                      | "OUTPUT_INVALID"
+                      | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
+                      | null;
+                    renderJobId: string | null;
+                    toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                            said: string[];
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                  };
+                }
+            )[];
+            hasMore: boolean;
+          };
+        };
+      };
+    };
+  };
   AgentRunsController_start: {
     parameters: {
       query?: never;
@@ -1711,15 +3225,144 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                          said: string[];
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
                 };
               };
         };
       };
+      /** @description The timeline changed since stateSha256 was read. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description The request body exceeds 102400 bytes. */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A revision was asked for and no planner is configured. */
+      503: {
         headers: {
           [name: string]: unknown;
         };
@@ -1855,9 +3498,124 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                          said: string[];
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
                 };
               };
         };
@@ -1992,9 +3750,124 @@ export interface operations {
                     | "RENDER_UNCONFIRMED"
                     | "OUTPUT_INVALID"
                     | "ANALYSIS_UNAVAILABLE"
+                    | "RENDER_BUDGET"
                     | null;
                   renderJobId: string | null;
                   toolAttempts: number;
+                  skippedStages?: {
+                    /** @enum {string} */
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    /** @enum {string} */
+                    reason:
+                      | "tool_unavailable"
+                      | "not_granted"
+                      | "not_requested"
+                      | "no_safe_layout"
+                      | "evidence_unavailable"
+                      | "language_unsupported"
+                      | "tool_rejected"
+                      | "nothing_to_remove"
+                      | "length_limit"
+                      | "tool_limit";
+                  }[];
+                  refusal?: {
+                    type: string;
+                    title: string;
+                    /** @enum {number} */
+                    status: 422;
+                    detail: string;
+                    /** @enum {string} */
+                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    platform: string | null;
+                    requestedDurationUs: string | null;
+                    maximumDurationUs: string | null;
+                    /** @enum {string} */
+                    reason?:
+                      | "topic_not_found"
+                      | "topic_ambiguous"
+                      | "passage_unclear"
+                      | "transcript_unavailable"
+                      | "time_outside_video"
+                      | "several_clips"
+                      | "cut_not_possible"
+                      | "silence_unqualified"
+                      | "silence_evidence_unavailable"
+                      | "captions_unreadable"
+                      | "no_captions"
+                      | "several_caption_tracks"
+                      | "captions_not_yours"
+                      | "caption_size_limit"
+                      | "caption_color_unreadable"
+                      | "no_music"
+                      | "volume_limit"
+                      | "no_change"
+                      | "operation_unavailable"
+                      | "b_roll_unsupported"
+                      | "pacing_unsupported"
+                      | "structure_unsupported"
+                      | "caption_text_unsupported"
+                      | "several_changes"
+                      | "request_unclear"
+                      | "request_unsupported";
+                    message?: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
+                  revision?: {
+                    /** @enum {string} */
+                    schemaVersion: "1.0.0";
+                    change:
+                      | {
+                          /** @enum {string} */
+                          kind: "removed";
+                          /** @enum {string} */
+                          reference: "topic" | "time";
+                          startUs: string;
+                          endUs: string;
+                          cuts: number;
+                          removedUs: string;
+                          said: string[];
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "split";
+                          atUs: string;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_size";
+                          from: number;
+                          to: number;
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "caption_color";
+                          /** @enum {string} */
+                          color:
+                            | "white"
+                            | "black"
+                            | "yellow"
+                            | "orange"
+                            | "red"
+                            | "pink"
+                            | "green"
+                            | "cyan"
+                            | "blue";
+                        }
+                      | {
+                          /** @enum {string} */
+                          kind: "volume";
+                          /** @enum {string} */
+                          element: "music" | "voice";
+                          fromDb: number;
+                          toDb: number;
+                        };
+                    summary: {
+                      en: string;
+                      ar: string;
+                    };
+                  };
                 };
               };
         };
@@ -2203,9 +4076,124 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                            said: string[];
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
                   };
                 };
                 events: (
@@ -2332,9 +4320,17 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.remove-ranges"
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption"
+                          | "editing.update-caption-style"
+                          | "editing.mix-audio";
                         /** @enum {string} */
-                        version: "1.0.0";
+                        version: "1.0.0" | "2.0.0";
                         inputSha256: string;
                         outputSha256: string | null;
                         receiptId: string;
@@ -2444,6 +4440,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -2468,7 +4465,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim/split command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style and mix-audio command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -2701,9 +4698,124 @@ export interface operations {
                       | "RENDER_UNCONFIRMED"
                       | "OUTPUT_INVALID"
                       | "ANALYSIS_UNAVAILABLE"
+                      | "RENDER_BUDGET"
                       | null;
                     renderJobId: string | null;
                     toolAttempts: number;
+                    skippedStages?: {
+                      /** @enum {string} */
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      /** @enum {string} */
+                      reason:
+                        | "tool_unavailable"
+                        | "not_granted"
+                        | "not_requested"
+                        | "no_safe_layout"
+                        | "evidence_unavailable"
+                        | "language_unsupported"
+                        | "tool_rejected"
+                        | "nothing_to_remove"
+                        | "length_limit"
+                        | "tool_limit";
+                    }[];
+                    refusal?: {
+                      type: string;
+                      title: string;
+                      /** @enum {number} */
+                      status: 422;
+                      detail: string;
+                      /** @enum {string} */
+                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      platform: string | null;
+                      requestedDurationUs: string | null;
+                      maximumDurationUs: string | null;
+                      /** @enum {string} */
+                      reason?:
+                        | "topic_not_found"
+                        | "topic_ambiguous"
+                        | "passage_unclear"
+                        | "transcript_unavailable"
+                        | "time_outside_video"
+                        | "several_clips"
+                        | "cut_not_possible"
+                        | "silence_unqualified"
+                        | "silence_evidence_unavailable"
+                        | "captions_unreadable"
+                        | "no_captions"
+                        | "several_caption_tracks"
+                        | "captions_not_yours"
+                        | "caption_size_limit"
+                        | "caption_color_unreadable"
+                        | "no_music"
+                        | "volume_limit"
+                        | "no_change"
+                        | "operation_unavailable"
+                        | "b_roll_unsupported"
+                        | "pacing_unsupported"
+                        | "structure_unsupported"
+                        | "caption_text_unsupported"
+                        | "several_changes"
+                        | "request_unclear"
+                        | "request_unsupported";
+                      message?: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
+                    revision?: {
+                      /** @enum {string} */
+                      schemaVersion: "1.0.0";
+                      change:
+                        | {
+                            /** @enum {string} */
+                            kind: "removed";
+                            /** @enum {string} */
+                            reference: "topic" | "time";
+                            startUs: string;
+                            endUs: string;
+                            cuts: number;
+                            removedUs: string;
+                            said: string[];
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "split";
+                            atUs: string;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_size";
+                            from: number;
+                            to: number;
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "caption_color";
+                            /** @enum {string} */
+                            color:
+                              | "white"
+                              | "black"
+                              | "yellow"
+                              | "orange"
+                              | "red"
+                              | "pink"
+                              | "green"
+                              | "cyan"
+                              | "blue";
+                          }
+                        | {
+                            /** @enum {string} */
+                            kind: "volume";
+                            /** @enum {string} */
+                            element: "music" | "voice";
+                            fromDb: number;
+                            toDb: number;
+                          };
+                      summary: {
+                        en: string;
+                        ar: string;
+                      };
+                    };
                   };
                 };
                 events: (
@@ -2830,9 +4942,17 @@ export interface operations {
                         | null;
                       tool: {
                         /** @enum {string} */
-                        name: "editing.trim-video" | "editing.split-video";
+                        name:
+                          | "editing.trim-video"
+                          | "editing.split-video"
+                          | "editing.remove-ranges"
+                          | "editing.select-highlights"
+                          | "editing.reframe-video"
+                          | "editing.add-caption"
+                          | "editing.update-caption-style"
+                          | "editing.mix-audio";
                         /** @enum {string} */
-                        version: "1.0.0";
+                        version: "1.0.0" | "2.0.0";
                         inputSha256: string;
                         outputSha256: string | null;
                         receiptId: string;
@@ -2942,6 +5062,7 @@ export interface operations {
                           | "endpoint_denied"
                           | null;
                       } | null;
+                      renderWaitMs?: number;
                     }
                 )[];
                 nextCursor: string | null;
@@ -2984,6 +5105,231 @@ export interface operations {
                             atUs: string;
                             rightClipId: string;
                             rightEffectIds: string[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 3;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "RemoveRanges";
+                          payload: {
+                            clipId: string;
+                            removals: {
+                              startUs: string;
+                              endUs: string;
+                              fragments: {
+                                clipId: string;
+                                rightClipId: string;
+                                rightEffectIds: string[];
+                              }[];
+                              requested: {
+                                startUs: string;
+                                endUs: string;
+                                /** @enum {string} */
+                                source: "silence" | "filler" | "repetition" | "explicit";
+                              }[];
+                            }[];
+                            skipped: {
+                              startUs: string;
+                              endUs: string;
+                              /** @enum {string} */
+                              source: "silence" | "filler" | "repetition" | "explicit";
+                            }[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "InsertClip";
+                          payload: {
+                            clip: {
+                              id: string;
+                              trackId: string;
+                              /** @enum {string} */
+                              kind: "video";
+                              inPoint: string;
+                              outPoint: string;
+                              timelineStartUs: string;
+                              sourceId: string;
+                              /** @enum {string|null} */
+                              text: null;
+                              /** @enum {string|null} */
+                              componentId: null;
+                              opacity: number;
+                              volumeDb: number;
+                              effects: {
+                                id: string;
+                                clipId: string;
+                                /** @enum {string} */
+                                kind: "opacity" | "gain";
+                                value: number;
+                              }[];
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 1;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "DeleteRange";
+                          payload: {
+                            startUs: string;
+                            endUs: string;
+                            fragments: unknown[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 4;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "ReframeTimeline";
+                          payload: {
+                            /** @enum {string} */
+                            aspect: "9:16" | "1:1" | "16:9";
+                            clips: {
+                              clipId: string;
+                              effectId: string;
+                              reframe: {
+                                /** @enum {string} */
+                                schemaVersion: "1.0.0";
+                                /** @enum {string} */
+                                aspect: "9:16" | "1:1" | "16:9";
+                                source?: {
+                                  width: number;
+                                  height: number;
+                                };
+                                segments: {
+                                  startUs: string;
+                                  endUs: string;
+                                  /** @enum {string} */
+                                  layout: "track" | "center" | "blur";
+                                  keyframes: {
+                                    atUs: string;
+                                    x: number;
+                                    y: number;
+                                  }[];
+                                }[];
+                              };
+                            }[];
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 2;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "AddTimedCaption";
+                          payload: {
+                            caption: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              id: string;
+                              createdBy: string;
+                              assetId: string;
+                              sourceSha256: string;
+                              sourceDurationUs: string;
+                              evidence: {
+                                /** @enum {string} */
+                                kind: "media-analysis" | "human-timed";
+                                documentSha256: string;
+                                version: string;
+                              };
+                              style: {
+                                color: string;
+                                background: string;
+                                highlight: string;
+                                outline: string;
+                                outlinePx: number;
+                                shadowPx: number;
+                                /** @enum {string} */
+                                font: "DejaVu Sans";
+                                fontSize: number;
+                                /** @enum {string} */
+                                direction: "auto" | "ltr" | "rtl";
+                                /** @enum {string} */
+                                preset: "vertical" | "square" | "landscape";
+                                marginPermille: number;
+                              };
+                              rules: {
+                                maxCharacters: number;
+                                maxLines: number;
+                                maxCharactersPerSecond: number;
+                                minDurationUs: string;
+                              };
+                              blocksSha256: string;
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 2;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "UpdateCaptionStyle";
+                          payload: {
+                            captionId: string;
+                            style: {
+                              color: string;
+                              background: string;
+                              highlight: string;
+                              outline: string;
+                              outlinePx: number;
+                              shadowPx: number;
+                              /** @enum {string} */
+                              font: "DejaVu Sans";
+                              fontSize: number;
+                              /** @enum {string} */
+                              direction: "auto" | "ltr" | "rtl";
+                              /** @enum {string} */
+                              preset: "vertical" | "square" | "landscape";
+                              marginPermille: number;
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 5;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "SetAudioMix";
+                          payload: {
+                            mix: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              voiceGainDb: number;
+                              music: {
+                                trackId: string;
+                                gainDb: number;
+                                fadeInUs: string;
+                                fadeOutUs: string;
+                                ducking: {
+                                  separationDb: number;
+                                  attackUs: string;
+                                  releaseUs: string;
+                                  speech: {
+                                    assetId: string;
+                                    sourceSha256: string;
+                                    documentSha256: string;
+                                    regions: {
+                                      startUs: string;
+                                      endUs: string;
+                                    }[];
+                                  }[];
+                                } | null;
+                              } | null;
+                            };
                           };
                         }
                     )[];
@@ -3293,6 +5639,390 @@ export interface operations {
       };
     };
   };
+  TimelineSilenceController_propose: {
+    parameters: {
+      query: {
+        /** @description Decimal microseconds, 50000 to 1000000: sound kept at each end of a silence and around speech. Default 100000. */
+        paddingUs?: string;
+        clipId: string;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceProposalDto"];
+        };
+      };
+      /** @description Closed `code` values: analysis_unavailable, silence_not_measured, transcript_unavailable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "analysis_unavailable" | "silence_not_measured" | "transcript_unavailable";
+            message: string;
+          };
+        };
+      };
+    };
+  };
+  TimelineSilenceController_history: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceReceiptDto"][];
+        };
+      };
+    };
+  };
+  TimelineSilenceController_apply: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ConfirmSilenceDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConfirmedSilenceDto"];
+        };
+      };
+      /** @description Closed `code` values: stale_proposal, request_reused, analysis_unavailable, silence_not_measured, transcript_unavailable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code:
+              | "stale_proposal"
+              | "request_reused"
+              | "analysis_unavailable"
+              | "silence_not_measured"
+              | "transcript_unavailable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineSilenceController_undo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        commandId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UndoSilenceDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SilenceTimelineDto"];
+        };
+      };
+      /** @description Closed `code` values: not_undoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "not_undoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_list: {
+    parameters: {
+      query?: {
+        /** @description Only versions below this one. Use the last version of a page for the next page. */
+        before?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineHistoryDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_read: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineVersionSnapshotDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_diff: {
+    parameters: {
+      query?: {
+        /** @description The version to compare with. Default: the one before. */
+        from?: number;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TimelineDiffDto"];
+        };
+      };
+    };
+  };
+  TimelineVersionsController_restore: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+        version: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: not_undoable, not_redoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "not_undoable" | "not_redoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_undo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: nothing_to_undo, not_undoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "nothing_to_undo" | "not_undoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  TimelineVersionsController_redo: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        timelineId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveTimelineDto"];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MovedTimelineDto"];
+        };
+      };
+      /** @description The timeline changed, or a closed `code`: nothing_to_redo, not_redoable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code?: "nothing_to_redo" | "not_redoable";
+            message: string;
+          };
+        };
+      };
+      /** @description The request body exceeds 102400 bytes. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
   TimelineExportsController_start: {
     parameters: {
       query?: never;
@@ -3424,6 +6154,90 @@ export interface operations {
             };
             /** @enum {string} */
             validation: "render_worker_ffprobe_v1";
+          };
+        };
+      };
+    };
+  };
+  TimelineExportsController_contactSheets: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        jobId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            schemaVersion: "1.0.0";
+            /** Format: uuid */
+            jobId: string;
+            renderSha256: string;
+            totalFrames: number;
+            intervalUs: string | null;
+            cutPoints: number;
+            omittedCutPoints: number;
+            omittedComponents: number;
+            cell: {
+              width: number;
+              pictureHeight: number;
+              labelHeight: number;
+            };
+            expiresInSeconds: number;
+            sheets: {
+              width: number;
+              height: number;
+              frames: {
+                frame: number;
+                timeUs: string;
+                column: number;
+                row: number;
+                reasons: (
+                  | {
+                      /** @enum {string} */
+                      kind: "cut";
+                      cut: number;
+                      /** @enum {string} */
+                      side: "before" | "after";
+                      cutUs: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: "component";
+                      component: number;
+                      startUs: string;
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: "interval";
+                    }
+                )[];
+              }[];
+              url: string;
+            }[];
+          };
+        };
+      };
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @enum {integer} */
+            statusCode: 409;
+            /** @enum {string} */
+            code: "export_not_completed" | "contact_sheets_unavailable";
+            message: string;
           };
         };
       };
@@ -3639,6 +6453,106 @@ export interface operations {
         content?: never;
       };
       /** @description No failed/cancelled inspection is eligible. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  InspectionJobController_showDerivation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        mediaAssetId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DerivationJobResponseDto"];
+        };
+      };
+      /** @description Identifiers must be UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The media is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  InspectionJobController_retryDerivation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        projectId: string;
+        mediaAssetId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DerivationJobDto"];
+        };
+      };
+      /** @description Identifiers must be UUIDv7. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Viewer cannot retry. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The media is not visible to the caller. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No failed/cancelled derivation is eligible. */
       409: {
         headers: {
           [name: string]: unknown;

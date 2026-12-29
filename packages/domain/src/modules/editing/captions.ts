@@ -208,6 +208,43 @@ export function validateCaptionReadability(
       throw new CaptionReadabilityError("reading_speed");
   }
 }
+/** A caption track with another style. When its lines are too wide for the new style, and only then,
+ * the same words are grouped again into shorter lines. Words and their times never change. The rules
+ * keep the shorter line, so a later trim cannot bring back lines that are too wide. */
+export function restyleCaptionTrack(
+  track: CaptionTrackV1,
+  style: CaptionStyleV1,
+  width: number,
+  height: number,
+): CaptionTrackV1 {
+  const next = { ...track, style };
+  try {
+    validateCaptionReadability(next, width, height);
+    return next;
+  } catch (error) {
+    if (!(error instanceof CaptionReadabilityError) || error.reason !== "width") throw error;
+    const zone = safeCaptionZone(width, height, style),
+      room = zone.width - 2 * (8 + style.outlinePx + style.shadowPx),
+      maxCharacters = Math.min(
+        track.rules.maxCharacters,
+        Math.floor(room / (style.fontSize * 1.2)),
+      ),
+      rules = { ...track.rules, maxCharacters };
+    try {
+      return {
+        ...next,
+        rules,
+        blocks: segmentCaptionWords(
+          track.blocks.flatMap((b) => b.lines.flat()),
+          track.sourceDurationUs,
+          rules,
+        ),
+      };
+    } catch (cause) {
+      throw new CaptionReadabilityError(error.reason, cause);
+    }
+  }
+}
 export function segmentCaptionWords(
   words: CaptionWordV1[],
   duration: string,
@@ -300,6 +337,48 @@ export function segmentCaptionWords(
     i = stop;
   }
   return blocks;
+}
+/** Splits a word that is wider than a caption line into parts that fit, for display. The parts keep
+ * the whole text in order and share the interval of the word in proportion to their length, so no
+ * part is shown outside it. Two parts next to each other are always wider than one line, so they
+ * never stand on the same one. A word too short to share stays whole. */
+export function fitCaptionWords(
+  words: readonly CaptionWordV1[],
+  maxCharacters: number,
+): CaptionWordV1[] {
+  return words.flatMap((word) => {
+    const letters = [...graphemes.segment(word.text.trim())].map((g) => g.segment),
+      parts = Math.ceil(letters.length / maxCharacters),
+      start = BigInt(word.startUs),
+      span = BigInt(word.endUs) - start;
+    if (parts < 2 || span < BigInt(letters.length)) return [word];
+    const edge = (n: number) => Math.round((letters.length * n) / parts),
+      at = (letter: number) => start + (span * BigInt(letter)) / BigInt(letters.length);
+    return Array.from({ length: parts }, (_, n) => ({
+      ...word,
+      text: letters.slice(edge(n), edge(n + 1)).join(""),
+      startUs: String(at(edge(n))),
+      endUs: String(at(edge(n + 1))),
+    }));
+  });
+}
+/** The words that the clips of one source keep whole. Clips that continue each other in the source
+ * count as one range, as in the projection below, so a split does not lose the word it crosses. */
+export function retainedCaptionWords(
+  words: readonly CaptionWordV1[],
+  clips: readonly { readonly startUs: bigint; readonly endUs: bigint }[],
+): CaptionWordV1[] {
+  const ranges: { startUs: bigint; endUs: bigint }[] = [];
+  for (const { startUs, endUs } of [...clips].sort((a, b) => (a.startUs < b.startUs ? -1 : 1))) {
+    const last = ranges.at(-1);
+    if (last && startUs <= last.endUs) last.endUs = endUs > last.endUs ? endUs : last.endUs;
+    else ranges.push({ startUs, endUs });
+  }
+  return words.filter((w) => {
+    const startUs = BigInt(w.startUs),
+      endUs = BigInt(w.endUs);
+    return ranges.some((r) => startUs >= r.startUs && endUs <= r.endUs);
+  });
 }
 export function restoreCaptionTrack(value: unknown): CaptionTrackV1 {
   const d = object(value, [

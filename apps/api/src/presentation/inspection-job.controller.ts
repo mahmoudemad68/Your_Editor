@@ -12,12 +12,15 @@ import {
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
 import { DomainError, mediaAssetId, projectId } from "@editagent/domain";
-import { MediaInspectionJobs, type InspectionJobSnapshot } from "../application/inspection-job.js";
+import {
+  MediaInspectionJobs,
+  type DerivationJobSnapshot,
+  type InspectionJobSnapshot,
+} from "../application/inspection-job.js";
 import { requireActor } from "./actor.js";
 import { requestCorrelationId } from "./correlation.js";
-export class InspectionJobDto implements InspectionJobSnapshot {
+class MediaJobDto {
   @ApiProperty({ format: "uuid" }) jobId!: string;
-  @ApiProperty({ enum: ["media.inspect"] }) jobType!: "media.inspect";
   @ApiProperty({ enum: ["Queued", "Running", "Retrying", "Completed", "Failed", "Cancelled"] })
   status!: InspectionJobSnapshot["status"];
   @ApiProperty({ minimum: 0, type: Number }) attempt!: number;
@@ -34,8 +37,17 @@ export class InspectionJobDto implements InspectionJobSnapshot {
   })
   sequence!: number;
 }
+export class InspectionJobDto extends MediaJobDto implements InspectionJobSnapshot {
+  @ApiProperty({ enum: ["media.inspect"] }) jobType!: "media.inspect";
+}
+export class DerivationJobDto extends MediaJobDto implements DerivationJobSnapshot {
+  @ApiProperty({ enum: ["media.derive"] }) jobType!: "media.derive";
+}
 export class InspectionJobResponseDto {
   @ApiProperty({ nullable: true, type: InspectionJobDto }) job!: InspectionJobDto | null;
+}
+export class DerivationJobResponseDto {
+  @ApiProperty({ nullable: true, type: DerivationJobDto }) job!: DerivationJobDto | null;
 }
 @ApiTags("media")
 @ApiUnauthorizedResponse({ description: "Sign in is required." })
@@ -75,6 +87,40 @@ export class InspectionJobController {
     const actor = requireActor(request);
     const ids = parse(project, media);
     return this.jobs.retry(actor, ids.project, ids.media, requestCorrelationId());
+  }
+
+  @Get("derivation-job")
+  @ApiOperation({
+    summary:
+      "Read the persisted preview and audio derivation Job, without payload or failure details.",
+  })
+  @ApiOkResponse({ type: DerivationJobResponseDto })
+  async showDerivation(
+    @Param("projectId") project: string,
+    @Param("mediaAssetId") media: string,
+    @Req() request: object,
+  ): Promise<DerivationJobResponseDto> {
+    const actor = requireActor(request);
+    const ids = parse(project, media);
+    return { job: await this.jobs.readDerivation(actor, ids.project, ids.media) };
+  }
+
+  @Post("derivation/retry")
+  @ApiOperation({
+    summary:
+      "Queue a successor of the latest failed/cancelled derivation. History remains immutable.",
+  })
+  @ApiCreatedResponse({ type: DerivationJobDto })
+  @ApiForbiddenResponse({ description: "Viewer cannot retry." })
+  @ApiConflictResponse({ description: "No failed/cancelled derivation is eligible." })
+  async retryDerivation(
+    @Param("projectId") project: string,
+    @Param("mediaAssetId") media: string,
+    @Req() request: object,
+  ): Promise<DerivationJobDto> {
+    const actor = requireActor(request);
+    const ids = parse(project, media);
+    return this.jobs.retryDerivation(actor, ids.project, ids.media, requestCorrelationId());
   }
 }
 function parse(project: string, media: string) {

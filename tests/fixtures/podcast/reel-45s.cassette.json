@@ -1,0 +1,112 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "podcast-reel-45s",
+  "provenance": {
+    "evidence": "synthetic_replay",
+    "origin": "Written by hand as the output of a fixed planner. No language model was called.",
+    "liveProvider": null
+  },
+  "capabilities": {
+    "schemaVersion": "1.0.0",
+    "provider": "replay",
+    "modelId": "podcast-reel-replay",
+    "modelVersion": "1.0.0",
+    "contextWindow": 131072,
+    "maxOutputTokens": 4096,
+    "modes": ["structured", "tools"],
+    "tokenizer": { "kind": "conservative_utf8_bytes", "version": "1" },
+    "evidence": "synthetic_replay",
+    "configurationVersion": "fixture-v1",
+    "pricing": {
+      "version": "synthetic-zero-v1",
+      "provenance": "synthetic_fixture",
+      "inputMicrosPerMillionTokens": 0,
+      "outputMicrosPerMillionTokens": 0
+    }
+  },
+  "configuration": {
+    "schemaVersion": "1.3.0",
+    "creator": {
+      "request": "Turn this podcast episode into a 45-second Instagram Reel about adding references. Open with the question and add captions.",
+      "preferences": "",
+      "creativity": "balanced"
+    },
+    "requiredCapabilities": ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
+    "analysisRequirement": "transcript",
+    "shortForm": { "audience": "people who are new to editing Wikidata" },
+    "limits": {
+      "maxIterations": 8,
+      "maxTools": 8,
+      "reservedTokens": 2000000,
+      "reservedCostMicros": 0,
+      "maxOutputTokens": 2048
+    }
+  },
+  "reading": {
+    "requestSha256": "172b986c62e2cfc1c1af7146c5eff7aa01059bd4c6e5d69a2ef76168923929cd",
+    "reply": {
+      "platform": "reels",
+      "durationSeconds": 45,
+      "captions": true,
+      "framing": "fill"
+    }
+  },
+  "scores": [
+    {
+      "text": "In Wikidata, references provide source information that shows where the information for a particular statement originated.",
+      "relevance": 95,
+      "clarity": 95,
+      "hook": 50,
+      "rationale": "Explains what a reference is for."
+    },
+    {
+      "text": "They are created inside of a statement group by clicking on plus add reference.",
+      "relevance": 95,
+      "clarity": 70,
+      "hook": 20,
+      "rationale": "Says where a reference is created."
+    },
+    {
+      "text": "So in this example, we have the date of death of Catherine Johnson with a value of 24 February 2020.",
+      "relevance": 70,
+      "clarity": 85,
+      "hook": 30,
+      "rationale": "Introduces the example statement."
+    },
+    {
+      "text": "There are three references for this information.",
+      "relevance": 70,
+      "clarity": 60,
+      "hook": 10,
+      "rationale": "Counts the references of the example."
+    },
+    {
+      "text": "And shown here, we have the first one as a reference URL to a NASA website.",
+      "relevance": 75,
+      "clarity": 70,
+      "hook": 15,
+      "rationale": "Shows a reference that is a web address."
+    },
+    {
+      "text": "In the second reference, we have a listing for the Daily Mail, a newspaper.",
+      "relevance": 5,
+      "clarity": 40,
+      "hook": 0,
+      "rationale": "A detail that the lesson does not need."
+    },
+    {
+      "text": "So how do you add a reference to wiki data?",
+      "relevance": 100,
+      "clarity": 95,
+      "hook": 100,
+      "rationale": "Asks the question that the whole video answers."
+    },
+    {
+      "text": "First, inside the wiki data entry, next to the statement that needs a reference, click on plus add-",
+      "relevance": 100,
+      "clarity": 80,
+      "hook": 30,
+      "rationale": "Gives the first step."
+    }
+  ]
+}

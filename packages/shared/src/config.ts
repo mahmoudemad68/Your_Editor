@@ -43,6 +43,8 @@ export interface ApiConfig {
 export interface WebConfig {
   readonly apiBaseUrl: string;
   readonly port: number;
+  /** Origin of the storage endpoint the browser reaches. Without it, font previews are blocked. */
+  readonly storageOrigin?: string;
 }
 
 export interface AgentWorkerConfig {
@@ -351,10 +353,14 @@ const webSchema = z
       "Set it to the API base URL, for example http://api:3001.",
     ),
     PORT: portField(3000),
+    S3_PUBLIC_ENDPOINT: optionalHttpUrl("S3_PUBLIC_ENDPOINT"),
   })
   .transform((env): WebConfig => ({
     apiBaseUrl: env.API_BASE_URL,
     port: env.PORT,
+    ...(env.S3_PUBLIC_ENDPOINT === undefined
+      ? {}
+      : { storageOrigin: new URL(env.S3_PUBLIC_ENDPOINT).origin }),
   }));
 
 const agentSchema = z

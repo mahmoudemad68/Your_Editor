@@ -478,7 +478,8 @@ for (const seed of [215214, 215215, 215216])
       ),
       { seed, numRuns: 50 },
     );
-  }, 30000);
+    // Takes 3.5 s, and took 37 s on an overloaded 4-core machine (load 29).
+  }, 90_000);
 
 test("command inverses/history cannot introduce duplicate transition joins; rejection is atomic", () => {
   const s = initial().toSnapshot();

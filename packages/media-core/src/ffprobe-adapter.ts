@@ -13,6 +13,7 @@ import {
   type ProbeResult,
 } from "@editagent/domain";
 import { mapFfprobeDocument } from "./ffprobe-json.js";
+import { MAX_PACKET_LIST_BYTES, readFrameIndex, type IndexedFrame } from "./frame-decodes.js";
 
 export const FFPROBE_SHOW_ENTRIES =
   "format=format_name,duration:format_tags=major_brand:stream=codec_name,codec_type,width,height,avg_frame_rate,r_frame_rate,sample_rate,channels,color_space,time_base,tags:stream_side_data=side_data_type,rotation:frame=media_type,best_effort_timestamp_time,pkt_duration";
@@ -309,6 +310,36 @@ export class FFprobeMediaProbe implements IMediaProbe {
     } catch {
       throw new MediaProbeError("invalid_result");
     }
+  }
+
+  /** The kind of every frame of a finished constant-rate H.264 MP4, without decoding it. */
+  async indexFrames(input: ProbeInput): Promise<readonly IndexedFrame[]> {
+    assertControlledLocalFile(input.filePath);
+    const packets = await runFfprobe(
+      this.executable,
+      [
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "mov",
+        "-f",
+        "mov",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "packet=pts,size,pos,flags",
+        "-of",
+        "csv=p=0",
+        "-i",
+        input.filePath,
+      ],
+      this.timeoutMs,
+      MAX_PACKET_LIST_BYTES,
+      input.signal,
+    );
+    return readFrameIndex(input.filePath, packets.toString("latin1"), input.signal);
   }
 
   /** Transient renderer capability, not a change to persisted media metadata. */

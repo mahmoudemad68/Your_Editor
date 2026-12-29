@@ -1,6 +1,13 @@
-import { PlannedRoute } from "../../../../presentation/workspace/planned-route";
+"use client";
 
-/** Coming-later area (labelled in the navigation too). Protected like the dashboard. */
+import { browserProjectApi } from "../../../../presentation/browser-project-api";
+import { FontProjects } from "../../../../presentation/fonts/font-projects";
+import { AppShell } from "../../../../presentation/shell";
+
 export default function FontsPage() {
-  return <PlannedRoute currentPath="/fonts" backHref="/" section="fonts" />;
+  return (
+    <AppShell currentPath="/fonts">
+      <FontProjects api={browserProjectApi} />
+    </AppShell>
+  );
 }
