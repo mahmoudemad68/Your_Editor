@@ -159,19 +159,38 @@ the run itself still answers 200, because the refusal is known only after admiss
 A revision has `planning.revision` once its change is saved: the change in numbers and a summary
 in English and Arabic. After the removal of a topic, both also name the words of the transcript
 that the topic was found by: at most five, each at most 30 characters, and only letters, marks
-and digits. Every reader of the run may read the transcript too, but an export with these words
-can be passed on. A revision that is not done has `planning.refusal` with the code
+and digits, with the signs inside a word or a number such as "don't" and "2,500". Every reader of
+the run may read the transcript too, but an export with these words can be passed on. A revision that is not done has `planning.refusal` with the code
 `revision_refused`, a `reason` and a `message` in both languages. A refusal repeats neither the
 request nor the transcript. See [Revisions](agent-planning.md#revisions-us-415).
 
 A topic is found by its exact words. Two inflections count as well, "pricing" for "prices" and
 أسعار for الأسعار, and never the other way round. A word that only looks like the topic never leads
-to a cut:
+to a cut.
 
-- `topic_not_found`: no sentence has the words. A plural, another ending or the article ال is
-  another word. Send a new request with the word as it is spoken in the video, or with times.
-- `topic_ambiguous`: the words, or words that look like them, are in several places. Send a new
-  request for the first, the last or every place, or with times.
+The request and the transcript are divided into words by the same rule:
+
+- An apostrophe between two letters or digits is part of the word, straight or curly. "Don" does
+  not find "don't", and "its" does not find "it's". Quotation marks around a word are not part of
+  it. Beside an Arabic letter an apostrophe is always a quotation mark.
+- A comma, point, colon or slash between two digits is part of the number, and so are the Arabic
+  signs ٬ ٫ and ،. "500" does not find "2,500", "5" does not find "3.5", and "30" does not find
+  "5:30". Arabic digits and signs equal the Latin ones, so "2,500" finds ٢٬٥٠٠. The number has to
+  be written alike otherwise: "2500" does not find "2,500".
+- Currency and percent signs are ignored: "$500" finds "500 dollars".
+- Every other sign divides words. "House" finds "in-house", and "five" finds "twenty-five".
+- A possessive is another word: "Sara" does not find "Sara's", because "here's" and "let's" are
+  written the same way. "Sara’s" and "Sara's" are equal. In "the owners' shop" the word is "owners".
+
+Two reasons ask for a more exact request:
+
+- `topic_not_found`: no sentence has the words. A plural, a possessive, another ending or the
+  article ال is another word. Send a new request with the word as it is spoken in the video, or
+  with times.
+- `topic_ambiguous`: the words, or words that look like them, are in several places. This also
+  holds when a sentence with a similar word stands between two sentences with the exact one, and
+  when "Sara's" is said in another place than "Sara". Send a new request for the first, the last
+  or every place, or with times.
 
 A refused run changes nothing and is not resumed. The new request needs a new idempotency key.
 

@@ -83,13 +83,16 @@ export const RevisionChangeSchema = z.discriminatedUnion("kind", [
     cuts: whole.min(1).max(100),
     removedUs: time,
     /** Words of the transcript that a topic was found by, so that a wrong match is visible. Only
-     * letters, marks and digits. A removal by time has none. */
+     * letters, marks and digits, with an apostrophe between two of them ("don't") or a number sign
+     * between two digits ("2,500", "5:30"). A removal by time has none. */
     said: z
       .array(
         z
           .string()
           .max(MAX_SAID_LENGTH)
-          .regex(/^[\p{L}\p{N}\p{M}]+$/u),
+          .regex(
+            /^(?:[\p{L}\p{N}\p{M}]|(?<=[\p{L}\p{N}\p{M}])['’](?=[\p{L}\p{N}])|(?<=\p{N})[.,:/٫٬،](?=\p{N}))+$/u,
+          ),
       )
       .max(MAX_SAID_WORDS),
   }),

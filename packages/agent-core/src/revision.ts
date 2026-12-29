@@ -374,8 +374,10 @@ function topicRanges(
     { clip } = chosen[0]!;
   // An earlier split divides this sentence, and a cut in one clip would leave the other half.
   if (chosen.some((c) => c.passage.divided)) refuse("several_clips");
-  // "The part" may not be the only one when a possible inflection is said somewhere else.
-  if (which === "only" && search("possible").found.length > 1) refuse("topic_ambiguous");
+  // "The part" may not be the only one when a possible inflection is said somewhere else. Such a
+  // sentence between two found places joins them in that search, so the found ones count too.
+  if (which === "only" && (found.length > 1 || search("possible").found.length > 1))
+    refuse("topic_ambiguous");
   if (unclear) refuse("passage_unclear");
   // One tool call cuts one clip, and a revision is one tool call.
   if (chosen.some((c) => c.clip.id !== clip.id)) refuse("several_clips");
@@ -388,7 +390,7 @@ function topicRanges(
   };
 }
 /** The found words for the summary, those that differ from the request first. They are only letters,
- * marks and digits, and short. */
+ * marks, digits and the signs inside a word or a number, and short. */
 function saidWords(passages: readonly Passage[]): string[] {
   const said = passages.flatMap((p) => p.said),
     words = new Map<string, string>();
@@ -404,7 +406,8 @@ function shortened(word: string): string {
     if (short.length + character.length > MAX_SAID_LENGTH) break;
     short += character;
   }
-  return short;
+  // No sign without the rest of its word.
+  return short.replace(/[^\p{L}\p{N}\p{M}]$/u, "");
 }
 /** Times of a request are times of the video as it plays now, not of the source file. */
 function timeRange(reference: Exclude<Reference, { kind: "topic" }>, original: Timeline): Target {

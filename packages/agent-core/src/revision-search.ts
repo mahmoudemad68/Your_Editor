@@ -40,10 +40,26 @@ export const normalizeSearchText = (text: string): string => oneLetter(withoutMa
 /** "علي" (the name Ali) and "على" (on), alone or after a prefix. Only the last letter tells them
  * apart, so these words keep it as it is written. */
 const ALI_OR_ON = /^[وف]?(?:[بك]?ال|لل|[بكل])?علي$/;
-/** The comparable words of a text. */
+/** A sign that belongs to the word around it, so that "Don" is no part of "don't" and "500" none of
+ * "2,500": an apostrophe, except beside an Arabic letter, where it is a quotation mark, and between
+ * digits a decimal, thousands, time, date or fraction sign. */
+const JOINT =
+  "(?<=[\\p{L}\\p{N}\\p{M}])(?<!\\p{Script=Arabic})['’](?=[\\p{L}\\p{N}])(?!\\p{Script=Arabic})" +
+  "|(?<=\\p{N})[.,:/٫٬،](?=\\p{N})";
+const WORD = new RegExp(`(?:[\\p{L}\\p{N}]|${JOINT})+`, "gu");
+const BETWEEN_WORDS = new RegExp(`(?!${JOINT})[^\\p{L}\\p{N}\\p{M}]`, "gu");
+/** The text with one sign for each of these. Other signs that are typed as an apostrophe go before
+ * the decomposition, which would make a space of some. ".5" is "0.5", and not "5". */
+const withJoints = (text: string): string =>
+  text
+    .replace(/[‘‛ʼʹ′´`]/g, "'")
+    .normalize("NFKC")
+    .replace(/⁄/g, "/")
+    .replace(/(?<![\p{L}\p{N}\p{M}.٫])[.٫](?=\p{N})/gu, "0.");
+/** The comparable words of a text, for a request and a transcript alike. */
 export const searchTokens = (text: string): string[] =>
-  (withoutMarks(text).match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => {
-    const key = oneLetter(word);
+  (withoutMarks(withJoints(text)).match(WORD) ?? []).map((word) => {
+    const key = oneLetter(word).replace(/’/g, "'").replace(/[٬،]/g, ",").replace(/٫/g, ".");
     return ALI_OR_ON.test(key) ? key.slice(0, -1) + word.at(-1)! : key;
   });
 
@@ -56,7 +72,9 @@ interface Token {
 function tokensOf(word: string): Token[] {
   const keys = searchTokens(word);
   if (keys.length !== 1) return keys.map((key) => ({ key, letters: key, text: key }));
-  const text = word.normalize("NFKC").replace(/[^\p{L}\p{N}\p{M}]/gu, "");
+  const text = withJoints(word)
+    .replace(/\p{Cf}/gu, "")
+    .replace(BETWEEN_WORDS, "");
   return [{ key: keys[0]!, letters: text.replace(/[\p{M}ـ]/gu, ""), text }];
 }
 
@@ -107,6 +125,8 @@ const MIN_ARTICLE_BASE = 3;
  * - Arabic: the article, alone or after a preposition, and the endings for "our", "her", "their"
  *   and "your". "و" and "ف" go only together with the article, and only from a spoken word. They
  *   are letters of too many words, such as "فكرة" and "وصفة", to take them from the phrase.
+ * - An English word before "'s", "'ll" and the like. "Sara's" may be about Sara, but "let's" and
+ *   "here's" are written the same way. "Don't" is not "Don" with an ending.
  */
 function bases({ key, letters }: Token, side: "phrase" | "spoken"): Set<string> {
   const found = new Set([key]),
@@ -114,6 +134,7 @@ function bases({ key, letters }: Token, side: "phrase" | "spoken"): Set<string> 
       if (base.length >= shortest) found.add(base);
     };
   if (OWN_MEANING.has(key)) return found;
+  add(key.replace(/'(?:s|d|m|ll|re|ve)$/, ""), 1);
   if (/^[a-z]+$/.test(key)) {
     if (/(?:ss|x|zz|ch|sh)es$/.test(key)) add(key.slice(0, -2));
     // "economics" is not several of "economic".

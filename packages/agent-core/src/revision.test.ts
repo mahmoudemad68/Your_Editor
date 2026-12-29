@@ -65,6 +65,7 @@ import {
 } from "./fixtures/loop-world.test.js";
 import {
   others,
+  pieces,
   realistic,
   reported,
   strict,
@@ -981,7 +982,7 @@ test("AC3: topics are found by normalized whole words in both languages", () => 
     ["ارتفعت أسعار الخبز.", "والأسعار"],
   ] as const)
     assert.equal(search(spoken, phrase, "possible").length, 0, `${phrase} in ${spoken}`);
-  assert.deepEqual(searchTokens("Don't, STOP!"), ["don", "t", "stop"]);
+  assert.deepEqual(searchTokens("Don't, STOP!"), ["don't", "stop"]);
   assert.ok(quotes("Remove the part about OUR pricing.", "our pricing"));
   assert.ok(!quotes("Remove the part about our pricing.", "the pricing"));
   assert.ok(!quotes("Remove it.", " "));
@@ -1023,7 +1024,14 @@ test("QA-215-1, QA-215R1-1: a word that only looks like the topic is never cut",
     [reported, realistic, others, strict].map((set) => set.length),
     [11, 11, 53, 3],
   );
-  for (const [name, set] of Object.entries({ reported, realistic, others, strict, unlisted }))
+  for (const [name, set] of Object.entries({
+    reported,
+    realistic,
+    others,
+    strict,
+    unlisted,
+    pieces,
+  }))
     for (const [word, spoken, lookalike] of set as readonly Lookalike[])
       await t.test(`${name}: ${word} and ${lookalike}`, async () => {
         assertRefused(await removing(word, [spoken]), "topic_not_found");
@@ -1037,6 +1045,122 @@ test("QA-215-1, QA-215R1-1: a word that only looks like the topic is never cut",
         assertCut(await removing(lookalike, [spoken]), [0], [lookalike]);
         assertRefused(await removing(lookalike, [reversed]), "topic_not_found");
       });
+});
+
+test("QA-215R2-1: a contraction and a number are one word, in a request and in a transcript", async (t) => {
+  await t.test("the words of a text", () => {
+    for (const [text, ...words] of [
+      ["Don’t, DON'T don`t don＇t", "don't", "don't", "don't", "don't"],
+      // Quotation marks are no apostrophes, and a plural may end in one.
+      ["'Don' ‘don’t’ the owners' shop", "don", "don't", "the", "owners", "shop"],
+      ["rock'n'roll at 5 o'clock", "rock'n'roll", "at", "5", "o'clock"],
+      ["$2,500. 2.5, 1,000,000! 3.5%", "2,500", "2.5", "1,000,000", "3.5"],
+      ["٢٬٥٠٠ ٢،٥٠٠ ٢٫٥ ۲٬۵۰۰", "2,500", "2,500", "2.5", "2,500"],
+      ["5:30 24/7 .5 wait...5 2½", "5:30", "24/7", "0.5", "wait", "5", "21/2"],
+      // Between other characters these signs divide, as before.
+      [
+        "bread,milk and/or a:b in-house 5.Then",
+        ..."bread milk and or a b in house 5 then".split(" "),
+      ],
+      ["قال'سلام' و’مرحبا’ خبز،حليب ثم/بعد", ..."قال سلام و مرحبا خبز حليب ثم بعد".split(" ")],
+    ] as const)
+      assert.deepEqual(searchTokens(text), words, text);
+  });
+  for (const [phrase, spoken, said] of [
+    ["don't", "I don’t know what happened that day.", ["don’t"]],
+    ["Sara’s shop", "That is Sara's shop near the river.", ["Sara's", "shop"]],
+    ["2,500 dollars", "We paid $2,500 (dollars) for it.", ["2,500", "dollars"]],
+    ["٢٬٥٠٠ جنيه", "دفعنا ٢٬٥٠٠ جنيه.", ["٢٬٥٠٠", "جنيه"]],
+    ["2,500", "دفعنا ٢٬٥٠٠ جنيه.", ["٢٬٥٠٠"]],
+    ["3.5%", "It grew by 3.5 percent last year.", ["3.5"]],
+    ["5:30", "We open at 5:30, every day.", ["5:30"]],
+    ["owners", "The owners' shop is small.", ["owners"]],
+    ["Don", "Then 'Don' came to the shop.", ["Don"]],
+  ] as const)
+    await t.test(`${phrase} in “${spoken}”`, async () =>
+      assertCut(await removing(phrase, [spoken]), [0], said),
+    );
+  await t.test("every and first take only the sentences with the word", async () => {
+    const spoken = [
+      "I don't know him.",
+      "Then Don came to the shop.",
+      "We don’t open on Friday.",
+      "Later Don went home.",
+    ];
+    assertCut(await removing("Don", spoken, "every"), [1, 3], ["Don"]);
+    assertCut(await removing("Don", spoken, "first"), [1], ["Don"]);
+    assertCut(await removing("Don", spoken.slice(0, 3)), [1], ["Don"]);
+  });
+  await t.test("a possessive elsewhere is a possible second place", async () => {
+    const spoken = ["Then Sara came to the shop.", "That is Sara's oven."];
+    assertRefused(await removing("Sara", spoken), "topic_ambiguous");
+    assertRefused(await removing("Sara's", spoken), "topic_ambiguous");
+    assertCut(await removing("Sara", spoken, "every"), [0], ["Sara"]);
+    assertCut(await removing("Sara's", spoken, "every"), [1], ["Sara's"]);
+  });
+  await t.test("a reading cannot take a piece of a word of the request", () => {
+    assert.ok(quotes("Remove the part where I say I don’t know", "don't know"));
+    assert.ok(!quotes("Remove the part where I say I don't know", "don"));
+    assert.ok(!quotes("Remove the part about 2,500 dollars", "500 dollars"));
+    assert.ok(!quotes("Remove the part about Sara's shop", "Sara"));
+  });
+  await t.test("a long word is cut short without a loose sign", async () => {
+    const w = await removing("1" + ",000".repeat(9), [`We sold 1${",000".repeat(9)} loaves.`]);
+    assertCut(w, [0], ["1" + ",000".repeat(7)]);
+    const text = "x".repeat(29) + "'s";
+    assertCut(await removing(text, [`We saw ${text} shop.`]), [0], ["x".repeat(29)]);
+  });
+});
+
+test("QA-215R2-2: a lookalike between two places does not make them one", async (t) => {
+  for (const [phrase, between, said, ...spoken] of [
+    [
+      "orders",
+      "In order to rest we closed early.",
+      "orders",
+      "We had forty orders that week.",
+      "The orders were very heavy.",
+    ],
+    [
+      "pricing",
+      "One price is only a number.",
+      "prices",
+      "Our prices went up again today.",
+      "The prices fell after that.",
+    ],
+    [
+      "سلام",
+      "السلام عليكم ورحمة الله.",
+      "سلام",
+      "جاء سلام إلى المحل أمس.",
+      "ثم خرج سلام من المحل.",
+    ],
+  ] as const)
+    await t.test(phrase, async () => {
+      const removed = async (which: "only" | "first" | "last" | "every") => {
+        const w = revise(
+          `Remove the part about ${phrase}`,
+          { reading: topic(phrase, which), captions: false, music: false },
+          {
+            script: [opening, line(spoken[0]), line(between), line(spoken[1]), opening],
+            silence: [],
+          },
+        );
+        await w.start();
+        return w;
+      };
+      assertRefused(await removed("only"), "topic_ambiguous");
+      for (const [which, gone] of [
+        ["first", [1]],
+        ["last", [3]],
+        ["every", [1, 3]],
+      ] as const) {
+        const w = await removed(which);
+        assertOneStep(w);
+        assertRemoved(w, gone);
+        assert.deepEqual((plan(w).change as { said: string[] }).said, [said]);
+      }
+    });
 });
 
 test("QA-215R1-1: a permitted inflection counts in one direction and for whole words", async (t) => {
@@ -1429,7 +1553,17 @@ test("AC5: every change and refusal has a sentence in English and Arabic", async
       assertOneStep(w);
       assert.deepEqual((plan(w).change as { said: string[] }).said, ["x".repeat(30), "الإِيجَار"]);
       const change = plan(w).change;
-      for (const said of [["a b"], ["<b>"], ["\u202e"], ["x".repeat(31)], Array(6).fill("a")])
+      for (const said of [
+        ["a b"],
+        ["<b>"],
+        ["\u202e"],
+        ["x".repeat(31)],
+        Array(6).fill("a"),
+        // The signs inside a word and a number, anywhere else.
+        ...["'a", "a'", "a''b", "a.b", "a/b", "a:b", ".5", "5.", "5,,5", "5.a", "'"].map((s) => [
+          s,
+        ]),
+      ])
         assert.equal(
           RunRevisionSchema.safeParse({ ...runRevision(change), change: { ...change, said } })
             .success,

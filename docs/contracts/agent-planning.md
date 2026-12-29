@@ -492,8 +492,10 @@ has the rules. A run starts with `revision` in the
 
 **Topic search** compares whole words and not meaning. Both sides lose case, Latin accents,
 Arabic vowel marks and tatweel. Forms of alef, ya and ta marbuta count as one letter, and Arabic
-digits equal Latin ones. A sentence without a clear end within 15 seconds is refused as
-`passage_unclear`.
+digits equal Latin ones. A contraction such as "don't", a possessive such as "Sara's" and a number
+such as "2,500", "3.5" or "5:30" are one word each, and no part of them is found. The
+[run contract](agent-runs.md) has the exact rule. A sentence without a clear end within 15 seconds
+is refused as `passage_unclear`.
 
 The exact words come first. Only when no sentence has them, a phrase word also finds the spoken
 word of a permitted pair:
@@ -513,8 +515,9 @@ word of a permitted pair:
 - Every word of the phrase needs its own match. One unsupported word refuses the phrase.
 - A likeness still counts as a possible second place. "The part about the orders" is
   `topic_ambiguous` when "order" is said in another place, before or after, although the exact
-  word is said once. Plurals, "-ing" in place of a silent "e", ال with its prefixes and the
-  endings نا, ها, هم and كم count for this.
+  word is said once. Plurals, "-ing" in place of a silent "e", "'s", "'ll" and the like, ال with
+  its prefixes and the endings نا, ها, هم and كم count for this. Two places with the exact word are
+  always ambiguous, also when a likeness stands between them.
 - "First", "last" and "every" choose among the places that answer the phrase. When the exact word
   is said anywhere, those are its places only. A place with a likeness stays in the video, and the
   summary names the words that were found.
