@@ -61,6 +61,8 @@ Operations:
 
 US-411 defines the port and `LocalAssetProvider` in the Assets module. The provider reads the registry through `AssetRepository`, which `PostgresAssetRepository` in the media worker implements. See [asset-registry.md](../contracts/asset-registry.md). A chain of providers (local, then internet, then generation) is a later Assets story. The domain sees one port.
 
+The search by meaning (US-412) is not an operation of this port. Its port is `AssetSearch` in the Tool SDK, and `PostgresAssetSearch` implements it: the filters and the ranking are one SQL query over tables that the AI worker fills.
+
 ## Repository ports
 
 Each aggregate has one repository port. ORM types stay in the adapter. The domain package must not import an ORM.

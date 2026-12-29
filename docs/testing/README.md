@@ -245,6 +245,11 @@ and the mandatory `image test-minio` SBOM/Trivy scan. The initial upstream binar
 had 4 Critical and 35 HIGH findings; the patched binary has zero of both. These
 are test-only dependency fixes, separate from accepted production image debt.
 
+The migrations need the pgvector extension, so a plain `postgres` image cannot run them. A test that
+starts its own PostgreSQL uses `infra/postgres/Dockerfile`, as the helpers do.
+`tests/integration/asset-search.integration.test.mjs` also needs the embedding models that the build of
+the AI worker stores in `.local/embedding-models` (about 700 MB).
+
 PostgreSQL and Redis helpers build the accepted `infra/postgres/Dockerfile` and
 `infra/redis/Dockerfile`, including their existing gosu/OpenSSL patches; directly
 running the upstream base images would reintroduce 1 Critical/21 HIGH PostgreSQL
