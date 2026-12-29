@@ -25,18 +25,27 @@ const LETTERS: Readonly<Record<string, string>> = {
   ة: "ه",
   ک: "ك",
 };
-/** Comparable form of a text. Compatibility decomposition splits every accent, vowel mark and hamza
- * from its letter, and they are dropped with the tatweel and the invisible characters. */
-export const normalizeSearchText = (text: string): string =>
+/** Compatibility decomposition splits every accent, vowel mark and hamza from its letter, and they
+ * are dropped with the tatweel and the invisible characters. */
+const withoutMarks = (text: string): string =>
   text
     .normalize("NFKD")
     .replace(/[\p{M}\p{Cf}ـ]/gu, "")
     .toLowerCase()
-    .replace(/[ٱىیةک]/g, (letter) => LETTERS[letter]!)
     .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
     .replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x6f0));
+const oneLetter = (text: string): string => text.replace(/[ٱىیةک]/g, (letter) => LETTERS[letter]!);
+/** Comparable form of a text. */
+export const normalizeSearchText = (text: string): string => oneLetter(withoutMarks(text));
+/** "علي" (the name Ali) and "على" (on), alone or after a prefix. Only the last letter tells them
+ * apart, so these words keep it as it is written. */
+const ALI_OR_ON = /^[وف]?(?:[بك]?ال|لل|[بكل])?علي$/;
+/** The comparable words of a text. */
 export const searchTokens = (text: string): string[] =>
-  normalizeSearchText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+  (withoutMarks(text).match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => {
+    const key = oneLetter(word);
+    return ALI_OR_ON.test(key) ? key.slice(0, -1) + word.at(-1)! : key;
+  });
 
 /** A comparable word. `letters` is the same word with its hamza, which the comparison drops. */
 interface Token {
@@ -51,9 +60,33 @@ function tokensOf(word: string): Token[] {
   return [{ key: keys[0]!, letters: text.replace(/[\p{M}ـ]/gu, ""), text }];
 }
 
+/** How a spoken word may answer a word of the phrase.
+ *
+ * - `exact`: it is the same comparable word.
+ * - `permitted`: also a pair of `PERMITTED`. Only these two may lead to a cut.
+ * - `possible`: also a word with the same base. "Orders" may be the topic, or a part of "in order
+ *   to", so such a place is a reason to ask and never a reason to cut. */
+export type Match = "exact" | "permitted" | "possible";
+/** The inflections that a cut may rest on: a word of the phrase, and the spoken words that also
+ * answer it. Nothing is derived from a pair. It does not count in reverse, for a third word, or
+ * for another word with the same ending. Add a pair only when a documented request needs it, and
+ * only when the spoken word has no other everyday meaning.
+ *
+ * - "pricing" finds "prices": the documented request "Remove the part where I talk about pricing".
+ * - "أسعار" (prices) finds "الأسعار" (the prices): the same request in Arabic. */
+const PERMITTED: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  [
+    ["pricing", "prices"],
+    ["أسعار", "الأسعار"],
+  ].map(([wanted, spoken]) => [
+    normalizeSearchText(wanted!),
+    new Set([normalizeSearchText(spoken!)]),
+  ]),
+);
+
 /** Words that look like an inflection of another word and usually mean something else: "rights" and
- * "right", "الهام" (inspiration, without its hamza) and "هام" (important). They match only
- * themselves. */
+ * "right", "الهام" (inspiration, without its hamza) and "هام" (important). They are no possible
+ * match for each other. */
 const OWN_MEANING = new Set(
   (
     "blacks briefs canvas contents currents customs damages extras finals glasses greens grounds " +
@@ -66,7 +99,8 @@ const OWN_MEANING = new Set(
 const MIN_BASE = 5;
 /** Most Arabic nouns have three letters, and "ال" alone is a clear sign. */
 const MIN_ARTICLE_BASE = 3;
-/** The word and the few bases that it is a safe inflection of. Everything else is another word.
+/** The word and the few bases that it is likely an inflection of. A shared base makes a `possible`
+ * match and no more: no spelling rule can tell "order" from "in order to".
  *
  * - English: a plural, and a verb whose silent "e" gives way to "-ing". So "pricing" and "prices"
  *   share "price", and "caring" never gives "car".
@@ -131,21 +165,25 @@ export function sentencesOf(words: readonly SpokenWord[]): Sentence[] {
   return sentences;
 }
 
-/** Whole sentences inside `part` that hold every word of the phrase, exactly or, with `inflected`,
- * as a safe inflection. Neighbouring ones are one passage. `others` are the other parts of this
- * source that the video plays. `unclear` means that a sentence has no end that could be found, so
- * what belongs to the topic is not known. */
+/** Whole sentences inside `part` that hold every word of the phrase, each one as `match` allows.
+ * Neighbouring ones are one passage. `others` are the other parts of this source that the video
+ * plays. `unclear` means that a sentence has no end that could be found, so what belongs to the
+ * topic is not known. */
 export function topicPassages(
   sentences: readonly Sentence[],
   phrase: string,
-  inflected: boolean,
+  match: Match,
   part?: Span,
   others: readonly Span[] = [],
 ): { readonly passages: readonly Passage[]; readonly unclear: boolean } {
   const wanted = phrase
       .split(" ")
       .flatMap(tokensOf)
-      .map((token) => ({ key: token.key, bases: bases(token, "phrase") })),
+      .map((token) => ({
+        key: token.key,
+        permitted: PERMITTED.get(token.key),
+        bases: bases(token, "phrase"),
+      })),
     passages: Passage[] = [],
     inside = (w: Span) => !part || (w.startUs >= part.startUs && w.endUs <= part.endUs),
     elsewhere = (w: Span) => others.some((o) => w.startUs < o.endUs && w.endUs > o.startUs);
@@ -161,9 +199,14 @@ export function topicPassages(
         here.length === words.length ? [] : words.filter((w) => !inside(w) && elsewhere(w)),
       spoken = [...here, ...rest]
         .flatMap((w) => w.tokens)
-        .map((s) => ({ ...s, bases: inflected ? [...bases(s, "spoken")] : [s.key] })),
+        .map((s) => ({ ...s, bases: match === "possible" ? [...bases(s, "spoken")] : [] })),
       answers = wanted.map((w) =>
-        spoken.filter((s) => s.key === w.key || (inflected && s.bases.some((b) => w.bases.has(b)))),
+        spoken.filter(
+          (s) =>
+            s.key === w.key ||
+            (match !== "exact" && w.permitted?.has(s.key)) ||
+            s.bases.some((b) => w.bases.has(b)),
+        ),
       ),
       found = answers.every((a) => a.length > 0);
     if (found) {

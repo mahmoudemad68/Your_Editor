@@ -495,29 +495,35 @@ Arabic vowel marks and tatweel. Forms of alef, ya and ta marbuta count as one le
 digits equal Latin ones. A sentence without a clear end within 15 seconds is refused as
 `passage_unclear`.
 
-The exact words come first. Only when no sentence has them, these inflections count too:
+The exact words come first. Only when no sentence has them, a phrase word also finds the spoken
+word of a permitted pair:
 
-| Language | Accepted                                                 | Example                | Shortest base |
-| -------- | -------------------------------------------------------- | ---------------------- | ------------- |
-| English  | Plural `-s`, `-es` and `-ies`                            | "price" and "prices"   | 5 letters     |
-| English  | `-ing` in place of a silent `e`                          | "pricing" and "prices" | 5 letters     |
-| Arabic   | The article ال                                           | أسعار and الأسعار      | 3 letters     |
-| Arabic   | ال after ب, ك or ل. In the transcript, also after و or ف | الأسعار and وبالأسعار  | 5 letters     |
-| Arabic   | The endings نا, ها, هم and كم                            | الأسعار and أسعارنا    | 5 letters     |
+| Word of the phrase | Spoken word | Needed for                                   |
+| ------------------ | ----------- | -------------------------------------------- |
+| pricing            | prices      | "Remove the part where I talk about pricing" |
+| أسعار              | الأسعار     | The same request in Arabic                   |
 
-- Every other likeness is another word, and the request is refused as `topic_not_found`. So "news"
-  never finds "new", "caring" never finds "car", and فكرة never finds الكرة. Other verb forms,
-  short plurals ("shops"), broken plurals and synonyms are refused as well.
-- A leading و or ف always stays on a word of the phrase, because it is a letter of many words.
-- A short list in `packages/agent-core/src/revision-search.ts` has words that look like an inflection and
-  usually mean something else, such as "rights" and "right". They match only themselves. The list
-  cannot be complete, so the summary names the words that were found.
-- "The part about the price" is `topic_ambiguous` when "prices" is said in another place, although
-  the exact word is said once.
+- A pair counts for whole words and in this direction only. Nothing is derived from it: "prices"
+  does not find "pricing", "pricing" does not find "price", and no other word in "-ing" or with
+  the article ال is accepted.
+- Every other likeness is refused as `topic_not_found`, whichever part was asked for, even when
+  it is in one place only. No spelling rule can tell "orders" from "in order to", or حمد from
+  الحمد. So plurals, other verb forms, the article ال, prefixes, pronoun endings, broken plurals
+  and synonyms need a second request with the spoken word, or with times.
+- Every word of the phrase needs its own match. One unsupported word refuses the phrase.
+- A likeness still counts as a possible second place. "The part about the orders" is
+  `topic_ambiguous` when "order" is said in another place, before or after, although the exact
+  word is said once. Plurals, "-ing" in place of a silent "e", ال with its prefixes and the
+  endings نا, ها, هم and كم count for this.
+- "First", "last" and "every" choose among the places that answer the phrase. When the exact word
+  is said anywhere, those are its places only. A place with a likeness stays in the video, and the
+  summary names the words that were found.
 - A sentence that an earlier split or cut divides between two clips is refused as `several_clips`,
   so no half of it is left.
-- The comparison is by spelling. Two words that differ only in a hamza, a ta marbuta or an alef
-  maqsura, such as على and علي, count as one.
+- The comparison is by spelling. Two words that differ only in a hamza, a ta marbuta or a final ya
+  count as one, for example منى (a name) and مني ("from me"). The name علي and the word على ("on")
+  are the exception. Alone, after a prefix and in a phrase, they never find each other.
+- Two words with the same spelling and different meanings are one word.
 
 **Refusals.** The run ends with `CAPABILITY_UNAVAILABLE` before a tool call, and
 `planning.refusal` has the reason and a sentence in English and Arabic

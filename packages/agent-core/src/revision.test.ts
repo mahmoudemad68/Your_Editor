@@ -38,7 +38,14 @@ import {
 import { contentHash, timedCaptionCommand } from "@editagent/tool-sdk";
 import type { AgentExport } from "./contracts.js";
 import { replayAgentCommands } from "./replay.js";
-import { quotes, searchTokens, sentencesOf, topicPassages } from "./revision-search.js";
+import {
+  normalizeSearchText,
+  quotes,
+  searchTokens,
+  sentencesOf,
+  topicPassages,
+  type Match,
+} from "./revision-search.js";
 import { REVISION_PROMPT, revisionConfiguration } from "./revision.js";
 import {
   asset,
@@ -56,6 +63,14 @@ import {
   type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
+import {
+  others,
+  realistic,
+  reported,
+  strict,
+  unlisted,
+  type Lookalike,
+} from "./fixtures/lookalikes.test.js";
 
 const musicAsset = id(20),
   musicTrack = id(21),
@@ -174,7 +189,9 @@ function revise(
     size: { width: 1920, height: 1080 },
     ...options,
   };
-  const prepare = edited(world(base), setup);
+  // A plain edit needs no words, and a world takes half a second to make.
+  const plain = setup.captions === false && setup.music === false,
+    prepare = plain ? (t: Timeline) => t : edited(world(base), setup);
   return world(
     {
       ...base,
@@ -361,6 +378,7 @@ function assertRefused(w: World, reason: RevisionRefusalReason) {
   assert.deepEqual(w.revisionRefusals, [{ runId: run, projectId: project, reason }]);
   assert.deepEqual(w.saved.refusal, { code: "revision_refused", reason });
   assert.deepEqual(w.effects, { stepIntents: 0, commits: 0, renders: 0 });
+  assert.equal(w.receipts.length, 0);
   assert.deepEqual(w.timeline().toSnapshot(), w.snapshot);
   assert.deepEqual(difference(w), untouchedDiff(w));
 }
@@ -905,8 +923,8 @@ const spokenWords = (text: string) =>
     startUs: BigInt(n) * 340_000n,
     endUs: BigInt(n) * 340_000n + 300_000n,
   }));
-const search = (spoken: string, phrase: string, inflected: boolean) =>
-  topicPassages(sentencesOf(spokenWords(spoken)), phrase, inflected).passages;
+const search = (spoken: string, phrase: string, match: Match) =>
+  topicPassages(sentencesOf(spokenWords(spoken)), phrase, match).passages;
 
 test("AC3: topics are found by normalized whole words in both languages", () => {
   for (const [spoken, phrase] of [
@@ -916,14 +934,21 @@ test("AC3: topics are found by normalized whole words in both languages", () => 
     ["هذه مدرســة كبيرة.", "مدرسه"],
     ["سنة ٢٠٢٥ كانت جيدة.", "2025"],
   ] as const)
-    assert.equal(search(spoken, phrase, false).length, 1, `${phrase} in ${spoken}`);
-  // The complete set of endings and prefixes that also count.
+    assert.equal(search(spoken, phrase, "exact").length, 1, `${phrase} in ${spoken}`);
+  // The complete set of inflections that a cut may rest on.
   for (const [spoken, phrase] of [
     ["We raised our PRICES today.", "pricing"],
+    ["ارتفعت الأَسْعَارُ كثيرا.", "أسعار"],
+  ] as const) {
+    assert.equal(search(spoken, phrase, "permitted").length, 1, `${phrase} in ${spoken}`);
+    assert.equal(search(spoken, phrase, "exact").length, 0, `${phrase} is not in ${spoken}`);
+  }
+  // The endings and prefixes that make a second place possible.
+  for (const [spoken, phrase] of [
     ["One price for all.", "prices"],
+    ["We had to get it in order.", "orders"],
     ["Two companies called.", "company"],
     ["Both classes were full.", "class"],
-    ["ارتفعت الأَسْعَارُ كثيرا.", "أسعار"],
     ["ركل الكرة بعيدا.", "كرة"],
     ["تكلمنا عن اسعارنا اليوم.", "الأسعار"],
     ["وبالأسعار الجديدة ربحنا.", "الاسعار"],
@@ -931,8 +956,8 @@ test("AC3: topics are found by normalized whole words in both languages", () => 
     ["هذه مدرســة كبيرة.", "المدرسه"],
     ["ذهبنا إلى المستشفى.", "مستشفي"],
   ] as const) {
-    assert.equal(search(spoken, phrase, true).length, 1, `${phrase} in ${spoken}`);
-    assert.equal(search(spoken, phrase, false).length, 0, `${phrase} is not exactly in ${spoken}`);
+    assert.equal(search(spoken, phrase, "possible").length, 1, `${phrase} in ${spoken}`);
+    assert.equal(search(spoken, phrase, "permitted").length, 0, `${phrase} is not in ${spoken}`);
   }
   for (const [spoken, phrase] of [
     // Part of a word, another word, or only one of two words.
@@ -955,74 +980,206 @@ test("AC3: topics are found by normalized whole words in both languages", () => 
     ["ارتفعت الأسعار كثيرا.", "وأسعار"],
     ["ارتفعت أسعار الخبز.", "والأسعار"],
   ] as const)
-    assert.equal(search(spoken, phrase, true).length, 0, `${phrase} in ${spoken}`);
+    assert.equal(search(spoken, phrase, "possible").length, 0, `${phrase} in ${spoken}`);
   assert.deepEqual(searchTokens("Don't, STOP!"), ["don", "t", "stop"]);
   assert.ok(quotes("Remove the part about OUR pricing.", "our pricing"));
   assert.ok(!quotes("Remove the part about our pricing.", "the pricing"));
   assert.ok(!quotes("Remove it.", " "));
 });
 
-/** QA-215-1: a word of a request, a sentence with another word that looks like it, and that word. */
-const lookalikes: readonly (readonly [string, string, string])[] = [
-  ["news", "We launched a new camera for our customers this summer.", "new"],
-  ["evening", "It even works offline when you travel.", "even"],
-  ["فكرة", "كسرت الكرة نافذة المحل أمس.", "الكرة"],
-  ["goods", "The weather was good for the whole week.", "good"],
-  ["means", "Some people were mean to us at first.", "mean"],
-  ["caring", "We parked the car behind the building.", "car"],
-  ["feed", "They asked for a fee before the event.", "fee"],
-  ["seed", "You can see the river from here.", "see"],
-  ["وصفة", "كانت أهم صفة لدى المدير هي الصبر.", "صفة"],
-  ["واحد", "لم يتصل بنا أحد في ذلك الشهر.", "أحد"],
-  ["ورقة", "تكلم الطبيب مع المريض بكل رقة.", "رقة"],
-];
-test("QA-215-1: a word that only looks like the topic is never cut", async (t) => {
-  const other = line("Hello there and welcome back to the show."),
-    revising = (word: string, spoken: string) =>
-      revise(
-        `Remove the part about ${word}`,
-        { reading: topic(word), captions: false, music: false },
-        { script: [other, line(spoken), other], silence: [] },
+const opening = line("Hello there and welcome back to the show.");
+/** A request about a topic in a plain edit, with these sentences after the opening. */
+async function removing(
+  phrase: string,
+  spoken: readonly string[],
+  which: "only" | "first" | "last" | "every" = "only",
+): Promise<World> {
+  const w = revise(
+    `Remove the part about ${phrase}`,
+    { reading: topic(phrase, which), captions: false, music: false },
+    { script: [opening, ...spoken.flatMap((s) => [line(s), opening])], silence: [] },
+  );
+  await w.start();
+  return w;
+}
+/** These sentences are gone, and the summary names these words. */
+function assertCut(w: World, gone: readonly number[], said: readonly string[]) {
+  assertOneStep(w);
+  // Every second sentence is the opening again.
+  assertRemoved(
+    w,
+    gone.map((n) => 2 * n + 1),
+  );
+  assert.deepEqual((plan(w).change as { said: string[] }).said, said);
+  const { summary } = runRevision(plan(w).change);
+  for (const word of said) {
+    assert.ok(summary.en.includes(`“${word}”`));
+    assert.ok(summary.ar.includes(`«${word}»`));
+  }
+}
+
+test("QA-215-1, QA-215R1-1: a word that only looks like the topic is never cut", async (t) => {
+  assert.deepEqual(
+    [reported, realistic, others, strict].map((set) => set.length),
+    [11, 11, 53, 3],
+  );
+  for (const [name, set] of Object.entries({ reported, realistic, others, strict, unlisted }))
+    for (const [word, spoken, lookalike] of set as readonly Lookalike[])
+      await t.test(`${name}: ${word} and ${lookalike}`, async () => {
+        assertRefused(await removing(word, [spoken]), "topic_not_found");
+        // Nothing else stands in the way: the word that is said is found and named.
+        const reversed = spoken.replace(lookalike, word);
+        assert.equal(search(spoken, lookalike, "exact").length, 1);
+        assert.equal(search(reversed, word, "exact").length, 1);
+        // The other way round too.
+        assert.equal(search(reversed, lookalike, "permitted").length, 0);
+        if (set !== reported) return;
+        assertCut(await removing(lookalike, [spoken]), [0], [lookalike]);
+        assertRefused(await removing(lookalike, [reversed]), "topic_not_found");
+      });
+});
+
+test("QA-215R1-1: a permitted inflection counts in one direction and for whole words", async (t) => {
+  const prices = "We raised our prices by twenty percent.",
+    arabic = "فهم الناس الأسعار الجديدة.";
+  for (const [name, phrase, spoken, said] of [
+    ["the English pair", "pricing", prices, ["prices"]],
+    ["the Arabic pair", "أسعار", arabic, ["الأسعار"]],
+    ["a pair beside an exact word", "our pricing", prices, ["prices", "our"]],
+    ["an Arabic pair beside an exact word", "أسعار الجديدة", arabic, ["الأسعار", "الجديدة"]],
+  ] as const)
+    await t.test(name, async () => assertCut(await removing(phrase, [spoken]), [0], said));
+  for (const [name, phrase, spoken] of [
+    ["the English pair reversed", "prices", "The pricing page was offline."],
+    ["the Arabic pair reversed", "الأسعار", "فهم الناس أسعار الخبز."],
+    ["a third word through a pair", "pricing", "One price for all."],
+    ["another ending in -ing", "storing", "The stores were closed."],
+    ["another article", "منتجات", "فهم الناس المنتجات الجديدة."],
+    ["a pair beside an unsupported word", "pricing orders", "Our prices are in order."],
+    ["an exact word beside an unsupported one", "coffee machines", "The coffee machine broke."],
+    ["an exact word beside an unsupported article", "الخبز طازج", "كان الخبز الطازج على الرف."],
+  ] as const)
+    await t.test(name, async () =>
+      assertRefused(await removing(phrase, [spoken]), "topic_not_found"),
+    );
+});
+
+test("QA-215R1-1: every selector is refused when only a lookalike is said", async (t) => {
+  for (const [phrase, ...spoken] of [
+    ["orders", "In order to start you need a room."],
+    ["orders", "In order to start you need a room.", "It was all in good order."],
+    ["سلام", "السلام عليكم ورحمة الله.", "السلام عليكم يا أصدقاء."],
+  ] as const)
+    for (const which of ["only", "first", "last", "every"] as const)
+      await t.test(`${which} of ${spoken.length}, ${phrase}`, async () =>
+        assertRefused(await removing(phrase, spoken, which), "topic_not_found"),
       );
-  for (const [word, spoken, lookalike] of lookalikes)
-    await t.test(`${word} and ${lookalike}`, async () => {
-      const w = revising(word, spoken);
-      await w.start();
-      assertRefused(w, "topic_not_found");
-      // The other way round too.
-      const reversed = revising(lookalike, spoken.replace(lookalike, word));
-      await reversed.start();
-      assertRefused(reversed, "topic_not_found");
-      // Nothing else stands in the way: the word that is said is found and named.
-      const control = revising(lookalike, spoken);
-      await control.start();
-      assertOneStep(control);
-      assertRemoved(control, [1]);
-      assert.deepEqual((plan(control).change as { said: string[] }).said, [lookalike]);
-    });
 });
 
 test("AC3: the exact word goes before its inflections", async (t) => {
-  const script = [
-      line("Hello there and welcome back to the show."),
-      line("The prices went up in March."),
-      line("My cousin has a shop near the river."),
-      line("One price stayed the same for us."),
-      line("Thank you all for watching until the end."),
-    ],
-    revising = async (which: "only" | "first" | "last" | "every") => {
-      const w = revise(
-        "Remove the part about the price",
-        { reading: topic("price", which), captions: false, music: false },
-        { script, silence: [] },
+  /** A phrase, a sentence that answers it, the word that does, and a sentence that only may. */
+  const places = [
+    ["price", "One price stayed the same for us.", "price", "The prices went up in March."],
+    ["orders", "We got forty orders that week.", "orders", "In order to grow we moved."],
+    ["pricing", "Our pricing is simple.", "pricing", "The prices went up in March."],
+    ["pricing", "The prices went up in March.", "prices", "One price stayed the same for us."],
+    ["سلام", "تكلمت مع سلام أمس.", "سلام", "السلام عليكم ورحمة الله."],
+    ["أسعار", "ارتفعت الأسعار كثيرا.", "الأسعار", "هذه أسعارنا لهذا الشهر."],
+  ] as const;
+  for (const [phrase, answer, said, possible] of places)
+    for (const at of [0, 1]) {
+      const spoken = at ? [possible, answer] : [answer, possible],
+        name = `${phrase}, ${at ? "after" : "before"} “${possible}”`;
+      // "The part" could be either.
+      await t.test(`only: ${name}`, async () =>
+        assertRefused(await removing(phrase, spoken), "topic_ambiguous"),
       );
-      await w.start();
-      return w;
-    };
-  for (const which of ["first", "last", "every"] as const)
-    await t.test(which, async () => assertRemoved(await revising(which), [3]));
-  // With the plural said elsewhere, "the part" could be either.
-  await t.test("only", async () => assertRefused(await revising("only"), "topic_ambiguous"));
+      // These choose among the places that answer the phrase, and the other one stays.
+      for (const which of ["first", "last", "every"] as const)
+        await t.test(`${which}: ${name}`, async () =>
+          assertCut(await removing(phrase, spoken, which), [at], [said]),
+        );
+    }
+  await t.test("one place and no other", async () =>
+    assertCut(await removing("orders", ["We got forty orders that week."]), [0], ["orders"]),
+  );
+  await t.test("a permitted inflection in two places", async () => {
+    const spoken = ["The prices went up in March.", "Then all prices fell again."];
+    assertRefused(await removing("pricing", spoken), "topic_ambiguous");
+    assertCut(await removing("pricing", spoken, "first"), [0], ["prices"]);
+    assertCut(await removing("pricing", spoken, "last"), [1], ["prices"]);
+    assertCut(await removing("pricing", spoken, "every"), [0, 1], ["prices"]);
+  });
+});
+
+test("QA-215R1-1: the name علي and the word على are never each other", async (t) => {
+  const name = "تكلمت مع علي حسن أمس.",
+    on = "وضعنا الكتاب على حسن الطاولة.";
+  for (const which of ["only", "first", "last", "every"] as const)
+    await t.test(which, async () => {
+      for (const [ali, over] of [
+        ["علي", "على"],
+        // Within a phrase of words that are both said.
+        ["علي حسن", "على حسن"],
+      ] as const) {
+        assertRefused(await removing(ali, [on], which), "topic_not_found");
+        assertRefused(await removing(over, [name], which), "topic_not_found");
+        // Each one finds itself, and the other one elsewhere is no second place.
+        assertCut(await removing(ali, [on, name], which), [1], ali.split(" "));
+        assertCut(await removing(over, [on, name], which), [0], over.split(" "));
+      }
+    });
+  await t.test("in every way to write them", () => {
+    const alis = ["علي", "عَلِيّ", "علـي", "(علي)،", "\ufecb\ufee0\ufef2"],
+      ons = ["على", "عَلَىٰ", "علـى", "«على»", "\ufecb\ufee0\ufef0"];
+    for (const [same, different] of [
+      [alis, ons],
+      [ons, alis],
+      [["وعلي"], ["وعلى"]],
+      [["وعلى"], ["وعلي"]],
+      [["العلي"], ["العلى"]],
+      [["العلى"], ["العلي"]],
+      // A word of the transcript can hold several.
+      [["علي/حسن"], ["على/حسن"]],
+      [["على/حسن"], ["علي/حسن"]],
+    ] as const)
+      for (const phrase of same) {
+        for (const spoken of same)
+          assert.equal(search(`قال ${spoken} نعم`, phrase, "exact").length, 1, spoken);
+        for (const spoken of different)
+          for (const match of ["exact", "permitted", "possible"] as const)
+            assert.equal(search(`قال ${spoken} نعم`, phrase, match).length, 0, spoken);
+      }
+    // With the article it is another word, and one with the other letter is not even possible.
+    assert.equal(search("قال العلي نعم", "علي", "permitted").length, 0);
+    assert.equal(search("قال العلى نعم", "علي", "possible").length, 0);
+    // A Persian keyboard writes both with one letter, so that word is only itself.
+    assert.equal(search("قال علی نعم", "علی", "exact").length, 1);
+    for (const spoken of ["علي", "على"])
+      assert.equal(search(`قال ${spoken} نعم`, "علی", "possible").length, 0);
+  });
+  await t.test("a reading cannot exchange them either", async () => {
+    assert.ok(quotes("احذف الجزء عن علي", "علي"));
+    assert.ok(!quotes("احذف الجزء عن علي", "على"));
+    assert.ok(!quotes("احذف الجزء على اليمين", "علي"));
+    const w = revise(
+      "احذف الجزء عن علي",
+      { reading: topic("على") },
+      { script: [opening, line(on)] },
+    );
+    await w.start();
+    assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "ITERATION_BUDGET" });
+    assert.deepEqual(w.effects, { stepIntents: 0, commits: 0, renders: 0 });
+  });
+  await t.test("every other word keeps one form of the letter", () => {
+    assert.equal(normalizeSearchText("على"), normalizeSearchText("علي"));
+    for (const [spoken, phrase] of [
+      ["ذهبنا إلى المستشفى.", "المستشفي"],
+      ["المستوى الأعلى هنا.", "الأعلي"],
+      ["هذا بيتی الجديد.", "بيتي"],
+    ] as const)
+      assert.equal(search(spoken, phrase, "exact").length, 1, phrase);
+  });
 });
 
 test("QA-215-2: a sentence that an earlier edit divides is not cut in half", async (t) => {
@@ -1068,7 +1225,7 @@ test("neighbouring sentences about a topic are one part", () => {
   const [passage, ...others] = search(
     "We sell bread. The price is low. The price is fair. Goodbye now.",
     "price",
-    false,
+    "exact",
   );
   assert.deepEqual(others, []);
   assert.deepEqual(

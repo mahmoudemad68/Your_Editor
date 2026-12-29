@@ -48,6 +48,7 @@ import {
   quotes,
   sentencesOf,
   topicPassages,
+  type Match,
   type Passage,
   type Span,
   type SpokenWord,
@@ -348,13 +349,13 @@ function topicRanges(
         sentencesOf(transcripts.get(source)!.words),
       ]),
     ),
-    search = (inflected: boolean) => {
+    search = (match: Match) => {
       const results = clips.map((clip) => {
         const others = clips.filter((c) => c.id !== clip.id && c.sourceId === clip.sourceId),
           { passages, unclear } = topicPassages(
             sentences.get(clip.sourceId!)!,
             phrase,
-            inflected,
+            match,
             sourceSpan(clip),
             others.map(sourceSpan),
           );
@@ -365,17 +366,16 @@ function topicRanges(
         unclear: results.some((r) => r.unclear),
       };
     },
-    // The words of the creator come first. An inflection counts only when nothing has them.
-    exact = search(false),
-    wide = search(true),
-    { found, unclear } = exact.found.length ? exact : wide;
+    // The words of the creator come first. A permitted inflection counts only when nothing has them.
+    exact = search("exact"),
+    { found, unclear } = exact.found.length ? exact : search("permitted");
   if (!found.length) refuse("topic_not_found");
   const chosen = which === "first" ? found.slice(0, 1) : which === "last" ? found.slice(-1) : found,
     { clip } = chosen[0]!;
   // An earlier split divides this sentence, and a cut in one clip would leave the other half.
   if (chosen.some((c) => c.passage.divided)) refuse("several_clips");
-  // "The part" is not the only one when an inflection is said somewhere else.
-  if (which === "only" && wide.found.length > 1) refuse("topic_ambiguous");
+  // "The part" may not be the only one when a possible inflection is said somewhere else.
+  if (which === "only" && search("possible").found.length > 1) refuse("topic_ambiguous");
   if (unclear) refuse("passage_unclear");
   // One tool call cuts one clip, and a revision is one tool call.
   if (chosen.some((c) => c.clip.id !== clip.id)) refuse("several_clips");
