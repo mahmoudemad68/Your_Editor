@@ -1,12 +1,18 @@
 import { randomBytes } from "node:crypto";
 import { createUuidV7, Job, jobId, mediaAssetId, instant, type JobQueue } from "@editagent/domain";
-import { PostgresJobRepository, enqueueJob } from "@editagent/job-queue";
+import { PostgresJobRepository, enqueueJob, inStoredTrace } from "@editagent/job-queue";
 import {
   parseMediaAnalysis,
   migrateMediaAnalysisToV1_3,
   validateMediaAnalysisV1_3,
   type MediaAnalysisV1_3,
 } from "@editagent/schemas";
+import {
+  acceptTraceParent,
+  currentTraceContext,
+  recordJobTransition,
+  withTraceContext,
+} from "@editagent/shared";
 import { type Pool, type PoolClient } from "pg";
 import {
   ANALYSIS_QUEUE,
@@ -65,6 +71,11 @@ function hashed(document: AnalysisDocument): [string, string] {
   const json = JSON.stringify(document);
   return [json, configurationHash(JSON.parse(json))];
 }
+/** The trace of the upload that led to this asset's newest inspection or derivation. */
+const traceOfAsset = (asset: string) =>
+  `(SELECT t.trace_parent FROM jobs t WHERE t.subject_kind='media-asset' AND t.subject_id=${asset}
+    AND t.job_type IN ('media.inspect','media.derive') AND t.trace_parent IS NOT NULL
+    ORDER BY t.created_at DESC,t.id DESC LIMIT 1)`;
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
 async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -139,12 +150,13 @@ export class PostgresAnalysis implements AnalysisReader {
     const sources = await this.pool.query<{
       id: string;
       project_id: string;
-    }>(`SELECT m.id,m.project_id FROM media_assets m JOIN projects p ON p.id=m.project_id
+      trace_parent: string | null;
+    }>(`SELECT m.id,m.project_id,${traceOfAsset("m.id")} AS trace_parent FROM media_assets m JOIN projects p ON p.id=m.project_id
       WHERE m.validation_status='validated' AND p.deleted_at IS NULL AND m.kind='video' AND m.video_codec IS NOT NULL
       AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.idempotency_key='media.derive.'||m.project_id||'.'||m.id||'.us128-v1')
       ORDER BY m.id LIMIT 8`);
     for (const m of sources.rows) {
-      await bounded(
+      const enqueue = () =>
         enqueueJob(
           {
             jobs,
@@ -173,8 +185,8 @@ export class PostgresAnalysis implements AnalysisReader {
             maxAttempts: 3,
             backoffBaseMs: 1000,
           },
-        ),
-      );
+        );
+      await bounded(withTraceContext(acceptTraceParent(m.trace_parent), enqueue));
     }
     const pending = await this.pool.query<{
       job_id: string;
@@ -186,17 +198,19 @@ export class PostgresAnalysis implements AnalysisReader {
       const job = await jobs.findById(jobId(row.job_id));
       if (job?.status === "Queued")
         await bounded(
-          queue.enqueue({
-            id: job.id,
-            queueName: job.queueName!,
-            jobType: job.jobType!,
-            idempotencyKey: job.idempotencyKey!,
-            payload: job.payload,
-            subject: job.subject,
-            timeoutMs: job.timeoutMs!,
-            maxAttempts: job.maxAttempts!,
-            backoffBaseMs: 1000,
-          }),
+          inStoredTrace(jobs, job.id, () =>
+            queue.enqueue({
+              id: job.id,
+              queueName: job.queueName!,
+              jobType: job.jobType!,
+              idempotencyKey: job.idempotencyKey!,
+              payload: job.payload,
+              subject: job.subject,
+              timeoutMs: job.timeoutMs!,
+              maxAttempts: job.maxAttempts!,
+              backoffBaseMs: 1000,
+            }),
+          ),
         );
       await this.pool.query(
         "UPDATE analysis_derivation_publications SET published=true WHERE job_id=$1",
@@ -375,7 +389,8 @@ export class PostgresAnalysis implements AnalysisReader {
     );
     await c.query(
       `INSERT INTO jobs(id,queue_name,job_type,idempotency_key,status,subject_kind,subject_id,payload,
-      timeout_ms,max_attempts,attempt_count,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)`,
+      timeout_ms,max_attempts,attempt_count,created_at,updated_at,trace_parent)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,COALESCE($13::text,${generation === 1 ? traceOfAsset("$7") : "NULL"}))`,
       [
         job.id,
         job.queueName,
@@ -389,6 +404,7 @@ export class PostgresAnalysis implements AnalysisReader {
         job.maxAttempts,
         job.attemptCount,
         job.createdAt.toString(),
+        currentTraceContext()?.traceparent ?? null,
       ],
     );
     await c.query(
@@ -754,6 +770,7 @@ export class PostgresAnalysis implements AnalysisReader {
             [id, cancelled.updatedAt.toString(), job.status, job.updatedAt.toString()],
           );
           if (changed.rowCount) {
+            recordJobTransition(job.jobType ?? "unknown", "cancelled");
             await c.query(
               "UPDATE analysis_tasks SET failure=$2,failure_category='timeout' WHERE job_id=$1 AND result IS NULL",
               [id, { code: "timeout", reason: "Analysis timed out.", retryable: false }],
@@ -786,17 +803,19 @@ export class PostgresAnalysis implements AnalysisReader {
       if (!job || job.status !== "Queued") continue;
       try {
         await bounded(
-          queue.enqueue({
-            id: job.id,
-            queueName: job.queueName!,
-            jobType: job.jobType!,
-            idempotencyKey: job.idempotencyKey!,
-            subject: job.subject,
-            payload: job.payload,
-            timeoutMs: job.timeoutMs!,
-            maxAttempts: job.maxAttempts!,
-            backoffBaseMs: 1000,
-          }),
+          inStoredTrace(jobs, job.id, () =>
+            queue.enqueue({
+              id: job.id,
+              queueName: job.queueName!,
+              jobType: job.jobType!,
+              idempotencyKey: job.idempotencyKey!,
+              subject: job.subject,
+              payload: job.payload,
+              timeoutMs: job.timeoutMs!,
+              maxAttempts: job.maxAttempts!,
+              backoffBaseMs: 1000,
+            }),
+          ),
         );
       } catch {
         continue;

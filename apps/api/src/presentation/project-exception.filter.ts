@@ -11,7 +11,12 @@ import {
 import { ContactSheetsConflict, RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
-import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
+import {
+  createCorrelationId,
+  currentCorrelationId,
+  recordError,
+  type JsonLogger,
+} from "@editagent/shared";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "../application/project-access.js";
 import {
@@ -35,7 +40,8 @@ interface HttpReply {
 export class ProjectExceptionFilter implements ExceptionFilter {
   constructor(private readonly logger: JsonLogger) {}
 
-  private logFailure(status: number, errorCode: string): string {
+  private logFailure(status: number, errorCode: string, exception: unknown): string {
+    recordError("http", exception);
     const traceId = currentCorrelationId() ?? createCorrelationId();
     this.logger.error({ correlationId: traceId, traceId, status, errorCode }, "request.failed");
     return traceId;
@@ -155,12 +161,12 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       return;
     }
     if (exception instanceof ObjectStorageUnavailable) {
-      this.logFailure(502, "object_storage_unavailable");
+      this.logFailure(502, "object_storage_unavailable", exception);
       response.status(502).json({ statusCode: 502, message: exception.message });
       return;
     }
     if (exception instanceof DatabaseUnavailable) {
-      const traceId = this.logFailure(503, "database_unavailable");
+      const traceId = this.logFailure(503, "database_unavailable", exception);
       const sent = response.status(503);
       sent.type?.("application/problem+json");
       sent.json({
@@ -180,6 +186,7 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     const traceId = this.logFailure(
       status,
       exception instanceof HttpException ? "http_server_error" : "unexpected_server_error",
+      exception,
     );
     const sent = response.status(status);
     sent.type?.("application/problem+json");

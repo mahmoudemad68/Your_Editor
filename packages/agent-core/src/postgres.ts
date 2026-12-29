@@ -10,6 +10,7 @@ import {
   type AgentStopReason,
 } from "@editagent/domain";
 import { contentHash, jsonValue } from "@editagent/tool-sdk";
+import { currentTraceContext, recordModelCall } from "@editagent/shared";
 import type { Pool, PoolClient } from "pg";
 import type { ContextResult } from "./context.js";
 import { assertControlledReplayPermit, type ControlledReplayPermit } from "./qualification.js";
@@ -208,6 +209,20 @@ function view(row: ViewRow): AgentRunView {
 }
 /** PG is the authority for cancellation, lease fences, checkpoints and replay.
  * Transactions share-lock membership and project rows to serialize revocation. */
+type ModelReceipt = NonNullable<ModelAuditV1["receipt"]>;
+export interface AgentRunUsage {
+  readonly outcome: string;
+  readonly tokens: number;
+  readonly estimatedCostMicros: number;
+}
+/** Tokens as the provider reported them. The cost is the ledger's estimate: no receipt has a real one. */
+function receiptUsage(receipt: ModelReceipt) {
+  return {
+    inputTokens: receipt.usage.inputTokens ?? 0,
+    outputTokens: receipt.usage.outputTokens ?? 0,
+    estimatedCostMicros: receipt.estimatedCostMicros ?? 0,
+  };
+}
 export class PostgresAgentRuns implements AgentApi {
   constructor(
     readonly pool: Pool,
@@ -454,8 +469,8 @@ export class PostgresAgentRuns implements AgentApi {
       }
       const row = (
         await db.query<Row>(
-          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms)
-    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9) RETURNING *`,
+          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11) RETURNING *`,
           [
             newAgentId(),
             project,
@@ -467,6 +482,7 @@ export class PostgresAgentRuns implements AgentApi {
             newAgentId(),
             AGENT_DEADLINE_MS,
             contentHash(correlationId),
+            currentTraceContext()?.traceparent ?? null,
           ],
         )
       ).rows[0]!;
@@ -903,6 +919,29 @@ export class PostgresAgentRuns implements AgentApi {
       );
       await this.event(db, row, "model_result", null, audit);
     });
+    const { receipt } = audit;
+    recordModelCall(
+      audit.outcome === "succeeded" ? "completed" : "failed",
+      receipt === null ? undefined : receiptUsage(receipt),
+    );
+  }
+  /** What a finished run used, summed from its stored receipts. Null while the run is open. */
+  async finishedUsage(id: string): Promise<AgentRunUsage | null> {
+    const row = (
+      await this.pool.query<{ state: string; receipts: ModelReceipt[] }>(
+        `SELECT r.state,COALESCE((SELECT jsonb_agg(c.audit->'receipt') FROM agent_model_calls c
+          WHERE c.run_id=r.id AND jsonb_typeof(c.audit->'receipt')='object'),'[]'::jsonb) AS receipts
+          FROM agent_runs r WHERE r.id=$1 AND r.state IN ('Completed','Failed','Cancelled')`,
+        [id],
+      )
+    ).rows[0];
+    if (!row) return null;
+    const used = row.receipts.map(receiptUsage);
+    return {
+      outcome: row.state,
+      tokens: used.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0),
+      estimatedCostMicros: used.reduce((sum, call) => sum + call.estimatedCostMicros, 0),
+    };
   }
   async modelCalls(lease: RunLease): Promise<ModelAuditV1[]> {
     return this.tx(async (db) => {

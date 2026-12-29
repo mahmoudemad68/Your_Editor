@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { ValidationPipe, type INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { SwaggerModule } from "@nestjs/swagger";
-import { createServiceLogger, startNoopTracing, type JsonLogger } from "@editagent/shared";
+import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import { AppModule, type ApiComposition } from "./app.module.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { bindRequestCorrelation } from "./presentation/correlation.js";
@@ -10,6 +10,7 @@ import { requireCookieCsrf } from "./presentation/csrf.js";
 import { createOpenApiConfig } from "./presentation/openapi.js";
 import { ProjectExceptionFilter } from "./presentation/project-exception.filter.js";
 import { ApiExpressAdapter, documentRequestBodyLimit } from "./presentation/request-body.js";
+import { traceRequests } from "./presentation/request-telemetry.js";
 import { securityHeaders } from "./presentation/security-headers.js";
 
 type RequestHandler = (request: object, response: unknown, next: () => void) => void;
@@ -20,9 +21,9 @@ export async function createApiApplication(
   beforeRoutes?: (use: (handler: RequestHandler) => void) => void,
   logger: JsonLogger = composition.logger ?? createServiceLogger("api"),
 ): Promise<INestApplication> {
-  startNoopTracing("api");
   const adapter = new ApiExpressAdapter();
   adapter.use(bindRequestCorrelation(logger));
+  adapter.use(traceRequests({ trustTraceparent: composition.trustTraceparent ?? false }));
   adapter.use(securityHeaders());
   beforeRoutes?.((handler) => {
     adapter.use(handler);

@@ -28,6 +28,21 @@
     "maxAttempts": { "type": "integer", "minimum": 1 },
     "attempt": { "type": "integer", "minimum": 1 },
     "backoffBaseMs": { "type": "integer", "minimum": 1 },
+    "traceContext": {
+      "description": "W3C trace context of the enqueuing span. Telemetry only: a consumer drops a malformed value before validation and never uses it to authorize, route or deduplicate work.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["traceparent"],
+      "properties": {
+        "traceparent": {
+          "type": "string",
+          "minLength": 55,
+          "maxLength": 55,
+          "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+        },
+        "tracestate": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
     "subject": {
       "type": "object",
       "additionalProperties": false,

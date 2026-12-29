@@ -3,16 +3,10 @@
  * correlation id inside that payload reaches every worker log line.
  */
 
-import {
-  createServiceLogger,
-  logWithCorrelation,
-  parseLoggedJob,
-  startNoopTracing,
-} from "@editagent/shared";
+import { createServiceLogger, logWithCorrelation, parseLoggedJob } from "@editagent/shared";
 
 export function runLoggedJob(raw: string): void {
   const job = parseLoggedJob(raw);
-  startNoopTracing("media-worker");
   const logger = createServiceLogger("media-worker");
   logWithCorrelation(logger, job.correlationId, "job.started", {
     jobType: job.jobType,

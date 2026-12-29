@@ -69,6 +69,19 @@ export interface StorageWorkerConfig {
   readonly objectStorage: ObjectStorageConfig;
 }
 
+export interface TelemetryConfig {
+  readonly serviceName: string;
+  /** OTLP/HTTP trace endpoint. Without it no span is recorded or sent. */
+  readonly tracesUrl?: string;
+  /** Internal Prometheus listener. Without it no metric is recorded. */
+  readonly metrics?: { readonly host: string; readonly port: number };
+  /**
+   * Continue a trace named by an incoming HTTP `traceparent` header. Off by default:
+   * a public caller must not be able to choose trace ids or force sampling.
+   */
+  readonly trustTraceparent: boolean;
+}
+
 const requiredMessage = (name: string, hint: string): string => `${name} is required. ${hint}`;
 
 function requiredString(name: string, hint: string) {
@@ -428,6 +441,58 @@ const storageWorkerSchema = z
     },
   }));
 
+/** Compose passes an unset variable as an empty string, so empty means unset here. */
+const telemetryValue = () =>
+  z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim();
+      return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
+    });
+
+const telemetrySchema = z.object({
+  OTEL_SDK_DISABLED: telemetryValue(),
+  OTEL_SERVICE_NAME: telemetryValue().refine(
+    (value) => value === undefined || /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value),
+    { error: "OTEL_SERVICE_NAME must be a short service name." },
+  ),
+  OTEL_EXPORTER_OTLP_ENDPOINT: telemetryValue().refine(isCollectorUrl, {
+    error:
+      "OTEL_EXPORTER_OTLP_ENDPOINT must be an http:// or https:// base URL without credentials or a query.",
+  }),
+  OTEL_EXPORTER_PROMETHEUS_HOST: telemetryValue(),
+  OTEL_EXPORTER_PROMETHEUS_PORT: telemetryValue().refine(
+    (value) =>
+      value === undefined ||
+      (/^[0-9]{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535),
+    { error: "OTEL_EXPORTER_PROMETHEUS_PORT must be an integer from 1 to 65535." },
+  ),
+  EDITAGENT_TRUST_TRACEPARENT: telemetryValue().refine(
+    (value) => value === undefined || value === "true" || value === "false",
+    { error: "EDITAGENT_TRUST_TRACEPARENT must be true or false." },
+  ),
+});
+
+function isCollectorUrl(value: string | undefined): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.hostname.length > 0 &&
+      url.username === "" &&
+      url.password === "" &&
+      url.search === "" &&
+      url.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
 function splitList(value: string | undefined): readonly string[] {
   if (value === undefined || value.trim().length === 0) {
     return [];
@@ -471,4 +536,30 @@ export function parseMediaWorkerConfig(env: EnvSource): StorageWorkerConfig {
 
 export function parseRenderWorkerConfig(env: EnvSource): StorageWorkerConfig {
   return parseProcessEnv("Render worker", storageWorkerSchema, env);
+}
+
+/** The standard OpenTelemetry variables this repository supports. All of them are optional. */
+export function parseTelemetryConfig(serviceName: string, env: EnvSource): TelemetryConfig {
+  const values = parseProcessEnv("Telemetry", telemetrySchema, env);
+  const base = {
+    serviceName: values.OTEL_SERVICE_NAME ?? serviceName,
+    trustTraceparent: values.EDITAGENT_TRUST_TRACEPARENT === "true",
+  };
+  if (values.OTEL_SDK_DISABLED?.toLowerCase() === "true") {
+    return base;
+  }
+  const endpoint = values.OTEL_EXPORTER_OTLP_ENDPOINT;
+  const port = values.OTEL_EXPORTER_PROMETHEUS_PORT;
+  return {
+    ...base,
+    ...(endpoint === undefined ? {} : { tracesUrl: `${endpoint.replace(/\/+$/, "")}/v1/traces` }),
+    ...(port === undefined
+      ? {}
+      : {
+          metrics: {
+            host: values.OTEL_EXPORTER_PROMETHEUS_HOST ?? "127.0.0.1",
+            port: Number(port),
+          },
+        }),
+  };
 }

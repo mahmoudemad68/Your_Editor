@@ -1,7 +1,9 @@
 import {
   parseRenderWorkerConfig,
+  parseTelemetryConfig,
   type EnvSource,
   type StorageWorkerConfig,
+  type TelemetryConfig,
 } from "@editagent/shared";
 
 export type { StorageWorkerConfig };
@@ -46,6 +48,11 @@ export function loadRenderWorkerConfig(env: EnvSource = process.env): StorageWor
     editingCostMicros,
     editingProjectBudgetMicros,
   };
+}
+
+/** Optional tracing and metrics. Everything stays off until an endpoint or a port is set. */
+export function loadTelemetryConfig(env: EnvSource = process.env): TelemetryConfig {
+  return parseTelemetryConfig("render-worker", env);
 }
 
 /** Credential-free executor/child configuration; browser identity is never a job input. */

@@ -99,6 +99,8 @@ export interface ApiComposition {
   readonly presignTtlSeconds: number;
   readonly uploadSessions?: UploadSessionRepository;
   readonly logger?: JsonLogger;
+  /** Continue the trace of an incoming `traceparent`. For an API that only services can reach. */
+  readonly trustTraceparent?: boolean;
   readonly publication?: UploadPublication;
   readonly readiness?: ReadinessProbe;
   readonly auth?: {

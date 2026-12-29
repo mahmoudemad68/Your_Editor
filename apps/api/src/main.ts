@@ -13,7 +13,12 @@ import {
   PostgresJobRepository,
   postgresAndRedisReady,
 } from "@editagent/job-queue";
-import { createServiceLogger, startNoopTracing } from "@editagent/shared";
+import {
+  createServiceLogger,
+  observeQueues,
+  startTelemetry,
+  stopTelemetry,
+} from "@editagent/shared";
 import {
   LoginUser,
   LogoutUser,
@@ -23,7 +28,7 @@ import {
 import { LoginRateLimit } from "./application/login-rate-limit.js";
 import { createApiApplication } from "./create-api-application.js";
 import { Argon2idHasher } from "./infrastructure/argon2id-hasher.js";
-import { ConfigurationError, loadApiConfig } from "./infrastructure/config.js";
+import { ConfigurationError, loadApiConfig, loadTelemetryConfig } from "./infrastructure/config.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import {
   PostgresRefreshSessionRepository,
@@ -39,6 +44,7 @@ import {
   PostgresUploadPublication,
   startPublicationRecovery,
 } from "./infrastructure/postgres-upload-publication.js";
+import { readQueueDepth } from "./infrastructure/queue-depth.js";
 import { S3ObjectStorage } from "./infrastructure/s3-object-storage.js";
 import { SystemClock } from "./infrastructure/system-clock.js";
 import { TimelineEditor } from "./application/timeline-editor.js";
@@ -61,7 +67,8 @@ import { PostgresCreativeMemories } from "./infrastructure/postgres-creative-mem
 import { PostgresFontRepository } from "./infrastructure/postgres-font-repository.js";
 
 export async function bootstrap(): Promise<void> {
-  startNoopTracing("api");
+  const telemetry = loadTelemetryConfig();
+  await startTelemetry(telemetry);
   const logger = createServiceLogger("api");
   const config = loadApiConfig();
   const [{ PostgresTimelineStore }, { PostgresTimelineRenders }, { timelineProposals }] =
@@ -109,6 +116,7 @@ export async function bootstrap(): Promise<void> {
     workerId: `api-${randomBytes(8).toString("hex")}`,
   });
   const recovery = startPublicationRecovery(publication);
+  const stopQueueMetrics = observeQueues(() => readQueueDepth(pool));
   const projects = new PostgresProjectRepository(pool),
     media = new PostgresMediaAssetRepository(pool);
   const objects = new S3ObjectStorage(config.objectStorage);
@@ -189,6 +197,7 @@ export async function bootstrap(): Promise<void> {
     presignTtlSeconds: config.objectStorage.presignTtlSeconds,
     uploadSessions: new PostgresUploadSessionRepository(pool),
     logger,
+    trustTraceparent: telemetry.trustTraceparent,
     readiness: {
       check: () => postgresAndRedisReady(pool, config.redisUrl),
     },
@@ -197,9 +206,11 @@ export async function bootstrap(): Promise<void> {
   });
   const cleanup = async () => {
     recovery.stop();
+    stopQueueMetrics();
     await app.close();
     await queue.close(true);
     await pool.end();
+    await stopTelemetry();
   };
   process.once("SIGTERM", () => {
     void cleanup();
