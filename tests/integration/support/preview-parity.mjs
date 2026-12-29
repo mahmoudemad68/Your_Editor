@@ -150,11 +150,10 @@ async function webServer(apiUrl) {
 }
 
 /**
- * Saves a picture of the paused preview at each frame, reached with the scrubber's own keys.
- * `media` is what the API gives the browser: the picture proxy of a video, or a still picture.
- * `sourceFps` is the rate that the API reports for the original of a proxy.
+ * Opens the timeline in the editor of the production web build and passes the page to `use`. `media` is what the API gives the browser: the picture proxy of a video,
+ * or a still picture. `sourceFps` is the rate that the API reports for the original of a proxy.
  */
-export async function capturePlayer(timeline, media, frames, file, sourceFps) {
+export async function withPlayer(timeline, media, sourceFps, use) {
   const { chromium } = webRequire("@playwright/test");
   const api = await services(timeline, media, sourceFps);
   let site, browser;
@@ -163,6 +162,18 @@ export async function capturePlayer(timeline, media, frames, file, sourceFps) {
     browser = await chromium.launch({ executablePath: chrome(), args: ["--no-sandbox"] });
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     await page.goto(`${site.url}/projects/${PROJECT}/editor?timeline=${timeline.id}`);
+    return await use(page);
+  } finally {
+    await browser?.close();
+    await site?.close();
+    api.server.closeAllConnections();
+    api.server.close();
+  }
+}
+
+/** Saves a picture of the paused preview at each frame, reached with the scrubber's own keys. */
+export async function capturePlayer(timeline, media, frames, file, sourceFps) {
+  await withPlayer(timeline, media, sourceFps, async (page) => {
     const canvas = page.locator("[data-preview-state-sha256]");
     const picture = timeline.sources[0].kind === "image" ? "img" : "video";
     await canvas.locator(picture).waitFor({ timeout: 30_000 });
@@ -204,12 +215,7 @@ export async function capturePlayer(timeline, media, frames, file, sourceFps) {
         await page.waitForTimeout(150);
       }
     }
-  } finally {
-    await browser?.close();
-    await site?.close();
-    api.server.closeAllConnections();
-    api.server.close();
-  }
+  });
 }
 
 /** Renders the timeline from the original, with the worker's bundle, props and frame extraction. */

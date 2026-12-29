@@ -7,7 +7,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { comparePreviewFrames } from "../../tools/render/preview-frames.mjs";
-import { capturePlayer, renderTimeline, savedTimeline } from "./support/preview-parity.mjs";
+import {
+  capturePreviewFrames,
+  previewTimes,
+} from "../../apps/web/graduation-demo/preview-frames.ts";
+import {
+  capturePlayer,
+  renderTimeline,
+  savedTimeline,
+  withPlayer,
+} from "./support/preview-parity.mjs";
 
 const mediaRequire = createRequire(
   new URL("../../workers/render-worker/package.json", import.meta.url),
@@ -133,6 +142,35 @@ for (const { fps, sourceFps = fps, cuts, expected } of [
     for (const row of comparePreviewFrames(output, frames, screenshot))
       t.diagnostic(JSON.stringify(row));
   });
+
+// The graduation demo itself needs every production service. This runs its capture and comparison on
+// the same kind of edit: a 25 fps source that is trimmed and split in place, after an empty start.
+test("the graduation demo captures the frames that the render shows", async (t) => {
+  const { work, screenshot } = await workspace(t);
+  const { original, proxy } = originalAndProxy(work, 25);
+  const timeline = savedTimeline({
+    fps: 25,
+    cuts: [
+      [200_000, 200_000, 2_000_000],
+      [2_000_000, 2_000_000, 3_800_000],
+    ],
+  });
+  const videoTime = previewTimes(timeline, { numerator: "25", denominator: "1" });
+  assert.equal(videoTime(4), null);
+  // Source frame 10 is frame 12 of the 30 fps proxy.
+  assert.ok(Math.abs(videoTime(10) - 12.5 / 30) < 1e-9);
+  const frames = [0, 10, 30, 50, 80];
+  await withPlayer(timeline, proxy, 25, (page) =>
+    capturePreviewFrames(page, frames, videoTime, screenshot),
+  );
+  const output = path.join(work, "render.mp4");
+  await renderTimeline(timeline, original, work, output);
+  for (const frame of frames) assert.equal(numberIn(screenshot(frame)), frame);
+  for (const row of comparePreviewFrames(output, frames, screenshot))
+    t.diagnostic(JSON.stringify(row));
+  const wrong = (frame) => screenshot(frame === 30 ? 50 : frame);
+  assert.throws(() => comparePreviewFrames(output, frames, wrong), /frame 30 differs by/);
+});
 
 test("the Player draws a still picture as the render does", async (t) => {
   const { work, screenshot } = await workspace(t);
