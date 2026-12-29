@@ -6,16 +6,20 @@ import { fixtureId, silenceTimeline } from "../fixtures/silence-timeline.js";
 import { InMemoryProjectRepository } from "./in-memory-project-repository.js";
 import { ProjectForbiddenError, ProjectNotFoundError } from "./project-access.js";
 import {
+  TIMELINE_MOVES_PER_MINUTE,
+  TimelineMovesLimited,
   TimelineVersions,
   type TimelineMove,
   type TimelineStep,
   type TimelineVersion,
+  type TimelineVersionPort,
 } from "./timeline-versions.js";
 
 const OWNER = userId(fixtureId(50)),
   EDITOR = userId(fixtureId(51)),
   VIEWER = userId(fixtureId(52)),
   STRANGER = userId(fixtureId(53)),
+  COLLEAGUE = userId(fixtureId(54)),
   PROJECT = projectId(fixtureId(2)),
   TIMELINE = fixtureId(1),
   RUN = fixtureId(60),
@@ -26,10 +30,12 @@ async function world(undo: TimelineStep | null = { authors: [] }) {
   await projects.save(
     Project.create(PROJECT, "Demo", OWNER, NOW)
       .grantMembership(OWNER, EDITOR, "editor", NOW)
-      .grantMembership(OWNER, VIEWER, "viewer", NOW),
+      .grantMembership(OWNER, VIEWER, "viewer", NOW)
+      .grantMembership(OWNER, COLLEAGUE, "editor", NOW),
     null,
   );
   const stored = silenceTimeline(),
+    time = { ms: 1_000 },
     moves: [string, TimelineMove][] = [];
   const version = (number: number, author: TimelineVersion["author"]): TimelineVersion => ({
     version: number,
@@ -38,10 +44,11 @@ async function world(undo: TimelineStep | null = { authors: [] }) {
     commands: ["TrimClip"],
     sourceVersion: null,
     stateSha256: stored.stateSha256,
+    available: true,
     createdAt: "2026-01-01T00:00:00.000Z",
   });
   const all = [version(2, { kind: "agent", runId: RUN }), version(1, { kind: "user", id: EDITOR })];
-  const versions = new TimelineVersions(projects, {
+  const port: TimelineVersionPort = {
     async history(_project, timeline) {
       return timeline === TIMELINE
         ? { stateSha256: stored.stateSha256, currentVersion: 2, undo, redo: null, versions: all }
@@ -55,8 +62,9 @@ async function world(undo: TimelineStep | null = { authors: [] }) {
       moves.push([actor, move]);
       return { stored, version: 3 };
     },
-  });
-  return { versions, moves, hash: stored.stateSha256 };
+  };
+  const versions = new TimelineVersions(projects, port, { now: () => instant(BigInt(time.ms)) });
+  return { versions, moves, time, hash: stored.stateSha256 };
 }
 
 test("members read the history, which tells only the caller's own versions apart", async () => {
@@ -109,4 +117,32 @@ test("owners and editors move, viewers do not, and strangers learn nothing", asy
     versions.read(OWNER, PROJECT, TIMELINE, 3),
   ])
     await assert.rejects(read, ProjectNotFoundError);
+});
+
+test("undo, redo and restore share one limit for each user and one for each project", async () => {
+  const { versions, moves, time, hash } = await world(),
+    { user, project } = TIMELINE_MOVES_PER_MINUTE,
+    kinds = [{ kind: "undo" }, { kind: "redo" }, { kind: "restore", version: 1 }] as const;
+  const move = (actor: typeof OWNER, count = 1) =>
+    versions.move(actor, PROJECT, TIMELINE, hash, kinds[count % kinds.length]!);
+  const limited = (seconds: number) => (error: unknown) =>
+    error instanceof TimelineMovesLimited && error.retryAfterSeconds === seconds;
+  // Requests that the access rules refuse use up nothing.
+  for (let i = 0; i < project; i++) {
+    await assert.rejects(move(VIEWER), ProjectForbiddenError);
+    await assert.rejects(move(STRANGER), ProjectNotFoundError);
+  }
+  for (let i = 0; i < user; i++) await move(OWNER, i);
+  time.ms += 20_500;
+  // However often the Owner asks now, the others keep their share of the project.
+  for (let i = 0; i < project; i++) await assert.rejects(move(OWNER, i), limited(40));
+  for (let i = user; i < project; i++) await move(EDITOR, i);
+  await assert.rejects(move(COLLEAGUE), limited(40));
+  assert.equal(moves.length, project);
+  // Reading is not limited.
+  await versions.list(OWNER, PROJECT, TIMELINE, null);
+  time.ms += 39_500;
+  await move(OWNER);
+  await move(COLLEAGUE);
+  await assert.rejects(move(EDITOR), limited(21));
 });
