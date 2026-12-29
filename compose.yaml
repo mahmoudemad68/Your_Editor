@@ -528,7 +528,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
     container_name: editagent-ai-worker
-    # The ASR and VAD models are part of the image; nothing is downloaded at run time.
+    # The ASR, VAD and embedding models are part of the image; nothing is downloaded at run time.
     networks: [analysis_control]
     environment: *ai-environment
     depends_on:

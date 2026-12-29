@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { assetSearchToolManifest, registerAssetSearchTool } from "./asset-search-tool.js";
 import { audioToolManifests, registerAudioTools } from "./audio-tools.js";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
@@ -31,6 +32,11 @@ const shipped = () => {
   registerAudioTools(registry, authority, { music: evidence.read, speech: evidence.read });
   registerFontTools(registry, authority);
   registerZoomTool(registry, authority, evidence);
+  registerAssetSearchTool(registry, {
+    search: async () => {
+      throw new Error("not used");
+    },
+  });
   return registerMemoryTool(registry, new MemoryStore());
 };
 const withTool = (m: ToolManifest) => {
@@ -66,6 +72,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
         fontRoleToolManifest(),
         zoomToolManifest(),
         memoryToolManifest(),
+        assetSearchToolManifest(),
       ].length,
   );
 });
@@ -189,6 +196,32 @@ test("US-409: the memory tool takes no text and cannot propose an edit", () => {
   assert.match(
     review({ permissions: ["project.read", "memory.write", "timeline.propose"], mutating: true }),
     /permissions differ.*effect/,
+  );
+});
+
+test("US-412: the search text is short and is the only text of the tool", () => {
+  const manifest = assetSearchToolManifest(),
+    properties = manifest.inputSchema.properties as Record<string, object>;
+  const review = (change: Record<string, object>) => {
+    const registry = new ToolRegistry();
+    registry.register(
+      { ...manifest, inputSchema: object({ ...properties, ...change }) },
+      { mode: "in-process", tool: implementation },
+    );
+    return reviewToolSurface(registry).join("; ");
+  };
+  assert.equal(review({}), "");
+  assert.match(
+    review({ query: { ...properties.query, maxLength: 201 } }),
+    /\/query is not a closed search_text/,
+  );
+  assert.match(
+    review({ category: { type: "string", minLength: 1, maxLength: 200 } }),
+    /\/category is not a closed literal/,
+  );
+  assert.match(
+    review({ notes: { type: "string", minLength: 1, maxLength: 200 } }),
+    /\/notes is an unreviewed argument/,
   );
 });
 

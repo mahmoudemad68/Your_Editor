@@ -107,10 +107,22 @@ const SOUND: AssetTechnical = {
   audioChannels: 2,
 };
 
+const PICTURE: AssetTechnical = {
+  mimeType: "video/mp4",
+  durationUs: 4_000_000n,
+  width: 1280,
+  height: 720,
+  videoCodec: "h264",
+  audioCodec: null,
+  sampleRate: null,
+  audioChannels: null,
+};
+
 /** Files are named by their content: "x-1.m4a" and "x-2.m4a" both hold "x". */
 function world(options: { hideFirstLookups?: number } = {}) {
   const rows: Asset[] = [];
   const log: string[] = [];
+  const frames = new Map<AssetId, Uint8Array>();
   let lookups = 0;
   let ids = 0;
   const hash = (file: string) =>
@@ -142,8 +154,9 @@ function world(options: { hideFirstLookups?: number } = {}) {
       },
     },
     validator: {
-      validate: async (_category, filePath) => {
+      validate: async (category, filePath) => {
         if (filePath.includes("corrupt")) throw new MediaRejected("corrupt_media");
+        if (category === "broll") return { technical: PICTURE, validator: "test" };
         return {
           technical: filePath.includes("silent") ? { ...SOUND, audioCodec: null } : SOUND,
           validator: "test",
@@ -151,10 +164,24 @@ function world(options: { hideFirstLookups?: number } = {}) {
       },
     },
     objects: { put: async (asset) => void log.push(`put ${asset.storageKey}`) },
+    capture: {
+      capture: async (filePath, durationUs) => {
+        if (filePath.includes("dark")) throw new MediaRejected("decode_validation_failed");
+        log.push(`capture ${filePath} ${durationUs}`);
+        return Uint8Array.of(1, 2, 3);
+      },
+    },
+    frames: {
+      has: async (id) => frames.has(id),
+      save: async (id, pixels) => {
+        assert.ok(rows.some((row) => row.id === id));
+        if (!frames.has(id)) frames.set(id, pixels);
+      },
+    },
     now: () => instant(5n),
     newId: () => `018f6b6e-7c3a-7b2c-8d3e-${String(++ids).padStart(12, "0")}` as AssetId,
   };
-  return { deps, rows, log };
+  return { deps, rows, log, frames };
 }
 const entries = (...files: string[]) =>
   parseAssetPack(pack(...files.map((file) => ({ ...ASSET, file }))), "curated");
@@ -249,6 +276,40 @@ test("US-411 a storage failure or an abort stops the import without a row", asyn
   assert.ok(log.includes("release x-1.m4a"));
   await assert.rejects(importAssetPack(entries("x-1.m4a"), AbortSignal.abort(), deps));
   assert.equal(rows.length, 0);
+});
+
+const clips = (...files: string[]) =>
+  parseAssetPack(
+    pack(...files.map((file) => ({ ...ASSET, category: "broll", music: undefined, file }))),
+    "curated",
+  );
+
+test("US-412 an imported clip gets one frame, and other categories get none", async () => {
+  const { deps, rows, log, frames } = world();
+  await importAssetPack([...clips("x-1.mp4", "x-2.mp4"), ...entries("y-1.m4a")], signal(), deps);
+  assert.deepEqual([...frames.keys()], [rows[0]!.id]);
+  assert.deepEqual(
+    log.filter((line) => line.startsWith("capture")),
+    ["capture /staged/x-1.mp4 4000000"],
+  );
+});
+
+test("US-412 the next import adds the frame that a registered clip lacks", async () => {
+  const { deps, rows, frames } = world();
+  await importAssetPack(clips("x-1.mp4"), signal(), deps);
+  frames.clear();
+  // Another pack calls the same bytes music. The stored category decides.
+  const [again] = await importAssetPack(entries("x-2.m4a"), signal(), deps);
+  assert.equal(again!.status, "duplicate");
+  assert.deepEqual([...frames.keys()], [rows[0]!.id]);
+});
+
+test("US-412 a clip without a frame is refused before anything is stored", async () => {
+  const { deps, rows, log, frames } = world();
+  const [result] = await importAssetPack(clips("dark-1.mp4"), signal(), deps);
+  assert.ok(result!.status === "rejected" && result!.code === "decode_validation_failed");
+  assert.equal(rows.length + frames.size, 0);
+  assert.ok(!log.some((line) => line.startsWith("put")));
 });
 
 const svg = (body: string, root = "") =>

@@ -1,0 +1,414 @@
+{
+  "schemaVersion": 1,
+  "status": "implementer-labelled, pending human review",
+  "labellingRule": "An asset is relevant when an editor who knows only its name, tags, moods and picture would accept it for the query. The labels were written before a model was run and were not changed afterwards. `tags` matches a tag or a mood, `names` a name, where * stands for any ending. One match is enough. Precision divides by 5, also when fewer than 5 assets are relevant.",
+  "queries": [
+    {
+      "id": "en-01",
+      "language": "en",
+      "category": "music",
+      "query": "quiet, soothing music for a meditation video",
+      "relevant": {
+        "tags": ["calm", "peaceful", "gentle", "relaxed", "dreamy"]
+      }
+    },
+    {
+      "id": "en-02",
+      "language": "en",
+      "category": "music",
+      "query": "The company was running out of money and nobody knew if we would survive",
+      "relevant": {
+        "tags": ["dark", "tense", "serious"],
+        "names": ["Deadline"]
+      }
+    },
+    {
+      "id": "en-03",
+      "language": "en",
+      "category": "music",
+      "query": "high-energy workout montage",
+      "relevant": {
+        "tags": ["energetic", "driving", "epic"],
+        "names": ["Moving On"]
+      }
+    },
+    {
+      "id": "en-04",
+      "language": "en",
+      "category": "music",
+      "query": "upbeat and optimistic background for a success story",
+      "relevant": {
+        "tags": ["happy", "hopeful", "uplifting", "confident"]
+      }
+    },
+    {
+      "id": "en-05",
+      "language": "en",
+      "category": "music",
+      "query": "friendly, cozy music for a cooking video at home",
+      "relevant": {
+        "tags": ["warm", "friendly", "relaxed"],
+        "names": ["Good News"]
+      }
+    },
+    {
+      "id": "en-06",
+      "language": "en",
+      "category": "music",
+      "query": "music that helps people concentrate while they study",
+      "relevant": {
+        "tags": ["focused", "calm"]
+      }
+    },
+    {
+      "id": "en-07",
+      "language": "en",
+      "category": "broll",
+      "query": "We spent the whole summer sailing across the sea",
+      "relevant": {
+        "names": ["Ocean*"]
+      }
+    },
+    {
+      "id": "en-08",
+      "language": "en",
+      "category": "broll",
+      "query": "a walk among the trees, far away from the city",
+      "relevant": {
+        "names": ["Forest*"]
+      }
+    },
+    {
+      "id": "en-09",
+      "language": "en",
+      "category": "broll",
+      "query": "the sun was going down over the horizon",
+      "relevant": {
+        "names": ["Sunset*"]
+      }
+    },
+    {
+      "id": "en-10",
+      "language": "en",
+      "category": "broll",
+      "query": "fire, danger and strong emotion",
+      "relevant": {
+        "tags": ["red"]
+      }
+    },
+    {
+      "id": "en-11",
+      "language": "en",
+      "category": "broll",
+      "query": "the dry desert and its endless dunes",
+      "relevant": {
+        "names": ["Sand*"]
+      }
+    },
+    {
+      "id": "en-12",
+      "language": "en",
+      "category": "broll",
+      "query": "late at night, under a dark sky",
+      "relevant": {
+        "names": ["Midnight*"]
+      }
+    },
+    {
+      "id": "en-13",
+      "language": "en",
+      "category": "broll",
+      "query": "a love story for Valentine's day",
+      "relevant": {
+        "tags": ["pink"]
+      }
+    },
+    {
+      "id": "en-14",
+      "language": "en",
+      "category": "broll",
+      "query": "something that spins around",
+      "relevant": {
+        "tags": ["rotation"]
+      }
+    },
+    {
+      "id": "en-15",
+      "language": "en",
+      "category": "broll",
+      "query": "fast movement for an exciting part",
+      "relevant": {
+        "tags": ["fast"]
+      }
+    },
+    {
+      "id": "en-16",
+      "language": "en",
+      "category": "broll",
+      "query": "green background",
+      "relevant": {
+        "tags": ["green"]
+      }
+    },
+    {
+      "id": "en-17",
+      "language": "en",
+      "category": "broll",
+      "query": "neutral grey background for a business presentation",
+      "relevant": {
+        "tags": ["gray"]
+      }
+    },
+    {
+      "id": "en-18",
+      "language": "en",
+      "category": "sound_effect",
+      "query": "sound when a new message arrives",
+      "relevant": {
+        "tags": ["notification"],
+        "names": ["Success Chirp"]
+      }
+    },
+    {
+      "id": "en-19",
+      "language": "en",
+      "category": "sound_effect",
+      "query": "button press in an app",
+      "relevant": {
+        "tags": ["interface"],
+        "names": ["Tick"]
+      }
+    },
+    {
+      "id": "en-20",
+      "language": "en",
+      "category": "sound_effect",
+      "query": "transition between two scenes",
+      "relevant": {
+        "tags": ["transition"],
+        "names": ["Riser"]
+      }
+    },
+    {
+      "id": "en-21",
+      "language": "en",
+      "category": "sound_effect",
+      "query": "build suspense before the big reveal, then a heavy hit",
+      "relevant": {
+        "tags": ["tension", "impact"]
+      }
+    },
+    {
+      "id": "en-22",
+      "language": "en",
+      "category": "icon",
+      "query": "media player controls",
+      "relevant": {
+        "tags": ["playback"]
+      }
+    },
+    {
+      "id": "ar-01",
+      "language": "ar",
+      "category": "music",
+      "query": "موسيقى هادئة ومريحة لفيديو عن التأمل",
+      "relevant": {
+        "tags": ["calm", "peaceful", "gentle", "relaxed", "dreamy"]
+      }
+    },
+    {
+      "id": "ar-02",
+      "language": "ar",
+      "category": "music",
+      "query": "كانت الشركة على وشك الإفلاس وكنا جميعا خائفين",
+      "relevant": {
+        "tags": ["dark", "tense", "serious"],
+        "names": ["Deadline"]
+      }
+    },
+    {
+      "id": "ar-03",
+      "language": "ar",
+      "category": "music",
+      "query": "موسيقى حماسية لفيديو رياضي",
+      "relevant": {
+        "tags": ["energetic", "driving", "epic"],
+        "names": ["Moving On"]
+      }
+    },
+    {
+      "id": "ar-04",
+      "language": "ar",
+      "category": "music",
+      "query": "موسيقى متفائلة لقصة نجاح",
+      "relevant": {
+        "tags": ["happy", "hopeful", "uplifting", "confident"]
+      }
+    },
+    {
+      "id": "ar-05",
+      "language": "ar",
+      "category": "music",
+      "query": "موسيقى دافئة ولطيفة لجلسة مع الأصدقاء",
+      "relevant": {
+        "tags": ["warm", "friendly", "relaxed", "gentle"]
+      }
+    },
+    {
+      "id": "ar-06",
+      "language": "ar",
+      "category": "music",
+      "query": "موسيقى تساعد على التركيز أثناء المذاكرة",
+      "relevant": {
+        "tags": ["focused", "calm"]
+      }
+    },
+    {
+      "id": "ar-07",
+      "language": "ar",
+      "category": "broll",
+      "query": "أمواج البحر الزرقاء",
+      "relevant": {
+        "names": ["Ocean*"]
+      }
+    },
+    {
+      "id": "ar-08",
+      "language": "ar",
+      "category": "broll",
+      "query": "مشينا ساعات طويلة بين الأشجار في الغابة",
+      "relevant": {
+        "names": ["Forest*"]
+      }
+    },
+    {
+      "id": "ar-09",
+      "language": "ar",
+      "category": "broll",
+      "query": "غروب الشمس على الشاطئ",
+      "relevant": {
+        "names": ["Sunset*"]
+      }
+    },
+    {
+      "id": "ar-10",
+      "language": "ar",
+      "category": "broll",
+      "query": "النار والخطر",
+      "relevant": {
+        "tags": ["red"]
+      }
+    },
+    {
+      "id": "ar-11",
+      "language": "ar",
+      "category": "broll",
+      "query": "رمال الصحراء",
+      "relevant": {
+        "names": ["Sand*"]
+      }
+    },
+    {
+      "id": "ar-12",
+      "language": "ar",
+      "category": "broll",
+      "query": "منتصف الليل والسماء مظلمة",
+      "relevant": {
+        "names": ["Midnight*"]
+      }
+    },
+    {
+      "id": "ar-13",
+      "language": "ar",
+      "category": "broll",
+      "query": "خلفية وردية رومانسية",
+      "relevant": {
+        "tags": ["pink"]
+      }
+    },
+    {
+      "id": "ar-14",
+      "language": "ar",
+      "category": "broll",
+      "query": "شكل يدور حول نفسه",
+      "relevant": {
+        "tags": ["rotation"]
+      }
+    },
+    {
+      "id": "ar-15",
+      "language": "ar",
+      "category": "broll",
+      "query": "حركة سريعة",
+      "relevant": {
+        "tags": ["fast"]
+      }
+    },
+    {
+      "id": "ar-16",
+      "language": "ar",
+      "category": "broll",
+      "query": "خلفية خضراء",
+      "relevant": {
+        "tags": ["green"]
+      }
+    },
+    {
+      "id": "ar-17",
+      "language": "ar",
+      "category": "broll",
+      "query": "خلفية بنفسجية فخمة",
+      "relevant": {
+        "tags": ["purple"]
+      }
+    },
+    {
+      "id": "ar-18",
+      "language": "ar",
+      "category": "sound_effect",
+      "query": "صوت إشعار رسالة جديدة",
+      "relevant": {
+        "tags": ["notification"],
+        "names": ["Success Chirp"]
+      }
+    },
+    {
+      "id": "ar-19",
+      "language": "ar",
+      "category": "sound_effect",
+      "query": "صوت الضغط على زر في التطبيق",
+      "relevant": {
+        "tags": ["interface"],
+        "names": ["Tick"]
+      }
+    },
+    {
+      "id": "ar-20",
+      "language": "ar",
+      "category": "sound_effect",
+      "query": "صوت انتقال بين مشهدين",
+      "relevant": {
+        "tags": ["transition"],
+        "names": ["Riser"]
+      }
+    },
+    {
+      "id": "ar-21",
+      "language": "ar",
+      "category": "sound_effect",
+      "query": "صوت ضربة قوية وتشويق",
+      "relevant": {
+        "tags": ["tension", "impact"]
+      }
+    },
+    {
+      "id": "ar-22",
+      "language": "ar",
+      "category": "icon",
+      "query": "أزرار تشغيل الفيديو",
+      "relevant": {
+        "tags": ["playback"]
+      }
+    }
+  ]
+}
