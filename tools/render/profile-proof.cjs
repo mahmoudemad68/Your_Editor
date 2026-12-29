@@ -4,6 +4,7 @@
 // US-314: and it renders real speech to a loudness target, alone and over looped music.
 // US-407: captions in a registered project font, fetched by signed URL, with an Arabic fallback.
 // The ducked mix also draws such a caption, so one job has staged fonts and a soundtrack.
+// US-425: and timed word captions, so that every registered component has a reference frame.
 const { AbortSignal, structuredClone } = globalThis;
 const assert = require("node:assert/strict"),
   console = require("node:console"),
@@ -14,6 +15,7 @@ const { Pool } = require("pg");
 const {
   AddMusic,
   AddZoom,
+  DEFAULT_CAPTION_STYLE,
   ReframeTimeline,
   SetFontRole,
   Timeline,
@@ -476,6 +478,59 @@ async function main() {
         mix: { voices, loudness, separationDb, music: engine === "remotion" },
       });
     }
+    // Timed words in both directions with an emoji. Outline, shadow and highlight are all visible.
+    const worded = timeline(voices[1], 1000000, null),
+      word = (text, startMs, endMs) => ({
+        text,
+        startUs: String(startMs * 1000),
+        endUs: String(endMs * 1000),
+        confidence: null,
+      });
+    Object.assign(worded.props.timeline.composition, { width: 640, height: 360 });
+    worded.props.timeline.captionsV1 = [
+      {
+        schemaVersion: "1.0.0",
+        id: newId(),
+        createdBy: newId(),
+        assetId: voices[1].id,
+        sourceSha256: voices[1].sha256,
+        sourceDurationUs: voices[1].durationUs,
+        evidence: { kind: "human-timed", documentSha256: "d".repeat(64), version: "1.0.0" },
+        style: {
+          ...DEFAULT_CAPTION_STYLE,
+          background: "#16324f",
+          fontSize: 24,
+          outlinePx: 1,
+          shadowPx: 2,
+        },
+        rules: {
+          maxCharacters: 20,
+          maxLines: 2,
+          maxCharactersPerSecond: 30,
+          minDurationUs: "500000",
+        },
+        blocks: [
+          {
+            startUs: "0",
+            endUs: "1000000",
+            lines: [
+              [word("مرحبا", 0, 200), word("بكم", 300, 450)],
+              [word("Hello", 500, 700), word("2026 👋", 800, 1000)],
+            ],
+          },
+        ],
+      },
+    ];
+    const words = await run(worded);
+    assert.equal(words.job.status, "Completed", `word-captions: ${words.job.failureReason}`);
+    artifacts.push({
+      label: "word-captions",
+      key: words.key,
+      width: 640,
+      height: 360,
+      seconds: 1,
+      wallMs: words.wallMs,
+    });
     // AC1 of US-315, on complete jobs: queue, staging, render, both validations and upload.
     const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];
     assert.ok(ffmpegRatio >= 3, `Preview is only ${ffmpegRatio.toFixed(2)}x faster than final`);

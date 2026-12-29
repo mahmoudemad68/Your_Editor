@@ -150,6 +150,7 @@ export async function runAgent({ suite, item, source, planner, prompts, audit })
           ],
           tools: editingToolManifests().filter((m) => TOOLS.includes(m.name)),
           fonts: [],
+          memory: null,
         }),
     },
     prompts,

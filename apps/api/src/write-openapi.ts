@@ -14,6 +14,7 @@ import {
 } from "./application/in-memory-identity.js";
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "./application/in-memory-project-repository.js";
+import { ProjectCreativeMemory } from "./application/creative-memory.js";
 import { FontRegistry } from "./application/fonts.js";
 import { InMemoryFontRepository } from "./application/in-memory-fonts.js";
 import { LoginRateLimit } from "./application/login-rate-limit.js";
@@ -53,6 +54,14 @@ async function main(): Promise<void> {
       clock,
       900,
     ),
+    creativeMemory: new ProjectCreativeMemory(projects, {
+      async find() {
+        throw new Error("Document generation only.");
+      },
+      async save() {
+        throw new Error("Document generation only.");
+      },
+    }),
     agentRuns: {
       async start() {
         throw new Error("Document generation only.");
