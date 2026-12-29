@@ -1,0 +1,93 @@
+# Project creative memory
+
+US-409. A project remembers its style decisions, so that a later section or a later agent run repeats them. Each decision is stored with the state of the timeline that it was made for.
+
+No planner is configured in production, so no production agent run reads or writes the memory yet. The controlled loop does, and it runs only in isolated qualification. The settings route works today, without a screen.
+
+## What is remembered
+
+Code: `packages/domain/src/creative-memory.ts`. Every field is optional. An unknown field is refused.
+
+| Field             | Values                                                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion`   | `1.0.0`                                                                                                                                 |
+| `editingStyle`    | `minimal`, `documentary`, `cinematic`, `energetic`                                                                                      |
+| `pacing`          | `slow`, `medium`, `fast`                                                                                                                |
+| `transitionStyle` | `cut`, `dissolve`                                                                                                                       |
+| `aspectRatio`     | `9:16`, `1:1`, `16:9`                                                                                                                   |
+| `fonts`           | A font ID for each [role](font-registry.md#font-roles-us-407)                                                                           |
+| `captionStyle`    | The look of a [caption](timed-captions.md): four colors, outline, shadow, font and size. All eight together, without position or layout |
+| `colors`          | `primary`, `accent` and `background` as `#rrggbb`                                                                                       |
+| `zoomIntensity`   | 1.01 to 3, as in a [zoom](zoom.md)                                                                                                      |
+| `musicGainDb`     | -60 to 12, as in the [audio mix](audio-mix.md)                                                                                          |
+| `userPreferences` | One line of text, at most 500 characters, without control characters or characters that change the text direction                       |
+
+`editingStyle`, `pacing`, `transitionStyle` and `colors` are only advice for a planner: no tool takes them, so nothing compares a call with them.
+
+## Storage
+
+`project_creative_memory` (migration `0036`) gets one row for each change. The row with the highest `revision` is the current memory, and older rows stay. Each row holds the whole memory, its origin, the actor, and:
+
+- `timeline_id` and `timeline_sha256`, the timeline and its state when the row was written. Both are empty for a settings change that names no timeline.
+- `execution_id`, the audited tool execution. It is empty for a settings change.
+
+A write locks the project, so two writers take turns. In the same transaction it checks that the actor is an Owner or Editor now, and that the timeline and every font belong to the project. A write that changes nothing adds no row.
+
+**Named timeline versions (US-417, PR #208).** They are not on the base of this change, so the memory uses the state hash that a timeline already has. A version stores the same hash as `state_sha256`. It can therefore find its memory by `timeline_id` and hash, or get a column for the memory revision. Restoring a version does not restore the memory. Whether it should is a decision for that story.
+
+## Who writes it
+
+| Origin           | Writer                                            | Rule                                                                                              |
+| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `agent_decision` | The tool, for the agent's own choice              | Fills fields that are empty. A call that would replace a value is refused with `memory_conflict`. |
+| `user_request`   | The tool, for what the user asked for in the chat | Replaces values                                                                                   |
+| `user_settings`  | `PATCH /projects/{projectId}/creative-memory`     | Replaces and forgets values. The only origin that can write `userPreferences`.                    |
+
+### Tool
+
+`memory.record-style@1.0.0` takes `basis` (`agent_decision` or `user_request`), a list of fonts by role, and any of the other fields except `userPreferences`. It runs on a timeline of the project and changes no timeline. Its permission is `memory.write`, which no other tool has. A run gets it only with the stored capability `creative_memory`. The [creativity level](../security/agent-security-model.md#creativity-level) limits which fields it may set.
+
+`basis` is a claim of the caller. The [security model](../security/agent-security-model.md#project-memory) says what a false claim can do.
+
+### Settings route
+
+`GET /projects/{projectId}/creative-memory` returns the memory, its revision and its timeline hash to every member. Revision 0 means that nothing is remembered. `PATCH` is for an Owner or Editor. A field that is missing stays, `null` forgets it, and `fonts` and `colors` change one name at a time. `timelineId` is optional and ties the change to the current state of that timeline.
+
+## Deviations
+
+`ToolExecutor` compares a call with the memory after the call passed every other check. A deviation is a warning. The call runs unchanged, and nothing is repaired without being said.
+
+| Tool                                                   | Compared field  | Tolerance |
+| ------------------------------------------------------ | --------------- | --------- |
+| `editing.add-caption`, `editing.update-caption-style`  | `captionStyle`  | None      |
+| `editing.set-font-role`                                | `fonts`         | None      |
+| `editing.reframe-video`                                | `aspectRatio`   | None      |
+| `editing.add-zoom`                                     | `zoomIntensity` | 0.05      |
+| `editing.add-music`, `editing.mix-audio` (music level) | `musicGainDb`   | 1 dB      |
+
+The tolerances are a choice and were not measured with viewers. 0.05 is 5% of the frame size: 1.2 and 1.25 count as the same zoom, 1.2 and 1.3 do not. 1 dB is about the smallest change of level that most people notice. Colors, sizes, fonts and ratios are chosen from exact values, so any difference is one that somebody can see or that comes from another choice.
+
+The agent gets `memory_deviation:<field>` in its feedback and finds the remembered value in its context. The feedback has no value in it. The worker logs `agent.memory.deviation` with both values, which are closed style values.
+
+Only the agent composition gives the executor a memory to compare with. A person who edits by hand gets no warning.
+
+If the memory cannot be read, a call that states a style stops with `execution_failed`. It does not run without the comparison.
+
+## In the context
+
+`untrustedData.creativeMemory` holds the revision, the timeline hash and every remembered field, or null. It is part of `inputSha256` and is never truncated. The context of a run is frozen, so a change during a run counts from the next run on.
+
+## Short-form runs
+
+A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio as `user_request`, because the request names the platform, and the caption look as `agent_decision`. When such a write is refused, the worker logs it and the run continues.
+
+The model reads the request without the memory, and no run kind offers it the memory tool. Trusted code makes these two calls.
+
+## Limits
+
+- The reading of a short-form request has no field for a caption look, a zoom or a color. A sentence such as "use yellow captions" therefore changes the memory only through the settings route, or through a later planner that calls the tool with `user_request`.
+- An edit in the timeline editor does not change the memory.
+- Captions in a remembered large size can be too wide for a frame. The caption tool then refuses them, and a short-form run leaves them out and says so.
+- A tool write is committed before the executor closes its audit record. If that last step fails, the memory has the row and the caller gets an error. A repeated call changes nothing.
+- Old rows are never deleted.
+- No run may use `editing.add-zoom` today. The tests show equal zooms with the real tool, executor and memory and a scripted sequence of calls, not with a planner.

@@ -5,7 +5,8 @@ import { BullMqJobQueue, observePostgresPool, postgresAndRedisReady } from "@edi
 import { createServiceLogger, startHealthServer, startNoopTracing } from "@editagent/shared";
 import { consumeMediaJobs } from "./consume-media-jobs.js";
 import { consumeAnalysis } from "./consume-analysis.js";
-import { loadMediaWorkerConfig } from "./infrastructure/config.js";
+import { jobScratchRoot, loadMediaWorkerConfig } from "./infrastructure/config.js";
+import { removeStaleJobScratch } from "./infrastructure/job-resources.js";
 import { mediaAdapterPackage } from "./infrastructure/marker.js";
 
 export function main(): void {
@@ -24,6 +25,9 @@ export function main(): void {
     ready: () => postgresAndRedisReady(pool, config.redisUrl),
   });
   logger.info({ component: mediaAdapterPackage }, "service.started");
+  removeStaleJobScratch(jobScratchRoot()).catch(() => {
+    logger.error({ errorCode: "stale_scratch_not_removed" }, "service.scratch.cleanup_failed");
+  });
   const shutdown = new AbortController();
   const consuming = consumeMediaJobs(
     pool,

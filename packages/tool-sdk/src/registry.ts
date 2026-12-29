@@ -16,7 +16,12 @@ import { levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { type ReviewExemption } from "./unreviewed-tools.js";
 
 export type ToolPermission =
-  "project.read" | "timeline.propose" | "asset.read" | "analysis.read" | "render.create";
+  | "project.read"
+  | "timeline.propose"
+  | "asset.read"
+  | "analysis.read"
+  | "render.create"
+  | "memory.write";
 export type ToolCapability = "editing" | "render" | "audio" | "vision" | "transcription";
 export interface ToolManifest {
   readonly schemaVersion: 1;
@@ -97,6 +102,7 @@ const permissions: readonly string[] = [
   "asset.read",
   "analysis.read",
   "render.create",
+  "memory.write",
 ];
 const capabilities: readonly string[] = ["editing", "render", "audio", "vision", "transcription"];
 const functionName = (m: Pick<ToolManifest, "name" | "version">): string =>

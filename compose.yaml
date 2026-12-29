@@ -39,9 +39,12 @@ x-ai-environment: &ai-environment
   <<: [*object-storage, *analysis-environment]
   EDITAGENT_AI_DEVICE: cpu
 
+# Worker isolation (US-422): docs/security/worker-isolation.md. Every worker has the same
+# baseline, checked by tests/architecture/worker-isolation.test.mjs. Media, render and AI
+# workers sit only on internal networks, which have no route to the internet.
 services:
   postgres:
-    networks: [default, render_control]
+    networks: [default, render_control, media_control, analysis_control]
     build:
       context: .
       dockerfile: infra/postgres/Dockerfile
@@ -64,7 +67,7 @@ services:
     restart: unless-stopped
 
   redis:
-    networks: [default, render_control]
+    networks: [default, render_control, media_control, analysis_control]
     build:
       context: .
       dockerfile: infra/redis/Dockerfile
@@ -225,6 +228,8 @@ services:
         ipv4_address: 172.30.210.13
       default: {}
       render_control: {}
+      media_control: {}
+      analysis_control: {}
     ports:
       - "127.0.0.1:${S3_PORT:-${MINIO_PORT:-9000}}:8333"
     volumes:
@@ -327,6 +332,19 @@ services:
       dockerfile: workers/agent-worker/Dockerfile
     image: editagent-agent-worker:local
     container_name: editagent-agent-worker
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    # The only worker with internet access: a planner calls its LLM provider.
+    networks: [default]
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
@@ -357,9 +375,29 @@ services:
       dockerfile: workers/media-worker/Dockerfile
     image: editagent-media-worker:local
     container_name: editagent-media-worker
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 2
+    mem_limit: 4g
+    memswap_limit: 4g
+    pids_limit: 256
+    ulimits:
+      # Above the largest derivative of an accepted source (10.3 GiB).
+      fsize: 12884901888
+      nofile: 1024
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    networks: [media_control]
+    volumes:
+      - media-scratch:/media-scratch
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
+      # Sources may be 4 GiB, so scratch is on disk. The worker limits it per job.
+      PROBE_TMPDIR: /media-scratch
       <<: [*object-storage, *analysis-environment]
     depends_on:
       postgres:
@@ -487,6 +525,8 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=128m,mode=1777
     container_name: editagent-ai-worker
+    # The ASR and VAD models are part of the image; nothing is downloaded at run time.
+    networks: [analysis_control]
     environment: *ai-environment
     depends_on:
       postgres:
@@ -521,6 +561,7 @@ services:
       args:
         ASR_MODEL: ${EDITAGENT_ASR_MODEL:-small}
     container_name: editagent-ai-worker-gpu
+    networks: [analysis_control]
     user: "10001:10001"
     init: true
     read_only: true
@@ -567,6 +608,12 @@ networks:
   render_control:
     internal: true
     driver: bridge
+  media_control:
+    internal: true
+    driver: bridge
+  analysis_control:
+    internal: true
+    driver: bridge
   storage_internal:
     internal: true
     driver: bridge
@@ -590,6 +637,8 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: size=8388608,uid=10001,gid=10001,mode=0700,nosuid,nodev,noexec
+  # One worker container only: it removes the scratch of jobs whose process is gone.
+  media-scratch:
   postgres-data:
   redis-data:
   # Historical MinIO bytes. No service mounts this volume. Do not remove it

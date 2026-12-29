@@ -4,7 +4,7 @@ import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { SilenceReviewConflict } from "../application/silence-review.js";
 import { TimelineHistoryConflict } from "../application/timeline-versions.js";
-import { RenderUnavailable } from "../application/timeline-exports.js";
+import { ContactSheetsConflict, RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
 import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
@@ -93,7 +93,8 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     }
     if (
       exception instanceof SilenceReviewConflict ||
-      exception instanceof TimelineHistoryConflict
+      exception instanceof TimelineHistoryConflict ||
+      exception instanceof ContactSheetsConflict
     ) {
       const { code, message } = exception;
       response.status(409).json({ statusCode: 409, code, message });

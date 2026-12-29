@@ -47,6 +47,17 @@ export interface IRenderStrategy {
     progress: (value: RenderProgress) => void,
   ): Promise<RenderArtifact>;
 }
+/** A validated and stored render whose local file still exists. */
+export interface FinishedRender {
+  readonly jobId: string;
+  readonly input: RenderInput;
+  readonly artifact: RenderArtifact;
+  readonly file: string;
+}
+export interface IFinishedRenders {
+  /** May move the file away, before the renderer deletes its workspace. Never fails the render. */
+  keep(render: FinishedRender): Promise<void>;
+}
 
 export type ComponentBinding =
   | { readonly componentId: string; readonly type: "solid-v1"; readonly props: { color: string } }

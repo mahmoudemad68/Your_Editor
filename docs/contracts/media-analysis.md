@@ -235,8 +235,8 @@ and reader content hashes are regression-tested against merged PR #40.
 
 ## Recorded document hash
 
-Captions, silence reviews and agent runs pin the SHA-256 of the canonical JSON of the whole stored
-document. That hash takes more than 100 ms for a 30 minute analysis, so it is computed once.
+Captions, silence reviews, music ducking and agent runs pin the SHA-256 of the canonical JSON of the
+whole stored document. That hash takes more than 100 ms for a 30 minute analysis, so it is computed once.
 `media_analyses` has two columns for it (migration `0033`):
 
 | Column                 | Content                                                 | Set by                                           |
