@@ -289,6 +289,48 @@ test("admission binds the charge, fingerprint, queue and timeout before the Job 
     assert.deepEqual(queued[0]!.payload, { schemaVersion: 1, executionId });
   }
 });
+test("a stop settles an attempt that turns Retrying after the first fence, without its queue", async () => {
+  const s = await setup(refuse);
+  // The worker still runs when the stop fences. The Job timeout then beats the tool's own deadline
+  // error, so the attempt settles as Retrying. The paused queue never redelivers it.
+  let status = "Running";
+  let reads = 0; // since the first fence
+  const fencedFrom: string[] = [];
+  s.calls.fence = async () => {
+    fencedFrom.push(status);
+    // The same guard as the SQL fence: a Running attempt is never cancelled under its worker.
+    if (status === "Queued" || status === "Retrying") status = "Cancelled";
+  };
+  const dispatcher = new QueueToolDispatcher(
+    {
+      findById: async () => {
+        if (fencedFrom.length === 1 && ++reads === 2) {
+          s.calls.status = "succeeded";
+          status = "Retrying";
+        }
+        return { id: executionId, status };
+      },
+    } as unknown as JobRepository,
+    { enqueue: async () => undefined, cancel: () => new Promise(() => undefined) },
+    s.calls,
+    s.audit,
+  );
+  const run = await dispatcher.start(s.tool, call.input, {
+    executionId,
+    callerId: call.callerId,
+    projectId: call.projectId,
+    resource: call.resource,
+    signal: new AbortController().signal,
+    progress: async () => undefined,
+  });
+  run.result.catch(() => undefined);
+  const begin = performance.now();
+  await run.cancel();
+  // Without a second fence the stop polls for 5000ms and then reports cleanup_unconfirmed.
+  assert.ok(performance.now() - begin < 1000);
+  assert.equal(status, "Cancelled");
+  assert.deepEqual(fencedFrom, ["Running", "Retrying"]);
+});
 type Setup = Awaited<ReturnType<typeof setup>>;
 /** A fresh coordinator that finds this execution's terminal Job after the admitting one died. */
 async function reconcile(
