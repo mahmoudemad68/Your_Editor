@@ -192,6 +192,7 @@ test("tools are defined and registered only in reviewed files", () => {
   // A new entry is a new agent capability. Review it against
   // docs/security/agent-security-model.md and REVIEWED_TOOLS before adding it here.
   assert.deepEqual(byFile(production, toolClasses), {
+    "packages/tool-sdk/src/asset-search-tool.ts": ["SearchAssetsTool"],
     "packages/tool-sdk/src/audio-tools.ts": ["AudioTool"],
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
@@ -210,6 +211,7 @@ test("tools are defined and registered only in reviewed files", () => {
     "apps/web/src/composition/job-proxy.ts": ["jobStreamRegistry.register"],
     "packages/shared/src/tracing.ts": ["provider.register"],
     // Tool registries.
+    "packages/tool-sdk/src/asset-search-tool.ts": ["registry.register"],
     "packages/tool-sdk/src/audio-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
