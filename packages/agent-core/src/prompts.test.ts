@@ -195,7 +195,7 @@ test("US-410: each level has its own variant of every run prompt, and it differs
     ["highlight-score", "1.0.0", ["conservative", "creative"]],
     ["revise-timeline", "1.0.0", ["conservative", "creative"]],
     // A Conservative short-form run stops before it needs a prompt.
-    ["short-form", "1.0.0", ["creative"]],
+    ["short-form", "1.1.0", ["creative"]],
   ] as const) {
     assert.deepEqual(creativityPrompt({ id, version }, "balanced"), { id, version });
     for (const level of levels) {

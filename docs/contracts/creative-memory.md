@@ -82,7 +82,14 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 The tolerances are a choice and were not measured with viewers. 0.05 is 5% of the frame size: 1.2 and 1.25 count as the same zoom, 1.2 and 1.3 do not. 1 dB is about the smallest change of level that most people notice. Colors, sizes, fonts and ratios are chosen from exact values, so any difference is one that somebody can see or that comes from another choice.
 
-The agent gets `memory_deviation:<field>` in its feedback and finds the remembered value in its context. The feedback has no value in it. The worker logs `agent.memory.deviation` with both values, which are closed style values.
+The warning has two readers:
+
+- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not. An answer that is not valid leaves the first reading in place.
+- **The log, when the call runs.** The worker logs `agent.memory.deviation` with both values, which are closed style values. In a run whose model still decides after the call, the feedback of its next message has `memory_deviation:<field>`.
+
+The second reading is a model call like any other: it counts against the calls, tokens and cost of the run. It takes the one call that a run keeps for a repair, so it is left out when an invalid reply has already used that call. Then only the log has the warning. The same goes for a value that a person saves while the run is working, because the warning compares with the frozen context.
+
+A [revision](agent-planning.md) gets no second reading. Its request is one explicit instruction for one change, and that comes before the memory. The log still has the deviation.
 
 Only the agent composition gives the executor a memory to compare with. A person who edits by hand gets no warning.
 
@@ -98,7 +105,7 @@ A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered
 
 The video still follows the request. Only the memory keeps the older value, until a person changes it in the settings.
 
-The model reads the request without the memory, and no run kind offers it the memory tool. Trusted code makes these two calls.
+The model reads the request without the memory, apart from the [warning](#deviations), and no run kind offers it the memory tool. Trusted code makes these two calls.
 
 ## Limits
 

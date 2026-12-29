@@ -59,6 +59,7 @@ import {
   shortFormHighlights,
   shortFormReadingRequest,
   shortFormStepInput,
+  shortFormWarnings,
   validateShortFormReading,
   validateShortFormResult,
   ShortFormRefused,
@@ -509,22 +510,38 @@ export async function runControlledAgentLoop(
     const skipStage = async (skipped: SkippedStage) => {
       if (await runs.recordSkippedStage(lease, skipped)) reportSkip(skipped);
     };
-    /** The model reads the request; the plan that follows from it is built here. */
+    /** The model reads the request; the plan that follows from it is built here. When that plan
+     * leaves the remembered style, the model gets the warning and reads the request once more
+     * before anything is edited. Its second reading counts, whether it changed or not. */
     const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
+      let first: EditPlanV1_3 | null = null;
       for (;;) {
         const value = await call(
           "structured",
-          shortFormReadingRequest(c, presets, feedback, instructions, run.deadlineAtMs),
+          shortFormReadingRequest(
+            c,
+            presets,
+            feedback,
+            instructions,
+            run.deadlineAtMs,
+            first ? shortFormWarnings(first, context) : [],
+          ),
           (reply) => validateShortFormReading(reply.structured, presets),
         );
         if (value === null) {
+          // An unusable answer to the warning does not undo a valid reading.
+          if (first) return first;
           feedback.push("reading_validation_failed");
           await runs.planningFeedback(lease);
           continue;
         }
         const reading: ShortFormReading = validateShortFormReading(value, presets);
         try {
-          return planShortForm(reading, presets, original, context, deps.registry, c);
+          const next = planShortForm(reading, presets, original, context, deps.registry, c);
+          // The configuration keeps one call for a repair. The warning takes it, so it is left out
+          // when an unusable reply has used that call.
+          if (first || feedback.length || !shortFormWarnings(next, context).length) return next;
+          first = next;
         } catch (error) {
           if (error instanceof ShortFormRefused)
             deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...error.refusal });

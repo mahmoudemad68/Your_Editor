@@ -118,13 +118,14 @@ Each level also has its own prompt, under the same version as the base prompt:
 | `agent-plan@1.0.0`      | `agent-plan-conservative@1.0.0`      | The base prompt | `agent-plan-creative@1.0.0`      |
 | `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
 | `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
-| `short-form@1.0.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.0.0`      |
+| `short-form@1.1.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.1.0`      |
 | `revise-timeline@1.0.0` | `revise-timeline-conservative@1.0.0` | The base prompt | `revise-timeline-creative@1.0.0` |
 
 A variant is the text of the base prompt plus the rules of its level, and it accepts only that
 level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
 part of the frozen context, so a Conservative or Creative run whose context was frozen before this
-change stops with `PLAN_INVALID` when it is resumed.
+change stops with `PLAN_INVALID` when it is resumed. The same happens to a short-form run whose context
+was frozen with version 1.0.0, which did not know the warnings of the creative memory.
 
 ### Range removal (US-309)
 
@@ -335,10 +336,12 @@ and the safe-zone guides of the editor from the same file.
    `highlights`, `reframe` and `render`. `remove_ranges`, `timed_captions` and `creative_memory`
    are optional. The last one lets the run [record its style](creative-memory.md#short-form-runs).
    The timeline has to hold one plain video clip without captions, a crop path or a zoom.
-2. The model reads the request once and returns a platform ID from the presets or null, a
+2. The model reads the request and returns a platform ID from the presets or null, a
    whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
    message holds the request, the preferences and the preset names. It does not hold the
    transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
+   When the reading leads to another ratio than the project remembers, the model gets a
+   [warning](creative-memory.md#deviations) and reads the request once more.
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
