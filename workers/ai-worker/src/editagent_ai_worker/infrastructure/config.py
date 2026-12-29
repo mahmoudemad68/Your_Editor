@@ -11,7 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, PostgresDsn, RedisDsn, ValidationError
+from pydantic import AnyHttpUrl, Field, PostgresDsn, RedisDsn, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -155,6 +155,46 @@ class AiWorkerSettings(BaseSettings):
     editagent_ai_device: Literal["cpu", "cuda"] = "cpu"
 
 
+class TelemetrySettings(BaseSettings):
+    """The standard OpenTelemetry variables this worker supports. All of them are optional."""
+
+    model_config = SettingsConfigDict(extra="ignore", env_file=None, env_ignore_empty=True)
+
+    otel_sdk_disabled: bool = False
+    otel_service_name: str = Field(
+        default="ai-worker", pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    )
+    otel_exporter_otlp_endpoint: AnyHttpUrl | None = None
+    otel_exporter_prometheus_host: str = "127.0.0.1"
+    otel_exporter_prometheus_port: int | None = Field(default=None, ge=1, le=65535)
+
+    @field_validator("otel_exporter_otlp_endpoint")
+    @classmethod
+    def _base_url_only(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None and (value.username or value.password or value.query):
+            raise ValueError("must not hold credentials or a query")
+        return value
+
+    @property
+    def service_name(self) -> str:
+        return self.otel_service_name
+
+    @property
+    def traces_url(self) -> str | None:
+        endpoint = self.otel_exporter_otlp_endpoint
+        if endpoint is None or self.otel_sdk_disabled:
+            return None
+        return str(endpoint).rstrip("/") + "/v1/traces"
+
+    @property
+    def metrics_host(self) -> str:
+        return self.otel_exporter_prometheus_host
+
+    @property
+    def metrics_port(self) -> int | None:
+        return None if self.otel_sdk_disabled else self.otel_exporter_prometheus_port
+
+
 _FIELD_ENV = {
     "database_url": "DATABASE_URL",
     "redis_url": "REDIS_URL",
@@ -209,3 +249,14 @@ def load_ai_worker_settings() -> AiWorkerSettings:
         return AiWorkerSettings()
     except ValidationError as exc:
         raise ConfigurationError(_format_validation_error(exc)) from exc
+
+
+def load_telemetry_settings() -> TelemetrySettings:
+    try:
+        return TelemetrySettings()
+    except ValidationError as exc:
+        # The rejected value can hold a credential, so only the variables are named.
+        names = sorted({str(error["loc"][0]).upper() for error in exc.errors() if error["loc"]})
+        raise ConfigurationError(
+            f"AI worker telemetry configuration error: {', '.join(names)}."
+        ) from None

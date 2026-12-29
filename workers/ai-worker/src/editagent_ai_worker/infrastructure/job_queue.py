@@ -27,6 +27,13 @@ from editagent_ai_worker.infrastructure.analysis_workspace import create_workspa
 from editagent_ai_worker.infrastructure.config import analysis_child_environment
 from editagent_ai_worker.infrastructure.job_envelope import load_job_envelope_schema
 from editagent_ai_worker.infrastructure.job_history import JobHistory
+from editagent_ai_worker.infrastructure.job_telemetry import (
+    ObservedJob,
+    current_job_failed,
+    observe_job,
+    record_error,
+)
+from editagent_ai_worker.infrastructure.trace_context import with_accepted_trace_context
 
 
 class QueueProtocolError(RuntimeError):
@@ -96,25 +103,15 @@ class BullMqConsumer:
                         self._history.validate_analysis, envelope
                     )
             except (ValidationError, QueueProtocolError, ValueError):
+                record_error("job.envelope", "InvalidJobEnvelope")
                 await self._settle_invalid(job, token, job_id)
                 return {"result": "failed", "jobId": job_id, "status": "Failed"}
-            if await self._lost(renew_task):
-                return {"result": "lock-lost", "jobId": job_id}
-            phase = await asyncio.to_thread(self._history.read_status, job_id)
-            if phase in {"Completed", "Cancelled", "Failed"}:
-                await self._ack_terminal(job, token, job_id, phase)
-                return {"result": phase.lower(), "jobId": job_id, "status": phase}
-            started, attempt_number = await asyncio.to_thread(self._history.begin, job_id, envelope)
-            if await self._lost(renew_task):
-                return {"result": "lock-lost", "jobId": job_id}
-            if started == "exhausted":
-                if await self._owns(job_id, token):
-                    await job.moveToFailed(UnrecoverableError("worker failed"), token, False)
-                return {"result": "failed", "jobId": job_id, "status": "Failed"}
-            envelope["attempt"] = attempt_number
-            return await self._run_guarded(
-                job, token, job_id, envelope, renew_task, durable_deadline_ms
-            )
+            with observe_job(envelope) as observed:
+                result = await self._consume_reserved(
+                    job, token, job_id, envelope, renew_task, durable_deadline_ms, observed
+                )
+                observed.settled(str(result["result"]))
+                return result
         finally:
             if not renew_task.done():
                 renew_task.cancel()
@@ -122,6 +119,36 @@ class BullMqConsumer:
                     await renew_task
             _retrieve(renew_task)
             await self._stop_processes()
+
+    async def _consume_reserved(
+        self,
+        job: Any,
+        token: str,
+        job_id: str,
+        envelope: dict[str, Any],
+        renew_task: asyncio.Task[None],
+        durable_deadline_ms: int | None,
+        observed: ObservedJob,
+    ) -> dict[str, Any]:
+        if await self._lost(renew_task):
+            return {"result": "lock-lost", "jobId": job_id}
+        phase = await asyncio.to_thread(self._history.read_status, job_id)
+        if phase in {"Completed", "Cancelled", "Failed"}:
+            await self._ack_terminal(job, token, job_id, phase)
+            return {"result": phase.lower(), "jobId": job_id, "status": phase}
+        started, attempt_number = await asyncio.to_thread(self._history.begin, job_id, envelope)
+        if await self._lost(renew_task):
+            return {"result": "lock-lost", "jobId": job_id}
+        if started == "exhausted":
+            observed.exhausted()
+            if await self._owns(job_id, token):
+                await job.moveToFailed(UnrecoverableError("worker failed"), token, False)
+            return {"result": "failed", "jobId": job_id, "status": "Failed"}
+        envelope["attempt"] = attempt_number
+        observed.started()
+        return await self._run_guarded(
+            job, token, job_id, envelope, renew_task, durable_deadline_ms
+        )
 
     async def _run_guarded(
         self,
@@ -199,6 +226,8 @@ class BullMqConsumer:
                 await self._ack_terminal(job, token, job_id, phase)
                 return {"result": phase.lower(), "jobId": job_id, "status": phase}
             return {"result": "fenced", "jobId": job_id, "status": phase}
+        if phase in {"Retrying", "Failed"}:
+            current_job_failed("timeout" if reason == "timed out" else "job_failed")
         if phase == "Retrying":
             await job.moveToFailed(RuntimeError(reason), token, False)
         elif phase == "Failed":
@@ -294,7 +323,8 @@ class BullMqConsumer:
         if self._handler is not None:
             try:
                 return await self._handler(envelope, self._processes)
-            except Exception:
+            except Exception as error:
+                current_job_failed(type(error).__name__, error)
                 # Handler cleanup/staging infrastructure failures must not bypass
                 # durable settlement or expose adapter details. A committed
                 # receipt is safely reused by a subsequent fenced attempt.
@@ -356,7 +386,7 @@ class BullMqConsumer:
 def _envelope(data: Any, attempts_started: int) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise QueueProtocolError("BullMQ job data must be a JSON object")
-    document = dict(data)
+    document = with_accepted_trace_context(data)
     stored_attempt = int(document.get("attempt", 1))
     document["attempt"] = attempts_started if attempts_started > 0 else stored_attempt
     jsonschema.validate(document, load_job_envelope_schema())

@@ -15,18 +15,20 @@ from editagent_ai_worker.infrastructure.config import (
     ConfigurationError,
     configure_asr_native_environment,
     load_ai_worker_settings,
+    load_telemetry_settings,
 )
 from editagent_ai_worker.infrastructure.health_server import start_health_server
 from editagent_ai_worker.infrastructure.lifecycle import READY_FILE_PATH
 from editagent_ai_worker.infrastructure.logging import configure_logging
 from editagent_ai_worker.infrastructure.readiness import dependencies_ready, storage_ready
-from editagent_ai_worker.infrastructure.tracing import start_noop_tracing
+from editagent_ai_worker.infrastructure.tracing import start_telemetry
 from editagent_ai_worker.infrastructure.vad_config import load_vad_settings
 
 
 def main() -> None:
     try:
         settings = load_ai_worker_settings()
+        telemetry = load_telemetry_settings()
         configure_asr_native_environment()
         # Reject missing deployment configuration before importing native runtimes.
         from editagent_ai_worker.composition.vad import build_voice_activity_detector
@@ -44,7 +46,7 @@ def main() -> None:
             file=sys.stderr,
         )
         raise SystemExit(1) from exc
-    start_noop_tracing("ai-worker")
+    stop_telemetry = start_telemetry(telemetry)
     health = start_health_server(
         ready=lambda: (
             READY_FILE_PATH.is_file()
@@ -91,7 +93,10 @@ def main() -> None:
             health.shutdown()
             health.server_close()
 
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    finally:
+        stop_telemetry()
 
 
 if __name__ == "__main__":
