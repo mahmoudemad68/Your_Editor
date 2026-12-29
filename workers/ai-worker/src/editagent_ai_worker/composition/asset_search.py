@@ -21,6 +21,8 @@ QUERY_QUEUE = "asset-embed-query-v1"
 IDLE_SECONDS = 0.1
 SWEEP_SECONDS = 5.0
 RETRY_SECONDS = 2.0
+# With QUERY_LIFETIME_MS, this keeps the ten minutes of docs/contracts/asset-registry.md.
+PRUNE_SECONDS = 10.0
 
 
 class AssetSweep:
@@ -36,7 +38,6 @@ class AssetSweep:
         """False when there is nothing left to do."""
         asset = next_asset(self._store, self._embedder, self._failed)
         if asset is None:
-            self._store.delete_expired_queries()
             return False
         try:
             embed_asset(self._store, self._embedder, asset)
@@ -83,10 +84,17 @@ async def serve_asset_search(
         if not found:
             await _pause(stop, SWEEP_SECONDS)
 
+    async def expire() -> None:
+        # The text of a person is not kept, however much there is to index. So this has its own
+        # loop, and it does not wait for an inference.
+        await asyncio.to_thread(store.delete_expired_queries)
+        await _pause(stop, PRUNE_SECONDS)
+
     try:
         async with asyncio.TaskGroup() as group:
             group.create_task(_repeat(answer, stop))
             group.create_task(_repeat(index, stop))
+            group.create_task(_repeat(expire, stop))
     finally:
         await consumer.close()
 

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import socket
+import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import numpy as np
 import psycopg
@@ -13,7 +17,8 @@ import pytest
 from structlog.testing import capture_logs
 
 from editagent_ai_worker.application.asset_search import embed_query
-from editagent_ai_worker.composition.asset_search import AssetSweep
+from editagent_ai_worker.composition import asset_search
+from editagent_ai_worker.composition.asset_search import AssetSweep, serve_asset_search
 from editagent_ai_worker.domain.asset_search import (
     FRAME_BYTES,
     FRAME_SIDE,
@@ -23,6 +28,7 @@ from editagent_ai_worker.domain.asset_search import (
     Vector,
     asset_text,
 )
+from editagent_ai_worker.infrastructure.asset_search_store import QUERY_LIFETIME_MS
 from editagent_ai_worker.infrastructure.embedding_model import (
     PICTURE_MODEL,
     TEXT_MODEL,
@@ -130,12 +136,10 @@ def test_asset_text_states_the_category_and_reads_tags_as_words() -> None:
     assert asset_text(asset("Fog")) == "Video background: Fog."
 
 
-def test_sweep_computes_only_what_an_asset_lacks_and_then_cleans_up() -> None:
+def test_sweep_computes_only_what_an_asset_lacks() -> None:
     store = Store([asset("both", picture=True), asset("picture", text=False, picture=True)])
     sweep = AssetSweep(store, Embedder())
-    assert [sweep.step(), sweep.step(), store.cleanups] == [True, True, 0]
-    assert sweep.step() is False
-    assert store.cleanups == 1
+    assert [sweep.step(), sweep.step(), sweep.step()] == [True, True, False]
     assert store.saved == [
         ("text", "both", TEXT, [1.0]),
         ("picture", "both", PICTURE, [3.0]),
@@ -181,6 +185,105 @@ def test_a_query_gets_a_picture_vector_only_when_its_category_has_pictures() -> 
         ("query", "music", (TEXT, [1.0]), None),
     ]
     assert embedder.calls == [("text", "sea"), ("picture_query", "sea"), ("text", "calm")]
+
+
+class Backlog(Store):
+    """Always has another asset to index, so the sweep is never idle."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.numbers = itertools.count()
+        self.outages = 0
+
+    def next_asset(
+        self, text: EmbeddingModel, picture: EmbeddingModel, skip: Sequence[str]
+    ) -> PendingAsset | None:
+        return asset(str(next(self.numbers)))
+
+    def delete_expired_queries(self) -> None:
+        if self.outages > 0:
+            self.outages -= 1
+            raise psycopg.OperationalError("connection details")
+        super().delete_expired_queries()
+
+    def validate_query_job(self, envelope: dict[str, Any]) -> None:
+        raise AssertionError("There is no job")
+
+
+class NoJobs:
+    def __init__(self, *_args: object) -> None: ...
+
+    async def consume_one(self) -> dict[str, str]:
+        return {"result": "idle"}
+
+    async def close(self) -> None: ...
+
+
+async def serve_until(
+    monkeypatch: pytest.MonkeyPatch, store: Backlog, embedder: Embedder, done: Callable[[], bool]
+) -> bool:
+    """Runs the loops of the worker with a backlog that never ends."""
+    monkeypatch.setattr(asset_search, "PostgresAssetSearchStore", lambda _url: store)
+    monkeypatch.setattr(asset_search, "OnnxAssetEmbedder", lambda _models: embedder)
+    monkeypatch.setattr(asset_search, "BullMqConsumer", NoJobs)
+    monkeypatch.setattr(asset_search, "PRUNE_SECONDS", 0.02)
+    monkeypatch.setattr(asset_search, "RETRY_SECONDS", 0.02)
+    stop = asyncio.Event()
+    serving = asyncio.create_task(serve_asset_search("redis", "postgres", Path("models"), stop))
+    deadline = time.monotonic() + 10
+    while not done() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+    reached = done()
+    stop.set()
+    if isinstance(embedder, StuckEmbedder):
+        embedder.release.set()
+    await serving
+    return reached
+
+
+class StuckEmbedder(Embedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def text(self, value: str) -> Vector:
+        self.release.wait(30)
+        return super().text(value)
+
+
+def test_qa_412_1_queries_expire_while_the_backlog_never_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = Backlog()
+    assert asyncio.run(
+        serve_until(
+            monkeypatch, store, Embedder(), lambda: store.cleanups >= 3 and len(store.saved) >= 3
+        )
+    )
+
+
+def test_qa_412_1_queries_expire_while_one_inference_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Backlog()
+    assert asyncio.run(
+        serve_until(monkeypatch, store, StuckEmbedder(), lambda: store.cleanups >= 3)
+    )
+
+
+def test_qa_412_1_an_outage_does_not_end_the_expiry(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = Backlog()
+    store.outages = 2
+    with capture_logs() as logs:
+        assert asyncio.run(serve_until(monkeypatch, store, Embedder(), lambda: store.cleanups >= 1))
+    assert [log["errorCode"] for log in logs] == ["OperationalError"] * 2
+    assert "connection details" not in str(logs)
+
+
+def test_qa_412_1_the_schedule_keeps_the_documented_ten_minutes() -> None:
+    # Room for one failed attempt: 3 s to connect, 3 s for the statement, and the pause after it.
+    worst = (
+        QUERY_LIFETIME_MS / 1000 + asset_search.PRUNE_SECONDS + 2 * 6 + asset_search.RETRY_SECONDS
+    )
+    assert worst <= 600
 
 
 # The real models, from the build step of this package.

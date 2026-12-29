@@ -185,8 +185,13 @@ table and are not used.
 1. The tool stores the text in `asset_search_queries` and queues the job `asset.embed-query.v1` on
    `asset-embed-query-v1`. The job has the id of the row and no text, because jobs are kept.
 2. The AI worker replaces the text with its vectors.
-3. The tool ranks the assets in one SQL query and deletes the row. The worker deletes rows that a
-   stopped process left behind after ten minutes.
+3. The tool ranks the assets in one SQL query and deletes the row.
+
+A process that stops in the middle can leave its row behind, with the text if it is not embedded yet.
+The worker deletes such a row within ten minutes after the search began. It looks every ten seconds
+for rows older than nine minutes. This has its own loop, so assets that wait for a vector do not delay
+it. While no AI worker runs or the database is away, nothing deletes the row. The worker does it as
+soon as both are back.
 
 The tool gives up after 20 seconds. The first search of a worker is slower because it loads the
 models, which then take about 900 MB of memory.

@@ -16,8 +16,9 @@ from editagent_ai_worker.domain.asset_search import (
 )
 
 QUERY_JOB_TYPE = "asset.embed-query.v1"
-# Much longer than the time limit of a search, so a query in use is never deleted.
-QUERY_LIFETIME_MS = 600_000
+# Much longer than the time limit of a search, so a query in use is never deleted. One minute less
+# than the documented ten, for the time until the next look and for a look that fails.
+QUERY_LIFETIME_MS = 540_000
 
 _NEXT_ASSET = """
 SELECT * FROM (
