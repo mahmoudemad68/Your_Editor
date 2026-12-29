@@ -1,4 +1,4 @@
-/** Harness of the US-307 and US-308 scenario tests. The real loop, context builder, plan and score validators, run guard,
+/** Harness of the US-307, US-308 and US-415 scenario tests. The real loop, context builder, plan and score validators, run guard,
  * highlight tool and executor run against in-memory ports. Replies come from a synthetic
  * cassette through ReplayProvider. No provider is called and no reply was recorded from one. */
 import {
@@ -15,6 +15,7 @@ import {
   type EditPlan,
   type LoopConfigurationV1_1,
   type LoopConfigurationV1_3,
+  type LoopConfigurationV1_4,
   type ModelAuditV1,
   type PlatformPreset,
   type RunRefusal,
@@ -26,12 +27,15 @@ import {
   ToolExecutor,
   ToolRegistry,
   contentHash,
+  registerAudioTools,
   registerCaptionTools,
   registerEditingTools,
   registerHighlightTools,
+  registerMemoryTool,
   registerReframeTool,
   type CaptionEvidenceReader,
   type ExecutionRecord,
+  type MemoryDeviation,
   type ToolAuditRepository,
   type ToolAuthority,
   type ToolRejection,
@@ -43,6 +47,7 @@ import type { AgentRenderPort } from "../planning.js";
 import type { PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
 import { AgentError } from "../contracts.js";
+import type { RevisionRefusal } from "../revision.js";
 import type { ShortFormRefusal, ShortFormSkip, StepAttempt } from "../short-form.js";
 import {
   requestHash,
@@ -51,6 +56,7 @@ import {
   type ProviderCapabilities,
 } from "../provider.js";
 import { checkedStepCommands } from "../step-commands.js";
+import { StyleMemory } from "./style-memory.test.js";
 
 export const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 export const [timelineId, project, asset, track, clip, run, owner, renderJob] = [
@@ -100,6 +106,16 @@ function transcript(script: readonly Line[]) {
     };
   });
   return { segments, durationUs: String(Math.ceil(at / 40_000) * 40_000) };
+}
+/** A transcript record as the analysis stores it, with its spaces. */
+export type SpokenRecord = readonly [text: string, startUs: number, endUs: number];
+/** The worker stores each record as a segment of its own. */
+function recordedTranscript(records: readonly SpokenRecord[]) {
+  const segments = records.map(([text, start, end], n) => {
+    const word = { text, startUs: String(start), endUs: String(end) };
+    return { id: `word-${n}`, ...word, words: [word] };
+  });
+  return { segments, durationUs: String(Math.ceil(records.at(-1)![2] / 40_000 + 10) * 40_000) };
 }
 export const target = 20_000_000;
 export const configuration: LoopConfigurationV1_1 = {
@@ -152,6 +168,8 @@ export interface Unit {
 }
 export interface Options {
   readonly script?: readonly Line[];
+  /** The exact records of the transcript, in place of those that are made from `script`. */
+  readonly records?: readonly SpokenRecord[];
   readonly config?: Partial<LoopConfigurationV1_1>;
   /** What a hijacked model says instead of the cassette. */
   readonly plan?: (honest: EditPlanV1_1) => unknown;
@@ -174,6 +192,13 @@ export interface Options {
     readonly presets?: readonly PlatformPreset[];
     readonly tools?: readonly string[];
   };
+  /** Runs the US-415 loop instead, on the timeline that `prepare` makes of the usual one. `reading`
+   * is the reply to each reading request. */
+  readonly revision?: {
+    readonly config: LoopConfigurationV1_4;
+    readonly reading: (call: number) => unknown;
+    readonly prepare?: (timeline: Timeline) => Timeline;
+  };
   /** Measured silence of the source, by the qualified analyzer. Without it there is no audio
    * section, so nothing can be cut out of the speech. */
   readonly silence?: readonly { readonly startUs: string; readonly endUs: string }[];
@@ -183,6 +208,8 @@ export interface Options {
   /** The render never finishes, or finishes after this many polls. */
   readonly renderPolls?: number;
   readonly renderBudgetMs?: number;
+  /** The style memory of the project (US-409). */
+  readonly memory?: StyleMemory;
   /** Runs once, during the render wait. */
   readonly duringRender?: (saved: Saved) => void;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
@@ -208,8 +235,11 @@ export const persisted = () => ({
 export type Saved = ReturnType<typeof persisted>;
 export function world(options: Options = {}, saved = persisted()) {
   const script = options.script ?? lines,
-    { segments, durationUs } = transcript(script),
-    config = options.shortForm?.config ?? { ...configuration, ...options.config },
+    { segments, durationUs } = options.records
+      ? recordedTranscript(options.records)
+      : transcript(script),
+    config = options.revision?.config ??
+      options.shortForm?.config ?? { ...configuration, ...options.config },
     capabilities = { ...profile, contextWindow: options.contextWindow ?? profile.contextWindow };
   const clipSnapshot = (key: string, start: string, end: string) => ({
     id: key,
@@ -241,7 +271,7 @@ export function world(options: Options = {}, saved = persisted()) {
     },
   };
   const half = String(Math.floor(Number(durationUs) / 80_000) * 40_000);
-  const snapshot: TimelineSnapshot = {
+  const plain: TimelineSnapshot = {
     id: timelineId,
     projectId: project,
     createdAt: "1",
@@ -264,6 +294,9 @@ export function world(options: Options = {}, saved = persisted()) {
       },
     ],
   };
+  const snapshot = options.revision?.prepare
+    ? options.revision.prepare(Timeline.restore(plain)).toSnapshot()
+    : plain;
   const sha = "a".repeat(64),
     document = {
       schemaVersion: "1.2.0",
@@ -326,6 +359,7 @@ export function world(options: Options = {}, saved = persisted()) {
   let timeline = saved.progress?.timeline ?? Timeline.restore(snapshot),
     pending = "",
     planningStop: string | null = null,
+    staleSource = false,
     checkpoint = saved.progress?.checkpoint ?? 0,
     attempts = saved.progress?.attempts ?? 0,
     renderOutcome: string | null = null,
@@ -341,7 +375,9 @@ export function world(options: Options = {}, saved = persisted()) {
     rejections: ToolRejection[] = [],
     refusals: HighlightRunRefusal[] = [],
     shortFormRefusals: ShortFormRefusal[] = [],
+    revisionRefusals: RevisionRefusal[] = [],
     skips: ShortFormSkip[] = [],
+    deviations: MemoryDeviation[] = [],
     recorded: ReplayEntry[] = [],
     receipts: {
       receiptId: string;
@@ -418,6 +454,13 @@ export function world(options: Options = {}, saved = persisted()) {
       if (saved.plan.schemaVersion === "1.3.0") saved.skipped = [...saved.plan.skipped];
     },
     beginStep: async (_lease: unknown, tool: string, _version: string, input: unknown) => {
+      // The ledger's check: nobody has changed the timeline since the run began or last saved.
+      const basis = receipts.at(-1)?.resultSha256 ?? contentHash(snapshot);
+      if (!saved.progress && contentHash(timeline.toSnapshot()) !== basis) {
+        staleSource = true;
+        saved.state = "Failed";
+        return null;
+      }
       effects.stepIntents++;
       pending = tool;
       return { receiptId: id(++sequence), tool, input };
@@ -478,7 +521,8 @@ export function world(options: Options = {}, saved = persisted()) {
         call.callerId !== owner ||
         call.projectId !== project ||
         (kind === "timeline" && resource !== timelineId) ||
-        (kind === "asset" && (options.deniedAsset || resource !== asset))
+        (kind === "asset" &&
+          (options.deniedAsset || !snapshot.sources.some((s) => s.id === resource)))
       )
         throw new ToolError("denied");
     },
@@ -535,19 +579,38 @@ export function world(options: Options = {}, saved = persisted()) {
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
+  registerAudioTools(registry, authority, {
+    music: async () => {
+      throw new ToolError("invalid_subject");
+    },
+    speech: async (_project, _asset, source, documentSha) => {
+      if (source !== sha || documentSha !== contentHash(document))
+        throw new ToolError("invalid_subject");
+      return { durationUs, regions: [{ startUs: "13000", endUs: "3373000" }] };
+    },
+  });
   registerReframeTool(registry, authority, {
     read: async () => {
       throw new ToolError("invalid_subject");
     },
   });
-  const pinned = options.shortForm
-    ? (options.shortForm.tools ?? [
-        "editing.select-highlights",
+  registerMemoryTool(registry, options.memory ?? new StyleMemory());
+  if (options.memory) options.memory.timelineSha256 = () => contentHash(timeline.toSnapshot());
+  const pinned = options.revision
+    ? [
         "editing.remove-ranges",
-        "editing.reframe-video",
-        "editing.add-caption",
-      ])
-    : ["editing.select-highlights"];
+        "editing.split-video",
+        "editing.update-caption-style",
+        "editing.mix-audio",
+      ]
+    : options.shortForm
+      ? (options.shortForm.tools ?? [
+          "editing.select-highlights",
+          "editing.remove-ranges",
+          "editing.reframe-video",
+          "editing.add-caption",
+        ])
+      : ["editing.select-highlights"];
   const source: AgentContextSource = {
     withSnapshot: async (_request, read) =>
       read({
@@ -555,9 +618,17 @@ export function world(options: Options = {}, saved = persisted()) {
         projectId: project,
         timeline: snapshot,
         sourceSha256: contentHash(snapshot),
-        analyses: [{ assetId: asset, sourceSha256: sha, document }],
-        tools: pinned.map((name) => registry.lookup(name, "1.0.0").manifest),
+        analyses: snapshot.sources.map((s) =>
+          s.id === asset
+            ? { assetId: asset, sourceSha256: sha, document }
+            : { assetId: s.id, sourceSha256: "d".repeat(64), document: null },
+        ),
+        tools: pinned.map(
+          (name) =>
+            registry.lookup(name, name === "editing.mix-audio" ? "2.0.0" : "1.0.0").manifest,
+        ),
         fonts: [],
+        memory: (await options.memory?.read(project)) ?? null,
       }),
   };
   let scoreCalls = 0,
@@ -577,6 +648,8 @@ export function world(options: Options = {}, saved = persisted()) {
     let structured: unknown;
     if (message.task === "read_short_form_request") {
       structured = options.shortForm!.reading(readings++);
+    } else if (message.task === "read_revision_request") {
+      structured = options.revision!.reading(readings++);
     } else if (message.task) {
       const { units } = message.untrustedData;
       const honest = units.map((u) => {
@@ -683,7 +756,9 @@ export function world(options: Options = {}, saved = persisted()) {
     rejections,
     refusals,
     shortFormRefusals,
+    revisionRefusals,
     skips,
+    deviations,
     recorded,
     receipts,
     effects,
@@ -692,6 +767,11 @@ export function world(options: Options = {}, saved = persisted()) {
     evidenceReads: () => evidenceReads,
     outcome: () => ({ state: saved.state, planningStop }),
     timeline: () => timeline,
+    /** Somebody else saves an edit while the run is at work. */
+    editElsewhere: (command: EditCommand) => {
+      timeline = applyCommand(timeline, command).timeline;
+    },
+    stale: () => staleSource,
     attempts: () => attempts,
     /** Transcript text of the result, in output order. */
     spoken: () =>
@@ -707,13 +787,23 @@ export function world(options: Options = {}, saved = persisted()) {
           source,
           registry,
           authority,
-          executor: new ToolExecutor(registry, authority, audit),
+          executor: new ToolExecutor(
+            registry,
+            authority,
+            audit,
+            undefined,
+            4,
+            undefined,
+            options.memory,
+          ),
           model,
           render,
           onToolRejected: (r) => rejections.push(r),
           onHighlightRefused: (r) => refusals.push(r),
           onShortFormRefused: (r) => shortFormRefusals.push(r),
+          onRevisionRefused: (r) => revisionRefusals.push(r),
           onStageSkipped: (s) => skips.push(s),
+          onMemoryDeviation: (d) => deviations.push(d),
           ...(options.shortForm?.presets ? { presets: options.shortForm.presets } : {}),
           ...(options.evidence === null ? {} : { evidence }),
           ...(options.renderBudgetMs ? { renderBudgetMs: options.renderBudgetMs } : {}),

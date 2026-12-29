@@ -10,6 +10,8 @@ import {
   type ToolCall,
   type ToolAuthority,
   type ToolRejection,
+  type MemoryDeviation,
+  MEMORY_TOOL,
   type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
 import {
@@ -20,8 +22,10 @@ import {
   ProviderReceiptV1Schema,
   type EditPlan,
   type EditPlanV1_3,
+  type LoopConfigurationV1_4,
   type ModelAuditV1,
   type PlatformPreset,
+  type RevisionReading,
   type ShortFormReading,
   type ShortFormStage,
   type SkippedStage,
@@ -30,7 +34,7 @@ import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contr
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
 import { creativityPrompt, packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
-import { executeAgentTool } from "./runtime.js";
+import { executeAgentTool, recordStyleDecision } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
 import {
   decideHighlights,
@@ -59,10 +63,24 @@ import {
   validateShortFormResult,
   ShortFormRefused,
   nextShortFormStep,
-  shortFormCaptionStyle,
+  shortFormCaptions,
+  shortFormDecisions,
   type ShortFormRefusal,
   type ShortFormSkip,
 } from "./short-form.js";
+import {
+  REVISION_PROMPT,
+  RevisionRefused,
+  isRevisionRun,
+  pictureClips,
+  planRevision,
+  resumeRevision,
+  revisionReadingRequest,
+  validateRevisionReading,
+  type RevisionFacts,
+  type RevisionRefusal,
+  type RevisionTranscript,
+} from "./revision.js";
 import { proposeCleanup, type CleanupProposal } from "./cleanup.js";
 import type { PinnedTranscript } from "./export-commands.js";
 import {
@@ -109,6 +127,12 @@ export interface ControlledLoopDependencies {
   onShortFormRefused?: (refusal: ShortFormRefusal) => void;
   /** Each stage that a short-form run leaves out, with the reason. The run view holds them too. */
   onStageSkipped?: (skip: ShortFormSkip) => void;
+  /** Why a revision was refused (US-415). A code only. */
+  onRevisionRefused?: (refusal: RevisionRefusal) => void;
+  /** Where a step left the remembered style of the project. The values are closed style values. */
+  onMemoryDeviation?: (
+    deviation: MemoryDeviation & { readonly runId: string; readonly projectId: string },
+  ) => void;
   /** How long the run waits for its render, apart from the deadline of the other phases. */
   renderBudgetMs?: number;
 }
@@ -204,16 +228,19 @@ export async function runControlledAgentLoop(
       shortFormClip(original);
       if (!deps.evidence) throw new PlanningError("CAPABILITY_UNAVAILABLE");
     }
+    const revision = isRevisionRun(config) ? config : null;
     // The plan format and prompt that know range removal are used only when the run has it.
     const removesRanges =
-      !shortForm && config.requiredCapabilities.some((c) => c === "remove_ranges");
+      !shortForm && !revision && config.requiredCapabilities.some((c) => c === "remove_ranges");
     const promptPin = creativityPrompt(
       shortForm
         ? SHORT_FORM_PROMPT
-        : {
-            id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
-            version: removesRanges ? "1.1.0" : "1.0.0",
-          },
+        : revision
+          ? REVISION_PROMPT
+          : {
+              id: isHighlightRun(config) ? "highlight-score" : "agent-plan",
+              version: removesRanges ? "1.1.0" : "1.0.0",
+            },
       config.creator.creativity,
     );
     const contextRequest: ContextRequest = {
@@ -466,6 +493,8 @@ export async function runControlledAgentLoop(
         return validateHighlightPlan(value, original, context, deps.registry, config);
       if (isShortFormRun(config))
         return resumeShortForm(value, presets, original, context, deps.registry, config);
+      // A revision plan comes from a reading, never from a reply, and is checked below.
+      if (isRevisionRun(config)) throw new PlanningError("PLAN_INVALID");
       try {
         return validateEditPlan(value, original, context, deps.registry, config);
       } catch (error) {
@@ -503,17 +532,80 @@ export async function runControlledAgentLoop(
         }
       }
     };
+    /** What a reading is resolved against. Only a removal needs the words of the video. */
+    const revisionFacts = async (
+      c: LoopConfigurationV1_4,
+      reading: RevisionReading,
+    ): Promise<RevisionFacts> => {
+      const transcripts = new Map<string, RevisionTranscript>(),
+        assets = reading.intent === "remove" ? pictureClips(original).map((x) => x.sourceId!) : [],
+        { analysis } = (JSON.parse(context.serialized) as ContextFacts).untrustedData;
+      for (const assetId of new Set<string>(assets)) {
+        const transcript = analysis.find((a) => a.assetId === assetId)?.sections?.transcript;
+        if (!deps.evidence || transcript?.status !== "measured") continue;
+        const pinned = pinnedAnalysis(context, assetId);
+        try {
+          const { words } = await readTranscript(deps, guard, assetId, pinned, signal);
+          transcripts.set(assetId, {
+            ...pinned,
+            words: words.map((w) => ({
+              text: w.text,
+              startUs: BigInt(w.startUs),
+              endUs: BigInt(w.endUs),
+            })),
+          });
+        } catch (error) {
+          // Evidence that does not qualify is no evidence. A refused access stops the run.
+          if (!(error instanceof ToolError) || error.code !== "invalid_subject") throw error;
+        }
+      }
+      return { original, actorId: actor, context, registry: deps.registry, config: c, transcripts };
+    };
+    /** The model reads the request; trusted code finds the place and builds the one step. */
+    const readRevision = async (c: LoopConfigurationV1_4): Promise<EditPlan> => {
+      for (;;) {
+        const value = await call(
+          "structured",
+          revisionReadingRequest(c, feedback, instructions, run.deadlineAtMs),
+          (reply) => validateRevisionReading(reply.structured, c),
+        );
+        if (value === null) {
+          feedback.push("reading_validation_failed");
+          await runs.planningFeedback(lease);
+          continue;
+        }
+        const reading = validateRevisionReading(value, c);
+        try {
+          return planRevision(reading, await revisionFacts(c, reading));
+        } catch (error) {
+          if (error instanceof RevisionRefused) {
+            const { reason } = error;
+            deps.onRevisionRefused?.({ runId: id, projectId: run.projectId, reason });
+            // The CP2 gate reports like it does for every other plan.
+            if (reason === "silence_unqualified" || reason === "silence_evidence_unavailable")
+              reportRejection("editing.remove-ranges", "1.0.0", reason);
+          }
+          throw error;
+        }
+      }
+    };
     let plan = session.plan;
     if (!plan) {
       // A previously failed attempt contributes bounded feedback after restart;
       // raw provider responses and transcript text never become audit messages.
       for (const prior of await runs.modelCalls(lease))
         if (prior.outcome === "failed")
-          feedback.push(shortForm ? "reading_validation_failed" : "prior_validation_failed");
+          feedback.push(
+            shortForm || revision ? "reading_validation_failed" : "prior_validation_failed",
+          );
       if (shortForm) {
         plan = await readShortForm(shortForm);
         await runs.commitPlan(lease, plan);
         if (plan.schemaVersion === "1.3.0") plan.skipped.forEach(reportSkip);
+      }
+      if (revision) {
+        plan = await readRevision(revision);
+        await runs.commitPlan(lease, plan);
       }
       while (!plan) {
         const value = await call("structured", base(null), (reply) =>
@@ -527,6 +619,11 @@ export async function runControlledAgentLoop(
         feedback.push("plan_validation_failed");
         await runs.planningFeedback(lease);
       }
+    } else if (revision) {
+      // Once the step is saved, its receipt is the evidence. The transcript may have changed since.
+      if (plan.schemaVersion !== "1.4.0") throw new PlanningError("PLAN_INVALID");
+      if (run.checkpoint === 0)
+        plan = resumeRevision(plan, await revisionFacts(revision, plan.reading));
     } else plan = validatePlan(plan);
     if (shortForm && plan.schemaVersion === "1.3.0")
       highlights = await prepareSelection(shortFormHighlights(shortForm, plan));
@@ -569,7 +666,7 @@ export async function runControlledAgentLoop(
         pinned = pinnedAnalysis(context, assetId);
       transcript ??= await readTranscript(deps, guard, assetId, pinned, signal);
       const style = p.steps.some((s) => s.id === "captions")
-        ? shortFormCaptionStyle(p.output)
+        ? shortFormCaptions(p.output, context)
         : null;
       const proposal = proposeCleanup(
         await deps.authority.timeline(run.projectId, run.source!.timelineId),
@@ -623,6 +720,10 @@ export async function runControlledAgentLoop(
         // The same scores give the same proposal, so a failed step is not tried again.
         if (!highlights || attempts > 0) throw new PlanningError("PLAN_INVALID");
         input = await scoreHighlights(highlights);
+      } else if (plan.schemaVersion === "1.4.0") {
+        // The same input gives the same result, so a failed step is not tried again.
+        if (attempts > 0) throw new PlanningError("PLAN_INVALID");
+        input = plan.steps[0]!.input;
       } else if (step.tool === "editing.reframe-video" || step.tool === "editing.add-caption") {
         if (plan.schemaVersion !== "1.3.0") throw new PlanningError("PLAN_INVALID");
         input = shortFormStepInput(step, plan, context);
@@ -663,7 +764,14 @@ export async function runControlledAgentLoop(
       await runs.renew(lease);
       // Before the durable step intent, so a rejected call leaves no trace of having started.
       await guard.authorize(tool, signal);
-      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true))) {
+      const warn = (deviations: readonly MemoryDeviation[]) => {
+        for (const d of deviations) {
+          // The name of the field only. Its remembered value is in the context, as untrusted data.
+          feedback.push(`${d.code}:${d.field}`);
+          deps.onMemoryDeviation?.({ runId: id, projectId: run.projectId, ...d });
+        }
+      };
+      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true, warn))) {
         const current = await runs.get(actor, run.projectId, id);
         if (current.state !== "Executing") return;
         feedback.push("tool_rejected_without_timeline_commit");
@@ -673,11 +781,34 @@ export async function runControlledAgentLoop(
       run = await runs.workerView(lease);
     }
     if (run.state === "Executing") {
-      if (plan.schemaVersion === "1.3.0")
+      if (plan.schemaVersion === "1.3.0") {
         validateShortFormResult(
           plan,
           await deps.authority.timeline(run.projectId, run.source!.timelineId),
         );
+        // After the edits, so the memory is tied to the timeline that has the style.
+        if (guard.grant.tools.some((t) => t.name === MEMORY_TOOL.name)) {
+          const captioned = (await runs.stepAttempts(lease)).some(
+            (a) => a.tool === "editing.add-caption" && a.outcome === "succeeded",
+          );
+          for (const input of shortFormDecisions(plan, context, captioned)) {
+            await runs.renew(lease);
+            const code = await recordStyleDecision(
+              guard,
+              {
+                ...MEMORY_TOOL,
+                callerId: actor,
+                projectId: run.projectId,
+                resource: { kind: "timeline", id: run.source!.timelineId },
+                input,
+              },
+              signal,
+            );
+            // The video is complete without it, so the run goes on and only the log says it.
+            if (code) reportRejection(MEMORY_TOOL.name, MEMORY_TOOL.version, code);
+          }
+        }
+      }
       await runs.move(lease, "Rendering");
     }
     run = await runs.workerView(lease);
@@ -744,7 +875,11 @@ export async function runControlledAgentLoop(
     if (renderDeadline !== null && Date.now() >= renderDeadline && !outer.aborted)
       return await runs.expireRender(lease);
     if (e instanceof PlanningError)
-      await runs.planningStop(lease, e.code, e instanceof ShortFormRefused ? e.refusal : null);
+      await runs.planningStop(
+        lease,
+        e.code,
+        e instanceof ShortFormRefused || e instanceof RevisionRefused ? e.refusal : null,
+      );
     else if (e instanceof ToolError) await runs.failTool(lease);
     else if (!(e instanceof AgentError) && !signal.aborted)
       await runs.move(lease, "Failed", "INTERNAL");

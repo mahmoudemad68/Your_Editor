@@ -30,7 +30,12 @@ export const sourceFilesV1_2 = sourceFilesV1_1.map((path) =>
     .replace(/analysis-transcript\.schema\.json$/, "analysis-transcript-v1_2.schema.json")
     .replace(/media-analysis-v1_1\.schema\.json$/, "media-analysis-v1_2.schema.json"),
 );
-export const sourceFiles = [...new Set([...sourceFilesV1, ...sourceFilesV1_1, ...sourceFilesV1_2])];
+export const sourceFilesV1_3 = sourceFilesV1_2.map((path) =>
+  path.replace(/(analysis-transcript|media-analysis)-v1_2\.schema\.json$/, "$1-v1_3.schema.json"),
+);
+export const sourceFiles = [
+  ...new Set([...sourceFilesV1, ...sourceFilesV1_1, ...sourceFilesV1_2, ...sourceFilesV1_3]),
+];
 export const targets = [
   "packages/schemas/src/media-analysis.generated.ts",
   "workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py",
@@ -38,6 +43,8 @@ export const targets = [
   "workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py",
   "packages/schemas/src/media-analysis-v1_2.generated.ts",
   "workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py",
+  "packages/schemas/src/media-analysis-v1_3.generated.ts",
+  "workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py",
 ];
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const allowed = new Set([
@@ -312,6 +319,7 @@ export async function generate(root = repositoryRoot) {
     generateGraph(root, sourceFilesV1, targets.slice(0, 2)),
     generateGraph(root, sourceFilesV1_1, targets.slice(2, 4)),
     generateGraph(root, sourceFilesV1_2, targets.slice(4, 6)),
+    generateGraph(root, sourceFilesV1_3, targets.slice(6, 8)),
   ]);
   return new Map(graphs.flatMap((graph) => [...graph]));
 }

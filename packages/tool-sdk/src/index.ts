@@ -23,7 +23,14 @@ export * from "./reframe-tool.js";
 export * from "./audio-tools.js";
 export * from "./font-tools.js";
 export * from "./zoom-tool.js";
+export * from "./memory-store.js";
+export * from "./memory-tool.js";
+export * from "./memory-deviation.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
+export {
+  PostgresCreativeMemoryStore,
+  readCreativeMemory,
+} from "./infrastructure/creative-memory.js";
 export {
   STORED_ANALYSIS_COLUMNS,
   storedAnalysis,

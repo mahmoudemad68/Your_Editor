@@ -13,5 +13,6 @@ export * from "./planning.js";
 export * from "./run-grant.js";
 export * from "./highlights.js";
 export * from "./short-form.js";
+export * from "./revision.js";
 export * from "./loop.js";
 export * from "./qualification.js";

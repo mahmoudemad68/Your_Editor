@@ -8,7 +8,7 @@ import {
   TimelineMovesLimited,
   TimelineStateExpired,
 } from "../application/timeline-versions.js";
-import { RenderUnavailable } from "../application/timeline-exports.js";
+import { ContactSheetsConflict, RenderUnavailable } from "../application/timeline-exports.js";
 import { type ArgumentsHost, Catch, type ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError, FontRejected, MediaAssetConflict, ProjectConflict } from "@editagent/domain";
 import { createCorrelationId, currentCorrelationId, type JsonLogger } from "@editagent/shared";
@@ -44,6 +44,14 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     const response = host.switchToHttp().getResponse<HttpReply>();
     if (exception instanceof AgentError) {
       const code = exception.code;
+      if (code === "planner_not_configured") {
+        response.status(503).json({
+          statusCode: 503,
+          code: "PLANNER_NOT_CONFIGURED",
+          message: "The AI planner is not configured on this server. Nothing was changed.",
+        });
+        return;
+      }
       const status =
         code === "not_found"
           ? 404
@@ -97,7 +105,8 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     }
     if (
       exception instanceof SilenceReviewConflict ||
-      exception instanceof TimelineHistoryConflict
+      exception instanceof TimelineHistoryConflict ||
+      exception instanceof ContactSheetsConflict
     ) {
       const { code, message } = exception;
       response.status(409).json({ statusCode: 409, code, message });

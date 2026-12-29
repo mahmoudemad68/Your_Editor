@@ -40,6 +40,7 @@ COPY packages/schemas packages/schemas
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_1_generated.py
 COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_2_generated.py
+COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_generated.py
 COPY packages/shared packages/shared
 COPY packages/media-core packages/media-core
 COPY packages/job-queue packages/job-queue
@@ -74,7 +75,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
     && rm -rf /var/lib/apt/lists/* \
     && if dpkg -s libxml2 >/dev/null 2>&1; then echo "libxml2 must not be installed" >&2; exit 1; fi \
     && groupadd --system --gid 10001 editagent \
-    && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent
+    && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent \
+    && install -d -o 10001 -g 10001 -m 0700 /media-scratch
 COPY --from=ffmpeg /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/
 RUN ffprobe -version \
     && ffprobe -version | head -n 1 > /etc/editagent-ffprobe-release \

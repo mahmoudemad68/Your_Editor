@@ -35,6 +35,8 @@ export { default as subjectTrackV1Schema } from "./subject-track-v1.schema.json"
 export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";
 export { default as editHistoryV1_2Schema } from "./edit-history-v1_2.schema.json";
 
+export { default as assetPackV1Schema } from "./asset-pack-v1.schema.json";
+
 export { default as speechAnalysisSchema } from "./speech-analysis.schema.json";
 
 export { default as mediaAnalysisSchema } from "./media-analysis.schema.json";
@@ -45,6 +47,12 @@ export {
   TranscriptSchema as TranscriptV1_2Schema,
 } from "./media-analysis-v1_2.generated.js";
 export type { MediaAnalysis as MediaAnalysisV1_2 } from "./media-analysis-v1_2.generated.js";
+export { default as mediaAnalysisV1_3Schema } from "./media-analysis-v1_3.schema.json";
+export {
+  MediaAnalysisSchema as MediaAnalysisV1_3Schema,
+  TranscriptSchema as TranscriptV1_3Schema,
+} from "./media-analysis-v1_3.generated.js";
+export type { MediaAnalysis as MediaAnalysisV1_3 } from "./media-analysis-v1_3.generated.js";
 export {
   MediaAnalysisSchema as MediaAnalysisV1_1Schema,
   AudioAnalysisSchema as AudioAnalysisV1_1Schema,
@@ -57,9 +65,11 @@ export {
   validateMediaAnalysisV1,
   validateMediaAnalysisV1_1,
   validateMediaAnalysisV1_2,
+  validateMediaAnalysisV1_3,
   parseMediaAnalysis,
   migrateMediaAnalysisV1ToV1_1,
   migrateMediaAnalysisToV1_2,
+  migrateMediaAnalysisToV1_3,
 } from "./media-analysis-versions.js";
 export {
   MediaAnalysisSchema,
@@ -94,3 +104,5 @@ export * from "./analysis-failure-details.js";
 export * from "./agent-run.js";
 export * from "./agent-planning.js";
 export * from "./platform-presets.js";
+export * from "./revision.js";
+export * from "./contact-sheets.js";

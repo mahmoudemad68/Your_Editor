@@ -84,7 +84,8 @@ from descriptions or creator text. This initial substrate binds timeline-resourc
 tools only. Context contract v1 accepts only the complete reviewed SDK manifests
 for `editing.trim-video@1.0.0`, `editing.split-video@1.0.0`,
 `editing.remove-ranges@1.0.0`, `editing.select-highlights@1.0.0`,
-`editing.reframe-video@1.0.0`, `editing.add-caption@1.0.0` and
+`editing.reframe-video@1.0.0`, `editing.add-caption@1.0.0`,
+`editing.update-caption-style@1.0.0`, `editing.mix-audio@2.0.0` and
 `editing.set-font-role@1.0.0`, including their registered identity, permission set and parameter schemas. A non-timeline,
 unreviewed or altered pin rejects the entire policy deterministically with
 `invalid_policy`; mixed valid/invalid pins never return partial authority. Manifest
@@ -108,6 +109,15 @@ person saved a font choice (US-408), the list has only those fonts, default font
 has every validated font of the project and every default font. An ID in `source.fontRoles` can be
 missing from the list: a role keeps a font that was unticked later. See
 [Fonts the AI may use](font-registry.md#fonts-the-ai-may-use).
+
+## Remembered style (US-409)
+
+`untrustedData.creativeMemory` holds the [style that the project remembers](creative-memory.md): the
+revision, the timeline hash it was written for and the remembered fields, or null. The row is read in
+the same transaction as the timeline and is part of `inputSha256`. The memory is at most a few
+kilobytes and is never truncated, because a context without the style would let a long edit drift. A
+stored memory that does not match its schema fails the build with `invalid_input`. The preferences of
+the user are text that a person wrote, and they are redacted like other text.
 
 ## Budget, source coordinates and privacy
 

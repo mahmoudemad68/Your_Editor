@@ -50,7 +50,7 @@ recognized words, word timing or existing fail-closed integrity guards.
 
 ## Consumers and qualification
 
-The API/persistence use 1.2.0 for new documents and preserve old readers. The BFF
+The API/persistence use 1.3.0 for new documents and preserve old readers. The BFF
 validates the exact declared version. The analysis viewer offers a collapsed
 local-evidence list with source times, model name and model score, explicitly
 distinguishing context observations from individual word labels. Old documents

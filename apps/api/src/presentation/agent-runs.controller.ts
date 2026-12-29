@@ -26,10 +26,26 @@ import { requireActor, sessionStillValid, writeWhileSignedIn } from "./actor.js"
 import { withinAuthorizationDeadline } from "./stream-deadline.js";
 import { requestCorrelationId } from "./correlation.js";
 
+class RevisionDto {
+  @ApiProperty({
+    minLength: 1,
+    maxLength: 1000,
+    description: "One change to the current video, in English or Arabic.",
+  })
+  request!: string;
+  @ApiProperty({ enum: ["conservative", "balanced", "creative"] }) creativity!: string;
+}
 class StartAgentRunDto {
   @ApiProperty({ minLength: 16, maxLength: 96 }) idempotencyKey!: string;
   @ApiProperty({ required: false, format: "uuid" }) timelineId?: string;
   @ApiProperty({ required: false, pattern: "^[a-f0-9]{64}$" }) stateSha256?: string;
+  @ApiProperty({
+    required: false,
+    type: RevisionDto,
+    description:
+      "US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured.",
+  })
+  revision?: RevisionDto;
 }
 interface Request {
   headers: Record<string, string | string[] | undefined>;
@@ -56,6 +72,11 @@ export class AgentRunsController {
   @Post()
   @ApiBody({ type: StartAgentRunDto })
   @ApiResponse({ status: 201, schema: agentRunOpenApiSchema as SchemaObject })
+  @ApiResponse({ status: 409, description: "The timeline changed since stateSha256 was read." })
+  @ApiResponse({
+    status: 503,
+    description: "A revision was asked for and no planner is configured.",
+  })
   start(@Param("projectId") project: string, @Body() input: unknown, @Req() req: object) {
     return this.runs.start(requireActor(req), project, input, requestCorrelationId());
   }
@@ -125,7 +146,7 @@ export class AgentRunsController {
     status: 200,
     schema: agentExportOpenApiSchema as SchemaObject,
     description:
-      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video and add-caption command receipts. See agent-runs.md.",
+      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style and mix-audio command receipts. See agent-runs.md.",
   })
   export(
     @Param("projectId") project: string,

@@ -1,0 +1,31 @@
+{
+  "status": "implementer_labelled_pending_human_review",
+  "basis": "transcript_text_only_no_listening",
+  "labelledBy": "claude-opus-5-6 (US-203 implementer)",
+  "labelledAt": "2026-12-25",
+  "transcript": "docs/evaluation/artifacts/commons-82236797-word-alignment.json",
+  "labels": [
+    {
+      "type": "restart",
+      "firstWord": 77,
+      "lastWord": 77,
+      "text": "كانت"
+    },
+    {
+      "type": "filler",
+      "firstWord": 78,
+      "lastWord": 78,
+      "text": "يعني"
+    },
+    {
+      "type": "repetition",
+      "firstWord": 80,
+      "lastWord": 81,
+      "text": "كانت فتحين"
+    }
+  ],
+  "notes": [
+    "The transcript is the approved word-alignment artifact, read as it is. It has no punctuation and many misheard words.",
+    "Words 88-90 'وكان فيه مجموعة' before 'أنا خفرت مجموعة': perhaps a restart. Not labelled."
+  ]
+}

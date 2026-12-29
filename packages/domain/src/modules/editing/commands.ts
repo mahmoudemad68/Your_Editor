@@ -17,6 +17,7 @@ import { object, list, text, numeric, unique, canonical } from "./validation.js"
 import {
   restoreCaptionTrack,
   captionStyle,
+  restyleCaptionTrack,
   type CaptionTrackV1,
   type CaptionStyleV1,
 } from "./captions.js";
@@ -703,9 +704,13 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       break;
     }
     case "UpdateCaptionStyle": {
-      const caption = s.captionsV1?.find((c) => c.id === command.payload.captionId);
-      if (!caption) throw new DomainError("Caption does not exist.");
-      caption.style = command.payload.style;
+      const { captionId, style } = command.payload,
+        { width, height } = s.composition;
+      if (!s.captionsV1?.some((c) => c.id === captionId))
+        throw new DomainError("Caption does not exist.");
+      s.captionsV1 = s.captionsV1.map((c) =>
+        c.id === captionId ? restyleCaptionTrack(c, style, width, height) : c,
+      );
       break;
     }
     case "TrimClip": {

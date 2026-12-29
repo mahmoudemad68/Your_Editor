@@ -12,9 +12,11 @@ import {
   MediaAnalysisSchema,
   MediaAnalysisV1_1Schema,
   MediaAnalysisV1_2Schema,
+  MediaAnalysisV1_3Schema,
   parseMediaAnalysis,
   migrateMediaAnalysisV1ToV1_1,
   migrateMediaAnalysisToV1_2,
+  migrateMediaAnalysisToV1_3,
   AnalysisTimeSchema,
   SpeechAnalysisSchema,
 } from "../../packages/schemas/dist/index.js";
@@ -479,7 +481,7 @@ test("exact version dispatch, validated migration and both persisted readers agr
   );
   assert.ok(python(latest, { validatorVersion: "1.0.0" }).every((p) => !p.valid));
   assert.ok(python(originals, { validatorVersion: "1.1.0" }).every((p) => !p.valid));
-  for (const schemaVersion of ["1.3.0", "2.0.0", "1.1", 1, null]) {
+  for (const schemaVersion of ["1.4.0", "2.0.0", "1.1", 1, null]) {
     const invalid = { ...originals[0], schemaVersion };
     assert.throws(() => parseMediaAnalysis(invalid));
     assert.equal(python([invalid], { versionDispatch: true })[0].valid, false);
@@ -533,6 +535,81 @@ test("1.2 local language contexts are optional, cross-language compatible and ne
     assert.equal(MediaAnalysisV1_2Schema.safeParse(invalid).success, false);
     assert.equal(python([invalid], { versionDispatch: true })[0].valid, false);
   }
+});
+
+test("1.3 disfluency marks are optional, ordered, disjoint and equally strict in TS and Python", () => {
+  const legacy = fixture("full");
+  const upgraded = migrateMediaAnalysisToV1_3(migrateMediaAnalysisToV1_2(legacy));
+  // An old transcript is not claimed to have been analyzed.
+  assert.deepEqual(upgraded, { ...legacy, schemaVersion: "1.3.0" });
+  assert.equal(upgraded.sections.transcript.data.disfluencies, undefined);
+  assert.throws(() => migrateMediaAnalysisToV1_2(upgraded), /downgraded/);
+
+  const word = legacy.sections.transcript.data.segments[0].words[0];
+  const span = { type: "filler", startUs: word.startUs, endUs: word.endUs, confidence: 0.9 };
+  const marked = (spans, extra = {}) => {
+    const document = globalThis.structuredClone(upgraded);
+    document.sections.transcript.data.disfluencies = {
+      detectorVersion: "us203-v1",
+      lexicons: [{ language: "en", version: "1.0.0" }],
+      spans,
+      ...extra,
+    };
+    return document;
+  };
+  const schema = ajv.getSchema("https://editagent.local/schemas/media-analysis/1.3.0.schema.json");
+  const [start, end] = [BigInt(word.startUs), BigInt(word.endUs)];
+  const middle = String((start + end) / 2n);
+  const valid = [
+    marked([]),
+    ...["filler", "repetition", "restart"].map((type) => marked([{ ...span, type }])),
+    marked([
+      { ...span, endUs: middle },
+      { ...span, startUs: middle },
+    ]),
+  ];
+  for (const document of valid) {
+    assert.equal(schema(document), true, JSON.stringify(schema.errors));
+    assert.deepEqual(MediaAnalysisV1_3Schema.parse(document), document);
+    assert.deepEqual(parseMediaAnalysis(document), document);
+    assert.equal(
+      MediaAnalysisV1_2Schema.safeParse({ ...document, schemaVersion: "1.2.0" }).success,
+      false,
+    );
+  }
+  assert.deepEqual(
+    python(valid, { versionDispatch: true }).map((p) => p.document),
+    valid,
+  );
+  const invalid = [
+    marked([{ ...span, type: "pause" }]),
+    marked([{ ...span, confidence: 1.01 }]),
+    marked([{ ...span, confidence: -0.01 }]),
+    marked([{ ...span, startUs: Number(span.startUs) }]),
+    marked([{ ...span, startUs: `${span.startUs}.5` }]),
+    marked([{ ...span, endUs: span.startUs }]),
+    marked([{ ...span, text: "um" }]),
+    marked([span, span]),
+    marked([
+      { ...span, startUs: middle },
+      { ...span, endUs: middle },
+    ]),
+    marked([{ ...span, endUs: String(BigInt(legacy.source.durationUs) + 1n) }]),
+    marked([], { lexicons: [] }),
+    marked([], { detectorVersion: undefined }),
+    marked([], {
+      lexicons: [
+        { language: "en", version: "1.0.0" },
+        { language: "en", version: "2.0.0" },
+      ],
+    }),
+  ];
+  for (const [index, document] of invalid.entries())
+    assert.equal(MediaAnalysisV1_3Schema.safeParse(document).success, false, `case ${index}`);
+  assert.deepEqual(
+    python(invalid, { validatorVersion: "1.3.0" }).map((p) => p.valid),
+    invalid.map(() => false),
+  );
 });
 
 test("published 1.0.0 schema graph and both readers retain their merged US-208 content identities", () => {

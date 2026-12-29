@@ -93,7 +93,7 @@ export const AgentStepV1Schema = z.strictObject({
   version: z.literal("1.0.0"),
   inputSha256: hash,
 });
-/** Adds the range removal and short-form tools. Version 1.0.0 readers refuse them instead of
+/** Adds the range removal, short-form and revision tools. Version 1.0.0 readers refuse them instead of
  * misreading them. */
 export const agentToolNameV1_1 = z.enum([
   "editing.trim-video",
@@ -102,10 +102,15 @@ export const agentToolNameV1_1 = z.enum([
   "editing.select-highlights",
   "editing.reframe-video",
   "editing.add-caption",
+  "editing.update-caption-style",
+  "editing.mix-audio",
 ]);
+/** The audio tools are at 2.0.0 (US-314). */
+export const agentToolVersionV1_1 = z.enum(["1.0.0", "2.0.0"]);
 export const AgentStepV1_1Schema = AgentStepV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   name: agentToolNameV1_1,
+  version: agentToolVersionV1_1,
 });
 export type AgentRunV1 = z.infer<typeof AgentRunV1Schema>;
 export type AgentStepEventV1 = z.infer<typeof AgentStepEventV1Schema>;

@@ -62,7 +62,14 @@
       "minItems": 1,
       "maxItems": 5,
       "items": {
-        "enum": ["project.read", "timeline.propose", "asset.read", "analysis.read", "render.create"]
+        "enum": [
+          "project.read",
+          "timeline.propose",
+          "asset.read",
+          "analysis.read",
+          "render.create",
+          "memory.write"
+        ]
       }
     },
     "capabilities": {

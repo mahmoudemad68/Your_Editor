@@ -14,8 +14,10 @@ import { InMemoryMediaAssetRepository } from "../application/in-memory-media-rep
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
 import { DatabaseUnavailable } from "../application/database-unavailable.js";
 import { InMemoryUploadSessionRepository } from "../application/in-memory-upload-sessions.js";
+import { ContactSheetsConflict } from "../application/timeline-exports.js";
 import { ObjectStorageUnavailable } from "../application/upload-errors.js";
 import { instant, projectId, mediaAssetId, Project, userId } from "@editagent/domain";
+import { AgentError } from "@editagent/agent-core";
 import { bindActor } from "./actor.js";
 import { ProjectExceptionFilter } from "./project-exception.filter.js";
 import { MAX_REQUEST_BODY_BYTES, requestBodyException } from "./request-body.js";
@@ -43,6 +45,30 @@ const CANARIES = [
   "Error:",
   "stack detail",
 ];
+
+test("a request for a planner that this server does not have is a 503 with its own code", () => {
+  const sent: unknown[] = [];
+  const { logger, logs } = capturedLogger();
+  new ProjectExceptionFilter(logger).catch(new AgentError("planner_not_configured"), {
+    switchToHttp: () => ({
+      getResponse: () => ({
+        status(code: number) {
+          sent.push(code);
+          return { json: (payload: unknown) => sent.push(payload) };
+        },
+      }),
+    }),
+  } as never);
+  assert.deepEqual(sent, [
+    503,
+    {
+      statusCode: 503,
+      code: "PLANNER_NOT_CONFIGURED",
+      message: "The AI planner is not configured on this server. Nothing was changed.",
+    },
+  ]);
+  assert.deepEqual(logs, []);
+});
 
 test("an unhandled error logs once with the response trace id and no internals", () => {
   bindCorrelationId("web-request-1");
@@ -446,4 +472,21 @@ test("uploads are declared in small JSON, so the body limit does not cap media s
     const signed = (await part.json()) as { url: string };
     assert.equal(new URL(signed.url).origin, "http://storage.test");
   });
+});
+
+test("missing contact sheets are a 409 with their own code, not a changed timeline", () => {
+  for (const code of ["export_not_completed", "contact_sheets_unavailable"] as const) {
+    const sent: unknown[] = [];
+    new ProjectExceptionFilter(capturedLogger().logger).catch(new ContactSheetsConflict(code), {
+      switchToHttp: () => ({
+        getResponse: () => ({
+          status: (status: number) => ({ json: (body: object) => sent.push({ status, ...body }) }),
+        }),
+      }),
+    } as never);
+    const { message, ...rest } = sent[0] as { message: string };
+    assert.deepEqual(rest, { status: 409, statusCode: 409, code });
+    assert.match(message, /contact sheets/);
+    assert.doesNotMatch(message, /timeline changed/);
+  }
 });

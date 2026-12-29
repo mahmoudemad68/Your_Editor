@@ -11,6 +11,7 @@ import {
   type ModelAuditV1,
   type PlanningStop,
   type RunProblem,
+  type RunRevision,
   type SkippedStage,
 } from "@editagent/schemas";
 export {
@@ -50,7 +51,16 @@ export function checkedRunConcurrency(runs: number, poolSize: number): number {
 }
 export const AGENT_MAX_STEPS = 64;
 export class AgentError extends Error {
-  constructor(readonly code: "not_found" | "forbidden" | "invalid_input" | "conflict" | "fenced") {
+  constructor(
+    readonly code:
+      | "not_found"
+      | "forbidden"
+      | "invalid_input"
+      | "conflict"
+      | "fenced"
+      /** A revision on a server that has no planner. */
+      | "planner_not_configured",
+  ) {
     super(code);
   }
 }
@@ -78,6 +88,7 @@ export interface AgentRunView {
     toolAttempts: number;
     skippedStages?: SkippedStage[];
     refusal?: RunProblem;
+    revision?: RunRevision;
   };
 }
 export interface AgentEvent {

@@ -22,10 +22,14 @@ import {
   registerHighlightTools,
   registerCaptionTools,
   registerFontTools,
+  registerMemoryTool,
   registerReframeTool,
   ToolError,
   HIGHLIGHT_TOOL,
   PostgresCaptionEvidence,
+  PostgresAudioEvidence,
+  registerAudioTools,
+  PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
@@ -73,6 +77,7 @@ export async function consumeControlledWorker(
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
+  registerAudioTools(registry, authority, new PostgresAudioEvidence(c.pool));
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.
@@ -81,6 +86,9 @@ export async function consumeControlledWorker(
       throw new ToolError("invalid_subject");
     },
   });
+  // No run kind pins it: trusted code records the style of a finished run that has the grant.
+  const memory = new PostgresCreativeMemoryStore(c.pool);
+  registerMemoryTool(registry, memory);
   assertReviewedToolSurface(registry);
   // Standard output carries the qualification receipt, so rejections go to standard error.
   const logger = createServiceLogger("agent-worker", process.stderr);
@@ -102,10 +110,20 @@ export async function consumeControlledWorker(
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
   ]);
+  const revisions = contextSource([
+    { name: "editing.remove-ranges", version: "1.0.0" },
+    { name: "editing.split-video", version: "1.0.0" },
+    { name: "editing.update-caption-style", version: "1.0.0" },
+    { name: "editing.mix-audio", version: "2.0.0" },
+  ]);
   const executor = new ToolExecutor(
     registry,
     authority,
     new PostgresToolAuditRepository(c.pool, 1_000_000),
+    undefined,
+    undefined,
+    undefined,
+    memory,
   );
   const drive = async (_runs: PostgresAgentRuns, id: string, jobSignal: AbortSignal) => {
     const row = (
@@ -120,11 +138,13 @@ export async function consumeControlledWorker(
       {
         runs,
         source:
-          row.configuration_version === "1.3.0"
-            ? shortForm
-            : row.configuration_version === "1.1.0"
-              ? highlights
-              : timedEdits,
+          row.configuration_version === "1.4.0"
+            ? revisions
+            : row.configuration_version === "1.3.0"
+              ? shortForm
+              : row.configuration_version === "1.1.0"
+                ? highlights
+                : timedEdits,
         evidence,
         registry,
         authority,
@@ -163,6 +183,11 @@ export async function consumeControlledWorker(
             },
             "agent.short_form.refused",
           ),
+        onRevisionRefused: (r) =>
+          logger.warn(
+            { jobId: r.runId, subjectId: r.projectId, errorCode: `revision_${r.reason}` },
+            "agent.revision.refused",
+          ),
         onStageSkipped: (s) =>
           logger.info(
             {
@@ -172,6 +197,19 @@ export async function consumeControlledWorker(
               errorCode: `stage_${s.reason}`,
             },
             "agent.stage.skipped",
+          ),
+        onMemoryDeviation: (d) =>
+          logger.warn(
+            {
+              jobId: d.runId,
+              subjectId: d.projectId,
+              component: d.field,
+              errorCode: d.code,
+              remembered: d.remembered,
+              proposed: d.proposed,
+              tolerance: d.tolerance,
+            },
+            "agent.memory.deviation",
           ),
         ...(c.prompts ? { prompts: c.prompts } : {}),
         ...(c.renderBudgetMs === undefined ? {} : { renderBudgetMs: c.renderBudgetMs }),

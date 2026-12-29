@@ -1,6 +1,7 @@
 /** Disposable real production composition. No fixture API or direct DB inserts. */
 import { command, buildProductImages } from "./compose-build.mjs";
 import { verifyReadinessCycles } from "./readiness-cycles.mjs";
+import { verifyWorkerIsolation } from "./worker-isolation-proof.mjs";
 import { assertBrokenMetadataProof } from "./walking-skeleton-proof.mjs";
 import { spawnSync, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
@@ -14,6 +15,7 @@ import { S3Client, CreateBucketCommand, PutBucketCorsCommand } from "@aws-sdk/cl
 const root = path.resolve(import.meta.dirname, "../.."),
   artifacts = path.join(root, ".local/walking-skeleton-artifacts");
 const secretFile = path.join(root, ".local/walking-skeleton-secret-values.json");
+const abuseFixtures = path.join(root, ".local/walking-skeleton-abuse");
 const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: "walking-skeleton",
@@ -109,8 +111,13 @@ try {
   mkdirSync(artifacts, { recursive: true });
   await compose(["down", "-v", "--remove-orphans"]);
   await compose(["config", "--quiet"]);
-  if (!process.argv.includes("--skip-build"))
-    await buildProductImages(root, ["api", "web", "media-worker", "postgres", "redis"]);
+  // The abuse fixtures take about 20 seconds to encode, which the image builds hide.
+  await Promise.all([
+    command(process.execPath, ["tools/test/media-bomb.mjs", abuseFixtures], { cwd: root }),
+    process.argv.includes("--skip-build")
+      ? undefined
+      : buildProductImages(root, ["api", "web", "media-worker", "postgres", "redis"]),
+  ]);
   await compose(["up", "-d", "--wait", "--wait-timeout", "120", "postgres", "redis"]);
   await command("sh", ["infra/seaweedfs/start-storage.sh", "--from-boot"], {
     cwd: root,
@@ -281,7 +288,17 @@ try {
       signal: signal.signal,
     },
   );
+  // The abuse runs inside the 150-second readiness window: it adds no time to this job, and
+  // every readiness probe of the API and the media worker must succeed during it.
+  const isolating = verifyWorkerIsolation(root, env, abuseFixtures);
+  // A failure still surfaces at the await below; unhandled, it would skip the cleanup.
+  isolating.catch(() => undefined);
   const readinessProof = await verifyReadinessCycles(root, env);
+  const isolationProof = await isolating;
+  writeFileSync(
+    path.join(artifacts, "healthy/worker-isolation.json"),
+    JSON.stringify(isolationProof),
+  );
   writeFileSync(
     path.join(artifacts, "healthy/readiness-proof.json"),
     JSON.stringify(readinessProof),
@@ -314,6 +331,7 @@ try {
     );
     rmSync(secretFile, { force: true });
   } finally {
+    rmSync(abuseFixtures, { recursive: true, force: true });
     await compose(["down", "-v", "--remove-orphans"]);
   }
 }

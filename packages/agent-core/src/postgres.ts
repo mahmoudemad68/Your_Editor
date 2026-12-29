@@ -21,7 +21,11 @@ import {
   AgentAuditPageSchema,
   SkippedStageSchema,
   RunRefusalSchema,
+  revisionRequestSchema,
   runProblem,
+  runRevision,
+  type LoopConfigurationV1_4,
+  type RevisionChange,
   type ModelAuditV1,
   type PlanningStop,
   type RunRefusal,
@@ -49,6 +53,7 @@ import {
 } from "./contracts.js";
 import { exportedCommand } from "./export-commands.js";
 import { checkedStepCommands } from "./step-commands.js";
+import { revisionConfiguration } from "./revision.js";
 import type { StepAttempt } from "./short-form.js";
 
 type Row = {
@@ -79,6 +84,8 @@ type Row = {
   loop_render_deadline_at_ms?: string | null;
   loop_skipped_stages?: SkippedStage[] | null;
   loop_refusal?: RunRefusal | null;
+  /** The change of a revision plan (US-415). */
+  loop_plan_change?: RevisionChange | null;
 };
 export interface RunLease {
   runId: string;
@@ -103,6 +110,11 @@ export interface LoopSession {
   render_job_id: string | null;
   render_outcome: "running" | "succeeded" | "failed" | "unconfirmed" | null;
   render_output: unknown;
+}
+function checkedRevision(input: unknown): LoopConfigurationV1_4 {
+  const parsed = revisionRequestSchema.safeParse(input);
+  if (!parsed.success) throw new AgentError("invalid_input");
+  return revisionConfiguration(parsed.data);
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
@@ -140,6 +152,9 @@ const loopColumnsSql = (
   .map(
     (name) =>
       `(SELECT ${name.slice("loop_".length)} FROM agent_loop_sessions WHERE run_id=r.id) AS ${name}`,
+  )
+  .concat(
+    "(SELECT CASE WHEN plan->>'schemaVersion'='1.4.0' THEN plan->'change' END FROM agent_loop_sessions WHERE run_id=r.id) AS loop_plan_change",
   )
   .join(",");
 /** Once its render is requested, a run lives until the end of the render budget. The deadline of the
@@ -182,6 +197,10 @@ function view(row: ViewRow): AgentRunView {
             toolAttempts: row.tool_attempts,
             ...(row.loop_skipped_stages ? { skippedStages: row.loop_skipped_stages } : {}),
             ...(row.loop_refusal ? { refusal: runProblem(row.loop_refusal) } : {}),
+            // A planned change that was not saved did not happen.
+            ...(row.loop_plan_change && row.checkpoint > 0
+              ? { revision: runRevision(row.loop_plan_change) }
+              : {}),
           },
         }
       : {}),
@@ -193,6 +212,8 @@ export class PostgresAgentRuns implements AgentApi {
   constructor(
     readonly pool: Pool,
     private readonly replayPermit?: ControlledReplayPermit,
+    /** The planner that reads revision requests. Production has none, so it admits no request. */
+    private readonly revisionPlanner?: { readonly profileSha256: string },
   ) {}
   requireControlledReplay(): void {
     assertControlledReplayPermit(this.replayPermit);
@@ -350,10 +371,15 @@ export class PostgresAgentRuns implements AgentApi {
     if (typeof correlationId !== "string" || correlationId.length > 128)
       throw new AgentError("invalid_input");
     if (
-      Object.keys(body).sort().join() !== "idempotencyKey" &&
-      Object.keys(body).sort().join() !== "idempotencyKey,stateSha256,timelineId"
+      ![
+        "idempotencyKey",
+        "idempotencyKey,stateSha256,timelineId",
+        // A revision always names the state that the creator saw.
+        "idempotencyKey,revision,stateSha256,timelineId",
+      ].includes(Object.keys(body).sort().join())
     )
       throw new AgentError("invalid_input");
+    const revision = "revision" in body ? checkedRevision(body.revision) : null;
     if (
       typeof body.idempotencyKey !== "string" ||
       !/^[a-zA-Z0-9_-]{16,96}$/.test(body.idempotencyKey)
@@ -369,6 +395,8 @@ export class PostgresAgentRuns implements AgentApi {
     const key = contentHash(body.idempotencyKey);
     return this.tx(async (db) => {
       await this.access(db, actor, project, true);
+      // Before anything is stored, so a request that nothing can read leaves no text behind.
+      if (revision && !this.revisionPlanner) throw new AgentError("planner_not_configured");
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
         `agent-admit:${project}:${actor}:${key}`,
       ]);
@@ -382,6 +410,19 @@ export class PostgresAgentRuns implements AgentApi {
         if (
           existing.source_timeline_id !== (body.timelineId ?? null) ||
           existing.source_sha256 !== (body.stateSha256 ?? null)
+        )
+          throw new AgentError("conflict");
+        const stored = (
+          await db.query<{ configuration: LoopConfiguration }>(
+            "SELECT configuration FROM agent_loop_sessions WHERE run_id=$1",
+            [existing.id],
+          )
+        ).rows[0]?.configuration;
+        // The key names one request. A run without a revision never answers for one with it.
+        if (
+          revision
+            ? !stored || contentHash(stored) !== contentHash(revision)
+            : stored?.schemaVersion === "1.4.0"
         )
           throw new AgentError("conflict");
         return view(existing);
@@ -430,6 +471,10 @@ export class PostgresAgentRuns implements AgentApi {
         )
       ).rows[0]!;
       await this.event(db, row, "admitted");
+      if (revision) {
+        await this.openLoopSession(db, row.id, revision, this.revisionPlanner!.profileSha256);
+        row.runtime_driver = "controlled-loop-v1";
+      }
       return view(row);
     });
   }
@@ -665,12 +710,22 @@ export class PostgresAgentRuns implements AgentApi {
           throw new AgentError("conflict");
         return;
       }
-      await db.query(
-        "INSERT INTO agent_loop_sessions(run_id,schema_version,configuration,profile_sha256) VALUES($1,'1.0.0',$2::jsonb,$3)",
-        [id, JSON.stringify(configuration), profileSha256],
-      );
-      await db.query("UPDATE agent_runs SET runtime_driver='controlled-loop-v1' WHERE id=$1", [id]);
+      await this.openLoopSession(db, id, configuration, profileSha256);
     });
+  }
+  /** Turns a new run into a controlled one, which only the composition with the permit can drive. */
+  private async openLoopSession(
+    db: PoolClient,
+    id: string,
+    configuration: LoopConfiguration,
+    profileSha256: string,
+  ): Promise<void> {
+    this.requireControlledReplay();
+    await db.query(
+      "INSERT INTO agent_loop_sessions(run_id,schema_version,configuration,profile_sha256) VALUES($1,'1.0.0',$2::jsonb,$3)",
+      [id, JSON.stringify(configuration), profileSha256],
+    );
+    await db.query("UPDATE agent_runs SET runtime_driver='controlled-loop-v1' WHERE id=$1", [id]);
   }
   async loopSession(lease: RunLease): Promise<LoopSession> {
     return this.tx(async (db) => {
@@ -1015,10 +1070,9 @@ export class PostgresAgentRuns implements AgentApi {
     input: unknown,
   ): Promise<StepIntent | null> {
     if (
-      !/^editing\.(trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption)$/.test(
-        name,
-      ) ||
-      version !== "1.0.0"
+      !/^editing\.((trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption|update-caption-style)@1|mix-audio@2)\.0\.0$/.test(
+        `${name}@${version}`,
+      )
     )
       throw new AgentError("invalid_input");
     const inputSha256 = contentHash(input);

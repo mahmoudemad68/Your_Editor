@@ -14,11 +14,13 @@ from editagent_ai_worker.contracts import (
     MediaAnalysis,
     MediaAnalysisV1_1,
     MediaAnalysisV1_2,
+    MediaAnalysisV1_3,
     migrate_media_analysis_v1_to_v1_1,
     parse_media_analysis,
     validate_media_analysis_v1,
     validate_media_analysis_v1_1,
     validate_media_analysis_v1_2,
+    validate_media_analysis_v1_3,
 )
 from editagent_ai_worker.infrastructure.speech_schema import parse_document, serialize
 
@@ -28,7 +30,7 @@ def main() -> None:
     output: list[dict[str, Any]] = []
     for document in request["documents"]:
         start = time.perf_counter()
-        model: MediaAnalysis | MediaAnalysisV1_1 | MediaAnalysisV1_2
+        model: MediaAnalysis | MediaAnalysisV1_1 | MediaAnalysisV1_2 | MediaAnalysisV1_3
         try:
             # Real model construction, not a fixture-copy masquerading as a producer.
             if request.get("migrate"):
@@ -39,6 +41,8 @@ def main() -> None:
                 model = validate_media_analysis_v1_1(document)
             elif request.get("validatorVersion") == "1.2.0":
                 model = validate_media_analysis_v1_2(document)
+            elif request.get("validatorVersion") == "1.3.0":
+                model = validate_media_analysis_v1_3(document)
             elif request.get("versionDispatch"):
                 model = parse_media_analysis(document)
             else:

@@ -45,11 +45,12 @@ export class ControlledReplayScenario implements LanguageModel {
     this.capabilities = replayCapabilities(capabilities, permit);
     const parsed = EditPlanSchema.safeParse(plan);
     // Highlight and short-form runs (plans 1.1.0 and 1.3.0) need scores, which this fixture does
-    // not supply. ShortFormCassette plays a short-form run.
+    // not supply. ShortFormCassette plays a short-form run. A revision (1.4.0) asks for a reading.
     if (
       !parsed.success ||
       parsed.data.schemaVersion === "1.1.0" ||
-      parsed.data.schemaVersion === "1.3.0"
+      parsed.data.schemaVersion === "1.3.0" ||
+      parsed.data.schemaVersion === "1.4.0"
     )
       throw new ProviderError("invalid_request");
     this.plan = parsed.data;

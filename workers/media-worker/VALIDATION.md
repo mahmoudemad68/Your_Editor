@@ -28,6 +28,9 @@ Video allowlist: H.264, HEVC, VP9, AV1. Audio allowlist: AAC, Opus and PCM s16le
 s16be, s24le, s32le, f32le, u8. Other streams/codecs are rejected. Maximum 8 audio
 channels and 8–192 kHz; no external-reference/playlist demuxers are enabled.
 Stored dimensions and declared sample-aspect display width/pixels are checked.
+Uploads need a video stream. The asset registry (US-411) also runs an audio-only mode,
+with the same sandbox, limits and codecs. It refuses every video stream and has its
+own policy signature, so its verdict never counts for an upload.
 Bitrate uses the maximum of reported stream/container bitrate and actual staged
 bytes divided by duration. Invalid/non-finite/negative metadata fails closed.
 

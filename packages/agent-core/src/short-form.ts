@@ -3,8 +3,10 @@
  * checks them, builds every step and derives every tool argument. */
 import {
   DEFAULT_CAPTION_STYLE,
+  captionLook,
   highlightTolerance,
   safeCaptionZone,
+  type CaptionLook,
   type CaptionStyleV1,
   type Timeline,
 } from "@editagent/domain";
@@ -36,8 +38,9 @@ export const isShortFormRun = (c: LoopConfiguration): c is LoopConfigurationV1_3
 
 type Step = EditPlanV1_3["steps"][number];
 type Skipped = EditPlanV1_3["skipped"][number];
+type Refusal = Exclude<RunRefusal, { code: "revision_refused" }>;
 /** Safe to log: codes, a configured preset id and durations, never request text. */
-export type ShortFormRefusal = RunRefusal & {
+export type ShortFormRefusal = Refusal & {
   readonly runId: string;
   readonly projectId: string;
 };
@@ -47,7 +50,7 @@ export interface ShortFormSkip extends Readonly<SkippedStage> {
 }
 /** The request cannot be met. The run keeps the reason, so the creator sees the cap. */
 export class ShortFormRefused extends PlanningError {
-  constructor(readonly refusal: RunRefusal) {
+  constructor(readonly refusal: Refusal) {
     super("CAPABILITY_UNAVAILABLE");
   }
 }
@@ -162,6 +165,38 @@ export function shortFormCaptionStyle(output: PlatformOutput): CaptionStyleV1 | 
       return style;
   }
   return null;
+}
+
+/** The style that the project remembers, from the frozen context. A resumed run therefore keeps the
+ * style it started with, whatever has changed since. */
+const rememberedStyle = (context: SuccessfulContext): { readonly captionStyle?: CaptionLook } =>
+  (
+    JSON.parse(context.serialized) as {
+      untrustedData: { creativeMemory?: { captionStyle?: CaptionLook } | null };
+    }
+  ).untrustedData.creativeMemory ?? {};
+/** The captions of a run: the remembered look on the layout that the platform needs. */
+export function shortFormCaptions(
+  output: PlatformOutput,
+  context: SuccessfulContext,
+): CaptionStyleV1 | null {
+  const layout = shortFormCaptionStyle(output),
+    { captionStyle } = rememberedStyle(context);
+  return layout && { ...layout, ...captionStyle };
+}
+/** What a finished run leaves for the next ones (US-409). The platform, and so the ratio, is part of
+ * the request. The look of the captions is the agent's own choice and is only new when the project
+ * remembered none. */
+export function shortFormDecisions(
+  plan: EditPlanV1_3,
+  context: SuccessfulContext,
+  captioned: boolean,
+): readonly unknown[] {
+  const style = captioned ? shortFormCaptions(plan.output, context) : null;
+  return [
+    { basis: "user_request", fonts: [], aspectRatio: plan.output.aspect },
+    ...(style ? [{ basis: "agent_decision", fonts: [], captionStyle: captionLook(style) }] : []),
+  ];
 }
 
 /** The complete plan. A request that cannot be met throws `ShortFormRefused`: a duration above the
@@ -327,7 +362,7 @@ export function shortFormStepInput(
     assetId,
     sourceSha256,
     analysisSha256: documentSha256,
-    style: shortFormCaptionStyle(plan.output),
+    style: shortFormCaptions(plan.output, context),
   };
 }
 /** Last check before the render: the edited timeline has the frame and the length of the plan.
