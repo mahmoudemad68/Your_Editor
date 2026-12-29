@@ -2,6 +2,7 @@
  * code finds what the request refers to in the current timeline and the pinned transcript, and
  * builds the one tool call. Whatever does not have exactly one meaning is refused, never guessed. */
 import {
+  CaptionReadabilityError,
   DomainError,
   SetAudioMix,
   UpdateCaptionStyle,
@@ -487,14 +488,23 @@ function captionSize(direction: "larger" | "smaller", facts: RevisionFacts): Res
       ? Math.min(MAX_FONT_SIZE, Math.max(from + 1, Math.round(from * 1.25)))
       : Math.max(MIN_FONT_SIZE, Math.min(from - 1, Math.round(from / 1.25)));
   for (let to = wanted; larger ? to > from : to < from; to += larger ? -1 : 1) {
-    const next = { ...style, fontSize: to },
-      { result } = simulate(original, () =>
-        UpdateCaptionStyle(stable("command"), original.id, { captionId: id, style: next }),
-      );
-    if (captionsReadable(result))
+    const next = { ...style, fontSize: to };
+    if (staysReadable(original, id, next))
       return { step: restyled(id, next), change: { kind: "caption_size", from, to } };
   }
   return refuse("caption_size_limit");
+}
+/** Words that do not fit the new size only rule out this size. Any other domain error still refuses. */
+function staysReadable(original: Timeline, captionId: string, style: CaptionStyleV1): boolean {
+  return refusing(() => {
+    const command = UpdateCaptionStyle(stable("command"), original.id, { captionId, style });
+    try {
+      return captionsReadable(applyCommand(original, command).timeline);
+    } catch (error) {
+      if (error instanceof CaptionReadabilityError) return false;
+      throw error;
+    }
+  });
 }
 function captionColor(name: keyof typeof revisionCaptionColors, facts: RevisionFacts): Resolved {
   const { id, style } = captionTrack(facts),
@@ -571,9 +581,14 @@ function volume(
 /** The same pure code that the tool and the commit run, so a change that cannot be made costs no
  * tool attempt. */
 function simulate(timeline: Timeline, propose: () => ReturnType<typeof proposeRangeRemoval>) {
-  try {
+  return refusing(() => {
     const command = propose();
     return { command, result: applyCommand(timeline, command).timeline };
+  });
+}
+function refusing<T>(work: () => T): T {
+  try {
+    return work();
   } catch (error) {
     if (error instanceof DomainError) return refuse("cut_not_possible");
     throw error;

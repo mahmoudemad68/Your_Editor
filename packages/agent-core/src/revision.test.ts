@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   AddMusic,
+  CaptionReadabilityError,
   CommandBus,
   DEFAULT_CAPTION_STYLE,
   SplitClip,
@@ -890,6 +891,59 @@ test("captions grow only as far as the frame allows", async () => {
   await w.start();
   assertOneStep(w);
   assert.deepEqual(plan(w).change, { kind: "caption_size", from: 80, to: 96 });
+});
+
+test("captions take the nearest size that keeps the longest word on one line", async () => {
+  // A line holds 14 characters at the wanted size of 45 and at 44, and 15 at 43.
+  const w = revise(
+    "Make the captions larger",
+    {
+      reading: { intent: "caption_size", direction: "larger" },
+      captions: { fontSize: 36, preset: "vertical" },
+    },
+    {
+      script: [...talk, line("We send our congratulations to all of you.")],
+      size: { width: 1080, height: 1920 },
+    },
+  );
+  await w.start();
+  assertOneStep(w);
+  assert.deepEqual(plan(w).change, { kind: "caption_size", from: 36, to: 43 });
+  const after = w.timeline().toSnapshot(),
+    [old] = w.snapshot.captionsV1!,
+    [now] = after.captionsV1!,
+    words = (caption: CaptionTrackV1) => caption.blocks.flatMap((b) => b.lines.flat());
+  assert.deepEqual(now!.style, { ...old!.style, fontSize: 43 });
+  assert.deepEqual(words(now!), words(old!));
+  assert.doesNotThrow(() => projectTimedCaptions(after));
+  assert.throws(
+    () =>
+      applyCommand(
+        Timeline.restore(w.snapshot),
+        UpdateCaptionStyle(id(405), timelineId, {
+          captionId: old!.id,
+          style: { ...old!.style, fontSize: 44 },
+        }),
+      ),
+    CaptionReadabilityError,
+  );
+});
+
+test("captions that cannot grow at all are refused for their size", async () => {
+  // A line holds 18 characters at 36, which is the longest word, and 17 at 37.
+  const w = revise(
+    "Make the captions larger",
+    {
+      reading: { intent: "caption_size", direction: "larger" },
+      captions: { fontSize: 36, preset: "vertical" },
+    },
+    {
+      script: [...talk, line("She studied telecommunications before all this.")],
+      size: { width: 1080, height: 1920 },
+    },
+  );
+  await w.start();
+  assertRefused(w, "caption_size_limit");
 });
 
 test("a time means the video as it plays now, not the source file", async () => {
