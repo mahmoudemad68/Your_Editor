@@ -241,6 +241,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "redis" },
     { name = "structlog" },
+    { name = "tokenizers" },
 ]
 
 [package.dev-dependencies]
@@ -269,6 +270,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.7,<3" },
     { name = "redis", specifier = ">=5.2,<8" },
     { name = "structlog", specifier = ">=25.1,<26" },
+    { name = "tokenizers", specifier = "==0.23.3" },
 ]
 
 [package.metadata.requires-dev]

@@ -251,6 +251,8 @@ The body is the same as for any database timeout and names neither the lock nor 
 
 `Asset` is the shared asset registry of US-411. It belongs to no Project and has no foreign key. `0035_assets.sql` requires a license and a source on every row, allows one row per content SHA-256, and rejects updates. `0039_asset_license_rules.sql` refuses more license names and URLs for new rows and leaves earlier rows readable. See [asset-registry.md](../contracts/asset-registry.md).
 
+`0040_asset_search.sql` adds the tables of the search by meaning (US-412): `asset_frames` and `asset_embeddings` belong to an `Asset` and are deleted with it, and `asset_search_queries` holds the text of a running search of a Project until it is embedded. None of them is an aggregate. They need the `vector` type of pgvector.
+
 ## Sprint 1 and Sprint 2 traceability
 
 | Story                                 | Persistence                                                                                                                      |

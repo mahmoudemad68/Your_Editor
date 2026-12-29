@@ -584,6 +584,9 @@ test("media-worker FFmpeg is built without libxml2 or MPEG-DASH", () => {
   assert.match(build, /MPEG-DASH demuxer was built/);
   // Render output verification fails closed without it (issue #152).
   assert.match(build, /--enable-encoder=\S*\bwrapped_avframe\b/);
+  // The frame of a b-roll asset leaves the sandbox as bare pixels (US-412).
+  assert.match(build, /--enable-encoder=\S*\brawvideo\b/);
+  assert.match(build, /--enable-muxer=\S*\brawvideo\b/);
   assert.match(verify, /sample\.webm/);
   assert.match(verify, /sample\.mkv/);
   assert.match(verify, /Invalid data found when processing input/);

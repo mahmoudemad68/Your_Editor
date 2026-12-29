@@ -17,6 +17,7 @@ dependencies = [
   "structlog>=25.1,<26",
   "faster-whisper==1.2.1",
   "ctranslate2==4.8.2",
+  "tokenizers==0.23.3",
   "boto3==1.43.14",
 ]
 
@@ -123,6 +124,7 @@ forbidden_modules = [
   "numpy",
   "onnxruntime",
   "transformers",
+  "tokenizers",
   "faster_whisper",
 ]
 
