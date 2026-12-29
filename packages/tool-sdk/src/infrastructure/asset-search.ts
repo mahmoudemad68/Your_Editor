@@ -35,7 +35,8 @@ const URL_PATTERNS = REFUSED_LICENSE_URLS.map(({ source }) => source);
 
 /** The rows a search may return. It stands in front of every ranking and every count, so a limit
  * never cuts away an asset that matches. A registered asset can predate a license rule, so the
- * rules of migration 0039 are applied here again. Parameters $2 to $10. */
+ * rules of migration 0039 are applied here again. The domain has the last word on a license, for a
+ * result and for the count alike: see licenseAllowed. Parameters $2 to $10. */
 const MATCHES = `a.category = $2
   AND ($3::text IS NULL OR CASE $3::text
     WHEN 'landscape' THEN a.width > a.height
@@ -55,7 +56,13 @@ const MATCHES = `a.category = $2
   AND (a.license_url IS NULL OR lower(a.license_url COLLATE "C") !~ ALL ($9::text[]))
   AND a.id <> ALL ($10::uuid[])`;
 
-interface HitRow {
+interface LicenseRow {
+  license_kind: LicenseKind;
+  license_id: string;
+  license_url: string | null;
+  attribution: string | null;
+}
+interface HitRow extends LicenseRow {
   id: string;
   category: AssetSearchCategory;
   score: number;
@@ -63,10 +70,6 @@ interface HitRow {
   width: number | null;
   height: number | null;
   bpm: number | null;
-  license_kind: LicenseKind;
-  license_id: string;
-  license_url: string | null;
-  attribution: string | null;
   trust_level: AssetTrustLevel;
 }
 
@@ -171,26 +174,32 @@ export class PostgresAssetSearch implements AssetSearch {
         refused.push(...now);
         continue;
       }
-      const missing = await this.pool.query<{ count: string }>(
-        `SELECT count(*)::text AS count
+      // One row for each license, so that the domain rule decides here as well.
+      const missing = await this.pool.query<LicenseRow & { count: string }>(
+        `SELECT a.license_kind, a.license_id, a.license_url, a.attribution, count(*)::text AS count
          FROM asset_search_queries q JOIN assets a ON ${MATCHES}
          WHERE q.id = $1 AND NOT EXISTS (
            SELECT 1 FROM asset_embeddings t WHERE t.asset_id = a.id AND t.kind = 'text'
-             AND t.model = q.text_model AND t.revision = q.text_revision)`,
+             AND t.model = q.text_model AND t.revision = q.text_revision)
+         GROUP BY a.license_kind, a.license_id, a.license_url, a.attribution`,
         values(),
       );
-      return { hits: rows.map(hit), notIndexed: Number(missing.rows[0]?.count ?? 0) };
+      const notIndexed = missing.rows
+        .filter(licenseAllowed)
+        .reduce((sum, { count }) => sum + Number(count), 0);
+      return { hits: rows.map(hit), notIndexed };
     }
   }
 }
 
-const claim = (row: HitRow) => ({
+const claim = (row: LicenseRow) => ({
   kind: row.license_kind,
   id: row.license_id,
   url: row.license_url,
   attribution: row.attribution,
 });
-function licenseAllowed(row: HitRow): boolean {
+/** The rule for new assets, which also reads an encoded URL. The SQL above cannot. */
+function licenseAllowed(row: LicenseRow): boolean {
   try {
     assetLicense(claim(row));
     return true;

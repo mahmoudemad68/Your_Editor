@@ -145,7 +145,7 @@ whose license is refused today is not returned, also when it was registered befo
 The answer has the id, category, score, measured values, SPDX id or `named`, whether a credit is
 required, and the trust level. It has no name, tag, description or credit, because those are texts of
 an asset pack and a model would read them. `notIndexed` counts the assets that match the filters but
-have no vector yet.
+have no vector yet. The license rules hold for this count exactly as for the results.
 
 ### Models
 
