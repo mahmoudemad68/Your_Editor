@@ -384,6 +384,12 @@ jobs:
           test -s .local/caption-public/visual/visual-report.json
           test -s .local/silence-public/report.json
 
+      # Reference frames of every component and fixture timeline (US-425). This only compares: a
+      # reference changes through a commit, see docs/testing/visual-regression.md.
+      - name: Compare renders with the reference frames
+        id: visual
+        run: pnpm render:visual
+
       - name: Audit graduation demonstration evidence
         id: graduation-audit
         if: ${{ !cancelled() }}
@@ -439,6 +445,25 @@ jobs:
             .local/caption-public/visual/visual-report.json
             .local/caption-public/visual/*.png
             .local/silence-public/report.json
+
+      - name: Audit visual differences
+        id: visual-audit
+        if: ${{ failure() && steps.visual.outcome == 'failure' }}
+        run: python3 tools/test/audit-artifacts.py .local/visual-regression-public
+
+      - name: Upload expected, actual and difference images
+        if: ${{ failure() && steps.visual-audit.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-differences-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          # Frames of the synthetic render fixtures only.
+          path: |
+            .local/visual-regression-public/report.json
+            .local/visual-regression-public/*/expected.png
+            .local/visual-regression-public/*/actual.png
+            .local/visual-regression-public/*/difference.png
 
   ci:
     name: ci
