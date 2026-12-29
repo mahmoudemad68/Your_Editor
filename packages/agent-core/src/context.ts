@@ -3,6 +3,7 @@ import {
   Timeline,
   creativeMemory,
   uuidV7,
+  withoutHiddenText,
   type FontFacts,
   type TimelineSnapshot,
 } from "@editagent/domain";
@@ -170,11 +171,13 @@ export function validateContextRequest(value: ContextRequest): void {
   )
     throw new ContextError("invalid_input");
 }
-/** Do not log the returned context. Projection excludes filenames, storage paths,
+/** Untrusted text for a model. Characters that no person can see go first: they could carry an
+ * instruction that nobody has read, or hide a credential from the pattern below.
+ * Do not log the returned context. Projection excludes filenames, storage paths,
  * arbitrary metadata and raw analyzer errors. Credential-looking text is removed
  * defensively; arbitrary secret detection is not an authorization mechanism. */
 function text(value: string): string {
-  return value.replace(
+  return withoutHiddenText(value).replace(
     /\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|\bsk-[A-Za-z0-9_-]{8,}|\b(?:password|secret|token|api[_-]?key)\s*[=:]\s*\S+|(?:s3|https?):\/\/\S+/gi,
     "[REDACTED]",
   );
@@ -189,13 +192,14 @@ function memoryFacts(stored: StoredCreativeMemory | null) {
   } catch {
     throw new ContextError("invalid_input");
   }
+  const { userPreferences, ...values } = memory,
+    visible = text(userPreferences ?? "");
   return {
     revision: stored.revision,
     timelineSha256: stored.timelineSha256,
-    ...memory,
-    ...(memory.userPreferences === undefined
-      ? {}
-      : { userPreferences: text(memory.userPreferences) }),
+    ...values,
+    // Preferences of an older version can have nothing but hidden characters.
+    ...(visible.trim() ? { userPreferences: visible } : {}),
   };
 }
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {

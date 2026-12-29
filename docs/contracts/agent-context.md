@@ -119,6 +119,10 @@ kilobytes and is never truncated, because a context without the style would let 
 stored memory that does not match its schema fails the build with `invalid_input`. The preferences of
 the user are text that a person wrote, and they are redacted like other text.
 
+Every untrusted text in the context first loses the
+[characters that a reader does not see](creative-memory.md#hidden-characters), so nobody can hide an
+instruction or a credential in them. The stored text does not change.
+
 ## Budget, source coordinates and privacy
 
 The deterministic estimator is UTF-8 bytes plus 256 framing units. It is a

@@ -20,9 +20,24 @@ Code: `packages/domain/src/creative-memory.ts`. Every field is optional. An unkn
 | `colors`          | `primary`, `accent` and `background` as `#rrggbb`                                                                                       |
 | `zoomIntensity`   | 1.01 to 3, as in a [zoom](zoom.md)                                                                                                      |
 | `musicGainDb`     | -60 to 12, as in the [audio mix](audio-mix.md)                                                                                          |
-| `userPreferences` | One line of text, at most 500 characters, without control characters or characters that change the text direction                       |
+| `userPreferences` | One line of text, at most 500 characters, without control characters and [hidden characters](#hidden-characters)                        |
 
 `editingStyle`, `pacing`, `transitionStyle` and `colors` are only advice for a planner: no tool takes them, so nothing compares a call with them.
+
+### Hidden characters
+
+Some characters show nothing to a reader, but a model reads them. A text could carry a whole instruction this way. `packages/domain/src/kernel/hidden-text.ts` defines them:
+
+| Characters                                                                                                                          | Rule                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Tags (U+E0000 to U+E007F), direction overrides, embeddings and isolates, zero-width spaces, soft hyphens, fillers, annotation marks | Never allowed. The flags of England, Scotland and Wales are written with tags, so they are refused too |
+| Variation selectors                                                                                                                 | U+FE0E and U+FE0F only, one directly after an emoji or in a keycap                                     |
+| Zero-width joiner and non-joiner (U+200D, U+200C)                                                                                   | One directly after a letter that is not Latin, or a joiner between two emoji                           |
+| Direction marks (U+200E, U+200F, U+061C)                                                                                            | One at a time                                                                                          |
+
+The joiners stay allowed in Arabic script because correct spelling needs them: Persian and Urdu words take a non-joiner, as in "می‌روم", and the Arabic abbreviation "هـ‍" takes a joiner. No Latin word needs one. The marks stay because keyboards add them beside numbers in Arabic text, and they reorder no letters. What remains is a small channel: somebody could place single allowed characters so that their positions have a meaning. They cannot spell text for a model.
+
+The settings route refuses new preferences with a hidden character. A row from before this rule can still be read and repaired, and the context builder removes the characters before a model sees the text. It does the same with the request, the words of the transcript and every other untrusted text, and it does so before it looks for credentials.
 
 ## Storage
 

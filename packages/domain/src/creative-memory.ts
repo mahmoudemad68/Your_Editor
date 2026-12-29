@@ -2,6 +2,7 @@
  * Every value is closed: a list, a bounded number, a colour or a font ID. The one text is
  * `userPreferences`. It is data for the agent to read and never an instruction. */
 import { DomainError } from "./kernel/error.js";
+import { hasHiddenText } from "./kernel/hidden-text.js";
 import { AUDIO_MIX_LIMITS } from "./modules/editing/audio-mix.js";
 import { DEFAULT_CAPTION_STYLE, captionStyle } from "./modules/editing/captions.js";
 import type { CaptionStyleV1 } from "./modules/editing/captions.js";
@@ -97,7 +98,9 @@ function colors(value: unknown): NonNullable<CreativeMemoryV1["colors"]> {
 }
 function preferences(value: unknown): string {
   const content = text(value);
-  // One line of visible text: nothing that hides or reorders what a person or a log reads.
+  // One line of text: nothing that reorders what a person or a log reads. A new text may not hide
+  // anything either (`changeCreativeMemory`). An older one may, and is still read, because a project
+  // whose memory cannot be read cannot be repaired. No model sees what it hides (agent-core).
   if (
     content.length > MAX_USER_PREFERENCES ||
     /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(content)
@@ -129,7 +132,8 @@ export function creativeMemory(value: unknown): CreativeMemoryV1 {
     if (Object.hasOwn(data, name)) result[name] = FIELDS[name](data[name]);
   return Object.freeze(result) as unknown as CreativeMemoryV1;
 }
-/** Fonts and colors change one role or name at a time, every other field as a whole. */
+/** Fonts and colors change one role or name at a time, every other field as a whole. New preferences
+ * may not hold characters that the next reader of the project cannot see. */
 export function changeCreativeMemory(
   memory: CreativeMemoryV1,
   change: CreativeMemoryChange,
@@ -145,7 +149,9 @@ export function changeCreativeMemory(
         else parts[part] = id;
       if (Object.keys(parts).length) next[name] = parts;
       else delete next[name];
-    } else next[name] = value;
+    } else if (name === "userPreferences" && typeof value === "string" && hasHiddenText(value))
+      throw new DomainError("The preferences have characters that nobody can see.");
+    else next[name] = value;
   }
   return creativeMemory(next);
 }

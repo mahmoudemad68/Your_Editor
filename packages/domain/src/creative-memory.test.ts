@@ -102,6 +102,39 @@ describe("creative memory (US-409)", () => {
     expect(() => changeCreativeMemory(memory, { schemaVersion: "1.0.0" } as never)).toThrow();
   });
 
+  it.each([
+    ["tag characters", "Calm.\u{e0069}\u{e0067}\u{e006e}"],
+    ["a zero-width space", "Calm\u200b cuts"],
+    ["a joiner in a Latin word", "Ca\u200dlm"],
+    ["a variation selector on a letter", "Calm\ufe0f"],
+    ["a run of direction marks", "Calm\u200e\u200f\u200e"],
+    ["nothing but a filler", "\u3164"],
+  ])("refuses new preferences with %s, and still reads old ones", (_name, userPreferences) => {
+    const memory = creativeMemory(full);
+    expect(() => changeCreativeMemory(memory, { userPreferences })).toThrow(/nobody can see/);
+    const old = creativeMemory({ ...full, userPreferences });
+    expect(changeCreativeMemory(old, { zoomIntensity: 1.5 })).toMatchObject({
+      zoomIntensity: 1.5,
+      userPreferences,
+    });
+    expect(changeCreativeMemory(old, { userPreferences: null })).not.toHaveProperty(
+      "userPreferences",
+    );
+  });
+
+  it("remembers preferences in Arabic and Persian script and with emoji", () => {
+    for (const userPreferences of [
+      "أبقِ الشعارَ ظاهرًا، سنة ١٤٤٦ هـ\u200d",
+      "می\u200cخواهم آرام باشد",
+      "السعر \u200f٥٠\u200e%",
+      "Calm \u2764\ufe0f \u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+    ])
+      expect(changeCreativeMemory(EMPTY_CREATIVE_MEMORY, { userPreferences })).toEqual({
+        schemaVersion: "1.0.0",
+        userPreferences,
+      });
+  });
+
   it("names the remembered values that a change would replace", () => {
     const memory = creativeMemory(full);
     expect(

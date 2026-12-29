@@ -316,7 +316,7 @@ export function validateHighlightScores(
   return units.map((u) => {
     const s = byUnit.get(u.index)!,
       rationale = redactText(s.rationale);
-    return { ...s, rationale: rationale.length > 160 ? "[REDACTED]" : rationale };
+    return { ...s, rationale: !rationale || rationale.length > 160 ? "[REDACTED]" : rationale };
   });
 }
 
