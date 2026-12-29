@@ -12,7 +12,12 @@ import redis
 
 
 def emit_progress(
-    database_url: str, redis_url: str, job_id: str, attempt: int, percentage: int
+    database_url: str,
+    redis_url: str,
+    job_id: str,
+    attempt: int,
+    percentage: int,
+    stage: str = "asr",
 ) -> None:
     if (
         type(percentage) is not int
@@ -58,7 +63,7 @@ def emit_progress(
                     "occurredAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                     "kind": "progress",
                     "percentage": percentage,
-                    "stage": "asr",
+                    "stage": stage,
                 }
                 schema = Path(__file__).with_name("job-event.schema.json")
                 if not schema.exists():

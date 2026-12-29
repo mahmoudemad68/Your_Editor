@@ -6,6 +6,7 @@ import structlog
 from pydantic import ValidationError
 
 from editagent_ai_worker.composition.bootstrap import bootstrap
+from editagent_ai_worker.domain.analysis.faces import FaceModelError
 from editagent_ai_worker.domain.analysis.transcription import TranscriptionError
 from editagent_ai_worker.domain.analysis.voice_activity import VadModelError
 from editagent_ai_worker.infrastructure.analysis_workspace import recover_workspaces
@@ -16,6 +17,8 @@ from editagent_ai_worker.infrastructure.config import (
     configure_asr_native_environment,
     load_ai_worker_settings,
 )
+from editagent_ai_worker.infrastructure.face_config import load_face_settings
+from editagent_ai_worker.infrastructure.face_model import verify_face_assets
 from editagent_ai_worker.infrastructure.health_server import start_health_server
 from editagent_ai_worker.infrastructure.lifecycle import READY_FILE_PATH
 from editagent_ai_worker.infrastructure.logging import configure_logging
@@ -33,10 +36,18 @@ def main() -> None:
 
         recover_workspaces()
         _detector = build_voice_activity_detector(load_vad_settings())
+        faces = load_face_settings()
+        verify_face_assets(faces.model_path, faces.library_root)
         asr = AsrSettings()
         for model in required_models(asr.model):
             verify_asr_model(asr.model_root / model, model)
-    except (ConfigurationError, VadModelError, TranscriptionError, ValidationError) as exc:
+    except (
+        ConfigurationError,
+        VadModelError,
+        FaceModelError,
+        TranscriptionError,
+        ValidationError,
+    ) as exc:
         print(
             str(exc)
             if isinstance(exc, ConfigurationError)

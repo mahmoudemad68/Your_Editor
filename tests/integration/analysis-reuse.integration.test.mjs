@@ -43,6 +43,7 @@ const STREAMS = [
   { ...STREAM, codecType: "video", codecName: "h264", width: 160, height: 120 },
   { ...STREAM, codecType: "audio", codecName: "aac", sampleRate: 48000, channels: 1 },
 ];
+/** Footage of these tests has no proxy unless one is derived, so faces take no part. */
 const ANALYZERS = ["audio", "speech", "transcript"];
 /** Each analyzer's own declared version, changed one at a time. */
 const NEW_VERSION = {
@@ -148,19 +149,23 @@ async function footage({ owner, bytes = randomBytes(32) } = {}) {
   return it;
 }
 async function derive(it, variant, content = `${it.sha}/${variant}`, createdAt = 1) {
+  const [kind, extension, mimeType] =
+    variant === "proxy" ? ["proxy", "mp4", "video/mp4"] : ["extracted-audio", "wav", "audio/wav"];
   const signature = sha(`${content}/${createdAt}`);
   await pool.query(
     `INSERT INTO derived_assets(id,media_asset_id,project_id,kind,storage_key,parameter_signature,mime_type,byte_size,
-    content_sha256,metadata,created_at,updated_at) VALUES($1,$2,$3,'extracted-audio',$4,$5,'audio/wav',1,$6,$7,$8,$8)`,
+    content_sha256,metadata,created_at,updated_at) VALUES($1,$2,$3,$9,$4,$5,$10,1,$6,$7,$8,$8)`,
     [
       id(),
       it.asset,
       it.project,
-      `projects/${it.project}/derived/${it.asset}/extracted-audio/${signature}/${variant}.wav`,
+      `projects/${it.project}/derived/${it.asset}/${kind}/${signature}/${variant}.${extension}`,
       signature,
       sha(content),
       { variant, parameters: {} },
       createdAt,
+      kind,
+      mimeType,
     ],
   );
 }
@@ -190,6 +195,38 @@ function receipt(task) {
       },
       parameters: null,
     };
+  if (task.analyzer === "faces") {
+    const { version, ...settings } = configuration.faces;
+    const boundingBox = { x: 0.1, y: 0.2, width: 0.1, height: 0.2 };
+    return {
+      result: {
+        status: "completed",
+        data: {
+          tracks: [
+            {
+              id: "face-1",
+              startUs: "0",
+              endUs: "200000",
+              observations: [{ atUs: "0", boundingBox, confidence: 0.9 }],
+            },
+          ],
+        },
+        provenance: {
+          ...provenance,
+          analyzer: "mediapipe-face-detector",
+          analyzerVersion: version,
+          runtime: "mediapipe",
+          runtimeVersion: "0.10.33",
+          model: {
+            name: "blaze_face_full_range",
+            version: "float16-1",
+            sha256: "3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b",
+          },
+        },
+      },
+      parameters: { deployment: configuration, faces: { ...settings, sampledFrames: 40 } },
+    };
+  }
   if (task.analyzer === "speech") {
     const model = {
       modelName: "silero-vad",
@@ -596,6 +633,111 @@ test("a superseded generation cannot publish, and a failure hides the older succ
   await it.upload();
   assert.equal(await reconcile(newest), 0);
   assert.deepEqual(await state(it), retried);
+});
+
+test("US-207: finished sections wait for faces, so their hash does not change afterwards", async () => {
+  const it = await footage();
+  await derive(it, "proxy");
+  await store.discover(BASE, 100);
+  await store.recover(queue, 100);
+  const jobs = Object.fromEntries(
+    enqueued.splice(0).map((job) => [job.jobType.split(".")[1], job.id]),
+  );
+  assert.deepEqual(Object.keys(jobs).sort(), ["audio", "faces", "speech", "transcript"]);
+  const finish = async (analyzer) => {
+    const task = await store.input(jobs[analyzer]);
+    await start(task.job_id);
+    await publish(task.job_id, receipt(task));
+    await settle(task.job_id, "Completed");
+    await store.recover(queue, 100);
+  };
+  for (const analyzer of ANALYZERS) await finish(analyzer);
+  const waiting = await state(it);
+  for (const section of ["transcript", "audio", "faces"])
+    assert.equal(waiting.sections[section].status, "not_available");
+  await finish("faces");
+  const done = await state(it);
+  for (const section of ["transcript", "audio", "faces"])
+    assert.equal(done.sections[section].status, "completed");
+  assert.equal(done.sections.faces.data.tracks[0].id, "face-1");
+  await store.recover(queue, 100);
+  assert.deepEqual(await state(it), done);
+
+  // A full hit covers the faces receipt. New face settings rerun faces only.
+  await it.upload();
+  assert.equal(await reconcile(), 0);
+  assert.deepEqual(await state(it), done);
+  await it.upload();
+  assert.equal(await reconcile({ faces: { ...BASE.faces, samples_per_second: 10 } }), 1);
+  assert.deepEqual(await work(), ["faces"]);
+  const again = await state(it);
+  assert.deepEqual(again.sections.transcript, done.sections.transcript);
+  assert.deepEqual(again.sections.audio, done.sections.audio);
+});
+
+test("US-207: a failure is shown at once, and failed faces release the other sections", async () => {
+  const it = await footage();
+  await derive(it, "proxy");
+  await store.discover(BASE, 100);
+  await store.recover(queue, 100);
+  const jobs = enqueued.splice(0);
+  for (const [type, status] of [
+    ["transcript", "Failed"],
+    ["audio", "Completed"],
+    ["speech", "Completed"],
+  ]) {
+    const task = await store.input(jobs.find((job) => job.jobType.includes(type)).id);
+    await start(task.job_id);
+    if (status === "Completed") await publish(task.job_id, receipt(task));
+    await settle(task.job_id, status);
+  }
+  await store.recover(queue, 100);
+  let { sections } = await state(it);
+  assert.equal(sections.transcript.status, "failed");
+  assert.equal(sections.audio.status, "not_available");
+  const faces = jobs.find((job) => job.jobType.includes("faces")).id;
+  await start(faces);
+  await settle(faces, "Failed");
+  await store.recover(queue, 100);
+  ({ sections } = await state(it));
+  assert.equal(sections.audio.status, "completed");
+  assert.equal(sections.faces.status, "failed");
+  assert.ok(sections.metadata);
+});
+
+test("US-207: an asset analysed before faces existed gets them when analysis is requested", async () => {
+  const it = await analysed();
+  await derive(it, "proxy");
+  assert.deepEqual((await state(it)).generations, FIRST);
+  await it.upload();
+  assert.equal(await reconcile(), 1);
+  assert.deepEqual(await work(), ["faces"]);
+  assert.equal((await state(it)).sections.faces.status, "completed");
+});
+
+test("US-207: a video without sound waits for its proxy or for the end of its derivation", async () => {
+  const silent = async () => {
+    const it = await footage();
+    await pool.query(
+      "UPDATE media_assets SET audio_codec=NULL,sample_rate=NULL,audio_channels=NULL WHERE id=$1",
+      [it.asset],
+    );
+    return it;
+  };
+  const [ready, broken] = [await silent(), await silent()];
+  assert.equal(await store.discover(BASE, 100), 0);
+  await derive(ready, "proxy");
+  const job = id();
+  await pool.query(
+    `INSERT INTO jobs(id,queue_name,job_type,idempotency_key,status,subject_kind,subject_id,payload,timeout_ms,
+    max_attempts,attempt_count,created_at,updated_at) VALUES($1,'media','media.derive',$2,'Failed','media-asset',$3,'{}',1,1,1,0,0)`,
+    [job, `media.derive.${broken.project}.${broken.asset}.us128-v1`, broken.asset],
+  );
+  assert.equal(await store.discover(BASE, 100), 2);
+  assert.deepEqual(await work(), ["faces"]);
+  assert.deepEqual((await state(ready)).generations, ["faces:1"]);
+  assert.deepEqual((await state(broken)).generations, []);
+  assert.equal((await state(broken)).sections.faces.status, "not_available");
 });
 
 test("the stored identity is immutable and well formed", async () => {

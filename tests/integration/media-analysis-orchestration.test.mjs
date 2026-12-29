@@ -285,11 +285,11 @@ test(
         store.discover(analysisConfiguration({ EDITAGENT_ASR_MODEL: "tiny" })),
       ]);
       console.info("US210_PHASE derivation-and-discovery-complete");
-      assert.equal((await pool.query("SELECT count(*) FROM analysis_tasks")).rows[0].count, "3");
+      assert.equal((await pool.query("SELECT count(*) FROM analysis_tasks")).rows[0].count, "4");
       assert.equal(
         (await pool.query("SELECT count(*) FROM jobs WHERE job_type LIKE 'analysis.%'")).rows[0]
           .count,
-        "3",
+        "4",
       );
       // Fresh recovery instance proves jobs/publication intent survive coordinator loss.
       await new PostgresAnalysis(pool).recover(queue);
@@ -383,7 +383,7 @@ except (urllib.error.URLError, TimeoutError): print(0)`,
           );
         await until(async () => (await probe("ready")) === 200, "production image ready");
         console.info("US210_PHASE production-container-ready");
-        for (const analyzer of ["transcript", "speech"])
+        for (const analyzer of ["transcript", "speech", "faces"])
           await until(
             async () => {
               const row = (
@@ -469,7 +469,7 @@ except (urllib.error.URLError, TimeoutError): print(0)`,
       const python = ["run", "--no-sync", "--project", "workers/ai-worker", "python"];
       for (const analyzer of process.env.EDITAGENT_TEST_ASR_CONTAINER === "1"
         ? []
-        : ["transcript", "speech"]) {
+        : ["transcript", "speech", "faces"]) {
         await command(
           "uv",
           [
@@ -521,6 +521,17 @@ asyncio.run(run())`,
       const disfluencies = document.sections.transcript.data.disfluencies;
       assert.equal(disfluencies.detectorVersion, "us203-v2");
       assert.equal(document.sections.audio.status, "failed");
+      // US-207: the real worker read the real proxy. A plain colour has no faces, and that is a result.
+      assert.equal(document.sections.faces.status, "completed");
+      assert.deepEqual(document.sections.faces.data, { tracks: [] });
+      const proxy = (
+        await pool.query(
+          "SELECT id,content_sha256 FROM derived_assets WHERE media_asset_id=$1 AND kind='proxy'",
+          [asset],
+        )
+      ).rows[0];
+      assert.equal(document.sections.faces.provenance.inputArtifactId, proxy.id);
+      assert.equal(document.sections.faces.provenance.inputSha256, proxy.content_sha256);
       // Exercise an actual historical receipt without inventing fields it never had.
       const legacyInput = globalThis.structuredClone(document);
       delete legacyInput.sections.transcript.data.languageSegments;
@@ -1163,20 +1174,41 @@ except Exception as error: print(json.dumps(asdict(classify_failure(error))))`,
           }),
         ],
       );
-      await store.discover(analysisConfiguration({ EDITAGENT_ASR_MODEL: "tiny" }));
+      // A video without sound is discovered with its proxy, and only its picture is analysed.
+      const silent = analysisConfiguration({ EDITAGENT_ASR_MODEL: "tiny" });
+      assert.equal(await store.discover(silent), 0);
+      const { id: proxyId, storage_key: proxyKey } = (
+        await pool.query(
+          "SELECT id,storage_key FROM derived_assets WHERE media_asset_id=$1 AND kind='proxy'",
+          [asset],
+        )
+      ).rows[0];
+      await pool.query(
+        "INSERT INTO derived_assets SELECT (jsonb_populate_record(NULL::derived_assets,to_jsonb(d)||$2::jsonb)).* FROM derived_assets d WHERE id=$1",
+        [
+          proxyId,
+          JSON.stringify({
+            id: id(),
+            media_asset_id: noAudioId,
+            storage_key: proxyKey.replace(asset, noAudioId),
+          }),
+        ],
+      );
+      assert.equal(await store.discover(silent), 1);
       const unsupported = validateMediaAnalysisV1_3(
         await store.read(noAudioId, project, noAudioHash),
       );
       assert.equal(unsupported.sections.metadata.status, "completed");
       assert.equal(unsupported.sections.transcript.failure.code, "unsupported");
       assert.equal(unsupported.sections.audio.failure.code, "unsupported");
-      assert.equal(
+      assert.equal(unsupported.sections.faces.status, "not_available");
+      assert.deepEqual(
         (
-          await pool.query("SELECT count(*) FROM analysis_tasks WHERE media_asset_id=$1", [
+          await pool.query("SELECT analyzer FROM analysis_tasks WHERE media_asset_id=$1", [
             noAudioId,
           ])
-        ).rows[0].count,
-        "0",
+        ).rows,
+        [{ analyzer: "faces" }],
       );
       const originalAfter = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: original }));
       assert.equal(

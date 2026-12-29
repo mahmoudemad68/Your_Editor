@@ -417,7 +417,11 @@ if marker:
 async def run_analysis_handler(
     envelope: dict[str, Any], processes: list[asyncio.subprocess.Process]
 ) -> str | tuple[str, str]:
-    if envelope.get("jobType") not in {"analysis.transcript.v1", "analysis.speech.v1"}:
+    if envelope.get("jobType") not in {
+        "analysis.transcript.v1",
+        "analysis.speech.v1",
+        "analysis.faces.v1",
+    }:
         return ("permanent", "Unsupported analysis job")
     temporary = create_workspace()
     creation = asyncio.create_task(

@@ -5,6 +5,7 @@ from dataclasses import asdict
 
 import pytest
 
+from editagent_ai_worker.domain.analysis.faces import FaceModelError, FaceTimeout, InvalidVideo
 from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionAlignmentError,
     TranscriptionCancelled,
@@ -31,6 +32,9 @@ from editagent_ai_worker.infrastructure.analysis_failures import (
         (TranscriptionTimeout(), "timeout", "timeout"),
         (TranscriptionUnavailable(), "analyzer_unavailable", "unavailable"),
         (AnalysisInputError(), "invalid_input", "invalid_input"),
+        (InvalidVideo("private"), "invalid_input", "invalid_input"),
+        (FaceTimeout("private"), "timeout", "timeout"),
+        (FaceModelError("private"), "analyzer_unavailable", "unavailable"),
         (ValueError("private secret transcript"), "internal", "internal"),
         (TranscriptionError("private secret transcript"), "internal", "internal"),
     ],

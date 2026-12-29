@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from editagent_ai_worker.domain.analysis.faces import FaceModelError, FaceTimeout, InvalidVideo
 from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionAlignmentError,
     TranscriptionCancelled,
@@ -66,18 +67,18 @@ def classify_failure(
         return AnalysisFailure("publication_fenced", "unavailable", "Analyzer is unavailable.")
     if isinstance(error, TranscriptionCancelled):
         return AnalysisFailure("cancelled", "unavailable", "Analyzer is unavailable.")
-    if isinstance(error, (TranscriptionTimeout, VadTimeout, TimeoutError)):
+    if isinstance(error, (TranscriptionTimeout, VadTimeout, FaceTimeout, TimeoutError)):
         return AnalysisFailure("timeout", "timeout", "Analysis timed out.")
     if isinstance(error, TranscriptionAlignmentError):
         return AnalysisFailure(
             "untrustworthy_alignment", "unsupported", "This analysis is unsupported."
         )
-    if isinstance(error, TranscriptionUnavailable):
+    if isinstance(error, (TranscriptionUnavailable, FaceModelError)):
         return AnalysisFailure("analyzer_unavailable", "unavailable", "Analyzer is unavailable.")
     if transport_retryable or transport_unavailable:
         return AnalysisFailure(
             "analyzer_unavailable", "unavailable", "Analyzer is unavailable.", transport_retryable
         )
-    if isinstance(error, AnalysisInputError):
+    if isinstance(error, (AnalysisInputError, InvalidVideo)):
         return AnalysisFailure("invalid_input", "invalid_input", "Analysis input is invalid.")
     return AnalysisFailure("internal", "internal", "Analysis failed.")

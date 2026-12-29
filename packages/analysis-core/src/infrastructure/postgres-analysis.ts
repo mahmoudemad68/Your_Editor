@@ -82,7 +82,7 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
     if (timer) clearTimeout(timer);
   }
 }
-const ANALYZERS = ["transcript", "audio", "speech"] as const;
+const ANALYZERS = ["transcript", "audio", "speech", "faces"] as const;
 type AnalysisInput = AnalyzerInput & { artifactId: string };
 type StoredTask = Task & { identity_sha256: string | null; inference_parameters: unknown };
 
@@ -217,6 +217,10 @@ export class PostgresAnalysis implements AnalysisReader {
     const sources = await this.pool.query<{ id: string }>(
       `SELECT m.id FROM media_assets m
       JOIN projects p ON p.id=m.project_id WHERE m.validation_status='validated' AND p.deleted_at IS NULL AND m.kind='video'
+      AND (m.audio_codec IS NOT NULL OR m.video_codec IS NULL
+        OR EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id AND d.kind='proxy')
+        OR EXISTS(SELECT 1 FROM jobs j WHERE j.idempotency_key='media.derive.'||m.project_id||'.'||m.id||'.us128-v1'
+          AND j.status IN ('Failed','Cancelled')))
       AND (m.audio_codec IS NULL OR EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id
         AND d.kind='extracted-audio' AND d.metadata->>'variant'='asr') AND EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id
         AND d.kind='extracted-audio' AND d.metadata->>'variant'='mix'))
@@ -305,11 +309,12 @@ export class PostgresAnalysis implements AnalysisReader {
           [id, m["project_id"], m["content_sha256"], ...hashed(document)],
         );
         if (inserted.rowCount) {
-          if (m["audio_codec"] != null) {
-            const inputs = await this.analysisInputs(client, id);
-            for (const analyzer of ANALYZERS)
-              await this.insertTask(client, id, analyzer, 1, inputs(analyzer), configuration);
-          }
+          for (const [analyzer, input] of await this.analysisInputs(
+            client,
+            id,
+            m["audio_codec"] != null,
+          ))
+            await this.insertTask(client, id, analyzer, 1, input, configuration);
           count++;
         }
         await client.query("COMMIT");
@@ -323,23 +328,33 @@ export class PostgresAnalysis implements AnalysisReader {
     return count;
   }
 
-  /** The newest verified derivative of each variant, bound to the asset's own project and hash. */
-  private async analysisInputs(c: PoolClient, id: string) {
+  /**
+   * What each applicable analyzer reads: the newest verified derivative of its variant, bound to the
+   * asset's own project and hash. Faces are left out while there is no proxy; that is not a failure
+   * of the sound analysis.
+   */
+  private async analysisInputs(
+    c: PoolClient,
+    id: string,
+    hasAudio: boolean,
+  ): Promise<[Analyzer, AnalysisInput][]> {
     const { rows } = await c.query<AnalysisInput>(
       `SELECT DISTINCT ON (d.metadata->>'variant') d.id AS "artifactId",d.metadata->>'variant' AS variant,
       d.content_sha256 AS "inputSha256",a.project_id AS "projectId",a.source_sha256 AS "sourceSha256",
       m.duration::text AS "durationUs" FROM media_analyses a
       JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id AND m.content_sha256=a.source_sha256
       JOIN derived_assets d ON d.media_asset_id=m.id AND d.project_id=a.project_id
-      WHERE a.media_asset_id=$1 AND m.duration IS NOT NULL AND d.kind='extracted-audio'
-      AND d.metadata->>'variant' IN ('asr','mix') ORDER BY d.metadata->>'variant',d.created_at DESC,d.id`,
+      WHERE a.media_asset_id=$1 AND m.duration IS NOT NULL
+      AND (d.kind,d.metadata->>'variant') IN (('extracted-audio','asr'),('extracted-audio','mix'),('proxy','proxy')) ORDER BY d.metadata->>'variant',d.created_at DESC,d.id`,
       [id],
     );
-    return (analyzer: Analyzer) => {
+    return ANALYZERS.flatMap((analyzer): [Analyzer, AnalysisInput][] => {
+      if (analyzer !== "faces" && !hasAudio) return [];
       const input = rows.find((row) => row.variant === inputVariant(analyzer));
-      if (!input) throw new Error("Verified analysis audio is unavailable.");
-      return input;
-    };
+      if (input) return [[analyzer, input]];
+      if (analyzer === "faces") return [];
+      throw new Error("Verified analysis audio is unavailable.");
+    });
   }
 
   private async insertTask(
@@ -360,7 +375,12 @@ export class PostgresAnalysis implements AnalysisReader {
         queueName: `${ANALYSIS_QUEUE}-${analyzer}`,
         jobType: `analysis.${analyzer}.v1`,
         idempotencyKey: `${ANALYSIS_VERSION}.${id}.${analyzer}.${hash}.${generation}`,
-        timeoutMs: analyzer === "transcript" ? configuration.asr.timeout_ms : 600000,
+        timeoutMs:
+          analyzer === "transcript"
+            ? configuration.asr.timeout_ms
+            : analyzer === "faces"
+              ? configuration.faces.timeout_ms
+              : 600000,
         maxAttempts: 2,
         payload: {
           schemaVersion: 1,
@@ -569,16 +589,15 @@ export class PostgresAnalysis implements AnalysisReader {
       [analysis.project_id, analysis.actor],
     );
     const stale: Analyzer[] = [];
-    if (allowed.rowCount && analysis.has_audio) {
-      const inputs = await this.analysisInputs(c, id);
+    if (allowed.rowCount) {
+      const inputs = await this.analysisInputs(c, id, analysis.has_audio);
       const latest = await c.query<StoredTask>(
         `SELECT DISTINCT ON(t.analyzer) t.*,j.status
         FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.media_asset_id=$1
         ORDER BY t.analyzer,t.generation DESC`,
         [id],
       );
-      for (const analyzer of ANALYZERS) {
-        const input = inputs(analyzer);
+      for (const [analyzer, input] of inputs) {
         const task = latest.rows.find((row) => row.analyzer === analyzer);
         const identity = analyzerIdentity(analyzer, configuration, input);
         if (task && this.isCurrent(task, identity, configuration, acoustic, input)) continue;
@@ -803,9 +822,16 @@ export class PostgresAnalysis implements AnalysisReader {
       }
       await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
     }
+    // Captions, silence edits and agent runs pin the hash of the whole document, and they start as
+    // soon as speech and silence are ready. Faces landing after that would invalidate their evidence,
+    // so a finished section waits for a faces job in flight. Its deadline bounds the wait. Failures
+    // are shown at once: nothing can pin a section that has no result.
     const terminal = await this.pool.query<{ job_id: string }>(
       `SELECT t.job_id FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
-      WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') ORDER BY t.job_id LIMIT $1`,
+      WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') AND (t.analyzer='faces' OR j.status<>'Completed' OR NOT EXISTS(
+        SELECT 1 FROM analysis_tasks f JOIN jobs fj ON fj.id=f.job_id WHERE f.media_asset_id=t.media_asset_id
+        AND f.analyzer='faces' AND fj.status IN ('Queued','Retrying','Running')))
+      ORDER BY t.analyzer<>'faces',t.job_id LIMIT $1`,
       [limit],
     );
     for (const { job_id: id } of terminal.rows) {
@@ -874,7 +900,7 @@ export class PostgresAnalysis implements AnalysisReader {
                   retryable: t.status !== "Cancelled" && t.failure_reason !== "timed out",
                 },
               };
-        if (t.analyzer !== "transcript") {
+        if (t.analyzer === "audio" || t.analyzer === "speech") {
           const audio = await c.query<{
             analyzer: Analyzer;
             status: string;

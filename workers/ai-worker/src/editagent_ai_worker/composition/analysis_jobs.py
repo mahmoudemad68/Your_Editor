@@ -1,4 +1,4 @@
-"""Production ASR queue composition; existing BullMQ leases and process-tree supervision."""
+"""Production analysis queue composition; existing BullMQ leases and process-tree supervision."""
 
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ async def consume_analysis(redis_url: str, database_url: str, stop: asyncio.Even
         BullMqConsumer(
             redis_url, database_url, "media-analysis-v1-" + analyzer, 30000, run_analysis_handler
         )
-        for analyzer in ("transcript", "speech")
+        # Faces last: one round never lets it start before a waiting transcript.
+        for analyzer in ("transcript", "speech", "faces")
     ]
     try:
         while not stop.is_set():

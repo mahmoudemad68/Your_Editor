@@ -6366,7 +6366,7 @@ export interface operations {
             sourceSha256: string;
             failures: {
               /** @enum {string} */
-              analyzer: "transcript" | "audio" | "speech";
+              analyzer: "transcript" | "audio" | "speech" | "faces";
               /** @enum {string} */
               category:
                 | "authorization_failed"

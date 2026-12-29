@@ -1,4 +1,4 @@
-"""Isolated ASR handler: authorized durable subject -> bounded S3 staging -> receipt."""
+"""Isolated handler: authorized durable subject -> bounded S3 staging or stream -> receipt."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ import resource
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import boto3  # type: ignore[import-untyped]
 import jsonschema
@@ -25,6 +26,7 @@ from botocore.exceptions import ConnectionError as StorageConnectionError
 from psycopg.types.json import Jsonb
 
 from editagent_ai_worker.contracts.media_analysis_generated import AnalyzerProvenance, Failure
+from editagent_ai_worker.domain.analysis.faces import FaceModelError, FaceTimeout
 from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionError,
     TranscriptionTimeout,
@@ -44,6 +46,9 @@ from editagent_ai_worker.infrastructure.config import (
 )
 from editagent_ai_worker.infrastructure.faster_whisper import ASR_ALGORITHM, FasterWhisperAdapter
 from editagent_ai_worker.infrastructure.transcript_schema import to_document as transcript_document
+
+if TYPE_CHECKING:
+    from editagent_ai_worker.infrastructure.proxy_frames import ByteStream
 
 
 def detect_speech(
@@ -85,6 +90,105 @@ def detect_speech(
     }
 
 
+def stage_audio(
+    s3: Any, bucket: str, key: str, path: Path, audio_hash: str, deadline_ms: int
+) -> None:
+    response = s3.get_object(Bucket=bucket, Key=key)
+    size = int(response["ContentLength"])
+    if not 0 < size <= 64 * 1024**2:
+        raise AnalysisInputError("Audio exceeds analysis staging bound")
+    digest = hashlib.sha256()
+    seen = 0
+    body = response["Body"]
+    try:
+        with path.open("xb") as output:
+            while block := body.read(65536):
+                seen += len(block)
+                if time.time() * 1000 >= deadline_ms:
+                    raise TranscriptionTimeout()
+                if seen > size:
+                    raise AnalysisInputError("Audio staging bound exceeded")
+                digest.update(block)
+                output.write(block)
+    finally:
+        body.close()
+        s3.close()
+    if seen != size or digest.hexdigest() != audio_hash:
+        raise AnalysisInputError("Staged audio identity mismatch")
+
+
+def detect_faces(
+    open_stream: Callable[[], ByteStream],
+    kind: str,
+    metadata: dict[str, Any],
+    identity: AudioIdentity,
+    parameters: dict[str, Any] | None,
+    *,
+    deadline_ms: int,
+    progress: Callable[[int], None],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The faces section and the parameters it was made with."""
+    from editagent_ai_worker.composition.faces import (
+        ANALYZER_VERSION,
+        analyse_proxy,
+        completed_section,
+        deadline_check,
+        effective_parameters,
+    )
+    from editagent_ai_worker.infrastructure.face_config import FaceSettings, load_face_settings
+    from editagent_ai_worker.infrastructure.proxy_frames import ProxyIdentity
+
+    if parameters is None:
+        raise AnalysisInputError("Face analysis settings are missing")
+    if kind != "proxy" or not all(type(metadata.get(k)) is int for k in ("width", "height")):
+        raise AnalysisInputError("Face analysis needs the proxy")
+    if parameters.get("version") != ANALYZER_VERSION:
+        raise FaceModelError("Analysis algorithm identity mismatch")
+    deployment = load_face_settings()
+    settings = FaceSettings.model_validate(
+        {
+            **{key: value for key, value in parameters.items() if key != "version"},
+            "model_path": deployment.model_path,
+            "library_root": deployment.library_root,
+        },
+        strict=True,
+    )
+    settings.tracking()
+    run_check = deadline_check(settings)
+    reported = 0
+
+    def check() -> None:
+        run_check()
+        if time.time() * 1000 >= deadline_ms:
+            raise FaceTimeout("Analysis timed out.")
+
+    def report(at_us: int) -> None:
+        nonlocal reported
+        percentage = min(99, at_us * 100 // identity.source_duration_us)
+        if percentage >= reported + 5:
+            reported = percentage
+            progress(percentage)
+
+    result = analyse_proxy(
+        open_stream,
+        ProxyIdentity(identity.audio_sha256, metadata["width"], metadata["height"]),
+        identity.source_duration_us,
+        settings,
+        check,
+        report,
+    )
+    return (
+        completed_section(
+            result,
+            settings,
+            identity.source_sha256,
+            identity.artifact_id,
+            identity.audio_sha256,
+        ),
+        effective_parameters(settings, result),
+    )
+
+
 def main() -> int:
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024**2, 512 * 1024**2))
     phase = "admission"
@@ -109,7 +213,8 @@ def main() -> int:
         ) as connection:
             row = connection.execute(
                 """SELECT t.media_asset_id,t.input_artifact_id,t.configuration_sha256,
-              a.source_sha256,d.content_sha256,d.storage_key,m.duration,t.result,t.deadline_at_ms,t.configuration,t.analyzer,t.generation
+              a.source_sha256,d.content_sha256,d.storage_key,m.duration,t.result,t.deadline_at_ms,t.configuration,t.analyzer,t.generation,
+              d.kind,d.metadata
               FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
               JOIN media_analyses a ON a.media_asset_id=t.media_asset_id
               JOIN media_assets m ON m.id=t.media_asset_id
@@ -152,6 +257,8 @@ def main() -> int:
                 configuration_parameters,
                 analyzer,
                 generation,
+                kind,
+                metadata,
             ) = row
             p = envelope["payload"]
             if int(deadline) <= time.time() * 1000:
@@ -187,28 +294,8 @@ def main() -> int:
             ) as temporary:
                 path = Path(temporary) / "audio.wav"
                 phase = "staging"
-                response = s3.get_object(Bucket=settings.s3_bucket, Key=key)
-                size = int(response["ContentLength"])
-                if not 0 < size <= 64 * 1024**2:
-                    raise AnalysisInputError("Audio exceeds analysis staging bound")
-                digest = hashlib.sha256()
-                seen = 0
-                body = response["Body"]
-                try:
-                    with path.open("xb") as output:
-                        while block := body.read(65536):
-                            seen += len(block)
-                            if time.time() * 1000 >= int(deadline):
-                                raise TranscriptionTimeout()
-                            if seen > size:
-                                raise AnalysisInputError("Audio staging bound exceeded")
-                            digest.update(block)
-                            output.write(block)
-                finally:
-                    body.close()
-                    s3.close()
-                if seen != size or digest.hexdigest() != audio_hash:
-                    raise AnalysisInputError("Staged audio identity mismatch")
+                if envelope["jobType"] != "analysis.faces.v1":  # The proxy is streamed instead.
+                    stage_audio(s3, settings.s3_bucket, key, path, audio_hash, int(deadline))
                 identity = AudioIdentity(
                     str(asset),
                     source_hash,
@@ -218,9 +305,26 @@ def main() -> int:
                     0,
                     int(duration),
                 )
-                effective_parameters = {"deployment": configuration_parameters}
+                effective_parameters: dict[str, Any] = {"deployment": configuration_parameters}
                 phase = "inference"
-                if envelope["jobType"] == "analysis.speech.v1":
+                if envelope["jobType"] == "analysis.faces.v1":
+                    section, effective_parameters["faces"] = detect_faces(
+                        lambda: s3.get_object(Bucket=settings.s3_bucket, Key=key)["Body"],
+                        kind,
+                        metadata,
+                        identity,
+                        configuration_parameters.get("faces"),
+                        deadline_ms=int(deadline),
+                        progress=lambda percentage: emit_progress(
+                            str(settings.database_url),
+                            str(settings.redis_url),
+                            envelope["jobId"],
+                            envelope["attempt"],
+                            percentage,
+                            stage="decoding",
+                        ),
+                    )
+                elif envelope["jobType"] == "analysis.speech.v1":
                     section = detect_speech(path, identity, configuration_parameters["vad"])
                 else:
                     if configuration_parameters.get("asrAlgorithm") != ASR_ALGORITHM:
