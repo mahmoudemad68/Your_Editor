@@ -176,6 +176,32 @@ The sanitizer has an executable regression test. Artifact retention is seven
 days; names include the workflow run ID. Startup/test failures still collect
 logs, preserve nonzero exit and always run `down -v --remove-orphans`.
 
+### Signed URLs in browser evidence
+
+A signed URL is a credential until it expires, and a browser can write one to its console, its network
+log or a Playwright trace. No signing value may reach published evidence.
+
+| Collector                                                    | What it holds                                                                                                           | Where it may go                                                                                                                                 |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Walking skeleton, `apps/web/walking-skeleton/upload.spec.ts` | Raw console text and page addresses in the `browser-diagnostics` attachment. For responses only method, path and status | `.local/walking-skeleton-artifacts`, published only through the gate below                                                                      |
+| Walking skeleton, `tests/walking-skeleton.config.ts`         | Trace and screenshot of a failed test. A trace has every request URL                                                    | The same directory and gate                                                                                                                     |
+| Harness E2E, `tests/playwright.config.ts`                    | Trace and screenshot of a failed test                                                                                   | Stays in the ignored `apps/web/test-results`. No workflow uploads it, and nothing sanitizes it. Do not attach one to an issue or a pull request |
+| Demo journeys (`graduation`, `reel`, `caption`, `silence`)   | Trace, video and automatic screenshots are off                                                                          | CI uploads only the named files of the public directories                                                                                       |
+
+The gate is the `Collect and sanitize runtime diagnostics` step of `.github/workflows/e2e.yml`. It
+runs `tools/test/sanitize-artifacts.py` and then the independent `tools/test/audit-artifacts.py`, and
+the upload step runs only when both succeed. The sanitizer keeps the host, the path and the names of
+the query parameters. It replaces the value of every `X-Amz-*` parameter and of every other parameter
+whose name marks a credential, in text, JSON, encoded bodies and trace archives. Other values stay.
+
+Consequently:
+
+- Files are raw until the sanitizer has run, so copy nothing out of the directory before that.
+- A new collector drops the query strings itself, as the response collector does with `pathname`, or
+  writes to a directory that this gate covers. A new upload step needs the same gate.
+- A storage that signs with other parameter names needs those names in both scripts, with a case in
+  `tests/integration/support/sanitizer-regressions.py`, before its URLs can appear in evidence.
+
 ### Prompt-to-reel journey
 
 `apps/web/reel-demo` is the MVP end-to-end test (US-321). It runs in the `real production render`
