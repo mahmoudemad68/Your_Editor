@@ -161,7 +161,8 @@ function content(m: MappedClip, frame: number, p: TimelineCompositionProps, url:
   };
   if (a.kind === "image")
     return picture((objectFit) => (
-      <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />
+      // Every host names the whole picture, and nothing describes one still in it.
+      <Img src={src} alt="" style={{ width: "100%", height: "100%", objectFit }} />
     ));
   return picture((objectFit) => (
     // What `trimBefore` does, but that refuses a start before the file.

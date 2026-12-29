@@ -223,6 +223,10 @@ test("a still picture is drawn from its own signed link", async () => {
     assert.equal((await still()).src, "https://storage.test/still-2?sig=secret"),
   );
   assert.equal((await canvas()).querySelector("video"), null);
+  // The preview is one named image; the still in it is not a second one without a name.
+  assert.equal((await still()).getAttribute("alt"), "");
+  assert.deepEqual(within(await canvas()).queryAllByRole("img"), []);
+  assert.equal((await canvas()).getAttribute("aria-label"), "Composition preview");
   assert.deepEqual(asked.at(-1), [PROJECT, SOURCE]);
   // A link that stops working is replaced once, like the link of a video.
   const failLink = async () => {
