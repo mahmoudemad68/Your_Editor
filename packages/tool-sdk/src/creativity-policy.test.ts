@@ -7,6 +7,7 @@ import {
   levelAllowsAssetSource,
   levelAllowsComponent,
   levelAllowsTool,
+  requireInputForLevel,
   requireToolForLevel,
   type CreativityLevel,
 } from "./creativity-policy.js";
@@ -21,7 +22,14 @@ test("every reviewed tool has a category, and no category is left over", () => {
 });
 
 test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", () => {
-  assert.deepEqual([...conservative.tools].sort(), ["audio", "caption", "cleanup", "cut"]);
+  // `memory` edits nothing. Its arguments have the levels of what they decide (US-409).
+  assert.deepEqual([...conservative.tools].sort(), [
+    "audio",
+    "caption",
+    "cleanup",
+    "cut",
+    "memory",
+  ]);
   // Written out, so that a change of a category shows up here as a change of what a creator allows.
   assert.deepEqual(
     [...TOOL_CATEGORIES.keys()].filter((name) => !levelAllowsTool("conservative", name)).sort(),
@@ -75,4 +83,49 @@ test("unknown levels and tools are refused, and the table cannot be changed", ()
   });
   assert.equal(safeErrorCode("creativity_denied"), "creativity_denied");
   assert.throws(() => (conservative.tools as string[]).push("speed"), TypeError);
+});
+
+test("US-409: a run cannot remember a style that its own level does not allow", () => {
+  const decided = {
+    captionStyle: {},
+    musicGainDb: -12,
+    editingStyle: "energetic",
+    pacing: "fast",
+    colors: { primary: "#112233" },
+    fonts: [{ role: "titles", fontId: "cairo" }],
+    aspectRatio: "9:16",
+    zoomIntensity: 1.2,
+    transitionStyle: "dissolve",
+  };
+  const refused = (level: string) =>
+    Object.entries(decided)
+      .filter(([field, value]) => {
+        try {
+          requireInputForLevel(level as CreativityLevel, "memory.record-style", {
+            basis: "user_request",
+            fonts: [],
+            [field]: value,
+          });
+          return false;
+        } catch (error) {
+          assert.equal((error as { code: string }).code, "creativity_denied");
+          return true;
+        }
+      })
+      .map(([field]) => field);
+  assert.deepEqual(refused("conservative"), [
+    "fonts",
+    "aspectRatio",
+    "zoomIntensity",
+    "transitionStyle",
+  ]);
+  assert.deepEqual(refused("balanced"), ["transitionStyle"]);
+  assert.deepEqual(refused("creative"), []);
+  assert.equal(refused("autonomous").length, 6);
+  requireInputForLevel("conservative", "memory.record-style", {
+    fonts: [],
+    transitionStyle: "cut",
+  });
+  // The arguments of every other tool are a question of its category alone.
+  requireInputForLevel("conservative", "editing.add-zoom", { zoomIntensity: 3 });
 });

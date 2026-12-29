@@ -297,6 +297,8 @@ export function safeErrorCode(code: unknown): string {
     "denied",
     // US-410: the tool is outside the creativity level of the run.
     "creativity_denied",
+    // US-409: the project remembers another style, and only the user can replace it.
+    "memory_conflict",
     "budget_exceeded",
     "capacity_exceeded",
     "invalid_subject",

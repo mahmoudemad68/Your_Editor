@@ -76,6 +76,12 @@ source. `git lfs pull` checks out binaries; `pnpm test:fixtures` rejects pointer
 text and verifies hashes/FFprobe metadata. CI enables LFS on checkout. Do not
 regenerate on each test run or scatter copies under individual applications.
 
+## Visual regression
+
+`pnpm render:visual` compares every timeline and fixture render of `pnpm render:test` with reviewed
+reference frames. [visual-regression.md](visual-regression.md) says how to run it, read a failure and
+update the references.
+
 ## Browser tests
 
 **Harness E2E** (`apps/web/e2e`) is fast, controlled testing of sessions,

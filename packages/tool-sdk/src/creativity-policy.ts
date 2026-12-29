@@ -14,7 +14,9 @@ export type ToolCategory =
   | "framing"
   | "speed"
   | "motion_graphics"
-  | "b_roll";
+  | "b_roll"
+  // Style decisions that a project remembers (US-409). Its fields have the levels of `MEMORY_FIELDS`.
+  | "memory";
 /** Component categories of the coming component registry (US-401). */
 export type ComponentCategory =
   | "text"
@@ -35,7 +37,7 @@ export interface CreativityPolicy {
   readonly assetSources: readonly AssetSource[];
 }
 const conservative: CreativityPolicy = {
-  tools: ["cleanup", "cut", "caption", "audio"],
+  tools: ["cleanup", "cut", "caption", "audio", "memory"],
   components: [],
   assetSources: ["project_upload", "library_music"],
 };
@@ -75,7 +77,17 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   ["editing.change-speed", "speed"],
   // A camera move that the source does not have.
   ["editing.add-zoom", "motion_graphics"],
+  ["memory.record-style", "memory"],
 ]);
+/** What a remembered style field would change, so a run cannot leave a decision for later runs that
+ * its own level does not allow. A field that is not here describes no change of its own. */
+const MEMORY_FIELDS: Readonly<Record<string, ToolCategory>> = freeze({
+  captionStyle: "caption",
+  musicGainDb: "audio",
+  fonts: "typography",
+  aspectRatio: "framing",
+  zoomIntensity: "motion_graphics",
+});
 
 /** Null for anything that is not a level, so every question about it is answered with no. */
 const policyOf = (level: unknown): CreativityPolicy | null =>
@@ -99,4 +111,28 @@ export const levelAllowsAssetSource = (level: CreativityLevel, source: AssetSour
 export function requireToolForLevel(level: CreativityLevel, toolName: string): void {
   if (!levelAllowsTool(level, toolName))
     throw new ToolError(TOOL_CATEGORIES.has(toolName) ? "creativity_denied" : "denied");
+}
+/** The same question for the arguments of a tool that covers several categories (US-409). */
+export function requireInputForLevel(
+  level: CreativityLevel,
+  toolName: string,
+  input: unknown,
+): void {
+  if (TOOL_CATEGORIES.get(toolName) !== "memory") return;
+  const policy = policyOf(level),
+    value = input as Record<string, unknown>;
+  const refused = Object.entries(MEMORY_FIELDS).some(([field, category]) => {
+    const decided = value[field];
+    // `fonts` is a required list, and an empty one decides nothing.
+    return (
+      decided !== undefined &&
+      !(Array.isArray(decided) && decided.length === 0) &&
+      !policy?.tools.includes(category)
+    );
+  });
+  if (
+    refused ||
+    (value.transitionStyle === "dissolve" && !levelAllowsComponent(level, "transition"))
+  )
+    throw new ToolError("creativity_denied");
 }

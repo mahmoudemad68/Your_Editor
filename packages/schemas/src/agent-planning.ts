@@ -644,13 +644,23 @@ export const LoopConfigurationV1_1Schema = LoopConfigurationV1Schema.extend({
 });
 export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
 /** US-308. The platform, the duration and the style come from the creator's request, so they are
- * not here. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing. */
+ * not here. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
+ * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),
   requiredCapabilities: z
-    .array(z.enum(["highlights", "remove_ranges", "reframe", "timed_captions", "render"]))
+    .array(
+      z.enum([
+        "highlights",
+        "remove_ranges",
+        "reframe",
+        "timed_captions",
+        "creative_memory",
+        "render",
+      ]),
+    )
     .min(1)
-    .max(5)
+    .max(6)
     .refine((c) => c.includes("highlights") && c.includes("reframe")),
   analysisRequirement: z.literal("transcript"),
   shortForm: z.strictObject({ audience: z.string().max(256) }),

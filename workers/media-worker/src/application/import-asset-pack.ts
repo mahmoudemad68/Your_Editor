@@ -58,15 +58,23 @@ export interface AssetImportDependencies {
   readonly newId: (at: Instant) => AssetId;
 }
 
+/** A pack describes known bytes in another way that does not change the right to use them. */
+export interface AssetDifference {
+  readonly field: "trust" | "category";
+  readonly kept: string;
+  readonly claimed: string;
+}
+
 export type AssetImportResult =
   | { readonly status: "imported"; readonly file: string; readonly asset: Asset }
   | {
       readonly status: "duplicate";
       readonly file: string;
-      /** The asset that was there first. It keeps its license, source and category. */
+      /** The asset that was there first. It keeps its license, source, trust level and category. */
       readonly asset: Asset;
-      /** False when this pack makes another claim about the same bytes. A person must look. */
+      /** False when this pack names another license or source. A person must look. */
       readonly sameRights: boolean;
+      readonly differences: readonly AssetDifference[];
     }
   | { readonly status: "rejected"; readonly file: string; readonly code: AssetRejectionCode };
 
@@ -146,8 +154,12 @@ function measured(snapshot: AssetSnapshot): Asset {
 }
 
 function duplicate(entry: AssetPackEntry, asset: Asset): AssetImportResult {
-  const { license, source } = entry.details;
+  const { license, source, trustLevel, category } = entry.details;
   const known = asset.details;
+  const compared: AssetDifference[] = [
+    { field: "trust", kept: known.trustLevel, claimed: trustLevel },
+    { field: "category", kept: known.category, claimed: category },
+  ];
   return {
     status: "duplicate",
     file: entry.file,
@@ -159,5 +171,6 @@ function duplicate(entry: AssetPackEntry, asset: Asset): AssetImportResult {
       known.license.attribution === license.attribution &&
       known.source.name === source.name &&
       known.source.url === source.url,
+    differences: compared.filter(({ kept, claimed }) => kept !== claimed),
   };
 }

@@ -16,7 +16,13 @@ import {
   type ToolResult,
   type ToolPermission,
 } from "./registry.js";
-import { requireToolForLevel, type CreativityLevel } from "./creativity-policy.js";
+import {
+  requireInputForLevel,
+  requireToolForLevel,
+  type CreativityLevel,
+} from "./creativity-policy.js";
+import { hasRememberedStyle, memoryDeviations, type MemoryDeviation } from "./memory-deviation.js";
+import type { CreativeMemoryReader } from "./memory-store.js";
 import { REVIEWED_TOOLS, argumentReferences, requireReviewedTool } from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
@@ -122,6 +128,8 @@ export interface ToolExecution {
   readonly record: ExecutionRecord;
   readonly output: unknown;
   readonly commands: readonly EditCommand[];
+  /** Where the call leaves the remembered style of the project (US-409). The call ran unchanged. */
+  readonly warnings: readonly MemoryDeviation[];
 }
 /** The authority answers for every font, default ones too, because a project can leave any of them
  * out of the fonts the AI may use (US-408). */
@@ -158,6 +166,8 @@ export class ToolExecutor {
     private readonly remote?: RemoteToolDispatcher,
     private readonly maximumConcurrency = 4,
     private readonly onRecord?: (record: ExecutionRecord) => void | Promise<void>,
+    /** Without it no call is compared with the remembered style. An agent composition passes it. */
+    private readonly memory?: CreativeMemoryReader,
   ) {
     if (
       !Number.isSafeInteger(maximumConcurrency) ||
@@ -305,7 +315,12 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
+      if (creativity !== undefined) requireInputForLevel(creativity, tool.manifest.name, input);
       await withAbort(this.authorizeReferences(tool, call, input), controller.signal);
+      const warnings = await withAbort(
+        this.deviations(tool.manifest.name, call.projectId, input),
+        controller.signal,
+      );
       if (controller.signal.aborted) throw controller.signal.reason;
       if (this.active >= this.maximumConcurrency) throw new ToolError("capacity_exceeded");
       this.active++;
@@ -352,7 +367,7 @@ export class ToolExecutor {
         costBasis: "actual",
       });
       this.emit(record);
-      if (record.outcome === "succeeded") return { record, output, commands };
+      if (record.outcome === "succeeded") return { record, output, commands, warnings };
       closed = record;
     } catch (error) {
       const code = controller.signal.aborted
@@ -416,6 +431,15 @@ export class ToolExecutor {
         },
         ["project.read", "asset.read"],
       );
+  }
+  private async deviations(
+    toolName: string,
+    projectId: string,
+    input: unknown,
+  ): Promise<readonly MemoryDeviation[]> {
+    if (!this.memory || !hasRememberedStyle(toolName)) return [];
+    const remembered = await this.memory.read(projectId);
+    return remembered ? memoryDeviations(remembered.memory, toolName, input) : [];
   }
   private emit(record: ExecutionRecord): void {
     try {

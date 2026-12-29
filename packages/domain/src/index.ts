@@ -51,6 +51,7 @@ export { Component } from "./modules/components/index.js";
 export { Critique } from "./modules/critic/index.js";
 export * from "./modules/editing/index.js";
 export * from "./project-document.js";
+export * from "./creative-memory.js";
 export {
   AccountEmailConflict,
   MAX_ACCESS_ROTATIONS,
@@ -208,6 +209,7 @@ export {
   type LicenseKind,
   requiresAttribution,
   REFUSED_LICENSE_NAMES,
+  REFUSED_LICENSE_URLS,
   SPDX_LICENSE_IDS,
   type SpdxLicenseId,
 } from "./modules/assets/asset-license.js";
