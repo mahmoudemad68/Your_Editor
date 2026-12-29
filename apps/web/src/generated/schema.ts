@@ -4358,6 +4358,8 @@ export interface operations {
                       decision: "runtime" | "model" | "tool_execution";
                       model: {
                         callId: string;
+                        /** @enum {string} */
+                        purpose?: "reading" | "warning";
                         providerProfile: {
                           /** @enum {string} */
                           provider: "openai-compatible" | "anthropic" | "replay";
@@ -4980,6 +4982,8 @@ export interface operations {
                       decision: "runtime" | "model" | "tool_execution";
                       model: {
                         callId: string;
+                        /** @enum {string} */
+                        purpose?: "reading" | "warning";
                         providerProfile: {
                           /** @enum {string} */
                           provider: "openai-compatible" | "anthropic" | "replay";

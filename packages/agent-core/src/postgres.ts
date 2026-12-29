@@ -835,9 +835,11 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<{
           context_snapshot: LoopSession["context_snapshot"];
           profile_sha256: string;
-        }>("SELECT context_snapshot,profile_sha256 FROM agent_loop_sessions WHERE run_id=$1", [
-          row.id,
-        ])
+          configuration_version: string;
+        }>(
+          "SELECT context_snapshot,profile_sha256,configuration->>'schemaVersion' AS configuration_version FROM agent_loop_sessions WHERE run_id=$1",
+          [row.id],
+        )
       ).rows[0];
       if (
         !stored?.context_snapshot ||
@@ -845,7 +847,10 @@ export class PostgresAgentRuns implements AgentApi {
         stored.context_snapshot.sha256 !== audit.contextSha256 ||
         stored.context_snapshot.summary.templateHash !== audit.templateHash ||
         stored.context_snapshot.summary.promptId !== audit.promptId ||
-        stored.context_snapshot.summary.promptVersion !== audit.promptVersion
+        stored.context_snapshot.summary.promptVersion !== audit.promptVersion ||
+        // Every reading of a short-form request says what it is for, and no other call does.
+        (audit.purpose !== undefined) !==
+          (stored.configuration_version === "1.3.0" && row.state === "Planning")
       )
         throw new AgentError("conflict");
       await db.query(

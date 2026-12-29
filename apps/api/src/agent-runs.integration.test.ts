@@ -71,7 +71,12 @@ import {
   ToolExecutor,
   ToolError,
   ToolRegistry,
+  registerCaptionTools,
   registerEditingTools,
+  registerHighlightTools,
+  registerReframeTool,
+  PostgresCaptionEvidence,
+  PostgresCreativeMemoryStore,
   PostgresToolAuthority,
   PostgresToolAuditRepository,
   RunToolGuard,
@@ -1402,6 +1407,136 @@ test(
                   assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
                 },
               );
+            await loopTest.test(
+              "QA-PRELLM-1 the ledger keeps what a warning was for, and a resumed short-form run asks nothing again",
+              async () => {
+                const f = await highlightFixture(),
+                  config = shortFormConfiguration("A 30-second Reel about pricing");
+                await new PostgresCreativeMemoryStore(pool).record({
+                  projectId: f.project,
+                  actorId: owner,
+                  timelineId: null,
+                  executionId: null,
+                  origin: "user_settings",
+                  change: { aspectRatio: "16:9" },
+                });
+                // The first reading is valid. The answer to the warning is not.
+                const honest = highlightModel(f.snapshot, reel).model,
+                  malformed = highlightModel(f.snapshot, "It is a Reel." as never).model;
+                let asked = 0;
+                const model: LanguageModel = {
+                  ...honest,
+                  structured: (request, signal) =>
+                    (asked++ ? malformed : honest).structured(request, signal),
+                };
+                const deps = await compose(f, model),
+                  evidence = new PostgresCaptionEvidence(pool),
+                  registry = registerHighlightTools(
+                    registerEditingTools(new ToolRegistry(), deps.authority, undefined, evidence),
+                    deps.authority,
+                    evidence,
+                  );
+                registerCaptionTools(registry, deps.authority, evidence);
+                registerReframeTool(registry, deps.authority, {
+                  read: async () => assert.fail("no subject track exists"),
+                });
+                const source = new PostgresAgentContextSource(pool, registry, {
+                    pins: [
+                      { name: "editing.select-highlights", version: "1.0.0" },
+                      { name: "editing.remove-ranges", version: "1.0.0" },
+                      { name: "editing.reframe-video", version: "1.0.0" },
+                      { name: "editing.add-caption", version: "1.0.0" },
+                    ],
+                    creativity: ["balanced"],
+                  }),
+                  run = await enable(f, model, config);
+                /** The worker is lost right before it stores the plan. */
+                class Lost extends PostgresAgentRuns {
+                  override async commitPlan(): Promise<void> {
+                    throw new AgentError("fenced");
+                  }
+                }
+                await assert.rejects(
+                  runControlledAgentLoop(
+                    { ...deps, runs: new Lost(pool, permit), registry, source, evidence },
+                    run.id,
+                    new AbortController().signal,
+                  ),
+                  AgentError,
+                );
+                const calls = async () =>
+                    (
+                      await pool.query<{
+                        purpose: string | null;
+                        outcome: string;
+                        failure: string;
+                      }>(
+                        "SELECT audit->>'purpose' AS purpose,outcome,audit->>'failure' AS failure FROM agent_model_calls WHERE run_id=$1 ORDER BY ordinal",
+                        [run.id],
+                      )
+                    ).rows,
+                  stopped = [
+                    { purpose: "reading", outcome: "succeeded", failure: null },
+                    { purpose: "warning", outcome: "failed", failure: "invalid_response" },
+                  ];
+                assert.deepEqual(await calls(), stopped);
+                assert.equal(asked, 2);
+                await pool.query(
+                  "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+                  [run.id],
+                );
+                // The ledger itself refuses a reading without a purpose, and another purpose at the end.
+                const lease = (await runs.claim(run.id))!,
+                  [first] = await runs.modelCalls(lease),
+                  { purpose: _purpose, ...unnamed } = first!,
+                  next = {
+                    ...unnamed,
+                    callId: newAgentId(),
+                    ordinal: 2,
+                    outcome: "running" as const,
+                    receipt: null,
+                  };
+                await assert.rejects(runs.beginModelCall(lease, next), { code: "conflict" });
+                assert.deepEqual(await calls(), stopped);
+                await pool.query(
+                  "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+                  [run.id],
+                );
+                const { id, result, requests } = await runThroughWorker(f, async () => run, reel);
+                assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
+                const all = await calls(),
+                  scores = all.slice(2);
+                assert.deepEqual(all.slice(0, 2), stopped);
+                // Every request of the second worker was a score.
+                assert.equal(scores.length, requests);
+                assert.ok(scores.every((c) => c.purpose === null && c.outcome === "succeeded"));
+                const { plan } = (
+                  await pool.query<{ plan: EditPlanV1_3 }>(
+                    "SELECT plan FROM agent_loop_sessions WHERE run_id=$1",
+                    [id],
+                  )
+                ).rows[0]!;
+                assert.deepEqual(plan.warning, {
+                  call: 1,
+                  selectedCall: 0,
+                  rejected: "reply_invalid",
+                });
+                assert.equal(plan.output.aspect, "9:16");
+                // The public audit has the purpose as well.
+                const { events } = await runs.audit(owner, f.project, id, undefined, 100);
+                assert.deepEqual(
+                  events.flatMap((e) =>
+                    e.kind === "model_result" && e.schemaVersion === "1.1.0" && e.model?.purpose
+                      ? [[e.model.purpose, e.model.outcome]]
+                      : [],
+                  ),
+                  [
+                    ["reading", "succeeded"],
+                    ["warning", "failed"],
+                  ],
+                );
+              },
+            );
             await loopTest.test(
               "US-415 a revision through the real agent-worker is one version and one undo, and a stale state is a conflict",
               async () => {

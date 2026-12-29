@@ -1,6 +1,7 @@
 /** Harness of the US-307, US-308 and US-415 scenario tests. The real loop, context builder, plan and score validators, run guard,
  * highlight tool and executor run against in-memory ports. Replies come from a synthetic
  * cassette through ReplayProvider. No provider is called and no reply was recorded from one. */
+import assert from "node:assert/strict";
 import {
   Timeline,
   applyCommand,
@@ -11,6 +12,7 @@ import {
 import {
   EditPlanSchema,
   LoopConfigurationSchema,
+  ModelAuditV1Schema,
   type EditPlanV1_1,
   type EditPlan,
   type LoopConfigurationV1_1,
@@ -40,7 +42,7 @@ import {
   type ToolAuthority,
   type ToolRejection,
 } from "@editagent/tool-sdk";
-import type { AgentContextSource } from "../context.js";
+import { ContextError, type AgentContextSource } from "../context.js";
 import type { HighlightRunRefusal } from "../highlights.js";
 import { runControlledAgentLoop } from "../loop.js";
 import type { AgentRenderPort } from "../planning.js";
@@ -212,6 +214,12 @@ export interface Options {
   readonly memory?: StyleMemory;
   /** Runs once, during the render wait. */
   readonly duringRender?: (saved: Saved) => void;
+  /** The worker dies: its lease is lost once this many model calls are in the ledger, or when it
+   * wants to store its plan. What it stored before stays in `saved`. */
+  readonly diesAfterCalls?: number;
+  readonly diesBeforePlan?: boolean;
+  /** Access to the project ended. */
+  readonly accessLost?: boolean;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
   readonly cassette?: readonly ReplayEntry[];
 }
@@ -222,6 +230,8 @@ export const persisted = () => ({
   context: null as { sha256: string } | null,
   calls: [] as ModelAuditV1[],
   results: new Map<string, unknown>(),
+  /** Events that say that a reply was not used. */
+  feedbackEvents: 0,
   /** What the committed steps left behind. Set by a test that resumes between two steps. */
   progress: null as {
     timeline: Timeline;
@@ -367,6 +377,7 @@ export function world(options: Options = {}, saved = persisted()) {
     evidenceReads = 0,
     renderDeadline = Infinity,
     polls = 0,
+    lost = false,
     sequence = 1000;
   const steps: StepAttempt[] = [...(saved.progress?.steps ?? [])];
   const effects = { stepIntents: 0, commits: 0, renders: 0 },
@@ -403,7 +414,7 @@ export function world(options: Options = {}, saved = persisted()) {
     claim: async () => ({ id: run }),
     // Cancellation reaches the worker through the lease, as in the ledger.
     renew: async () => {
-      if (saved.state === "Cancelled" || Date.now() >= renderDeadline)
+      if (lost || saved.state === "Cancelled" || Date.now() >= renderDeadline)
         throw new AgentError("fenced");
     },
     phaseDeadline: async () => saved.deadline,
@@ -442,14 +453,29 @@ export function world(options: Options = {}, saved = persisted()) {
     validatedModelResult: async (_lease: unknown, digest: string) =>
       saved.results.get(digest) ?? null,
     beginModelCall: async (_lease: unknown, audit: ModelAuditV1) => {
-      saved.calls.push(audit);
+      // As in the ledger: one row for each attempt, in the closed format.
+      assert.equal(audit.ordinal, saved.calls.length);
+      saved.calls.push(ModelAuditV1Schema.parse(JSON.parse(JSON.stringify(audit))));
     },
     finishModelCall: async (_lease: unknown, audit: ModelAuditV1, value?: unknown) => {
-      saved.calls[audit.ordinal] = audit;
-      if (audit.outcome === "succeeded") saved.results.set(audit.requestSha256, value);
+      const { outcome, receipt, failure } = audit;
+      assert.deepEqual(audit, { ...saved.calls[audit.ordinal], outcome, receipt, failure });
+      saved.calls[audit.ordinal] = ModelAuditV1Schema.parse(JSON.parse(JSON.stringify(audit)));
+      if (audit.outcome === "succeeded")
+        saved.results.set(audit.requestSha256, JSON.parse(JSON.stringify(value)));
+      if (saved.calls.length === options.diesAfterCalls) {
+        lost = true;
+        throw new AgentError("fenced");
+      }
     },
-    planningFeedback: async () => undefined,
+    planningFeedback: async () => {
+      saved.feedbackEvents++;
+    },
     commitPlan: async (_lease: unknown, value: unknown) => {
+      if (options.diesBeforePlan) {
+        lost = true;
+        throw new AgentError("fenced");
+      }
       saved.plan = EditPlanSchema.parse(value);
       if (saved.plan.schemaVersion === "1.3.0") saved.skipped = [...saved.plan.skipped];
     },
@@ -612,8 +638,9 @@ export function world(options: Options = {}, saved = persisted()) {
         ])
       : ["editing.select-highlights"];
   const source: AgentContextSource = {
-    withSnapshot: async (_request, read) =>
-      read({
+    withSnapshot: async (_request, read) => {
+      if (options.accessLost) throw new ContextError("not_found");
+      return read({
         runId: run,
         projectId: project,
         timeline: snapshot,
@@ -629,7 +656,8 @@ export function world(options: Options = {}, saved = persisted()) {
         ),
         fonts: [],
         memory: (await options.memory?.read(project)) ?? null,
-      }),
+      });
+    },
   };
   let scoreCalls = 0,
     readings = 0;
@@ -763,6 +791,7 @@ export function world(options: Options = {}, saved = persisted()) {
     receipts,
     effects,
     document,
+    registry,
     renderCancels,
     evidenceReads: () => evidenceReads,
     outcome: () => ({ state: saved.state, planningStop }),

@@ -24,7 +24,6 @@ import {
   type EditPlanV1_3,
   type LoopConfigurationV1_3,
   type PlatformPreset,
-  type ShortFormReading,
 } from "@editagent/schemas";
 import { REVIEWED_TOOLS, contentHash } from "@editagent/tool-sdk";
 import { isHesitation, proposeCleanup } from "./cleanup.js";
@@ -37,7 +36,6 @@ import {
   type AgentExport,
 } from "./contracts.js";
 import {
-  configuration,
   id,
   lines,
   owner,
@@ -49,9 +47,14 @@ import {
   withInjection,
   world,
   type Line,
-  type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
+import {
+  reel,
+  shortForm,
+  shortFormConfiguration,
+  type Change,
+} from "./fixtures/short-form-world.test.js";
 import { StyleMemory } from "./fixtures/style-memory.test.js";
 import { contextInputHash } from "./context.js";
 import type { ContextFacts } from "./planning.js";
@@ -61,48 +64,6 @@ import { replayAgentCommands } from "./replay.js";
 import { runToolGrant } from "./run-grant.js";
 import { SHORT_FORM_PROMPT, shortFormCaptionStyle } from "./short-form.js";
 
-const shortFormConfiguration: LoopConfigurationV1_3 = {
-  schemaVersion: "1.3.0",
-  creator: {
-    request: "Make a 45-second Reel with the best pricing advice",
-    preferences: "",
-    creativity: "balanced",
-  },
-  requiredCapabilities: ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
-  analysisRequirement: "transcript",
-  shortForm: { audience: "owners of small food shops" },
-  limits: { ...configuration.limits, maxIterations: 8, maxTools: 4 },
-};
-const reel: ShortFormReading = {
-  platform: "reels",
-  durationSeconds: 45,
-  captions: true,
-  framing: "fill",
-};
-interface Change {
-  readonly reading?: Partial<ShortFormReading> | ((call: number) => unknown);
-  readonly config?: Partial<LoopConfigurationV1_3>;
-  readonly presets?: readonly PlatformPreset[];
-  readonly tools?: readonly string[];
-}
-const shortForm = (
-  { reading = {}, config, presets, tools }: Change = {},
-  options: Options = {},
-  saved = persisted(),
-) =>
-  world(
-    {
-      size: { width: 1920, height: 1080 },
-      ...options,
-      shortForm: {
-        config: { ...shortFormConfiguration, ...config },
-        reading: typeof reading === "function" ? reading : () => ({ ...reel, ...reading }),
-        ...(presets ? { presets } : {}),
-        ...(tools ? { tools } : {}),
-      },
-    },
-    saved,
-  );
 const plan = (w: World) => w.saved.plan as EditPlanV1_3;
 const seconds = (w: World) => Number(w.timeline().composition.durationUs) / 1e6;
 const completed = { state: "Completed", planningStop: null };

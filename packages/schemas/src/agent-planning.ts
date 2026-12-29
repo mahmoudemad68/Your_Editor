@@ -87,8 +87,15 @@ export const ProviderReceiptV1Schema = z.strictObject({
   durationMs: count,
   deadlineAtMs: count,
 });
+/** What a short-form run asks before its plan exists (US-308): the first `reading` of the request, or
+ * the one `warning` about the remembered style (US-409). A restarted run needs it, because the
+ * failure of either looks the same in the ledger. */
+const modelCallPurpose = z.enum(["reading", "warning"]);
+export type ModelCallPurpose = z.infer<typeof modelCallPurpose>;
 export const ModelAuditV1Schema = z.strictObject({
   callId: id,
+  /** Stored with the intent. Missing on every other call and on calls from before this field. */
+  purpose: modelCallPurpose.optional(),
   providerProfile: ProviderReceiptV1Schema.pick({
     provider: true,
     modelId: true,
@@ -639,6 +646,15 @@ export function shortFormReadingSchema(presets: readonly Pick<PlatformPreset, "i
 /** The same closed shape for a provider. The runtime parse stays mandatory. */
 export const shortFormReadingJsonSchema = (presets: readonly Pick<PlatformPreset, "id">[]) =>
   z.toJSONSchema(shortFormReadingSchema(presets));
+/** Why the reading after a warning gives no plan: the reply was invalid, the preset table refuses the
+ * platform or the duration, or the source is too short for the duration. */
+const warningRejection = z.enum([
+  "reply_invalid",
+  "platform_unsupported",
+  "duration_above_cap",
+  "duration_unavailable",
+]);
+export type WarningRejection = z.infer<typeof warningRejection>;
 const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, tool: T) =>
   z.strictObject({ id: z.literal(stage), tool: z.literal(tool), version: z.literal("1.0.0") });
 /** US-308. Trusted code builds this plan from the checked reading and the chosen preset, so the
@@ -673,6 +689,17 @@ export const EditPlanV1_3Schema = z.strictObject({
       }),
     )
     .max(5),
+  /** US-409. Only when the model was warned that its first reading leaves the remembered style. The
+   * calls are ordinals of the ledger. `rejected` says why the second reading was left out, and it is
+   * null when the plan follows from that one. */
+  warning: z
+    .strictObject({
+      call: count.max(15),
+      selectedCall: count.max(15),
+      rejected: warningRejection.nullable(),
+    })
+    .refine((w) => (w.rejected === null) === (w.selectedCall === w.call))
+    .optional(),
   provenance: EditPlanV1Schema.shape.provenance,
   stopCriteria: EditPlanV1Schema.shape.stopCriteria,
 });

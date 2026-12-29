@@ -225,6 +225,33 @@ export function shortFormDecisions(
   ];
 }
 
+/** Why the presets cannot serve a reading, or null. Nothing else goes into the answer: no timeline,
+ * context, registry or grant. When the same presets have served another reading of the run, the
+ * reading alone is therefore the cause. */
+export function shortFormRefusal(
+  reading: ShortFormReading,
+  presets: readonly PlatformPreset[],
+): Refusal | null {
+  const requested =
+      reading.durationSeconds === null ? null : BigInt(reading.durationSeconds) * 1_000_000n,
+    preset = presets.find((p) => p.id === reading.platform);
+  if (!preset)
+    return {
+      code: "platform_unsupported",
+      platform: null,
+      requestedDurationUs: requested === null ? null : String(requested),
+      maximumDurationUs: null,
+    };
+  if (requested !== null && requested > BigInt(preset.maxDurationUs))
+    return {
+      code: "duration_above_cap",
+      platform: preset.id,
+      requestedDurationUs: String(requested),
+      maximumDurationUs: preset.maxDurationUs,
+    };
+  return null;
+}
+
 /** The complete plan. A request that cannot be met throws `ShortFormRefused`: a duration above the
  * cap is refused with the cap and never shortened (SRS section 9). */
 export function planShortForm(
@@ -235,24 +262,9 @@ export function planShortForm(
   registry: ToolRegistry,
   config: LoopConfigurationV1_3,
 ): EditPlanV1_3 {
-  const requested =
-      reading.durationSeconds === null ? null : BigInt(reading.durationSeconds) * 1_000_000n,
-    preset = presets.find((p) => p.id === reading.platform),
-    requestedDurationUs = requested === null ? null : String(requested);
-  if (!preset)
-    throw new ShortFormRefused({
-      code: "platform_unsupported",
-      platform: null,
-      requestedDurationUs,
-      maximumDurationUs: null,
-    });
-  if (requested !== null && requested > BigInt(preset.maxDurationUs))
-    throw new ShortFormRefused({
-      code: "duration_above_cap",
-      platform: preset.id,
-      requestedDurationUs: String(requested),
-      maximumDurationUs: preset.maxDurationUs,
-    });
+  const refusal = shortFormRefusal(reading, presets);
+  if (refusal) throw new ShortFormRefused(refusal);
+  const preset = presets.find((p) => p.id === reading.platform)!;
   const { id: _id, names: _names, defaultDurationUs, ...output } = preset,
     { clipId, assetId } = shortFormClip(original),
     facts = JSON.parse(context.serialized) as ContextFacts,
@@ -286,7 +298,10 @@ export function planShortForm(
     clipId,
     constraints: { ...reading, platform: preset.id },
     output,
-    targetDurationUs: requestedDurationUs ?? defaultDurationUs,
+    targetDurationUs:
+      reading.durationSeconds === null
+        ? defaultDurationUs
+        : String(BigInt(reading.durationSeconds) * 1_000_000n),
     selectedMedia: [assetId],
     steps,
     skipped,
@@ -302,20 +317,22 @@ export function planShortForm(
   if (!plan.success) throw new PlanningError("PLAN_INVALID");
   return plan.data;
 }
-/** A stored plan is used again only when the same reading still gives exactly that plan. */
+/** A stored plan is used again only when the same reading still gives exactly that plan. What it says
+ * about a warning is a record of the ledger and changes no step. */
 export function resumeShortForm(
   stored: unknown,
   ...facts: Parameters<typeof planShortForm> extends [unknown, ...infer Rest] ? Rest : never
 ): EditPlanV1_3 {
   const parsed = EditPlanV1_3Schema.safeParse(stored);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
-  let again;
+  let again: EditPlanV1_3;
   try {
     again = planShortForm(parsed.data.constraints, ...facts);
   } catch (error) {
     if (error instanceof ShortFormRefused) throw new PlanningError("PLAN_INVALID");
     throw error;
   }
+  if (parsed.data.warning) again = { ...again, warning: parsed.data.warning };
   if (contentHash(again) !== contentHash(parsed.data)) throw new PlanningError("PLAN_INVALID");
   return again;
 }
