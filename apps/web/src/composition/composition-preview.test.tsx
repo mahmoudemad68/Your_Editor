@@ -362,6 +362,51 @@ async function elapsed(done: () => boolean) {
   throw new Error("Nothing happened in 10 seconds.");
 }
 
+/** The same timeline with a video of another length. */
+function savedFor(sha: string, durationUs: string) {
+  const version = saved(sha);
+  version.timeline.composition.durationUs = durationUs;
+  Object.assign(version.timeline, { sources: [{ id: SOURCE, kind: "video", durationUs }] });
+  version.timeline.tracks[0]!.clips[0]!.outPoint = durationUs;
+  return version;
+}
+
+for (const [name, durationUs, frame, end] of [
+  ["longer", "4000000", "120", "00:00:04:00"],
+  ["shorter", "2000000", "60", "00:00:02:00"],
+] as const)
+  test(`the transport follows a ${name} saved version while a draft keeps its base`, async () => {
+    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const { server } = open(link);
+    await elapsed(() => shownVersion() === "a");
+    const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+    fireEvent.keyDown(scrubber, { key: "End" });
+    assert.equal(scrubber.value, "90");
+    const start = screen.getByLabelText("Trim start (timeline seconds)") as HTMLInputElement;
+    fireEvent.change(start, { target: { value: "0.5" } });
+    server.current = { ok: true, data: savedFor("b", durationUs) };
+    await elapsed(() => shownVersion() === "b");
+    // The playhead never stays behind the end of what the preview shows.
+    assert.ok(Number(scrubber.value) <= Number(frame));
+    fireEvent.keyDown(scrubber, { key: "End" });
+    assert.equal(scrubber.value, frame);
+    assert.ok(Number(scrubber.max) >= Number(frame));
+    assert.match(scrubber.getAttribute("aria-valuetext")!, new RegExp(`${end} of ${end}`));
+    const transport = stage().getByRole("toolbar");
+    assert.equal(transport.querySelector("[data-duration]")!.textContent, end);
+    assert.equal(transport.querySelector("[data-current-time]")!.textContent, end);
+    // The draft and the lanes still belong to the version that the draft started from.
+    assert.equal(start.value, "0.5");
+    assert.equal(
+      screen
+        .getByRole("region", { name: "Timeline" })
+        .getAttribute("data-timeline-sha256")
+        ?.slice(0, 1),
+      "a",
+    );
+    assert.ok(screen.getByRole("alert").textContent?.includes("nothing was overwritten"));
+  });
+
 test("a version saved elsewhere reaches the preview within 2 seconds", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const { server, asked } = open(link);

@@ -361,7 +361,12 @@ export function EditorWorkspace({
   }, [notice]);
 
   const rate = stored?.timeline.composition.frameRate ?? DEFAULT_RATE;
-  const duration = stored ? BigInt(stored.timeline.composition.durationUs) : 0n;
+  // A kept draft stays on `stored`, while the preview already shows the newer saved version. The
+  // playhead, the scrubber and the transport follow the version in the preview.
+  const previewed = review ?? stored;
+  const previewRate = previewed?.timeline.composition.frameRate ?? DEFAULT_RATE;
+  const duration = previewed ? BigInt(previewed.timeline.composition.durationUs) : 0n;
+  const draftDuration = stored ? BigInt(stored.timeline.composition.durationUs) : 0n;
   const demoApi =
     mode === "demo" && isDemoId(projectId) && "editDemoPanel" in api && "prepareDemoSidecar" in api
       ? (api as DemoPanelEditorApi)
@@ -522,7 +527,7 @@ export function EditorWorkspace({
   }
 
   function seekTimeline(at: bigint) {
-    clock.seek(clampUs(snapToFrame(at, rate), duration));
+    clock.seek(clampUs(snapToFrame(at, previewRate), duration));
   }
 
   function seekSource(sourceUs: bigint) {
@@ -1020,14 +1025,14 @@ export function EditorWorkspace({
     />
   );
 
-  const center = stored ? (
+  const center = previewed ? (
     <PreviewStage
       mode={mode}
       clock={clock}
-      rate={rate}
+      rate={previewRate}
       duration={duration}
-      width={stored.timeline.composition.width}
-      height={stored.timeline.composition.height}
+      width={previewed.timeline.composition.width}
+      height={previewed.timeline.composition.height}
       clip={clip}
       captions={captions}
       captionStyles={captionStyles}
@@ -1038,7 +1043,7 @@ export function EditorWorkspace({
       muted={videoMuted}
       projectId={projectId}
       media={workspace?.media ?? null}
-      saved={review ?? stored}
+      saved={previewed}
       handle={playback}
       onRangeChange={setPreviewRange}
     />
@@ -1128,7 +1133,8 @@ export function EditorWorkspace({
       stateSha256={stored.stateSha256}
       lanes={lanes}
       duration={duration}
-      rate={rate}
+      lanesDuration={draftDuration}
+      rate={previewRate}
       clock={clock}
       selectedId={controller.selected}
       aiChanged={aiChanged}
