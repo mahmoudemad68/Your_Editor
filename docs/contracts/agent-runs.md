@@ -193,7 +193,8 @@ summary names the whole number:
 - Without a space they are joined only where a sign of the rule stands between two digits, or an
   apostrophe between two letters that are not Arabic. The sign begins the next record or is a record
   of its own. After a sign at the end of a record a new word begins, as in "2." and "500".
-- A pause of 0.7 seconds or more divides them.
+- A pause of 0.7 seconds or more divides them. A number said with such a pause inside it is then
+  two words: "500" can find the ",500" of "$2,500", and a request for "$2,500" is refused.
 - The cut keeps the times of the transcript: the start of the first record and the end of the last
   one of the sentence. When an earlier split goes through the sentence, also between the records of
   one number, the request is refused as `several_clips`.
