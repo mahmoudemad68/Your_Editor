@@ -57,7 +57,8 @@ export async function prepareProfileFixtures({ pool, s3, project, newId, directo
     ...["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:d=${PROFILE_REEL_SECONDS}`],
     ...["-vf", "noise=alls=12:allf=t", "-af", "volume=2", "-ac", "2", "-c:a", "aac"],
     ...["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "14M", "-maxrate", "16M"],
-    ...["-bufsize", "28M", "-pix_fmt", "yuv420p", reelFile],
+    // One thread: with a fixed bitrate the picture otherwise depends on the number of CPUs (US-425).
+    ...["-bufsize", "28M", "-pix_fmt", "yuv420p", "-threads", "1", reelFile],
   ]);
   const reel = await register(reelFile, "aac");
   const proxyFile = directory + "/profile-proxy.mp4",

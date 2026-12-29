@@ -5,10 +5,11 @@ import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
 import { highlightToolManifest, registerHighlightTools } from "./highlight-tools.js";
+import { memoryToolManifest, registerMemoryTool } from "./memory-tool.js";
 import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
 import { registerZoomTool, zoomToolManifest } from "./zoom-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
-import { authority, manifest, tool } from "./test-support.js";
+import { MemoryStore, authority, manifest, tool } from "./test-support.js";
 import {
   REVIEWED_TOOLS,
   argumentReferences,
@@ -29,7 +30,8 @@ const shipped = () => {
   registerReframeTool(registry, authority, evidence);
   registerAudioTools(registry, authority, { music: evidence.read, speech: evidence.read });
   registerFontTools(registry, authority);
-  return registerZoomTool(registry, authority, evidence);
+  registerZoomTool(registry, authority, evidence);
+  return registerMemoryTool(registry, new MemoryStore());
 };
 const withTool = (m: ToolManifest) => {
   const registry = shipped();
@@ -58,8 +60,13 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
     editingToolManifests().length +
       captionToolManifests().length +
       audioToolManifests().length +
-      [highlightToolManifest(), reframeToolManifest(), fontRoleToolManifest(), zoomToolManifest()]
-        .length,
+      [
+        highlightToolManifest(),
+        reframeToolManifest(),
+        fontRoleToolManifest(),
+        zoomToolManifest(),
+        memoryToolManifest(),
+      ].length,
   );
 });
 
@@ -162,6 +169,27 @@ test("US-407: a font argument is only an ID, never a path, a URL or a family nam
   for (const change of [{ maxLength: 256 }, { pattern: "^[a-z0-9-/.]+$(?![\\s\\S])" }])
     assert.match(review({ ...fontId, ...change }), /\/fontId is not a closed font/);
   assert.match(review({ type: "string", maxLength: 36 }), /\/fontId is not a closed font/);
+});
+
+test("US-409: the memory tool takes no text and cannot propose an edit", () => {
+  const manifest = memoryToolManifest(),
+    properties = manifest.inputSchema.properties as Record<string, object>;
+  const review = (change: Partial<ToolManifest>) => {
+    const registry = new ToolRegistry();
+    registry.register({ ...manifest, ...change }, { mode: "in-process", tool: implementation });
+    return reviewToolSurface(registry).join("; ");
+  };
+  assert.equal(review({}), "");
+  assert.match(
+    review({
+      inputSchema: object({ ...properties, userPreferences: { type: "string", maxLength: 500 } }),
+    }),
+    /\/userPreferences is an unreviewed argument/,
+  );
+  assert.match(
+    review({ permissions: ["project.read", "memory.write", "timeline.propose"], mutating: true }),
+    /permissions differ.*effect/,
+  );
 });
 
 test("US-319: a property name cannot spell the path of a reviewed argument", () => {

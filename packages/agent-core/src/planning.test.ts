@@ -106,6 +106,7 @@ async function fixture(frameRate = { numerator: "25", denominator: "1" }, durati
         analyses: [{ assetId: id(3), sourceSha256: "a".repeat(64), document: null }],
         tools: editingToolManifests().slice(0, 2),
         fonts: [],
+        memory: null,
       });
     },
   };

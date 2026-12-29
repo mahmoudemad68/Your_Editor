@@ -30,6 +30,7 @@ const capabilities: Partial<
     tool: "editing.mix-audio",
     version: "2.0.0",
   },
+  creative_memory: { permissions: ["memory.write"], tool: "memory.record-style" },
   render: { permissions: ["render"] },
 };
 /** Derived only from the durable run, its stored configuration and its frozen source timeline,

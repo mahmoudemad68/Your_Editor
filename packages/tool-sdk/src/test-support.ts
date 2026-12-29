@@ -6,7 +6,14 @@ import {
   type ToolAuthority,
   type AuditSettlement,
 } from "./executor.js";
+import {
+  decideMemoryWrite,
+  type CreativeMemoryStore,
+  type CreativeMemoryWrite,
+  type StoredCreativeMemory,
+} from "./memory-store.js";
 import { ToolError } from "./validation.js";
+import { EMPTY_CREATIVE_MEMORY } from "@editagent/domain";
 export const ids = {
   owner: "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f",
   viewer: "018f6b6e-7c3a-7222-8d3e-9c0b1a2d3e4f",
@@ -124,6 +131,37 @@ export class MemoryAudit implements ToolAuditRepository {
   }
   async list(projectId: string, limit: number): Promise<readonly ExecutionRecord[]> {
     return [...this.rows.values()].filter((r) => r.projectId === projectId).slice(0, limit);
+  }
+}
+/** The rows of the memory table. A second store over the same rows is a restarted process. The
+ * PostgreSQL store also checks the role, the timeline and the fonts itself. */
+export class MemoryStore implements CreativeMemoryStore {
+  constructor(
+    readonly rows: (CreativeMemoryWrite & StoredCreativeMemory)[] = [],
+    private readonly timelineSha256: () => string = () => "0".repeat(64),
+  ) {}
+  async read(projectId: string): Promise<StoredCreativeMemory | null> {
+    const row = this.rows.filter((r) => r.projectId === projectId).at(-1);
+    return row
+      ? { revision: row.revision, timelineSha256: row.timelineSha256, memory: row.memory }
+      : null;
+  }
+  async record(write: CreativeMemoryWrite, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const before = await this.read(write.projectId),
+      memory = decideMemoryWrite(before?.memory ?? EMPTY_CREATIVE_MEMORY, write);
+    if (!memory)
+      return {
+        ...(before ?? { revision: 0, timelineSha256: null, memory: EMPTY_CREATIVE_MEMORY }),
+        changed: false,
+      };
+    const stored = {
+      revision: (before?.revision ?? 0) + 1,
+      timelineSha256: write.timelineId === null ? null : this.timelineSha256(),
+      memory,
+    };
+    this.rows.push({ ...write, ...stored });
+    return { ...stored, changed: true };
   }
 }
 export const authority: ToolAuthority = {

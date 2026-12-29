@@ -21,6 +21,7 @@ import {
   editingToolManifests,
   fontRoleToolManifest,
   highlightToolManifest,
+  readCreativeMemory,
   reframeToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
@@ -228,6 +229,7 @@ export class PostgresAgentContextSource implements AgentContextSource {
         })),
         tools,
         fonts: contextFonts(fonts.rows, selection),
+        memory: await readCreativeMemory(db, r.projectId),
       });
       await db.query("COMMIT");
       return output;
