@@ -24,9 +24,11 @@ const REVIEWED = new Set([
   "FFprobeMediaProbe",
   "FFPROBE_SHOW_ENTRIES",
   "FfmpegError",
+  "ASSET_FRAME_BYTES",
   "DEFAULT_AUDIO_ANALYSIS_CONFIG",
   "buildDerivativePreset",
   "buildSandboxDecodeArgs",
+  "buildSandboxFrameArgs",
   "mapFfprobeDocument",
   "mediaCorePackageName",
 ]);
