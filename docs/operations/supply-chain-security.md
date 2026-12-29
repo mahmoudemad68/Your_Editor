@@ -21,6 +21,12 @@ Images built from Dockerfiles that `compose.yaml` already references:
 - `infra/seaweedfs/Dockerfile`
 - `infra/postgres/Dockerfile`
 - `infra/redis/Dockerfile`
+- `infra/observability/prometheus/Dockerfile`
+- `infra/observability/tempo/Dockerfile`
+- `infra/observability/grafana/Dockerfile`
+- `infra/observability/dcgm-exporter/Dockerfile`
+
+The four observability images are upstream images pinned by version and digest, for an opt-in Compose profile. They are scanned and never published.
 
 `tools/benchmarks/rendering/docker/Dockerfile` is a research harness and is not a runtime service, so it is outside this matrix. The SeaweedFS image is the digest pinned in `infra/seaweedfs/Dockerfile`. Master, volume, filer, and the S3 gateway share that one image, so the workflow scans it once. Object ingress is not in this tree.
 

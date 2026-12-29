@@ -1,0 +1,177 @@
+# Replaces the hosted error tracker of the roadmap: errors are counted by service and job type
+# here, and their exceptions are on the spans in Tempo.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: editagent
+    folder: EditAgent
+    interval: 1m
+    rules:
+      - uid: editagent-errors
+        title: Errors reported by a service
+        condition: threshold
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.source }} errors {{ $labels.job_type }}"
+          description: "At least five errors in ten minutes. The Errors dashboard lists the failing traces with their exceptions."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                sum by (source, job_type) (((editagent_errors_total unless editagent_errors_total offset 10m) > increase(editagent_errors_total[10m])) or increase(editagent_errors_total[10m]))
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [4.5] }
+      - uid: editagent-jobs-failed
+        title: Jobs failed for good
+        condition: threshold
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job_type }} jobs are failing"
+          description: "At least three jobs used their last attempt within 15 minutes."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                sum by (job_type) (((editagent_job_transitions_total{state="failed"} unless editagent_job_transitions_total{state="failed"} offset 15m) > increase(editagent_job_transitions_total{state="failed"}[15m])) or increase(editagent_job_transitions_total{state="failed"}[15m]))
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [2.5] }
+      - uid: editagent-queue-stuck
+        title: Queue is stuck
+        condition: threshold
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.queue }} is not being worked"
+          description: "A job has waited for more than 15 minutes. Check that the worker of this queue is running."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                max by (queue) (editagent_queue_oldest_job_age_seconds{state=~"Queued|Retrying"})
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [900] }
+      - uid: editagent-job-overdue
+        title: Job runs too long
+        condition: threshold
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "A job on {{ $labels.queue }} has run for more than an hour"
+          description: "No job type may run that long. Its worker probably died without recording the result."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                max by (queue) (editagent_queue_oldest_job_age_seconds{state="Running"})
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [3600] }
+      - uid: editagent-http-errors
+        title: API answers with server errors
+        condition: threshold
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of API requests fail"
+          description: "The share of 5xx answers was above 5% for five minutes."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                sum(rate(editagent_http_requests_total{status=~"5.."}[5m])) / sum(rate(editagent_http_requests_total[5m]))
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+      - uid: editagent-target-down
+        title: Service is not reporting
+        condition: threshold
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service }} does not answer the scrape"
+          description: "Prometheus could not read the metrics of the service for five minutes."
+        data:
+          - refId: value
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: value
+              instant: true
+              expr: >-
+                (1 - up{job=~"editagent.*"}) or (absent(up{service="ai-worker"}) unless on() up{service="ai-worker-gpu"})
+          - refId: threshold
+            datasourceUid: __expr__
+            model:
+              refId: threshold
+              type: threshold
+              expression: value
+              conditions:
+                - evaluator: { type: gt, params: [0] }

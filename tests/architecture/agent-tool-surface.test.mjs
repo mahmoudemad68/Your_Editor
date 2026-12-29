@@ -204,11 +204,10 @@ test("tools are defined and registered only in reviewed files", () => {
     "workers/render-worker/src/infrastructure/editing-media-tool.ts": ["MediaEditingTool"],
   });
   assert.deepEqual(byFile(production, registrations), {
-    // Not tool registries: a NestJS module, a use case, a tracer and the job event streams.
+    // Not tool registries: a NestJS module, a use case and the job event streams.
     "apps/api/src/app.module.ts": ["composition.auth.register"],
     "apps/api/src/create-api-application.ts": ["AppModule.register"],
     "apps/web/src/composition/job-proxy.ts": ["jobStreamRegistry.register"],
-    "packages/shared/src/tracing.ts": ["provider.register"],
     // Tool registries.
     "packages/tool-sdk/src/audio-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],

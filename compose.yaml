@@ -2,7 +2,7 @@
 # Development placeholders only. Real credentials stay in an untracked .env.
 # `docker compose up` starts the non-GPU stack. The NVIDIA runtime is opt-in:
 #   docker compose --profile gpu up --scale ai-worker=0
-# or `make up-gpu`.
+# or `make up-gpu`. Metrics, traces and dashboards are opt-in too: infra/observability/README.md.
 
 name: editagent
 
@@ -33,10 +33,19 @@ x-analysis-environment: &analysis-environment
   EDITAGENT_ASR_MIN_SILENCE_MS: ${EDITAGENT_ASR_MIN_SILENCE_MS:-200}
   EDITAGENT_ASR_SPEECH_PADDING_MS: ${EDITAGENT_ASR_SPEECH_PADDING_MS:-100}
 
+# Off while the endpoint and the port are empty. Port 9464 is reachable from the container
+# networks only and is never published; Prometheus reads it there.
+x-telemetry: &telemetry
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+  OTEL_EXPORTER_PROMETHEUS_PORT: ${OTEL_EXPORTER_PROMETHEUS_PORT:-}
+  OTEL_TRACES_SAMPLER: ${OTEL_TRACES_SAMPLER:-parentbased_always_on}
+  OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-1.0}
+
 x-ai-environment: &ai-environment
   DATABASE_URL: *database-url
   REDIS_URL: redis://redis:6379/0
-  <<: [*object-storage, *analysis-environment]
+  <<: [*object-storage, *analysis-environment, *telemetry]
   EDITAGENT_AI_DEVICE: cpu
 
 # Worker isolation (US-422): docs/security/worker-isolation.md. Every worker has the same
@@ -270,7 +279,9 @@ services:
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-}
-      <<: *object-storage
+      # Only where no untrusted caller can set the traceparent header.
+      EDITAGENT_TRUST_TRACEPARENT: ${EDITAGENT_TRUST_TRACEPARENT:-}
+      <<: [*object-storage, *telemetry]
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
       EDITAGENT_RENDER_VERSION: ${EDITAGENT_RENDER_VERSION:-}
     ports:
@@ -307,6 +318,7 @@ services:
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
+      <<: *telemetry
     ports:
       - "${WEB_PORT:-3000}:3000"
     depends_on:
@@ -348,6 +360,7 @@ services:
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
+      <<: *telemetry
     depends_on:
       postgres:
         condition: service_healthy
@@ -398,7 +411,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       # Sources may be 4 GiB, so scratch is on disk. The worker limits it per job.
       PROBE_TMPDIR: /media-scratch
-      <<: [*object-storage, *analysis-environment]
+      <<: [*object-storage, *analysis-environment, *telemetry]
     depends_on:
       postgres:
         condition: service_healthy
@@ -482,7 +495,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       EDITAGENT_RENDER_TIMEOUT_MS: "600000"
       EDITAGENT_RENDER_QUEUE: render-remotion-v1
-      <<: *object-storage
+      <<: [*object-storage, *telemetry]
     depends_on:
       postgres:
         condition: service_healthy
@@ -604,6 +617,137 @@ services:
       start_period: 10s
     restart: "no"
 
+  # Observability (US-608): infra/observability/README.md. Prometheus and Tempo join the worker
+  # networks as the stores do, so no worker needs another network. They publish no port.
+  prometheus:
+    profiles: ["observability"]
+    build:
+      context: .
+      dockerfile: infra/observability/prometheus/Dockerfile
+    image: editagent-prometheus:local
+    container_name: editagent-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=4GB
+    networks: [default, render_control, media_control, analysis_control, telemetry]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 128
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  tempo:
+    profiles: ["observability"]
+    build:
+      context: .
+      dockerfile: infra/observability/tempo/Dockerfile
+    image: editagent-tempo:local
+    container_name: editagent-tempo
+    # No health check: the image holds nothing that could run one.
+    command: ["-config.file=/etc/tempo.yaml"]
+    networks: [default, render_control, media_control, analysis_control, telemetry]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 128
+    volumes:
+      - ./infra/observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    restart: unless-stopped
+
+  grafana:
+    profiles: ["observability"]
+    build:
+      context: .
+      dockerfile: infra/observability/grafana/Dockerfile
+    image: editagent-grafana:local
+    container_name: editagent-grafana
+    # grafana_access exists only because Docker cannot publish a port of an internal network.
+    networks: [telemetry, grafana_access]
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3300}:3000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_SECURITY_ALLOW_EMBEDDING: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_SNAPSHOTS_ENABLED: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+  # GPU metrics. A profile of its own, because it needs the NVIDIA runtime.
+  dcgm-exporter:
+    profiles: ["observability-gpu"]
+    build:
+      context: .
+      dockerfile: infra/observability/dcgm-exporter/Dockerfile
+    image: editagent-dcgm-exporter:local
+    container_name: editagent-dcgm-exporter
+    networks: [telemetry]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 128
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
 networks:
   render_control:
     internal: true
@@ -613,6 +757,11 @@ networks:
     driver: bridge
   analysis_control:
     internal: true
+    driver: bridge
+  telemetry:
+    internal: true
+    driver: bridge
+  grafana_access:
     driver: bridge
   storage_internal:
     internal: true
@@ -624,7 +773,15 @@ networks:
         - subnet: 172.30.210.0/24
           gateway: 172.30.210.1
 
+secrets:
+  # Written by infra/observability/prepare-secrets.sh.
+  grafana_admin_password:
+    file: ${GRAFANA_ADMIN_PASSWORD_FILE:-.local/observability/grafana-admin-password}
+
 volumes:
+  prometheus-data:
+  tempo-data:
+  grafana-data:
   render-work:
     driver: local
     driver_opts:

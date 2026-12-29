@@ -125,10 +125,11 @@ test("media, render and AI workers share no network with each other or the publi
       )
       .map(([name]) => name)
       .sort();
-  const stores = ["postgres", "redis", "seaweed-s3"];
-  assert.deepEqual(members("media_control"), ["media-worker", ...stores]);
-  assert.deepEqual(members("render_control"), ["postgres", "redis", "render-worker", "seaweed-s3"]);
-  assert.deepEqual(members("analysis_control"), ["ai-worker", "ai-worker-gpu", ...stores]);
+  // Prometheus and Tempo run only with the observability profile (US-608).
+  const shared = ["postgres", "prometheus", "redis", "seaweed-s3", "tempo"];
+  assert.deepEqual(members("media_control"), ["media-worker", ...shared].sort());
+  assert.deepEqual(members("render_control"), ["render-worker", ...shared].sort());
+  assert.deepEqual(members("analysis_control"), ["ai-worker", "ai-worker-gpu", ...shared].sort());
 });
 
 test("disk use is bounded: tmpfs for rendering, file size and job quota for media", () => {

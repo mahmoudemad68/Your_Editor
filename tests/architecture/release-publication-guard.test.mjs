@@ -241,6 +241,16 @@ test("exact lowercase authorized main push can reach all five surfaces", () => {
   const ctx = context(normal, outputs);
   ctx.matrix.service = "test-minio";
   assert.deepEqual(surfaces(workflow, ctx).slice(0, 2), [false, false]);
+  const scanOnly = workflow.jobs.images.strategy.matrix.include.filter((m) => m.scan_only);
+  assert.deepEqual(
+    scanOnly.map((m) => m.service),
+    ["prometheus", "tempo", "grafana", "dcgm-exporter"],
+  );
+  for (const entry of scanOnly) {
+    ctx.matrix = entry;
+    assert.deepEqual(surfaces(workflow, ctx).slice(0, 2), [false, false], entry.service);
+    assert.equal(workflow.jobs.publish.strategy.matrix.service.includes(entry.service), false);
+  }
 });
 for (const flag of [undefined, "", "false", "TRUE", "True", "true ", "truе"])
   test(`staging requires exact enable value: ${JSON.stringify(flag)}`, () => {
@@ -333,8 +343,8 @@ test("preflight script mutation to case-insensitive input acceptance is detected
   assert.equal(preflight(w, { ...normal, RELEASE_HOLD: "FALSE" }).authorized, "1");
   assert.equal(preflight(workflow, { ...normal, RELEASE_HOLD: "FALSE" }).authorized, "0");
 });
-test("all 11 image scans, required aggregate, six ASR shards and Walking remain live", () => {
-  assert.equal(workflow.jobs.images.strategy.matrix.include.length, 11);
+test("all 15 image scans, required aggregate, six ASR shards and Walking remain live", () => {
+  assert.equal(workflow.jobs.images.strategy.matrix.include.length, 15);
   assert.ok(workflow.jobs.images.steps.some((s) => s.run?.includes("supply-chain-scan-image.sh")));
   assert.ok(
     workflow.jobs["supply-chain-security"].steps.some((s) =>

@@ -12,7 +12,7 @@ docker compose up
 
 `make up` is the same stack and waits for health checks. `make down`, `make logs`, `make test`, `make seed`, and `make compose-config` are the other developer commands.
 
-`make compose-config` runs `docker compose config` and `docker compose --profile gpu config`. It checks the committed file. It does not start containers and does not need a GPU. The same check runs in `tests/architecture/compose-config.test.mjs`.
+`make compose-config` validates the default stack and the `gpu` and `observability` profiles. It checks the committed file. It does not start containers and does not need a GPU. The same check runs in `tests/architecture/compose-config.test.mjs`.
 
 `make seed` checks that PostgreSQL and Redis answer, then creates the development bucket if it is missing. It does not insert users, projects, or other application rows.
 
@@ -46,6 +46,7 @@ Dockerfiles:
 - `workers/render-worker/Dockerfile`
 - `workers/ai-worker/Dockerfile`
 - `infra/seaweedfs/Dockerfile`
+- `infra/observability/*/Dockerfile`
 
 Application images are multi-stage. The runtime stage runs as uid 10001. Development passwords are not copied into those images. Compose injects them from `.env` or from the placeholders in `compose.yaml`. `.env.example` lists the placeholders. `.env` is git-ignored.
 
@@ -62,6 +63,10 @@ make up-gpu
 ```
 
 That runs `docker compose --profile gpu up --scale ai-worker=0`. The `ai-worker-gpu` service requests an NVIDIA GPU with a Compose device reservation (`driver: nvidia`, `count: all`, `capabilities: [gpu]`) and sets `EDITAGENT_AI_DEVICE=cuda`. The default `ai-worker` stays on `cpu` and does not request a device. The GPU service does not load a model. A machine without an NVIDIA runtime can still validate the file with `make compose-config`. Running the GPU service itself needs that runtime and is not part of the default stack.
+
+## Observability profile
+
+Metrics, traces, dashboards and alerts are opt-in. See [observability](observability/README.md).
 
 ## Configuration
 

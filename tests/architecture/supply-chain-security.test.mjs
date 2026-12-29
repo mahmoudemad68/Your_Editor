@@ -149,6 +149,10 @@ test("the security gate rejects a missing or failed scan and accepts a complete 
     "postgres",
     "redis",
     "test-minio",
+    "prometheus",
+    "tempo",
+    "grafana",
+    "dcgm-exporter",
     "dependencies",
   ]);
   const gate = path.join(root, "infra/scripts/supply-chain-security-gate.sh");

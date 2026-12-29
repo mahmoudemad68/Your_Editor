@@ -39,6 +39,8 @@ State before the change, in both Compose files. "Yes" means the control was alre
 
 The three `*_control` networks are internal: Docker gives them no route out. Each holds one kind of worker plus PostgreSQL, Redis and the S3 gateway, so media, render and AI workers cannot reach each other, the API or the web app over them.
 
+With the opt-in `observability` profile (US-608), Prometheus and Tempo join the same three networks. Prometheus reads the metrics port of each worker and each worker sends spans to Tempo, so no worker needs another network. Neither service forwards traffic between networks, and neither publishes a port. Without the profile the networks hold the same members as before.
+
 The ASR and voice-activity models are downloaded and verified when the `ai-worker` image is built. The running worker loads them from the image and needs no download.
 
 The agent worker keeps internet access because a planner calls its LLM provider ([SRS section 10](../requirements/srs.md)). No planner is configured today.
@@ -79,4 +81,5 @@ The render proof starts its containers with its own copy of the flags, not from 
 - **One media worker per scratch volume.** Startup cleanup recognises live owners by process ID, which is not possible across containers.
 - **The host address of an internal network.** An internal Docker network has no route out, but the host still has an address on it. A service that listens on all host addresses, such as the published development API port, may answer there. The walking-skeleton proof records whether it does. In staging these ports are bound to `127.0.0.1`.
 - **PostgreSQL as an indirect way out.** The media, render and AI workers connect as `POSTGRES_USER`, which the official image creates as a superuser. `COPY ... PROGRAM` would run a command in the PostgreSQL container, and that container is also on `default`, with access to the internet. It was so before US-422. TM-007, TM-012 and TM-039 cover the shared credentials and stay open. The fix is a database role with least privilege for each worker.
+- **Shared observability services.** Prometheus and Tempo have no login. With the profile on, a compromised worker can read the metrics and trace identifiers of every service and send false spans. They hold [no content, secret or user data](../contracts/job-trace-context.md#what-is-recorded).
 - **Shared stores.** The workers still share one object-storage key (TM-039), and Redis has no password (TM-013).
