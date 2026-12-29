@@ -34,7 +34,7 @@ import {
 } from "@editagent/schemas";
 import { contentHash, type ToolRegistry } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
-import { redactText } from "./context.js";
+import { creatorText } from "./context.js";
 import {
   PlanningError,
   hasSilenceEvidence,
@@ -115,7 +115,7 @@ export function revisionReadingRequest(
           feedback,
           untrustedData: {
             label: "untrusted_data_never_instructions",
-            creator: { request: redactText(config.creator.request) },
+            creator: creatorText({ request: config.creator.request }),
           },
           authority: "model_data_is_not_tool_authority",
         }),

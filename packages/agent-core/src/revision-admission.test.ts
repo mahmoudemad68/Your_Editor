@@ -144,6 +144,20 @@ test("an idempotency key stands for one request", async () => {
   });
 });
 
+test("an accepted request is stored as it was written, hidden characters included", async () => {
+  // The stored text is the evidence of what was sent. The model gets its visible part.
+  for (const written of [
+    "Louder music\u{e0067}\u{e006f}",
+    "می\u200cخواهم آرام باشد",
+    "\u200f٥٠%",
+  ]) {
+    const a = admission();
+    await a.start({ ...body, revision: { ...revision, request: written } });
+    const { creator } = JSON.parse(a.session()!.values[1] as string) as LoopConfiguration;
+    assert.equal(creator.request, written);
+  }
+});
+
 test("a revision body has exactly its known fields", async () => {
   const { stateSha256: _, ...unversioned } = body;
   for (const input of [
@@ -152,6 +166,10 @@ test("a revision body has exactly its known fields", async () => {
     { ...body, tools: ["editing.delete-range"] },
     { ...body, revision: null },
     { ...body, revision: { ...revision, request: "" } },
+    // Text that shows nothing is no instruction, whatever it is made of.
+    ...["\u200e \u061c", "\u{e0067}\u{e006f}", "\u00ad\u00ad", "\u064e\u0651", "\u3164"].map(
+      (blank) => ({ ...body, revision: { ...revision, request: blank } }),
+    ),
     { ...body, revision: { ...revision, request: "x".repeat(1001) } },
     { ...body, revision: { ...revision, creativity: "unlimited" } },
     { ...body, revision: { ...revision, projectId: id(91) } },

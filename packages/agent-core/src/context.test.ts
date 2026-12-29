@@ -509,7 +509,9 @@ test("QA-214-2: the model gets no character that a person cannot see", async () 
     ["می\u200cخواهم آرام باشد", "می\u200cخواهم آرام باشد"],
   ] as const)
     assert.equal((await build(stored)).creativeMemory.userPreferences, visible);
-  assert.equal("userPreferences" in (await build(hidden)).creativeMemory, false);
+  // Preferences of an older version that say nothing are left out.
+  for (const empty of [hidden, "\u200e \u061c", "\u064e\u0651"])
+    assert.equal("userPreferences" in (await build(empty)).creativeMemory, false);
   // The request and the words of the video pass the same function.
   f.request.creator.request = `Make a reel.${hidden}`;
   f.document.sections.transcript.data.segments[0]!.words[0]!.text = `مرحبا${hidden}`;
@@ -517,6 +519,41 @@ test("QA-214-2: the model gets no character that a person cannot see", async () 
   assert.equal(data.creator.request, "Make a reel.");
   assert.match(JSON.stringify(data), /مرحبا/);
   assert.doesNotMatch(JSON.stringify(data), /[\u{e0000}-\u{e007f}]/u);
+});
+test("QA-PRELLM-2: a text without visible content is left out, and its record stays", async () => {
+  const f = contextFixture(1),
+    words = f.document.sections.transcript.data.segments[0]!.words,
+    blank = "\u200e \u061c",
+    times = { startUs: words[1]!.startUs, endUs: words[1]!.endUs };
+  words[1]!.text = blank;
+  f.request.creator.preferences = blank;
+  f.snapshot.fonts = [
+    {
+      id: id(20),
+      origin: "project",
+      family: blank,
+      scripts: ["Latn"],
+      weights: [400],
+      styles: ["normal"],
+      tags: [],
+    },
+  ];
+  const built = await buildAgentContext(f.source, packagedPrompts(), f.request);
+  assert.ok(built.ok, JSON.stringify(built));
+  if (!built.ok) return;
+  const { creator, selection } = JSON.parse(built.serialized).untrustedData;
+  assert.deepEqual(creator, { request: "Prepare a bilingual reel" });
+  assert.deepEqual(selection.transcript[0].words[1], { ...times, confidence: 0.8 });
+  assert.equal(selection.transcript[0].words.length, 16);
+  assert.equal(selection.fonts[0].id, id(20));
+  assert.ok(!("family" in selection.fonts[0]));
+  // The evidence itself is not touched, and a request that says nothing gives no context.
+  assert.equal(words[1]!.text, blank);
+  f.request.creator.request = blank;
+  assert.deepEqual(await buildAgentContext(f.source, packagedPrompts(), f.request), {
+    ok: false,
+    error: "invalid_input",
+  });
 });
 test("US-409: a memory outside its schema stops the context", async () => {
   for (const change of [

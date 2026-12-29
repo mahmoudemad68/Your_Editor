@@ -3,6 +3,7 @@ import {
   agentTerminal,
   assertAgentTransition,
   createUuidV7,
+  hasVisibleText,
   Timeline,
   parseCommand,
   applyCommand,
@@ -114,7 +115,12 @@ export interface LoopSession {
 function checkedRevision(input: unknown): LoopConfigurationV1_4 {
   const parsed = revisionRequestSchema.safeParse(input);
   if (!parsed.success) throw new AgentError("invalid_input");
-  return revisionConfiguration(parsed.data);
+  return admittedConfiguration(revisionConfiguration(parsed.data));
+}
+/** A new run needs instructions that somebody can read. The accepted text is stored unchanged. */
+function admittedConfiguration<T extends LoopConfiguration>(configuration: T): T {
+  if (!hasVisibleText(configuration.creator.request)) throw new AgentError("invalid_input");
+  return configuration;
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
@@ -689,7 +695,7 @@ export class PostgresAgentRuns implements AgentApi {
   ): Promise<void> {
     this.requireControlledReplay();
     if (!/^[a-f0-9]{64}$/.test(profileSha256)) throw new AgentError("forbidden");
-    const configuration = LoopConfigurationSchema.parse(input);
+    const configuration = admittedConfiguration(LoopConfigurationSchema.parse(input));
     await this.tx(async (db) => {
       await this.access(db, actor, project, true);
       const row = await this.locked(db, id);

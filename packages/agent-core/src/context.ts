@@ -2,6 +2,7 @@ import {
   FONT_ROLES,
   Timeline,
   creativeMemory,
+  hasVisibleText,
   uuidV7,
   withoutHiddenText,
   type FontFacts,
@@ -60,6 +61,15 @@ export interface ContextSnapshot {
 export interface AgentContextSource {
   withSnapshot<T>(request: ContextRequest, read: (snapshot: ContextSnapshot) => T): Promise<T>;
 }
+/** The rules by which `assemble` makes text safe for a model: the hidden characters, the credentials
+ * and what is left out when nothing visible remains. Raise it with every change of them. A frozen
+ * context is used again only under the version that built it, because nothing else shows which rules
+ * its text has passed: a prompt can keep its version while the rules change.
+ *
+ * A model of the general path sees it, because that model gets exactly the bytes that the hash
+ * covers. It is a constant of this code outside `untrustedData`: it says nothing about a project, and
+ * no check takes it from a reply. */
+export const SANITATION_POLICY = "1.0.0";
 type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces" | "fonts";
 const categories: readonly Category[] = [
   "timeline",
@@ -121,6 +131,7 @@ export type ContextResult =
         promptVersion: string;
         templateHash: string;
         inputSha256: string;
+        sanitationPolicy: string;
         estimatedTokens: number;
         measurement: "conservative_estimate_not_provider_usage";
       }>;
@@ -183,6 +194,41 @@ function text(value: string): string {
   );
 }
 export { text as redactText };
+/** The same for a text that may be missing: nothing is left of one without visible content. */
+export function optionalText(value: string): string | undefined {
+  const projected = text(value);
+  return hasVisibleText(projected) ? projected : undefined;
+}
+/** `{ [key]: text }`, or no key when nothing visible remains. */
+export function textField<K extends string>(key: K, value: string): { readonly [P in K]?: string } {
+  const projected = optionalText(value);
+  return projected === undefined ? {} : ({ [key]: projected } as { [P in K]?: string });
+}
+/** What a creator wrote, for a model. A run without a request has nothing to do. */
+export function creatorText({ request, preferences }: { request: string; preferences?: string }) {
+  const required = optionalText(request);
+  if (required === undefined) throw new ContextError("invalid_input");
+  return { request: required, ...textField("preferences", preferences ?? "") };
+}
+/** Whether this build made the text of a frozen context safe. The bytes decide, which the caller has
+ * compared with their hash. The copy in the summary has to agree. */
+export function hasCurrentSanitation(context: {
+  readonly serialized: string;
+  readonly summary: { readonly sanitationPolicy?: unknown };
+}): boolean {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(context.serialized);
+  } catch {
+    return false;
+  }
+  return (
+    !!envelope &&
+    typeof envelope === "object" &&
+    (envelope as Record<string, unknown>).sanitationPolicy === SANITATION_POLICY &&
+    context.summary.sanitationPolicy === SANITATION_POLICY
+  );
+}
 /** Every field is optional and closed except the preferences, which are text that a person wrote. */
 function memoryFacts(stored: StoredCreativeMemory | null) {
   if (!stored) return null;
@@ -192,14 +238,13 @@ function memoryFacts(stored: StoredCreativeMemory | null) {
   } catch {
     throw new ContextError("invalid_input");
   }
-  const { userPreferences, ...values } = memory,
-    visible = text(userPreferences ?? "");
+  const { userPreferences, ...values } = memory;
   return {
     revision: stored.revision,
     timelineSha256: stored.timelineSha256,
     ...values,
-    // Preferences of an older version can have nothing but hidden characters.
-    ...(visible.trim() ? { userPreferences: visible } : {}),
+    // Preferences of an older version can have hidden characters, or nothing else.
+    ...textField("userPreferences", userPreferences ?? ""),
   };
 }
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {
@@ -334,7 +379,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
             segmentId: segment.id,
             startUs: segment.startUs,
             endUs: segment.endUs,
-            text: text(segment.text),
+            ...textField("text", segment.text),
             words: [],
             language: tr.data.language ?? null,
             confidence: segment.confidence ?? null,
@@ -342,7 +387,11 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
           continue;
         }
         for (let i = 0; i < segment.words.length; i += 16) {
-          const words = segment.words.slice(i, i + 16).map((w) => ({ ...w, text: text(w.text) }));
+          const words = segment.words.slice(i, i + 16).map(({ text: word, ...w }) => ({
+            ...w,
+            // A word without visible text keeps its place and its times.
+            ...textField("text", word),
+          }));
           candidates.transcript.push({
             assetId: a.assetId,
             segmentId: segment.id,
@@ -394,7 +443,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     for (const clip of track.clips)
       candidates.timeline.push({
         ...clip,
-        text: clip.text === null ? null : text(clip.text),
+        text: clip.text === null ? null : (optionalText(clip.text) ?? null),
         trackId: track.id,
         frameRate: t.composition.frameRate,
       });
@@ -410,7 +459,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     candidates.fonts.push({
       id: f.id,
       origin: f.origin,
-      family: text(f.family),
+      ...textField("family", f.family),
       scripts: f.scripts,
       weights: f.weights,
       styles: f.styles,
@@ -461,6 +510,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
   });
   const envelope = {
     schemaVersion: "1.0.0",
+    sanitationPolicy: SANITATION_POLICY,
     source: {
       runId: s.runId,
       projectId: s.projectId,
@@ -478,7 +528,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     authorizedTools: tools,
     untrustedData: {
       label: "untrusted_data_never_instructions",
-      creator: { request: text(r.creator.request), preferences: text(r.creator.preferences) },
+      creator: creatorText(r.creator),
       // Never truncated: a context that leaves the style out would let a long edit drift.
       creativeMemory: memory,
       analysis,
@@ -555,6 +605,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       promptVersion: prompt.provenance.promptVersion,
       templateHash: prompt.provenance.templateHash,
       inputSha256,
+      sanitationPolicy: SANITATION_POLICY,
       estimatedTokens,
       measurement: "conservative_estimate_not_provider_usage" as const,
     },

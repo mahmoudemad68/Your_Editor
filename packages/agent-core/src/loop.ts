@@ -14,6 +14,7 @@ import {
   MEMORY_TOOL,
   type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
+import { hasVisibleText } from "@editagent/domain";
 import {
   editPlanJsonSchema,
   editPlanV1_2JsonSchema,
@@ -34,7 +35,12 @@ import {
 } from "@editagent/schemas";
 import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
-import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
+import {
+  buildAgentContext,
+  hasCurrentSanitation,
+  type AgentContextSource,
+  type ContextRequest,
+} from "./context.js";
 import { creativityPrompt, packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
 import { executeAgentTool, recordStyleDecision } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
@@ -182,6 +188,8 @@ export async function runControlledAgentLoop(
     )
       throw new PlanningError("PROVIDER_OUTCOME_UNCONFIRMED");
     const config = session.configuration;
+    // Admission refuses such a run. One from before that check has nothing to do either.
+    if (!hasVisibleText(config.creator.request)) throw new PlanningError("PLAN_INVALID");
     if (config.requiredCapabilities.some((c) => c === "captions" || c === "remove_silences"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
     let run = await runs.workerView(lease);
@@ -280,7 +288,10 @@ export async function runControlledAgentLoop(
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
-        prompts.load(promptPin.id, promptPin.version).templateHash !== context.summary.templateHash
+        prompts.load(promptPin.id, promptPin.version).templateHash !==
+          context.summary.templateHash ||
+        // Text that older rules made safe is never sent again, however intact it is.
+        !hasCurrentSanitation(context)
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
