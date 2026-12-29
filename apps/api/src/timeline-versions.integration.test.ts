@@ -1,6 +1,6 @@
 /** US-417 over HTTP on real PostgreSQL: versions by users and an agent run, undo, redo, restore. */
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +20,7 @@ import {
   restoreCommand,
   userId,
   type EditCommand,
+  type TimelineSnapshot,
   type UserId,
 } from "@editagent/domain";
 import {
@@ -27,6 +28,7 @@ import {
   PostgresToolAuthority,
   ToolExecutor,
   ToolRegistry,
+  canonicalJson,
   contentHash,
   registerEditingTools,
 } from "@editagent/tool-sdk";
@@ -35,10 +37,15 @@ import { MemoryObjectStorage } from "./application/memory-object-storage.js";
 import { TimelineCaptions } from "./application/timeline-captions.js";
 import { TimelineEditor } from "./application/timeline-editor.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
-import { TimelineVersions } from "./application/timeline-versions.js";
+import { TimelineStateExpired, TimelineVersions } from "./application/timeline-versions.js";
 import { createApiApplication } from "./create-api-application.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
-import { SOURCE_SHA, silenceDocument, silenceTimeline } from "./fixtures/silence-timeline.js";
+import {
+  SOURCE_SHA,
+  fixtureId,
+  silenceDocument,
+  silenceTimeline,
+} from "./fixtures/silence-timeline.js";
 import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { applyMigrations } from "./infrastructure/migrate.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
@@ -99,6 +106,10 @@ const addProject = (pool: Pool, id: string) =>
     [id],
   );
 
+/** Every version with its state. */
+const STATES =
+  "editing_timeline_versions JOIN editing_timeline_snapshots USING(timeline_id,state_sha256)";
+
 type World = Awaited<ReturnType<typeof world>>;
 /** The Editor confirms the second proposed silence of `clip`. */
 async function confirmSilence(w: World, route: string, clip: string): Promise<Applied> {
@@ -134,8 +145,12 @@ const addCaption = (w: World, route: string, stateSha256: string, actor: UserId)
     actor,
   );
 
-/** The real routes and adapters, one validated video, and its analysis with words and silences. */
-async function world(pool: Pool) {
+/**
+ * The real routes and adapters, one validated video, and its analysis with words and silences.
+ * For the rate limit, `stepMs` passes with each undo, redo and restore.
+ */
+async function world(pool: Pool, stepMs = 2_000) {
+  const pace = { at: Date.now(), stepMs };
   const projects = new PostgresProjectRepository(pool),
     media = new PostgresMediaAssetRepository(pool),
     store = new PostgresTimelineStore(pool),
@@ -160,7 +175,9 @@ async function world(pool: Pool) {
       ),
       timelineCaptions: new TimelineCaptions(new PostgresCaptionEdits(pool)),
       timelineSilence: new TimelineSilence(projects, store, new PostgresSilenceEdits(pool), newId),
-      timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool)),
+      timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool), {
+        now: () => instant(BigInt((pace.at += pace.stepMs))),
+      }),
       projects,
       media,
       objects: new MemoryObjectStorage(),
@@ -270,6 +287,7 @@ async function world(pool: Pool) {
   return {
     ...{ pool, store, owner, editor, viewer, stranger, project, other, source },
     ...{ analysisSha256: contentHash(analysis), base, headers, get, post, answer },
+    pace,
     close: () => app.close(),
   };
 }
@@ -304,7 +322,7 @@ test(
         const stored = async (version: number) =>
           (
             await pool.query<{ snapshot: string; state_sha256: string }>(
-              "SELECT snapshot::text,state_sha256 FROM editing_timeline_versions WHERE timeline_id=$1 AND version=$2",
+              `SELECT snapshot::text,state_sha256 FROM ${STATES} WHERE timeline_id=$1 AND version=$2`,
               [timeline, version],
             )
           ).rows[0]!;
@@ -412,12 +430,11 @@ test(
             version: number;
             snapshot: unknown;
             state_sha256: string;
+            last_version: number;
             commands: EditCommand[];
             undo_version: number | null;
-          }>("SELECT * FROM editing_timeline_versions WHERE timeline_id=$1 ORDER BY version", [
-            timeline,
-          ])
-        ).rows;
+          }>(`SELECT * FROM ${STATES} WHERE timeline_id=$1 ORDER BY version`, [timeline])
+        ).rows.map(({ last_version: _, ...row }) => row);
         for (const row of log) {
           assert.equal(contentHash(row.snapshot), row.state_sha256);
           if (row.undo_version === null) continue;
@@ -626,16 +643,17 @@ test(
         assert.deepEqual(
           (
             await pool.query(
-              "SELECT * FROM editing_timeline_versions WHERE timeline_id=$1 AND version<=6 ORDER BY version",
+              `SELECT * FROM ${STATES} WHERE timeline_id=$1 AND version<=6 ORDER BY version`,
               [timeline],
             )
-          ).rows,
+          ).rows.map(({ last_version: _, ...row }) => row),
           log,
         );
         for (const change of [
           "UPDATE editing_timeline_versions SET actor_id=NULL,author_kind='system' WHERE version=1",
-          "UPDATE editing_timeline_versions SET snapshot='{}' WHERE version=2",
           "DELETE FROM editing_timeline_versions WHERE version=3",
+          "UPDATE editing_timeline_snapshots SET snapshot='{}'",
+          "DELETE FROM editing_timeline_snapshots",
         ])
           await assert.rejects(pool.query(change), { code: "23514", message: /immutable/ });
       } finally {
@@ -902,4 +920,354 @@ test("personal edits from before the migration keep their guard", { timeout: 60_
       await rm(older, { recursive: true, force: true });
     }
   }),
+);
+
+/**
+ * 30 minutes with 120 clips and 4,500 caption blocks: about 0.9 MB of JSON, near the limit of 1 MiB.
+ * `edit` makes the state distinct.
+ */
+function longTimeline(base: TimelineSnapshot, edit: number): TimelineSnapshot {
+  const durationUs = String(1_800_000_000),
+    assets = [40, 41, 42].map(fixtureId),
+    track = base.tracks[0]!;
+  // Text that compresses like speech, not like one repeated word.
+  const text = (n: number) => ((n * 2_654_435_761) % 4_294_967_296).toString(36);
+  return {
+    ...base,
+    composition: { ...base.composition, width: 1280, height: 720, durationUs },
+    sources: assets.map((id) => ({ id, kind: "video", durationUs })),
+    tracks: [
+      {
+        ...track,
+        clips: Array.from({ length: 120 }, (_, i) => ({
+          ...track.clips[0]!,
+          id: fixtureId(1_000 + i),
+          sourceId: assets[i % 3]!,
+          inPoint: String(i * 15_000_000),
+          outPoint: String((i + 1) * 15_000_000),
+          timelineStartUs: String(i * 15_000_000),
+          volumeDb: i === 0 ? edit / 1_000 - 20 : 0,
+        })),
+      },
+    ],
+    captionsV1: assets.map((assetId, t) => ({
+      schemaVersion: "1.0.0",
+      id: fixtureId(50 + t),
+      createdBy: fixtureId(60),
+      assetId,
+      sourceSha256: SOURCE_SHA,
+      sourceDurationUs: durationUs,
+      evidence: { kind: "media-analysis", documentSha256: SOURCE_SHA, version: "1.0.0" },
+      style: DEFAULT_CAPTION_STYLE,
+      rules: {
+        maxCharacters: 32,
+        maxLines: 2,
+        maxCharactersPerSecond: 20,
+        minDurationUs: "1000000",
+      },
+      blocks: Array.from({ length: 1_500 }, (_, b) => {
+        const at = b * 1_200_000,
+          word = (n: number) => ({
+            text: text(t * 10_000 + b * 2 + n),
+            startUs: String(at + n * 600_000),
+            endUs: String(at + n * 600_000 + 550_000 + ((b * 7_919) % 40_000)),
+            confidence: 0.9,
+          });
+        return { startUs: String(at), endUs: String(at + 1_200_000), lines: [[word(0), word(1)]] };
+      }),
+    })),
+  };
+}
+/** Saves a state as the timeline store does, without the membership check. */
+async function save(pool: Pool, snapshot: TimelineSnapshot, insert = false): Promise<string> {
+  const sha = contentHash(snapshot);
+  await pool.query(
+    insert
+      ? "INSERT INTO editing_timelines(id,project_id,snapshot,state_sha256) VALUES($1,$2,$3::jsonb,$4)"
+      : "UPDATE editing_timelines SET snapshot=$3::jsonb,state_sha256=$4 WHERE id=$1 AND project_id=$2",
+    [snapshot.id, snapshot.projectId, JSON.stringify(snapshot), sha],
+  );
+  return sha;
+}
+/** What the version history of all timelines takes in this database. */
+const storage = async (pool: Pool) =>
+  (
+    await pool.query<{ states: number; bytes: number; versions: number }>(
+      `SELECT count(*)::integer AS states,coalesce(sum(pg_column_size(snapshot)),0)::integer AS bytes,
+         (SELECT count(*)::integer FROM editing_timeline_versions) AS versions
+       FROM editing_timeline_snapshots`,
+    )
+  ).rows[0]!;
+
+test(
+  "undo, redo and restore store no state again, and are limited (QA-208-2)",
+  { timeout: 120_000 },
+  () =>
+    withDatabase("moves", async (pool) => {
+      const w = await world(pool);
+      try {
+        const { owner, editor, viewer, project, source, post, answer } = w;
+        const created = await answer<EditorView>(
+            await post(`/${project}/timelines`, { mediaAssetId: source }, owner),
+            201,
+          ),
+          route = `/${project}/timelines/${created.timeline.id}`,
+          split = await answer<EditorView>(
+            await post(
+              `${route}/split`,
+              {
+                stateSha256: created.stateSha256,
+                clipId: created.timeline.tracks[0]!.clips[0]!.id,
+                atUs: "1000000",
+              },
+              owner,
+            ),
+            201,
+          );
+        const before = await storage(pool);
+        assert.deepEqual([before.states, before.versions], [2, 2]);
+        // The report: 200 alternating undos and redos. Then the same with restore.
+        let { stateSha256 } = split;
+        for (let i = 0; i < 220; i++) {
+          const kind =
+            i < 200 ? (["undo", "redo"] as const)[i % 2]! : `versions/${1 + (i % 2)}/restore`;
+          stateSha256 = (
+            await answer<Moved>(await post(`${route}/${kind}`, { stateSha256 }, owner))
+          ).stateSha256;
+        }
+        assert.deepEqual(await storage(pool), { ...before, versions: 222 });
+
+        // From here no time passes. Of the requests above, 29 are still in the window.
+        w.pace.stepMs = 0;
+        const statuses = async (actor: UserId, count: number) => {
+          const seen: Record<number, number> = {};
+          for (let i = 0; i < count; i++) {
+            const { status } = await post(`${route}/undo`, { stateSha256: "0".repeat(64) }, actor);
+            seen[status] = (seen[status] ?? 0) + 1;
+          }
+          return seen;
+        };
+        assert.deepEqual(await statuses(viewer, 5), { 403: 5 });
+        // A request that ends in a conflict counts too.
+        assert.deepEqual(await statuses(owner, 35), { 409: 30, 429: 5 });
+        for (const kind of ["undo", "redo", "versions/1/restore"]) {
+          const refused = await post(`${route}/${kind}`, { stateSha256 }, owner);
+          assert.equal(refused.status, 429);
+          assert.equal(refused.headers.get("retry-after"), "2");
+          assert.equal(((await refused.json()) as { statusCode: number }).statusCode, 429);
+        }
+        assert.deepEqual(await statuses(editor, 65), { 409: 60, 429: 5 });
+        assert.equal((await storage(pool)).versions, 222);
+        w.pace.at += 60_000;
+        await answer(await post(`${route}/undo`, { stateSha256 }, owner));
+      } finally {
+        await w.close();
+      }
+    }),
+);
+
+test(
+  "1,000 edits of a 30-minute timeline keep a bounded number of states (QA-208-2)",
+  { timeout: 300_000 },
+  (t) =>
+    withDatabase("retention", async (pool) => {
+      const w = await world(pool);
+      try {
+        const { owner, viewer, project, get, post, answer } = w,
+          base = { ...silenceTimeline().timeline.toSnapshot(), projectId: project },
+          first = longTimeline(base, 0),
+          json = Buffer.byteLength(JSON.stringify(first)),
+          route = `/${project}/timelines/${base.id}`;
+        // The domain accepts it as it is.
+        assert.equal(contentHash(Timeline.restore(first).toSnapshot()), contentHash(first));
+        assert.ok(json > 800_000 && json < 1_048_576, `${json} bytes`);
+        await save(pool, first, true);
+        const one = await storage(pool);
+        let last = "",
+          most = one;
+        const states = [contentHash(first)],
+          [head, tail] = canonicalJson(first).split('"volumeDb":-20}') as [string, string];
+        for (let edit = 1; edit <= 1_000; edit++) {
+          // The canonical text of longTimeline(base, edit), without building it 1,000 times.
+          const text = `${head}"volumeDb":${edit / 1_000 - 20}}${tail}`;
+          last = createHash("sha256").update(text).digest("hex");
+          await pool.query(
+            "UPDATE editing_timelines SET snapshot=$2::jsonb,state_sha256=$3 WHERE id=$1",
+            [base.id, text, last],
+          );
+          states.push(last);
+          if (edit % 50) continue;
+          const now = await storage(pool);
+          assert.equal(now.versions, edit + 1);
+          if (now.bytes > most.bytes) most = now;
+        }
+        const end = await storage(pool),
+          size = async () =>
+            (
+              await pool.query<{ states: string; versions: string }>(
+                `SELECT pg_size_pretty(pg_total_relation_size('editing_timeline_snapshots')) AS states,
+                   pg_size_pretty(pg_total_relation_size('editing_timeline_versions')) AS versions`,
+              )
+            ).rows[0]!;
+        t.diagnostic(
+          `${json} bytes of JSON, ${one.bytes} stored; most ${JSON.stringify(most)}; end ${JSON.stringify(end)}; on disk ${JSON.stringify(await size())}`,
+        );
+        const budget = 32 * 1024 * 1024;
+        assert.ok(most.bytes <= budget && end.bytes <= budget);
+        // The budget is used, not cut much too early.
+        assert.ok(end.bytes > budget - 2 * one.bytes);
+        assert.equal(end.versions, 1_001);
+        assert.equal(last, contentHash(longTimeline(base, 1_000)));
+
+        // The whole history is still listed. It says which versions are gone.
+        const oldest = 1_001 - end.states + 1,
+          page = await answer<History>(await get(`${route}/versions?before=${oldest + 2}`, viewer));
+        assert.deepEqual(
+          page.versions.slice(0, 4).map((v) => [v.version, v.available]),
+          [
+            [oldest + 1, true],
+            [oldest, true],
+            [oldest - 1, false],
+            [oldest - 2, false],
+          ],
+        );
+        const expired = async (response: Response) =>
+          assert.deepEqual(
+            [response.status, ((await response.json()) as { code: string }).code],
+            [410, "version_expired"],
+          );
+        await expired(await get(`${route}/versions/1`, viewer));
+        await expired(await get(`${route}/versions/${oldest}/diff`, viewer));
+        await expired(await get(`${route}/versions/1001/diff?from=1`, viewer));
+        await expired(await post(`${route}/versions/1/restore`, { stateSha256: last }, owner));
+        assert.equal((await w.store.load(project, base.id)).stateSha256, last);
+        assert.deepEqual(await storage(pool), end);
+
+        // Every kept version is exact, down to the oldest one, and restoring it stores nothing.
+        const kept = await answer<Version>(await get(`${route}/versions/${oldest}`, viewer));
+        assert.equal(contentHash(kept.timeline), states[oldest - 1]);
+        const restored = await answer<Moved>(
+          await post(`${route}/versions/${oldest}/restore`, { stateSha256: last }, owner),
+        );
+        assert.equal(restored.stateSha256, states[oldest - 1]);
+        assert.deepEqual(await storage(pool), { ...end, versions: 1_002 });
+        // The state that was restored is a recent one now, so the next edit drops another.
+        await save(pool, longTimeline(base, 1_001));
+        const seen = await answer<History>(
+          await get(`${route}/versions?before=${oldest + 2}`, viewer),
+        );
+        assert.deepEqual(
+          seen.versions.slice(0, 2).map((v) => [v.version, v.available]),
+          [
+            [oldest + 1, false],
+            [oldest, true],
+          ],
+        );
+        // An expired state that comes back is kept again, for every version that has it.
+        assert.equal(await save(pool, first), states[0]);
+        assert.equal(
+          contentHash((await answer<Version>(await get(`${route}/versions/1`, viewer))).timeline),
+          states[0],
+        );
+      } finally {
+        await w.close();
+      }
+    }),
+);
+
+test("a small timeline keeps 500 states, and undo stops where they end", { timeout: 60_000 }, () =>
+  withDatabase("count", async (pool) => {
+    await applyMigrations(pool);
+    const { timeline } = silenceTimeline(),
+      project = projectId(timeline.projectId),
+      owner = userId(newId()),
+      versions = new PostgresTimelineVersions(pool);
+    await addProject(pool, project);
+    await addUser(pool, owner);
+    await pool.query(
+      "INSERT INTO project_memberships(project_id,user_id,role,created_at) VALUES($1,$2,'owner',1)",
+      [project, owner],
+    );
+    const state = (edit: number) =>
+      silenceTimeline((s) => {
+        s.tracks[0]!.clips[0]!.volumeDb = -edit / 1_000;
+      }).timeline.toSnapshot();
+    let sha = await save(pool, state(0), true);
+    for (let edit = 1; edit <= 502; edit++) sha = await save(pool, state(edit));
+    assert.equal((await storage(pool)).states, 500);
+    const history = async () => (await versions.history(project, timeline.id, null, 1))!;
+    const move = async (kind: "undo" | "redo") =>
+      ({ stateSha256: sha } = (
+        await versions.move(owner, project, timeline.id, sha, { kind })
+      ).stored);
+    // 503 versions: 4 is the oldest with a state.
+    for (let step = 1; step < 500; step++) await move("undo");
+    assert.equal((await history()).undo, null);
+    assert.equal((await versions.read(project, timeline.id, 4))!.version.stateSha256, sha);
+    const { currentVersion } = await history();
+    assert.equal(currentVersion, 503 + 499);
+    await assert.rejects(move("undo"), TimelineStateExpired);
+    assert.equal((await history()).currentVersion, currentVersion);
+    // The way back is open.
+    await move("redo");
+    assert.equal(sha, contentHash(state(4)));
+    assert.equal((await storage(pool)).states, 500);
+  }),
+);
+
+test(
+  "the versions of migration 0034 keep their states, each stored once",
+  { timeout: 60_000 },
+  () =>
+    withDatabase("snapshots", async (pool) => {
+      const migrations = path.resolve(__dirname, "../migrations"),
+        older = await mkdtemp(path.join(tmpdir(), "editagent-migrations-"));
+      try {
+        for (const file of await readdir(migrations))
+          if (file < "0038") await copyFile(path.join(migrations, file), path.join(older, file));
+        await applyMigrations(pool, older);
+        const base = silenceTimeline().timeline.toSnapshot();
+        await addProject(pool, base.projectId);
+        // The states 0, 1, 2, 1, 0, 1, …
+        const edits = Array.from({ length: 12 }, (_, i) => [0, 1, 2, 1][i % 4]!);
+        for (const [i, edit] of edits.entries())
+          await save(pool, longTimeline(base, edit), i === 0);
+        const rows = async (from: string) =>
+          (
+            await pool.query(
+              `SELECT version,kind,author_kind,actor_id,agent_run_id,commands,summary,state_sha256,
+               undo_version,redo_version,source_version,personal_edits,created_at::text,
+               md5(snapshot::text) FROM ${from} ORDER BY version`,
+            )
+          ).rows;
+        const size = async () =>
+          Number(
+            (
+              await pool.query(
+                "SELECT pg_total_relation_size('editing_timeline_versions') AS bytes",
+              )
+            ).rows[0].bytes,
+          );
+        const before = await rows("editing_timeline_versions"),
+          bytes = await size();
+        assert.equal(before.length, 12);
+        assert.ok((await applyMigrations(pool)).includes("0038_timeline_snapshots.sql"));
+        assert.deepEqual(await rows(STATES), before);
+        assert.equal((await storage(pool)).states, 3);
+        // The old copies are gone from the disk too.
+        assert.ok(bytes > 2_000_000 && (await size()) < 100_000, `${bytes} to ${await size()}`);
+        const versions = new PostgresTimelineVersions(pool),
+          project = projectId(base.projectId);
+        for (const [i, edit] of edits.slice(0, 3).entries())
+          assert.deepEqual(
+            contentHash((await versions.read(project, base.id, i + 1))!.timeline.toSnapshot()),
+            contentHash(longTimeline(base, edit)),
+          );
+        await assert.rejects(pool.query("DELETE FROM editing_timeline_versions"), {
+          code: "23514",
+        });
+      } finally {
+        await rm(older, { recursive: true, force: true });
+      }
+    }),
 );

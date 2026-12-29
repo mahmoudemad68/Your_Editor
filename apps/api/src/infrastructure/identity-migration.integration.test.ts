@@ -96,6 +96,7 @@ test("0007 preserves historical memberships without creating accounts", async ()
       "0035_assets.sql",
       "0036_project_creative_memory.sql",
       "0037_media_analysis_disfluencies.sql",
+      "0038_timeline_snapshots.sql",
       "0039_asset_license_rules.sql",
     ]);
 
