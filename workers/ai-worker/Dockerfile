@@ -17,6 +17,8 @@ RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
     uv sync --frozen --no-cache --no-dev --no-editable \
     && /app/.venv/bin/python -m editagent_ai_worker.infrastructure.vad_model \
+    && /app/.venv/bin/python -m editagent_ai_worker.infrastructure.face_model \
+    && /app/.venv/bin/python -m editagent_ai_worker.composition.faces --check \
     && /app/.venv/bin/python -m editagent_ai_worker.infrastructure.asr_model --root /app/.venv/share/editagent/asr-models --model "$ASR_MODEL"
 
 FROM python:3.11-slim-trixie@sha256:45037981b62b34b44602584fccbc4d884d5f7dc92c7ee86bb38a698a79fe1e51 AS runtime

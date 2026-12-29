@@ -18,6 +18,8 @@ dependencies = [
   "faster-whisper==1.2.1",
   "ctranslate2==4.8.2",
   "boto3==1.43.14",
+  "av>=18.1.1,<19",
+  "mediapipe==0.10.33",
 ]
 
 [project.scripts]
@@ -124,6 +126,8 @@ forbidden_modules = [
   "onnxruntime",
   "transformers",
   "faster_whisper",
+  "mediapipe",
+  "av",
 ]
 
 # Canonical FFmpeg normalization ownership, shipped as part of the existing worker wheel.
@@ -131,4 +135,7 @@ forbidden_modules = [
 "../../packages/media-core/python/editagent_media_core" = "editagent_media_core"
 
 [tool.uv]
+# MediaPipe requires these only for drawing and microphone input, which the worker does not use.
+# The OpenCV wheel on PyPI must not be shipped: docs/operations/opencv-minimal-wheel.md.
+exclude-dependencies = ["opencv-contrib-python", "matplotlib", "sounddevice"]
 cache-keys = [{file = "pyproject.toml"}, {file = "src/**/*.py"}, {file = "../../packages/media-core/python/**/*.py"}]
