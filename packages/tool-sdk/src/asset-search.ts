@@ -48,10 +48,13 @@ export interface AssetSearch {
 
 // ZWNJ and ZWJ join letters in Arabic and Persian words, and the two marks order mixed text.
 const KEPT = new Set(["\u200c", "\u200d", "\u200e", "\u200f", "\u061c"]);
-/** The text that is embedded: without characters that a person cannot see, in one line.
+/** Anything a person can see. Some letters, and the empty Braille cell, are drawn as nothing. */
+const VISIBLE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}\u2800]/u;
+/** The text that is embedded: without characters that a person cannot see, in one line. It is empty
+ * when only such characters are left, because the marks above mean nothing without a letter.
  * TODO(QA-214-2): use the shared rule of FU-PRELLM when it is merged. */
 export function assetSearchText(raw: string): string {
-  return raw
+  const text = raw
     .normalize("NFC")
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/[\p{Cf}\p{Co}\p{Cn}\u{fe00}-\u{fe0f}\u{e0100}-\u{e01ef}]/gu, (character) =>
@@ -59,4 +62,5 @@ export function assetSearchText(raw: string): string {
     )
     .replace(/\s+/g, " ")
     .trim();
+  return VISIBLE.test(text) ? text : "";
 }

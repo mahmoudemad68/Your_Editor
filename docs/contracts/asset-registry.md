@@ -126,12 +126,16 @@ US-414 decide who gets it.
 
 | Input                            | Rule                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------- |
-| `query`                          | 1 to 200 characters. Invisible characters are removed                     |
+| `query`                          | 1 to 200 characters, and something to see. See below                      |
 | `category`                       | `music`, `sound_effect`, `broll` or `icon`                                |
 | `orientation`                    | `landscape`, `portrait` or `square`. For a 9:16 video, ask for `portrait` |
 | `minDurationUs`, `maxDurationUs` | Whole microseconds, both inclusive                                        |
 | `licenses`                       | SPDX ids, or `named` for a license without one                            |
 | `limit`                          | 1 to 20                                                                   |
+
+Invisible characters are removed from `query`. The joiners and direction marks that Arabic and Persian
+texts need stay (U+200C to U+200F and U+061C). A query with nothing to see, such as spaces or only
+those marks, is refused with `invalid_input`.
 
 Every filter is strict. The SQL applies all of them before it ranks and before it cuts at `limit`, so
 the answer has fewer assets only when fewer match. An asset without an orientation or a duration

@@ -172,6 +172,13 @@ test("a call outside the schema does not reach the library", async () => {
   // Only invisible characters, a range that is upside down, and a text that grows past the limit.
   for (const input of [
     { query: "\u200b\u{e0041}\ufeff" },
+    // QA-412-3: the marks that Arabic keeps show nothing without a letter.
+    { query: "\u200c\u200d\u200e\u200f\u061c" },
+    ...["\u200c", "\u200d", "\u200e", "\u200f", "\u061c"].map((query) => ({ query })),
+    { query: " \u200f \u00a0\t\u200c\n" },
+    { query: " \u3000 " },
+    // Letters and signs that Unicode draws as nothing.
+    { query: "\u3164\u115f\u034f\u2800" },
     { minDurationUs: "2", maxDurationUs: "1" },
     { query: "שּׁ".repeat(200) },
   ])
@@ -181,6 +188,16 @@ test("a call outside the schema does not reach the library", async () => {
     refused("invalid_subject"),
   );
   assert.equal(s.asked.length, 0);
+});
+
+test("QA-412-3: marks inside a text with letters reach the library", async () => {
+  const s = setup();
+  const texts = ["می\u200cخواهم", "هـ\u200d", "\u200fموسيقى هادئة\u200f", "\u061cRock 80s\u200e"];
+  for (const query of texts) await s.executor.execute(call({ query }));
+  assert.deepEqual(
+    s.asked.map(({ text }) => text),
+    texts,
+  );
 });
 
 test("a cancelled call waits until the search has stopped", async () => {
