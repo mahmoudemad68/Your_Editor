@@ -94,6 +94,8 @@ def test_metadata_never_resegments_text_or_invents_word_language_confidence() ->
     assert metadata[0]["confidence"] == 0.9
     assert metadata[0]["scope"] == "audio_context_not_word_language"
     assert metadata[0]["model"]["name"] == "faster-whisper-small"
+    for document in (annotated, original):  # US-203 marks are newer than the legacy contract.
+        assert document.pop("disfluencies")["spans"] == []
     assert Legacy.model_validate(annotated).model_dump(mode="json") == original
 
 
@@ -103,6 +105,7 @@ def test_new_metadata_is_optional_and_unknown_cannot_carry_a_language_or_confide
     data = to_document(
         Transcript("und", 0.0, (), summarize_language_observations([probe(0, None)], 0))
     )
+    del data["disfluencies"]
     with pytest.raises(ValidationError):
         Legacy.model_validate(data)
     for extra in [{"confidence": 0.9}, {"language": "en"}, {"wordLanguage": "ar"}]:

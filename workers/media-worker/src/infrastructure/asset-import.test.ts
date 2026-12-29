@@ -12,16 +12,18 @@ import {
   type AssetCategory,
   instant,
   REFUSED_LICENSE_NAMES,
+  REFUSED_LICENSE_URLS,
   SPDX_LICENSE_IDS,
 } from "@editagent/domain";
 import { AssetPackInvalid } from "../application/asset-pack.js";
 import { AssetRejected } from "../application/import-asset-pack.js";
 import { MediaRejected } from "../application/validate-media.js";
 import { parseValidationPolicy } from "../application/validation-policy.js";
-import { describeImport } from "../import-assets.js";
+import { describeImport, importExitCode } from "../import-assets.js";
 import { SandboxedAssetValidator } from "./asset-file-validator.js";
 import { AssetPackDirectory } from "./asset-pack-directory.js";
 import { SandboxedMediaValidator } from "./media-validator.js";
+import { PostgresAssetRepository } from "./postgres-asset-repository.js";
 import { S3AssetObjects } from "./s3-asset-objects.js";
 import { createMediaS3Client } from "./s3-object-stream.js";
 
@@ -122,18 +124,34 @@ test("US-411 a folder swapped for a link never leaves the pack", { timeout: 60_0
   }
 });
 
-test("US-411 migration 0035 has the license rules of the domain", async () => {
-  const sql = await readFile(
-    path.resolve(__dirname, "../../../../apps/api/migrations/0035_assets.sql"),
-    "utf8",
+test("US-411 the latest license rules of the database are those of the domain", async () => {
+  const directory = path.resolve(__dirname, "../../../../apps/api/migrations");
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".sql")).sort();
+  const files = await Promise.all(
+    names.map((name) => readFile(path.join(directory, name), "utf8")),
   );
-  const rule = /CONSTRAINT assets_license CHECK \(([\s\S]*?)\n {2}\),/.exec(sql)?.[1] ?? "";
-  const [spdx = "", named = ""] = rule.split("license_kind = 'named'");
-  const quoted = (text: string) => [...text.matchAll(/'([^']*)'/g)].map(([, value]) => value);
-  assert.deepEqual(quoted(spdx.slice(spdx.indexOf(" IN"))), SPDX_LICENSE_IDS);
+  // A migration that was released never changes, so a later one replaces the whole constraint.
+  const latest = (constraint: string) =>
+    files
+      .flatMap((sql) => sql.split(/(?=CONSTRAINT \w+ )/))
+      .filter((part) => part.startsWith(`CONSTRAINT ${constraint} CHECK (`))
+      .at(-1) ?? "";
+  /** The quoted strings of the first list, which ends at a line that starts with its bracket. */
+  const quoted = (text: string) =>
+    [...text.slice(0, text.search(/\n *\]/)).matchAll(/'([^'\n]*)'/g)].map(([, value]) => value);
+  const [spdx = "", named = ""] = latest("assets_license").split("license_kind = 'named'");
+  assert.deepEqual(
+    [...spdx.slice(spdx.indexOf(" IN")).matchAll(/'([^']*)'/g)].map(([, value]) => value),
+    SPDX_LICENSE_IDS,
+  );
   assert.deepEqual(
     quoted(named.slice(named.indexOf("ARRAY["))),
     REFUSED_LICENSE_NAMES.flatMap(({ patterns }) => patterns.map(({ source }) => source)),
+  );
+  const url = latest("assets_license_url");
+  assert.deepEqual(
+    quoted(url.slice(url.indexOf("ARRAY["))),
+    REFUSED_LICENSE_URLS.map(({ source }) => source),
   );
 });
 
@@ -278,12 +296,116 @@ test("US-411 the object store receives the registered digest", async (t) => {
     objects.put(asset, path.join(root, "icon.svg"), signal()),
     /^Error: Asset upload failed\.$/,
   );
+});
+
+const registered = (license: Asset["details"]["license"]): Asset =>
+  Asset.restore({
+    id: "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f",
+    category: "sound_effect",
+    name: "Click",
+    description: null,
+    tags: [],
+    music: null,
+    license,
+    source: { name: "stock", url: null },
+    trustLevel: "untrusted",
+    contentSha256: "ab".repeat(32),
+    byteSize: 10,
+    technical: {
+      mimeType: "audio/mp4",
+      durationUs: 5n,
+      width: null,
+      height: null,
+      videoCodec: null,
+      audioCodec: "aac",
+      sampleRate: 48_000,
+      audioChannels: 2,
+    },
+    validator: "media-test",
+    createdAt: instant(1n),
+  });
+
+test("FU-209R1 the import reports what a person must look at", () => {
+  const free = registered({ kind: "spdx", id: "CC0-1.0", url: null, attribution: null });
+  const stock = (id: string) =>
+    registered({ kind: "named", id, url: "https://stock.example/terms", attribution: "A" });
+  const same = { sameRights: true, differences: [] };
+  const known = { status: "duplicate", asset: free, ...same } as const;
   assert.equal(
     describeImport([
-      { status: "imported", file: "a.svg", asset },
-      { status: "duplicate", file: "b.svg", asset, sameRights: false },
-      { status: "rejected", file: "c.svg", code: "unsafe_icon" },
+      { status: "imported", file: "a.m4a", asset: free },
+      { ...known, file: "b.m4a", sameRights: false },
+      {
+        ...known,
+        file: "c.m4a",
+        differences: [
+          { field: "trust", kept: "untrusted", claimed: "curated" },
+          { field: "category", kept: "sound_effect", claimed: "music" },
+        ],
+      },
+      { status: "rejected", file: "d.m4a", code: "corrupt_media" },
+      { status: "imported", file: "e.m4a", asset: stock("Example Stock License") },
+      { ...known, file: "f.m4a", asset: stock("Example Stock License") },
+      { status: "imported", file: "g.m4a", asset: stock('Other "Plus" License') },
     ]),
-    `rights-differ b.svg kept ${asset.id}\nrejected c.svg unsafe_icon\nimported=1 duplicate=1 rejected=1\n`,
+    [
+      `rights-differ b.m4a kept ${free.id}`,
+      `trust-differs c.m4a kept ${free.id} as untrusted, not curated`,
+      `category-differs c.m4a kept ${free.id} as sound_effect, not music`,
+      "rejected d.m4a corrupt_media",
+      'review-license "Example Stock License" https://stock.example/terms assets=2',
+      'review-license "Other \\"Plus\\" License" https://stock.example/terms assets=1',
+      "imported=3 duplicate=3 rejected=1",
+      "",
+    ].join("\n"),
   );
+  assert.equal(importExitCode([{ ...known, file: "a.m4a" }]), 0);
+  assert.equal(importExitCode([{ ...known, file: "a.m4a", sameRights: false }]), 1);
+  assert.equal(importExitCode([{ status: "rejected", file: "a.m4a", code: "corrupt_media" }]), 1);
+  const curated = { field: "trust", kept: "untrusted", claimed: "curated" } as const;
+  assert.equal(importExitCode([{ ...known, file: "a.m4a", differences: [curated] }]), 0);
+});
+
+test("FU-209R1 the repository reads a row that newer license rules refuse", async () => {
+  const contentSha256 = "ab".repeat(32);
+  const row = {
+    id: "018f6b6e-7c3a-7b2c-8d3e-9c0b1a2d3e4f",
+    category: "sound_effect",
+    name: "Click",
+    description: null,
+    tags: [],
+    bpm: null,
+    moods: null,
+    license_kind: "named",
+    license_id: "CC-BY-NC-4.0",
+    license_url: "https://creativecommons.org/licenses/by-nc/4.0/",
+    attribution: "A",
+    source_name: "stock",
+    source_url: null,
+    trust_level: "untrusted",
+    content_sha256: contentSha256,
+    storage_key: `assets/sha256/${contentSha256}.m4a`,
+    mime_type: "audio/mp4",
+    byte_size: 10,
+    duration_us: "5",
+    width: null,
+    height: null,
+    video_codec: null,
+    audio_codec: "aac",
+    sample_rate: 48_000,
+    audio_channels: 2,
+    validator: "media-test",
+    created_at: "1",
+  };
+  const reading = (stored: object) =>
+    new PostgresAssetRepository({
+      query: async () => ({ rows: [stored] }),
+    } as unknown as ConstructorParameters<typeof PostgresAssetRepository>[0]);
+  const [asset] = await reading(row).search({});
+  assert.equal(asset?.details.license.id, "CC-BY-NC-4.0");
+  assert.deepEqual(await reading(row).find(asset!.id), asset);
+  assert.deepEqual(await reading(row).findByContent(contentSha256), asset);
+  // A damaged row is another matter.
+  await assert.rejects(reading({ ...row, license_url: null }).search({}));
+  await assert.rejects(reading({ ...row, storage_key: "assets/x" }).search({}));
 });

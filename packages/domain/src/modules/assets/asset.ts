@@ -10,6 +10,7 @@ import {
   assetLicense,
   optionalHttpsUrl,
   printable,
+  registeredLicense,
   requiresAttribution,
 } from "./asset-license.js";
 
@@ -116,8 +117,7 @@ export function assetTags(values: readonly string[]): readonly string[] {
   return slugs(values, 20, "Asset tags");
 }
 
-/** Checks everything a pack declares, before any of its bytes are read. */
-export function assetDetails(value: {
+interface DetailsClaim {
   readonly category: string;
   readonly name: string;
   readonly description: string | null;
@@ -126,7 +126,14 @@ export function assetDetails(value: {
   readonly license: Parameters<typeof assetLicense>[0] | null | undefined;
   readonly source: AssetSource | null | undefined;
   readonly trustLevel: string;
-}): AssetDetails {
+}
+
+/** Checks everything a pack declares, before any of its bytes are read. */
+export function assetDetails(value: DetailsClaim): AssetDetails {
+  return checkedDetails(value, assetLicense);
+}
+
+function checkedDetails(value: DetailsClaim, license: typeof assetLicense): AssetDetails {
   const category = assetCategory(value.category);
   if (value.license == null) throw new DomainError("An asset requires a license.");
   if (value.source == null) throw new DomainError("An asset requires a source.");
@@ -149,7 +156,7 @@ export function assetDetails(value: {
       value.description === null ? null : printable(value.description, 500, "An asset description"),
     tags: assetTags(value.tags),
     music: value.music === null ? null : musicTraits(value.music),
-    license: assetLicense(value.license),
+    license: license(value.license),
     source,
     trustLevel: value.trustLevel as AssetTrustLevel,
   });
@@ -171,7 +178,7 @@ export class Asset {
 
   private constructor(value: AssetSnapshot) {
     this.id = assetId(value.id);
-    this.details = assetDetails(value);
+    this.details = checkedDetails(value, registeredLicense);
     const category = this.details.category;
     this.contentSha256 = sha256(value.contentSha256);
     if (
@@ -189,6 +196,7 @@ export class Asset {
     Object.freeze(this);
   }
 
+  /** Does not repeat the license rules of assetDetails, which can change after an import. */
   static restore(snapshot: AssetSnapshot): Asset {
     return new Asset(snapshot);
   }

@@ -1,11 +1,10 @@
-import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
 import { storedAnalysis, type StoredAnalysisRow } from "./infrastructure/stored-analysis.js";
 import { ToolError, analysisDocumentHash, contentHash } from "./validation.js";
-import { ids } from "./test-support.js";
+import { ids, recordedAnalysis as recorded, textSha256 as textSha } from "./test-support.js";
 
 const LIMIT = 1_048_576,
   SECONDS = 1800,
@@ -71,16 +70,6 @@ function analysis(energyPoints: number, letters = 0) {
       objects: absent,
     },
   });
-}
-const textSha = (text: string) => createHash("sha256").update(text).digest("hex");
-/** The row that the writer and the trigger of migration 0033 leave for a document. */
-function recorded(document: unknown): StoredAnalysisRow {
-  const text = JSON.stringify(document);
-  return {
-    document: text,
-    document_sha256: analysisDocumentHash(document),
-    document_text_sha256: textSha(text),
-  };
 }
 const unrecorded = (document: unknown): StoredAnalysisRow => ({
   document: JSON.stringify(document),
