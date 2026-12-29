@@ -553,5 +553,69 @@ test("an asset without a vector is counted and not returned", async () => {
   assert.deepEqual([found.length, notIndexed], [Math.min(20, total - 1), 1]);
   const longer = await search({ category: "music", minDurationUs: "9000000000" });
   assert.deepEqual([longer.assets, longer.notIndexed], [[], 0]);
+
+  // QA-412-2: the count has the license rules of the results, also the ones that only the domain has.
+  await pool.query("ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_license");
+  await pool.query("ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_license_url");
+  const clip = [...assets.values()].find((a) => a.category === "broll");
+  const change = (width, height, kind, id, url, credit) =>
+    pool.query(
+      `UPDATE assets SET width=$2, height=$3, license_kind=$4, license_id=$5, license_url=$6,
+         attribution=$7 WHERE id=$1`,
+      [clip.id, width, height, kind, id, url, credit],
+    );
+  await pool.query("DELETE FROM asset_embeddings WHERE asset_id=$1", [clip.id]);
+  for (const [url, expected] of [
+    ["https://example.com/terms", 1],
+    ["https://creativecommons.org/licenses/by-nc/4.0/", 0],
+    ["https://creativecommons.org/licenses/by-%6Ec/4.0/", 0],
+    ["https://creativecommons.org/x/../licenses/by-nc/4.0/", 0],
+  ]) {
+    await change(720, 720, "named", "Free License", url, "A. Person");
+    const square = await search({ orientation: "square" });
+    assert.deepEqual([square.assets, square.notIndexed], [[], expected], url);
+  }
+  await change(
+    clip.width,
+    clip.height,
+    clip.license_kind,
+    clip.license_id,
+    clip.license_url,
+    clip.attribution,
+  );
   await pool.query("DROP TRIGGER refuse ON asset_embeddings");
+});
+
+test("QA-412-1: an expired query is deleted while the worker always has an asset to index", async () => {
+  await worker.stop();
+  const [music] = [...assets.values()].filter((a) => a.category === "music");
+  await pool.query("DELETE FROM asset_embeddings WHERE asset_id=$1", [music.id]);
+  // The vector is computed and never stored, so the sweep finds the same asset again at once.
+  await pool.query("CREATE SEQUENCE swept");
+  await pool.query(`CREATE FUNCTION lose() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN PERFORM nextval('swept'); RETURN NULL; END $$`);
+  await pool.query(`CREATE TRIGGER lose BEFORE INSERT ON asset_embeddings
+    FOR EACH ROW EXECUTE FUNCTION lose()`);
+  const swept = async () =>
+    Number((await pool.query("SELECT last_value FROM swept")).rows[0].last_value);
+  worker = startWorker();
+  await eventually(async () => (await swept()) >= 3, "the backlog");
+  // The worker has already looked for expired queries once, so this needs its schedule.
+  const [expired, fresh] = [newId(), newId()];
+  for (const [id, at] of [
+    [expired, Date.now() - 600_000],
+    [fresh, Date.now()],
+  ])
+    await pool.query("INSERT INTO asset_search_queries VALUES ($1,$2,'left behind',false,$3)", [
+      id,
+      project,
+      at,
+    ]);
+  const start = await swept();
+  await eventually(async () => (await queryRows()) === 1, "the expired query", 30_000);
+  assert.deepEqual((await pool.query("SELECT id FROM asset_search_queries")).rows, [{ id: fresh }]);
+  assert.ok((await swept()) > start);
+  assert.equal(await indexed(), false);
+  await pool.query("DELETE FROM asset_search_queries");
+  await pool.query("DROP TRIGGER lose ON asset_embeddings");
 });
