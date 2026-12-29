@@ -49,11 +49,23 @@ export interface AssetObjects {
   put(asset: Asset, filePath: string, signal: AbortSignal): Promise<void>;
 }
 
+/** Takes the picture that the asset search compares (US-412) out of a file that passed validation. */
+export interface AssetFrameCapture {
+  capture(filePath: string, durationUs: bigint, signal: AbortSignal): Promise<Uint8Array>;
+}
+
+export interface AssetFrames {
+  has(id: AssetId): Promise<boolean>;
+  save(id: AssetId, pixels: Uint8Array): Promise<void>;
+}
+
 export interface AssetImportDependencies {
   readonly files: AssetPackFiles;
   readonly validator: AssetFileValidator;
   readonly objects: AssetObjects;
   readonly assets: AssetRepository;
+  readonly capture: AssetFrameCapture;
+  readonly frames: AssetFrames;
   readonly now: () => Instant;
   readonly newId: (at: Instant) => AssetId;
 }
@@ -112,7 +124,12 @@ async function importAsset(
   const staged = await deps.files.stage(entry.file, maxBytes, signal);
   try {
     const known = await deps.assets.findByContent(staged.contentSha256);
-    if (known !== null) return duplicate(entry, known);
+    if (known !== null) {
+      // An asset from before US-412, or from an import that stopped early, gets its frame now.
+      if (hasFrame(known) && !(await deps.frames.has(known.id)))
+        await deps.frames.save(known.id, await frameOf(known, staged.filePath, signal, deps));
+      return duplicate(entry, known);
+    }
     const checked = await deps.validator.validate(category, staged.filePath, signal);
     const at = deps.now();
     const asset = measured({
@@ -124,6 +141,7 @@ async function importAsset(
       validator: checked.validator,
       createdAt: at,
     });
+    const frame = hasFrame(asset) ? await frameOf(asset, staged.filePath, signal, deps) : null;
     // The object is first, so a row never names a missing file. The key names the content, so a
     // concurrent import writes the same bytes and a leftover object is reused by the next import.
     await deps.objects.put(asset, staged.filePath, signal);
@@ -135,13 +153,24 @@ async function importAsset(
           ? await deps.assets.findByContent(asset.contentSha256)
           : null;
       if (winner === null) throw error;
+      if (frame !== null) await deps.frames.save(winner.id, frame);
       return duplicate(entry, winner);
     }
+    if (frame !== null) await deps.frames.save(asset.id, frame);
     return { status: "imported", file: entry.file, asset };
   } finally {
     await staged.release();
   }
 }
+
+/** By the stored category: another pack can name another one for the same bytes. */
+const hasFrame = (asset: Asset): boolean => asset.details.category === "broll";
+const frameOf = (
+  asset: Asset,
+  filePath: string,
+  signal: AbortSignal,
+  deps: AssetImportDependencies,
+): Promise<Uint8Array> => deps.capture.capture(filePath, asset.technical.durationUs ?? 0n, signal);
 
 /** The details were checked with the manifest, so only the measurements can be wrong here. */
 function measured(snapshot: AssetSnapshot): Asset {
