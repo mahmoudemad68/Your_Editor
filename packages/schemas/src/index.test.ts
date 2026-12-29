@@ -26,6 +26,19 @@ test("job envelope schema is version 1 and rejects extra fields", () => {
   assert.ok(jobEnvelopeSchema.required.includes("attempt"));
 });
 
+test("the trace context of a job envelope is optional, bounded and closed", () => {
+  const { traceContext } = jobEnvelopeSchema.properties;
+  assert.equal(jobEnvelopeSchema.required.includes("traceContext"), false);
+  assert.equal(traceContext.additionalProperties, false);
+  assert.deepEqual(traceContext.required, ["traceparent"]);
+  const parent = new RegExp(traceContext.properties.traceparent.pattern, "u");
+  const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+  assert.match(`00-${trace}-00f067aa0ba902b7-01`, parent);
+  for (const malformed of [`00-${trace}-00f067aa0ba902b7`, `00-${trace}-00f067aa0ba902b7-01-x`])
+    assert.doesNotMatch(malformed, parent);
+  assert.ok(traceContext.properties.tracestate.maxLength <= 512);
+});
+
 test("the platform presets hold the SRS section 9 values", () => {
   const by = new Map(platformPresets.map((p) => [p.id, p]));
   assert.deepEqual([...by.keys()], ["tiktok", "reels", "shorts", "square", "landscape"]);

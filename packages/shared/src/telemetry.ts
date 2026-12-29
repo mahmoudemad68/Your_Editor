@@ -351,15 +351,34 @@ export function recordAgentRunUsage(usage: {
   instruments().runCost.record(usage.estimatedCostMicros / 1_000_000, labels);
 }
 
-/** Reads the queues on every scrape. Returns a function that stops it. */
+/**
+ * Reads the queues on every scrape. Returns a function that stops it. The SDK repeats the last
+ * value of a series that is not observed again, so a queue that emptied is reported as zero.
+ */
 export function observeQueues(read: () => Promise<readonly QueueSample[]>): () => void {
   const { queueJobs, queueOldest } = instruments();
   const meter = metrics.getMeterProvider().getMeter(SCOPE);
+  const reported = new Map<string, { queue: string; state: string }>();
   const observe: Parameters<typeof meter.addBatchObservableCallback>[0] = async (result) => {
-    for (const sample of await read()) {
+    let samples: readonly QueueSample[];
+    try {
+      samples = await read();
+    } catch (error) {
+      countError("queue.depth", error);
+      return;
+    }
+    const emptied = new Map(reported);
+    for (const sample of samples) {
       const labels = { queue: boundedLabel("queue", sample.queue), state: sample.state };
+      const key = `${labels.queue} ${labels.state}`;
+      reported.set(key, labels);
+      emptied.delete(key);
       result.observe(queueJobs, sample.jobs, labels);
       result.observe(queueOldest, sample.oldestSeconds, labels);
+    }
+    for (const labels of emptied.values()) {
+      result.observe(queueJobs, 0, labels);
+      result.observe(queueOldest, 0, labels);
     }
   };
   meter.addBatchObservableCallback(observe, [queueJobs, queueOldest]);

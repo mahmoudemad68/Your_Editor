@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,7 +17,6 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import SpanKind, StatusCode
 
-from editagent_ai_worker.infrastructure import job_queue
 from editagent_ai_worker.infrastructure.config import (
     ConfigurationError,
     TelemetrySettings,
@@ -33,11 +30,11 @@ from editagent_ai_worker.infrastructure.tracing import (
     install_tracing,
     start_telemetry,
 )
+from fake_queue import JOB_ID, consume, envelope
 
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 PARENT_ID = "00f067aa0ba902b7"
 TRACEPARENT = f"00-{TRACE_ID}-{PARENT_ID}-01"
-JOB_ID = "018f6b6e-7c3a-7b2a-8d3e-9c0b1a2d3e4f"
 
 
 class _Telemetry:
@@ -63,97 +60,6 @@ def telemetry(installed: _Telemetry) -> Iterator[_Telemetry]:
     yield installed
 
 
-def _envelope(**changes: Any) -> dict[str, Any]:
-    return {
-        "schemaVersion": 1,
-        "jobId": JOB_ID,
-        "queueName": "media-analysis-v1-transcript",
-        "jobType": "analysis.transcript.v1",
-        "idempotencyKey": "analysis-1",
-        "payload": {"mediaAssetId": "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f"},
-        "timeoutMs": 5000,
-        "maxAttempts": 2,
-        "attempt": 1,
-        "backoffBaseMs": 50,
-        "subject": {"kind": "media-asset", "id": "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f"},
-        **changes,
-    }
-
-
-class _Job:
-    id = JOB_ID
-    attemptsStarted = 1
-
-    def __init__(self, data: dict[str, Any]) -> None:
-        self.data = data
-
-    async def moveToCompleted(self, *_args: object) -> None:
-        return None
-
-    async def moveToFailed(self, *_args: object) -> None:
-        return None
-
-
-class _History:
-    """The ledger rows of one job, without PostgreSQL."""
-
-    def __init__(self) -> None:
-        self.status = "Queued"
-        self.dead: list[dict[str, Any]] = []
-
-    def validate_analysis(self, _envelope: dict[str, Any]) -> None:
-        return None
-
-    def read_status(self, _job_id: str) -> str:
-        return self.status
-
-    def begin(self, _job_id: str, _envelope: dict[str, Any]) -> tuple[str, int]:
-        self.status = "Running"
-        return "started", 1
-
-    def complete(self, *_args: object) -> None:
-        self.status = "Completed"
-
-    def retry(self, *_args: object) -> None:
-        self.status = "Retrying"
-
-    def cancel(self, *_args: object) -> None:
-        self.status = "Cancelled"
-
-    def fail(self, _job_id: str, _reason: str, envelope: dict[str, Any], *_args: object) -> None:
-        self.status = "Failed"
-        self.dead.append(envelope)
-
-
-def _consume(data: dict[str, Any], handler: Any) -> tuple[dict[str, Any], _History]:
-    history = _History()
-
-    async def run() -> dict[str, Any]:
-        async def reserve(_token: str) -> _Job:
-            return _Job(data)
-
-        async def nothing(*_args: object) -> None:
-            return None
-
-        async def owned(*_args: object) -> int:
-            return 1
-
-        consumer: Any = object.__new__(job_queue.BullMqConsumer)
-        consumer._history = history
-        consumer._handler = handler
-        consumer._lock_ms = 30_000
-        consumer._processes = []
-        consumer._worker = SimpleNamespace(
-            getNextJob=reserve,
-            client=SimpleNamespace(get=nothing),
-            backend=SimpleNamespace(extendLock=owned, moveStalledJobsToWait=nothing),
-            opts={},
-        )
-        return dict(await consumer.consume_one())
-
-    return asyncio.run(run()), history
-
-
 def test_a_consumed_job_continues_the_trace_of_its_producer(telemetry: _Telemetry) -> None:
     seen: list[str] = []
 
@@ -161,7 +67,7 @@ def test_a_consumed_job_continues_the_trace_of_its_producer(telemetry: _Telemetr
         seen.append(f"{trace.get_current_span().get_span_context().trace_id:032x}")
         return "complete"
 
-    result, _ = _consume(_envelope(traceContext={"traceparent": TRACEPARENT}), handler)
+    result, _ = consume(envelope(traceContext={"traceparent": TRACEPARENT}), handler)
     assert result["status"] == "Completed"
     (span,) = telemetry.exporter.get_finished_spans()
     assert span.context is not None and span.parent is not None
@@ -187,11 +93,11 @@ def test_a_consumed_job_continues_the_trace_of_its_producer(telemetry: _Telemetr
     ],
 )
 def test_a_malformed_trace_context_never_fails_the_job(telemetry: _Telemetry, value: Any) -> None:
-    async def handler(envelope: dict[str, Any], _processes: object) -> str:
-        assert envelope.get("traceContext") in (None, {"traceparent": TRACEPARENT})
+    async def handler(received: dict[str, Any], _processes: object) -> str:
+        assert received.get("traceContext") in (None, {"traceparent": TRACEPARENT})
         return "complete"
 
-    result, history = _consume(_envelope(traceContext=value), handler)
+    result, history = consume(envelope(traceContext=value), handler)
     assert result["status"] == "Completed"
     assert history.dead == []
     assert len(telemetry.exporter.get_finished_spans()) == 1
@@ -210,7 +116,7 @@ def test_a_failure_is_recorded_without_its_message(telemetry: _Telemetry) -> Non
     async def handler(_envelope: dict[str, Any], _processes: object) -> str:
         raise OSError("PRIVATE_CANARY /uploads/holiday.mp4")
 
-    result, _ = _consume(_envelope(attempt=2), handler)
+    result, _ = consume(envelope(attempt=2), handler)
     assert result["status"] == "Retrying"
     (span,) = telemetry.exporter.get_finished_spans()
     assert span.status.status_code is StatusCode.ERROR
@@ -228,7 +134,7 @@ def test_a_failure_is_recorded_without_its_message(telemetry: _Telemetry) -> Non
 
 
 def test_an_invalid_envelope_is_counted_and_opens_no_span(telemetry: _Telemetry) -> None:
-    result, _ = _consume({"schemaVersion": 1}, None)
+    result, _ = consume({"schemaVersion": 1}, None)
     assert result["status"] == "Failed"
     assert telemetry.exporter.get_finished_spans() == ()
     assert 'source="job.envelope"' in telemetry.metrics()
@@ -238,7 +144,7 @@ def test_metrics_use_the_names_of_the_typescript_workers(telemetry: _Telemetry) 
     async def handler(_envelope: dict[str, Any], _processes: object) -> tuple[str, str]:
         return "permanent", "Analysis failed"
 
-    _consume(_envelope(jobType="analysis.speech.v1"), handler)
+    consume(envelope(jobType="analysis.speech.v1"), handler)
     text = telemetry.metrics()
     for line in (
         "# TYPE editagent_job_transitions_total counter",
@@ -285,7 +191,7 @@ def test_spans_are_sent_as_otlp_json(telemetry: _Telemetry) -> None:
     async def handler(_envelope: dict[str, Any], _processes: object) -> str:
         return "complete"
 
-    _consume(_envelope(traceContext={"traceparent": TRACEPARENT}), handler)
+    consume(envelope(traceContext={"traceparent": TRACEPARENT}), handler)
     spans = telemetry.exporter.get_finished_spans()
     server = HTTPServer(("127.0.0.1", 0), Collector)
     thread = threading.Thread(target=server.handle_request)

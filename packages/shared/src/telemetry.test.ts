@@ -151,6 +151,19 @@ test("a label keeps code-like values and a fixed number of them", () => {
   assert.equal(boundedLabel("count", "value-1"), "value-1");
 });
 
+test("a queue that empties is reported as zero", async () => {
+  // A stale series would keep the stuck-queue alert firing.
+  let samples = [{ queue: "emptied", state: "Queued", jobs: 1, oldestSeconds: 900 }];
+  const stop = observeQueues(async () => samples);
+  const labels = '{queue="emptied",state="Queued"}';
+  assert.ok((await telemetry.metricsText()).includes(`_age_seconds${labels} 900\n`));
+  samples = [];
+  const text = await telemetry.metricsText();
+  assert.ok(text.includes(`editagent_queue_jobs${labels} 0\n`));
+  assert.ok(text.includes(`editagent_queue_oldest_job_age_seconds${labels} 0\n`));
+  stop();
+});
+
 test("metrics are exposed with the names the dashboards use", async () => {
   recordJobTransition("media.inspect", "started");
   recordJobDuration("media.inspect", "finished", 3);
