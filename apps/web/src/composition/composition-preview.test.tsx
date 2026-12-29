@@ -190,6 +190,53 @@ test("a paused preview can rest on its last frame and step back from it", async 
   assert.equal(scrubber.value, "88");
 });
 
+test("a still picture is drawn from its own signed link", async () => {
+  const first = saved("a");
+  Object.assign(first.timeline, {
+    sources: [{ id: SOURCE, kind: "image", durationUs: "3000000" }],
+  });
+  const absent = { available: false, url: null };
+  const picture = (n: number, available = true) =>
+    ({
+      ok: true,
+      data: {
+        expiresInSeconds: 900,
+        frameRate: null,
+        image: available
+          ? { available, url: `https://storage.test/still-${n}?sig=secret` }
+          : absent,
+        proxy: absent,
+        poster: absent,
+        sprite: { ...absent, layout: null },
+      },
+    }) as Preview;
+  // The media route has not validated the picture at first.
+  const { asked } = open((call) => picture(call, call > 1), first);
+  await screen.findByText("A source in this timeline has no playable preview yet.");
+  fireEvent.click(stage().getByRole("button", { name: "Retry" }));
+  const still = async () => {
+    const element = (await canvas()).querySelector("img");
+    assert.ok(element);
+    return element;
+  };
+  await waitFor(async () =>
+    assert.equal((await still()).src, "https://storage.test/still-2?sig=secret"),
+  );
+  assert.equal((await canvas()).querySelector("video"), null);
+  assert.deepEqual(asked.at(-1), [PROJECT, SOURCE]);
+  // A link that stops working is replaced once, like the link of a video.
+  const failLink = async () => {
+    const element = await still();
+    await act(async () => void element.dispatchEvent(new Event("error")));
+  };
+  await failLink();
+  await waitFor(async () => assert.match((await still()).src, /still-3/));
+  await failLink();
+  const alert = await stage().findByRole("alert");
+  assert.equal(alert.textContent, "The composition preview could not be loaded.");
+  assert.equal(document.body.innerHTML.includes("sig=secret"), false);
+});
+
 test("a source without a proxy, a refused link and a bad timeline each say what happened", async () => {
   const { asked } = open((call) =>
     call === 1

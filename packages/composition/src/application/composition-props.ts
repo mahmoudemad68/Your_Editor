@@ -29,7 +29,9 @@ export function timelineCompositionProps(
 }
 
 /** Sources whose picture the preview must load: images, and the proxy of each video. */
-export function previewSources(timeline: TimelineSnapshot): string[] {
+export function previewSources(
+  timeline: TimelineSnapshot,
+): Pick<TimelineSnapshot["sources"][number], "id" | "kind">[] {
   const used = new Set(
     timeline.tracks.flatMap((track) =>
       track.clips.flatMap((clip) =>
@@ -37,7 +39,9 @@ export function previewSources(timeline: TimelineSnapshot): string[] {
       ),
     ),
   );
-  return timeline.sources.filter((source) => used.has(source.id)).map((source) => source.id);
+  return timeline.sources
+    .filter((source) => used.has(source.id))
+    .map(({ id, kind }) => ({ id, kind }));
 }
 
 /** The render input that the editor's own render Job would have, without its identity. */
@@ -55,7 +59,7 @@ export const previewFontIds = (timeline: TimelineSnapshot): string[] =>
 
 /**
  * Props of the in-browser preview (US-418): the picture of a render of the same saved timeline.
- * It is silent, because the only media a browser may load is the US-128 picture proxy. Assets are
+ * It is silent, because a browser may load only still pictures and US-128 picture proxies. Assets are
  * named by source id and text faces by font id; `MediaSourceProvider` maps both to signed URLs.
  */
 export function previewCompositionProps(

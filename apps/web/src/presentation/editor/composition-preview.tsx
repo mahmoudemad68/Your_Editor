@@ -142,7 +142,7 @@ export function CompositionPreview({
     onLinkLoaded,
   } = usePreviewMedia({
     projectId,
-    sourceIds: composition?.sources ?? null,
+    sources: composition?.sources ?? null,
     fontIds: composition?.fonts ?? NO_IDS,
     media,
     fonts: browserFontApi,
@@ -163,7 +163,9 @@ export function CompositionPreview({
   const linked =
     composition !== null &&
     links.status === "ready" &&
-    [...composition.sources, ...composition.fonts].every((name) => links.urls.has(name));
+    [...composition.sources.map(({ id }) => id), ...composition.fonts].every((name) =>
+      links.urls.has(name),
+    );
   const urls = linked ? links.urls : null;
   // One component identity per set of links: the Player remounts its tree when this changes.
   const Scene = useMemo(() => {
@@ -232,7 +234,7 @@ export function CompositionPreview({
   }, [player, clock, rate, durationUs, onPlayingChange]);
 
   // Media events do not bubble. Capturing them here replaces an expired link and keeps Remotion
-  // from throwing an error that carries the signed URL.
+  // from throwing or logging an error that carries the signed URL.
   const shown = Scene !== null && inputProps !== null;
   useEffect(() => {
     const node = canvas.current;
@@ -244,10 +246,13 @@ export function CompositionPreview({
     };
     const loaded = (event: Event) => onLinkLoaded(url(event));
     node.addEventListener("error", failed, true);
+    // A video reports its first frame, a still picture its load.
     node.addEventListener("loadeddata", loaded, true);
+    node.addEventListener("load", loaded, true);
     return () => {
       node.removeEventListener("error", failed, true);
       node.removeEventListener("loadeddata", loaded, true);
+      node.removeEventListener("load", loaded, true);
     };
   }, [shown, onLinkFailed, onLinkLoaded]);
 

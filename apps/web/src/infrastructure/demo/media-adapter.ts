@@ -37,6 +37,8 @@ export function createDemoMediaAdapter(
               ok: true,
               data: {
                 expiresInSeconds: 0,
+                frameRate: null,
+                image: { available: false, url: null },
                 proxy: { available: false, url: null },
                 poster: { available: false, url: null },
                 sprite: { available: false, url: null, layout: null },

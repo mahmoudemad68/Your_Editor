@@ -57,7 +57,10 @@ function timeline(): TimelineSnapshot {
 }
 
 test("the preview asks only for the pictures its timeline uses", () => {
-  assert.deepEqual(previewSources(timeline()), [id(3)]);
+  assert.deepEqual(previewSources(timeline()), [{ id: id(3), kind: "video" }]);
+  const still = timeline();
+  still.tracks[0]!.clips[0]!.sourceId = id(5);
+  assert.deepEqual(previewSources(still), [{ id: id(5), kind: "image" }]);
 });
 
 test("the preview is silent and names every asset by its source id", () => {

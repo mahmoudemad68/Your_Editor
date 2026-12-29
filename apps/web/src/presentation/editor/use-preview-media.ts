@@ -12,6 +12,11 @@ export type PreviewMediaState =
   | { status: "error"; message: string | null }
   | { status: "ready"; urls: ReadonlyMap<string, string> };
 
+export interface PreviewSource {
+  readonly id: string;
+  readonly kind: string;
+}
+
 /** Replace a link at four fifths of its lifetime, before the storage starts to refuse it. */
 const REFRESH_AT = 0.8;
 const MAX_TIMER_MS = 2_147_483_647;
@@ -20,14 +25,15 @@ const MAX_TIMER_MS = 2_147_483_647;
 const FONTS = "fonts";
 
 /**
- * Signed URLs for the picture proxies and the text fonts of a composition, by source and font id.
+ * Signed URLs for the pictures and the text fonts of a composition, by source and font id. A still
+ * picture is its validated original, a video is its proxy.
  * Both come from the existing authorized routes.
  * Links are replaced before they expire, but never while the preview plays, because a new `src`
  * reloads the video. A link that fails is replaced once; a second failure is shown to the user.
  */
 export function usePreviewMedia({
   projectId,
-  sourceIds,
+  sources,
   fontIds,
   media,
   fonts,
@@ -35,7 +41,7 @@ export function usePreviewMedia({
 }: {
   projectId: string;
   /** Null while the composition is unknown. */
-  sourceIds: readonly string[] | null;
+  sources: readonly PreviewSource[] | null;
   fontIds: readonly string[];
   media: MediaLibraryApi | null;
   fonts: FontApi;
@@ -47,13 +53,13 @@ export function usePreviewMedia({
   /** Sources whose link failed and has not worked since. */
   const failed = useRef(new Set<string>());
   const replacing = useRef(false);
-  const key = sourceIds && JSON.stringify([sourceIds, fontIds]);
+  const key = sources && JSON.stringify([sources, fontIds]);
 
   useEffect(() => {
     if (key === null) return;
-    const [sources, typefaces] = JSON.parse(key) as [string[], string[]];
-    const ids = [...sources, ...typefaces];
-    if (sources.length && !media) {
+    const [pictures, typefaces] = JSON.parse(key) as [PreviewSource[], string[]];
+    const ids = [...pictures.map(({ id }) => id), ...typefaces];
+    if (pictures.length && !media) {
       setState({ status: "unavailable" });
       return;
     }
@@ -70,7 +76,7 @@ export function usePreviewMedia({
     const queue = new MediaRequestQueue(4);
     void Promise.all([
       Promise.all(
-        sources.map((id) =>
+        pictures.map(({ id }) =>
           queue.run(signal, () => media!.getMediaPreview(projectId, id, { signal })),
         ),
       ),
@@ -84,9 +90,11 @@ export function usePreviewMedia({
         let lifetime = Infinity;
         for (const [index, result] of results.entries()) {
           if (!result.ok) return setState({ status: "error", message: result.message });
-          const { proxy, expiresInSeconds } = result.data;
-          if (!proxy?.available || !proxy.url) return setState({ status: "unavailable" });
-          urls.set(sources[index]!, proxy.url);
+          const { id, kind } = pictures[index]!;
+          const { image, proxy, expiresInSeconds } = result.data;
+          const picture = kind === "image" ? image : proxy;
+          if (!picture?.available || !picture.url) return setState({ status: "unavailable" });
+          urls.set(id, picture.url);
           lifetime = Math.min(lifetime, expiresInSeconds);
         }
         for (const [index, file] of files.entries()) {

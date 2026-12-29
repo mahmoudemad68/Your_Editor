@@ -130,7 +130,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Issue temporary private derivative GET URLs after Project authorization. */
+    /** Issue temporary private preview GET URLs after Project authorization. */
     get: operations["MediaController_preview"];
     put?: never;
     post?: never;
@@ -1188,6 +1188,10 @@ export interface components {
     MediaLibraryResponseDto: {
       media: components["schemas"]["MediaLibraryItemDto"][];
     };
+    SourceFrameRateDto: {
+      numerator: string;
+      denominator: string;
+    };
     PreviewAssetDto: {
       available: boolean;
       url: string | null;
@@ -1207,6 +1211,10 @@ export interface components {
     };
     MediaPreviewResponseDto: {
       expiresInSeconds: number;
+      /** @description Frame rate of the original. Null when it is variable or unknown. */
+      frameRate: components["schemas"]["SourceFrameRateDto"] | null;
+      /** @description The validated original of a still picture; unavailable for other kinds. */
+      image: components["schemas"]["PreviewAssetDto"];
       proxy: components["schemas"]["PreviewAssetDto"];
       poster: components["schemas"]["PreviewAssetDto"];
       sprite: components["schemas"]["SpritePreviewDto"];

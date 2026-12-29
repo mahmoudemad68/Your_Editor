@@ -1,4 +1,5 @@
 import {
+  IMAGE_MIME_TYPES,
   type DerivedAsset,
   type DerivedAssetRepository,
   type IObjectStorage,
@@ -60,22 +61,25 @@ export class MediaLibrary {
   async preview(actor: UserId, projectId: ProjectId, id: MediaAssetId) {
     const asset = await this.details.execute(actor, projectId, id);
     const selection = await this.select(asset);
-    const sign = async (candidate: DerivedAsset | null) => {
-      if (!candidate?.artifact) return { available: false, url: null };
+    const sign = async (key: string | null | undefined) => {
+      if (!key) return { available: false, url: null };
       try {
-        const signed = await this.objects.presignGet(candidate.artifact.storageKey, this.ttl);
+        const signed = await this.objects.presignGet(key, this.ttl);
         return { available: true, url: signed.url };
       } catch {
         throw new ObjectStorageUnavailable();
       }
     };
-    const [proxy, poster, sprite] = await Promise.all([
-      sign(selection.proxy),
-      sign(selection.poster),
-      sign(selection.sprite?.asset ?? null),
+    const [image, proxy, poster, sprite] = await Promise.all([
+      sign(imageKey(asset)),
+      sign(selection.proxy?.artifact?.storageKey),
+      sign(selection.poster?.artifact?.storageKey),
+      sign(selection.sprite?.asset.artifact?.storageKey),
     ]);
     return {
       expiresInSeconds: this.ttl,
+      frameRate: constantFrameRate(asset),
+      image,
       proxy,
       poster,
       sprite: { ...sprite, layout: selection.sprite?.layout ?? null },
@@ -109,6 +113,27 @@ export class MediaLibrary {
     }
     return selected;
   }
+}
+
+/** A still picture has no derivative: the browser draws the validated original, like a render. The
+ * entity accepts only the content-addressed key of its own project. */
+function imageKey(asset: MediaAsset): string | null {
+  return asset.kind === "image" &&
+    asset.inspectionStatus === "completed" &&
+    asset.validation.status === "validated" &&
+    IMAGE_MIME_TYPES.includes(asset.mimeType ?? "")
+    ? asset.storageKey
+    : null;
+}
+
+/** The proxy has its own rate, so the browser needs this one to find a source frame in it. */
+function constantFrameRate(asset: MediaAsset) {
+  const { frameRateMode, frameRateNumerator, frameRateDenominator } = asset;
+  return frameRateMode === "constant" &&
+    frameRateNumerator !== null &&
+    frameRateDenominator !== null
+    ? { numerator: String(frameRateNumerator), denominator: String(frameRateDenominator) }
+    : null;
 }
 
 function compareOrder(a: { createdAt: bigint; id: string }, b: { createdAt: bigint; id: string }) {

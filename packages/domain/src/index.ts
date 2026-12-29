@@ -97,6 +97,7 @@ export {
   derivedAssetKind,
   displayFilename,
   Image,
+  IMAGE_MIME_TYPES,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_DURATION,
   mediaByteSize,
