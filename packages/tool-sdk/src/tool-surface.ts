@@ -1,13 +1,24 @@
+import { MAX_ASSET_SEARCH_TEXT } from "./asset-search.js";
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
 import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
 import { ToolError, type JsonSchema } from "./validation.js";
 
-/** What an argument is allowed to be. There is deliberately no kind for free text, a path, a
- * URL, a storage key, a command or a list of bytes: a tool that needs one cannot pass this
+/** What an argument is allowed to be. There is deliberately no kind for a path, a URL, a storage
+ * key, a command, a list of bytes or text in general: a tool that needs one cannot pass this
  * review. `number` is a bounded integer or decimal. `font` is the ID of a registered font or the
- * name of a default one. */
+ * name of a default one. `search_text` is a short text that is only compared with vectors
+ * (US-412). It is not kept, shown, executed or given to a model that writes text. */
 export type ArgumentKind =
-  "asset" | "clip" | "caption" | "font" | "time_us" | "sha256" | "color" | "literal" | "number";
+  | "asset"
+  | "clip"
+  | "caption"
+  | "font"
+  | "time_us"
+  | "sha256"
+  | "color"
+  | "literal"
+  | "number"
+  | "search_text";
 export interface ReviewedTool {
   readonly permissions: readonly ToolPermission[];
   readonly mutating: boolean;
@@ -277,6 +288,25 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
       },
     },
   ],
+  [
+    // US-412. The only tool with a text argument. It reads the shared library and changes nothing,
+    // and its output holds no text of an asset pack.
+    "assets.search-assets@1.0.0",
+    {
+      permissions: ["project.read", "asset.read"],
+      mutating: false,
+      mode: "in-process",
+      arguments: {
+        "/query": "search_text",
+        "/category": "literal",
+        "/orientation": "literal",
+        "/minDurationUs": "time_us",
+        "/maxDurationUs": "time_us",
+        "/licenses/*": "literal",
+        "/limit": "number",
+      },
+    },
+  ],
 ]);
 
 const END = "$(?![\\s\\S])";
@@ -315,6 +345,12 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
         (node.type === "integer" || node.type === "number") &&
         typeof node.minimum === "number" &&
         typeof node.maximum === "number"
+      );
+    case "search_text":
+      return (
+        node.type === "string" &&
+        node.minLength === 1 &&
+        (node.maxLength as number) <= MAX_ASSET_SEARCH_TEXT
       );
   }
 }

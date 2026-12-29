@@ -14,10 +14,12 @@ import {
 import { Pool } from "pg";
 import { AssetPackInvalid, parseAssetPack } from "./application/asset-pack.js";
 import { type AssetImportResult, importAssetPack } from "./application/import-asset-pack.js";
+import { SandboxedFrameCapture } from "./infrastructure/asset-frame-capture.js";
 import { SandboxedAssetValidator } from "./infrastructure/asset-file-validator.js";
 import { AssetPackDirectory } from "./infrastructure/asset-pack-directory.js";
 import { loadMediaWorkerConfig } from "./infrastructure/config.js";
 import { assertValidationSandbox } from "./infrastructure/media-validator.js";
+import { PostgresAssetFrames } from "./infrastructure/postgres-asset-frames.js";
 import { PostgresAssetRepository } from "./infrastructure/postgres-asset-repository.js";
 import { S3AssetObjects } from "./infrastructure/s3-asset-objects.js";
 import { createMediaS3Client } from "./infrastructure/s3-object-stream.js";
@@ -43,6 +45,8 @@ export async function importAssets(
       ),
       objects: new S3AssetObjects(client, config.objectStorage.bucket),
       assets: new PostgresAssetRepository(pool),
+      capture: new SandboxedFrameCapture(config.validationPolicy, config.ffmpegPath),
+      frames: new PostgresAssetFrames(pool),
       now: () => instant(BigInt(Date.now())),
       newId: (at) => assetId(createUuidV7(Number(at), randomBytes(10))),
     });

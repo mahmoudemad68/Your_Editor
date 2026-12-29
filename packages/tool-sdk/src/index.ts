@@ -26,6 +26,13 @@ export * from "./zoom-tool.js";
 export * from "./memory-store.js";
 export * from "./memory-tool.js";
 export * from "./memory-deviation.js";
+export * from "./asset-search.js";
+export * from "./asset-search-tool.js";
+export {
+  ASSET_QUERY_JOB_TYPE,
+  ASSET_QUERY_QUEUE,
+  PostgresAssetSearch,
+} from "./infrastructure/asset-search.js";
 export { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
 export {
   PostgresCreativeMemoryStore,

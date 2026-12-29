@@ -17,6 +17,7 @@ import {
   SPDX_LICENSE_IDS,
 } from "@editagent/domain";
 import { Pool, type PoolClient } from "pg";
+import { PostgresAssetFrames } from "./postgres-asset-frames.js";
 import { PostgresAssetRepository } from "./postgres-asset-repository.js";
 
 const migrations = path.resolve(__dirname, "../../../../apps/api/migrations");
@@ -280,6 +281,18 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
       { content_sha256: stock.contentSha256, storage_key: key(stock.contentSha256) },
       "23505",
     );
+  });
+
+  await t.test("US-412 keeps the first frame of an asset and refuses other sizes", async () => {
+    const frames = new PostgresAssetFrames(pool);
+    const pixels = randomBytes(224 * 224 * 3);
+    assert.equal(await frames.has(stock.id), false);
+    await assert.rejects(frames.save(stock.id, pixels.subarray(1)), /asset_frames_pixels_check/);
+    await frames.save(stock.id, pixels);
+    await frames.save(stock.id, randomBytes(pixels.length));
+    assert.equal(await frames.has(stock.id), true);
+    const { rows } = await pool.query<{ pixels: Buffer }>("SELECT pixels FROM asset_frames");
+    assert.deepEqual(rows, [{ pixels }]);
   });
 
   await t.test("a registered asset is immutable", async () => {
