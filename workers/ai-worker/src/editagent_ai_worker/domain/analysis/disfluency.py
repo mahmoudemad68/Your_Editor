@@ -62,11 +62,16 @@ class Lexicon:
     allowed_repeats: frozenset[str] = frozenset()  # Spellings, not keys: see `spelling`.
     link_words: frozenset[str] = frozenset()
     restart_anchors: frozenset[str] = frozenset()
-    # A clause that stops on a dangling word is unfinished: "the". On a strandable word it may be
-    # finished: "if you want to", "the person I spoke with".
-    dangling_words: frozenset[str] = frozenset()
+    dangling_words: frozenset[str] = frozenset()  # Said twice, almost always a stutter.
+    # How a clause can stop when the speaker abandons it. Nothing complete ends with an unfinished
+    # word: "the". On a strandable word it may be complete: "if you want to". An adverb proves
+    # something only straight after the subject: "you really". Joining words are none of these:
+    # the clause before "and", "because" or "that" is complete, however long the speaker waits.
+    unfinished_words: frozenset[str] = frozenset()  # Spellings: علي is a name, على is "on".
     strandable_words: frozenset[str] = frozenset()
-    subordinators: frozenset[str] = frozenset()
+    subject_adverbs: frozenset[str] = frozenset()
+    joining_words: frozenset[str] = frozenset()
+    subordinators: frozenset[str] = frozenset()  # One word, or two with a space: "in case".
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,7 @@ class _Token:
     lexicon: Lexicon | None
     numeric: bool
     acronym: bool
+    letter_name: bool  # "Plan A": inside a sentence, the article has no capital.
     cut_off: bool  # The recognizer wrote a trailing hyphen or dash: "go-".
     soft_break: bool  # A comma, dash or ellipsis follows.
     hard_break: bool  # A sentence ends here.
@@ -153,7 +159,7 @@ def _tokens(
             units[-1] = (text + word.text, start, word.end_us)
         else:
             units.append((word.text, word.start_us, word.end_us))
-    tokens = []
+    tokens: list[_Token] = []
     supported = {x.language for x in lexicons}
     segment = 0
     for text, start_us, end_us in units:
@@ -184,6 +190,7 @@ def _tokens(
                 ),
                 numeric=any(c.isdigit() for c in key),
                 acronym=len(letters) > 1 and all(c.isupper() for c in letters),
+                letter_name=letters == ["A"] and bool(tokens) and not tokens[-1].hard_break,
                 cut_off=bool(key) and tail.endswith(tuple(_HYPHENS)),
                 soft_break=ellipsis or tail.endswith(tuple(_SOFT_BREAK)),
                 hard_break=not ellipsis and tail.endswith(tuple(_HARD_BREAK)),
@@ -321,8 +328,14 @@ def _subordinate(tokens: Sequence[_Token], order: Sequence[int], position: int) 
         token = tokens[order[before]]
         if _breaks(token):
             return False
-        if token.lexicon and token.key in token.lexicon.subordinators:
+        if token.lexicon is None:
+            continue
+        if token.key in token.lexicon.subordinators:
             return True
+        if before > 0 and not _breaks(tokens[order[before - 1]]):
+            pair = f"{tokens[order[before - 1]].key} {token.key}"
+            if pair in token.lexicon.subordinators:
+                return True
     return False
 
 
@@ -370,7 +383,10 @@ def _repeats(
     lexicon = first[0].lexicon
     if (
         lexicon is None
-        or any(a.form != b.form or not a.form for a, b in zip(first, second, strict=True))
+        or any(
+            a.form != b.form or a.letter_name != b.letter_name or not a.form
+            for a, b in zip(first, second, strict=True)
+        )
         or any(t.lexicon is not lexicon for t in copies if not t.numeric)
         or any(t.hard_break for t in copies[:-1])
         or not _near(first[0], first[-1], second[0], second[-1])
@@ -416,7 +432,7 @@ def _mark_repetitions(tokens: Sequence[_Token], marks: _Marks) -> None:
                 continue
             indexes = order[position : position + size]
             last = tokens[indexes[-1]]
-            # Only a phrase that no clause can end with ("the", "it's") has no other reading.
+            # A clause hardly ever ends with such a phrase ("the", "it's"), so it is a stutter.
             strong = last.lexicon is not None and last.key in last.lexicon.dangling_words
             _mark(marks, tokens, indexes, "repetition", 0.9 if strong else 0.6)
             position += size
@@ -435,11 +451,29 @@ def _resumes(tokens: Sequence[_Token], order: Sequence[int], position: int, stra
     return False
 
 
+def _abandoned(
+    tokens: Sequence[_Token], marks: _Marks, order: Sequence[int], position: int, lexicon: Lexicon
+) -> bool:
+    """Whether the clause before `position` stops where a complete clause does not."""
+    last = tokens[order[position - 1]]
+    if last.form in lexicon.unfinished_words:
+        return not last.letter_name  # "We chose plan A, we liked it".
+    if last.key in lexicon.strandable_words:
+        return _resumes(tokens, order, position, last.form)
+    if last.key not in lexicon.subject_adverbs:
+        return False
+    # "So you really, you can", but not "I like it really, it is good", where "it" is the object.
+    return tokens[order[position - 2]].form == tokens[order[position]].form and (
+        position == 2
+        or tokens[order[position - 3]].key in lexicon.joining_words
+        or _boundary(tokens, marks, order[position - 2], lexicon.pause_us)
+    )
+
+
 def _mark_restarts(tokens: Sequence[_Token], marks: _Marks) -> None:
     """An unfinished clause that begins again with its first word: "We want the, we want it".
 
-    A clause can also be complete with a last "to" or "with": "If you want to, you can". There the
-    new clause has to come back to that word, and a subordinate clause is never an attempt.
+    A subordinate clause is never an attempt: "If you want to, you can".
     """
     order = _open(marks)
     for position in range(2, len(order)):
@@ -448,13 +482,7 @@ def _mark_restarts(tokens: Sequence[_Token], marks: _Marks) -> None:
         if (
             lexicon is None
             or restart.key not in lexicon.restart_anchors
-            or not (
-                last.key in lexicon.dangling_words
-                or (
-                    last.key in lexicon.strandable_words
-                    and _resumes(tokens, order, position, last.form)
-                )
-            )
+            or not _abandoned(tokens, marks, order, position, lexicon)
             or _subordinate(tokens, order, position - 1)
             or last.hard_break
             or not (

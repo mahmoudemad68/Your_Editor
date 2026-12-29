@@ -63,7 +63,10 @@ class _File(_Strict):
     link_words: Words = Field(alias="linkWords")
     restart_anchors: Words = Field(alias="restartAnchors")
     dangling_words: Words = Field(alias="danglingWords")
+    unfinished_words: Words = Field(alias="unfinishedWords")
     strandable_words: Words = Field(alias="strandableWords")
+    subject_adverbs: Words = Field(alias="subjectAdverbs")
+    joining_words: Words = Field(alias="joiningWords")
     subordinators: Words
 
 
@@ -93,6 +96,12 @@ def parse_lexicon(document: str | bytes) -> Lexicon:
         raise ValueError("A filler has no letters")
     if len({entry.words for entry in entries}) != len(entries):
         raise ValueError("Two filler entries match the same words")
+    joining = _keys(data.joining_words)
+    if joining & _keys(data.unfinished_words + data.strandable_words + data.subject_adverbs):
+        raise ValueError("A joining word follows a complete clause, so it cannot end an attempt")
+    subordinators = _keys(data.subordinators)
+    if any(key.count(" ") > 1 for key in subordinators):
+        raise ValueError("A subordinator has at most two words")
     return Lexicon(
         language=data.language,
         version=data.version,
@@ -105,8 +114,11 @@ def parse_lexicon(document: str | bytes) -> Lexicon:
         link_words=_keys(data.link_words),
         restart_anchors=_keys(data.restart_anchors),
         dangling_words=_keys(data.dangling_words),
+        unfinished_words=_keys(data.unfinished_words, spelling),
         strandable_words=_keys(data.strandable_words),
-        subordinators=_keys(data.subordinators),
+        subject_adverbs=_keys(data.subject_adverbs),
+        joining_words=joining,
+        subordinators=subordinators,
     )
 
 

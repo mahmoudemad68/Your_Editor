@@ -44,14 +44,23 @@ number of words, up to the transcript's limit of 54,000.
    seconds with at most three seconds between them, and the first copy must not end a sentence. Emphasis,
    counting, spelling and doublings such as "that that" and «هو هو» are left alone. Copies made only of content
    words need a comma or a dash between them.
-   - Confidence is 0.9 only when no clause can end with the phrase ("the the", "it's it's"). Otherwise the first
-     copy can end one clause and the second begin the next, and confidence is 0.6.
+   - Confidence is 0.9 only when a clause hardly ever ends with the phrase ("the the", "it's it's"). Otherwise the
+     first copy can end one clause and the second begin the next, and confidence is 0.6.
    - That second case is not marked at all after a subordinator in the same clause ("Whatever it is, it is
      fine"), or for a single word directly after a content word ("I told you you were right").
-4. A clause that stops on a word such as "the", and starts again with the same pronoun, is a restart: "We want
-   the, we want it". It needs a written break or a pause. English "to", "of", "from" and "with" can also end a
-   complete clause, so there the new clause must come back to that word: "I want to, I need to go", but not "If
-   you want to, you can". A clause that a subordinator opened ("if", "because", «لو», «لما») is never a restart.
+4. A clause that stops unfinished, and starts again with the same pronoun, is a restart. It needs a written break,
+   a filler or a pause between the two. What counts as unfinished is a list, and every other ending is left alone:
+   - `unfinishedWords`, which end no complete clause: "We want the, we want it", «انا رايح في، انا جاي».
+   - `strandableWords` ("to", "of", "from", "with", "gonna", "wanna"), which can. The new clause must come back to
+     that word: "I want to, I need to go", but not "He wanted to, he said".
+   - `subjectAdverbs` ("really", "just"), only straight after a pronoun that opens the clause: "So you really, you
+     can", but not "I like it really, it is good".
+
+   A clause before a joining word ("and", "but", "because", "if", "that", «و», «عشان», «لان», «ان», «اللي») is
+   complete, however long the speaker hesitates after it: "I went home because um I was tired". Loading fails if a
+   word of `joiningWords` is also in one of the three lists. A clause that a subordinator opened ("if", "in case",
+   "every time", «لو», «قبل ما») is never a restart.
+
 5. Words that are only sometimes fillers ("like", "so", "you know", «يعني», «يا») are marked only when they are
    set off by punctuation, a pause or another filler, and when the neighbouring words do not give them their
    ordinary meaning. Their confidence is 0.8 or lower. "You know" and "I mean" must be set off on both sides.
@@ -63,13 +72,23 @@ vowel signs, and ة counts as ه. To look a word up in a lexicon, أ إ آ ٱ al
 Two words are the same word only if they agree without that second step. It would make the name علي equal to على
 ("on"), and أن equal to إن. The cost is that «أنا انا», one word in two spellings, is not marked. There is no
 exception for it: a missed mark is cheaper than a wrong one, and «أنا أنا» and «انا انا» are marked. For the same
-reason `allowedRepeats` is compared by spelling, so it lists «هي» and «هى» both.
+reason `allowedRepeats` and `unfinishedWords` are compared by spelling, so they list «هي» and «هى», «الى» and «إلى».
+
+A capital "A" inside a sentence is a name, not the article: "We chose plan A, a good plan" is not marked.
 
 ### Known wrong marks
 
-- "The people you talk to, you want to keep": a relative clause without a relative pronoun, when the main clause
-  has the same "to" or "with" again. "They had to, they went to the shop" is the same case. Marked as a restart,
-  0.6.
+- A complete clause that ends in "to", "of", "from" or "with", when the next clause has the same word again within
+  six words. Marked as a restart, 0.6:
+  - after a relative clause without a relative pronoun: "The people you talk to, you want to keep";
+  - in a contrast or a sequence: "I didn't want to, I had to", "They had to, they went to the shop";
+  - after an opening that `subordinators` does not list.
+- An aside or a question after an unfinished word: "I believe it's, I think, true", «انا بفكر في | انا هعمل ايه»
+  with a pause at the bar. Marked as a restart, 0.6.
+- «على» as a spelling of the name علي: «انا قابلت على، انا مبسوط» is marked as a restart, 0.6, and «جلس على على
+  الكرسي» as a repetition, 0.9.
+- "I" and "he" at the end of a clause ("World War I, I think", "It was he, he said") and «قال إن إن جاء محمد
+  نبدأ»: marked as a repetition, 0.9.
 - "The price it has it has for a reason", "Turn it on on the left": marked as a repetition, 0.6.
 - "Go on, go on" and other emphasis by repeating a phrase: marked as a repetition, 0.6.
 - «الصمت، يعني الرضا», where «يعني» is the verb "means" after a comma: marked as a filler, 0.6.

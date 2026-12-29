@@ -297,6 +297,179 @@ def test_ordinary_arabic_is_not_marked(text: str) -> None:
     assert marks(text, "ar") == []
 
 
+# QA-217R1-1: the clause before a joining word is complete, however the speaker hesitates after it.
+JOINED = [
+    # The reviewer's sentences.
+    "I opened the file and | I saved it.",
+    "I went home but uh I came back.",
+    "You click save or | you press the key.",
+    "It works because | it is simple.",
+    "It works because, it is simple.",
+    "I went home because um I was tired.",
+    "I went home because, um, I was tired.",
+    "I do not know if | I can come.",
+    "I am not sure if | I can come.",
+    "I like it because | I use it every day.",
+    "We chose this one because | we needed more space.",
+    "You need it because | you will edit video.",
+    "I went home and um I slept.",
+    "We tried it and um we liked it.",
+    "You can export it or uh you can share it.",
+    "She left and hmm she came back.",
+    "We finished the first part and, we moved on.",
+    "I tried it but | I failed.",
+    "It was good, but, it was slow.",
+    "I like it, but | I prefer the other one.",
+    "You open the menu and | you click save.",
+    "She came in and | she sat down.",
+    "They won because | they trained.",
+    "انا جيت عشان | انا عايز اشوفك",
+    "انا جيت عشان اممم انا عايز اشوفك",
+    "انا مبسوط لان | انا نجحت",
+    "انا مبسوط لأن اممم انا نجحت",
+    "هو اتأخر لانه | هو كان مشغول",
+    "احنا اتأخرنا لان، احنا كنا في الشغل",
+    "انا مش عارف لو | انا هاجي",
+    "انا مش عارف اذا | انا هاجي",
+    "انا فتحت الملف و | انا حفظته",
+    "هو جه و، هو قعد",
+    # The implementer's: other joining words, subjects and hesitations.
+    "They were late so | they took a taxi.",
+    "We can stop here or, um, we can go on.",
+    "He called me and uh, he said yes.",
+    "I will tell you when | I know more.",
+    "She smiled, and then, she left.",
+    "It is cheap, and | it's fast.",
+    "It's cheap and | it's fast.",
+    "I said that | I would help.",
+    "I hope that um I pass.",
+    "You save it so that | you can open it later.",
+    "They told us that, they were sorry.",
+    "He stayed until | he was sure.",
+    "We waited although | we were tired.",
+    "I'm happy and uh I'm grateful.",
+    "There's a menu and | there's a button.",
+    "This is new, but uh this is stable.",
+    "I left because, uh, | I had a call.",
+    "انا رحت البيت و اممم انا نمت",
+    "انا رحت البيت بس | انا رجعت",
+    "انا رحت البيت بس اممم انا رجعت",
+    "هو تعب لكن، هو كمل",
+    "هي مشيت او | هي نامت",
+    "احنا بنذاكر علشان، احنا عندنا امتحان",
+    "انت هتتعب لو اممم انت سهرت",
+    "أنا سعيد لأن، أنا نجحت",
+    "أنا لا أعرف إذا | أنا قادر",
+    "هي زعلت لانها | هي تعبانة",
+    "انا جيت عشان يعني، انا عايز اشوفك",
+    "انا قاعد في البيت ف | انا فاضي",
+    # "That", "whether" and "the one that" join in the same way in Arabic.
+    "انا عارف ان | انا غلطان",
+    "أنا أعرف أن، أنا مخطئ",
+    "هو قال إن اممم هو جاي",
+    "انا مش عارف هل | انا صح",
+    "انا عايز اللي | انا شفته امبارح",
+    "هو ده اللي، هو عايزه",
+]
+
+
+@pytest.mark.parametrize("text", JOINED)
+def test_a_clause_that_ends_in_a_joining_word_is_not_abandoned(text: str) -> None:
+    language = "en" if text.isascii() else "ar"
+    # The hesitation itself may be marked, the clause never.
+    assert {kind for kind, _ in marks(text, language)} <= {"filler"}
+
+
+@pytest.mark.parametrize("language", ["en", "ar"])
+def test_no_joining_word_makes_a_restart(language: str) -> None:
+    (lexicon,) = [x for x in load_lexicons() if x.language == language]
+    clauses, sounds = {
+        "en": (("I went home", "I stayed"), ("um", "uh,")),
+        "ar": (("انا رحت البيت", "انا نمت"), ("اممم", "ااا،")),
+    }[language]
+    breaks = ("{} |", "{},", "{}،", "{}...", *(f"{{}} {s}" for s in sounds), f"{{}}, {sounds[0]} |")
+    assert len(lexicon.joining_words) >= 10
+    for word in sorted(lexicon.joining_words | lexicon.subordinators):
+        if word in lexicon.unfinished_words | lexicon.strandable_words:
+            continue
+        for pattern in breaks:
+            text = f"{clauses[0]} {pattern.format(word)} {clauses[1]}"
+            assert "restart" not in {kind for kind, _ in marks(text, language)}, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # QA-217R1-3: these words open a subordinate clause too.
+        "In case you want to, you can go to settings.",
+        "As long as you want to, you can come to us.",
+        "Even if you don't want to, you have to.",
+        "It is saved so that if you need to, you can go back to it.",
+        "Now that you have to, you have to do it.",
+        "The next time you need to, you just go to settings.",
+        "Every time I try to, I fail to save.",
+        "The moment you want to, you can go to settings.",
+        "Provided you want to, you can switch to dark mode.",
+        "Anything you want to, you can add to it.",
+        "The person that you spoke with, you should meet with.",
+        "No matter who you work with, you agree with me.",
+        "في حالة انت خارج من، انت لازم تقفل",
+        "طالما انت شغال على، انت كويس",
+        "قبل ما انت تطلع من، انت لازم تقفل",
+        "بعد ما احنا نخلص من، احنا نمشي",
+        "كل ما انت تروح على، انت تتأخر",
+        "إن كنت أنت مع، أنت معنا",
+        "متى أنت ذاهب إلى، أنت تعرف",
+        # Other words that can be the last one of a complete clause.
+        "It is good, really, it works.",
+        "He is fine, really, he is fine.",
+        "We are ready, just | we need a minute.",
+        "I don't know really, I was young.",
+        "I like it really, it is good.",
+        "I told you really, you were right.",
+        "I don't wanna, I have to work.",
+        "We're not gonna, we're tired.",
+        "They came and so did we, they stayed.",
+        "She is taller than I, she is older.",
+        "We chose plan A, we liked it.",
+        "I took vitamin A, I felt better.",
+        "Vitamin A, a vitamin you need.",  # From QA-217R1-2.
+        "انا قابلت علي، انا كنت مبسوط",  # The name, not "on".
+    ],
+)
+def test_other_complete_clauses_are_not_abandoned(text: str) -> None:
+    assert marks(text, "en" if text.isascii() else "ar") == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("I was going to, I want to say", "I was going to,"),
+        ("I was looking for the | I need a page", "I was looking for the"),
+        ("We need a, we want one", "We need a,"),
+        ("It's a, it's an open page", "It's a,"),
+        ("I left my, I lost it", "I left my,"),
+        ("I left and I want the, I need it", "I want the,"),
+        ("But you really, you can take it", "you really,"),
+        ("I just | I can not do it", "I just"),
+        ("I think it's um I like it", "I think it's"),
+        ("انا رايح على | انا جاي", "انا رايح على"),
+        ("أنا ذاهب إلى، أنا قادم", "أنا ذاهب إلى،"),
+        ("هو جاي من اممم هو مشغول", "هو جاي من"),
+    ],
+)
+def test_a_real_restart_is_still_found(text: str, expected: str) -> None:
+    found = marks(text, "en" if text.isascii() else "ar")
+    assert [phrase for kind, phrase in found if kind == "restart"] == [expected]
+
+
+def test_a_repeated_beginning_is_still_found() -> None:
+    assert marks("I think we— we should go") == [("repetition", "we—")]
+    assert marks("I left because because I was tired") == [("repetition", "because")]
+    assert marks("I left and | and I slept") == [("repetition", "and")]
+    assert marks("We saw a A page") == []  # A name after an article is not a second article.
+
+
 def test_a_lexicon_applies_only_to_its_own_language() -> None:
     words = spoken("wir gehen um den Block")
     lexicons = load_lexicons()
@@ -435,8 +608,8 @@ def test_the_document_keeps_words_and_names_the_rules_that_marked_them() -> None
 # A changed lexicon needs a new version, here, in LEXICON_VERSIONS and in the transcript identity
 # (packages/analysis-core/src/identity.ts). Otherwise stored transcripts keep the old marks.
 LEXICON_SHA256 = {
-    ("ar", "1.1.0"): "5ec482732fbba114c70c888395152f9e7140fb36a816d5b64096e10863034648",
-    ("en", "1.1.0"): "a7ad6555636b063abe79d3506d7c66c697283498fb683c51ee9a5c645e2fa2a8",
+    ("ar", "1.1.0"): "56af44ec94d502d61532522a479a942c253f2d5382923a5e6e3fd44d3f8304af",
+    ("en", "1.1.0"): "91009f8e7349b747d0af21164c8c27bf4ef5ddd4c30ea2e890c939fea777a1e8",
 }
 
 
@@ -472,6 +645,8 @@ def test_context_dependent_words_are_never_unconditional(word: str) -> None:
         {"fillers": [{"text": "um", "class": "always", "confidence": 0.9}] * 2},
         {"fillers": [{"text": "...", "class": "always", "confidence": 0.9}]},
         {"functionWords": ["the", "?"]},
+        {"unfinishedWords": ["the", "and"]},  # Also a joining word.
+        {"subordinators": ["as long as"]},
         {"pauseUs": 300000},
         {"unknown": True},
     ],
