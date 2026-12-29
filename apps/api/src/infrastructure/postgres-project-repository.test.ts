@@ -107,6 +107,7 @@ describe("Postgres ProjectRepository", { concurrency: 1 }, () => {
       "0035_assets.sql",
       "0036_project_creative_memory.sql",
       "0037_media_analysis_disfluencies.sql",
+      "0038_timeline_snapshots.sql",
       "0039_asset_license_rules.sql",
       "0040_asset_search.sql",
     ]);

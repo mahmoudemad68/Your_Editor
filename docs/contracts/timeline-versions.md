@@ -2,7 +2,8 @@
 
 US-417. Every saved state of a timeline is an immutable version with its author and a change summary.
 Any member can look at earlier versions; an Owner or Editor can undo, redo and restore, over changes
-by users and by agent runs. History only grows: undo, redo and restore each save a new version.
+by users and by agent runs. The list of versions only grows: undo, redo and restore each save a new
+version. The timelines of old versions are [kept up to a limit](#retention).
 
 ## Routes
 
@@ -22,6 +23,17 @@ The access rules are those of the other timeline routes: 401 signed out, 403 for
 without its CSRF token and for a Viewer who tries to change something, 404 for a non-member, a
 timeline of another project and a version that does not exist.
 
+### Rate limit
+
+Undo, redo and restore share one limit: 60 requests a minute for each user, over all their projects,
+and 120 a minute for each project. Every request by an Owner or Editor counts, also one that ends in a
+conflict. Above the limit the answer is 429 with `Retry-After` in seconds, and nothing is read or
+changed. Requests above a user's own limit do not count for the project, so one member cannot use up
+the share of the others. Reading is not limited.
+
+The counters are in the memory of one API process, like those of sign-in and font validation. Several
+processes each allow this much.
+
 ### Versions
 
 ```json
@@ -38,6 +50,7 @@ timeline of another project and a version that does not exist.
       "commands": ["TrimClip"],
       "sourceVersion": null,
       "stateSha256": "…",
+      "available": true,
       "createdAt": "2026-12-25T06:00:00.000Z"
     }
   ]
@@ -53,7 +66,9 @@ timeline of another project and a version that does not exist.
   `edit`, in order. The diff counts added, removed and changed sources, tracks, clips, transitions
   and timed caption tracks, and shows duration, frame size, audio mix and font changes.
 - `sourceVersion` is the version that an undo, redo or restore brought back.
-- `canUndo` and `canRedo` are for the caller: they include the role and the rule on personal edits.
+- `available` is false when the timeline of the version is [no longer kept](#retention).
+- `canUndo` and `canRedo` are for the caller: they include the role, the rule on personal edits
+  and whether the state to go to is still kept.
 
 ### Undo, redo and restore
 
@@ -104,22 +119,50 @@ No tool, agent run, job or worker reaches these routes or their use case.
 | `not_undoable`    | Undo, restore | It would change a personal edit of another user (restore: revert)   |
 | `not_redoable`    | Redo, restore | It would change a personal edit of another user (restore: repeat)   |
 
+A 410 with the code `version_expired` means that the target state is no longer kept.
+
+## Retention
+
+A timeline keeps the 500 distinct states that were current most recently, and at most 32 MiB of them
+as PostgreSQL stores them (compressed). A restore, undo or redo makes its state recent again. The
+current state is always kept. For a 30-minute video with 4,500 captions, 32 MiB is between about 85
+and 145 states, depending on the text.
+
+Each save applies the rule, in the same transaction. It removes only timelines. No version is removed
+or changed, so the creator still sees every change with its author, date and summary.
+
+A version whose timeline is gone has `available: false`. Reading, comparing or restoring it is
+refused with 410 and `version_expired`, and so is an undo or redo that would lead to it; `canUndo` and
+`canRedo` are false then. The answer is never another timeline, and the current one is unchanged. When
+the timeline returns to exactly that state, every version with that state is available again.
+
+The undo buttons of the timed caption and silence histories do not depend on this. They keep their own
+way back.
+
 ## Record
 
 `editing_timeline_versions` (migration `0034`) holds one row for each version: its number, kind,
-author (a user ID or an agent run ID), the full canonical commands, the snapshot with its hash, the
+author (a user ID or an agent run ID), the full canonical commands, the hash of its state, the
 versions that undo and redo go to from there, and the IDs of the caption and silence receipts that are
 in effect (`personal_edits`). The first version of an older timeline takes the receipts that are
-`committed` when the migration runs. The change summary is a generated column over the
-commands. A trigger refuses every update and delete.
+`committed` when the migration runs. The change summary is a generated column over the commands. A
+trigger refuses every update and delete.
 
-A deferred trigger on `editing_timelines` appends the row when the transaction commits, so a version
-exists exactly when its change does and no writer can leave it out. It takes the author from
-transaction-local settings that the store and the timeline lock set after they checked the
-membership, or from the agent run. It takes the commands from the store, the caption or silence
-receipt of the same transaction, or the agent step.
+`editing_timeline_snapshots` (migration `0038`) holds each distinct state of a timeline once, under
+its hash, with the newest version that has it. Undo, redo, restore and an edit that returns to a kept
+state add only a version row. A trigger refuses to change a state, and to delete one outside the
+retention rule. Migration `0038` moves the snapshots of existing versions there and loses none; the
+first save after it applies the limits. An API process from before `0038` can still save edits, but
+its version routes fail.
 
-Each version stores a whole snapshot. There is no retention limit yet.
+A deferred trigger on `editing_timelines` appends the version and keeps its state when the
+transaction commits, so a version exists exactly when its change does and no writer can leave it
+out. It takes the author from transaction-local settings that the store and the timeline lock set
+after they checked the membership, or from the agent run. It takes the commands from the store, the
+caption or silence receipt of the same transaction, or the agent step.
+
+Version rows have no limit. One takes about 250 bytes and its commands. A timed caption command holds
+all its caption blocks, as its receipt does.
 
 ## Web app
 

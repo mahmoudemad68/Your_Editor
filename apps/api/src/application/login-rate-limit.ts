@@ -1,10 +1,12 @@
 /**
- * Process-local limit for credential endpoints, and per account for font
- * validation. It does not coordinate across API processes. Account lockout is the cross-process control and lives in the
- * user repository as one conditional SQL update. Entries are kept in least
- * recently used order, including denied attempts. Capacity evicts an old bucket
- * rather than denying every new credential identity. Eviction can forget a
- * process-local budget; persistent account lockout is never evicted here.
+ * Process-local limit for credential endpoints, per account for font
+ * validation, and per account and project for timeline undo, redo and restore.
+ * It does not coordinate across API processes. Account lockout is the
+ * cross-process control and lives in the user repository as one conditional SQL
+ * update. Entries are kept in least recently used order, including denied
+ * attempts. Capacity evicts an old bucket rather than denying every new
+ * credential identity. Eviction can forget a process-local budget; persistent
+ * account lockout is never evicted here.
  */
 export class LoginRateLimit {
   private readonly hits = new Map<string, number[]>();
