@@ -121,20 +121,25 @@ The component factory admits `solid-v1` (hex background) and `title-v1` (bounded
 
 US-418. `packages/composition` holds the only `TimelineV1` implementation: the timeline mapping, picture layout, text runs, the props builder and the React components. The render worker bundles it; `apps/web` runs it in `@remotion/player`, pinned to the same Remotion version. Both build their props with `timelineCompositionProps`, and both take the background, components and caption style from `editorPresentation` in the domain.
 
-The host supplies only the URLs of media and fonts. In a render, asset and font names resolve with `staticFile` against the private bundle server; nothing in a render payload can change that. In the browser, `MediaSourceProvider` maps each source id to a signed proxy URL and each [registry font](font-registry.md) id to a signed font URL.
+The host supplies only the URLs of media and fonts. In a render, asset and font names resolve with `staticFile` against the private bundle server; nothing in a render payload can change that. In the browser, `MediaSourceProvider` maps each source id to a signed URL and each [registry font](font-registry.md) id to a signed font URL. `GET /projects/:projectId/media/:mediaId/preview` signs the links of a source only for a member of the project that owns it: the proxy of a video, or the validated original of a PNG or JPEG picture. The preview picks the link by the kind of the source and never takes a URL from a timeline. No upload route admits pictures yet (US-122).
+
+Signed URLs are credentials until they expire. The app never logs one or sends one to a server, and the preview reports a failed link without its URL. The browser itself can name the URL of a failed request in its console or network log, so a tool that collects those (error reporting, support bundles, test traces) must remove the query strings first.
+
+Both hosts seek to the same place, `sourceStartFrame`. It lies 20 µs after the start of a source frame, because a browser rounds a seek down to whole microseconds and would otherwise show the frame before. The proxy puts the frames of the original on its own 30 fps grid, so a paused preview that knows the constant rate of the original seeks to the middle of the proxy frame that holds the source frame of the render.
 
 The worker decides per character which font file draws it, from the glyphs in the file. A browser cannot read them, so `previewTextFaces` decides from the scripts that the registry lists for each font, with the same fallback order.
 
 The picture of a preview may differ from a render only in these ways:
 
-- It shows the 30 fps, 540p proxy instead of the original, so a frame of a source with another rate can be one proxy frame away.
+- It shows the 30 fps, 540p proxy instead of the original. During playback, or when the source has a variable or unknown rate or more than 30 fps, a frame can be one proxy frame away.
 - It is silent.
 - Text without a chosen font, and emoji, use the fonts installed on the viewer's computer when DejaVu Sans or Noto Color Emoji is missing.
 - A character that a chosen font lacks, although the registry lists its script, can come from another font. A render refuses text that no font can draw (`render_text_glyphs_missing`); the preview does not detect it.
 
-Two checks cover the match:
+Three checks cover the match:
 
 - `preview-parity.test.ts` in the render worker compares the preview's props with the props of a validated render Job for the same timeline, in every profile. It also checks that every bundled font draws the same characters of English, Arabic and mixed text in both.
+- `tests/integration/preview-frame-identity.test.mjs` numbers every source frame. It requires the paused Player, in Chrome, and a render to show the same number around cuts and trims, at 30 and 25 fps and for a 25 fps source in a 30 fps timeline, and the same still picture.
 - The graduation demo (`pnpm render:test --graduation-demo`) compares screenshots of the preview with the exported file at fixed frames. The threshold is a mean RGB difference of 20 of 255 in the worst 10 × 10 tile of a 160 × 90 picture. It also checks that a trim saved in another tab reaches the preview within 2 seconds.
 
 ## Constrained asset resolution
