@@ -211,6 +211,8 @@ export function CompositionPreview({
       if (following.current) clock.publish(frameUs(BigInt(detail.frame), rate));
     };
     const onEnded = () => {
+      // The Player also reports the end when a paused preview is moved to the last frame.
+      if (!following.current) return;
       following.current = false;
       clock.publish(BigInt(durationUs));
       onPlayingChange(false);

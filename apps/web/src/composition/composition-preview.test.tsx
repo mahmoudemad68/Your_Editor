@@ -178,6 +178,18 @@ test("the transport and its keys drive the Player", async () => {
   assert.ok(await stage().findByRole("button", { name: "Play" }));
 });
 
+test("a paused preview can rest on its last frame and step back from it", async () => {
+  open(link);
+  await canvas();
+  const scrubber = screen.getByRole("slider", { name: "Timeline scrubber" }) as HTMLInputElement;
+  fireEvent.keyDown(scrubber, { key: "End" });
+  assert.equal(scrubber.value, "90");
+  fireEvent.keyDown(scrubber, { key: "ArrowLeft" });
+  assert.equal(scrubber.value, "89");
+  fireEvent.keyDown(scrubber, { key: "ArrowLeft" });
+  assert.equal(scrubber.value, "88");
+});
+
 test("a source without a proxy, a refused link and a bad timeline each say what happened", async () => {
   const { asked } = open((call) =>
     call === 1
