@@ -18,12 +18,16 @@ RUN --mount=type=secret,id=proxy_ca \
     uv sync --frozen --no-cache --no-dev --no-editable \
     && /app/.venv/bin/python -m editagent_ai_worker.infrastructure.vad_model \
     && /app/.venv/bin/python -m editagent_ai_worker.infrastructure.asr_model --root /app/.venv/share/editagent/asr-models --model "$ASR_MODEL"
+# About 700 MB, in a layer of its own. The worker never downloads a model at run time.
+RUN --mount=type=secret,id=proxy_ca \
+    if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi; \
+    /app/.venv/bin/python -m editagent_ai_worker.infrastructure.embedding_model --root /app/.venv/share/editagent/embedding-models
 
 FROM python:3.11-slim-trixie@sha256:45037981b62b34b44602584fccbc4d884d5f7dc92c7ee86bb38a698a79fe1e51 AS runtime
 RUN groupadd --system --gid 10001 editagent \
     && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent
 WORKDIR /app
-COPY workers/ai-worker/licenses /usr/share/doc/editagent-vad/
+COPY workers/ai-worker/licenses /usr/share/doc/editagent-models/
 COPY --from=build --chown=10001:10001 /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

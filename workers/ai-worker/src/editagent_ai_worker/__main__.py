@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from editagent_ai_worker.composition.bootstrap import bootstrap
 from editagent_ai_worker.domain.analysis.transcription import TranscriptionError
 from editagent_ai_worker.domain.analysis.voice_activity import VadModelError
+from editagent_ai_worker.domain.asset_search import EmbeddingModelError
 from editagent_ai_worker.infrastructure.analysis_workspace import recover_workspaces
 from editagent_ai_worker.infrastructure.asr_config import AsrSettings
 from editagent_ai_worker.infrastructure.asr_model import required_models, verify_asr_model
@@ -15,6 +16,10 @@ from editagent_ai_worker.infrastructure.config import (
     ConfigurationError,
     configure_asr_native_environment,
     load_ai_worker_settings,
+)
+from editagent_ai_worker.infrastructure.embedding_model import (
+    EmbeddingSettings,
+    verify_embedding_models,
 )
 from editagent_ai_worker.infrastructure.health_server import start_health_server
 from editagent_ai_worker.infrastructure.lifecycle import READY_FILE_PATH
@@ -36,7 +41,14 @@ def main() -> None:
         asr = AsrSettings()
         for model in required_models(asr.model):
             verify_asr_model(asr.model_root / model, model)
-    except (ConfigurationError, VadModelError, TranscriptionError, ValidationError) as exc:
+        embedding_models = verify_embedding_models(EmbeddingSettings().model_root)
+    except (
+        ConfigurationError,
+        VadModelError,
+        TranscriptionError,
+        EmbeddingModelError,
+        ValidationError,
+    ) as exc:
         print(
             str(exc)
             if isinstance(exc, ConfigurationError)
@@ -66,27 +78,36 @@ def main() -> None:
 
     async def run() -> None:
         from editagent_ai_worker.composition.analysis_jobs import consume_analysis
+        from editagent_ai_worker.composition.asset_search import serve_asset_search
 
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, stop.set)
         READY_FILE_PATH.write_text("ok\n", encoding="utf-8")
-        task = asyncio.create_task(
-            consume_analysis(str(settings.redis_url), str(settings.database_url), stop)
-        )
+        redis_url, database_url = str(settings.redis_url), str(settings.database_url)
+        # A transcription can take minutes, so the asset search has a loop of its own.
+        tasks = [
+            asyncio.create_task(consume_analysis(redis_url, database_url, stop)),
+            asyncio.create_task(
+                serve_asset_search(redis_url, database_url, embedding_models, stop)
+            ),
+        ]
         try:
             waiting = asyncio.create_task(stop.wait())
-            await asyncio.wait({task, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({*tasks, waiting}, return_when=asyncio.FIRST_COMPLETED)
             waiting.cancel()
-            if task.done():
-                await task
+            for task in tasks:
+                if task.done():
+                    await task
         finally:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
             READY_FILE_PATH.unlink(missing_ok=True)
             health.shutdown()
             health.server_close()
