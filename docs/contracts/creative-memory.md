@@ -35,9 +35,19 @@ Some characters show nothing to a reader, but a model reads them. A text could c
 | Zero-width joiner and non-joiner (U+200D, U+200C)                                                                                   | One directly after a letter that is not Latin, or a joiner between two emoji                           |
 | Direction marks (U+200E, U+200F, U+061C)                                                                                            | One at a time                                                                                          |
 
-The joiners stay allowed in Arabic script because correct spelling needs them: Persian and Urdu words take a non-joiner, as in "می‌روم", and the Arabic abbreviation "هـ‍" takes a joiner. No Latin word needs one. The marks stay because keyboards add them beside numbers in Arabic text, and they reorder no letters. What remains is a small channel: somebody could place single allowed characters so that their positions have a meaning. They cannot spell text for a model.
+The joiners stay allowed in Arabic script because correct spelling needs them: Persian and Urdu words take a non-joiner, as in "می‌روم", and the Arabic abbreviation "هـ‍" takes a joiner. No Latin word needs one. The marks stay because keyboards add them beside numbers in Arabic text, and they reorder no letters.
 
-The settings route refuses new preferences with a hidden character. A row from before this rule can still be read and repaired, and the context builder removes the characters before a model sees the text. It does the same with the request, the words of the transcript and every other untrusted text, and it does so before it looks for credentials.
+**What remains (Low, accepted).** Somebody could place single allowed characters in a visible text so that their positions have a meaning. This is a small channel that a reader does not see. It cannot spell text for a model, and closing it would break Persian, Urdu, Arabic and emoji.
+
+The characters that stay are for use inside a text. Alone they are no content, so the same file has a second rule, `hasVisibleText`: a text says something when at least one character is left that is no space, control character, format character, combining mark or ignorable character. The rule looks at character classes. It cannot know what a font draws, so a visible class without ink, such as the empty braille pattern U+2800, passes.
+
+| Text                                          | Without visible content                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| New preferences                               | Refused. `null` forgets the preferences                                                            |
+| The request of a new run                      | Refused with 400. A stored run from before this rule stops with `PLAN_INVALID` before a model call |
+| Optional text for a model, older rows as well | [Left out](agent-context.md#sanitation-policy)                                                     |
+
+The settings route refuses new preferences with a hidden character. A request is different: it is accepted when it has visible text, and the run keeps it exactly as it was written, as evidence. Only the model gets the cleaned text. A row of preferences from before this rule can still be read and repaired, and the context builder removes the characters before a model sees the text. It does the same with the request, the words of the transcript and every other untrusted text, and it does so before it looks for credentials.
 
 ## Storage
 
@@ -84,10 +94,25 @@ The tolerances are a choice and were not measured with viewers. 0.05 is 5% of th
 
 The warning has two readers:
 
-- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not. An answer that is not valid leaves the first reading in place.
+- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not. When that reading alone cannot give a plan, the [first plan stays](#when-the-second-reading-gives-no-plan).
 - **The log, when the call runs.** The worker logs `agent.memory.deviation` with both values, which are closed style values. In a run whose model still decides after the call, the feedback of its next message has `memory_deviation:<field>`.
 
 The second reading is a model call like any other: it counts against the calls, tokens and cost of the run. It takes the one call that a run keeps for a repair, so it is left out when an invalid reply has already used that call. Then only the log has the warning. The same goes for a value that a person saves while the run is working, because the warning compares with the frozen context.
+
+#### When the second reading gives no plan
+
+The first reading has already given a plan from the same presets, timeline, context and permissions. The run keeps that plan when one of these checks shows that only the second reply is the cause:
+
+| `warning.rejected`     | The second reading                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `reply_invalid`        | Is outside the closed schema or was cut off                                                |
+| `platform_unsupported` | Names no platform of the presets                                                           |
+| `duration_above_cap`   | Asks for more than the cap of its platform                                                 |
+| `duration_unavailable` | Asks for a duration that the source has too little speech for, while the first one fits it |
+
+The plan stores this reason and which of the two calls it follows from. Every other failure ends the run as before: a refusal of the first reading, a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error. A failed call stays in the ledger and stays charged. A first reading that is wrong in itself is kept too: the run cannot tell that the second one was right to say "unsupported".
+
+A run that stops before its plan is stored continues with the same calls. See [restart before the plan](agent-planning.md#restart-before-the-plan).
 
 A [revision](agent-planning.md) gets no second reading. Its request is one explicit instruction for one change, and that comes before the memory. The log still has the deviation.
 

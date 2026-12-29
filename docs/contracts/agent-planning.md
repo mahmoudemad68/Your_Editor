@@ -125,7 +125,9 @@ A variant is the text of the base prompt plus the rules of its level, and it acc
 level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
 part of the frozen context, so a Conservative or Creative run whose context was frozen before this
 change stops with `PLAN_INVALID` when it is resumed. The same happens to a short-form run whose context
-was frozen with version 1.0.0, which did not know the warnings of the creative memory.
+was frozen with version 1.0.0, which did not know the warnings of the creative memory. A context
+that was frozen under another [sanitation policy](agent-context.md#sanitation-policy) stops every kind
+of run in the same way.
 
 ### Range removal (US-309)
 
@@ -341,7 +343,8 @@ and the safe-zone guides of the editor from the same file.
    message holds the request, the preferences and the preset names. It does not hold the
    transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
    When the reading leads to another ratio than the project remembers, the model gets a
-   [warning](creative-memory.md#deviations) and reads the request once more.
+   [warning](creative-memory.md#deviations) and reads the request once more. The first plan stays
+   when the second reading alone [cannot give one](creative-memory.md#when-the-second-reading-gives-no-plan).
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
@@ -352,7 +355,27 @@ and the safe-zone guides of the editor from the same file.
    timeline. The render proof then binds the file to that timeline.
 
 A resumed run builds the plan again from the stored reading. If a preset changed in the
-meantime the plans differ, and the run stops with `PLAN_INVALID`.
+meantime the plans differ, and the run stops with `PLAN_INVALID`. The optional `warning` of the plan
+says which call gave the reading and why the other one was left out. It changes no step.
+
+### Restart before the plan
+
+A first reading and the reading after a warning can fail in the same way, but they mean different
+things. Each call therefore stores its `purpose`, `reading` or `warning`, in the audit record that is
+written together with the intent, in one transaction. The end of the call is written in one transaction too: outcome,
+failure or receipt, and the checked reply. The purpose cannot change then.
+
+A run that stopped before its plan was stored goes through its calls again, in their order:
+
+- Each recorded call has to match the step by its place, its purpose and the hash of its request. A
+  valid reply is used again, and a failed one counts as failed again. Nothing is asked or charged
+  twice.
+- Only a failed `reading` becomes `reading_validation_failed` in the next message. A failed `warning`
+  has used the call for a repair and leaves the first plan. A failed score is no reading.
+- A recorded stop, such as a refusal of the provider, stops the run again with the same reason.
+- When a call does not match, the run stops with `PLAN_INVALID` and asks nothing. This includes a
+  short-form run whose calls are from before `purpose`: nobody can tell what they were for, so
+  nothing is guessed. Its audit stays readable.
 
 ### Stages
 
