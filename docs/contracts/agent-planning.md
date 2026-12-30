@@ -234,6 +234,9 @@ exact durable receipt, actor, project and render job type, without resubmitting.
 Every second the agent worker also looks for cancelled and failed runs whose render
 has not ended, because the worker of such a run may be lost, and cancels them through the
 same port. A worker without a planner does that too. No render can be admitted for an ended run.
+This cleanup has a loop of its own, so the publisher, which settles expired runs and publishes
+waiting ones, never waits for it. A cancellation that fails does not hold up the ones behind it, and
+its turn comes again until the render has ended.
 
 ### QA88 repair: render cleanup authority and linearization
 
@@ -244,15 +247,16 @@ advances the holder's generation once and authorizes cleanup of that Cancelled
 run. Active, completed and superseded generations do not acquire this authority.
 This lookup and cleanup share the existing five-second cleanup budget.
 
-The internal render cancellation port requires that generation. In a PostgreSQL
-transaction it independently matches the exact run/project, original actor's
-render idempotency receipt, job type/subject and persisted attachment (if already
-acknowledged), and requires Failed/Cancelled state at the same generation.
-Its `SELECT ... FOR UPDATE OF r` is the authorization linearization point. The
-run-row lock is retained through `cancelJob`'s Redis request and queued-job
-transition, so a claim cannot interleave between the check and side effect.
-Terminal runs cannot be reclaimed. Already terminal jobs are no-ops. A missing
-acknowledgement can only reconcile to the exact existing durable receipt; missing
+The internal render cancellation port requires that generation. It independently
+matches the exact run/project, original actor's render idempotency receipt, job
+type/subject and persisted attachment (if already acknowledged), and requires Failed/Cancelled state at the same generation.
+The read of that committed state is the authorization. It stays true during the side
+effect and after it, because a terminal run is never claimed, moved or given a render
+again, so no run or job row is locked while the port waits for Redis. A PostgreSQL
+advisory lock on the run lets one worker at a time ask for the cancellation, and the
+others skip it. One attempt ends after three seconds. It then closes its connection,
+which ends the lock, and writes nothing more to the ledger. Already terminal jobs are
+no-ops. A missing acknowledgement can only reconcile to the exact existing durable receipt; missing
 intent/association never permits enumeration, resubmission or unrelated cleanup.
 No public API/event schema or migration is changed by this repair.
 
@@ -261,9 +265,10 @@ the same render, and asserts A is fenced without calling cleanup. The Linux medi
 proof additionally SIGSTOPs A for over five seconds outside all DB transactions,
 starts B on the same single queued render, resumes A and checks no cancel flag.
 It repeats twice and requires B to complete exactly two effects, valid FFprobe
-output and a matching downloadable export. Separate user-cancel and lock-barrier
-tests retain K07 behavior, unrelated-render isolation and serialization against
-a concurrent terminal claim. These are Coding Agent regressions, not Re-QA.
+output and a matching downloadable export. Separate user-cancel and held-cancellation
+tests retain K07 behavior and unrelated-render isolation, and check that a terminal run
+is refused to a claim, without a wait, while its cancellation is held. These are Coding
+Agent regressions, not Re-QA.
 
 ### QA88 repair: canonical IP admission
 

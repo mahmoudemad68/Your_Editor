@@ -110,6 +110,15 @@ export interface RunLease {
   owner: string;
   generation: number;
 }
+/** An ended run whose render has not ended. The last two place it in the list. */
+export interface AbandonedRender {
+  runId: string;
+  projectId: string;
+  generation: number;
+  jobId: string;
+  createdAt: string;
+}
+export const ABANDONED_RENDERS = 64;
 export interface StepIntent {
   id: string;
   receiptId: string;
@@ -1169,16 +1178,19 @@ export class PostgresAgentRuns implements AgentApi {
     });
   }
   /** The ended runs whose render has not ended. The worker of a run cancels its render itself, unless
-   * that worker was lost first. No render can be admitted for an ended run, so this finds them all. */
-  async abandonedRenders(): Promise<{ runId: string; projectId: string; generation: number }[]> {
+   * that worker was lost first. No render can be admitted for an ended run, so this finds them all:
+   * oldest first, at most ABANDONED_RENDERS at a time, and only those after `last`. */
+  async abandonedRenders(last: AbandonedRender | null = null): Promise<AbandonedRender[]> {
     return (
-      await this.pool.query<{ runId: string; projectId: string; generation: number }>(
-        `SELECT r.id AS "runId",r.project_id AS "projectId",r.generation FROM jobs j
+      await this.pool.query<AbandonedRender>(
+        `SELECT r.id AS "runId",r.project_id AS "projectId",r.generation,j.id AS "jobId",j.created_at::text AS "createdAt" FROM jobs j
         JOIN agent_runs r ON r.project_id=j.subject_id JOIN agent_loop_sessions s ON s.run_id=r.id
         WHERE j.status IN ('Queued','Retrying','Running') AND j.job_type='render.remotion' AND j.subject_kind='project'
         AND r.runtime_driver='controlled-loop-v1' AND r.state IN ('Cancelled','Failed')
         AND j.idempotency_key='render:'||r.project_id::text||':'||r.actor_id::text||':req_'||replace(s.render_receipt_id::text,'-','')
-        ORDER BY j.created_at,j.id LIMIT 64`,
+        AND ($1::bigint IS NULL OR (j.created_at,j.id)>($1::bigint,$2::uuid))
+        ORDER BY j.created_at,j.id LIMIT ${ABANDONED_RENDERS}`,
+        [last?.createdAt ?? null, last?.jobId ?? null],
       )
     ).rows;
   }

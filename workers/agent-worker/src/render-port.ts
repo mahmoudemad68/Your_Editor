@@ -1,7 +1,8 @@
-import type { Pool } from "pg";
-import { instant, jobId, type JobQueue } from "@editagent/domain";
+import type { Pool, PoolClient } from "pg";
+import { instant, type JobQueue } from "@editagent/domain";
 import {
   cancelJob,
+  jobsWithin,
   PostgresJobRepository,
   type RunJobDeps,
   type TransactionSql,
@@ -11,6 +12,7 @@ import { RenderValidationV1Schema } from "@editagent/schemas";
 import {
   AgentError,
   PlanningError,
+  boundedOperation,
   newAgentId,
   type AgentRenderPort,
   type AgentRenderRequest,
@@ -19,12 +21,18 @@ import {
 } from "@editagent/agent-core";
 import { contentHash } from "@editagent/tool-sdk";
 
+/** The longest that one cancellation waits, for the queue and the ledger together. It is less than the
+ * five seconds that an ending run gives its own cleanup. */
+const RENDER_CANCEL_MS = 3000;
+const RENDER_CANCEL_LOCK = 231;
+
 /** What every render port of a run reads and stops in the job ledger. How a render is requested, and
  * how its result is read, differs. */
 export class LedgerRenderPort {
   constructor(
     protected readonly pool: Pool,
     protected readonly queue: JobQueue,
+    private readonly cancelMs = RENDER_CANCEL_MS,
   ) {}
   /** The agent worker requests and stops jobs. It never runs one of these. */
   protected deps(): RunJobDeps {
@@ -87,38 +95,70 @@ export class LedgerRenderPort {
     generation: number,
   ): Promise<void> {
     if (!Number.isSafeInteger(generation) || generation < 0) throw new AgentError("fenced");
+    const signal = AbortSignal.timeout(this.cancelMs),
+      db = await this.pool.connect();
+    let reusable = false;
+    // The queue trip leaves this connection idle, and nothing else listens for its loss meanwhile. The
+    // next statement on it fails, and the next pass repeats the cancellation.
+    const lost = () => undefined;
+    db.on("error", lost);
+    try {
+      await boundedOperation(
+        () => this.cancelOnce(db, runId, project, id, generation, signal),
+        signal,
+      );
+      reusable = true;
+    } finally {
+      // A connection that may still work for a stopped attempt is closed. That also ends its lock.
+      if (reusable) db.off("error", lost);
+      db.release(!reusable);
+    }
+  }
+  private async cancelOnce(
+    db: PoolClient,
+    runId: string,
+    project: string,
+    id: string | null,
+    generation: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    // One worker at a time asks for the cancellation, and the others go on with their work. This lock
+    // of the session stops no statement on the run or on the job, unlike a lock of their rows.
+    const lock = [runId, RENDER_CANCEL_LOCK];
+    const { rows } = await db.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtextextended($1,$2)) AS locked",
+      lock,
+    );
+    if (!rows[0]!.locked) return;
+    signal.throwIfAborted();
     // A render may be accepted before its acknowledgement is persisted. Match
     // the exact durable receipt, actor and project; never enumerate or resubmit.
-    // The locked, terminal generation is the cancellation linearization point.
-    // Hold the same run-row lock through the queue side effect: claim/recovery
-    // cannot pass between authorization and cancelJob. Terminal runs cannot be
-    // claimed again. Completed/failed/cancelled jobs are already settled.
-    const db = await this.pool.connect();
-    try {
-      await db.query("BEGIN");
-      const bound = await db.query<{ id: string; status: string }>(
-        `SELECT j.id,j.status FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
+    // The committed terminal state at this generation is the authority. It is
+    // final: a terminal run is never claimed, moved or given a render again, so
+    // what is read here still holds during the queue side effect and after it.
+    // Completed/failed/cancelled jobs are already settled.
+    const bound = await db.query<{ id: string; status: string }>(
+      `SELECT j.id,j.status FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
       JOIN jobs j ON j.idempotency_key='render:'||r.project_id::text||':'||r.actor_id::text||':req_'||replace(s.render_receipt_id::text,'-','')
       WHERE r.id=$1 AND r.project_id=$2 AND r.runtime_driver='controlled-loop-v1'
       AND r.state IN ('Cancelled','Failed') AND r.generation=$4
       AND ($3::uuid IS NULL OR j.id=$3) AND (s.render_job_id IS NULL OR s.render_job_id=j.id)
-      AND j.subject_kind='project' AND j.subject_id=$2 AND j.job_type='render.remotion'
-      FOR UPDATE OF r`,
-        [runId, project, id, generation],
+      AND j.subject_kind='project' AND j.subject_id=$2 AND j.job_type='render.remotion'`,
+      [runId, project, id, generation],
+    );
+    if (bound.rowCount === 0 && id !== null) throw new AgentError("not_found");
+    signal.throwIfAborted();
+    if (
+      bound.rowCount === 1 &&
+      !["Completed", "Failed", "Cancelled"].includes(bound.rows[0]!.status)
+    )
+      await cancelJob(
+        { jobs: jobsWithin(db), queue: this.queue, now: this.deps().now },
+        bound.rows[0]!.id,
+        signal,
       );
-      if (bound.rowCount === 0 && id !== null) throw new AgentError("not_found");
-      if (
-        bound.rowCount === 1 &&
-        !["Completed", "Failed", "Cancelled"].includes(bound.rows[0]!.status)
-      )
-        await cancelJob(this.deps(), jobId(bound.rows[0]!.id));
-      await db.query("COMMIT");
-    } catch (error) {
-      await db.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      db.release();
-    }
+    signal.throwIfAborted();
+    await db.query("SELECT pg_advisory_unlock(hashtextextended($1,$2))", lock);
   }
 }
 /** Isolated runner's existing authenticated API boundary. No model receives a

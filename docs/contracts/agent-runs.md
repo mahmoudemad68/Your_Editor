@@ -113,7 +113,8 @@ One worker process publishes the pending runs and handles up to four of them at 
 until it ends, including the time that it waits for its render. The value is a constant, not
 an environment setting. `checkedRunConcurrency` refuses to start a consumer whose PostgreSQL
 pool is smaller than twice the concurrency plus two, because a run that asks for its render
-can hold two connections. The isolated qualification runner handles one run at a time.
+can hold two connections. The cleanup of abandoned renders needs one more. The isolated
+qualification runner handles one run at a time.
 
 Runs of one timeline are handled one after the other, oldest first. A later one is published
 only when every earlier one has ended, because its edit would make the earlier render fail

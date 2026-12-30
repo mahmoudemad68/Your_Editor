@@ -413,6 +413,8 @@ export interface AgentRenderPort {
   ): Promise<
     { status: "pending" } | { status: "failed" } | { status: "completed"; proof: AgentRenderProof }
   >;
+  /** Cancels the render of an ended run within a limit of its own. It may return while another worker is
+   * at the same cancellation; the cleanup of the consumer repeats one that did not succeed. */
   cancel(runId: string, projectId: string, jobId: string | null, generation: number): Promise<void>;
 }
 export function validateRenderProof(

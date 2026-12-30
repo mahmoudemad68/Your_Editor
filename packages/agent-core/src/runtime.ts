@@ -16,7 +16,13 @@ import {
   checkedRunConcurrency,
 } from "./contracts.js";
 import type { AgentRenderPort } from "./planning.js";
-import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
+import {
+  ABANDONED_RENDERS,
+  PostgresAgentRuns,
+  newAgentId,
+  type AbandonedRender,
+  type RunLease,
+} from "./postgres.js";
 
 /** Drives every run of a worker without a planner, and the runs that ask for none. No model, prompt,
  * scripted plan, tool input or executable module is accepted by the production admission API. */
@@ -128,7 +134,8 @@ export async function recordStyleDecision(
   }
 }
 
-/** Cancels the render of an ended run. It checks the generation and the state of the run itself. Both
+/** Cancels the render of an ended run. It checks the generation and the state of the run itself, ends
+ * within a limit of its own, and returns at once when another worker is at the same render. Both
  * compositions of the agent worker pass one; a consumer without it leaves such renders alone. */
 export type RenderCleanup = Pick<AgentRenderPort, "cancel">;
 const RENDER_CLEANUP_MS = 1000;
@@ -214,8 +221,9 @@ async function recordFinishedRun(runs: PostgresAgentRuns, id: string): Promise<v
     /* The ledger still has the receipts. */
   }
 }
-/** One publisher and `concurrency` deliveries side by side. A run can wait 15 minutes for its
- * render, and the 120-second deadline of a queued run passes meanwhile. */
+/** One publisher, one cleanup and `concurrency` deliveries side by side. A run can wait 15 minutes for
+ * its render, and the 120-second deadline of a queued run passes meanwhile. The cleanup waits for the
+ * queue, so the publisher, which settles expired runs, must not wait for the cleanup. */
 async function consumeRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
@@ -225,9 +233,8 @@ async function consumeRuns(
   concurrency = AGENT_RUN_CONCURRENCY,
   render?: RenderCleanup,
 ): Promise<void> {
-  checkedRunConcurrency(concurrency, runs.pool.options.max);
+  checkedRunConcurrency(concurrency, runs.pool.options.max, render !== undefined);
   const jobs = new PostgresJobRepository(runs.pool);
-  let cleanupAt = 0;
   const publish = async () => {
     for (const id of await runs.unheldIds()) {
       if (signal.aborted) return;
@@ -237,13 +244,19 @@ async function consumeRuns(
       if (signal.aborted) return;
       await publishAgentRun(runs, queue, id);
     }
-    // A run that was cancelled or expired after its worker was lost has nobody else for this.
-    if (!render || Date.now() < cleanupAt) return;
-    for (const { runId, projectId, generation } of await runs.abandonedRenders()) {
+  };
+  // A run that was cancelled or expired after its worker was lost has nobody else for this. A render
+  // that fails here does not hold up the ones behind it: the next pass goes on after it, and it has its
+  // turn again when the end of the list is reached.
+  let last: AbandonedRender | null = null;
+  const clean = async (port: RenderCleanup) => {
+    const abandoned = await runs.abandonedRenders(last);
+    for (const next of abandoned) {
       if (signal.aborted) return;
-      await render.cancel(runId, projectId, null, generation);
+      last = next;
+      await port.cancel(next.runId, next.projectId, null, next.generation);
     }
-    cleanupAt = Date.now() + RENDER_CLEANUP_MS;
+    if (abandoned.length < ABANDONED_RENDERS) last = null;
   };
   const deliver = () =>
     runNextJob(
@@ -273,10 +286,10 @@ async function consumeRuns(
       AGENT_QUEUE,
       { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
     );
-  const repeat = async (work: () => Promise<"idle" | "done" | void>) => {
+  const repeat = async (work: () => Promise<"idle" | "done" | void>, idleMs = 200) => {
     while (!signal.aborted) {
       try {
-        if ((await work()) !== "done") await pause(signal, 200);
+        if ((await work()) !== "done") await pause(signal, idleMs);
       } catch {
         if (!signal.aborted) {
           onError();
@@ -287,6 +300,7 @@ async function consumeRuns(
   };
   await Promise.all([
     repeat(publish),
+    ...(render ? [repeat(() => clean(render), RENDER_CLEANUP_MS)] : []),
     ...Array.from({ length: concurrency }, () => repeat(deliver)),
   ]);
 }

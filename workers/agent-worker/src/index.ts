@@ -38,8 +38,8 @@ export async function main(): Promise<void> {
   const logger = createServiceLogger("agent-worker");
   const pool = new Pool({
     connectionString: config.databaseUrl,
-    // The least that AGENT_RUN_CONCURRENCY needs; see checkedRunConcurrency.
-    max: 10,
+    // The least that AGENT_RUN_CONCURRENCY and the render cleanup need; see checkedRunConcurrency.
+    max: 11,
     connectionTimeoutMillis: 1000,
     // A planner reads whole transcripts and timelines.
     query_timeout: enabled ? 5000 : 2000,
@@ -48,6 +48,8 @@ export async function main(): Promise<void> {
     logger.error({ errorCode: "postgres_connection_lost" }, "postgres.pool.disconnected"),
   );
   const queue = new BullMqJobQueue(config.redisUrl),
+    // Renders are offered and cancelled again until that is done, so no request waits for a lost Redis.
+    renders = new BullMqJobQueue(config.redisUrl, { commandTimeoutMs: 1000 }),
     stop = new AbortController();
   const health = startHealthServer(WORKER_HEALTH_PORT, {
     ready: async () => {
@@ -70,7 +72,7 @@ export async function main(): Promise<void> {
           pool,
           queue,
           modelForRun: async () => plannerModel(enabled.planner, () => enabled.key),
-          render: new QueueTimelineRenderPort(pool, queue, enabled.renderVersion),
+          render: new QueueTimelineRenderPort(pool, renders, enabled.renderVersion),
           permit: enabled.planner.permit,
           logger,
         },
@@ -83,7 +85,7 @@ export async function main(): Promise<void> {
         stop.signal,
         onError,
         // It starts no render. It cancels those of runs that an earlier planner left behind.
-        new LedgerRenderPort(pool, queue),
+        new LedgerRenderPort(pool, renders),
       );
   let closing = false;
   const close = async () => {
@@ -91,7 +93,7 @@ export async function main(): Promise<void> {
     closing = true;
     stop.abort();
     health.close();
-    await queue.close(true);
+    await Promise.all([queue.close(true), renders.close(true)]);
     await consuming;
     await pool.end();
     await stopTelemetry();

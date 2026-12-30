@@ -32,6 +32,7 @@ const { Pool } = require("pg");
 const {
   PostgresAgentRuns,
   configuredPlanner,
+  consumeAgentRuns,
   createControlledReplayPermit,
   offlinePlanner,
   plannerModel,
@@ -47,7 +48,12 @@ const {
   renderDimensions,
   userId,
 } = require("@editagent/domain");
-const { BullMqJobQueue } = require("@editagent/job-queue");
+const {
+  BullMqJobQueue,
+  PostgresJobRepository,
+  enqueueJob,
+  timelineRenderJob,
+} = require("@editagent/job-queue");
 const { AgentAuditPageSchema, AgentExportSchema, AgentRunSchema } = require("@editagent/schemas");
 const { createServiceLogger, parsePlannerSettings } = require("@editagent/shared");
 const { contentHash } = require("@editagent/tool-sdk");
@@ -62,7 +68,7 @@ const {
   highlightModel,
   highlightTranscript,
 } = require("./dist/fixtures/highlight-run.test.js");
-const { createDatabasePool, migrateDatabase } = require("./dist/infrastructure/database-pool.js");
+const { migrateDatabase } = require("./dist/infrastructure/database-pool.js");
 const { JwtSessionTokens } = require("./dist/infrastructure/jwt-session-tokens.js");
 const {
   PostgresRefreshSessionRepository,
@@ -71,6 +77,7 @@ const {
   PostgresProjectRepository,
 } = require("./dist/infrastructure/postgres-project-repository.js");
 const { consumeControlledWorker } = worker("./dist/controlled.js");
+const { LedgerRenderPort } = worker("./dist/render-port.js");
 const { QueueTimelineRenderPort } = worker("./dist/render-queue-port.js");
 
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
@@ -146,7 +153,7 @@ before(async () => {
     databaseStatementTimeoutMs: 8_000,
   };
   await migrateDatabase(config);
-  pool = createDatabasePool(config);
+  pool = workerPool();
   const redis = new URL(process.env.REDIS_URL);
   redis.pathname = "/11";
   redisUrl = redis.href;
@@ -177,6 +184,14 @@ after(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
+/** The connections that the agent worker opens. */
+const workerPool = () =>
+  new Pool({
+    connectionString: config.databaseUrl,
+    max: 11,
+    connectionTimeoutMillis: 1000,
+    query_timeout: 5000,
+  });
 async function withRedis(work) {
   const { Redis } = queueRequire("ioredis");
   const client = new Redis(redisUrl);
@@ -722,6 +737,206 @@ test("a run that is cancelled after its worker was lost leaves no render to run"
     const { rows, published } = await rendersOf(p);
     assert.deepEqual([rows.map((row) => row.id), published], [[render], []]);
   }
+});
+
+/** The shipped worker without a planner, with connections of its own. `request` stands before each
+ * cancellation that it asks the queue for, and `cancelMs` replaces the limit of one attempt. */
+function replica(request, cancelMs) {
+  const own = workerPool(),
+    messages = new BullMqJobQueue(redisUrl),
+    renders = new BullMqJobQueue(redisUrl, { commandTimeoutMs: 1000 }),
+    stop = new AbortController();
+  const send = renders.requestCancel.bind(renders);
+  renders.requestCancel = async (id) => {
+    await request(id);
+    await send(id);
+  };
+  let errors = 0;
+  const running = consumeAgentRuns(
+    new PostgresAgentRuns(own),
+    messages,
+    stop.signal,
+    () => (errors += 1),
+    new LedgerRenderPort(own, renders, cancelMs),
+  );
+  return {
+    errors: () => errors,
+    async stop() {
+      stop.abort();
+      await Promise.all([messages.close(true), renders.close(true)]);
+      await running;
+      await own.end();
+    },
+  };
+}
+/** A render that a creator asks the API for: the same job, and no run has it. */
+async function renderOfCreator(p) {
+  const id = newId();
+  await enqueueJob(
+    { jobs: new PostgresJobRepository(pool), queue, now },
+    timelineRenderJob({
+      id,
+      actor: OWNER,
+      timeline: Timeline.restore(p.snapshot),
+      requestId: `req_${randomBytes(16).toString("hex")}`,
+      profile: "final",
+      renderVersion: RENDER_VERSION,
+    }),
+  );
+  return id;
+}
+const jobStatus = async (id) =>
+  (await pool.query("SELECT status FROM jobs WHERE id=$1", [id])).rows[0].status;
+/** Ended runs with their renders still open, and next to them the renders that nobody may cancel: that
+ * of a run which another worker has, and those of a creator in the same project and in another one. */
+async function abandonedAmongOthers(t, count = 1) {
+  const runs = [];
+  while (runs.length <= count) {
+    const run = await lostBeforePublication(t);
+    // No later worker takes it.
+    await pool.query(
+      "UPDATE agent_runs SET lease_until=clock_timestamp()+interval '10 minutes' WHERE id=$1",
+      [run.id],
+    );
+    runs.push(run);
+  }
+  const [live, ...ended] = runs;
+  for (const { cancel } of ended) assert.equal((await cancel()).status, 201);
+  const others = [
+    live.render,
+    await renderOfCreator(ended[0].p),
+    await renderOfCreator(await project()),
+  ];
+  return {
+    live,
+    ended,
+    async othersUntouched() {
+      for (const id of others) {
+        assert.equal(await jobStatus(id), "Queued");
+        assert.equal(await queue.isCancelRequested(id), false);
+      }
+    },
+  };
+}
+
+test("render cancellations that get no answer hold up no other run on any replica", async (t) => {
+  const { live, ended: abandoned, othersUntouched } = await abandonedAmongOthers(t, 2);
+  const renders = abandoned.map(({ render }) => render).sort();
+  const gate = signalled(),
+    requests = [];
+  const hold = async (id) => {
+    requests.push(id);
+    await gate.promise;
+  };
+  const replicas = [replica(hold, 8000), replica(hold, 8000)],
+    errors = () => replicas.map((each) => each.errors());
+  try {
+    // Each replica is held by a render of its own.
+    await eventually(() => requests.length === 2, "a replica did not ask for a cancellation");
+    assert.deepEqual([...requests].sort(), renders);
+    const runs = new PostgresAgentRuns(pool);
+    // One run waits for the unfinished run of its timeline until its own deadline, which only the
+    // publisher sees. The other one can start at once.
+    const { rows } = await pool.query(
+      "SELECT state_sha256 AS sha256 FROM editing_timelines WHERE id=$1",
+      [live.p.timelineId],
+    );
+    const expired = await runs.start(OWNER, live.p.id, asking({ ...live.p, ...rows[0] }), newId());
+    await pool.query("UPDATE agent_runs SET deadline_at_ms=created_at_ms WHERE id=$1", [
+      expired.id,
+    ]);
+    const p = await project();
+    const fresh = await runs.start(OWNER, p.id, asking(p), newId());
+    const settled = async () => (await runs.get(OWNER, live.p.id, expired.id)).stopReason;
+    await eventually(async () => (await settled()) !== null, "the expired run was not settled");
+    assert.equal(await settled(), "DEADLINE_EXCEEDED");
+    assert.equal((await ended(fresh.id)).stop_reason, "PLANNER_NOT_CONFIGURED");
+    // Both cancellations still wait: an attempt that ends without an answer is an error.
+    assert.deepEqual([requests.length, errors()], [2, [0, 0]]);
+
+    // The attempts end, later ones ask again, and an answer lets them finish.
+    await eventually(() => requests.length > 2, "no cancellation was repeated");
+    for (const render of renders) assert.equal(await jobStatus(render), "Queued");
+    gate.done();
+    for (const render of renders)
+      await eventually(
+        async () => (await jobStatus(render)) === "Cancelled",
+        "a render was not cancelled",
+      );
+  } finally {
+    gate.done();
+    await Promise.all(replicas.map((each) => each.stop()));
+  }
+  assert.ok(errors().some((count) => count > 0));
+  assert.deepEqual([...new Set(requests)].sort(), renders);
+  for (const { p, render } of abandoned)
+    assert.equal((await rendersOf(p)).published.includes(render), false);
+  await othersUntouched();
+});
+
+test("two replicas cancel an abandoned render once, and lock no run meanwhile", async (t) => {
+  const {
+    ended: [abandoned],
+    othersUntouched,
+  } = await abandonedAmongOthers(t);
+  const gate = signalled(),
+    requests = [];
+  const hold = async (id) => {
+    requests.push(id);
+    await gate.promise;
+  };
+  const replicas = [replica(hold), replica(hold)];
+  try {
+    await eventually(() => requests.length === 1, "no replica asked for the cancellation");
+    // Long enough for the other replica to look, and shorter than the limit of one attempt.
+    await delay(1300);
+    // The row of the ended run is free, and the run still cannot be taken again.
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await db.query("SELECT id FROM agent_runs WHERE id=$1 FOR UPDATE NOWAIT", [abandoned.id]);
+    } finally {
+      await db.query("ROLLBACK");
+      db.release();
+    }
+    assert.equal(await new PostgresAgentRuns(pool, planner.permit).claim(abandoned.id), null);
+    assert.equal(requests.length, 1);
+    gate.done();
+    await eventually(
+      async () => (await jobStatus(abandoned.render)) === "Cancelled",
+      "the render was not cancelled",
+    );
+    await delay(2500);
+  } finally {
+    gate.done();
+    await Promise.all(replicas.map((each) => each.stop()));
+  }
+  assert.deepEqual([requests, replicas.map((each) => each.errors())], [[abandoned.render], [0, 0]]);
+  await othersUntouched();
+});
+
+test("the cancellation port refuses a run that is not ended, and what is not the render of the run", async (t) => {
+  const {
+    live,
+    ended: [abandoned],
+    othersUntouched,
+  } = await abandonedAmongOthers(t);
+  const port = new LedgerRenderPort(pool, queue);
+  const generation = async (id) =>
+    (await pool.query("SELECT generation FROM agent_runs WHERE id=$1", [id])).rows[0].generation;
+  const last = await generation(abandoned.id);
+  for (const input of [
+    [live.id, live.p.id, live.render, await generation(live.id)],
+    [abandoned.id, abandoned.p.id, abandoned.render, last - 1],
+    [abandoned.id, live.p.id, abandoned.render, last],
+    [abandoned.id, abandoned.p.id, live.render, last],
+  ])
+    await assert.rejects(port.cancel(...input), { code: "not_found" });
+  assert.equal(await jobStatus(abandoned.render), "Queued");
+  assert.equal(await queue.isCancelRequested(abandoned.render), false);
+  await port.cancel(abandoned.id, abandoned.p.id, abandoned.render, last);
+  assert.equal(await jobStatus(abandoned.render), "Cancelled");
+  await othersUntouched();
 });
 
 /** Everything that this test left behind, as text: logs, spans, metrics, every table and Redis. */
