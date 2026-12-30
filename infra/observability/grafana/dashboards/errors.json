@@ -332,7 +332,7 @@
       "id": 6,
       "type": "table",
       "title": "Failed traces",
-      "description": "Spans that recorded an error. Open a trace to see the exception and the path from the request to the job. Messages are left out on purpose; find them in the logs by correlation.id.",
+      "description": "Spans that recorded an error. Open a trace to see the exception and the path from the request to the job. Messages are left out on purpose; find them in the logs through the request.id of the first span.",
       "datasource": {
         "type": "tempo",
         "uid": "tempo"

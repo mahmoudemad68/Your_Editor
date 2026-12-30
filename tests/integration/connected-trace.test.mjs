@@ -1,8 +1,8 @@
 /**
  * US-608 AC1: one trace runs from an API request to every worker job that follows from it.
  *
- * The HTTP application, admission, publication, job lifecycle, envelope code and both consumers
- * are the real ones. PostgreSQL and Redis are in memory (see memory-ledger.mjs) and spans go to
+ * The HTTP application with its default trust, request authentication, run and render admission,
+ * publication, job lifecycle, envelope code and both consumers are the real ones. PostgreSQL and Redis are in memory (see memory-ledger.mjs) and spans go to
  * an in-memory exporter, so the test needs no service. The Python consumer runs as its own
  * process. The SQL itself runs in the integration tests of each package.
  */
@@ -16,12 +16,17 @@ import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { AuthenticatedTimelineRenderPort } from "../../workers/agent-worker/dist/render-port.js";
+import { silenceTimeline } from "../../apps/api/dist/fixtures/silence-timeline.js";
+import { GetMediaDetails } from "../../apps/api/dist/application/media-details.js";
+import { TimelineEditor } from "../../apps/api/dist/application/timeline-editor.js";
+import { TimelineExports } from "../../apps/api/dist/application/timeline-exports.js";
 import { InMemoryMediaAssetRepository } from "../../apps/api/dist/application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "../../apps/api/dist/application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "../../apps/api/dist/application/memory-object-storage.js";
 import { createApiApplication } from "../../apps/api/dist/create-api-application.js";
+import { JwtSessionTokens } from "../../apps/api/dist/infrastructure/jwt-session-tokens.js";
+import { PostgresTimelineRenders } from "../../apps/api/dist/infrastructure/postgres-timeline-renders.js";
 import { PostgresUploadPublication } from "../../apps/api/dist/infrastructure/postgres-upload-publication.js";
-import { bindActor } from "../../apps/api/dist/presentation/actor.js";
 import {
   PostgresAgentRuns,
   consumeControlledAgentRuns,
@@ -34,7 +39,6 @@ import {
   mediaAssetId,
   mediaStorageKey,
   Project,
-  projectId,
   userId,
 } from "../../packages/domain/dist/index.js";
 import {
@@ -49,8 +53,10 @@ import { insertedRow, memoryLedger } from "./support/memory-ledger.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const id = (n) => `018f6b6e-7c3a-7000-8000-${String(n).padStart(12, "0")}`;
 const OWNER = userId(id(1));
-const PROJECT = projectId(id(10));
-const TIMELINE = id(30);
+/** The timeline of the run. Its project is the project of every test here. */
+const { timeline: TIMELINE, stateSha256: TIMELINE_SHA256 } = silenceTimeline();
+const PROJECT = TIMELINE.projectId;
+const RENDER_PATH = `/projects/${PROJECT}/timelines/${TIMELINE.id}/render`;
 const FOREIGN_TRACE = "00-11111111111111111111111111111111-2222222222222222-01";
 const quiet = () => createServiceLogger("api", new Writable({ write: (_c, _e, done) => done() }));
 let sequence = 0;
@@ -73,31 +79,62 @@ function jobDeps(ledger, run = async () => undefined) {
   };
 }
 
+const tokens = new JwtSessionTokens("connected-trace-test-secret-of-32-characters");
+/** The headers of a signed-in browser, which are also those that the agent worker is given. */
+async function signIn(actor = OWNER) {
+  const { token } = await tokens.issueAccess(actor, newId(), BigInt(Date.now()));
+  return { cookie: `editagent_access=${token}; editagent_csrf=csrf`, "x-editagent-csrf": "csrf" };
+}
+
+/** The application as main.ts composes it. No option about traces is set. */
 async function serve(t, composition) {
   const projects = new InMemoryProjectRepository();
   await projects.save(Project.create(PROJECT, "Private name", OWNER, instant(1n)), null);
-  const app = await createApiApplication(
-    {
-      projects,
-      clock: { now: () => instant(BigInt(Date.now())) },
-      ids: { next: () => PROJECT },
-      media: new InMemoryMediaAssetRepository(),
-      objects: new MemoryObjectStorage(),
-      mediaIds: { next: () => mediaAssetId(newId()) },
-      presignTtlSeconds: 60,
-      logger: quiet(),
-      ...composition,
+  const app = await createApiApplication({
+    projects,
+    clock: { now: () => instant(BigInt(Date.now())) },
+    ids: { next: () => PROJECT },
+    media: new InMemoryMediaAssetRepository(),
+    objects: new MemoryObjectStorage(),
+    mediaIds: { next: () => mediaAssetId(newId()) },
+    presignTtlSeconds: 60,
+    logger: quiet(),
+    auth: {
+      tokens,
+      sessions: { isSessionLive: async () => true, writeWhileLive: async () => true },
+      now: () => BigInt(Date.now()),
+      cookieSecure: false,
+      trustedOrigins: [],
+      trustedProxies: [],
     },
-    (use) =>
-      use((request, _response, next) => {
-        bindActor(request, OWNER);
-        next();
-      }),
-  );
+    ...composition,
+  });
   await app.listen(0, "127.0.0.1");
   t.after(() => app.close());
   return `http://127.0.0.1:${app.getHttpServer().address().port}`;
 }
+
+/** Render admission as main.ts composes it, on the timeline above. */
+async function renderAdmission(pool, deps) {
+  const projects = new InMemoryProjectRepository();
+  await projects.save(Project.create(PROJECT, "Private name", OWNER, instant(1n)), null);
+  const editor = new TimelineEditor(
+    projects,
+    new GetMediaDetails(projects, new InMemoryMediaAssetRepository()),
+    { load: async () => ({ timeline: TIMELINE, stateSha256: TIMELINE_SHA256 }) },
+    {},
+    { now: deps.now },
+    newId,
+  );
+  const renders = new PostgresTimelineRenders(pool, deps, "d".repeat(64));
+  return new TimelineExports(projects, editor, renders, new MemoryObjectStorage(), async () => ({
+    url: "",
+  }));
+}
+/** The statement of the render producer that locks the timeline and its project. */
+const admitsRender = (sql) => sql.includes("FROM editing_timelines t JOIN projects p");
+/** The statement that finds the traces of the runs that wait for a render. */
+const readsRenderTraces = (sql) => sql.startsWith("SELECT r.trace_parent FROM agent_runs r");
 
 const spanId = (span) => span.spanContext().spanId;
 /** Every span is in one trace, and every parent except the root's is one of them. */
@@ -150,8 +187,13 @@ test("one agent run is one connected trace from the API request to every worker 
     }
     if (sql.startsWith("SELECT project_id,correlation_id,trace_parent FROM agent_runs"))
       return [run];
+    if (readsRenderTraces(sql)) {
+      assert.deepEqual(values, [PROJECT, OWNER]);
+      return run.state === "Rendering" ? [{ trace_parent: run.trace_parent }] : [];
+    }
     // The admission check of the render port.
     if (sql.includes("s.render_outcome='running'")) return [{ id: run.id }];
+    if (admitsRender(sql)) return [{ id: TIMELINE.id }];
     // finishedUsage
     if (sql.includes("AS receipts"))
       return [
@@ -169,29 +211,12 @@ test("one agent run is one connected trace from the API request to every worker 
   const deps = jobDeps(ledger);
   const origin = await serve(t, {
     agentRuns: runs,
-    // Only the agent worker calls this API, so it continues the worker's trace.
-    trustTraceparent: true,
-    timelineExports: {
-      async start(_actor, project, timeline, _hash, requestId) {
-        const job = await enqueueJob(deps, {
-          id: newId(),
-          queueName: "render-remotion-v1",
-          jobType: "render.remotion",
-          idempotencyKey: `render:${requestId}`,
-          payload: { timeline },
-          subject: { kind: "project", projectId: project },
-          timeoutMs: 1000,
-          maxAttempts: 1,
-          backoffBaseMs: 10,
-        });
-        return { jobId: job.jobId, status: "Queued" };
-      },
-    },
+    timelineExports: await renderAdmission(ledger.pool, deps),
   });
 
   const response = await fetch(`${origin}/projects/${PROJECT}/agent-runs`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { ...(await signIn()), "content-type": "application/json" },
     body: JSON.stringify({ idempotencyKey: "connected-trace-0001" }),
   });
   assert.equal(response.status, 201, await response.clone().text());
@@ -203,7 +228,7 @@ test("one agent run is one connected trace from the API request to every worker 
     ledger.pool,
     ledger.queue,
     origin,
-    async () => ({}),
+    signIn,
     permit,
   );
   const stop = new AbortController();
@@ -225,14 +250,9 @@ test("one agent run is one connected trace from the API request to every worker 
         maxAttempts: 1,
         backoffBaseMs: 10,
       });
+      run.state = "Rendering";
       await port.start(
-        {
-          runId,
-          projectId: PROJECT,
-          actorId: OWNER,
-          receiptId: newId(),
-          timeline: { id: TIMELINE, projectId: PROJECT, toSnapshot: () => ({}) },
-        },
+        { runId, projectId: PROJECT, actorId: OWNER, receiptId: newId(), timeline: TIMELINE },
         signal,
       );
       run.state = "Completed";
@@ -276,6 +296,104 @@ test("one agent run is one connected trace from the API request to every worker 
   assert.equal(metrics.includes(PROJECT), false);
 });
 
+const RUN_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
+const RUN_SPAN = "00f067aa0ba902b7";
+
+/** An API with one agent run in RUN_TRACE that waits for its render, unless `traces` says else. */
+async function serveRenders(t, traces = async () => [`00-${RUN_TRACE}-aaaaaaaaaaaaaaaa-01`]) {
+  const lookups = [];
+  const ledger = memoryLedger((sql) => (admitsRender(sql) ? [{ id: TIMELINE.id }] : []));
+  const origin = await serve(t, {
+    agentRuns: {
+      renderTraceParents: async (...caller) => {
+        lookups.push(caller);
+        return traces();
+      },
+    },
+    timelineExports: await renderAdmission(ledger.pool, jobDeps(ledger)),
+  });
+  const render = async (headers, path = RENDER_PATH) => {
+    telemetry.reset();
+    lookups.length = 0;
+    const response = await fetch(origin + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({
+        stateSha256: TIMELINE_SHA256,
+        requestId: `req_${newId().replaceAll("-", "")}`,
+      }),
+    });
+    await response.text();
+    const server = telemetry.spans().filter((span) => span.kind === 1);
+    assert.equal(server.length, 1);
+    return { status: response.status, span: server[0], lookups: [...lookups] };
+  };
+  return { ledger, render };
+}
+const isNewRoot = (span) => {
+  assert.equal(span.parentSpanContext, undefined);
+  assert.notEqual(span.spanContext().traceId, RUN_TRACE);
+  assert.equal(FOREIGN_TRACE.includes(span.spanContext().traceId), false);
+};
+
+test("only the render request of a waiting agent run may name its parent span", async (t) => {
+  const { render, ledger } = await serveRenders(t);
+  const traceparent = `00-${RUN_TRACE}-${RUN_SPAN}-01`;
+  const own = await render({ ...(await signIn()), traceparent });
+  assert.equal(own.status, 201);
+  assert.deepEqual(own.lookups, [[OWNER, PROJECT]]);
+  assert.equal(own.span.spanContext().traceId, RUN_TRACE);
+  assert.equal(own.span.parentSpanContext.spanId, RUN_SPAN);
+
+  // A signed-in member who sends a trace that is not the one of the run.
+  const forged = await render({
+    ...(await signIn()),
+    traceparent: FOREIGN_TRACE,
+    tracestate: "vendor=forged",
+  });
+  assert.equal(forged.status, 201);
+  isNewRoot(forged.span);
+  assert.equal(forged.span.spanContext().traceState, undefined);
+  // The context changes no outcome: both renders were admitted.
+  assert.equal(ledger.jobs.size, 2);
+
+  // Without a session or a CSRF token the right trace is refused as well, and nothing is read.
+  const { "x-editagent-csrf": _csrf, ...withoutCsrf } = await signIn();
+  for (const [headers, status] of [
+    [{ traceparent }, 401],
+    [{ authorization: "Bearer forged", traceparent }, 401],
+    [{ ...withoutCsrf, traceparent }, 403],
+  ]) {
+    const refused = await render(headers);
+    assert.equal(refused.status, status);
+    assert.deepEqual(refused.lookups, []);
+    isNewRoot(refused.span);
+  }
+  // Nor does any other route look at the header.
+  const other = await render({ ...(await signIn()), traceparent }, `/projects/${PROJECT}/other`);
+  assert.deepEqual(other.lookups, []);
+  isNewRoot(other.span);
+  assert.equal(ledger.jobs.size, 2);
+});
+
+test("a render without a waiting run, or with a failed lookup, is admitted in a new trace", async (t) => {
+  for (const traces of [
+    async () => [],
+    async () => {
+      throw new Error("database is gone");
+    },
+  ]) {
+    const { render } = await serveRenders(t, traces);
+    const result = await render({
+      ...(await signIn()),
+      traceparent: `00-${RUN_TRACE}-${RUN_SPAN}-01`,
+    });
+    assert.equal(result.status, 201);
+    assert.equal(result.lookups.length, 1);
+    isNewRoot(result.span);
+  }
+});
+
 test("an upload is one connected trace through the media jobs to the Python analysis", async (t) => {
   const ASSET = mediaAssetId(id(20));
   const outbox = [];
@@ -316,7 +434,11 @@ test("an upload is one connected trace through the media jobs to the Python anal
   });
   const response = await fetch(`${origin}/projects/${PROJECT}/uploads/complete`, {
     method: "POST",
-    headers: { "content-type": "application/json", traceparent: FOREIGN_TRACE },
+    headers: {
+      ...(await signIn()),
+      "content-type": "application/json",
+      traceparent: FOREIGN_TRACE,
+    },
     body: JSON.stringify({
       filename: "holiday.mp4",
       mimeType: "video/mp4",

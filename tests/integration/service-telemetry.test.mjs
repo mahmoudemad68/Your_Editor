@@ -190,6 +190,33 @@ test("a request is recorded by its route pattern, without the URL", async (t) =>
   );
 });
 
+test("an inbound request id is echoed and logged, and never exported", async (t) => {
+  const lines = [];
+  const logger = createServiceLogger(
+    "api",
+    new Writable({
+      write(chunk, _encoding, done) {
+        lines.push(JSON.parse(chunk.toString()));
+        done();
+      },
+    }),
+  );
+  const origin = await serve(t, { logger });
+  const inbound = "SECRET-holiday.mp4";
+  const response = await fetch(`${origin}/projects/${PROJECT}/media`, {
+    headers: { "x-request-id": inbound },
+  });
+  assert.equal(response.headers.get("x-request-id"), inbound);
+  const [span] = telemetry.spans();
+  assert.equal(recorded([span]).includes("SECRET"), false);
+  assert.equal((await telemetry.metricsText()).includes("SECRET"), false);
+  assert.equal("correlation.id" in span.attributes, false);
+  // The server's own id leads from the span to the log lines of the request.
+  assert.match(span.attributes["request.id"], /^req_[0-9a-f]{32}$/);
+  const received = lines.find((line) => line.requestId === span.attributes["request.id"]);
+  assert.equal(received.correlationId, inbound);
+});
+
 test("the API does not serve its metrics", async (t) => {
   const origin = await serve(t);
   assert.equal((await fetch(`${origin}/metrics`)).status, 404);

@@ -1,5 +1,5 @@
 import { MediaInspectionJobs, type InspectionJobs } from "./application/inspection-job.js";
-import { AGENT_RUNS, type AgentRuns } from "./application/agent-runs.js";
+import { AGENT_RUNS, type AgentRenderTraces, type AgentRuns } from "./application/agent-runs.js";
 import { AgentRunsController } from "./presentation/agent-runs.controller.js";
 import { TimelineEditor } from "./application/timeline-editor.js";
 import { TimelineCaptions } from "./application/timeline-captions.js";
@@ -83,7 +83,7 @@ export interface ApiComposition {
   readonly timelineCaptions?: TimelineCaptions;
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
   readonly timelineVersions?: Pick<TimelineVersions, "list" | "read" | "diff" | "move">;
-  readonly agentRuns?: AgentRuns;
+  readonly agentRuns?: AgentRuns & Partial<AgentRenderTraces>;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
   readonly timelineExports?: Pick<TimelineExports, "start" | "read" | "cancel" | "download">;
   readonly analysis?: AnalysisReader;
@@ -99,7 +99,7 @@ export interface ApiComposition {
   readonly presignTtlSeconds: number;
   readonly uploadSessions?: UploadSessionRepository;
   readonly logger?: JsonLogger;
-  /** Continue the trace of an incoming `traceparent`. For an API that only services can reach. */
+  /** Continue the trace of any incoming `traceparent`. For an API that only services can reach. */
   readonly trustTraceparent?: boolean;
   readonly publication?: UploadPublication;
   readonly readiness?: ReadinessProbe;

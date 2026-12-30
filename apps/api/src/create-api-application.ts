@@ -4,6 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { SwaggerModule } from "@nestjs/swagger";
 import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import { AppModule, type ApiComposition } from "./app.module.js";
+import { type AgentRenderTraces, type AgentRuns } from "./application/agent-runs.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { bindRequestCorrelation } from "./presentation/correlation.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
@@ -15,6 +16,10 @@ import { securityHeaders } from "./presentation/security-headers.js";
 
 type RequestHandler = (request: object, response: unknown, next: () => void) => void;
 
+function hasRenderTraces(runs: ApiComposition["agentRuns"]): runs is AgentRuns & AgentRenderTraces {
+  return runs?.renderTraceParents !== undefined;
+}
+
 /** Builds the HTTP application from an already constructed repository and clock. */
 export async function createApiApplication(
   composition: ApiComposition,
@@ -23,7 +28,12 @@ export async function createApiApplication(
 ): Promise<INestApplication> {
   const adapter = new ApiExpressAdapter();
   adapter.use(bindRequestCorrelation(logger));
-  adapter.use(traceRequests({ trustTraceparent: composition.trustTraceparent ?? false }));
+  const { agentRuns } = composition;
+  const tracing = traceRequests({
+    trustTraceparent: composition.trustTraceparent ?? false,
+    renderTraces: hasRenderTraces(agentRuns) ? agentRuns : undefined,
+  });
+  adapter.use(tracing.begin);
   adapter.use(securityHeaders());
   beforeRoutes?.((handler) => {
     adapter.use(handler);
@@ -33,6 +43,7 @@ export async function createApiApplication(
     adapter.use(authenticateRequest(tokens, sessions, now));
     adapter.use(requireCookieCsrf());
   }
+  adapter.use(tracing.continueAgentRun);
   const app = await NestFactory.create(AppModule.register({ ...composition, logger }), adapter, {
     logger: false,
   });
