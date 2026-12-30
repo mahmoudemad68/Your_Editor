@@ -59,7 +59,7 @@ The first release that contains migration `0043_agent_run_target.sql` needs this
 
 1. **Schema.** Keep the planner disabled. Start the new API first; it applies the migration before it serves. Wait for its `/ready`. Older writers keep working, because the columns can be null. A new API on the old schema cannot admit a run (`42703`).
 2. **Readers.** Upgrade the web app and every `agent-worker`. Older ones do not know the target or the refusal `target_required`: an older API returns a wrong problem for it, an older web app rejects that run view and its proxy answers a request with a target with 400, and an older worker does not accept a configuration with a target.
-3. **Planner.** Enable a planner only when the API, the web app and all workers have this release. Today none can be enabled in production, so this step is a condition for the change that adds one.
+3. **Planner.** Enable a planner only when the API, the web app and all workers have this release and the one that adds the planner settings. See [Turn on the Claude planner](#turn-on-the-claude-planner).
 
 A short-form run from before this release has no target. It is not converted, and the new worker ends it with [`target_required`](../contracts/agent-planning.md#the-required-target) before any new effect. The creator starts a new run with both fields.
 
@@ -76,6 +76,56 @@ A short-form run from before this release has no target. It is not converted, an
    The query matters: an older release that opens a waiting run as a short-form run does not look at the two columns, and its worker would read the length in the text. For a run that this release has opened, the target is in the configuration too. An older worker cannot read that one. It fails the run with `INTERNAL`, without a new model call or edit, and edits that were already saved stay in the timeline with their undo.
 
 3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
+
+## Turn on the Claude planner
+
+The planner is off by default, and a deployment without these settings behaves as before: every agent run ends with `PLANNER_NOT_CONFIGURED` and nothing is sent to a provider. Turning it on sends transcript text to Anthropic and costs money. It needs the decision of the Owner, and the release hold and the staging approval above still govern every deployment.
+
+| Setting                                     | Read by           | Value                                                                                                                            |
+| ------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `EDITAGENT_PLANNER_PROVIDER`                | API, agent worker | `anthropic`. Empty means no planner                                                                                              |
+| `EDITAGENT_PLANNER_MODEL`                   | API, agent worker | `claude-sonnet-5-5`, which is the default and the only model on the list                                                         |
+| `EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN`      | API, agent worker | What one run may reserve, 1,024 to 2,000,000. Default 400,000                                                                    |
+| `EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN` | API, agent worker | What one run may reserve in millionths of a US dollar, 1 to 1,000,000 (1 USD). Default 750,000                                   |
+| `EDITAGENT_RENDER_VERSION`                  | API, agent worker | The render catalog hash that the API already uses. With a provider, neither service starts without it                            |
+| `EDITAGENT_ANTHROPIC_API_KEY_FILE`          | Agent worker      | The absolute path of the key file. With Compose: the path on the host, which the worker gets as `/run/secrets/anthropic_api_key` |
+
+A service with an invalid or partial configuration does not start. Both services check the provider, the model, the limits and the render catalog hash. Only the agent worker knows where the key is, so only it refuses a missing or unusable key file: start it first, as below. The service names the setting and the problem and never a value. No setting holds the key itself, and none changes the endpoint.
+
+**The key file.** Use a key of its own workspace in the Claude Console, with a monthly spend limit there: the limits of this repository are for one run, and only the Console has one for the account. Keep the file outside the repository and the release bundles. Compose mounts it as it is, so user 10001 of the container has to be able to read it, and the worker refuses a file that other users can read:
+
+```sh
+sudo install -d -m 0755 /etc/editagent
+sudo install -m 0400 -o 10001 -g 10001 /dev/null /etc/editagent/anthropic-api-key
+sudoedit /etc/editagent/anthropic-api-key   # one line, the key and nothing else
+```
+
+**Order.**
+
+1. Finish the [0043 rollout](#deployment-smoke-and-failure): the API, the web app and every worker run a release with the target and with these settings. An older web app rejects a run view with `"planner": "configured"`, and an older worker ends such a run with `INTERNAL`.
+2. Check the key with exactly one real request: `node tools/agent/claude-smoke.mjs --key-file <path>` from a built checkout, as a user who can read the file. It never repeats the request, also not after a 429 or a 503. It sends nothing whose worst case costs more than 0.05 USD, and it fails when the usage in the answer costs more than that.
+3. Set the settings for the agent worker and restart it. Its log has `"component":"anthropic:claude-sonnet-5-5"`.
+4. Set the same values for the API and restart it. From then on it opens runs for the planner.
+
+With one Compose host and one `runtime.env`, a single `up` does steps 3 and 4 together. A run that the API admits before the worker is ready waits in the queue.
+
+**Turn it off.** Remove the settings from the API and restart it, so no new run is opened. Let the open runs finish, or not: then remove them from the worker and restart it. A worker without the planner ends an open run without a call to the provider, and cancels its render if one is still open. Remove all the settings together, because one that is left over without the provider stops the start. To stop all calls at once, disable the key in the Console: every further call fails, and its run stops with `PROVIDER_UNAVAILABLE`.
+
+**Change the key.** Write the new key into a new file with the same owner and mode, move it over the old one and recreate the worker (`docker compose up -d --force-recreate agent-worker`). The worker reads the file once, when it starts, so it uses the old key until then. Disable the old key in the Console when the new worker is ready.
+
+**Change the model or a price.** Both are in the code, and a new value gives a new provider profile. Turn the planner off, let the open runs end, then upgrade the API and the worker.
+
+**Costs.** Before each call a run reserves the worst case: every byte of the request as one token and the whole output limit, for three attempts. A run stops with `TOKEN_BUDGET` or `COST_BUDGET` before a call that does not fit into its limits, and after a reply that reports more than its call reserved. A project can have eight open runs. The recorded price is the list price of 2026-12-30 (`packages/agent-core/src/planner.ts`); compare it with the [current one](https://platform.claude.com/docs/en/about-claude/pricing) before you turn the planner on.
+
+**What is sent.** The [planning contract](../contracts/agent-planning.md#data-sent-to-anthropic) lists it exactly: the words of the creator's revision, the text of the transcript, the chosen platform and length, and our prompts. No media, names, ids or file names are sent.
+
+**Rollback** to a release without these settings: turn the planner off first, and wait until this query returns no row. Finished runs stay readable, except that an older web app rejects the view of a run with the configured planner.
+
+```sql
+SELECT r.id, r.state FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id = r.id
+WHERE s.configuration->>'planner' = 'configured'
+  AND r.state NOT IN ('Completed', 'Failed', 'Cancelled');
+```
 
 ## Rollback
 

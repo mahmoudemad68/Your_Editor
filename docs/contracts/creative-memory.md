@@ -2,7 +2,7 @@
 
 US-409. A project remembers its style decisions, so that a later section or a later agent run repeats them. Each decision is stored with the state of the timeline that it was made for.
 
-No planner is configured in production, so no production agent run reads or writes the memory yet. The controlled loop does, and it runs only in isolated qualification. The settings route works today, without a screen.
+By default no planner is configured in production, so no production agent run reads or writes the memory. A run of the [configured planner](agent-planning.md#the-configured-planner) follows the remembered style and records none. The qualification of the controlled loop does both. The settings route works today, without a screen.
 
 ## What is remembered
 

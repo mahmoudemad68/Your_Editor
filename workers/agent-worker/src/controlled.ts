@@ -9,8 +9,7 @@ import {
   type LanguageModel,
   type AgentRenderPort,
   type PromptRegistry,
-  assertControlledReplayPermit,
-  type ControlledReplayPermit,
+  type LoopPermit,
   type ContextToolPolicy,
 } from "@editagent/agent-core";
 import {
@@ -33,7 +32,7 @@ import {
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
-import { createServiceLogger } from "@editagent/shared";
+import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import type { JobQueue } from "@editagent/domain";
 import type { Pool } from "pg";
 
@@ -43,22 +42,25 @@ export interface ControlledWorkerComposition {
   modelForRun: (runId: string) => Promise<LanguageModel>;
   render: AgentRenderPort;
   prompts?: PromptRegistry;
-  permit: ControlledReplayPermit;
+  permit: LoopPermit;
+  /** Default: standard error, because the standard output of a qualification carries its receipt. */
+  logger?: JsonLogger;
   /** How long a run waits for its render. Default: AGENT_RENDER_BUDGET_MS. */
   renderBudgetMs?: number;
   /** How many runs are handled at the same time. Default: AGENT_RUN_CONCURRENCY. */
   concurrency?: number;
 }
-/** Library entry for explicitly invoked isolated qualification. Normal index.ts
- * never imports/selects this function, even if environment flags are injected.
- * Uses actual PG/BullMQ and Tool SDK, not a scripted effect executor. */
+/** The consumer that can plan: an isolated qualification, or index.ts when the operator turned a
+ * planner on. Without a permit it consumes nothing. Uses actual PG/BullMQ and the Tool SDK, not a
+ * scripted effect executor. */
 export async function consumeControlledWorker(
   c: ControlledWorkerComposition,
   signal: AbortSignal,
   onError: () => void,
 ): Promise<void> {
-  assertControlledReplayPermit(c.permit);
   const runs = new PostgresAgentRuns(c.pool, c.permit);
+  // Throws without a permit, before anything is registered or consumed.
+  runs.loopProfile();
   const authority = new PostgresToolAuthority(c.pool, async (project, id) => {
     const row = (
       await c.pool.query<{ snapshot: unknown; state_sha256: string }>(
@@ -90,8 +92,7 @@ export async function consumeControlledWorker(
   const memory = new PostgresCreativeMemoryStore(c.pool);
   registerMemoryTool(registry, memory);
   assertReviewedToolSurface(registry);
-  // Standard output carries the qualification receipt, so rejections go to standard error.
-  const logger = createServiceLogger("agent-worker", process.stderr);
+  const logger = c.logger ?? createServiceLogger("agent-worker", process.stderr);
   // A run is shown only the tools of its own kind. The run grant narrows them again.
   const contextSource = (pins: ContextToolPolicy["pins"]) =>
     new PostgresAgentContextSource(c.pool, registry, {
@@ -218,5 +219,5 @@ export async function consumeControlledWorker(
       jobSignal,
     );
   };
-  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency);
+  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency, c.render);
 }

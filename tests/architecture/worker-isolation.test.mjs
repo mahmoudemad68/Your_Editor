@@ -198,3 +198,35 @@ test("the guard reports each weakened setting", () => {
     "network media_control is not internal",
   ]);
 });
+
+test("the planner is off by default, and only the agent worker can get the key of its provider", () => {
+  const settings = [
+    "EDITAGENT_PLANNER_PROVIDER",
+    "EDITAGENT_PLANNER_MODEL",
+    "EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN",
+    "EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN",
+    "EDITAGENT_RENDER_VERSION",
+  ];
+  // This reader leaves a YAML merge as a key of its own.
+  const environment = ({ "<<": merged = [], ...own }) => Object.assign({}, ...[merged].flat(), own);
+  const api = environment(compose.services.api.environment);
+  const worker = environment(compose.services["agent-worker"].environment);
+  for (const name of settings) {
+    assert.equal(worker[name], `\${${name}:-}`);
+    // Both services have to bind a run to the same planner.
+    assert.equal(api[name], worker[name]);
+  }
+  // The path in the container is set only with a file of the operator, and never the key itself.
+  assert.equal(
+    worker.EDITAGENT_ANTHROPIC_API_KEY_FILE,
+    "${EDITAGENT_ANTHROPIC_API_KEY_FILE:+/run/secrets/anthropic_api_key}",
+  );
+  assert.deepEqual(compose.secrets.anthropic_api_key, {
+    file: "${EDITAGENT_ANTHROPIC_API_KEY_FILE:-/dev/null}",
+  });
+  const holders = Object.entries(compose.services)
+    .filter(([, service]) => /anthropic/i.test(JSON.stringify(service)))
+    .map(([name]) => name);
+  assert.deepEqual(holders, ["agent-worker"]);
+  assert.doesNotMatch(JSON.stringify(staging), /anthropic|PLANNER/i);
+});

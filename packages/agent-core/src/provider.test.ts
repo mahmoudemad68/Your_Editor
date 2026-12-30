@@ -135,18 +135,14 @@ function fixture(provider: "openai-compatible" | "anthropic", mode: ProviderMode
     model: "qualification-model",
     role: "assistant",
     usage: { input_tokens: 10, output_tokens: 20 },
-    stop_reason: mode === "tools" || mode === "structured" ? "tool_use" : "end_turn",
-    content:
-      mode === "tools" || mode === "structured"
-        ? [
-            {
-              type: "tool_use",
-              id: "offline-call",
-              name: mode === "tools" ? "trim_video" : "test_result",
-              input: { ok: true },
-            },
-          ]
-        : [{ type: "text", text: "English والعربية" }],
+    stop_reason: mode === "tools" ? "tool_use" : "end_turn",
+    content: [
+      // The reasoning of the model may come first. Its text is empty by default.
+      { type: "thinking", thinking: "", signature: "offline-signature" },
+      mode === "tools"
+        ? { type: "tool_use", id: "offline-call", name: "trim_video", input: { ok: true } }
+        : { type: "text", text: mode === "structured" ? '{"ok":true}' : "English والعربية" },
+    ],
   };
 }
 for (const provider of ["openai-compatible", "anthropic", "replay"] as const) {
@@ -189,8 +185,8 @@ for (const provider of ["openai-compatible", "anthropic", "replay"] as const) {
         assert.equal(req.url, isAnthropic ? "/v1/messages" : "/v1/chat/completions");
         assert.equal(typeof req.headers[isAnthropic ? "x-api-key" : "authorization"], "string");
         const mode = requests[wireModes.length]!.mode;
-        if (mode === "tools" || mode === "structured")
-          assert(Array.isArray(body.tools) || !!body.response_format);
+        if (mode === "tools") assert(Array.isArray(body.tools));
+        if (mode === "structured") assert(isAnthropic ? body.output_config : body.response_format);
         if (mode === "vision")
           assert(JSON.stringify(body).includes(isAnthropic ? '"base64"' : '"image_url"'));
         if (isAnthropic) {
@@ -579,4 +575,56 @@ test("trusted configuration selects the compatible output cap and records its di
   } finally {
     await close(hosted.http);
   }
+});
+
+test("a subnet approves the addresses in it, and only a narrow one is accepted", async (t) => {
+  const denied = (e: unknown) => e instanceof ProviderError && e.code === "endpoint_denied",
+    adapter = (...allowedAddresses: string[]) =>
+      new AnthropicProvider(
+        caps("anthropic"),
+        {
+          ...policy("https://provider.invalid/v1"),
+          allowedAddresses,
+          // An approved address gets as far as the key, and no connection is made without one.
+          secret: () => "",
+        },
+        budget(),
+      );
+  const subnets = ["192.0.2.0/24", "2001:db8:1::/48"];
+  for (const [address, code] of [
+    ["192.0.2.0", "authentication"],
+    ["192.0.2.255", "authentication"],
+    ["::ffff:192.0.2.7", "authentication"],
+    ["2001:db8:1:ffff::1", "authentication"],
+    ["192.0.3.0", "endpoint_denied"],
+    ["192.0.1.255", "endpoint_denied"],
+    ["2001:db8:2::1", "endpoint_denied"],
+    ["::ffff:192.0.3.1", "endpoint_denied"],
+  ] as const) {
+    const resolver = t.mock.method(dns, "lookup", async () => [
+      { address, family: address.includes(":") ? 6 : 4 },
+    ]);
+    await assert.rejects(
+      adapter(...subnets).structured(request("structured"), new AbortController().signal),
+      { code },
+      address,
+    );
+    resolver.mock.restore();
+  }
+  for (const wide of [
+    "0.0.0.0/0",
+    "192.0.0.0/15",
+    "::/0",
+    "2001:db8::/31",
+    "192.0.2.0/33",
+    "2001:db8::/129",
+    "192.0.2.0/",
+    "192.0.2.0/024",
+    "192.0.2.0/24/24",
+    "192.0.2.0/255.255.255.0",
+    "169.254.0.0/16",
+    "::ffff:169.254.0.0/112",
+    "provider.invalid/24",
+  ])
+    assert.throws(() => adapter(wide), denied, wide);
 });

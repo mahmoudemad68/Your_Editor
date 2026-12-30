@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node ../../tools/test/run-node-tests.mjs dist/infrastructure/postgres-pool.test.js"
+    "test": "node ../../tools/test/run-node-tests.mjs dist/infrastructure/postgres-pool.test.js dist/infrastructure/bullmq-job-queue.test.js dist/application/timeline-render-job.test.js dist/application/run-job.test.js"
   },
   "dependencies": {
     "@editagent/domain": "workspace:*",

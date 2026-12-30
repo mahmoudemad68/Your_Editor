@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ConfigurationError, loadAgentWorkerConfig, loadControlledReplayConfig } from "./config.js";
@@ -106,4 +109,56 @@ test("invalid configuration never echoes URL credentials or private error detail
   assert.equal(result.status, 1);
   assert.match(result.stderr, /configuration error/);
   assert.doesNotMatch(result.stderr, /private-account|private-password|private-host|private-path/);
+});
+
+test("an invalid planner configuration stops the process, and it never prints a value of it", (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "planner-start-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const key = randomBytes(24).toString("hex"),
+    file = (name: string, content: string, mode: number) => {
+      const target = path.join(directory, name);
+      writeFileSync(target, content);
+      chmodSync(target, mode);
+      return target;
+    };
+  const enabled = {
+    EDITAGENT_PLANNER_PROVIDER: "anthropic",
+    EDITAGENT_ANTHROPIC_API_KEY_FILE: file("private", key, 0o400),
+    EDITAGENT_RENDER_VERSION: "d".repeat(64),
+  };
+  const cases: [Record<string, string>, RegExp][] = [
+    [{ EDITAGENT_PLANNER_PROVIDER: "openai" }, /EDITAGENT_PLANNER_PROVIDER must be anthropic/],
+    [{ EDITAGENT_PLANNER_PROVIDER: "" }, /without EDITAGENT_PLANNER_PROVIDER/],
+    [{ EDITAGENT_PLANNER_MODEL: "claude-opus-5-5" }, /must be one of: claude-sonnet-5-5/],
+    // The key itself in the place of its path, of the model and of a limit.
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: key }, /absolute path of the file/],
+    [{ EDITAGENT_PLANNER_MODEL: key }, /must be one of/],
+    [{ EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: key }, /whole number from 1 to 1000000/],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: "" }, /absolute path of the file/],
+    [{ EDITAGENT_RENDER_VERSION: "" }, /EDITAGENT_RENDER_VERSION/],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: path.join(directory, "none") }, /cannot be opened/],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: directory }, /not a regular file/],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: file("open", key, 0o444) }, /open to every user/],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: file("two", `${key} ${key}`, 0o400) }, /not hold one key/],
+  ];
+  for (const [change, message] of cases) {
+    const result = spawnSync(process.execPath, ["dist/index.js"], {
+      cwd: path.resolve(__dirname, "..", ".."),
+      // Nothing listens there: the process must end before it connects.
+      env: {
+        PATH: process.env.PATH ?? "",
+        DATABASE_URL: "postgresql://editagent@127.0.0.1:1/editagent",
+        REDIS_URL: "redis://127.0.0.1:1/0",
+        ...enabled,
+        ...change,
+      },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1, String(message));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, message);
+    for (const secret of [key, directory]) assert.equal(result.stderr.includes(secret), false);
+  }
 });

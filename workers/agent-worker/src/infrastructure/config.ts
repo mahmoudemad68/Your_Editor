@@ -1,5 +1,6 @@
 import {
   ConfigurationError,
+  PlannerConfigurationError,
   parseAgentWorkerConfig,
   parseTelemetryConfig,
   type AgentWorkerConfig,
@@ -58,9 +59,11 @@ function renderBudget(value: string | undefined): number {
 }
 /** Fixed allowlisted diagnostics; never echo validation input or exception text. */
 export function agentStartupMessage(error: unknown, env: EnvSource = process.env): string {
+  // Its text is fixed and names no value.
+  if (error instanceof PlannerConfigurationError) return error.message;
   if (!(error instanceof ConfigurationError)) return "agent_worker_start_failed";
   if (!env.DATABASE_URL?.trim())
     return "Agent worker configuration error. DATABASE_URL is required.";
   if (!env.REDIS_URL?.trim()) return "Agent worker configuration error. REDIS_URL is required.";
-  return "Agent worker configuration error. Check database, Redis and optional provider settings.";
+  return "Agent worker configuration error. Check the database and Redis settings.";
 }
