@@ -98,7 +98,6 @@ class FakeMedia extends EventTarget {
   ended = false;
   error: MediaError | null = null;
   paused = true;
-  playbackRate = 1;
   preload: AuditionMedia["preload"] = "metadata";
   readyState = 0;
   seeking = false;
@@ -152,6 +151,17 @@ class FakeMedia extends EventTarget {
     this.seeking = false;
     this.readyState = state;
     this.fire("seeked");
+  }
+  requestVideoFrameCallback?: HTMLVideoElement["requestVideoFrameCallback"];
+  cancelVideoFrameCallback?: HTMLVideoElement["cancelVideoFrameCallback"];
+  #shown: VideoFrameRequestCallback | undefined;
+  /** Makes it a browser that reports the frames which it shows. */
+  reportsFrames() {
+    this.requestVideoFrameCallback = (shown) => ((this.#shown = shown), 1);
+    this.cancelVideoFrameCallback = () => (this.#shown = undefined);
+  }
+  shows(mediaTime: number) {
+    this.#shown?.(0, { mediaTime } as VideoFrameCallbackMetadata);
   }
   /** Reaches its own end, with the events of a browser. */
   end(silently = false) {
@@ -212,9 +222,28 @@ function setup(
     picture.seeked(3);
     sound.seeked(3);
     await settle();
+    await pictureMoves();
+  };
+  /** The sound waits for this after each start and each stall. */
+  const pictureMoves = async () => {
+    picture.at(picture.currentTime + 0.01);
+    sound.fire("timeupdate");
+    await settle();
   };
   const { timers } = t.mock;
-  return { picture, sound, heard, times, playback, settle, move, play, start, timers };
+  return {
+    picture,
+    sound,
+    heard,
+    times,
+    playback,
+    settle,
+    move,
+    play,
+    start,
+    pictureMoves,
+    timers,
+  };
 }
 const stopped = (...media: FakeMedia[]) => media.every(({ paused }) => paused);
 /** A visible page that gets no animation frames, as in QA's second finding. */
@@ -222,22 +251,23 @@ function withoutFrames(t: TestContext) {
   t.mock.method(globalThis, "requestAnimationFrame", () => 0);
 }
 
-test("both start together, only when both are at the start of the range", async (t) => {
-  const { picture, sound, heard, settle } = setup(t);
+test("both start only when both are at the start of the range, and the sound when the picture moves", async (t) => {
+  const { picture, sound, heard, settle, pictureMoves } = setup(t);
   picture.loaded(4);
   assert.deepEqual([picture.seeks, sound.seeks], [[], []]);
   sound.loaded(4);
   assert.deepEqual([picture.seeks, sound.seeks], [[5], []], "the sound begins with the range");
   assert.deepEqual([picture.plays, sound.plays], [0, 0]);
   picture.seeked(4);
-  assert.deepEqual([picture.plays, sound.plays], [1, 1]);
-  assert.deepEqual(heard, [], "nothing claims to play before the browser accepts it");
+  assert.deepEqual([picture.plays, sound.plays], [1, 0]);
   await settle();
-  assert.deepEqual(heard, ["playing"]);
+  assert.deepEqual([picture.paused, sound.paused, heard], [false, true, []]);
+  await pictureMoves();
+  assert.deepEqual([picture.paused, sound.paused, heard], [false, false, ["playing"]]);
 });
 
 test("the first start waits for more than one frame, but not for long", async (t) => {
-  const { picture, sound, heard, settle, playback, timers } = setup(t);
+  const { picture, sound, heard, pictureMoves, playback, timers } = setup(t);
   picture.loaded();
   sound.loaded(4);
   assert.equal(picture.preload, "auto", "it reads ahead for the range");
@@ -245,8 +275,8 @@ test("the first start waits for more than one frame, but not for long", async (t
   timers.tick(499);
   assert.deepEqual([picture.plays, sound.plays], [0, 0], "it could stop again at once");
   timers.tick(1);
-  assert.deepEqual([picture.plays, sound.plays], [1, 1], "a browser may load no more by itself");
-  await settle();
+  assert.deepEqual([picture.plays, sound.plays], [1, 0], "a browser may load no more by itself");
+  await pictureMoves();
   assert.deepEqual(heard, ["playing"]);
   playback.stop();
   assert.equal(picture.preload, "metadata", "and not beyond it");
@@ -259,7 +289,7 @@ test("a start whose data arrives without an event does not wait for the limit", 
   picture.seeked(2);
   picture.loadedUntil = 5.6;
   timers.tick(250);
-  assert.deepEqual([picture.plays, sound.plays], [1, 1]);
+  assert.deepEqual([picture.plays, sound.plays], [1, 0]);
 });
 
 test("the sound is the clock, the picture stops on its last frame, and the sound's end is the end", async (t) => {
@@ -295,21 +325,21 @@ test("a picture that starts later in the source is compared and moved in source 
   assert.deepEqual([picture.seeks, sound.seeks], [[4.5], []]);
   // Equal clocks of the two files would be half a second apart in the source.
   play(5.1);
-  assert.equal(picture.currentTime, 4.6);
-  assert.deepEqual([picture.playbackRate, times.at(-1)], [1, 5_100_000n]);
-  play(5.12, 5.17);
-  assert.equal(picture.playbackRate, 0.9);
-  play(5.14, 5.08);
-  assert.equal(picture.playbackRate, 1.1);
-  play(5.4, 5.1);
-  assert.equal(stopped(picture, sound), true);
-  assert.ok(Math.abs(picture.seeks.at(-1)! - 4.9) < 1e-9);
-  sound.readyState = 4;
-  picture.seeked(4);
+  assert.deepEqual([picture.currentTime, times.at(-1)], [4.6, 5_100_000n]);
+  assert.deepEqual([picture.paused, sound.paused], [false, false]);
+  play(5.2, 5.12);
+  assert.deepEqual([picture.paused, sound.paused], [false, true]);
+  play(5.2, 5.21);
+  assert.deepEqual([picture.paused, sound.paused], [false, false]);
+  play(5.21, 5.32);
+  assert.deepEqual([picture.paused, sound.paused], [true, false]);
+  play(5.31);
+  assert.deepEqual([picture.paused, sound.paused], [false, false]);
   await settle();
-  assert.deepEqual(heard, ["playing", "loading", "playing"]);
   sound.end();
-  assert.equal(heard.at(-1), "ended");
+  picture.at(4.94);
+  play(5.5, 5.45);
+  assert.deepEqual([heard, picture.seeks.length], [["playing", "ended"], 2]);
 });
 
 test("a range before the picture, or past its end, is refused instead of clamped", (t) => {
@@ -385,7 +415,7 @@ test("without animation frames a timer stops the picture at the end", async (t) 
 
 test("the timer follows a sound that is late, and is set again after a stall", async (t) => {
   withoutFrames(t);
-  const { picture, sound, heard, move, start, settle, timers } = setup(t);
+  const { picture, sound, heard, move, start, settle, pictureMoves, timers } = setup(t);
   await start();
   move(5.3);
   for (let step = 0; step < 5; step++) timers.tick(100);
@@ -398,6 +428,8 @@ test("the timer follows a sound that is late, and is set again after a stall", a
   picture.readyState = sound.readyState = 4;
   sound.fire("canplay");
   await settle();
+  await pictureMoves();
+  assert.deepEqual(heard, ["playing", "loading", "playing"]);
   sound.fire("playing");
   move(5.3);
   timers.tick(100);
@@ -421,15 +453,22 @@ test("a sound whose end is never reported is over soon after it is due", async (
   assert.equal(times.at(-1), 5_500_000n);
 });
 
-test("a sound that stands still without a reason fails", async (t) => {
+test("a sound that stands still without a reason is started again, and then fails", async (t) => {
   withoutFrames(t);
-  const { picture, sound, heard, move, start, timers } = setup(t);
+  const { picture, sound, heard, move, start, settle, timers } = setup(t);
   await start();
   move(5.2);
-  for (let step = 0; step < 195; step++) timers.tick(100);
-  assert.deepEqual(heard, ["playing"]);
-  for (let step = 0; step < 10; step++) timers.tick(100);
-  assert.deepEqual(heard, ["playing", "failed"]);
+  picture.readyState = sound.readyState = 4;
+  for (let step = 0; step < 19; step++) timers.tick(100);
+  assert.deepEqual([heard, sound.plays], [["playing"], 1]);
+  // Each time the picture moves again, but the sound does not.
+  for (let step = 0; step < 300 && heard.at(-1) !== "failed"; step++) {
+    timers.tick(100);
+    if (!picture.paused) picture.at(5.22);
+    await settle();
+  }
+  assert.ok(sound.plays > 2);
+  assert.equal(heard.filter((status) => status === "failed").length, 1);
   assert.equal(stopped(picture, sound), true);
 });
 
@@ -446,43 +485,46 @@ test("a main thread that was busy over the end finds the sound ended, and stops 
   assert.deepEqual(heard, ["playing", "ended"]);
 });
 
-test("a picture that drifts is sped up or slowed, and moved when it is far off", async (t) => {
+test("a picture that falls behind makes the sound wait, and is never moved ahead", async (t) => {
   const { picture, sound, heard, play, start, settle } = setup(t);
   await start();
-  play(5.1, 5.12);
-  assert.equal(picture.playbackRate, 1, "within one proxy frame");
-  play(5.12, 5.17);
-  assert.equal(picture.playbackRate, 0.9);
-  play(5.14, 5.16);
-  assert.equal(picture.playbackRate, 0.9, "until it is aligned again");
-  play(5.16, 5.161);
-  assert.equal(picture.playbackRate, 1);
-  play(5.2, 5.15);
-  assert.equal(picture.playbackRate, 1.1);
-  assert.deepEqual([picture.seeks.length, sound.seeks.length], [1, 0]);
-
-  play(5.4, 5.1);
-  assert.equal(stopped(picture, sound), true);
-  assert.equal(picture.seeks.at(-1), 5.4);
-  assert.equal(sound.seeks.length, 0, "the sound is never moved");
-  sound.readyState = 4;
-  picture.seeked(4);
+  play(5.1, 5.04);
+  assert.equal(sound.paused, false, "within two proxy frames");
+  play(5.12, 5.05);
+  assert.deepEqual([picture.paused, sound.paused], [false, true]);
+  play(5.12, 5.11);
+  assert.equal(sound.paused, true, "until the picture is where the sound stopped");
+  play(5.12, 5.13);
+  assert.equal(sound.paused, false);
   await settle();
-  assert.equal(stopped(picture, sound), false);
-  assert.equal(picture.playbackRate, 1);
-  assert.deepEqual(heard, ["playing", "loading", "playing"]);
+  play(5.38, 5.13);
+  assert.equal(sound.paused, true, "also when it is far behind");
+  play(5.38, 5.39);
+  assert.equal(sound.paused, false);
+  assert.deepEqual([picture.seeks, sound.seeks, picture.plays], [[5], [], 1]);
+  assert.deepEqual(heard, ["playing"]);
 });
 
-test("a picture that began late hurries until it is with the sound again", async (t) => {
-  const { picture, play, start } = setup(t);
+test("a picture that is behind when all is heard plays on to its last frame", async (t) => {
+  const { picture, sound, heard, play, start, timers } = setup(t);
   await start();
-  play(5.2, 5.05);
-  assert.equal(picture.playbackRate, 1.5);
-  play(5.25, 5.2);
-  assert.equal(picture.playbackRate, 1.5, "not only until it is less far behind");
-  play(5.3, 5.28);
-  assert.equal(picture.playbackRate, 1);
-  assert.equal(picture.seeks.length, 1);
+  play(5.44, 5.38);
+  sound.end();
+  play(5.5, 5.39);
+  assert.deepEqual([picture.paused, picture.seeks, heard], [false, [5], ["playing"]]);
+  play(5.5, 5.41);
+  assert.deepEqual([picture.paused, heard], [true, ["playing", "ended"]]);
+  timers.tick(1_000);
+  assert.equal(heard.length, 2);
+});
+
+test("all is heard and the picture gets no further: the cut is over soon", async (t) => {
+  const { picture, sound, heard, play, start, timers } = setup(t);
+  await start();
+  play(5.44, 5.38);
+  sound.end();
+  for (let step = 0; step < 40; step++) timers.tick(20);
+  assert.deepEqual([picture.paused, heard], [true, ["playing", "ended"]]);
 });
 
 test("a picture that runs before the sound waits for it, without a pause in the sound", async (t) => {
@@ -491,22 +533,23 @@ test("a picture that runs before the sound waits for it, without a pause in the 
     const { picture, sound, heard, move, play, start, settle, timers } = setup(t);
     await start();
     // The sound device is slow to start: the sound plays, and its time stands still.
-    play(5, 5.09);
+    play(5, 5.045);
     assert.equal(picture.paused, false);
-    move(5, 5.11);
+    move(5, 5.12);
     sound.fire("timeupdate");
     assert.deepEqual([picture.paused, sound.paused], [true, false]);
     picture.fire("pause");
     timers.tick(300);
     assert.deepEqual([picture.paused, heard], [true, ["playing"]]);
-    move(5.09);
+    move(5.08);
     timers.tick(20);
-    assert.equal(picture.paused, true, "the sound is still two frames behind it"); // 5.11 s
+    assert.equal(picture.paused, true, "the sound is still more than a frame behind it");
     move(5.1);
     timers.tick(20);
     await settle();
     assert.deepEqual([picture.paused, picture.plays, sound.plays], [false, 2, 1]);
     assert.deepEqual([heard, picture.seeks], [["playing"], [5]]);
+    play(5.45);
     sound.end();
     assert.equal(heard.at(-1), "ended");
     t.mock.timers.reset();
@@ -517,7 +560,7 @@ test("without frames and events a timer keeps the picture from running ahead", a
   withoutFrames(t);
   const { picture, sound, heard, move, start, timers } = setup(t);
   await start();
-  move(5, 5.1);
+  move(5, 5.045);
   timers.tick(100);
   assert.equal(picture.paused, false);
   move(5, 5.2);
@@ -541,12 +584,12 @@ test("a play() that a hold or the last frame interrupts is not a failure", async
     picture.slow = true;
   });
   await start();
-  assert.deepEqual(heard, [], "the picture has not begun");
+  assert.deepEqual(heard, ["playing"]);
   move(5, 5.2);
   timers.tick(16);
   assert.deepEqual([picture.paused, sound.paused], [true, false]);
   await settle();
-  assert.deepEqual(heard, ["playing"], "the sound plays, and the picture waits for it");
+  assert.deepEqual(heard, ["playing"]);
   // It is released, and has to wait again before its second play() has begun.
   move(5.2);
   sound.fire("timeupdate");
@@ -571,7 +614,7 @@ test("a play() that a hold or the last frame interrupts is not a failure", async
 });
 
 test("a picture that the browser threw to its end is brought back, not taken for the end", async (t) => {
-  const { picture, sound, heard, play, start, settle } = setup(t);
+  const { picture, sound, heard, play, start, pictureMoves } = setup(t);
   await start();
   picture.at(60);
   picture.ended = picture.paused = true;
@@ -581,65 +624,256 @@ test("a picture that the browser threw to its end is brought back, not taken for
   picture.ended = false;
   sound.readyState = 4;
   picture.seeked(4);
-  await settle();
+  await pictureMoves();
   assert.deepEqual([heard.at(-1), picture.paused, sound.paused], ["playing", false, false]);
 });
 
-for (const stalled of ["picture", "sound"] as const)
-  test(`a stall of the ${stalled} pauses both until both have data`, async (t) => {
-    const all = setup(t);
-    const { picture, sound, heard, settle, play, start } = all;
+test("a stall of the sound pauses both until both have data", async (t) => {
+  const { picture, sound, heard, settle, play, start, pictureMoves } = setup(t);
+  await start();
+  play(5.2);
+  picture.readyState = 4;
+  sound.readyState = 2;
+  sound.fire("waiting");
+  assert.equal(stopped(picture, sound), true);
+  assert.equal(heard.at(-1), "loading");
+  assert.equal(picture.preload, "auto");
+  await settle();
+  assert.equal(picture.plays, 1);
+  sound.readyState = 3;
+  sound.fire("canplay");
+  await pictureMoves();
+  assert.equal(stopped(picture, sound), false);
+  assert.equal(heard.at(-1), "playing");
+});
+
+test("a stall of the picture stops the sound where the picture is, and nothing is skipped", async (t) => {
+  for (const frames of [true, false]) {
+    if (!frames) withoutFrames(t);
+    const { picture, sound, heard, play, move, start, settle, timers } = setup(t);
     await start();
-    play(5.2);
-    sound.readyState = picture.readyState = 4;
-    all[stalled].readyState = 2;
-    all[stalled].fire("waiting");
-    assert.equal(stopped(picture, sound), true);
-    assert.equal(heard.at(-1), "loading");
-    assert.equal(picture.preload, "auto");
+    play(5.1, 5.14);
+    picture.readyState = 2;
+    picture.fire("waiting");
+    assert.equal(sound.paused, false, "the picture has shown more than was heard");
+    move(5.145, 5.14);
+    sound.fire("timeupdate");
+    assert.deepEqual([picture.paused, sound.paused], [false, true]);
+    timers.tick(100);
+    assert.deepEqual(heard, ["playing"], "too short for a message");
+    for (let step = 0; step < 20; step++) timers.tick(20);
+    assert.deepEqual([heard, sound.paused], [["playing", "loading"], true]);
+    picture.readyState = 4;
+    move(5.145, 5.155);
+    timers.tick(20);
     await settle();
-    assert.equal(sound.plays, 1);
-    all[stalled].readyState = 3;
-    all[stalled].fire("canplay");
-    await settle();
-    assert.equal(stopped(picture, sound), false);
-    assert.equal(heard.at(-1), "playing");
-  });
+    assert.deepEqual([heard, sound.paused], [["playing", "loading", "playing"], false]);
+    assert.deepEqual([picture.seeks, sound.seeks, picture.plays], [[5], [], 1]);
+    t.mock.timers.reset();
+  }
+});
+
+test("a clock that runs on without a new frame does not start the sound", async (t) => {
+  const { picture, sound, heard, settle, playback, timers } = setup(t, (picture) =>
+    picture.reportsFrames(),
+  );
+  picture.loaded();
+  sound.loaded(4);
+  picture.shows(12); // The place before the seek.
+  picture.seeked(4);
+  picture.shows(5);
+  // What WebKit does when it has nothing more to show.
+  picture.at(5.15);
+  timers.tick(20);
+  assert.deepEqual([picture.paused, sound.paused], [false, true]);
+  picture.at(5);
+  picture.fire("waiting");
+  picture.shows(5);
+  timers.tick(20);
+  assert.equal(sound.paused, true, "the same frame again");
+  picture.at(5.04);
+  picture.shows(5.033);
+  await settle();
+  assert.deepEqual([sound.paused, heard], [false, ["playing"]]);
+  playback.stop();
+  picture.shows(5.066);
+  assert.deepEqual(heard, ["playing"]);
+});
+
+test("a clock that stands still while frames are shown does not hold up the sound", async (t) => {
+  const { picture, sound, play, timers } = setup(t, (picture) => picture.reportsFrames());
+  for (const media of [picture, sound]) media.loaded(4);
+  picture.seeked(4);
+  // Two frames late, as in WebKit.
+  for (const at of [5.066, 5.1]) picture.shows(at);
+  assert.equal(sound.paused, false);
+  for (const at of [5.05, 5.1, 5.2, 5.3]) {
+    picture.shows(at + 0.066);
+    play(at, 5);
+    assert.deepEqual([picture.paused, sound.paused], [false, false]);
+  }
+  // No frame comes any more either.
+  play(5.4, 5);
+  assert.equal(sound.paused, true);
+  timers.tick(20);
+  assert.deepEqual(picture.seeks, [5]);
+});
+
+test("a page that is not drawn hears the cut, although no frame is reported", async (t) => {
+  const { picture, sound, settle, timers } = setup(t, (picture) => picture.reportsFrames());
+  for (const media of [picture, sound]) media.loaded(4);
+  picture.seeked(4);
+  picture.at(5.19);
+  timers.tick(20);
+  assert.equal(sound.paused, true);
+  picture.at(5.21);
+  timers.tick(20);
+  await settle();
+  assert.equal(sound.paused, false);
+});
 
 test("a browser that wrongly reports a stall, or never its end, does not hold up the cut", async (t) => {
   const { picture, sound, heard, play, start, settle, timers } = setup(t);
   await start();
-  play(5.1);
   // Data for the next second is there.
+  play(5.1);
   picture.loadedUntil = 6.1;
-  picture.fire("waiting");
-  assert.equal(stopped(picture, sound), false);
-  // It is not there, and comes later without an event or a higher state.
-  picture.loadedUntil = 5.2;
   picture.readyState = 2;
   picture.fire("waiting");
+  play(5.11, 5.1);
+  assert.equal(stopped(picture, sound), false);
+  // The same for the sound. It is not there at first, and comes later without an event.
+  sound.readyState = 2;
+  sound.fire("waiting");
   assert.equal(stopped(picture, sound), true);
-  sound.readyState = 4;
   timers.tick(1_000);
   assert.equal(stopped(picture, sound), true);
-  picture.loadedUntil = 5.7;
+  sound.loadedUntil = 0.5;
   timers.tick(250);
+  await settle();
+  play(5.11, 5.12);
   await settle();
   assert.equal(stopped(picture, sound), false);
   assert.deepEqual(heard, ["playing", "loading", "playing"]);
   sound.end();
+  play(5.5);
   assert.equal(heard.at(-1), "ended");
+});
+
+test("a picture that leaves out a part after a stall is moved back to the sound, once", async (t) => {
+  const { picture, sound, heard, play, settle, timers } = setup(t, (picture) =>
+    picture.reportsFrames(),
+  );
+  for (const media of [picture, sound]) media.loaded(4);
+  picture.seeked(4);
+  for (const at of [5, 5.03]) picture.shows(at);
+  play(5, 5.04);
+  await settle();
+  play(5.1, 5.02);
+  assert.equal(sound.paused, true);
+  play(5.1, 5.25);
+  picture.shows(5.25);
+  assert.equal(stopped(picture, sound), true);
+  assert.ok(Math.abs(picture.seeks.at(-1)! - 5.1) < 1e-9);
+  picture.seeked(4);
+  await settle();
+  for (const at of [5.1, 5.13, 5.22]) {
+    picture.at(at);
+    picture.shows(at);
+  }
+  await settle();
+  assert.deepEqual([picture.seeks.length, sound.paused], [2, false]);
+  play(5.1, 5.23);
+  assert.deepEqual([picture.paused, sound.paused], [true, false], "from now on it waits");
+  timers.tick(20);
+  assert.deepEqual([heard, picture.seeks.length], [["playing", "loading", "playing"], 2]);
+});
+
+test("a picture that wrongly reports its end is loaded again where the sound is", async (t) => {
+  const { picture, sound, heard, play, start, pictureMoves } = setup(t);
+  await start();
+  play(5.2);
+  picture.ended = picture.paused = true;
+  play(5.21);
+  assert.equal(stopped(picture, sound), true);
+  assert.ok(Math.abs(picture.seeks.at(-1)! - 5.21) < 1e-9, "not on the last frame");
+  picture.ended = false;
+  sound.readyState = 4;
+  picture.seeked(4);
+  await pictureMoves();
+  assert.deepEqual([heard.at(-1), stopped(picture, sound)], ["playing", false]);
+});
+
+test("a part that the browser leaves out after a stall is shown, if it was not heard yet", async (t) => {
+  for (const [next, seeks, waits] of [
+    [5.16, 2, true],
+    [5.11, 1, false],
+  ] as const) {
+    const { picture, sound, play, settle } = setup(t, (picture) => picture.reportsFrames());
+    for (const media of [picture, sound]) media.loaded(4);
+    picture.seeked(4);
+    for (const at of [5, 5.03]) picture.shows(at);
+    play(5.1, 5.03);
+    assert.equal(sound.paused, true);
+    // Close to the sound, but the frames in between were not shown.
+    picture.at(next);
+    picture.shows(next);
+    assert.deepEqual([picture.seeks.length, sound.paused], [seeks, waits]);
+    await settle();
+    t.mock.timers.reset();
+  }
+});
+
+test("a picture that is ahead at its end waits before it is placed on the last frame", async (t) => {
+  const { picture, sound, play, start } = setup(t);
+  await start();
+  play(5.33, 5.41);
+  assert.deepEqual([picture.paused, sound.paused, picture.seeks], [true, false, [5]]);
+  // WebKit sets its clock back, so there is more to show.
+  picture.at(5.35);
+  play(5.34);
+  assert.deepEqual([picture.paused, picture.seeks], [false, [5]]);
+  play(5.4, 5.41);
+  assert.deepEqual([picture.paused, picture.seeks.length], [true, 2]);
+});
+
+test("a picture whose clock leapt past the end shows neither what follows nor less", async (t) => {
+  const { picture, sound, play, start, pictureMoves } = setup(t);
+  await start();
+  play(5.3, 5.47);
+  assert.equal(stopped(picture, sound), true);
+  assert.ok(Math.abs(picture.seeks.at(-1)! - 5.3) < 1e-9, "back to the sound");
+  sound.readyState = 4;
+  picture.seeked(4);
+  await pictureMoves();
+  assert.equal(sound.paused, false);
+  play(5.35, 5.47);
+  picture.seeked(4);
+  // The second time at the same place it stays on its last frame.
+  await pictureMoves();
+  play(5.35, 5.48);
+  assert.deepEqual([picture.paused, sound.paused], [true, false]);
+  assert.ok(Math.abs(picture.seeks.at(-1)! - 5.475) < 1e-9);
+});
+
+test("a picture that does not move again fails once", async (t) => {
+  const { picture, sound, heard, play, start, timers } = setup(t);
+  await start();
+  play(5.1, 5.02);
+  for (let step = 0; step < 1_100; step++) timers.tick(20);
+  assert.deepEqual(heard, ["playing", "loading", "failed"]);
+  assert.equal(stopped(picture, sound), true);
 });
 
 test("a stall in which the sound gets no further fails once, however often it is tried", async (t) => {
   const { picture, sound, heard, play, start, settle, timers } = setup(t);
   await start();
   play(5.1);
-  sound.readyState = 4;
+  picture.readyState = 4;
   for (let second = 0; second < 25 && heard.at(-1) !== "failed"; second++) {
-    picture.loadedUntil = 0;
-    picture.fire("waiting");
-    picture.loadedUntil = 60;
+    sound.loadedUntil = 0;
+    sound.fire("waiting");
+    sound.loadedUntil = 60;
     for (let step = 0; step < 4; step++) {
       timers.tick(250);
       await settle();
@@ -690,6 +924,8 @@ test("stopping while the browser still decides leaves no sound", async (t) => {
   const { picture, sound, heard, playback, settle } = setup(t);
   for (const media of [picture, sound]) media.loaded();
   for (const media of [picture, sound]) media.seeked(3);
+  picture.at(5.01);
+  sound.fire("timeupdate");
   assert.equal(sound.plays, 1);
   playback.stop();
   await settle();
@@ -719,6 +955,7 @@ test("another range on the same elements takes over without the first one", asyn
   assert.equal(picture.seeks.at(-1), 20);
   for (const media of [picture, sound]) media.seeked(4);
   await first.settle();
+  await first.pictureMoves();
   assert.deepEqual([first.heard, heard], [["playing"], ["playing"]]);
   second.stop();
   assert.equal(stopped(picture, sound), true);
@@ -726,7 +963,7 @@ test("another range on the same elements takes over without the first one", asyn
 
 test("blocked sound stops the picture too, and resume plays inside the user's action", async (t) => {
   const refusal = Object.assign(new Error("no gesture"), { name: "NotAllowedError" });
-  const { picture, sound, heard, playback, settle, start } = setup(
+  const { picture, sound, heard, playback, pictureMoves, start } = setup(
     t,
     (_picture, blocked) => (blocked.refusal = refusal),
   );
@@ -738,8 +975,9 @@ test("blocked sound stops the picture too, and resume plays inside the user's ac
   const before = sound.plays;
   assert.equal(playback.resume(), true);
   assert.equal(sound.plays, before + 1, "called before anything asynchronous");
-  await settle();
-  assert.deepEqual(heard, ["blocked", "playing"]);
+  assert.equal(sound.paused, true, "until the picture moves");
+  await pictureMoves();
+  assert.deepEqual([heard, sound.paused], [["blocked", "playing"], false]);
 });
 
 for (const [name, fail] of [

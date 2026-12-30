@@ -77,31 +77,39 @@ export type AuditionMedia = Pick<
   | "ended"
   | "error"
   | "paused"
-  | "playbackRate"
   | "preload"
   | "readyState"
   | "seeking"
   | "pause"
   | "play"
 > &
-  Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  Pick<EventTarget, "addEventListener" | "removeEventListener"> &
+  Partial<Pick<HTMLVideoElement, "requestVideoFrameCallback" | "cancelVideoFrameCallback">>;
 
 const HAVE_METADATA = 1;
 const HAVE_CURRENT_DATA = 2;
 const HAVE_FUTURE_DATA = 3;
-/** One frame of the 30 fps proxy, in seconds. A larger difference changes the picture's speed. */
+/** One frame of the 30 fps proxy, in seconds. */
 const PROXY_FPS = 30;
 const FRAME = 1 / PROXY_FPS;
 /**
- * A picture this far ahead waits for the sound, and one this far behind hurries, which nobody
- * hears because it is muted. Some browsers start the sound device or the picture late.
+ * A picture this far ahead waits for the sound: some browsers start the sound device late. The speed
+ * of the picture is never changed, because WebKit then loads it again.
  */
-const FAR = 3 * FRAME;
-const HURRY = 1.5;
+const AHEAD = 1.5 * FRAME;
+/** The sound waits for a picture this far behind, or for one that is out of data and behind at all. */
+const BEHIND = 2 * FRAME;
+/**
+ * A picture this far ahead of a waiting sound moves, although no frame of it was reported. The page
+ * may not be drawn at all.
+ */
+const UNSEEN = 6 * FRAME;
 /** How long before its last frame a picture that runs is placed on it. */
 const EARLY = 2 * FRAME;
-/** A picture this far from the sound is moved to it instead. */
+/** A picture this far ahead is moved back instead. It is never moved ahead. */
 const RESYNC = 0.25;
+/** So is one that is this far ahead when the sound is about to begin, or at the end of the range. */
+const LEAP = 3 * FRAME;
 /** Browsers round the length of a file. This is less than the shortest cut. */
 const LENGTH_TOLERANCE = 0.005;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -115,6 +123,10 @@ const CHECK_MS = 100;
 /** How often the end is checked once it is due, and how long the browser may take to report it. */
 const END_CHECK_MS = 20;
 const END_GRACE_MS = 500;
+/** A sound that stands still this long without a reason is started again. */
+const STUCK_MS = 2_000;
+/** A shorter wait for the picture is not worth a message. */
+const NOTICE_MS = 250;
 
 const PROGRESS = ["loadedmetadata", "loadeddata", "seeked", "canplay", "canplaythrough"] as const;
 
@@ -126,6 +138,10 @@ function hasDataAhead({ buffered, currentTime, duration }: AuditionMedia): boole
   return false;
 }
 
+function isDry(media: AuditionMedia): boolean {
+  return !media.ended && media.readyState < HAVE_FUTURE_DATA && !hasDataAhead(media);
+}
+
 /**
  * Plays one source range of a silent picture and its separate sound together, once.
  *
@@ -133,9 +149,11 @@ function hasDataAhead({ buffered, currentTime, duration }: AuditionMedia): boole
  * however late this code runs. It is also the clock. Its time zero is its first sample, and the
  * picture's time zero is `originUs`; every comparison is made in source time.
  *
- * Both elements begin together when both have data. If one runs out of data both pause. The picture
- * stops on the last frame of the range, and the range is over when the sound has ended by itself.
- * The returned handle belongs to this range only: after `stop` it reports nothing.
+ * The one that is ahead waits for the other. So the sound begins once the picture has moved, and
+ * when the picture stops for lack of data the sound stops too, until the picture has moved up to it.
+ * No part of the picture is skipped to catch up. The picture stops on the last frame of the range,
+ * and the range is over when the sound has ended by itself and the picture is there too. The
+ * returned handle belongs to this range only: after `stop` it reports nothing.
  */
 export function playSourceRange({
   picture,
@@ -175,8 +193,21 @@ export function playSourceRange({
   let placed = false;
   /** The picture has shown the range. The last samples may still sound. */
   let shown = false;
-  /** The picture is paused until the sound has caught up with it. */
-  let held = false;
+  /** The one that is paused until the other has caught up with it. */
+  let held: AuditionMedia | null = null;
+  /**
+   * The picture has shown a new frame since the sound began to wait. Its clock does not tell: WebKit
+   * lets it run on for a moment when there is nothing to show, and then sets it back.
+   */
+  let moved = false;
+  /** The first of them left out a part that was not heard yet. */
+  let jumped = false;
+  /** Where the sound was when the picture was last put next to it. */
+  let alignedAt = -1;
+  /** The file time of the last frame that was shown, or null when a seek has made it unknown. */
+  let frameAt: number | null = null;
+  let frameCallback = 0;
+  let told: "loading" | "playing" | "blocked" = "loading";
   // Before the first play a browser may keep no more than the current frame, so after a while
   // that is enough.
   let needed = HAVE_FUTURE_DATA;
@@ -190,18 +221,21 @@ export function playSourceRange({
   /** Where the sound was when it last ran out of data. */
   let stalledAt = -1,
     overdue = false;
-  // What the watchdog saw last, and for how long nothing has changed since.
+  // What the watchdog saw last, and for how long neither of them has moved since.
   let seenAt = -1,
     stuckMs = 0;
 
+  function report(status: typeof told) {
+    if (status !== told) onStatus((told = status));
+  }
+
   function halt() {
     attempt += 1;
-    held = false;
+    held = null;
     cancelAnimationFrame(frame);
     clearTimeout(watchdog);
     clearTimeout(stallCheck);
     for (const media of both) media.pause();
-    picture.playbackRate = 1;
   }
 
   function finish(status: "failed" | "ended" | null) {
@@ -210,15 +244,16 @@ export function playSourceRange({
     clearTimeout(timeout);
     clearTimeout(preroll);
     halt();
+    picture.cancelVideoFrameCallback?.(frameCallback);
     // It read ahead for this range only.
     picture.preload = preload;
     for (const media of both) {
       for (const type of PROGRESS) media.removeEventListener(type, progress);
-      media.removeEventListener("waiting", wait);
+      media.removeEventListener("waiting", waiting);
       media.removeEventListener("pause", paused);
+      media.removeEventListener("play", resumed);
       media.removeEventListener("error", fail);
     }
-    picture.removeEventListener("play", resumed);
     sound.removeEventListener("playing", watch);
     sound.removeEventListener("timeupdate", follow);
     sound.removeEventListener("ended", follow);
@@ -242,7 +277,7 @@ export function playSourceRange({
       )
         return fail();
       placed = true;
-      picture.currentTime = from;
+      seekPicture(from);
       if (sound.currentTime !== 0) sound.currentTime = 0;
       picture.preload = "auto";
       preroll = setTimeout(() => {
@@ -255,7 +290,7 @@ export function playSourceRange({
     const ready = (media: AuditionMedia) =>
       !media.seeking &&
       (media.readyState >= needed ||
-        (media === picture && media.ended) ||
+        (media === picture && isDone()) ||
         (checked && media.readyState >= HAVE_CURRENT_DATA && hasDataAhead(media)));
     if (both.every(ready)) begin();
   }
@@ -279,50 +314,107 @@ export function playSourceRange({
     }, STALL_CHECK_MS);
   }
 
-  /**
-   * Plays the picture. A pause() of ours, to hold or to end it, interrupts a play() that has not
-   * begun yet. That is no failure: the sound goes on.
-   */
-  const playPicture = () =>
-    picture.play().catch((error: unknown) => {
-      if ((error as { name?: unknown } | null)?.name !== "AbortError") throw error;
-    });
-
-  /** A browser can resume by itself a picture that was paused just after its play(). */
-  function resumed() {
-    if (phase !== "playing" || shown || held) picture.pause();
+  function start(media: AuditionMedia) {
+    const current = attempt;
+    media.play().then(
+      () => {
+        if (current !== attempt || media !== sound) return;
+        if (held !== sound) report("playing");
+      },
+      (error: unknown) => {
+        const name = (error as { name?: unknown } | null)?.name;
+        // A pause() of ours interrupts a play() that has not begun yet. That is no failure.
+        if (current !== attempt || name === "AbortError") return;
+        if (name !== "NotAllowedError") return fail();
+        phase = "blocked";
+        halt();
+        report("blocked");
+      },
+    );
   }
 
-  /** Calls both play() at once, because a blocked browser accepts them only inside a user action. */
-  function begin() {
+  /**
+   * The picture's own time. After a stall the clock of WebKit can stand still for a moment while it
+   * shows one frame after the other. It also reports frames up to two frames late.
+   */
+  const pictureAt = () => Math.max(picture.currentTime, (frameAt ?? 0) - 2 * FRAME);
+
+  function seekPicture(to: number) {
+    frameAt = null;
+    picture.currentTime = to;
+  }
+
+  /** The first frame after a seek is only the place itself, so the one after it is the first move. */
+  function shows(_now: number, { mediaTime }: { mediaTime: number }) {
+    frameCallback = picture.requestVideoFrameCallback!(shows);
+    // The report of a frame from before the seek can come late.
+    if (
+      Math.abs(mediaTime - picture.currentTime) < RESYNC ||
+      (frameAt !== null && Math.abs(mediaTime - frameAt) < RESYNC)
+    ) {
+      if (frameAt !== null && mediaTime > frameAt) {
+        if (!moved) jumped = mediaTime - frameAt > LEAP && mediaTime + origin > heard();
+        moved = true;
+      }
+      frameAt = mediaTime;
+    }
+    follow();
+  }
+
+  function hold(media: AuditionMedia) {
+    held = media;
+    moved = jumped = false;
+    media.pause();
+    watch();
+  }
+
+  function release() {
+    const media = held;
+    held = null;
+    if (media) start(media);
+  }
+
+  /** A browser can resume by itself an element that was paused just after its play(). */
+  function resumed(event: Event) {
+    const media = event.target as unknown as AuditionMedia;
+    if (phase !== "playing" || media === held || (media === picture && shown)) media.pause();
+  }
+
+  /** The picture has nothing more to show. WebKit can say so of one that was moved back since. */
+  const isDone = () => shown || (picture.ended && picture.currentTime >= picture.duration - FRAME);
+
+  /**
+   * Starts the picture, and lets the sound wait until it moves. A blocked browser accepts the sound
+   * only inside a user action, so it is then asked at once, and paused before anything is heard.
+   */
+  function begin(asked = false) {
     clearTimeout(stallCheck);
     clearTimeout(preroll);
     phase = "playing";
-    const current = ++attempt;
-    void Promise.all([sound.play(), shown || picture.ended ? null : playPicture()]).then(
-      () => {
-        if (current === attempt) onStatus("playing");
-      },
-      (error: unknown) => {
-        if (current !== attempt) return;
-        if ((error as { name?: unknown } | null)?.name !== "NotAllowedError") return fail();
-        phase = "blocked";
-        halt();
-        onStatus("blocked");
-      },
-    );
-    // Not only once both have begun: one of them can begin much later than the other.
+    attempt += 1;
+    if (asked || isDone()) start(sound);
+    if (!isDone()) {
+      start(picture);
+      hold(sound);
+    }
     frame = requestAnimationFrame(tick);
     watch();
   }
 
-  /** Out of data: pauses both, and lets the browser read ahead while they are paused. */
-  function wait(event?: Event) {
-    if (phase !== "playing") return;
-    const media = event?.target as unknown as AuditionMedia | undefined;
-    if (media && ((media === picture && shown) || hasDataAhead(media))) return;
+  /**
+   * One of them is out of data. A picture goes on by itself as soon as the browser has enough of it.
+   * The sound may reach the place where the picture stopped, and then waits.
+   */
+  function waiting(event: Event) {
+    const media = event.target as unknown as AuditionMedia;
+    if (phase !== "playing" || (media === picture && shown) || hasDataAhead(media)) return;
     // Nothing more is due from either of them. A browser can report this right before the end.
-    if (sound.ended || heard() >= end) return follow();
+    if (media === picture || sound.ended || heard() >= end) return follow();
+    reload();
+  }
+
+  /** Pauses both until both have data where they are now. */
+  function reload() {
     phase = "loading";
     halt();
     needed = HAVE_FUTURE_DATA;
@@ -330,7 +422,7 @@ export function playSourceRange({
       stalledAt = sound.currentTime;
       limitLoading();
     } else if (overdue) return fail();
-    onStatus("loading");
+    report("loading");
     checkStall();
     advance();
   }
@@ -339,7 +431,7 @@ export function playSourceRange({
   function paused(event: Event) {
     const media = event.target as unknown as AuditionMedia;
     if (phase !== "playing" || !media.paused || media.ended) return;
-    if (media === picture && (shown || held)) return;
+    if (media === held || (media === picture && shown)) return;
     finish("ended");
   }
 
@@ -352,62 +444,48 @@ export function playSourceRange({
     if (shown) return;
     shown = true;
     picture.pause();
-    picture.currentTime = lastFrame + FRAME / 4;
-  }
-
-  /** Continues a picture that waited. Its first play() was accepted, so this one needs no action. */
-  function release() {
-    held = false;
-    const current = attempt;
-    playPicture().catch(() => {
-      if (current === attempt) fail();
-    });
+    seekPicture(lastFrame + FRAME / 4);
+    if (held === sound) release();
+    held = null;
   }
 
   /** Runs for every frame, on every event of the sound and on the watchdog. */
   function follow() {
     if (phase !== "playing") return;
-    if (sound.ended) {
-      endPicture();
-      // It ended by itself, but a file that broke off did not say so when it was loaded.
-      if (sound.currentTime < length - LENGTH_TOLERANCE) return fail();
-      onTime(toUs);
-      return finish("ended");
-    }
-    const at = heard(),
+    // It ended by itself, but a file that broke off did not say so when it was loaded.
+    if (sound.ended && sound.currentTime < length - LENGTH_TOLERANCE) return fail();
+    const at = sound.ended ? end : heard(),
       atUs = BigInt(Math.round(at * 1_000_000));
-    const ahead = picture.currentTime + origin - at;
+    const ahead = pictureAt() + origin - at;
     // Early, because the next check can come later, and a browser can draw ahead of its clock.
-    if (
-      at >= end ||
-      (!picture.seeking && ahead < RESYNC && picture.currentTime >= lastFrame - EARLY)
-    )
-      endPicture();
+    const last = pictureAt() >= Math.min(lastFrame, picture.duration) - EARLY,
+      past = pictureAt() >= lastFrame;
+    // Only the browser can have done that. After a stall it can leave out what it had no time to
+    // show. The picture is moved back once for each place of the sound.
+    const leapt =
+      sound.currentTime !== alignedAt &&
+      (held === sound && moved
+        ? ahead > LEAP || (jumped && ahead > 0 && sound.currentTime > 0)
+        : past && ahead > LEAP);
+    // A picture that is still behind when all is heard goes on to its last frame. One that is ahead
+    // waits first, and then WebKit sets a clock that ran on back to what it has shown.
+    const due = ahead <= FRAME || (past && !leapt && ahead < RESYNC);
+    if (last && (at >= end || (!picture.seeking && due))) endPicture();
     onTime(atUs < fromUs ? fromUs : atUs > toUs ? toUs : atUs);
-    if (shown || picture.seeking) return;
-    const distance = Math.abs(ahead);
-    if (distance >= RESYNC) {
-      // The picture can only have ended this early if the browser moved it.
-      if (picture.ended && ahead < 0) return;
-      picture.currentTime = at - origin;
-      wait();
-    } else if (picture.ended) return;
-    else if (held) {
+    if (sound.ended && shown) return finish("ended");
+    if (shown || at >= end || picture.seeking) return;
+    // One that reports the end of the file too early shows nothing more until it is moved.
+    if (ahead >= RESYNC || leapt || (picture.ended && !last)) {
+      alignedAt = sound.currentTime;
+      seekPicture(at - origin);
+      reload();
+    } else if (held === sound) {
+      if (ahead >= (moved ? 0 : picture.requestVideoFrameCallback ? UNSEEN : FRAME / 4)) release();
+    } else if (held) {
       // It needs a moment to move again.
-      if (ahead <= FRAME / 2) release();
-    } else if (ahead > FAR) {
-      held = true;
-      picture.pause();
-      watch();
-    } else if (distance > FRAME) {
-      const hurry = ahead < -FAR || (ahead < 0 && picture.playbackRate === HURRY);
-      const rate = hurry ? HURRY : ahead > 0 ? 0.9 : 1.1;
-      if (picture.playbackRate !== rate) picture.playbackRate = rate;
-    } else if (
-      picture.playbackRate !== 1 &&
-      (distance < FRAME / 4 || picture.playbackRate === HURRY)
-    )
-      picture.playbackRate = 1;
+      if (ahead <= FRAME) release();
+    } else if (ahead > (last ? FRAME : AHEAD)) hold(picture);
+    else if (ahead < -BEHIND || (ahead < 0 && isDry(picture))) hold(sound);
   }
 
   function tick() {
@@ -418,13 +496,14 @@ export function playSourceRange({
   /**
    * A timer for the last frame and then for the end of the range, for a page that gets no frames
    * and late events. It is set again whenever the sound starts, because a stall moves the end, and
-   * on its way it also keeps the picture with the sound.
+   * on its way it also keeps the two together.
    */
   function watch() {
     clearTimeout(watchdog);
     if (phase !== "playing") return;
-    const wasAt = sound.currentTime,
-      stopsIn = shown || held ? Infinity : lastFrame - EARLY - picture.currentTime,
+    const place = () => sound.currentTime + pictureAt();
+    const wasAt = place(),
+      stopsIn = shown ? Infinity : lastFrame - EARLY - pictureAt(),
       left = held ? 0 : 1000 * Math.min(end - heard(), stopsIn),
       delay = left > 0 ? Math.min(Math.ceil(left), CHECK_MS) : END_CHECK_MS;
     if (wasAt !== seenAt) stuckMs = 0;
@@ -432,24 +511,29 @@ export function playSourceRange({
     watchdog = setTimeout(() => {
       follow();
       if (phase !== "playing") return;
-      stuckMs = sound.currentTime === wasAt ? stuckMs + delay : 0;
-      if (shown && stuckMs >= END_GRACE_MS) {
-        // All of it was heard, and only the browser's word for it is missing.
+      stuckMs = place() === wasAt ? stuckMs + delay : 0;
+      if (stuckMs >= END_GRACE_MS && (shown || sound.ended)) {
+        // All of it was heard, and only the browser's word for it or the last frames are missing.
+        endPicture();
         onTime(toUs);
         return finish("ended");
       }
       if (stuckMs >= LOAD_TIMEOUT_MS) return fail();
+      // WebKit sometimes says that the sound plays, and never begins.
+      if (stuckMs >= STUCK_MS && held !== sound) return reload();
+      if (stuckMs >= NOTICE_MS && held === sound) report("loading");
       watch();
     }, delay);
   }
 
   for (const media of both) {
     for (const type of PROGRESS) media.addEventListener(type, progress);
-    media.addEventListener("waiting", wait);
+    media.addEventListener("waiting", waiting);
     media.addEventListener("pause", paused);
+    media.addEventListener("play", resumed);
     media.addEventListener("error", fail);
   }
-  picture.addEventListener("play", resumed);
+  if (picture.requestVideoFrameCallback) frameCallback = picture.requestVideoFrameCallback(shows);
   sound.addEventListener("playing", watch);
   sound.addEventListener("timeupdate", follow);
   sound.addEventListener("ended", follow);
@@ -464,7 +548,7 @@ export function playSourceRange({
     /** Starts a blocked range. Call it directly from the user's key press or click. */
     resume() {
       if (phase !== "blocked") return false;
-      begin();
+      begin(true);
       return true;
     },
   };

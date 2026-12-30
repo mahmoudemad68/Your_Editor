@@ -193,9 +193,16 @@ looked up, signed or read. The caller names a Project, a MediaAsset and two time
 
 The player maps `timeline` of the cut into the clip and plays it only if the result equals `source`,
 and only if `picture` is present and covers the whole cut. It then subtracts `originUs` from source
-time to place the proxy. The sound is the clock and the picture follows it. The sound ends by itself at
-`endUs`, because the file has nothing more. The picture stops on the last proxy frame that starts
-before `endUs`.
+time to place the proxy. The sound ends by itself at `endUs`, because the file has nothing more. The
+picture stops on the last proxy frame that starts before `endUs`.
+
+The sound is the clock, and the one that is ahead waits for the other:
+
+- The sound begins when the picture has shown that it moves. When the picture runs out of data, or
+  falls more than two frames behind, the sound stops until the picture is there again.
+- The picture is never moved ahead to catch up with the sound. If the browser itself leaves out a part
+  after a stall, the picture is moved back to where the sound is.
+- A wait of more than 250 ms is shown as loading, and one of 20 seconds as a failure with a retry.
 
 A cut that loads, is blocked by the browser, fails, has no speech, has no proven or no complete
 picture, or is longer than one answer says so in its row. It is never played as silence.
@@ -208,6 +215,8 @@ Known limits:
   again. See [Picture timing](media-inspection-jobs.md#picture-timing).
 - While the page itself is blocked, nothing can stop the picture. It can run past `endUs` until the
   page responds, and then returns to the last frame of the cut. The sound is not affected.
+- A browser can drop single frames when the computer is too slow to draw them, also while the picture
+  and the sound are together.
 - The ordinary source preview does not use `originUs`.
 
 ### Version history

@@ -355,7 +355,7 @@ const finishSound = () =>
     sound().dataset["ended"] = sound().src;
     sound().dispatchEvent(new window.Event("ended") as unknown as Event);
   });
-/** Lets one element, or both, finish loading its current link. */
+/** Lets one element, or both, finish loading its current link, and the picture move if it plays. */
 async function load(...elements: HTMLMediaElement[]) {
   await act(async () => {
     for (const element of elements) {
@@ -363,7 +363,18 @@ async function load(...elements: HTMLMediaElement[]) {
       element.dispatchEvent(new window.Event("loadedmetadata") as unknown as Event);
     }
   });
+  await pictureMoves();
 }
+/** The sound of a cut waits for this. */
+const pictureMoves = () =>
+  act(async () => {
+    const video = document.querySelector("video");
+    if (!video || video.paused || !sound()?.src) return;
+    video.currentTime += 0.01;
+    sound().dispatchEvent(new window.Event("timeupdate") as unknown as Event);
+  });
+/** Where the picture is, without that first move. */
+const place = async () => Math.floor((await picture()).currentTime * 10) / 10;
 const time = () => document.querySelector("[data-current-time]")?.textContent;
 const playing = (log: readonly string[]) =>
   ["AUDIO", "VIDEO"].filter(
@@ -795,8 +806,8 @@ for (const language of ["en", "ar"] as const) {
       await load(video);
       assert.deepEqual(log, [], "the picture waits for the sound");
       await load(sound());
-      assert.deepEqual([video.currentTime, sound().currentTime], [5, 0]);
-      assert.deepEqual(log, ["play AUDIO", "play VIDEO"]);
+      assert.deepEqual([video.currentTime, sound().currentTime], [5.01, 0]);
+      assert.deepEqual(log, ["play VIDEO", "play AUDIO"], "the sound waits for the picture");
       assert.deepEqual([video.muted, sound().muted], [true, false]);
       assert.equal(stageLabel(), words.label);
       assert.ok(panel.getByText(words.label));
@@ -804,6 +815,7 @@ for (const language of ["en", "ar"] as const) {
       assert.ok(document.activeElement === row);
 
       sound().currentTime = 0.4;
+      video.currentTime = 5.4;
       await waitFor(() => assert.equal(time(), "00:00:05:12"));
       await finishSound();
       await panel.findByRole("button", { name: words.preview });
@@ -835,7 +847,9 @@ for (const language of ["en", "ar"] as const) {
       playback.log.length = 0;
       const requests = calls.previews.length;
       fireEvent.click(row);
-      assert.deepEqual(playback.log, ["play AUDIO", "play VIDEO"], "inside the user's action");
+      assert.deepEqual(playback.log.slice(0, 2), ["play AUDIO", "play VIDEO"], "inside the action");
+      await pictureMoves();
+      assert.deepEqual(playing(playback.log), ["AUDIO", "VIDEO"]);
       await waitFor(() => assert.equal(row.getAttribute("aria-label"), words.stop));
       assert.equal(panel.queryByRole("alert"), null);
       assert.equal(calls.previews.length, requests);
@@ -908,14 +922,14 @@ test("a source whose picture starts later is shown at the source time of its spe
     });
     fireEvent.click(await panel.findByRole("button", { name: "Preview cut 2" }));
     await load(await picture());
-    assert.equal((await picture()).currentTime, 4.5, "also while the sound is loading");
+    assert.equal(await place(), 4.5, "also while the sound is loading");
     arrive();
     await load(await speech());
     assert.deepEqual(calls.speech, [{ startUs: "5000000", endUs: "5500000" }]);
-    assert.deepEqual([(await picture()).currentTime, sound().currentTime], [4.5, 0]);
+    assert.deepEqual([await place(), sound().currentTime], [4.5, 0]);
     // The event for the metadata can come after the cut has used them.
     await load(await picture());
-    assert.equal((await picture()).currentTime, 4.5);
+    assert.equal(await place(), 4.5);
     assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
     assert.equal(time(), "00:00:05:00");
   }));
@@ -1023,7 +1037,7 @@ test("a playing cut is stopped from its own row, and only one cut plays", () =>
     assert.ok(await panel.findByRole("button", { name: "Stop the preview of cut 2" }));
     assert.equal(row.textContent, "Preview");
     await load(await picture(), await speech());
-    assert.equal((await picture()).currentTime, 5);
+    assert.equal(await place(), 5);
     assert.ok(sound() === element && sound().src !== first, "one element, a file for each cut");
     assert.equal(calls.previews.length, requests, "the links are used until they are old");
     assert.equal(calls.speech.at(-1)?.startUs, "5000000", "the speech is authorized each time");
@@ -1079,9 +1093,9 @@ test("rapid presses on two cuts play only the last one", () =>
     await act(async () => answers[1]!(undefined as never));
     await act(async () => answers[0]!(undefined as never));
     await load(await picture(), await speech());
-    assert.equal((await picture()).currentTime, 8);
+    assert.equal(await place(), 8);
     assert.deepEqual(calls.speech, [{ startUs: "8000000", endUs: "8250000" }]);
-    assert.deepEqual(log, ["play AUDIO", "play VIDEO"]);
+    assert.deepEqual(log, ["play VIDEO", "play AUDIO"]);
     assert.ok(panel.getByRole("button", { name: "Stop the preview of cut 3" }));
   }));
 
