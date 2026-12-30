@@ -6,7 +6,7 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "analysisVersion": { "const": "us210-v1" },
-    "analyzer": { "enum": ["transcript", "audio", "speech"] },
+    "analyzer": { "enum": ["transcript", "audio", "speech", "faces"] },
     "mediaAssetId": { "$ref": "#/$defs/Uuid" },
     "inputArtifactId": { "$ref": "#/$defs/Uuid" },
     "configurationSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$(?![\\s\\S])" },

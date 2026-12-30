@@ -4,9 +4,9 @@ export type { AnalysisFailureDetails } from "@editagent/schemas";
 
 export const ANALYSIS_VERSION = "us210-v1";
 export const ANALYSIS_QUEUE = "media-analysis-v1";
-export type Analyzer = "transcript" | "audio" | "speech";
+export type Analyzer = "transcript" | "audio" | "speech" | "faces";
 export type AnalysisDocument = ReturnType<typeof parseMediaAnalysis>;
-export type AnalysisSection = AnalysisDocument["sections"]["transcript" | "audio"];
+export type AnalysisSection = AnalysisDocument["sections"]["transcript" | "audio" | "faces"];
 
 export interface AnalysisReader {
   failureDetails?(

@@ -101,13 +101,14 @@ A provider adapter implements only the ports that provider can satisfy. Missing 
 
 ## Perception ports
 
-Owned by Analysis. Adapters live in `workers/ai-worker` infrastructure. They are not implemented in this slice.
+Owned by Analysis. Adapters live in `workers/ai-worker` infrastructure. `ISceneDetector` is not implemented yet. `IFaceTracker` has no external dependency, so its implementation is in the domain; see [face tracking](../contracts/face-tracking.md).
 
 | Port                     | Capability                      |
 | ------------------------ | ------------------------------- |
 | `ITranscriber`           | Word-level transcript           |
 | `IVoiceActivityDetector` | Speech segments                 |
-| `IFaceDetector`          | Faces and tracks                |
+| `IFaceDetector`          | Faces in one frame              |
+| `IFaceTracker`           | Face tracks over time           |
 | `ISceneDetector`         | Shot and scene boundaries       |
 | `IAudioClassifier`       | Speech, music, and noise labels |
 

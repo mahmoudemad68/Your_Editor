@@ -15,12 +15,27 @@ test("Supply Chain audits optional inference requirements and preserves separate
   try {
     writeFileSync(
       resolve(bin, "uv"),
-      '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--output-file" ]; then shift; printf "ruff==0.12.0\\n" > "$1"; exit 0; fi; shift; done\nexit 2\n',
+      `#!/bin/sh
+[ "$1" = sync ] || exit 2
+site="$UV_PROJECT_ENVIRONMENT/lib/python3.11/site-packages/ruff-0.12.0.dist-info"
+mkdir -p "$site"
+printf 'Metadata-Version: 2.4\\nName: ruff\\nVersion: 0.12.0\\n' > "$site/METADATA"
+`,
       { mode: 0o755 },
     );
     writeFileSync(
       resolve(bin, "uvx"),
-      '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do if [ "$1" = "--requirement" ]; then shift; printf "%s\\n" "$1" >> "$AUDIT_INVOCATIONS"; case "$1" in */requirements-generation.txt) test "$OPTIONAL_SCAN_FAIL" != 1 || exit 2;; esac; fi; shift; done\nprintf \'{"dependencies":[]}\\n\'\n',
+      `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in --requirement|--path) mode="$1"; subject="$2"; shift;; esac
+  shift
+done
+printf '%s %s\\n' "$mode" "$subject" >> "$AUDIT_INVOCATIONS"
+case "$subject" in */requirements-generation.txt) test "$OPTIONAL_SCAN_FAIL" != 1 || exit 2;; esac
+if [ "$mode" = --path ]; then
+  printf '{"dependencies":[{"name":"%s","version":"0.12.0","vulns":[]}]}\\n' "$AUDITED"
+else printf '{"dependencies":[]}\\n'; fi
+`,
       { mode: 0o755 },
     );
     const env = {
@@ -29,6 +44,7 @@ test("Supply Chain audits optional inference requirements and preserves separate
       SUPPLY_CHAIN_EVIDENCE: evidence,
       AUDIT_INVOCATIONS: resolve(dir, "calls"),
       OPTIONAL_SCAN_FAIL: "0",
+      AUDITED: "ruff",
     };
     const command = resolve(repositoryRoot, "infra/scripts/audit-python.sh");
     const success = spawnSync("sh", [command], { env, encoding: "utf8" });
@@ -36,10 +52,21 @@ test("Supply Chain audits optional inference requirements and preserves separate
     assert.equal(readFileSync(env.AUDIT_INVOCATIONS, "utf8").trim().split("\n").length, 2);
     assert.match(
       readFileSync(env.AUDIT_INVOCATIONS, "utf8"),
-      /tools\/evaluation\/requirements-generation\.txt/,
+      /^--path \S+\/site-packages\n--requirement \S+\/tools\/evaluation\/requirements-generation\.txt\n$/,
     );
-    for (const name of ["python-audit.json", "python-evaluation-audit.json"])
-      assert.deepEqual(JSON.parse(readFileSync(resolve(evidence, name))), { dependencies: [] });
+    const saved = (name) => JSON.parse(readFileSync(resolve(evidence, name))).dependencies;
+    assert.deepEqual(
+      saved("python-audit.json").map((d) => d.name),
+      ["ruff"],
+    );
+    assert.deepEqual(saved("python-evaluation-audit.json"), []);
+    // An installed distribution without a result fails the gate, whatever pip-audit returned.
+    const skipped = spawnSync("sh", [command], {
+      env: { ...env, AUDITED: "other" },
+      encoding: "utf8",
+    });
+    assert.equal(skipped.status, 1);
+    assert.match(skipped.stdout, /not audited:\n- ruff==0\.12\.0/);
     const failure = spawnSync("sh", [command], {
       env: { ...env, OPTIONAL_SCAN_FAIL: "1" },
       encoding: "utf8",

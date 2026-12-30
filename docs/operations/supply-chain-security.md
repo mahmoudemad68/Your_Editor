@@ -8,7 +8,7 @@ Dependency scans:
 
 - Gitleaks `8.30.1` over the git history, with `.gitleaks.toml`.
 - `pnpm audit` of the frozen lockfile. The JSON report is kept. Critical findings fail the dependency job. High findings are printed and kept.
-- `uv export --all-groups` plus `pip-audit` for `workers/ai-worker`, including the locked development group. `UV_NO_DEV`, `UV_NO_GROUP`, and `UV_NO_DEFAULT_GROUPS` are unset so they cannot drop that group. Severity comes from OSV CVSS v3 and CVSS v4.0 vectors. Critical findings fail the job. A finding with no severity, or a severity that cannot be scored, also fails. High findings are printed and the JSON report is kept.
+- `pip-audit` of what `uv` installs for `workers/ai-worker`. `uv sync --frozen --all-groups` installs the lockfile, with the development group, into a temporary environment, and the audit reads the distributions in it. It does not resolve anything, so packages that `exclude-dependencies` leaves out are neither installed nor audited. The step fails if the environment is empty or if an installed distribution has no audit result. `UV_NO_DEV`, `UV_NO_GROUP`, and `UV_NO_DEFAULT_GROUPS` are unset so they cannot drop that group. Severity comes from OSV CVSS v3 and CVSS v4.0 vectors. Critical findings fail the job. A finding with no severity, or a severity that cannot be scored, also fails. High findings are printed and the JSON report is kept.
 
 Images built from Dockerfiles that `compose.yaml` already references:
 
@@ -29,6 +29,22 @@ Images built from Dockerfiles that `compose.yaml` already references:
 The four observability images are upstream images pinned by version and digest, for an opt-in Compose profile. They are scanned and never published.
 
 `tools/benchmarks/rendering/docker/Dockerfile` is a research harness and is not a runtime service, so it is outside this matrix. The SeaweedFS image is the digest pinned in `infra/seaweedfs/Dockerfile`. Master, volume, filer, and the S3 gateway share that one image, so the workflow scans it once. Object ingress is not in this tree.
+
+## Components that the scanners do not list
+
+These are compiled into a wheel. Its metadata does not name them, so pip-audit, Syft and Trivy report nothing about them. Check their advisories by hand when the wheel changes and at each release.
+
+| Component                    | Inside                                                        | Used for                                                                   | On an advisory                                                                            |
+| ---------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| OpenCV 4.10.0, core, imgproc | MediaPipe 0.10.33 wheel (`mediapipe`), in the AI worker image | Pixel operations on decoded frames of the proxy, never on an uploaded file | Replace MediaPipe or stop the faces analyzer. OpenCV cannot be upgraded inside the wheel. |
+
+The [minimal OpenCV wheel](opencv-minimal-wheel.md) is not installed yet. When it is, it belongs in this table with its version.
+
+**MediaPipe upgrades** are not routine. Dependabot proposes no version update for it, only security updates. The 0.10.35 wheel contains an HTTP logging client, and upstream reports usage logging in newer releases. A pull request that changes the pin needs:
+
+1. an inspection of the new wheel for network code and for its embedded libraries, with this table updated;
+2. a face detection run without network access that shows no connection attempt;
+3. the face fixtures of [US-207](../contracts/face-tracking.md) with unchanged expectations.
 
 ## Policy
 

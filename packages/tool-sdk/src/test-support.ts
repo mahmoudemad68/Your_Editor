@@ -14,7 +14,7 @@ import {
   type CreativeMemoryWrite,
   type StoredCreativeMemory,
 } from "./memory-store.js";
-import { ToolError, analysisDocumentHash } from "./validation.js";
+import { ToolError, analysisEvidenceHash } from "./validation.js";
 import { EMPTY_CREATIVE_MEMORY } from "@editagent/domain";
 export const ids = {
   owner: "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f",
@@ -32,7 +32,7 @@ export function recordedAnalysis(document: unknown): StoredAnalysisRow {
   const text = JSON.stringify(document);
   return {
     document: text,
-    document_sha256: analysisDocumentHash(document),
+    document_sha256: analysisEvidenceHash(document),
     document_text_sha256: textSha256(text),
   };
 }

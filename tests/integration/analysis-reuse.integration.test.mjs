@@ -16,6 +16,7 @@ import { PostgresJobRepository } from "../../packages/job-queue/dist/index.js";
 import {
   PostgresAudioEvidence,
   PostgresCaptionEvidence,
+  analysisEvidenceHash,
 } from "../../packages/tool-sdk/dist/index.js";
 import { contentHash } from "../../packages/tool-sdk/dist/validation.js";
 import { startPostgres } from "./support/containers.mjs";
@@ -28,6 +29,7 @@ const { ProjectForbiddenError, ProjectNotFoundError } = api("./dist/application/
 const { PostgresMediaAssetRepository } = api("./dist/infrastructure/postgres-media-repository.js");
 const { PostgresProjectRepository } = api("./dist/infrastructure/postgres-project-repository.js");
 const { PostgresUploadPublication } = api("./dist/infrastructure/postgres-upload-publication.js");
+const { PostgresSilenceEdits } = api("./dist/infrastructure/postgres-silence-edits.js");
 const { consumeAnalysis } = createRequire(path.join(root, "workers/media-worker/package.json"))(
   "./dist/consume-analysis.js",
 );
@@ -43,6 +45,7 @@ const STREAMS = [
   { ...STREAM, codecType: "video", codecName: "h264", width: 160, height: 120 },
   { ...STREAM, codecType: "audio", codecName: "aac", sampleRate: 48000, channels: 1 },
 ];
+/** Footage of these tests has no proxy unless one is derived, so faces take no part. */
 const ANALYZERS = ["audio", "speech", "transcript"];
 /** Each analyzer's own declared version, changed one at a time. */
 const NEW_VERSION = {
@@ -148,19 +151,23 @@ async function footage({ owner, bytes = randomBytes(32) } = {}) {
   return it;
 }
 async function derive(it, variant, content = `${it.sha}/${variant}`, createdAt = 1) {
+  const [kind, extension, mimeType] =
+    variant === "proxy" ? ["proxy", "mp4", "video/mp4"] : ["extracted-audio", "wav", "audio/wav"];
   const signature = sha(`${content}/${createdAt}`);
   await pool.query(
     `INSERT INTO derived_assets(id,media_asset_id,project_id,kind,storage_key,parameter_signature,mime_type,byte_size,
-    content_sha256,metadata,created_at,updated_at) VALUES($1,$2,$3,'extracted-audio',$4,$5,'audio/wav',1,$6,$7,$8,$8)`,
+    content_sha256,metadata,created_at,updated_at) VALUES($1,$2,$3,$9,$4,$5,$10,1,$6,$7,$8,$8)`,
     [
       id(),
       it.asset,
       it.project,
-      `projects/${it.project}/derived/${it.asset}/extracted-audio/${signature}/${variant}.wav`,
+      `projects/${it.project}/derived/${it.asset}/${kind}/${signature}/${variant}.${extension}`,
       signature,
       sha(content),
       { variant, parameters: {} },
       createdAt,
+      kind,
+      mimeType,
     ],
   );
 }
@@ -190,6 +197,38 @@ function receipt(task) {
       },
       parameters: null,
     };
+  if (task.analyzer === "faces") {
+    const { version, ...settings } = configuration.faces;
+    const boundingBox = { x: 0.1, y: 0.2, width: 0.1, height: 0.2 };
+    return {
+      result: {
+        status: "completed",
+        data: {
+          tracks: [
+            {
+              id: "face-1",
+              startUs: "0",
+              endUs: "200000",
+              observations: [{ atUs: "0", boundingBox, confidence: 0.9 }],
+            },
+          ],
+        },
+        provenance: {
+          ...provenance,
+          analyzer: "mediapipe-face-detector",
+          analyzerVersion: version,
+          runtime: "mediapipe",
+          runtimeVersion: "0.10.33",
+          model: {
+            name: "blaze_face_full_range",
+            version: "float16-1",
+            sha256: "3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b",
+          },
+        },
+      },
+      parameters: { deployment: configuration, faces: { ...settings, sampledFrames: 40 } },
+    };
+  }
   if (task.analyzer === "speech") {
     const model = {
       modelName: "silero-vad",
@@ -343,7 +382,7 @@ async function analysed(options) {
   assert.deepEqual(await work(), ANALYZERS);
   return it;
 }
-/** Everything a reader or a caption hash can observe, plus every task and job row. */
+/** Everything a reader or an evidence pin can observe, plus every task and job row. */
 async function state(it) {
   const row = (
     await pool.query(
@@ -352,7 +391,7 @@ async function state(it) {
     )
   ).rows[0];
   // Every writer records the pin together with the document.
-  assert.equal(row.document_sha256, contentHash(row.document));
+  assert.equal(row.document_sha256, analysisEvidenceHash(row.document));
   const tasks = (
     await pool.query(
       `SELECT t.job_id,t.analyzer,t.generation::int AS generation,t.identity_sha256,t.initiated_by,t.configuration,t.input_artifact_id,
@@ -363,7 +402,7 @@ async function state(it) {
   ).rows;
   return {
     text: row.text,
-    captionSha256: contentHash(row.document),
+    pin: row.document_sha256,
     sections: row.document.sections,
     revision: row.revision,
     requested: row.requested,
@@ -598,6 +637,228 @@ test("a superseded generation cannot publish, and a failure hides the older succ
   assert.deepEqual(await state(it), retried);
 });
 
+/** What captions, ducking and silence edits read with a pin. Each refuses a pin that is not current. */
+async function readable(it, pin) {
+  const signal = globalThis.AbortSignal.timeout(20000);
+  const outcome = async (reading) => {
+    try {
+      await reading;
+      return true;
+    } catch (error) {
+      assert.equal(error.code, "invalid_subject");
+      return false;
+    }
+  };
+  const [captions, ducking, silence] = await Promise.all([
+    outcome(new PostgresCaptionEvidence(pool).read(it.project, it.asset, it.sha, pin, signal)),
+    outcome(new PostgresAudioEvidence(pool).speech(it.project, it.asset, it.sha, pin, signal)),
+    new PostgresSilenceEdits(pool).evidence(it.project, it.asset),
+  ]);
+  return { captions, ducking, silence: silence.analysisSha256 === pin };
+}
+const ACCEPTED = { captions: true, ducking: true, silence: true };
+const REFUSED = { captions: false, ducking: false, silence: false };
+/** One asset whose jobs all run, to finish one at a time. */
+async function stepwise() {
+  const it = await footage();
+  await derive(it, "proxy");
+  await store.discover(BASE, 100);
+  await store.recover(queue, 100);
+  const jobs = Object.fromEntries(
+    enqueued.splice(0).map((job) => [job.jobType.split(".")[1], job.id]),
+  );
+  for (const job of Object.values(jobs)) await start(job);
+  return Object.assign(it, {
+    jobs,
+    finish: async (analyzer, status = "Completed") => {
+      const task = await store.input(jobs[analyzer]);
+      if (status === "Completed") await publish(task.job_id, receipt(task));
+      await settle(task.job_id, status);
+      await store.recover(queue, 100);
+    },
+  });
+}
+
+test("US-207: sections are shown as they finish, and faces landing later keep every pin", async () => {
+  const it = await stepwise();
+  assert.deepEqual(Object.keys(it.jobs).sort(), ["audio", "faces", "speech", "transcript"]);
+  for (const analyzer of ANALYZERS) await it.finish(analyzer);
+  // Nothing waits for the faces job that is still running.
+  const early = await state(it);
+  assert.equal(early.sections.transcript.status, "completed");
+  assert.equal(early.sections.audio.status, "completed");
+  assert.equal(early.sections.faces.status, "not_available");
+  assert.deepEqual(await readable(it, early.pin), ACCEPTED);
+
+  // Evidence is read with that pin while the faces result is written, and after it.
+  const task = await store.input(it.jobs.faces);
+  await publish(task.job_id, receipt(task));
+  await settle(task.job_id, "Completed");
+  const [reads] = await Promise.all([
+    Promise.all(Array.from({ length: 20 }, () => readable(it, early.pin))),
+    store.recover(queue, 100),
+  ]);
+  assert.deepEqual(reads, Array(20).fill(ACCEPTED));
+  const done = await state(it);
+  assert.equal(done.sections.faces.data.tracks[0].id, "face-1");
+  assert.equal(done.pin, early.pin);
+  assert.ok(done.revision > early.revision);
+  assert.deepEqual(await readable(it, early.pin), ACCEPTED);
+  // The pin was recorded with the new document: nothing is left for the backfill.
+  assert.equal(await store.recordMissingHashes(100), 0);
+
+  // A full hit covers the faces receipt. New face settings rerun faces only.
+  await it.upload();
+  assert.equal(await reconcile(), 0);
+  assert.deepEqual(await state(it), done);
+  await it.upload();
+  assert.equal(await reconcile({ faces: { ...BASE.faces, samples_per_second: 10 } }), 1);
+  const pending = await state(it);
+  assert.equal(pending.sections.faces.status, "not_available");
+  assert.equal(pending.pin, early.pin);
+  assert.deepEqual(await readable(it, early.pin), ACCEPTED);
+  assert.deepEqual(await work(), ["faces"]);
+  const again = await state(it);
+  assert.equal(again.pin, early.pin);
+  assert.deepEqual(again.sections.transcript, done.sections.transcript);
+  assert.deepEqual(again.sections.audio, done.sections.audio);
+});
+
+test("US-207: failed faces and their retry keep every pin", async () => {
+  const it = await stepwise();
+  for (const analyzer of ANALYZERS) await it.finish(analyzer);
+  const { pin } = await state(it);
+  await it.finish("faces", "Failed");
+  const failed = await state(it);
+  assert.equal(failed.sections.faces.status, "failed");
+  assert.equal(failed.pin, pin);
+  await store.retry(it.asset, it.project, "faces", it.jobs.faces, it.owner);
+  assert.equal((await state(it)).pin, pin);
+  assert.deepEqual(await readable(it, pin), ACCEPTED);
+  assert.deepEqual(await work(), ["faces"]);
+  const retried = await state(it);
+  assert.equal(retried.sections.faces.status, "completed");
+  assert.equal(retried.pin, pin);
+  assert.deepEqual(await readable(it, pin), ACCEPTED);
+});
+
+for (const analyzer of ANALYZERS)
+  test(`US-207: with faces present, a new ${analyzer} result still ends every older pin`, async () => {
+    const it = await footage();
+    await derive(it, "proxy");
+    await store.discover(BASE, 100);
+    assert.deepEqual(await work(), ["audio", "faces", "speech", "transcript"]);
+    const before = await state(it);
+    assert.deepEqual(await readable(it, before.pin), ACCEPTED);
+    await it.upload();
+    // Faces rerun in the same request, so their own change cannot hide the other one.
+    const change = { ...NEW_VERSION[analyzer], faces: { ...BASE.faces, samples_per_second: 10 } };
+    assert.equal(await reconcile(change), 2);
+    assert.deepEqual(await readable(it, before.pin), REFUSED);
+    // The same sections would have the same pin again, so the new result says something else.
+    const alter = (value) => {
+      const { data } = value.result;
+      if (analyzer === "transcript") data.languageConfidence = 0.8;
+      if (analyzer === "speech") data.speech.speechRegions[0].confidence = 0.8;
+      return value;
+    };
+    assert.deepEqual(
+      await work({ alter: (value, task) => (task.analyzer === analyzer ? alter(value) : value) }),
+      [analyzer, "faces"].sort(),
+    );
+    const after = await state(it);
+    assert.notEqual(after.pin, before.pin);
+    assert.deepEqual(await readable(it, before.pin), REFUSED);
+    assert.deepEqual(await readable(it, after.pin), ACCEPTED);
+  });
+
+// 1.0.0 is not here: its sound section has no speech, which two of the readers need.
+for (const schemaVersion of ["1.1.0", "1.2.0", "1.3.0"])
+  test(`US-207: first faces on a ${schemaVersion} analysis keep the pins taken before them`, async () => {
+    const it = await analysed();
+    const document = JSON.parse((await state(it)).text);
+    if (schemaVersion !== "1.3.0") delete document.sections.transcript.data.disfluencies;
+    // As the release without faces left it: its pin was the hash of the whole document.
+    const pin = contentHash({ ...document, schemaVersion });
+    if (schemaVersion === "1.3.0") assert.equal((await state(it)).pin, pin);
+    else {
+      await pool.query(
+        "UPDATE media_analyses SET document=$2,document_sha256=NULL WHERE media_asset_id=$1",
+        [it.asset, { ...document, schemaVersion }],
+      );
+      assert.equal(await store.recordMissingHashes(100), 1);
+    }
+    assert.deepEqual(await readable(it, pin), ACCEPTED);
+
+    await derive(it, "proxy");
+    assert.deepEqual((await state(it)).generations, FIRST);
+    await it.upload();
+    assert.equal(await reconcile(), 1);
+    assert.deepEqual(await readable(it, pin), ACCEPTED);
+    assert.deepEqual(await work(), ["faces"]);
+    const done = await state(it);
+    assert.equal(done.sections.faces.status, "completed");
+    assert.equal(done.pin, pin);
+    assert.equal(JSON.parse(done.text).schemaVersion, schemaVersion);
+    assert.deepEqual(await readable(it, pin), ACCEPTED);
+  });
+
+test("a queue that never answers costs one timeout, however many tasks wait", async () => {
+  const it = await footage();
+  await derive(it, "proxy");
+  assert.equal(await store.discover(BASE, 100), 1);
+  const asked = [];
+  const silent = {
+    enqueue: (job) => {
+      asked.push(job.jobType);
+      return new Promise(() => undefined);
+    },
+    requestCancel: async () => undefined,
+  };
+  const started = Date.now();
+  await store.recover(silent, 100);
+  const elapsed = Date.now() - started;
+  assert.equal(asked.length, 4);
+  // Each call has two seconds. One after another they took eight, the limit of the paused-Redis check.
+  assert.ok(elapsed < 4000, `${elapsed} ms`);
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM analysis_tasks WHERE media_asset_id=$1 AND NOT published",
+    [it.asset],
+  );
+  assert.equal(rows[0].n, 4);
+  // Nothing counts as published, so the tasks are offered again when their claim ends.
+  await pool.query(
+    "UPDATE analysis_tasks SET publication_lease_until_ms=0 WHERE media_asset_id=$1",
+    [it.asset],
+  );
+  assert.deepEqual(await work(), ["audio", "faces", "speech", "transcript"]);
+});
+
+test("US-207: a video without sound waits for its proxy or for the end of its derivation", async () => {
+  const silent = async () => {
+    const it = await footage();
+    await pool.query(
+      "UPDATE media_assets SET audio_codec=NULL,sample_rate=NULL,audio_channels=NULL WHERE id=$1",
+      [it.asset],
+    );
+    return it;
+  };
+  const [ready, broken] = [await silent(), await silent()];
+  assert.equal(await store.discover(BASE, 100), 0);
+  await derive(ready, "proxy");
+  const job = id();
+  await pool.query(
+    `INSERT INTO jobs(id,queue_name,job_type,idempotency_key,status,subject_kind,subject_id,payload,timeout_ms,
+    max_attempts,attempt_count,created_at,updated_at) VALUES($1,'media','media.derive',$2,'Failed','media-asset',$3,'{}',1,1,1,0,0)`,
+    [job, `media.derive.${broken.project}.${broken.asset}.us128-v1`, broken.asset],
+  );
+  assert.equal(await store.discover(BASE, 100), 2);
+  assert.deepEqual(await work(), ["faces"]);
+  assert.deepEqual((await state(ready)).generations, ["faces:1"]);
+  assert.deepEqual((await state(broken)).generations, []);
+  assert.equal((await state(broken)).sections.faces.status, "not_available");
+});
+
 test("the stored identity is immutable and well formed", async () => {
   const it = await analysed();
   const [task] = (await state(it)).tasks;
@@ -682,7 +943,7 @@ test("erasing dependent rows first leaves no identity behind and the next analys
 
 test("the recorded document hash belongs to the exact stored document", async () => {
   const it = await analysed();
-  const pin = (await state(it)).captionSha256;
+  const { pin } = await state(it);
   const row = async () =>
     (
       await pool.query(

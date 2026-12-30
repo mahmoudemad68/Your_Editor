@@ -47,6 +47,15 @@ export const ANALYZER_RUNTIMES = Object.freeze({
     modelSha256: "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
   }),
   audio: Object.freeze({ analyzer: "ffmpeg-audio", runtime: "ffmpeg" }),
+  faces: Object.freeze({
+    analyzer: "mediapipe-face-detector",
+    analyzerVersion: "us207-v1",
+    runtime: "mediapipe",
+    runtimeVersion: "0.10.33",
+    modelName: "blaze_face_full_range",
+    modelVersion: "float16-1",
+    modelSha256: "3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b",
+  }),
 });
 
 /** The acoustic analyzer's effective parameters, in the order it hashes them. */
@@ -72,7 +81,13 @@ export type AnalyzerInput = {
 export type AcousticRuntime = { ffmpegVersion: string };
 export type AnalysisReceipt = { result: unknown; inferenceParameters: unknown };
 
-export const inputVariant = (analyzer: Analyzer) => (analyzer === "audio" ? "mix" : "asr");
+const INPUT_VARIANTS = Object.freeze({
+  transcript: "asr",
+  speech: "asr",
+  audio: "mix",
+  faces: "proxy",
+} as const);
+export const inputVariant = (analyzer: Analyzer) => INPUT_VARIANTS[analyzer];
 
 function effectiveParameters(analyzer: Analyzer, configuration: AnalysisConfiguration) {
   // The configuration type names the defaults; the deployed model is a wider choice.
@@ -98,6 +113,8 @@ function effectiveParameters(analyzer: Analyzer, configuration: AnalysisConfigur
       };
     case "audio":
       return { settings: ACOUSTIC_PARAMETERS, runtime: ANALYZER_RUNTIMES.audio };
+    case "faces":
+      return { settings: configuration.faces, runtime: ANALYZER_RUNTIMES.faces };
   }
 }
 
@@ -131,7 +148,7 @@ export function analyzerIdentity(
       parametersSha256: configurationHash({
         ...effectiveParameters(analyzer, configuration),
         input: {
-          kind: "extracted-audio",
+          kind: analyzer === "faces" ? "proxy" : "extracted-audio",
           variant: input.variant,
           sha256: input.inputSha256,
           durationUs: input.durationUs,
@@ -229,6 +246,23 @@ export function receiptMatches(
           },
         },
       });
+    }
+    case "faces": {
+      const pinned = ANALYZER_RUNTIMES.faces;
+      const { version: _version, ...settings } = configuration.faces;
+      return (
+        includes(
+          receipt.result,
+          section({
+            runtimeVersion: pinned.runtimeVersion,
+            model: {
+              name: pinned.modelName,
+              version: pinned.modelVersion,
+              sha256: pinned.modelSha256,
+            },
+          }),
+        ) && includes(receipt.inferenceParameters, { faces: settings })
+      );
     }
     case "audio":
       return includes(

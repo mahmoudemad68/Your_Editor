@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createUuidV7, Job, jobId, mediaAssetId, instant, type JobQueue } from "@editagent/domain";
 import { PostgresJobRepository, enqueueJob, inStoredTrace } from "@editagent/job-queue";
 import {
+  analysisEvidence,
   parseMediaAnalysis,
   migrateMediaAnalysisToV1_3,
   validateMediaAnalysisV1_3,
@@ -66,10 +67,34 @@ function currentVersion(document: unknown): MediaAnalysisV1_3 {
   const parsed = parseMediaAnalysis(document);
   return migrateMediaAnalysisToV1_3(parsed);
 }
+/**
+ * The stored document that a new section goes into. Faces are the same in every version, so they
+ * leave an older document in its version: a migration would change the pin of its other sections.
+ */
+const writable = (document: unknown, analyzers: readonly Analyzer[]): AnalysisDocument =>
+  analyzers.every((analyzer) => analyzer === "faces")
+    ? parseMediaAnalysis(document)
+    : currentVersion(document);
+/** The value of `document_sha256`: the pin of the sections that captions and silence edits use. */
+const evidenceHash = (document: unknown) => configurationHash(analysisEvidence(document));
 /** The values of `document` and `document_sha256`. The hash is taken from the JSON that is stored. */
 function hashed(document: AnalysisDocument): [string, string] {
   const json = JSON.stringify(document);
-  return [json, configurationHash(JSON.parse(json))];
+  return [json, evidenceHash(JSON.parse(json))];
+}
+/** Replaces the document, under the row lock of the caller. */
+async function replaceDocument(c: PoolClient, id: string, document: AnalysisDocument) {
+  const [json, hash] = hashed(document);
+  await c.query(
+    "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
+    [id, json, hash],
+  );
+  // The trigger takes an unchanged hash beside a changed document for a writer that gave none, and
+  // clears it. New faces do leave the hash as it is, so it is recorded again.
+  await c.query(
+    "UPDATE media_analyses SET document_sha256=$2 WHERE media_asset_id=$1 AND document_sha256 IS NULL",
+    [id, hash],
+  );
 }
 /** The trace of the upload that led to this asset's newest inspection or derivation. */
 const traceOfAsset = (asset: string) =>
@@ -93,7 +118,7 @@ async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T
     if (timer) clearTimeout(timer);
   }
 }
-const ANALYZERS = ["transcript", "audio", "speech"] as const;
+const ANALYZERS = ["transcript", "audio", "speech", "faces"] as const;
 type AnalysisInput = AnalyzerInput & { artifactId: string };
 type StoredTask = Task & { identity_sha256: string | null; inference_parameters: unknown };
 
@@ -231,6 +256,10 @@ export class PostgresAnalysis implements AnalysisReader {
     const sources = await this.pool.query<{ id: string }>(
       `SELECT m.id FROM media_assets m
       JOIN projects p ON p.id=m.project_id WHERE m.validation_status='validated' AND p.deleted_at IS NULL AND m.kind='video'
+      AND (m.audio_codec IS NOT NULL OR m.video_codec IS NULL
+        OR EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id AND d.kind='proxy')
+        OR EXISTS(SELECT 1 FROM jobs j WHERE j.idempotency_key='media.derive.'||m.project_id||'.'||m.id||'.us128-v1'
+          AND j.status IN ('Failed','Cancelled')))
       AND (m.audio_codec IS NULL OR EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id
         AND d.kind='extracted-audio' AND d.metadata->>'variant'='asr') AND EXISTS(SELECT 1 FROM derived_assets d WHERE d.media_asset_id=m.id
         AND d.kind='extracted-audio' AND d.metadata->>'variant'='mix'))
@@ -319,11 +348,12 @@ export class PostgresAnalysis implements AnalysisReader {
           [id, m["project_id"], m["content_sha256"], ...hashed(document)],
         );
         if (inserted.rowCount) {
-          if (m["audio_codec"] != null) {
-            const inputs = await this.analysisInputs(client, id);
-            for (const analyzer of ANALYZERS)
-              await this.insertTask(client, id, analyzer, 1, inputs(analyzer), configuration);
-          }
+          for (const [analyzer, input] of await this.analysisInputs(
+            client,
+            id,
+            m["audio_codec"] != null,
+          ))
+            await this.insertTask(client, id, analyzer, 1, input, configuration);
           count++;
         }
         await client.query("COMMIT");
@@ -337,23 +367,33 @@ export class PostgresAnalysis implements AnalysisReader {
     return count;
   }
 
-  /** The newest verified derivative of each variant, bound to the asset's own project and hash. */
-  private async analysisInputs(c: PoolClient, id: string) {
+  /**
+   * What each applicable analyzer reads: the newest verified derivative of its variant, bound to the
+   * asset's own project and hash. Faces are left out while there is no proxy; that is not a failure
+   * of the sound analysis.
+   */
+  private async analysisInputs(
+    c: PoolClient,
+    id: string,
+    hasAudio: boolean,
+  ): Promise<[Analyzer, AnalysisInput][]> {
     const { rows } = await c.query<AnalysisInput>(
       `SELECT DISTINCT ON (d.metadata->>'variant') d.id AS "artifactId",d.metadata->>'variant' AS variant,
       d.content_sha256 AS "inputSha256",a.project_id AS "projectId",a.source_sha256 AS "sourceSha256",
       m.duration::text AS "durationUs" FROM media_analyses a
       JOIN media_assets m ON m.id=a.media_asset_id AND m.project_id=a.project_id AND m.content_sha256=a.source_sha256
       JOIN derived_assets d ON d.media_asset_id=m.id AND d.project_id=a.project_id
-      WHERE a.media_asset_id=$1 AND m.duration IS NOT NULL AND d.kind='extracted-audio'
-      AND d.metadata->>'variant' IN ('asr','mix') ORDER BY d.metadata->>'variant',d.created_at DESC,d.id`,
+      WHERE a.media_asset_id=$1 AND m.duration IS NOT NULL
+      AND (d.kind,d.metadata->>'variant') IN (('extracted-audio','asr'),('extracted-audio','mix'),('proxy','proxy')) ORDER BY d.metadata->>'variant',d.created_at DESC,d.id`,
       [id],
     );
-    return (analyzer: Analyzer) => {
+    return ANALYZERS.flatMap((analyzer): [Analyzer, AnalysisInput][] => {
+      if (analyzer !== "faces" && !hasAudio) return [];
       const input = rows.find((row) => row.variant === inputVariant(analyzer));
-      if (!input) throw new Error("Verified analysis audio is unavailable.");
-      return input;
-    };
+      if (input) return [[analyzer, input]];
+      if (analyzer === "faces") return [];
+      throw new Error("Verified analysis audio is unavailable.");
+    });
   }
 
   private async insertTask(
@@ -374,7 +414,12 @@ export class PostgresAnalysis implements AnalysisReader {
         queueName: `${ANALYSIS_QUEUE}-${analyzer}`,
         jobType: `analysis.${analyzer}.v1`,
         idempotencyKey: `${ANALYSIS_VERSION}.${id}.${analyzer}.${hash}.${generation}`,
-        timeoutMs: analyzer === "transcript" ? configuration.asr.timeout_ms : 600000,
+        timeoutMs:
+          analyzer === "transcript"
+            ? configuration.asr.timeout_ms
+            : analyzer === "faces"
+              ? configuration.faces.timeout_ms
+              : 600000,
         maxAttempts: 2,
         payload: {
           schemaVersion: 1,
@@ -495,13 +540,10 @@ export class PostgresAnalysis implements AnalysisReader {
         "SELECT document FROM media_analyses WHERE media_asset_id=$1",
         [id],
       );
-      const pending = withSection(currentVersion(current.rows[0]!.document), analyzer, {
+      const pending = withSection(writable(current.rows[0]!.document, [analyzer]), analyzer, {
         status: "not_available",
       });
-      await c.query(
-        "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
-        [id, ...hashed(pending)],
-      );
+      await replaceDocument(c, id, pending);
       const next = await c.query<{ job_id: string }>(
         "SELECT job_id FROM analysis_tasks WHERE media_asset_id=$1 AND analyzer=$2 ORDER BY generation DESC LIMIT 1",
         [id, analyzer],
@@ -585,16 +627,15 @@ export class PostgresAnalysis implements AnalysisReader {
       [analysis.project_id, analysis.actor],
     );
     const stale: Analyzer[] = [];
-    if (allowed.rowCount && analysis.has_audio) {
-      const inputs = await this.analysisInputs(c, id);
+    if (allowed.rowCount) {
+      const inputs = await this.analysisInputs(c, id, analysis.has_audio);
       const latest = await c.query<StoredTask>(
         `SELECT DISTINCT ON(t.analyzer) t.*,j.status
         FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.media_asset_id=$1
         ORDER BY t.analyzer,t.generation DESC`,
         [id],
       );
-      for (const analyzer of ANALYZERS) {
-        const input = inputs(analyzer);
+      for (const [analyzer, input] of inputs) {
         const task = latest.rows.find((row) => row.analyzer === analyzer);
         const identity = analyzerIdentity(analyzer, configuration, input);
         if (task && this.isCurrent(task, identity, configuration, acoustic, input)) continue;
@@ -610,22 +651,16 @@ export class PostgresAnalysis implements AnalysisReader {
         stale.push(analyzer);
       }
     }
-    if (stale.length === 0) {
-      // Full hit: the document, its revision and every receipt stay as they are.
-      await c.query(
-        "UPDATE media_analyses SET reanalysis_requested_by=NULL WHERE media_asset_id=$1",
-        [id],
-      );
-      return 0;
-    }
-    let pending: AnalysisDocument = currentVersion(analysis.document);
+    await c.query(
+      "UPDATE media_analyses SET reanalysis_requested_by=NULL WHERE media_asset_id=$1",
+      [id],
+    );
+    // Full hit: the document, its revision and every receipt stay as they are.
+    if (stale.length === 0) return 0;
+    let pending = writable(analysis.document, stale);
     for (const analyzer of stale)
       pending = withSection(pending, analyzer, { status: "not_available" });
-    await c.query(
-      `UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1,reanalysis_requested_by=NULL
-      WHERE media_asset_id=$1`,
-      [id, ...hashed(pending)],
-    );
+    await replaceDocument(c, id, pending);
     return stale.length;
   }
 
@@ -652,7 +687,7 @@ export class PostgresAnalysis implements AnalysisReader {
         if (rows[0])
           await c.query("UPDATE media_analyses SET document_sha256=$2 WHERE media_asset_id=$1", [
             id,
-            configurationHash(rows[0].document),
+            evidenceHash(rows[0].document),
           ]);
         await c.query("COMMIT");
         recorded += rows.length;
@@ -746,6 +781,10 @@ export class PostgresAnalysis implements AnalysisReader {
       throw new Error("Analysis result conflict.");
   }
 
+  /**
+   * One pass over expired, unpublished and finished tasks. The queue calls of each step run side by
+   * side, so an unreachable queue costs one timeout for each step and not one for each task.
+   */
   async recover(queue: JobQueue, limit = 8): Promise<void> {
     const jobs = new PostgresJobRepository(this.pool);
     const expired = await this.pool.query<{ job_id: string }>(
@@ -753,8 +792,12 @@ export class PostgresAnalysis implements AnalysisReader {
       WHERE t.deadline_at_ms<=(extract(epoch FROM clock_timestamp())*1000)::bigint AND j.status IN ('Queued','Retrying','Running') LIMIT $1`,
       [limit],
     );
+    await Promise.all(
+      expired.rows.map(({ job_id: id }) =>
+        bounded(queue.requestCancel(id), 1000).catch(() => undefined),
+      ),
+    );
     for (const { job_id: id } of expired.rows) {
-      await bounded(queue.requestCancel(id), 1000).catch(() => undefined);
       const job = await jobs.findById(jobId(id));
       if (job && ["Queued", "Retrying", "Running"].includes(job.status)) {
         const cancelled = job.cancel(
@@ -798,39 +841,43 @@ export class PostgresAnalysis implements AnalysisReader {
         ORDER BY t.job_id LIMIT $1 FOR UPDATE OF t SKIP LOCKED) RETURNING job_id`,
       [limit],
     );
-    for (const { job_id: id } of claimed.rows) {
-      const job = await jobs.findById(jobId(id));
-      if (!job || job.status !== "Queued") continue;
-      try {
-        await bounded(
-          inStoredTrace(jobs, job.id, () =>
-            queue.enqueue({
-              id: job.id,
-              queueName: job.queueName!,
-              jobType: job.jobType!,
-              idempotencyKey: job.idempotencyKey!,
-              subject: job.subject,
-              payload: job.payload,
-              timeoutMs: job.timeoutMs!,
-              maxAttempts: job.maxAttempts!,
-              backoffBaseMs: 1000,
-            }),
-          ),
-        );
-      } catch {
-        continue;
-      }
-      await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
-    }
+    await Promise.all(
+      claimed.rows.map(async ({ job_id: id }) => {
+        const job = await jobs.findById(jobId(id));
+        if (!job || job.status !== "Queued") return;
+        try {
+          await bounded(
+            inStoredTrace(jobs, job.id, () =>
+              queue.enqueue({
+                id: job.id,
+                queueName: job.queueName!,
+                jobType: job.jobType!,
+                idempotencyKey: job.idempotencyKey!,
+                subject: job.subject,
+                payload: job.payload,
+                timeoutMs: job.timeoutMs!,
+                maxAttempts: job.maxAttempts!,
+                backoffBaseMs: 1000,
+              }),
+            ),
+          );
+        } catch {
+          return;
+        }
+        await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
+      }),
+    );
     const terminal = await this.pool.query<{ job_id: string }>(
       `SELECT t.job_id FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
       WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') ORDER BY t.job_id LIMIT $1`,
       [limit],
     );
+    const notices: Promise<void>[] = [];
     for (const { job_id: id } of terminal.rows) {
       await this.applyTerminal(id);
-      await bounded(queue.publishState?.(id) ?? Promise.resolve()).catch(() => undefined);
+      notices.push(bounded(queue.publishState?.(id) ?? Promise.resolve()).catch(() => undefined));
     }
+    await Promise.all(notices);
   }
 
   private async applyTerminal(id: string) {
@@ -893,7 +940,7 @@ export class PostgresAnalysis implements AnalysisReader {
                   retryable: t.status !== "Cancelled" && t.failure_reason !== "timed out",
                 },
               };
-        if (t.analyzer !== "transcript") {
+        if (t.analyzer === "audio" || t.analyzer === "speech") {
           const audio = await c.query<{
             analyzer: Analyzer;
             status: string;
@@ -932,14 +979,11 @@ export class PostgresAnalysis implements AnalysisReader {
             };
         }
         const document = withSection(
-          currentVersion(t.document),
+          writable(t.document, [t.analyzer]),
           t.analyzer,
           section as AnalysisSection,
         );
-        await c.query(
-          "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
-          [t.media_asset_id, ...hashed(document)],
-        );
+        await replaceDocument(c, t.media_asset_id, document);
       }
       await c.query("UPDATE analysis_tasks SET applied=true WHERE job_id=$1", [id]);
       await c.query("COMMIT");

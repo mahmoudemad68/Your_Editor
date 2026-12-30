@@ -1,0 +1,51 @@
+{
+  "recipe": "us128-v1",
+  "portrait": {
+    "x": 0.375,
+    "y": 0,
+    "width": 0.31640625,
+    "height": 1
+  },
+  "fixtures": [
+    {
+      "file": "two-speakers.mp4",
+      "start": 122,
+      "seconds": 12,
+      "faces": 2,
+      "nasaId": "iss064m260341739_Expedition_64_Astronauts_Rubins_and_Glover_speak_with_National_Science_Foundation_210203",
+      "sha256": "5651e6e9bf2a68c293c274e5974df78d22b90dc0b722c9f48f40b2da2e5198ae"
+    },
+    {
+      "file": "one-speaker.mp4",
+      "start": 780,
+      "seconds": 8,
+      "faces": 1,
+      "nasaId": "jsc2021m000102_Expedition_65_Vande_Hei_Live_Shots_210323",
+      "sha256": "85257d0b51e4b5513b10925757d1d897753f5963505962c39ce227cec2899dde"
+    },
+    {
+      "file": "phone-90.mp4",
+      "start": 780,
+      "seconds": 4,
+      "faces": 1,
+      "rotation": 90,
+      "nasaId": "jsc2021m000102_Expedition_65_Vande_Hei_Live_Shots_210323",
+      "sha256": "2f59d332822ef14c5b166c6fd9598f36998928580ec0f2cba8a8c763c84c6120"
+    },
+    {
+      "file": "phone-270.mp4",
+      "start": 780,
+      "seconds": 4,
+      "faces": 1,
+      "rotation": 270,
+      "nasaId": "jsc2021m000102_Expedition_65_Vande_Hei_Live_Shots_210323",
+      "sha256": "45366580e182e755cf140ebf1c70baa418b32ef3b33f4bc38acc531d422d7c53"
+    },
+    {
+      "file": "phone-90-source.mp4",
+      "nasaId": "jsc2021m000102_Expedition_65_Vande_Hei_Live_Shots_210323",
+      "purpose": "Sideways pixels with a display matrix; the analyzer must refuse it.",
+      "sha256": "8164f582c5051ffd064316b4699d2734ee302c0ed2da7371b27abb45aeb46ea2"
+    }
+  ]
+}
