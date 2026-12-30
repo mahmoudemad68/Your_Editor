@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from editagent_ai_worker.infrastructure import job_queue
 
@@ -86,17 +87,20 @@ def consume(data: dict[str, Any], handler: Any) -> tuple[dict[str, Any], _Histor
         async def owned(*_args: object) -> int:
             return 1
 
-        consumer: Any = object.__new__(job_queue.BullMqConsumer)
-        consumer._history = history
-        consumer._handler = handler
-        consumer._lock_ms = 30_000
-        consumer._processes = []
-        consumer._worker = SimpleNamespace(
+        worker = SimpleNamespace(
             getNextJob=reserve,
             client=SimpleNamespace(get=nothing),
             backend=SimpleNamespace(extendLock=owned, moveStalledJobsToWait=nothing),
             opts={},
         )
+        # The real constructor, so a field that it adds cannot be missing here.
+        with (
+            patch.object(job_queue, "JobHistory", return_value=history),
+            patch.object(job_queue, "Worker", return_value=worker),
+        ):
+            consumer = job_queue.BullMqConsumer(
+                "redis://fake", "postgresql://fake", "media-analysis-v1-transcript", 30_000, handler
+            )
         return dict(await consumer.consume_one())
 
     return asyncio.run(run()), history
