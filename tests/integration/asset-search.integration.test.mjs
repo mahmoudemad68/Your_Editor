@@ -110,6 +110,9 @@ async function importStarterPack() {
       sizes.set(output, { width: clip.width, height: clip.height });
     },
   });
+  // The sounds are hashes with made-up durations, so there is no loop that the import could measure.
+  const pack = globalThis.structuredClone(manifest);
+  for (const { music } of pack.assets) delete music?.loop;
   let sounds = 0;
   const picture = { videoCodec: null, audioCodec: null, sampleRate: null, audioChannels: null };
   const sound = { width: null, height: null, videoCodec: null, audioCodec: "aac" };
@@ -133,7 +136,7 @@ async function importStarterPack() {
             durationUs: BigInt(++sounds) * 500_000n,
           };
   const results = await importAssetPack(
-    parseAssetPack(manifest, "first_party"),
+    parseAssetPack(pack, "first_party"),
     globalThis.AbortSignal.timeout(120_000),
     {
       files: {
@@ -158,6 +161,7 @@ async function importStarterPack() {
       assets: new PostgresAssetRepository(pool),
       capture: { capture: async (file) => readFileSync(file) },
       frames: new PostgresAssetFrames(pool),
+      music: { sample: async () => assert.fail("Nothing here has a loop") },
       now: () => instant(BigInt(Date.now())),
       newId: () => assetId(newId()),
     },
