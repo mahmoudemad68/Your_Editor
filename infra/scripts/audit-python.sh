@@ -1,36 +1,40 @@
 #!/bin/sh
-# Audit locked AI worker and optional evaluation inference dependencies.
+# Audit the installed AI worker and the optional evaluation inference dependencies.
+# The AI worker is installed from its lock into a temporary environment, and the
+# distributions found there are audited. A requirements export would make pip
+# resolve again, without uv's exclude-dependencies: other packages, other versions.
 # Optional inference fails on HIGH as well as CRITICAL findings.
 # Development dependencies are included. A high finding is reported and does
 # not fail this gate by itself.
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
-tmp="$(mktemp)"
-report="$(mktemp)"
-trap 'rm -f "$tmp" "$report"' EXIT
+tmp="$(mktemp -d)"
+report="$tmp/report.json"
+trap 'rm -rf "$tmp"' EXIT
 
 # Environment switches must not drop the locked dev group.
 unset UV_NO_DEV
 unset UV_NO_GROUP
 unset UV_NO_DEFAULT_GROUPS
 
-uv export \
+UV_PROJECT_ENVIRONMENT="$tmp/environment" uv sync \
   --project "$ROOT/workers/ai-worker" \
   --frozen \
   --all-groups \
-  --no-emit-project \
-  --no-hashes \
-  --format requirements-txt \
-  --output-file "$tmp"
+  --no-install-project
+installed="$(echo "$tmp"/environment/lib/python*/site-packages)"
 
-audit_requirements() {
-  requirements_file="$1"
-  evidence_name="$2"
-  shift 2
+# audit <evidence name> <--path|--requirement> <subject> [report options]
+audit() {
+  evidence_name="$1"
+  mode="$2"
+  subject="$3"
+  shift 3
   set +e
   uvx pip-audit \
-    --requirement "$requirements_file" \
+    "$mode" "$subject" \
+    --strict \
     --format json \
     --vulnerability-service osv \
     --progress-spinner off >"$report"
@@ -43,5 +47,5 @@ audit_requirements() {
   python3 "$ROOT/infra/scripts/python_audit_report.py" "$report" "$status" "$@"
 }
 
-audit_requirements "$tmp" python-audit.json
-audit_requirements "$ROOT/tools/evaluation/requirements-generation.txt" python-evaluation-audit.json --reject-high
+audit python-audit.json --path "$installed" --installed "$installed"
+audit python-evaluation-audit.json --requirement "$ROOT/tools/evaluation/requirements-generation.txt" --reject-high

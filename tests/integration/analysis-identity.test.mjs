@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ANALYZER_RUNTIMES, ASR_MODEL_REVISIONS } from "../../packages/analysis-core/dist/index.js";
+import {
+  ANALYZER_RUNTIMES,
+  ASR_MODEL_REVISIONS,
+  FACES_DEFAULTS,
+} from "../../packages/analysis-core/dist/index.js";
 
 const worker = new URL("../../workers/ai-worker/", import.meta.url);
 const read = (file) => readFileSync(new URL(file, worker), "utf8");
@@ -70,5 +74,31 @@ test("speech identity names the worker's adapter, runtime and model", () => {
   assert.match(
     read("src/editagent_ai_worker/composition/analysis_job.py"),
     new RegExp(`"analyzer": "${speech.analyzer}"`),
+  );
+});
+
+test("faces identity names the worker's analyzer, runtime and model", () => {
+  const { faces } = ANALYZER_RUNTIMES;
+  const composition = read("src/editagent_ai_worker/composition/faces.py");
+  assert.equal(constant("mediapipe_faces.py", "ANALYZER_NAME"), faces.analyzer);
+  assert.equal(constant("mediapipe_faces.py", "RUNTIME"), faces.runtime);
+  assert.equal(only(composition, /^ANALYZER_VERSION = "([^"]+)"\r?$/gm), faces.analyzerVersion);
+  assert.equal(FACES_DEFAULTS.version, faces.analyzerVersion);
+  assert.equal(constant("face_model.py", "MODEL_NAME"), faces.modelName);
+  assert.equal(constant("face_model.py", "MODEL_VERSION"), faces.modelVersion);
+  assert.equal(constant("face_model.py", "MODEL_SHA256"), faces.modelSha256);
+  assert.equal(locked("mediapipe"), faces.runtimeVersion);
+});
+
+test("the scheduled face settings and the worker's own defaults are the same", () => {
+  const { version: _version, ...expected } = FACES_DEFAULTS;
+  const settings = infrastructure("face_config.py").matchAll(
+    /^ {4}(\w+): (?:int|float|Literal\S+(?: "\w+"\])?) = (?:Field\(default=)?("?[\w.]+"?)/gm,
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      [...settings].map(([, name, value]) => [name, JSON.parse(value.replaceAll("_", ""))]),
+    ),
+    expected,
   );
 });

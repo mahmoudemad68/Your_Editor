@@ -48,3 +48,11 @@ updates:
       python:
         patterns:
           - "*"
+    # MediaPipe upgrades are reviewed by hand, see docs/operations/supply-chain-security.md.
+    # `update-types` covers version updates only: a security update is still proposed.
+    ignore:
+      - dependency-name: mediapipe
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch

@@ -46,3 +46,22 @@ export function migrateMediaAnalysisToV1_3(document: unknown) {
   const validated = parseMediaAnalysis(document);
   return validateMediaAnalysisV1_3({ ...validated, schemaVersion: "1.3.0" });
 }
+
+/** Sections that no caption, silence, ducking or range evidence is taken from. */
+const NOT_EVIDENCE = ["scenes", "faces", "objects"] as const;
+
+/**
+ * The part of a stored analysis that evidence pins cover: the source, the transcript and the sound,
+ * with everything else in the document except the sections above. Those count as not analysed, so a
+ * faces job does not change the pin, and a document without them keeps the pin it always had.
+ * Unvalidated input is returned as it is where it has another shape.
+ */
+export function analysisEvidence(document: unknown): unknown {
+  const record = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  if (!record(document) || !record(document["sections"])) return document;
+  const sections = { ...document["sections"] };
+  for (const name of NOT_EVIDENCE)
+    if (Object.hasOwn(sections, name)) sections[name] = { status: "not_available" };
+  return { ...document, sections };
+}

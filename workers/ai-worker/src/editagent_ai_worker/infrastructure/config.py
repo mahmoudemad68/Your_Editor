@@ -140,6 +140,17 @@ def analysis_workspace_root() -> Path:
     return value
 
 
+def proxy_scratch(workspace: Path) -> Path:
+    """Where a proxy of up to 1 GiB fits. The container's /tmp, with the workspace, is smaller."""
+    raw = os.environ.get("EDITAGENT_ANALYSIS_SCRATCH", "")
+    if not raw:
+        return workspace
+    value = Path(raw)
+    if "\0" in raw or not value.is_absolute() or not value.is_dir() or value.is_symlink():
+        raise ConfigurationError("Invalid analysis scratch configuration.")
+    return value
+
+
 class AiWorkerSettings(BaseSettings):
     """Runtime settings loaded from the process environment."""
 

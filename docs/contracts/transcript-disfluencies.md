@@ -110,7 +110,7 @@ A rule change raises `DETECTOR_VERSION` in the same way. Tests fail when these p
 
 - Versions 1.0.0, 1.1.0 and 1.2.0 stay readable and keep their stored hash. No document is rewritten.
 - The next analyzer write to an old document upgrades its envelope to 1.3.0, as 1.2.0 did. It adds no marks to
-  an old transcript. That write changes the document hash, as every analyzer write does.
+  an old transcript. That write changes the document hash, as every write of the transcript or the sound does.
 - The rules are part of the transcript identity (US-423). After this release, the first repeated upload of an
   analyzed asset runs its transcript again, once, and speech and audio are reused. Later uploads are full hits
   that change nothing.

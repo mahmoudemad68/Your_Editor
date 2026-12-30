@@ -32,6 +32,23 @@ def test_analysis_scratch_configuration_fails_closed(
     assert child["OMP_NUM_THREADS"] == child["OPENBLAS_NUM_THREADS"] == "1"
 
 
+def test_the_proxy_scratch_defaults_to_the_workspace_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from editagent_ai_worker.infrastructure.config import proxy_scratch
+
+    workspace, scratch, link = tmp_path / "job", tmp_path / "scratch", tmp_path / "link"
+    scratch.mkdir()
+    link.symlink_to(scratch, target_is_directory=True)
+    for raw, expected in (("", workspace), (str(scratch), scratch)):
+        monkeypatch.setenv("EDITAGENT_ANALYSIS_SCRATCH", raw)
+        assert proxy_scratch(workspace) == expected
+    for raw in ("relative", str(tmp_path / "missing"), str(link)):
+        monkeypatch.setenv("EDITAGENT_ANALYSIS_SCRATCH", raw)
+        with pytest.raises(ConfigurationError, match="Invalid analysis scratch"):
+            proxy_scratch(workspace)
+
+
 @pytest.mark.parametrize("arguments", [[], ["invalid"], ["1"]])
 def test_analysis_entry_fails_before_inference_for_invalid_parent(arguments: list[str]) -> None:
     result = subprocess.run(

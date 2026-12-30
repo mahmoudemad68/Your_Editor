@@ -353,6 +353,27 @@ test("allowed fonts and the current roles are context data, with family names as
   assert.ok(plain.ok && more.ok);
   assert.notEqual(plain.ok && plain.summary.inputSha256, more.ok && more.summary.inputSha256);
 });
+test("new faces change the context input and not the evidence pin", async () => {
+  const built = async (faces: unknown) => {
+      const f = contextFixture(1),
+        [analysis] = f.snapshot.analyses;
+      const document = structuredClone(analysis!.document) as { sections: Record<string, unknown> };
+      document.sections["faces"] = faces;
+      f.snapshot.analyses = [{ ...analysis!, document }];
+      const result = await buildAgentContext(f.source, packagedPrompts(), f.request);
+      assert.ok(result.ok);
+      const pins = [...result.serialized.matchAll(/documentSha256\W+([a-f0-9]{64})/g)];
+      return { input: result.summary.inputSha256, pins: pins.map((match) => match[1]) };
+    },
+    before = await built({ status: "not_available" }),
+    after = await built({
+      status: "failed",
+      failure: { code: "internal", reason: "Analysis failed.", retryable: true },
+    });
+  assert.ok(before.pins.length > 0);
+  assert.deepEqual(after.pins, before.pins);
+  assert.notEqual(after.input, before.input);
+});
 test("the agent gets only the fonts that a person selected", async () => {
   const f = contextFixture(1),
     [ticked, unticked] = [id(50), id(51)];

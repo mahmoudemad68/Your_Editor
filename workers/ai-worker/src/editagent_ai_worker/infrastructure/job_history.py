@@ -132,6 +132,7 @@ class JobHistory:
             if envelope is not None and envelope.get("jobType") in {
                 "analysis.transcript.v1",
                 "analysis.speech.v1",
+                "analysis.faces.v1",
             }:
                 connection.execute(
                     "UPDATE analysis_tasks SET failure=NULL,failure_category=NULL "

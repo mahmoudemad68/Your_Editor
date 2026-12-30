@@ -4,7 +4,7 @@ import { analysisConfiguration, type AnalysisConfiguration } from "./configurati
 import { ANALYZER_RUNTIMES, analyzerIdentity, inputVariant, receiptMatches } from "./identity.js";
 import { type Analyzer } from "./contracts.js";
 
-const ANALYZERS: readonly Analyzer[] = ["transcript", "audio", "speech"];
+const ANALYZERS: readonly Analyzer[] = ["transcript", "audio", "speech", "faces"];
 const base = analysisConfiguration({});
 const identities = (configuration: AnalysisConfiguration, change = {}) =>
   ANALYZERS.map((analyzer) =>
@@ -23,13 +23,15 @@ const changed = (configuration: AnalysisConfiguration, change = {}) => {
 };
 
 test("an identity depends on one analyzer's own version and parameters", () => {
-  assert.equal(new Set(identities(base)).size, 3);
+  assert.equal(new Set(identities(base)).size, 4);
   assert.deepEqual(changed(analysisConfiguration({})), []);
   for (const [environment, analyzer] of [
     [{ EDITAGENT_ASR_BEAM_SIZE: "4" }, "transcript"],
     [{ EDITAGENT_ASR_MODEL: "tiny" }, "transcript"],
     [{ EDITAGENT_ASR_TIMEOUT_MS: "1000" }, "transcript"],
     [{ EDITAGENT_VAD_PADDING_US: "200000" }, "speech"],
+    [{ EDITAGENT_FACES_SAMPLES_PER_SECOND: "10" }, "faces"],
+    [{ EDITAGENT_FACES_DEVICE: "gpu" }, "faces"],
   ] as const)
     assert.deepEqual(changed(analysisConfiguration(environment)), [analyzer]);
   for (const [field, analyzer] of [
@@ -38,6 +40,7 @@ test("an identity depends on one analyzer's own version and parameters", () => {
     ["fasterWhisperVersion", "transcript"],
     ["audioVersion", "audio"],
     ["vadVersion", "speech"],
+    ["faces", "faces"],
   ] as const)
     assert.deepEqual(changed({ ...base, [field]: "next" } as AnalysisConfiguration), [analyzer]);
 });
@@ -53,10 +56,10 @@ test("project, source, duration and derivative bytes are part of every identity"
 });
 
 test("anything that cannot be proven before dispatch has no identity", () => {
-  assert.deepEqual(identities(base, { variant: "proxy" }), [null, null, null]);
+  assert.deepEqual(identities(base, { variant: "poster" }), [null, null, null, null]);
   const { asrAlgorithm: _removed, ...legacy } = base;
   assert.equal(identities(legacy as AnalysisConfiguration)[0], null);
-  assert.deepEqual(identities({} as AnalysisConfiguration), [null, null, null]);
+  assert.deepEqual(identities({} as AnalysisConfiguration), [null, null, null, null]);
   const cuda = { EDITAGENT_ASR_DEVICE: "cuda" };
   assert.equal(identities(analysisConfiguration(cuda))[0], null);
   assert.notEqual(
@@ -148,4 +151,52 @@ test("a transcript is current only when this release's disfluency rules marked i
     }),
     false,
   );
+});
+
+test("a faces receipt matches only its own model, runtime and settings", () => {
+  const pinned = ANALYZER_RUNTIMES.faces;
+  const input = {
+    projectId: "project",
+    sourceSha256: "a".repeat(64),
+    durationUs: "8000000",
+    variant: inputVariant("faces"),
+    inputSha256: "b".repeat(64),
+  };
+  const { version: _version, ...settings } = base.faces;
+  const matches = (provenance: object, parameters: object = {}) =>
+    receiptMatches(
+      "faces",
+      base,
+      input,
+      { ffmpegVersion: "7" },
+      {
+        result: {
+          status: "completed",
+          data: { tracks: [] },
+          provenance: {
+            analyzer: pinned.analyzer,
+            analyzerVersion: pinned.analyzerVersion,
+            sourceSha256: input.sourceSha256,
+            inputSha256: input.inputSha256,
+            runtime: pinned.runtime,
+            runtimeVersion: pinned.runtimeVersion,
+            model: {
+              name: pinned.modelName,
+              version: pinned.modelVersion,
+              sha256: pinned.modelSha256,
+            },
+            ...provenance,
+          },
+        },
+        inferenceParameters: {
+          faces: { ...settings, sampledFrames: 40, droppedTracks: 0, ...parameters },
+        },
+      },
+    );
+  assert.equal(matches({}), true);
+  assert.equal(matches({ runtimeVersion: "0.10.32" }), false);
+  assert.equal(matches({ inputSha256: "c".repeat(64) }), false);
+  assert.equal(matches({ model: { name: pinned.modelName, sha256: "0".repeat(64) } }), false);
+  assert.equal(matches({}, { samples_per_second: 10 }), false);
+  assert.equal(matches({}, { device: "gpu" }), false);
 });
