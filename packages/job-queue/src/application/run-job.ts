@@ -154,32 +154,35 @@ export async function enqueueJob(
   return { jobId: job.id, duplicate: false };
 }
 
-/** After `signal` aborts, no further statement reaches `jobs`. A caller that stopped waiting repeats the
- * call later: it changes nothing that is done, and a worker drops the message of a cancelled job. */
 export async function cancelJob(
-  deps: Pick<RunJobDeps, "queue" | "now"> & {
-    readonly jobs: Pick<JobRepository, "findById" | "save">;
-  },
+  deps: Pick<RunJobDeps, "jobs" | "queue" | "now">,
   id: string,
-  signal?: AbortSignal,
 ): Promise<void> {
   await deps.queue.requestCancel(id);
-  signal?.throwIfAborted();
+  const cancelled = await storeCancellation(deps, id);
+  if (cancelled) await dropCancelled(deps, cancelled);
+}
+
+/** The durable half of `cancelJob`, for a caller with a transaction of its own in `jobs`. It comes after
+ * `requestCancel`, so that a worker which has the job already gets its signal. A job that runs or has
+ * ended stays as it is, and then the result is null. */
+export async function storeCancellation(
+  deps: { readonly jobs: Pick<JobRepository, "findById" | "save">; now: () => Instant },
+  id: string,
+): Promise<Job | null> {
   const job = await deps.jobs.findById(jobId(id));
-  signal?.throwIfAborted();
-  if (!job) {
-    return;
-  }
-  if (job.status !== "Queued" && job.status !== "Retrying") {
-    return;
-  }
+  if (job?.status !== "Queued" && job?.status !== "Retrying") return null;
   const cancelled = job.cancel(deps.now());
   await deps.jobs.save(cancelled);
+  return cancelled;
+}
+
+/** The rest of `cancelJob`, after the commit. The message of a cancelled job does no harm if this
+ * fails: a worker drops it. */
+export async function dropCancelled(deps: Pick<RunJobDeps, "queue">, job: Job): Promise<void> {
   recordJobTransition(job.jobType ?? "unknown", "cancelled");
-  await publishState(deps, id);
-  if (job.queueName) {
-    await deps.queue.discardQueued(id, job.queueName);
-  }
+  await publishState(deps, job.id);
+  if (job.queueName) await deps.queue.discardQueued(job.id, job.queueName);
 }
 
 export async function runNextJob(

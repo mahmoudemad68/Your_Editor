@@ -23,7 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { captureTelemetry } from "../../packages/shared/dist/telemetry-testing.js";
 
-const { AbortController, URL } = globalThis;
+const { AbortController, URL, performance } = globalThis;
 const root = path.resolve(import.meta.dirname, "../..");
 const require = createRequire(path.join(root, "apps/api/package.json"));
 const worker = createRequire(path.join(root, "workers/agent-worker/package.json"));
@@ -912,6 +912,188 @@ test("two replicas cancel an abandoned render once, and lock no run meanwhile", 
     await Promise.all(replicas.map((each) => each.stop()));
   }
   assert.deepEqual([requests, replicas.map((each) => each.errors())], [[abandoned.render], [0, 0]]);
+  await othersUntouched();
+});
+
+/** The render port of a worker, with one connection of its own. `calls` has what it asks the queue for,
+ * and `request` stands before each cancellation. Nobody repeats an attempt here. */
+function cancelling(t, { queryMs = 2000, request = async () => undefined } = {}) {
+  const own = new Pool({
+    connectionString: config.databaseUrl,
+    max: 1,
+    ...(queryMs ? { query_timeout: queryMs } : {}),
+  });
+  const renders = new BullMqJobQueue(redisUrl, { commandTimeoutMs: 1000 }),
+    calls = [];
+  for (const name of ["requestCancel", "discardQueued", "enqueue"]) {
+    const send = renders[name].bind(renders);
+    renders[name] = async (...input) => {
+      calls.push(name);
+      if (name === "requestCancel") await request();
+      await send(...input);
+    };
+  }
+  t.after(async () => {
+    await renders.close(true);
+    await own.end();
+  });
+  const port = new LedgerRenderPort(own, renders);
+  return {
+    calls,
+    pool: own,
+    cancel: ({ id, p, render, generation }) => port.cancel(id, p.id, render, generation),
+    backend: async () => (await own.query("SELECT pg_backend_pid() AS pid")).rows[0].pid,
+  };
+}
+const generationOf = async (id) =>
+  (await pool.query("SELECT generation FROM agent_runs WHERE id=$1", [id])).rows[0].generation;
+/** The row of a job with its version, which every write changes. */
+const ledgerRow = async (id) =>
+  (await pool.query("SELECT xmin::text AS version,status,updated_at FROM jobs WHERE id=$1", [id]))
+    .rows[0];
+/** Whether another session gets the lock of the run at once. */
+async function lockIsFree(id) {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    return (
+      await db.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1,231)) AS free", [id])
+    ).rows[0].free;
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+}
+/** Another transaction that has the row of a job. `waiting` counts the statements that it holds up. */
+async function rowHeld(render) {
+  const db = await pool.connect();
+  await db.query("BEGIN");
+  const { pid } = (await db.query("SELECT pg_backend_pid() AS pid")).rows[0];
+  await db.query("SELECT id FROM jobs WHERE id=$1 FOR UPDATE", [render]);
+  let held = true;
+  return {
+    waiting: async () =>
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",
+          [pid],
+        )
+      ).rows[0].n,
+    /** Ends the transaction, with `change` as its last statement if there is one. */
+    async release(change) {
+      if (!held) return;
+      held = false;
+      if (change) await db.query(change, [render]);
+      await db.query(change ? "COMMIT" : "ROLLBACK");
+      db.release();
+    },
+  };
+}
+/** One attempt, its error and its time. */
+async function attempted(work) {
+  const started = performance.now();
+  const error = await work().then(
+    () => null,
+    (reason) => reason,
+  );
+  return { error, ms: performance.now() - started };
+}
+/** A repeated cancellation ends the render once, and one more changes nothing. */
+async function cancelsOnce(worker, run) {
+  worker.calls.length = 0;
+  await worker.cancel(run);
+  const row = await ledgerRow(run.render);
+  assert.equal(row.status, "Cancelled");
+  await worker.cancel(run);
+  assert.deepEqual(await ledgerRow(run.render), row);
+  assert.deepEqual(worker.calls, ["requestCancel", "discardQueued"]);
+}
+
+test("a cancellation that waits for the row of the job ends in PostgreSQL too, and writes nothing later", async (t) => {
+  const { ended: abandoned, othersUntouched } = await abandonedAmongOthers(t, 3);
+  for (const [index, { name, queryMs, redisMs }] of [
+    { name: "with the client limit of the worker", queryMs: 2000, redisMs: 0 },
+    { name: "without a client limit", queryMs: 0, redisMs: 0 },
+    // A full limit for the row would go past the end of the work, which is 250 ms before the attempt.
+    { name: "after a slow Redis", queryMs: 0, redisMs: 1600 },
+  ].entries())
+    await t.test(name, async (t) => {
+      const run = { ...abandoned[index], generation: await generationOf(abandoned[index].id) };
+      const worker = cancelling(t, { queryMs, request: () => delay(redisMs) });
+      const pid = await worker.backend(),
+        before = await ledgerRow(run.render);
+      const row = await rowHeld(run.render);
+      try {
+        const started = performance.now();
+        const attempt = attempted(() => worker.cancel(run));
+        await eventually(async () => (await row.waiting()) === 1, "the cancellation did not wait");
+        assert.equal(await queue.isCancelRequested(run.render), true);
+        const { error, ms } = await attempt;
+        // The server ended it.
+        assert.equal(error?.code, "55P03", String(error));
+        assert.ok(ms < 2750, `the attempt took ${ms} ms`);
+        assert.equal(await row.waiting(), 0);
+        assert.equal(await lockIsFree(run.id), true);
+        // The row is still held after the time of the attempt, and nobody waits for it.
+        await delay(Math.max(0, 3200 - (performance.now() - started)));
+        assert.equal(await row.waiting(), 0);
+      } finally {
+        await row.release();
+      }
+      await delay(500);
+      assert.deepEqual(await ledgerRow(run.render), before);
+      assert.equal(before.status, "Queued");
+      // The rollback was confirmed, so the worker keeps its connection.
+      assert.equal(await worker.backend(), pid);
+      await cancelsOnce(worker, run);
+    });
+  await othersUntouched();
+});
+
+test("a queue request that is answered after the end of the attempt writes nothing", async (t) => {
+  const {
+    ended: [abandoned],
+    othersUntouched,
+  } = await abandonedAmongOthers(t);
+  const run = { ...abandoned, generation: await generationOf(abandoned.id) };
+  const answer = signalled();
+  const worker = cancelling(t, { request: () => answer.promise });
+  const pid = await worker.backend(),
+    before = await ledgerRow(run.render);
+  const { error, ms } = await attempted(() => worker.cancel(run));
+  assert.equal(error?.code, "transport_unknown", String(error));
+  assert.ok(ms < 3500, `the attempt took ${ms} ms`);
+  assert.equal(await lockIsFree(run.id), true);
+  assert.equal(await queue.isCancelRequested(run.render), false);
+  answer.done();
+  await eventually(() => queue.isCancelRequested(run.render), "the late request was not sent");
+  await delay(500);
+  assert.deepEqual(await ledgerRow(run.render), before);
+  assert.deepEqual([worker.calls, before.status], [["requestCancel"], "Queued"]);
+  assert.equal(await worker.backend(), pid);
+  await cancelsOnce(worker, run);
+  await othersUntouched();
+});
+
+test("a render that ends while its cancellation is under way keeps its result", async (t) => {
+  const {
+    ended: [abandoned],
+    othersUntouched,
+  } = await abandonedAmongOthers(t);
+  const run = { ...abandoned, generation: await generationOf(abandoned.id) };
+  const worker = cancelling(t);
+  const row = await rowHeld(run.render);
+  let attempt;
+  try {
+    attempt = attempted(() => worker.cancel(run));
+    await eventually(async () => (await row.waiting()) === 1, "the cancellation did not wait");
+  } finally {
+    await row.release("UPDATE jobs SET status='Completed' WHERE id=$1");
+  }
+  assert.equal((await attempt).error, null);
+  assert.equal(await jobStatus(run.render), "Completed");
+  assert.deepEqual(worker.calls, ["requestCancel"]);
+  assert.equal(await lockIsFree(run.id), true);
   await othersUntouched();
 });
 

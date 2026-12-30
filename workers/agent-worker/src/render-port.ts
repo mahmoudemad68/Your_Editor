@@ -1,9 +1,10 @@
-import type { Pool, PoolClient } from "pg";
-import { instant, type JobQueue } from "@editagent/domain";
+import type { Pool } from "pg";
+import { instant, type Job, type JobQueue } from "@editagent/domain";
 import {
-  cancelJob,
+  dropCancelled,
   jobsWithin,
   PostgresJobRepository,
+  storeCancellation,
   type RunJobDeps,
   type TransactionSql,
 } from "@editagent/job-queue";
@@ -12,7 +13,6 @@ import { RenderValidationV1Schema } from "@editagent/schemas";
 import {
   AgentError,
   PlanningError,
-  boundedOperation,
   newAgentId,
   type AgentRenderPort,
   type AgentRenderRequest,
@@ -20,9 +20,10 @@ import {
   type ControlledReplayPermit,
 } from "@editagent/agent-core";
 import { contentHash } from "@editagent/tool-sdk";
+import { AttemptBudget, boundedTransaction } from "./bounded-transaction.js";
 
-/** The longest that one cancellation waits, for the queue and the ledger together. It is less than the
- * five seconds that an ending run gives its own cleanup. */
+/** The longest that one cancellation takes: the connection, the queue and the ledger together. It is less
+ * than the five seconds that an ending run gives its own cleanup. */
 const RENDER_CANCEL_MS = 3000;
 const RENDER_CANCEL_LOCK = 231;
 
@@ -95,49 +96,37 @@ export class LedgerRenderPort {
     generation: number,
   ): Promise<void> {
     if (!Number.isSafeInteger(generation) || generation < 0) throw new AgentError("fenced");
-    const signal = AbortSignal.timeout(this.cancelMs),
-      db = await this.pool.connect();
-    let reusable = false;
-    // The queue trip leaves this connection idle, and nothing else listens for its loss meanwhile. The
-    // next statement on it fails, and the next pass repeats the cancellation.
-    const lost = () => undefined;
-    db.on("error", lost);
-    try {
-      await boundedOperation(
-        () => this.cancelOnce(db, runId, project, id, generation, signal),
-        signal,
-      );
-      reusable = true;
-    } finally {
-      // A connection that may still work for a stopped attempt is closed. That also ends its lock.
-      if (reusable) db.off("error", lost);
-      db.release(!reusable);
-    }
+    const budget = new AttemptBudget(this.cancelMs);
+    const cancelled = await boundedTransaction(this.pool, budget, (sql) =>
+      this.cancelWithin(sql, budget, runId, project, id, generation),
+    );
+    // The job is cancelled and its row is free. A failure of this leaves only a message behind.
+    if (cancelled) await budget.wait(dropCancelled({ queue: this.queue }, cancelled));
   }
-  private async cancelOnce(
-    db: PoolClient,
+  /** Returns the cancelled job to be committed, or null when there is nothing to write. */
+  private async cancelWithin(
+    sql: TransactionSql,
+    budget: AttemptBudget,
     runId: string,
     project: string,
     id: string | null,
     generation: number,
-    signal: AbortSignal,
-  ): Promise<void> {
-    // One worker at a time asks for the cancellation, and the others go on with their work. This lock
-    // of the session stops no statement on the run or on the job, unlike a lock of their rows.
-    const lock = [runId, RENDER_CANCEL_LOCK];
-    const { rows } = await db.query<{ locked: boolean }>(
-      "SELECT pg_try_advisory_lock(hashtextextended($1,$2)) AS locked",
-      lock,
+  ): Promise<Job | null> {
+    // One worker at a time asks for the cancellation, and the others go on with their work. The lock
+    // ends with the transaction. It stops no statement on the run or on the job, unlike a lock of
+    // their rows.
+    const { rows } = await sql.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_xact_lock(hashtextextended($1,$2)) AS locked",
+      [runId, RENDER_CANCEL_LOCK],
     );
-    if (!rows[0]!.locked) return;
-    signal.throwIfAborted();
+    if (!rows[0]!.locked) return null;
     // A render may be accepted before its acknowledgement is persisted. Match
     // the exact durable receipt, actor and project; never enumerate or resubmit.
     // The committed terminal state at this generation is the authority. It is
     // final: a terminal run is never claimed, moved or given a render again, so
     // what is read here still holds during the queue side effect and after it.
     // Completed/failed/cancelled jobs are already settled.
-    const bound = await db.query<{ id: string; status: string }>(
+    const bound = await sql.query<{ id: string; status: string }>(
       `SELECT j.id,j.status FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
       JOIN jobs j ON j.idempotency_key='render:'||r.project_id::text||':'||r.actor_id::text||':req_'||replace(s.render_receipt_id::text,'-','')
       WHERE r.id=$1 AND r.project_id=$2 AND r.runtime_driver='controlled-loop-v1'
@@ -147,18 +136,17 @@ export class LedgerRenderPort {
       [runId, project, id, generation],
     );
     if (bound.rowCount === 0 && id !== null) throw new AgentError("not_found");
-    signal.throwIfAborted();
-    if (
-      bound.rowCount === 1 &&
-      !["Completed", "Failed", "Cancelled"].includes(bound.rows[0]!.status)
-    )
-      await cancelJob(
-        { jobs: jobsWithin(db), queue: this.queue, now: this.deps().now },
-        bound.rows[0]!.id,
-        signal,
-      );
-    signal.throwIfAborted();
-    await db.query("SELECT pg_advisory_unlock(hashtextextended($1,$2))", lock);
+    if (bound.rowCount !== 1) return null;
+    const job = bound.rows[0]!;
+    if (["Completed", "Failed", "Cancelled"].includes(job.status)) return null;
+    // The signal for a renderer comes first. If the ledger fails after it, the job is still in the list
+    // of the cleanup, and the next pass repeats both. The other way around, a job that a renderer has
+    // would leave the list without a signal.
+    await budget.wait(this.queue.requestCancel(job.id));
+    // A renderer may have moved the job meanwhile. The row is locked before it is read again, and until
+    // the commit, so its state is not overwritten.
+    await sql.query("SELECT id FROM jobs WHERE id=$1 FOR NO KEY UPDATE", [job.id]);
+    return storeCancellation({ jobs: jobsWithin(sql), now: this.deps().now }, job.id);
   }
 }
 /** Isolated runner's existing authenticated API boundary. No model receives a

@@ -4,7 +4,9 @@ import { instant, projectId, type EnqueueJobCommand, type Job } from "@editagent
 import { IdempotencyConflictError } from "./job-errors.js";
 import {
   cancelJob,
+  dropCancelled,
   publishStoredJob,
+  storeCancellation,
   storeJob,
   type JobRequest,
   type RunJobDeps,
@@ -72,25 +74,29 @@ test("the same request finds its stored job, and other work under its key is ref
   assert.equal(rows.size, 1);
 });
 
-test("a cancellation whose caller stopped waiting writes nothing later, and a repeated one ends it", async () => {
+test("the durable half of a cancellation asks nothing of the queue, and leaves other states alone", async () => {
   const { rows, deps } = world();
   await storeJob(deps, request());
-  const discarded: string[] = [];
-  let answer = () => {};
+  const queued = rows.get(id(1))!;
+  const calls: string[] = [];
   const queue = {
-    requestCancel: () => new Promise<void>((resolve) => (answer = resolve)),
-    discardQueued: async (job: string) => void discarded.push(job),
+    requestCancel: async (job: string) => void calls.push(`request ${job}`),
+    discardQueued: async (job: string, name: string) => void calls.push(`discard ${job} ${name}`),
   } as unknown as RunJobDeps["queue"];
-  const stop = new AbortController();
-  const late = cancelJob({ ...deps, queue }, id(1), stop.signal);
-  stop.abort(new Error("no answer in time"));
-  answer();
-  await assert.rejects(late, /no answer in time/);
-  assert.equal(rows.get(id(1))?.status, "Queued");
+  const cancelled = await storeCancellation({ jobs: deps.jobs, now: deps.now }, id(1));
+  assert.deepEqual([rows.get(id(1))?.status, calls], ["Cancelled", []]);
+  await dropCancelled({ queue }, cancelled!);
+  assert.deepEqual(calls, [`discard ${id(1)} ${queued.queueName}`]);
+  // A worker has it, it has ended, or nobody knows it.
+  assert.equal(await storeCancellation(deps, id(1)), null);
+  rows.set(id(1), queued.start(instant(6n)));
+  assert.equal(await storeCancellation(deps, id(1)), null);
+  assert.equal(rows.get(id(1))?.status, "Running");
+  assert.equal(await storeCancellation(deps, id(9)), null);
 
-  const again = cancelJob({ ...deps, queue }, id(1), new AbortController().signal);
-  answer();
-  await again;
+  rows.set(id(1), queued);
+  calls.length = 0;
+  await cancelJob({ ...deps, queue }, id(1));
   assert.equal(rows.get(id(1))?.status, "Cancelled");
-  assert.deepEqual(discarded, [id(1)]);
+  assert.deepEqual(calls, [`request ${id(1)}`, `discard ${id(1)} ${queued.queueName}`]);
 });

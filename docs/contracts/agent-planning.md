@@ -252,11 +252,31 @@ matches the exact run/project, original actor's render idempotency receipt, job
 type/subject and persisted attachment (if already acknowledged), and requires Failed/Cancelled state at the same generation.
 The read of that committed state is the authorization. It stays true during the side
 effect and after it, because a terminal run is never claimed, moved or given a render
-again, so no run or job row is locked while the port waits for Redis. A PostgreSQL
-advisory lock on the run lets one worker at a time ask for the cancellation, and the
-others skip it. One attempt ends after three seconds. It then closes its connection,
-which ends the lock, and writes nothing more to the ledger. Already terminal jobs are
-no-ops. A missing acknowledgement can only reconcile to the exact existing durable receipt; missing
+again, so no run or job row is locked while the port waits for Redis. Already terminal jobs are
+no-ops.
+
+One attempt has three seconds, from the wait for a connection to the end. It is one transaction on
+one connection:
+
+- A transaction-level PostgreSQL advisory lock on the run lets one worker at a time ask for the
+  cancellation, and the others skip it. A skip, a refusal and an error are rolled back before the port
+  returns, so the lock is free then.
+- PostgreSQL has a `statement_timeout` and a shorter `lock_timeout` for each statement, also for the
+  `COMMIT`. Both are set again from the time that is left, less 250 ms for the rollback, and stay below
+  the query timeout of the client. So PostgreSQL ends a statement that waits for a row before the
+  attempt ends, and does not finish it later. Without enough time the statement is not sent.
+- The cancel flag in Redis comes first, and the ledger after it. If Redis fails or does not answer in
+  time, nothing is written. If the ledger fails, the flag stays, and the next pass checks the run again
+  and repeats both. The port locks the row of the job only after the flag, and reads its state again
+  then, so a render that has ended meanwhile keeps its result.
+- If PostgreSQL does not confirm the end of the transaction in time, the connection is closed once and
+  not used again. Only the outcome of a `COMMIT` that was already sent is unknown then, and the next
+  pass reads it from the ledger.
+
+The message of the cancelled job is removed from the queue after the commit. If that fails, the attempt
+counts as failed, but the job stays cancelled and a worker drops the message.
+
+A missing acknowledgement can only reconcile to the exact existing durable receipt; missing
 intent/association never permits enumeration, resubmission or unrelated cleanup.
 No public API/event schema or migration is changed by this repair.
 

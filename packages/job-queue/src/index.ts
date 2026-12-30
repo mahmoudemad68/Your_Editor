@@ -21,10 +21,12 @@ export {
 } from "./application/publish-media-inspect.js";
 export {
   cancelJob,
+  dropCancelled,
   enqueueJob,
   inStoredTrace,
   publishStoredJob,
   runNextJob,
+  storeCancellation,
   storeJob,
   type JobLifecycleEvent,
   type JobRequest,
