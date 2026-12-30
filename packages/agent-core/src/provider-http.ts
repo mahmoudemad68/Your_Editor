@@ -1,6 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns/promises";
+import { isUtf8 } from "node:buffer";
 import { BlockList, isIP } from "node:net";
 import { randomInt, createHash } from "node:crypto";
 import { contentHash, jsonValue } from "@editagent/tool-sdk";
@@ -166,8 +167,10 @@ export abstract class HttpLanguageModel implements LanguageModel {
   }
   protected abstract wire(mode: ProviderMode, r: ModelRequest): unknown;
   /** Who answered and what it used. This reads no finish reason, tool or content, so it holds for a
-   * reply that `decode` rejects. It throws when the reply does not prove both. */
+   * reply that `decode` rejects. It throws when the reply does not prove both. Its input is parsed and
+   * not checked yet, so every field that it reads has a check of its own. */
   protected abstract account(data: Envelope): { usage: ModelUsage; requestId: string | null };
+  /** Its input is canonical JSON within the limits of `jsonValue`. */
   protected abstract decode(
     mode: ProviderMode,
     data: Envelope,
@@ -235,11 +238,12 @@ export abstract class HttpLanguageModel implements LanguageModel {
           throw new ProviderError("authentication");
         if (response.status < 200 || response.status >= 300)
           throw new ProviderError(response.status >= 500 ? "unavailable" : "invalid_request");
+        // The body is within its byte limit, and nothing else is known about it. The rules for content
+        // come after the receipt: a provider can put the generated arguments into this object as they
+        // are, and one bad value there must not hide what the reply used.
         let value: unknown;
         try {
-          value = jsonValue(
-            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(response.body)),
-          );
+          value = JSON.parse(new TextDecoder().decode(response.body));
         } catch {
           throw new ProviderError("invalid_response");
         }
@@ -269,7 +273,8 @@ export abstract class HttpLanguageModel implements LanguageModel {
         });
         let decoded: ReturnType<HttpLanguageModel["decode"]>;
         try {
-          decoded = this.decode(mode, data, r);
+          if (!isUtf8(response.body)) throw new ProviderError("invalid_response");
+          decoded = this.decode(mode, object(jsonValue(data)), r);
         } catch (e) {
           throw e instanceof ProviderError ? e : new ProviderError("invalid_response");
         }

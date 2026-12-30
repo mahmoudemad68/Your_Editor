@@ -104,9 +104,10 @@ of the reply. The record, its event and the missing reply are written in one tra
 run stops, and no lookup returns the reply. The call is charged once.
 
 An HTTP adapter first checks who answered (envelope and configured model) and the usage counters, and
-builds the receipt from them. Only then does it read the finish reason, the tool and the content. An
-answer that is cut off, refused, calls the wrong tool or has a broken form therefore fails with its
-receipt, and the rule above applies to it. Usage is never taken from the text of an answer, from
+builds the receipt from them. Only then does it apply the rules for canonical JSON to the answer and
+read the finish reason, the tool and the content. An answer that is cut off, refused, calls the wrong
+tool, has a broken form or holds a value that is not allowed, such as a number outside the safe range,
+therefore fails with its receipt, and the rule above applies to it. Usage is never taken from the text of an answer, from
 another model or from counters that are not whole numbers from 0 to 10,000,000.
 
 A failed answer gets a repair only when its receipt shows both counters and they are within the

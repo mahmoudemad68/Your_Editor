@@ -26,7 +26,7 @@ import {
 type Vendor = "anthropic" | "openai-compatible";
 const vendors: readonly Vendor[] = ["anthropic", "openai-compatible"];
 type Json = Record<string, unknown>;
-/** The body that the server sends next: an object as JSON, or a text as it is. */
+/** The body that the server sends next: an object as JSON, or a text or bytes as they are. */
 let next: unknown = null,
   served = 0,
   server: Server,
@@ -37,7 +37,7 @@ before(async () => {
     req.on("end", () => {
       served++;
       res.setHeader("content-type", "application/json");
-      res.end(typeof next === "string" ? next : JSON.stringify(next));
+      res.end(typeof next === "string" || Buffer.isBuffer(next) ? next : JSON.stringify(next));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -475,4 +475,88 @@ for (const vendor of vendors)
       assert.equal(error.receipt!.usage.inputTokens, 7);
     }
     assert.equal((await fails("tools", {}, AbortSignal.abort())).error.receipt, null);
+  });
+
+for (const vendor of vendors)
+  test(`QA-PRELLM-R4-1: ${vendor}: content that is no canonical JSON does not hide its usage`, async (t) => {
+    const reported: Usage = { input: 10, output: 4000 },
+      /** The honest answer of the vendor with this JSON text as its generated value. */
+      generated = (honest: Json, json: string, usage: Usage) => {
+        const mark = "generated-value",
+          body: Json = {
+            ...honest,
+            usage: usageOf(vendor, usage),
+            ...(vendor === "anthropic"
+              ? { content: [{ ...(honest.content as Json[])[0], input: mark }] }
+              : choice("stop", { content: mark })),
+          };
+        return JSON.stringify(body).replace(JSON.stringify(mark), () =>
+          vendor === "anthropic" ? json : JSON.stringify(json),
+        );
+      },
+      reading = (duration: string, more = "") =>
+        `{"platform":"reels","durationSeconds":${duration},"captions":true,"framing":"fill"${more}}`,
+      values: Record<string, (honest: Json, usage: Usage) => string | Buffer> = {
+        "a duration outside the safe range, as reported by QA": (b, u) =>
+          generated(b, reading("9007199254740993"), u),
+        "a number that is no finite one": (b, u) => generated(b, reading("1e999"), u),
+        "a forbidden property": (b, u) => generated(b, reading("45", ',"__proto__":{"a":1}'), u),
+        "more levels than the limit": (b, u) => generated(b, "[".repeat(40) + "]".repeat(40), u),
+        "half of a surrogate pair": (b, u) => generated(b, reading("45", ',"x":"\\ud800"'), u),
+        "a byte that is no UTF-8": (b, u) => {
+          const [before, after] = generated(b, reading("45", ',"x":"BYTE"'), u).split("BYTE");
+          return Buffer.concat([Buffer.from(before!), Buffer.from([0xff]), Buffer.from(after!)]);
+        },
+      };
+    for (const [name, value] of Object.entries(values)) {
+      await t.test(`${name}: above the reservation`, () =>
+        stopsAtOnce(
+          vendor,
+          (honest) => value(honest, reported),
+          "COST_BUDGET",
+          (call) => {
+            assert.deepEqual(
+              [call.outcome, call.failure, call.budgetStop, call.reservation.costMicros],
+              ["failed", "invalid_response", "COST_BUDGET", 3072],
+            );
+            const { usage, requestSha256, requestIdSha256 } = call.receipt!;
+            assert.deepEqual([usage.inputTokens, usage.outputTokens], [10, 4000]);
+            assert.equal(requestSha256, call.requestSha256);
+            assert.match(requestIdSha256!, /^[a-f0-9]{64}$/);
+          },
+        ),
+      );
+      await t.test(`${name}: tokens come first`, () =>
+        stopsAtOnce(
+          vendor,
+          (honest) => value(honest, { input: 1, output: 1_000_000 }),
+          "TOKEN_BUDGET",
+          (call) => assert.equal(call.receipt!.usage.outputTokens, 1_000_000),
+        ),
+      );
+      await t.test(`${name}: within the reservation it is repaired once`, async () => {
+        const w = runOf(vendor, (honest) => value(honest, small), {}, persisted());
+        await w.start();
+        assert.deepEqual(w.outcome(), { state: "Completed", planningStop: null });
+        assert.deepEqual([w.requests.length, w.saved.feedbackEvents], [3, 1]);
+        assert.equal(w.saved.calls[0]!.failure, "invalid_response");
+        assert.equal(w.saved.calls[0]!.receipt!.usage.outputTokens, 1);
+      });
+    }
+    // Only a proven identity and proven counters make a receipt, whatever the content is.
+    for (const [name, change] of [
+      ["another model", { model: "other-model" }],
+      ["an unsafe counter", { usage: usageOf(vendor, { input: 10, output: 2 ** 60 }) }],
+    ] as const)
+      await t.test(name, () =>
+        stopsAtOnce(
+          vendor,
+          (honest) => ({
+            ...(JSON.parse(generated(honest, reading("9007199254740993"), reported)) as Json),
+            ...change,
+          }),
+          "PROVIDER_INVALID_RESPONSE",
+          (call) => assert.deepEqual([call.receipt, call.budgetStop], [null, undefined]),
+        ),
+      );
   });
