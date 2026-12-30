@@ -55,6 +55,28 @@ Compose starts the workers without waiting for the API. A new worker that is up 
 
 **Rollback** runs the other way: unset the endpoint on every service and let the queues drain before an older worker starts, because queued envelopes keep their trace context. The column can stay.
 
+The first release that contains migration `0043_agent_run_target.sql` needs this order. Every new admission of an agent run names its two columns, `target_platform` and `target_duration_us`, also when they are empty:
+
+1. **Schema.** Keep the planner disabled. Start the new API first; it applies the migration before it serves. Wait for its `/ready`. Older writers keep working, because the columns can be null. A new API on the old schema cannot admit a run (`42703`).
+2. **Readers.** Upgrade the web app and every `agent-worker`. Older ones do not know the target or the refusal `target_required`: an older API returns a wrong problem for it, an older web app rejects that run view and its proxy answers a request with a target with 400, and an older worker does not accept a configuration with a target.
+3. **Planner.** Enable a planner only when the API, the web app and all workers have this release. Today none can be enabled in production, so this step is a condition for the change that adds one.
+
+A short-form run from before this release has no target. It is not converted, and the new worker ends it with [`target_required`](../contracts/agent-planning.md#the-required-target) before any new effect. The creator starts a new run with both fields.
+
+**Rollback** to a release without the target:
+
+1. Disable the planner first, and keep it disabled while any reader or worker without the target runs. An older worker does not enforce the required fields, so on a run without them it would read the length in the text again.
+2. Let the runs with a target finish, or cancel them, before an older worker starts. This query has to return no row:
+
+   ```sql
+   SELECT id, state FROM agent_runs
+   WHERE target_platform IS NOT NULL AND state NOT IN ('Completed', 'Failed', 'Cancelled');
+   ```
+
+   An older worker that claims one of them anyway cannot read its configuration. It fails the run with `INTERNAL`, without a new model call or edit, and edits that were already saved stay in the timeline with their undo.
+
+3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
+
 ## Rollback
 
 After explicit Owner authorization, use the prior retained bundle and recorded digests, not an old source rebuild:
