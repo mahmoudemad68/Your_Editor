@@ -114,7 +114,7 @@ erDiagram
     string colorSpace "null when unreported"
     int audioChannels "null when unreported"
     int sampleRate "null when unreported"
-    jsonb streams "video and audio streams or null"
+    jsonb streams "video and audio streams or null, picture timing on the first video"
     string inspectionStatus "pending completed or failed"
     string inspectionError "safe code or null"
     bigint inspectionRevision "persistence token, not audit time"

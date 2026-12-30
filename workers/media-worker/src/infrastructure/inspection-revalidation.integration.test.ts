@@ -244,6 +244,32 @@ test(
       assert.equal(s2.validation.policySignature, sig2);
       assert.ok(s2.validation.checkedAt! > s1.validation.checkedAt!);
       assertValidatedMedia(s2, sig2, new AbortController().signal);
+      // An asset from before the picture timing was recorded has none. Only another inspection
+      // brings it, also under the same policy, and only for the bytes that it read.
+      const timing = s1.pictureTiming;
+      assert.ok(timing);
+      assert.equal(timing.sourceSha256, s1.contentSha256);
+      assert.deepEqual(s2.pictureTiming, timing);
+      const stripped = await pool.query(
+        `UPDATE media_assets SET streams = (
+           SELECT jsonb_agg(stream - 'pictureTiming' ORDER BY position)
+           FROM jsonb_array_elements(streams) WITH ORDINALITY AS entry(stream, position)
+         ) WHERE id = $1`,
+        [first.asset],
+      );
+      assert.equal(stripped.rowCount, 1);
+      const unproven = await repo.findById(first.asset);
+      assert.ok(unproven);
+      assert.equal(unproven.validation.status, "validated");
+      assert.equal(unproven.pictureTiming, null);
+      const renewal = await requestMediaRevalidation(deps, {
+        ...revalidation,
+        previousJobId: concurrent[0]!.jobId,
+        jobId: id(),
+        correlationId: id(),
+      });
+      assert.equal((await execute(renewal.jobId)).status, "Completed");
+      assert.deepEqual((await repo.findById(first.asset))?.pictureTiming, timing);
       assert.equal((await jobs.findById(jobId(completed.id)))?.status, "Completed");
       assert.equal(await runNextJob(deps, queueName, handler), "idle");
       const derive = await publishMediaDeriveJob(deps, {

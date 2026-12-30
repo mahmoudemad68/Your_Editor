@@ -11,11 +11,17 @@ import {
   FfmpegExecutor,
   FfmpegError,
   buildSandboxDecodeArgs,
+  buildSandboxFirstFrameArgs,
+  buildSandboxPacketTimesArgs,
+  MAX_PACKET_LIST_BYTES,
+  readPictureTiming,
+  type PictureTiming,
 } from "@editagent/media-core";
 import { MediaRejected, type MediaValidator } from "../application/validate-media.js";
 import {
   AUDIO_CODECS,
   VIDEO_CODECS,
+  PICTURE_TIMING_TIMEOUT_MS,
   validationPolicySignature,
   type ValidationPolicy,
 } from "../application/validation-policy.js";
@@ -182,6 +188,44 @@ export class SandboxedMediaValidator implements MediaValidator {
     }
     return result;
   }
+  /**
+   * Runs after `validate`, in the same sandbox and limits. The file is already accepted, so one
+   * that cannot be measured is only left without the evidence.
+   */
+  async measurePicture(filePath: string, signal: AbortSignal): Promise<PictureTiming | null> {
+    const deadline = Date.now() + PICTURE_TIMING_TIMEOUT_MS;
+    try {
+      const demuxer = await sniffMedia(filePath);
+      const firstFrame = await runSandboxedFfmpeg(
+        buildSandboxFirstFrameArgs(filePath, demuxer),
+        {
+          ffmpeg: this.ffmpeg,
+          policy: {
+            ...this.policy,
+            decodeTimeoutMs: Math.min(this.policy.decodeTimeoutMs, PICTURE_TIMING_TIMEOUT_MS),
+          },
+          input: filePath,
+          output: "-",
+        },
+        signal,
+      );
+      const packets = await this.run(
+        await executablePath(this.ffprobe),
+        filePath,
+        "-",
+        [...buildSandboxPacketTimesArgs(filePath, demuxer)],
+        Math.max(1, Math.min(this.policy.probeTimeoutMs, deadline - Date.now())),
+        signal,
+        "corrupt_media",
+        MAX_PACKET_LIST_BYTES,
+      );
+      return readPictureTiming(firstFrame.toString("utf8"), packets);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof MediaRejected) return null;
+      throw error;
+    }
+  }
   private run(
     exe: string,
     input: string,
@@ -190,6 +234,7 @@ export class SandboxedMediaValidator implements MediaValidator {
     timeoutMs: number,
     signal: AbortSignal,
     failed: "corrupt_media" | "decode_validation_failed",
+    maxTextBytes = 1048576,
   ): Promise<string> {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
@@ -229,7 +274,7 @@ export class SandboxedMediaValidator implements MediaValidator {
       });
       child.stdout.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes > 1048576) {
+        if (bytes > maxTextBytes) {
           limited = true;
           kill();
         } else text += chunk.toString("utf8");

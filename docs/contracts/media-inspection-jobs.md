@@ -45,6 +45,42 @@ winner. A request that starts after the successor becomes active gets 409.
 Old terminal history is immutable. Timeout remains 300000 ms and max attempts 2.
 No derivative signatures or validation policy are changed.
 
+## Picture timing
+
+A proxy starts at the first picture of its source, and the speech file starts at the start of the
+source. When the picture of a file starts later than its sound, the two files are not on one timeline.
+No duration, frame rate or start time in the metadata states the difference, so the inspection measures
+it: it decodes the first frame with the time handling of the presets, and checks the result against the
+packet list of the same stream.
+
+The proof is an optional field of the first video entry in `streams`. It is not in any API answer of
+the inspection:
+
+```json
+{
+  "pictureTiming": {
+    "version": 1,
+    "sourceSha256": "…",
+    "derivation": "us128-v1",
+    "originUs": "500000",
+    "endUs": "1200000000"
+  }
+}
+```
+
+- `originUs` is the source time of the proxy's time zero. `endUs` is the source time where the last
+  picture ends. Both are canonical decimal microseconds.
+- It holds only for the source bytes and the derivation version that it names. A reader treats an
+  absent, malformed, newer or non-matching proof as no proof. It never assumes zero.
+- A file that does not prove its timing is still inspected and validated, without the field.
+- The measurement is not part of the validation policy, so the policy signature and the derivative
+  signatures did not change. No migration was needed.
+
+Sources that were inspected before have no proof. A new inspection adds it, also under the same policy,
+and keeps the derivatives. Operators start it as described in
+[VALIDATION.md](../../workers/media-worker/VALIDATION.md). Until then the
+[audition of cuts](silence-review.md#listening-to-a-cut) is unavailable for these sources.
+
 ## Preview and audio derivation Jobs
 
 A validated video gets its proxy, poster, sprite and analysis audio from a separate

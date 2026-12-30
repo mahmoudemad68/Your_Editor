@@ -25,6 +25,7 @@ export {
   inspectionFailureCode,
   MediaProbeError,
   pendingInspection,
+  withPictureTiming,
 } from "./media-probe.js";
 export type {
   FrameRateMode,
@@ -32,6 +33,7 @@ export type {
   InspectionFailureCode,
   InspectionStatus,
   MediaStreamMetadata,
+  PictureTimingEvidence,
   ProbeInput,
   ProbeResult,
 } from "./media-probe.js";

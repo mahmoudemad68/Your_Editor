@@ -3,11 +3,14 @@ import { ConfigurationError, type EnvSource } from "./config.js";
 
 // A finite job budget covering the maximum supported probe/decode deadlines,
 // 90s acquisition, 30s hashing, 15s lock wait, 5s startup, 5s persistence,
-// 5s cleanup, plus 30s supervision/queue reserve. Stages share this wall deadline.
+// 5s cleanup, 15s picture timing, plus 15s supervision/queue reserve. Stages share
+// this wall deadline.
 export const MAX_VALIDATION_SUBPROCESS_TIMEOUT_MS = 60_000;
-export const MEDIA_INSPECT_OPERATIONAL_HEADROOM_MS = 150_000;
+/** Both measurements of the picture's timing together. Not part of the verdict's policy. */
+export const PICTURE_TIMING_TIMEOUT_MS = 15_000;
+export const MEDIA_INSPECT_OPERATIONAL_HEADROOM_MS = 150_000 + PICTURE_TIMING_TIMEOUT_MS;
 export const MEDIA_INSPECT_TIMEOUT_MS =
-  2 * MAX_VALIDATION_SUBPROCESS_TIMEOUT_MS + MEDIA_INSPECT_OPERATIONAL_HEADROOM_MS + 30_000;
+  2 * MAX_VALIDATION_SUBPROCESS_TIMEOUT_MS + MEDIA_INSPECT_OPERATIONAL_HEADROOM_MS + 15_000;
 
 export function assertInspectionTimeoutBudget(policy: ValidationPolicy): void {
   if (

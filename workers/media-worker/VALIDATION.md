@@ -86,6 +86,16 @@ validation sample, not a promise that every frame is uncorrupted or codec softwa
 has no vulnerabilities. Accepted source processing retains existing US-128 bounded
 execution; proxy/poster/sprite algorithms and parameter signatures are unchanged.
 
+## Picture timing
+
+After a file is accepted, `measurePicture` measures where its first picture lies on the timeline of its
+audio: a decode of one frame with the time handling of the US-128 presets, and the packet list of the
+same stream. Both run in the same sandbox and limits, within 15 seconds together
+(`PICTURE_TIMING_TIMEOUT_MS`). The packet list may be larger than other probe output, up to
+`MAX_PACKET_LIST_BYTES`. A result is recorded only when both agree. A failure here leaves the evidence
+out and does not change the verdict or the policy signature. See
+[the contract](../../docs/contracts/media-inspection-jobs.md#picture-timing).
+
 ## Evidence and operations
 
 `media-validation.test.ts` covers supported/disguised containers, empty/truncated/
@@ -111,14 +121,14 @@ part of this story. Existing US-119 and supply-chain debt remains unchanged.
 The production publisher uses a **300,000 ms (5 minute)** outer inspection deadline,
 with two bounded attempts and the existing 400 ms exponential backoff. Its budget
 is constructed from maximum supported probe/decode deadlines (60 seconds each),
-150 seconds operational headroom and a further 30 seconds supervision/queue reserve.
+165 seconds operational headroom and a further 15 seconds supervision/queue reserve.
 The operational planning allowances are 90 seconds source acquisition, 30 seconds
 hashing, 15 seconds advisory-lock waiting, 5 seconds sandbox/process startup,
-5 seconds persistence and 5 seconds cleanup. These are planning allowances under
-one cooperative outer wall deadline, not six additional independent timers. Default
+5 seconds persistence, 5 seconds cleanup and 15 seconds picture timing. These are planning allowances under
+one cooperative outer wall deadline, not seven additional independent timers. Default
 probe/decode deadlines remain 15 seconds each; their actual remaining outer headroom
 is 270 seconds. Even at both 60-second maxima the outer deadline exceeds the two
-inner deadlines plus 150 seconds. Invalid inner configuration fails startup;
+inner deadlines plus 165 seconds. Invalid inner configuration fails startup;
 there is no environment switch to remove or shrink the required margin. CPU,
 address-space, output, protocol and network controls are unchanged. Very slow
 infrastructure can still exhaust this finite budget; it is not a hostile verdict.
