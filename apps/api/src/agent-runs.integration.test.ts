@@ -1407,6 +1407,213 @@ test(
                   assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
                 },
               );
+            /** A worker for short-form runs that this test drives itself. */
+            const shortFormWorker = async (
+              f: Awaited<ReturnType<typeof fixture>>,
+              model: LanguageModel,
+            ) => {
+              const deps = await compose(f, model),
+                evidence = new PostgresCaptionEvidence(pool),
+                registry = registerHighlightTools(
+                  registerEditingTools(new ToolRegistry(), deps.authority, undefined, evidence),
+                  deps.authority,
+                  evidence,
+                );
+              registerCaptionTools(registry, deps.authority, evidence);
+              registerReframeTool(registry, deps.authority, {
+                read: async () => assert.fail("no subject track exists"),
+              });
+              const source = new PostgresAgentContextSource(pool, registry, {
+                pins: [
+                  { name: "editing.select-highlights", version: "1.0.0" },
+                  { name: "editing.remove-ranges", version: "1.0.0" },
+                  { name: "editing.reframe-video", version: "1.0.0" },
+                  { name: "editing.add-caption", version: "1.0.0" },
+                ],
+                creativity: ["balanced"],
+              });
+              return { ...deps, registry, source, evidence };
+            };
+            const expireLease = (id: string) =>
+              pool.query(
+                "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+                [id],
+              );
+            const feedbackEvents = async (id: string) =>
+              (
+                await pool.query(
+                  "SELECT 1 FROM agent_events WHERE run_id=$1 AND event->>'kind'='planning_feedback'",
+                  [id],
+                )
+              ).rowCount;
+            for (const [name, stop, outputTokens, legacy] of [
+              ["tokens", "TOKEN_BUDGET", 10_000_000, false],
+              ["cost", "COST_BUDGET", 3 * 1024 + 1, false],
+              ["cost, stored by an older build", "COST_BUDGET", 3 * 1024 + 1, true],
+            ] as const)
+              await loopTest.test(
+                `QA-PRELLM-R2-1 a valid reply above its reservation stops the run after two restarts: ${name}`,
+                async () => {
+                  const f = await highlightFixture(),
+                    base = shortFormConfiguration("A 30-second Reel about pricing"),
+                    config = {
+                      ...base,
+                      limits: { ...base.limits, reservedCostMicros: 1_000_000 },
+                    },
+                    honest = highlightModel(f.snapshot, reel).model,
+                    // One micro for each output token. A call reserves three times 1024 of them.
+                    capabilities = {
+                      ...honest.capabilities,
+                      pricing: {
+                        ...honest.capabilities.pricing!,
+                        inputMicrosPerMillionTokens: 0,
+                        outputMicrosPerMillionTokens: 1_000_000,
+                      },
+                    };
+                  let asked = 0;
+                  const model: LanguageModel = {
+                      ...honest,
+                      capabilities,
+                      structured: async (request, signal) => {
+                        asked++;
+                        const reply = await honest.structured(request, signal);
+                        return {
+                          ...reply,
+                          receipt: {
+                            ...reply.receipt,
+                            profileSha256: contentHash(capabilities),
+                            usage: { ...reply.receipt.usage, outputTokens },
+                          },
+                        };
+                      },
+                    },
+                    deps = await shortFormWorker(f, model),
+                    run = await enable(f, model, config);
+                  /** The worker is lost after the reply is stored and before the run is stopped. */
+                  class Lost extends PostgresAgentRuns {
+                    override async finishModelCall(
+                      ...[lease, audit, result]: Parameters<PostgresAgentRuns["finishModelCall"]>
+                    ): Promise<void> {
+                      const { budgetStop, ...unmarked } = audit;
+                      assert.equal(budgetStop, stop);
+                      assert.equal(result, null);
+                      // The store keeps no reply next to a stop, and no token overrun without one.
+                      await assert.rejects(super.finishModelCall(lease, audit, reel), {
+                        code: "invalid_input",
+                      });
+                      if (stop === "TOKEN_BUDGET")
+                        await assert.rejects(super.finishModelCall(lease, unmarked, reel), {
+                          code: "invalid_input",
+                        });
+                      if (legacy) await super.finishModelCall(lease, unmarked, reel);
+                      else await super.finishModelCall(lease, audit, result);
+                    }
+                    override async planningStop(): Promise<void> {
+                      throw new AgentError("fenced");
+                    }
+                  }
+                  const drive = (store: PostgresAgentRuns) =>
+                      runControlledAgentLoop(
+                        { ...deps, runs: store },
+                        run.id,
+                        new AbortController().signal,
+                      ),
+                    rows = async () =>
+                      (
+                        await pool.query<{
+                          outcome: string;
+                          stop: string | null;
+                          kept: boolean;
+                          tokens: string;
+                        }>(
+                          "SELECT outcome,audit->>'budgetStop' AS stop,validated_result IS NOT NULL AS kept,audit->'receipt'->'usage'->>'outputTokens' AS tokens FROM agent_model_calls WHERE run_id=$1",
+                          [run.id],
+                        )
+                      ).rows,
+                    stored = [
+                      {
+                        outcome: "succeeded",
+                        stop: legacy ? null : stop,
+                        kept: legacy,
+                        tokens: String(outputTokens),
+                      },
+                    ];
+                  for (let worker = 0; worker < 2; worker++) {
+                    await assert.rejects(drive(new Lost(pool, permit)), { code: "fenced" });
+                    assert.deepEqual(await rows(), stored);
+                    await expireLease(run.id);
+                  }
+                  if (!legacy) {
+                    const lease = (await runs.claim(run.id))!,
+                      [call] = await runs.modelCalls(lease);
+                    assert.equal(await runs.validatedModelResult(lease, call!.requestSha256), null);
+                    // Nobody can take the stop back.
+                    await assert.rejects(
+                      pool.query(
+                        "UPDATE agent_model_calls SET audit=audit-'budgetStop' WHERE run_id=$1",
+                        [run.id],
+                      ),
+                    );
+                    await expireLease(run.id);
+                  }
+                  await drive(runs);
+                  const result = await runs.get(owner, f.project, run.id);
+                  assert.deepEqual(
+                    [result.state, result.planning?.stopReason, result.checkpoint],
+                    ["Failed", stop, 0],
+                  );
+                  assert.deepEqual(await rows(), stored);
+                  assert.equal(asked, 1);
+                  assert.equal(deps.starts(), 0);
+                  assert.equal(await feedbackEvents(run.id), 0);
+                  assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+                  // The owner sees in the audit why the reply was not used.
+                  const { events } = await runs.audit(owner, f.project, run.id, undefined, 100);
+                  assert.deepEqual(
+                    events.flatMap((e) =>
+                      e.kind === "model_result" && e.schemaVersion === "1.1.0"
+                        ? [[e.model?.outcome, e.model?.budgetStop]]
+                        : [],
+                    ),
+                    [["succeeded", legacy ? undefined : stop]],
+                  );
+                },
+              );
+            await loopTest.test(
+              "QA-PRELLM-R2-3 a failed reading and its feedback event are stored together",
+              async () => {
+                const f = await highlightFixture(),
+                  malformed = highlightModel(f.snapshot, "It is a Reel." as never).model,
+                  deps = await shortFormWorker(f, malformed),
+                  run = await enable(
+                    f,
+                    malformed,
+                    shortFormConfiguration("A 30-second Reel about pricing"),
+                  );
+                /** The worker is lost right after the reply is stored. */
+                class Lost extends PostgresAgentRuns {
+                  override async finishModelCall(
+                    ...result: Parameters<PostgresAgentRuns["finishModelCall"]>
+                  ): Promise<void> {
+                    await super.finishModelCall(...result);
+                    throw new AgentError("fenced");
+                  }
+                }
+                await assert.rejects(
+                  runControlledAgentLoop(
+                    { ...deps, runs: new Lost(pool, permit) },
+                    run.id,
+                    new AbortController().signal,
+                  ),
+                  { code: "fenced" },
+                );
+                assert.equal(await feedbackEvents(run.id), 1);
+                await expireLease(run.id);
+                const { id, result } = await runThroughWorker(f, async () => run, reel);
+                assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
+                assert.equal(await feedbackEvents(id), 1);
+              },
+            );
             await loopTest.test(
               "QA-PRELLM-1 the ledger keeps what a warning was for, and a resumed short-form run asks nothing again",
               async () => {
@@ -1429,26 +1636,7 @@ test(
                   structured: (request, signal) =>
                     (asked++ ? malformed : honest).structured(request, signal),
                 };
-                const deps = await compose(f, model),
-                  evidence = new PostgresCaptionEvidence(pool),
-                  registry = registerHighlightTools(
-                    registerEditingTools(new ToolRegistry(), deps.authority, undefined, evidence),
-                    deps.authority,
-                    evidence,
-                  );
-                registerCaptionTools(registry, deps.authority, evidence);
-                registerReframeTool(registry, deps.authority, {
-                  read: async () => assert.fail("no subject track exists"),
-                });
-                const source = new PostgresAgentContextSource(pool, registry, {
-                    pins: [
-                      { name: "editing.select-highlights", version: "1.0.0" },
-                      { name: "editing.remove-ranges", version: "1.0.0" },
-                      { name: "editing.reframe-video", version: "1.0.0" },
-                      { name: "editing.add-caption", version: "1.0.0" },
-                    ],
-                    creativity: ["balanced"],
-                  }),
+                const deps = await shortFormWorker(f, model),
                   run = await enable(f, model, config);
                 /** The worker is lost right before it stores the plan. */
                 class Lost extends PostgresAgentRuns {
@@ -1458,7 +1646,7 @@ test(
                 }
                 await assert.rejects(
                   runControlledAgentLoop(
-                    { ...deps, runs: new Lost(pool, permit), registry, source, evidence },
+                    { ...deps, runs: new Lost(pool, permit) },
                     run.id,
                     new AbortController().signal,
                   ),
@@ -1481,10 +1669,7 @@ test(
                   ];
                 assert.deepEqual(await calls(), stopped);
                 assert.equal(asked, 2);
-                await pool.query(
-                  "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
-                  [run.id],
-                );
+                await expireLease(run.id);
                 // The ledger itself refuses a reading without a purpose, and another purpose at the end.
                 const lease = (await runs.claim(run.id))!,
                   [first] = await runs.modelCalls(lease),
@@ -1498,10 +1683,7 @@ test(
                   };
                 await assert.rejects(runs.beginModelCall(lease, next), { code: "conflict" });
                 assert.deepEqual(await calls(), stopped);
-                await pool.query(
-                  "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
-                  [run.id],
-                );
+                await expireLease(run.id);
                 const { id, result, requests } = await runThroughWorker(f, async () => run, reel);
                 assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
                 const all = await calls(),

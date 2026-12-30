@@ -130,6 +130,10 @@ export const ModelAuditV1Schema = z.strictObject({
       "endpoint_denied",
     ])
     .nullable(),
+  /** The usage in the receipt is above the reservation of this call, so its reply was not used and the
+   * run has to stop. Stored with the result. Missing on every other call and on calls from before
+   * this field, whose receipts are checked again on a restart. */
+  budgetStop: z.enum(["TOKEN_BUDGET", "COST_BUDGET"]).optional(),
 });
 const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "audio"]);
 export type ShortFormStage = z.infer<typeof shortFormStage>;

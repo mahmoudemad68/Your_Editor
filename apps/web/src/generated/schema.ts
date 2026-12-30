@@ -4445,6 +4445,8 @@ export interface operations {
                           | "unsupported_mode"
                           | "endpoint_denied"
                           | null;
+                        /** @enum {string} */
+                        budgetStop?: "TOKEN_BUDGET" | "COST_BUDGET";
                       } | null;
                       renderWaitMs?: number;
                     }
@@ -5069,6 +5071,8 @@ export interface operations {
                           | "unsupported_mode"
                           | "endpoint_denied"
                           | null;
+                        /** @enum {string} */
+                        budgetStop?: "TOKEN_BUDGET" | "COST_BUDGET";
                       } | null;
                       renderWaitMs?: number;
                     }

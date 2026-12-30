@@ -53,6 +53,7 @@ import {
   type AgentExport,
 } from "./contracts.js";
 import { exportedCommand } from "./export-commands.js";
+import { aboveTokens, isRepairable } from "./model-calls.js";
 import { checkedStepCommands } from "./step-commands.js";
 import { revisionConfiguration } from "./revision.js";
 import type { StepAttempt } from "./short-form.js";
@@ -828,7 +829,12 @@ export class PostgresAgentRuns implements AgentApi {
   }
   async beginModelCall(lease: RunLease, model: ModelAuditV1): Promise<void> {
     const audit = ModelAuditV1Schema.parse(model);
-    if (audit.outcome !== "running" || audit.receipt !== null || audit.failure !== null)
+    if (
+      audit.outcome !== "running" ||
+      audit.receipt !== null ||
+      audit.failure !== null ||
+      audit.budgetStop
+    )
       throw new AgentError("invalid_input");
     await this.tx(async (db) => {
       const row = await this.fenced(db, lease);
@@ -873,6 +879,8 @@ export class PostgresAgentRuns implements AgentApi {
       await this.event(db, row, "model_intent", null, audit);
     });
   }
+  /** Stores the outcome, the receipt or failure, the budget stop, the checked reply and the events in
+   * one transaction. A reply above its reservation is not kept, so nothing can use it later. */
   async finishModelCall(
     lease: RunLease,
     input: ModelAuditV1,
@@ -883,7 +891,11 @@ export class PostgresAgentRuns implements AgentApi {
     if (
       (audit.outcome === "succeeded" && (!audit.receipt || audit.failure !== null)) ||
       (audit.outcome === "failed" && audit.failure === null) ||
-      (audit.outcome === "unconfirmed" && (audit.receipt !== null || audit.failure === null))
+      (audit.outcome === "unconfirmed" && (audit.receipt !== null || audit.failure === null)) ||
+      // The store knows no prices, but it can count the tokens itself.
+      (audit.receipt !== null && aboveTokens(audit.receipt.usage, audit.reservation)) !==
+        (audit.budgetStop === "TOKEN_BUDGET") ||
+      (audit.budgetStop && (audit.receipt === null || validatedResult !== null))
     )
       throw new AgentError("invalid_input");
     const result = jsonValue(validatedResult);
@@ -903,6 +915,7 @@ export class PostgresAgentRuns implements AgentApi {
           outcome: audit.outcome,
           receipt: audit.receipt,
           failure: audit.failure,
+          ...(audit.budgetStop ? { budgetStop: audit.budgetStop } : {}),
         }) !== contentHash(audit)
       )
         throw new AgentError("fenced");
@@ -910,9 +923,24 @@ export class PostgresAgentRuns implements AgentApi {
         throw new AgentError("invalid_input");
       await db.query(
         "UPDATE agent_model_calls SET outcome=$2,audit=$3::jsonb,validated_result=$4::jsonb WHERE id=$1",
-        [audit.callId, audit.outcome, JSON.stringify(audit), JSON.stringify(result)],
+        [
+          audit.callId,
+          audit.outcome,
+          JSON.stringify(audit),
+          // No reply is NULL, not the JSON value null.
+          result === null ? null : JSON.stringify(result),
+        ],
       );
       await this.event(db, row, "model_result", null, audit);
+      // The feedback that the next reading gets. Here it is written once for each failed reading,
+      // whenever the worker is lost. A failed warning or score is no feedback for a reading.
+      if (
+        audit.purpose === "reading" &&
+        audit.outcome === "failed" &&
+        isRepairable(audit.failure) &&
+        !audit.budgetStop
+      )
+        await this.event(db, row, "planning_feedback");
     });
   }
   async modelCalls(lease: RunLease): Promise<ModelAuditV1[]> {
@@ -932,7 +960,7 @@ export class PostgresAgentRuns implements AgentApi {
       return (
         (
           await db.query<{ validated_result: unknown }>(
-            "SELECT validated_result FROM agent_model_calls WHERE run_id=$1 AND request_sha256=$2 AND outcome='succeeded' AND validated_result IS NOT NULL ORDER BY ordinal DESC LIMIT 1",
+            "SELECT validated_result FROM agent_model_calls WHERE run_id=$1 AND request_sha256=$2 AND outcome='succeeded' AND validated_result IS NOT NULL AND audit->>'budgetStop' IS NULL ORDER BY ordinal DESC LIMIT 1",
             [lease.runId, requestSha256],
           )
         ).rows[0]?.validated_result ?? null
