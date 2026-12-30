@@ -27,6 +27,7 @@ export {
   type JobLifecycleEvent,
   type RunJobDeps,
 } from "./application/run-job.js";
+export { timelineRenderJob } from "./application/timeline-render-job.js";
 export { BullMqJobQueue, type BullMqJobQueueOptions } from "./infrastructure/bullmq-job-queue.js";
 export { PostgresJobRepository } from "./infrastructure/postgres-job-repository.js";
 export {
