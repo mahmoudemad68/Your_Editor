@@ -53,11 +53,40 @@ test("only Grafana is published, on the loopback address", () => {
   for (const name of Object.keys(profiles))
     if (name !== "grafana") assert.equal("ports" in compose.services[name], false, name);
   assert.deepEqual(compose.services.grafana.ports, ["127.0.0.1:${GRAFANA_PORT:-3300}:3000"]);
-  assert.equal(compose.networks.telemetry.internal, true);
-  assert.deepEqual(compose.services.grafana.networks, ["telemetry", "grafana_access"]);
   // The metrics port of a service is never published either.
   for (const [name, { ports = [] }] of Object.entries(compose.services))
     for (const port of ports) assert.doesNotMatch(String(port), /9464|4318|9090|3200/, name);
+});
+
+test("the stack is on internal networks, except for the bridge of Grafana's loopback port", () => {
+  // Without a list, Compose attaches the default network, which reaches the internet.
+  const networksOf = (name) => compose.services[name].networks ?? ["default"];
+  const members = (network) =>
+    Object.keys(compose.services).filter((name) => [networksOf(name)].flat().includes(network));
+  for (const name of ["prometheus", "tempo", "dcgm-exporter"])
+    for (const network of networksOf(name))
+      assert.equal(compose.networks[network]?.internal, true, `${name} ${network}`);
+  // The documented exception: Docker cannot publish a port of an internal network.
+  assert.deepEqual(networksOf("grafana"), ["telemetry", "grafana_access"]);
+  assert.equal(compose.networks.telemetry.internal, true);
+  assert.deepEqual(members("grafana_access"), ["grafana"]);
+  assert.deepEqual(members("telemetry"), ["prometheus", "tempo", "grafana", "dcgm-exporter"]);
+  assert.deepEqual(members("app_telemetry").sort(), [
+    "agent-worker",
+    "api",
+    "prometheus",
+    "tempo",
+    "web",
+  ]);
+  // Every service that exports telemetry shares a network with Prometheus and Tempo.
+  for (const [name, { environment }] of Object.entries(compose.services)) {
+    if (!environment || !("OTEL_EXPORTER_OTLP_ENDPOINT" in merged(environment))) continue;
+    for (const store of ["prometheus", "tempo"])
+      assert.ok(
+        networksOf(name).some((network) => networksOf(store).includes(network)),
+        `${name} ${store}`,
+      );
+  }
 });
 
 test("telemetry of the services is off until it is configured", () => {

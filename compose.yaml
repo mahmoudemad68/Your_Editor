@@ -279,11 +279,12 @@ services:
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-}
-      # Only where no untrusted caller can set the traceparent header.
+      # Off. Agent renders join their trace without it: docs/contracts/job-trace-context.md.
       EDITAGENT_TRUST_TRACEPARENT: ${EDITAGENT_TRUST_TRACEPARENT:-}
       <<: [*object-storage, *telemetry]
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
       EDITAGENT_RENDER_VERSION: ${EDITAGENT_RENDER_VERSION:-}
+    networks: [default, app_telemetry]
     ports:
       - "${API_PORT:-3001}:3001"
     depends_on:
@@ -319,6 +320,7 @@ services:
       PORT: "3000"
       HOSTNAME: "0.0.0.0"
       <<: *telemetry
+    networks: [default, app_telemetry]
     ports:
       - "${WEB_PORT:-3000}:3000"
     depends_on:
@@ -356,7 +358,7 @@ services:
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
     # The only worker with internet access: a planner calls its LLM provider.
-    networks: [default]
+    networks: [default, app_telemetry]
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
@@ -617,8 +619,8 @@ services:
       start_period: 10s
     restart: "no"
 
-  # Observability (US-608): infra/observability/README.md. Prometheus and Tempo join the worker
-  # networks as the stores do, so no worker needs another network. They publish no port.
+  # Observability (US-608): infra/observability/README.md. Prometheus and Tempo join the networks
+  # of the services they serve, all of them internal, and publish no port.
   prometheus:
     profiles: ["observability"]
     build:
@@ -631,7 +633,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=4GB
-    networks: [default, render_control, media_control, analysis_control, telemetry]
+    networks: [app_telemetry, render_control, media_control, analysis_control, telemetry]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -658,7 +660,7 @@ services:
     container_name: editagent-tempo
     # No health check: the image holds nothing that could run one.
     command: ["-config.file=/etc/tempo.yaml"]
-    networks: [default, render_control, media_control, analysis_control, telemetry]
+    networks: [app_telemetry, render_control, media_control, analysis_control, telemetry]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -677,7 +679,8 @@ services:
       dockerfile: infra/observability/grafana/Dockerfile
     image: editagent-grafana:local
     container_name: editagent-grafana
-    # grafana_access exists only because Docker cannot publish a port of an internal network.
+    # grafana_access is the only network of this stack that is not internal, because Docker
+    # cannot publish a port of an internal network. No other service may join it.
     networks: [telemetry, grafana_access]
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3300}:3000"
@@ -758,9 +761,15 @@ networks:
   analysis_control:
     internal: true
     driver: bridge
+  # Prometheus, Tempo and the services of the default network, which itself is not internal.
+  app_telemetry:
+    internal: true
+    driver: bridge
+  # Grafana with its data sources, and the GPU exporter.
   telemetry:
     internal: true
     driver: bridge
+  # Grafana only: the bridge of its loopback port.
   grafana_access:
     driver: bridge
   storage_internal:

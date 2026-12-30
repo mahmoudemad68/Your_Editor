@@ -18,14 +18,14 @@ GPU metrics need the NVIDIA runtime and a second profile: `--profile observabili
 
 ## Settings of every service
 
-| Variable                                         | Default                           | Meaning                                                                                            |
-| ------------------------------------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                    | Empty: no traces                  | Base URL of an OTLP/HTTP receiver                                                                  |
-| `OTEL_EXPORTER_PROMETHEUS_PORT`                  | Empty: no metrics                 | Port of the metrics endpoint                                                                       |
-| `OTEL_EXPORTER_PROMETHEUS_HOST`                  | `127.0.0.1`; `0.0.0.0` in Compose | Address of the metrics endpoint. It has no authentication, so never publish it                     |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Every trace                       | For example `parentbased_traceidratio` and `0.1`                                                   |
-| `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`         | The service name, `false`         | Standard meaning                                                                                   |
-| `EDITAGENT_TRUST_TRACEPARENT`                    | `false`                           | API only. See [trace context of jobs](../../docs/contracts/job-trace-context.md) before setting it |
+| Variable                                         | Default                           | Meaning                                                                                        |
+| ------------------------------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                    | Empty: no traces                  | Base URL of an OTLP/HTTP receiver                                                              |
+| `OTEL_EXPORTER_PROMETHEUS_PORT`                  | Empty: no metrics                 | Port of the metrics endpoint                                                                   |
+| `OTEL_EXPORTER_PROMETHEUS_HOST`                  | `127.0.0.1`; `0.0.0.0` in Compose | Address of the metrics endpoint. It has no authentication, so never publish it                 |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Every trace                       | For example `parentbased_traceidratio` and `0.1`                                               |
+| `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`         | The service name, `false`         | Standard meaning                                                                               |
+| `EDITAGENT_TRUST_TRACEPARENT`                    | `false`                           | API only. Leave it off; see [trace context of jobs](../../docs/contracts/job-trace-context.md) |
 
 ## What is where
 
@@ -62,4 +62,13 @@ Alerts show in Grafana. **Nobody is notified yet:** no contact point is configur
 
 ## Access
 
-Prometheus and Tempo have no login. They publish no port, but every worker container can reach them over its own network, as it reaches Redis. A compromised worker could read metrics and trace identifiers and send false ones. No secret, content or user data is in them. See [worker isolation](../../docs/security/worker-isolation.md).
+| Network                                               | Internal | Members of this stack                                   |
+| ----------------------------------------------------- | -------- | ------------------------------------------------------- |
+| `render_control`, `media_control`, `analysis_control` | Yes      | Prometheus and Tempo, next to one kind of worker each   |
+| `app_telemetry`                                       | Yes      | Prometheus and Tempo, next to API, web and agent worker |
+| `telemetry`                                           | Yes      | Prometheus, Tempo, Grafana and the GPU exporter         |
+| `grafana_access`                                      | **No**   | Grafana only                                            |
+
+`grafana_access` is a deliberate exception: Docker cannot publish a port of an internal network, and Grafana needs its loopback port. Through that bridge the Grafana container has a route to the internet. Its update checks, reports, news, plugin installation and external snapshots are switched off, and no other service may join the bridge. `tests/architecture/observability.test.mjs` checks this table.
+
+Prometheus and Tempo have no login. They publish no port, but every service that exports telemetry can reach them over its own network, as it reaches Redis. A compromised worker could read metrics and trace identifiers and send false ones. No secret, content or user data is in them. See [worker isolation](../../docs/security/worker-isolation.md).

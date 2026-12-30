@@ -96,8 +96,11 @@ function problems(name, service, file = compose) {
   const networks = Array.isArray(service.networks)
     ? service.networks
     : Object.keys(service.networks ?? { default: {} });
-  if (expected.egress) check(networks.join() === "default", "networks");
-  else {
+  if (expected.egress) {
+    // Its metrics and traces go over a network without a route out (US-608).
+    check(networks.join() === "default,app_telemetry", "networks");
+    check(file.networks?.app_telemetry?.internal === true, "app_telemetry is not internal");
+  } else {
     check(networks.length === 1, "networks");
     for (const network of networks)
       check(file.networks?.[network]?.internal === true, `network ${network} is not internal`);

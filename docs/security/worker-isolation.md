@@ -39,7 +39,7 @@ State before the change, in both Compose files. "Yes" means the control was alre
 
 The three `*_control` networks are internal: Docker gives them no route out. Each holds one kind of worker plus PostgreSQL, Redis and the S3 gateway, so media, render and AI workers cannot reach each other, the API or the web app over them.
 
-With the opt-in `observability` profile (US-608), Prometheus and Tempo join the same three networks. Prometheus reads the metrics port of each worker and each worker sends spans to Tempo, so no worker needs another network. Neither service forwards traffic between networks, and neither publishes a port. Without the profile the networks hold the same members as before.
+With the opt-in `observability` profile (US-608), Prometheus and Tempo join the same three networks. Prometheus reads the metrics port of each worker and each worker sends spans to Tempo, so none of these workers needs another network. The agent worker, the API and the web app reach them over `app_telemetry`, which is internal as well; Prometheus and Tempo are not on `default`. Neither service forwards traffic between networks, and neither publishes a port. Without the profile the networks hold the same members as before.
 
 The ASR and voice-activity models are downloaded and verified when the `ai-worker` image is built. The running worker loads them from the image and needs no download.
 
