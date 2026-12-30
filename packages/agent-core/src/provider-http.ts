@@ -1,7 +1,6 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { lookup } from "node:dns/promises";
-import { isUtf8 } from "node:buffer";
 import { BlockList, isIP } from "node:net";
 import { randomInt, createHash } from "node:crypto";
 import { contentHash, jsonValue } from "@editagent/tool-sdk";
@@ -273,7 +272,8 @@ export abstract class HttpLanguageModel implements LanguageModel {
         });
         let decoded: ReturnType<HttpLanguageModel["decode"]>;
         try {
-          if (!isUtf8(response.body)) throw new ProviderError("invalid_response");
+          // Throws at a byte that is no UTF-8.
+          new TextDecoder("utf-8", { fatal: true }).decode(response.body);
           decoded = this.decode(mode, object(jsonValue(data)), r);
         } catch (e) {
           throw e instanceof ProviderError ? e : new ProviderError("invalid_response");
