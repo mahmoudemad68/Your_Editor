@@ -77,10 +77,15 @@ A short-form run from before this release has no target. It is not converted, an
 
 3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
 
-The first release that contains migration `0044_project_asset_credits.sql` needs the schema first. The render worker and the agent worker read the new table for every timeline, also for one without library music:
+The first release that contains migration `0044_project_asset_credits.sql` needs the schema before two consumers. `render-worker` and `agent-worker` read the new table for every timeline, also for one without library music. They keep this order themselves: both ask the database for the columns that they read, and take no job before it has them. So a combined `up`, such as the application step of `staging_release.py`, cannot fail a queued render or run on the old schema.
 
-1. **Schema.** Start the new API first. It applies the migration before it serves; wait for its `/ready`. Older workers keep working, because they do not read the table.
-2. **Workers.** Then upgrade `render-worker` and `agent-worker`. On the old schema a render and an agent context fail with `42P01`.
+- While a worker waits, `/health` is 200 and `/ready` is 503. It logs `schema.waiting` with the missing columns at the start and every 30 seconds. Jobs stay in their queues. A run that waits longer than its own deadline of 120 seconds ends with `DEADLINE_EXCEEDED`, as with any other delay.
+- The API migrates, and the workers start to consume within about a second. An older worker keeps working on the new schema, because it does not read the table.
+- After 10 minutes without the migration the worker logs `schema.wait.expired` and exits with code 1. Compose does not restart it. Time in which the database cannot be reached does not start the 10 minutes. A deployment notices earlier: the container turns unhealthy after about two minutes, and `up --wait` fails.
+
+The next story that makes one of these workers read a new column adds it to `REQUIRED_SCHEMA` of that worker.
+
+Migrations `0045_music_loop.sql` and `0046_agent_run_music.sql` are part of the same release, and `agent-worker` waits for them too. Every admission names the column `target_music_mood`, also when it is empty, and an older worker does not accept a configuration with a mood. For a rollback, let the runs with a mood finish or cancel them first (`target_music_mood IS NOT NULL` in the query for 0043 above).
 
 **Rollback:** roll back the workers, then the API. The table and its trigger can stay, and the credits must not be dropped: they are the record of what a published video owes. An older render worker refuses a timeline with library music as an untrusted asset, and an older agent worker does not find its source. Such a timeline is not changed, and it works again after the next upgrade.
 

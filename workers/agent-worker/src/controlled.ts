@@ -38,7 +38,9 @@ import {
 } from "@editagent/tool-sdk";
 import { createServiceLogger } from "@editagent/shared";
 import type { JobQueue } from "@editagent/domain";
+import { waitForSchema } from "@editagent/job-queue";
 import type { Pool } from "pg";
+import { REQUIRED_SCHEMA } from "./infrastructure/required-schema.js";
 
 export interface ControlledWorkerComposition {
   pool: Pool;
@@ -225,5 +227,10 @@ export async function consumeControlledWorker(
       jobSignal,
     );
   };
+  const current = await waitForSchema(c.pool, REQUIRED_SCHEMA, signal, {
+    onWaiting: (missing) =>
+      logger.warn({ errorCode: "schema_outdated", component: missing.join() }, "schema.waiting"),
+  });
+  if (!current) return;
   await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency);
 }
