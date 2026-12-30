@@ -751,6 +751,13 @@ function replica(request, cancelMs) {
     await request(id);
     await send(id);
   };
+  // The last step of a cancellation. It connects BullMQ, whose close during that is an unhandled error.
+  const discard = renders.discardQueued.bind(renders),
+    discarded = [];
+  renders.discardQueued = async (id, name) => {
+    await discard(id, name);
+    discarded.push(id);
+  };
   let errors = 0;
   const running = consumeAgentRuns(
     new PostgresAgentRuns(own),
@@ -761,6 +768,7 @@ function replica(request, cancelMs) {
   );
   return {
     errors: () => errors,
+    discarded,
     async stop() {
       stop.abort();
       await Promise.all([messages.close(true), renders.close(true)]);
@@ -858,11 +866,11 @@ test("render cancellations that get no answer hold up no other run on any replic
     await eventually(() => requests.length > 2, "no cancellation was repeated");
     for (const render of renders) assert.equal(await jobStatus(render), "Queued");
     gate.done();
-    for (const render of renders)
-      await eventually(
-        async () => (await jobStatus(render)) === "Cancelled",
-        "a render was not cancelled",
-      );
+    await eventually(
+      () => replicas.flatMap(({ discarded }) => discarded).length === renders.length,
+      "a cancellation did not finish",
+    );
+    for (const render of renders) assert.equal(await jobStatus(render), "Cancelled");
   } finally {
     gate.done();
     await Promise.all(replicas.map((each) => each.stop()));
