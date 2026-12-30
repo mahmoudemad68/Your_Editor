@@ -7,17 +7,18 @@ export const MUSIC_LOOP_RATE = 16_000;
 const SECOND = 1_000_000n;
 /** Larger differences between the second before the jump and the second after it are heard as one. */
 const MAX_STEP_DB = 6;
-/** No 50 ms next to the jump may be this far below the second before it. */
+/** No 50 ms next to a jump may be this far below the music around it. */
 const MAX_DIP_DB = 12;
-const STEP = MUSIC_LOOP_RATE / 20;
+const WINDOW = MUSIC_LOOP_RATE / 20;
 /** Below this there is no music to repeat. */
 const SILENCE_DBFS = -60;
+/** Music without a hole that a repetition needs after its start. */
+const NEAR_US = 200_000n;
 
 const samples = (us: bigint) => Number((us * BigInt(MUSIC_LOOP_RATE)) / SECOND);
-const decibels = (sound: Int16Array) =>
-  10 * Math.log10(sound.reduce((sum, x) => sum + x * x, 0) / sound.length / 32768 ** 2 + 1e-12);
 
-/** Decodes a part of a track that passed validation, as 16-bit mono samples at `MUSIC_LOOP_RATE`. */
+/** Decodes a part of a track that passed validation, as the mix plays it: interleaved 16-bit stereo
+ * samples at `MUSIC_LOOP_RATE`. */
 export interface MusicSampler {
   sample(
     filePath: string,
@@ -26,23 +27,57 @@ export interface MusicSampler {
   ): Promise<Int16Array>;
 }
 
-/** `end` starts a second before the end of the loop and `start` at its start. Both go on for at least
- * as long as the next frame of a video can take. */
+/** Sums of squares from the start, so the energy of any part is one subtraction. The channels are
+ * added as energy: opposite phases do not cancel each other for a listener. */
+class Energy {
+  readonly length: number;
+  private readonly sums: Float64Array;
+  constructor(sound: Int16Array) {
+    this.length = sound.length >> 1;
+    this.sums = new Float64Array(this.length + 1);
+    for (let n = 0; n < this.length; n++)
+      this.sums[n + 1] = this.sums[n]! + sound[2 * n]! ** 2 + sound[2 * n + 1]! ** 2;
+  }
+  of(from: number, to: number): number {
+    return this.sums[to]! - this.sums[from]!;
+  }
+  /** The quietest window that lies in this part. It can start at every sample. */
+  quietest(from: number, to: number): number {
+    let least = Infinity;
+    for (let end = from + WINDOW; end <= to; end++)
+      least = Math.min(least, this.of(end - WINDOW, end));
+    return least;
+  }
+}
+const decibels = (energy: number, count: number) =>
+  10 * Math.log10(energy / (2 * count) / 32768 ** 2 + 1e-12);
+
+/**
+ * `end` starts a second before the end of the loop and goes on for the tail. `start` is the second
+ * from the start of the loop. A video cuts on its frames, so a repetition can leave the track at any
+ * place of the tail, and goes on as far behind the start of the loop. Every window that is heard
+ * around one of those cuts counts, also one with the cut inside.
+ */
 export function loopIsContinuous(end: Int16Array, start: Int16Array): boolean {
   const second = samples(SECOND),
-    near = samples(MUSIC_LOOP_LIMITS.tailUs);
+    tail = samples(MUSIC_LOOP_LIMITS.tailUs),
+    [out, back] = [new Energy(end), new Energy(start)];
   // A decoder may give a sample less, and no more than that.
-  if (end.length < second + near - 1 || start.length < second - 1) return false;
-  const before = decibels(end.subarray(0, second)),
-    dips = (sound: Int16Array) =>
-      Array.from({ length: near / STEP }, (_, n) => sound.subarray(n * STEP, (n + 1) * STEP)).some(
-        (part) => decibels(part) < before - MAX_DIP_DB,
-      );
+  if (out.length < second + tail - 1 || back.length < second - 1) return false;
+  const before = decibels(out.of(0, second), second),
+    after = decibels(back.of(0, second - 1), second - 1),
+    loud = (energy: number, music: number) => decibels(energy, WINDOW) >= music - MAX_DIP_DB;
+  if (before <= SILENCE_DBFS || Math.abs(after - before) > MAX_STEP_DB) return false;
+  let across = Infinity;
+  for (let late = 0; late < tail; late++)
+    for (let left = 1; left < WINDOW; left++) {
+      const cut = second + late;
+      across = Math.min(across, out.of(cut - left, cut) + back.of(late, late + WINDOW - left));
+    }
   return (
-    before > SILENCE_DBFS &&
-    Math.abs(decibels(start.subarray(0, second)) - before) <= MAX_STEP_DB &&
-    !dips(start) &&
-    !dips(end.subarray(second))
+    loud(out.quietest(0, second + tail - 1), before) &&
+    loud(back.quietest(0, tail + samples(NEAR_US)), Math.max(before, after)) &&
+    loud(across, before)
   );
 }
 

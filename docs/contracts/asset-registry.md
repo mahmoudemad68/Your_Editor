@@ -314,16 +314,25 @@ database failure stops the command, and the same command can be run again.
 The person who reviews the pack chooses it by ear. A track without one is never repeated.
 
 - It lasts at least 2 s, and the music goes on for at least 250 ms behind it. A repetition starts on a
-  frame of the video, so that music is heard for up to one frame.
-- The import measures the jump, because a wrong range is heard at every repetition: the second before
-  the end and the second after the start differ by at most 6 dB, no 50 ms of the first 250 ms on either
-  side is more than 12 dB below the second before the jump, and that second is above -60 dBFS. Music
-  with real rests can fail this. Move the loop, or leave it out.
+  frame of the video, so the track plays on behind the loop for up to one frame, and the repetition
+  starts as far behind the start of the loop.
+- The import measures the sound around every cut that a frame can make, because a wrong range is heard
+  at every repetition. The second before the end of the loop is above -60 dBFS, and the second after its
+  start differs from it by at most 6 dB. No 50 ms are more than 12 dB below the music around them: not in
+  the second before the end or the 250 ms behind it, not in the first 450 ms of the loop, and not across
+  a cut. The 50 ms can start at every sample, and the channels are added as energy, so opposite phases
+  are not silence.
+- A rest elsewhere in the loop is part of the music. With a rest at these places, move the loop, or leave
+  it out.
+- A video cuts at most 200 ms behind the loop, which every rate of 5 frames per second or more keeps. A
+  bed that would need a later cut is not made.
 - The measured ranges are not the melody and the harmony. No measurement here replaces listening.
 
 `0045_music_loop.sql` adds the columns. Tracks that were registered before it have no loop, so they are
 chosen only for videos that they cover. To give them one, delete the rows and import the pack again.
-For the starter pack that means `pnpm assets:seed` after the deletion. A project that uses such a track
+For the starter pack that means `pnpm assets:seed` after the deletion. The columns store the range and
+not which check accepted it, and a duplicate is not measured again. So do the same with a loop that was
+imported before this check, in a development or test registry. A project that uses such a track
 keeps its credit, but it cannot render the old track any more: its bed has to be chosen again.
 
 ## Starter pack

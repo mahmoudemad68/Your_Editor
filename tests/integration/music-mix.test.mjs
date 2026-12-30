@@ -35,7 +35,7 @@ const { mapTimeline } = render("@editagent/composition");
 const { renderAudioMix } = render("./dist/infrastructure/audio-mix.js");
 const { parseRenderInput } = render("./dist/infrastructure/contract.js");
 const { verifyStaged } = render("./dist/infrastructure/verified-assets.js");
-const { repeatsCleanly } = media("./dist/application/music-loop.js");
+const { MUSIC_LOOP_RATE, repeatsCleanly } = media("./dist/application/music-loop.js");
 const { SandboxedMusicSampler } = media("./dist/infrastructure/music-sampler.js");
 const { SandboxedAssetValidator } = media("./dist/infrastructure/asset-file-validator.js");
 const { parseValidationPolicy } = media("./dist/application/validation-policy.js");
@@ -175,28 +175,84 @@ const input = (snapshot) =>
     },
     correlationId: "us-414",
   });
-const hear = async (snapshot, loudness, files = assets) =>
-  at(
-    await renderAudioMix(
-      mapTimeline(input(snapshot)),
-      files,
-      new Set([speaker, library]),
-      work,
-      signal,
-      loudness,
-    ),
-  );
+let mixes = 0;
+async function hear(snapshot, loudness, files = assets) {
+  const plan = mapTimeline(input(snapshot)),
+    name = await renderAudioMix(plan, files, new Set([speaker, library]), work, signal, loudness),
+    // The mixer names a mix by its recipe, which is the same for two tracks with one loop.
+    own = at(`mix-${++mixes}.wav`);
+  renameSync(at(name), own);
+  return own;
+}
 
 /** The check that the import makes before it stores a loop. */
 const sampler = new SandboxedMusicSampler(parseValidationPolicy({}), FFMPEG);
 const clean = (loop, file) => repeatsCleanly(loop, file, signal, sampler);
-/** The quietest 100 ms between two moments. */
-const quietest = (sound, from, to) =>
-  Math.min(
-    ...Array.from({ length: Math.round((to - from) * 10) - 1 }, (_, i) =>
-      level(sound, from + i / 10, from + i / 10 + 0.1),
-    ),
-  );
+/** The quietest window between two moments. It can start at every sample. */
+function quietest(sound, from, to, seconds = 0.1) {
+  const [first, last, width] = [from, to, seconds].map((s) => Math.round(s * RATE));
+  let [sum, least] = [0, Infinity];
+  for (let n = first; n < last; n++) {
+    sum += sound[n] ** 2;
+    if (n - first >= width) sum -= sound[n - width] ** 2;
+    if (n - first >= width - 1) least = Math.min(least, sum);
+  }
+  // The running sum can end a rounding error below zero in silence.
+  return 10 * Math.log10(Math.max(0, least) / width + 1e-12);
+}
+const bedClips = ({ tracks, audioMixV1 }) =>
+  tracks.find(({ id: trackId }) => trackId === audioMixV1.music.trackId).clips;
+/**
+ * Renders a bed that repeats and listens to all of its cuts: the last second before each, the first
+ * 450 ms after it, and both together. After a cut it has to be the sound at the entry of the clip.
+ */
+async function checkCuts(t, name, file, only, rate) {
+  const snapshot = await select(false, { rate, only }),
+    clips = bedClips(snapshot),
+    sound = samples(await hear(snapshot, undefined, file.assets), "c1"),
+    frame = Number(rate.denominator) / Number(rate.numerator);
+  // The sound lasts whole frames, and the last of them can end after the video.
+  assert.ok(Math.abs(sound.length - Math.ceil(END / frame - 1e-9) * frame * RATE) < 1);
+  assert.ok(clips.length > 2, "it repeats more than once");
+  for (const [n, clip] of clips.entries()) {
+    if (n === 0) continue;
+    const cut = Number(clip.timelineStartUs) / 1e6,
+      entry = Number(clip.inPoint) / 1e6,
+      exit = Number(clips[n - 1].outPoint) / 1e6,
+      late = entry - Number(only.loop.startUs) / 1e6;
+    assert.ok(late >= 0 && late < frame + 2e-6);
+    assert.ok(Math.abs(exit - Number(only.loop.endUs) / 1e6 - late) < 1e-9);
+    const heard = level(sound, cut - 1, cut),
+      windows = [0.05, 0.1].flatMap((width) =>
+        [
+          [cut - 1, cut],
+          [cut, cut + 0.45],
+          [cut - 1, cut + 0.45],
+        ].map(([from, to]) => quietest(sound, from, to, width) - heard),
+      ),
+      alike = likeness(
+        part(sound, cut + 0.005, cut + 1),
+        part(file.source, entry + 0.005, entry + 1),
+      );
+    t.diagnostic(
+      `${name}, ${(1 / frame).toFixed(2)} fps, cut ${n} at ${cut} s, ${(late * 1000).toFixed(1)} ms ` +
+        `late: ${heard.toFixed(1)} dBFS before it; quietest 50 ms before, after and across ` +
+        `${windows
+          .slice(0, 3)
+          .map((x) => x.toFixed(1))
+          .join(", ")} dB, 100 ms ` +
+        `${windows
+          .slice(3)
+          .map((x) => x.toFixed(1))
+          .join(", ")} dB; likeness ${alike.toFixed(4)}`,
+    );
+    // 12 dB is the limit of the import. The two ramps of 5 ms take less than 1 dB of 50 ms.
+    for (const x of windows) assert.ok(x > -13, `cut ${n}: ${x} dB`);
+    assert.ok(alike > 0.99);
+  }
+  return sound;
+}
+const RATES = [frameRate(25n, 1n), frameRate(30000n, 1001n)];
 
 before(
   async () => {
@@ -238,7 +294,7 @@ before(
 after(() => rmSync(work, { recursive: true, force: true }));
 
 test("AC1: the bed is exactly as long as the video, and loops without a gap or a lost beat", (t) => {
-  const clips = timeline.tracks.find(({ id: trackId }) => trackId === mix.trackId).clips,
+  const clips = bedClips(timeline),
     loop = (32 * 60) / track.bpm;
   assert.equal(music.length, END * RATE);
   assert.equal(clips.length, 3);
@@ -276,71 +332,115 @@ test("AC1: the bed is exactly as long as the video, and loops without a gap or a
   }
 });
 
-test("QA-414-2: a loop is as clean at a fractional frame rate", async (t) => {
-  const rate = frameRate(30000n, 1001n),
-    snapshot = await select(false, { rate }),
-    clips = snapshot.tracks.find(
-      ({ id: trackId }) => trackId === snapshot.audioMixV1.music.trackId,
-    ).clips,
-    sound = samples(await hear(snapshot), "c1"),
-    loop = Number(track.loop.endUs - track.loop.startUs) / 1e6;
-  // The sound lasts whole frames, and the last of the 1439 ends after the video.
-  assert.ok(Math.abs(sound.length - (1439 * 1001 * RATE) / 30000) < 1);
-  assert.equal(clips.length, 3);
-  for (const [n, clip] of clips.entries()) {
-    const start = Number(clip.timelineStartUs) / 1e6,
-      frames = (start * 30000) / 1001;
-    assert.ok(Math.abs(frames - Math.round(frames)) < 1e-4, "a repetition starts on a frame");
-    if (n === 0) continue;
-    // No loop of this track ends on a frame, so the repetition skips the part that it is late.
-    const late = start - n * loop;
-    assert.ok(late > 0 && late < 1001 / 30000);
-    assert.ok(Math.abs(Number(clip.inPoint) / 1e6 - late) < 2e-6);
-    const around = [start - 1, start + 1],
-      shift = (n - 1) * loop,
-      before = likeness(part(sound, start - 1, n * loop), part(source, start - 1 - shift, loop)),
-      after = likeness(part(sound, start, start + 1), part(source, late, late + 1)),
-      deepest = quietest(sound, ...around);
-    t.diagnostic(
-      `repetition ${n} ${(late * 1000).toFixed(1)} ms late: ${before.toFixed(4)} before it, ` +
-        `${after.toFixed(4)} after it, quietest 100 ms ${deepest.toFixed(1)} dBFS`,
-    );
-    assert.ok(before > 0.99 && after > 0.99);
-    assert.ok(deepest > level(sound, ...around) - 12, "no hole");
+test("QA-414R1-1: the loop of a starter bed has no hole at any cut, at 25 and 30000/1001 fps", async (t) => {
+  for (const rate of RATES) await checkCuts(t, "starter bed", { assets, source }, track, rate);
+});
+
+/** 24 s of a 443 Hz tone on both channels, silent in one part, as in the probes of the reviews. */
+function toneTrack(name, silent) {
+  ffmpeg(
+    ...["-f", "lavfi", "-i", "aevalsrc=0.2*sin(2*PI*443*t)|0.2*sin(2*PI*443*t):s=48000:d=24"],
+    ...[
+      "-af",
+      `volume=0:enable='${silent}'`,
+      "-c:a",
+      "aac",
+      "-b:a",
+      "160k",
+      "-f",
+      "ipod",
+      at(name),
+    ],
+  );
+  const file = { path: at(name), source: samples(at(name), "c1") };
+  file.stage = () => (file.assets = [assets[0], staged(library, "audio", us(24), name)]);
+  return file;
+}
+const TONE = { assetId: library, durationUs: 24_000_000n, bpm: 100, moods: ["uplifting"] };
+const [WHOLE, LATER] = [
+  { startUs: 0n, endUs: 19_200_000n },
+  { startUs: 2_400_000n, endUs: 21_600_000n },
+];
+const noMatch = (error) => error instanceof ToolError && error.code === "music_no_match";
+
+test("QA-414-2: a track with a silent intro never drops to silence", async (t) => {
+  const file = toneTrack("intro.m4a", "lt(t,1)");
+  // Nobody checked a loop, so the track is not chosen.
+  await assert.rejects(select(false, { only: TONE }), noMatch);
+  // The import refuses the loop that the old rule used, eight bars from the start of the file.
+  assert.equal(await clean(WHOLE, file.path), false);
+  assert.equal(await clean(LATER, file.path), true);
+  file.stage();
+  for (const rate of RATES) {
+    const sound = await checkCuts(t, "after the intro", file, { ...TONE, loop: LATER }, rate);
+    if (rate === RATES[0]) assert.equal(sound.length, 2_304_000);
+    // From the end of the fade-in to the start of the fade-out.
+    const least = quietest(sound, 2, 42, 0.05);
+    t.diagnostic(`quietest 50 ms of the bed: ${least.toFixed(1)} dBFS`);
+    assert.ok(least > -40);
+  }
+  const wrong = await select(false, { only: { ...TONE, loop: WHOLE } }),
+    dropped = quietest(samples(await hear(wrong, undefined, file.assets), "c1"), 2, 42);
+  t.diagnostic(`control, the refused loop: ${dropped.toFixed(1)} dBFS`);
+  assert.ok(dropped < -60, "this measurement hears the drop");
+});
+
+test("QA-414R1-1: a loop with a silent lead-in to its end is refused", async (t) => {
+  const file = toneTrack("lead-in.m4a", "between(t,19,19.199)");
+  assert.equal(await clean(WHOLE, file.path), false);
+  // So the registry has no loop for it. It is too short for the video, and long enough for another.
+  await assert.rejects(select(false, { only: TONE }), noMatch);
+  file.stage();
+  const refused = await select(false, { only: { ...TONE, loop: WHOLE } }),
+    dropped = samples(await hear(refused, undefined, file.assets), "c1"),
+    least = quietest(dropped, 19, 19.3);
+  t.diagnostic(`control, the refused loop: ${least.toFixed(1)} dBFS before the cut`);
+  assert.equal(dropped.length, 2_304_000);
+  assert.ok(least < -60, "this measurement hears the drop");
+});
+
+test("QA-414R1-1: a rest is accepted inside the music and refused at the cut", async (t) => {
+  const beat = 60 / track.bpm,
+    [start, end] = [track.loop.startUs, track.loop.endUs].map((x) => Number(x) / 1e6),
+    // One beat of silence in all voices, from a beat of the loop.
+    rest = (name, from) => {
+      const silent = `volume=0:enable='between(t,${from},${from + beat})'`;
+      ffmpeg(
+        ...["-i", at("bed.m4a"), "-af", `pan=stereo|c0=0*c0|c1=0.5*c0+0.5*c1,${silent}`],
+        ...["-c:a", "aac", "-b:a", "160k", "-f", "ipod", at(name)],
+      );
+      return at(name);
+    };
+  assert.equal(await clean(track.loop, rest("at-the-end.m4a", end - beat)), false);
+  assert.equal(await clean(track.loop, rest("at-the-start.m4a", start)), false);
+  const inside = rest("inside.m4a", start + 14 * beat);
+  assert.equal(await clean(track.loop, inside), true);
+  const file = { source: samples(inside, "c1") };
+  file.assets = [assets[0], staged(library, "audio", String(track.durationUs), "inside.m4a")];
+  for (const rate of RATES) {
+    const sound = await checkCuts(t, "rest inside", file, track, rate),
+      least = quietest(sound, 14 * beat, 15 * beat);
+    t.diagnostic(`the rest itself: ${least.toFixed(1)} dBFS`);
+    assert.ok(least < -60, "the rest stays in the music");
   }
 });
 
-test("QA-414-2: a track with a silent intro never drops to silence", async (t) => {
-  // The probe of the review: 24 s of music, of which the first second is silent, under 48 s.
-  ffmpeg(
-    ...["-f", "lavfi", "-i", "aevalsrc=0|0.2*sin(2*PI*330*t)*(1+0.2*sin(2*PI*2*t)):s=48000:d=24"],
-    ...["-af", "volume=0:enable='lt(t,1)'"],
-    ...["-c:a", "aac", "-b:a", "160k", "-f", "ipod", at("intro.m4a")],
-  );
-  const file = at("intro.m4a"),
-    loop = (startUs, endUs) => ({ startUs, endUs }),
-    intro = { assetId: library, durationUs: 24_000_000n, bpm: 100, moods: ["uplifting"] };
-  // Nobody checked a loop, so the track is not chosen.
-  await assert.rejects(
-    select(false, { only: intro }),
-    (error) => error instanceof ToolError && error.code === "music_no_match",
-  );
-  // The import refuses the loop that the old rule used, eight bars from the start of the file.
-  const [wrong, right] = [loop(0n, 19_200_000n), loop(2_400_000n, 21_600_000n)];
-  assert.equal(await clean(wrong, file), false);
-  assert.equal(await clean(right, file), true);
-  const stagedIntro = [assets[0], staged(library, "audio", us(24), "intro.m4a")];
-  const drop = async (cue) => {
-    const snapshot = await select(false, { only: { ...intro, loop: cue } }),
-      sound = samples(await hear(snapshot, undefined, stagedIntro), "c1");
-    assert.equal(sound.length, END * RATE);
-    // From the end of the fade-in to the start of the fade-out.
-    return quietest(sound, 2, 42);
-  };
-  const [dropped, kept] = [await drop(wrong), await drop(right)];
-  t.diagnostic(`quietest 100 ms: ${dropped.toFixed(1)} dBFS before, ${kept.toFixed(1)} dBFS now`);
-  assert.ok(dropped < -60, "control: this measurement hears the drop");
-  assert.ok(kept > -40);
+test("QA-414R1-1: the import measures the sound that the mixer plays", async () => {
+  // Without a lead before the wanted part, the first 20 ms of it are too quiet or silent.
+  const width = MUSIC_LOOP_RATE / 50,
+    wanted = samples(at(assets[1].name), "c1");
+  for (const from of [0, 0.001, 0.5, 2.4, 19.2]) {
+    const range = { startUs: BigInt(from * 1e6), lengthUs: 1_000_000n },
+      got = await sampler.sample(at(assets[1].name), range, signal);
+    assert.equal(got.length, 2 * MUSIC_LOOP_RATE);
+    for (let n = 0; n < 5; n++) {
+      const right = Float32Array.from({ length: width }, (_, i) => got[2 * (n * width + i) + 1]),
+        here = from + n / 50;
+      assert.ok(
+        Math.abs(decibels(right.map((x) => x / 32768)) - level(wanted, here, here + 0.02)) < 1,
+      );
+    }
+  }
 });
 
 test("AC1: the bed fades in from silence and out to silence, on musical lengths", (t) => {

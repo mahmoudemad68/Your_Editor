@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fc from "fast-check";
 import { test } from "vitest";
 import { createUuidV7 } from "../../kernel/id.js";
+import { MUSIC_LOOP_LIMITS } from "../../kernel/music-loop.js";
 import { frameRate, frameTime } from "../../kernel/time.js";
 import { AUDIO_MIX_LIMITS } from "./audio-mix.js";
 import {
@@ -58,11 +59,11 @@ test("a track outside the request is never a substitute", () => {
 });
 
 test("a track that cannot fill the video is left out", () => {
-  // It ends with its loop, or a microsecond before the frame does that a repetition can come late.
+  // It ends with its loop, or a microsecond before the part behind it that the import measures.
   const loop = { startUs: 0n, endUs: 2n * SECOND };
   assert.equal(chosen([track(1, { durationUs: 2n * SECOND, loop })]), null);
-  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 33_335n, loop })]), null);
-  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 33_336n, loop })]), id(1));
+  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 249_999n, loop })]), null);
+  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 250_000n, loop })]), id(1));
   assert.equal(chosen([track(1, { durationUs: 1n })]), null);
   // Two seconds repeat at most 128 times.
   const bar = track(1, { durationUs: 3n * SECOND, loop });
@@ -78,6 +79,64 @@ test("a track without a checked loop plays once or not at all", () => {
   assert.equal(chosen([once(track(1)), track(2)], 48), id(2));
   // More moods do not make up for it.
   assert.equal(chosen([once(track(1, { moods: ["calm", "warm"] })), track(2)], 48), id(2));
+});
+
+const RATES = [frameRate(25n, 1n), frameRate(30000n, 1001n)];
+test("QA-414R1-1: every cut leaves and enters the loop at the same place, less than a frame late", () => {
+  const video = 1500n * SECOND;
+  for (const rate of RATES) {
+    const frame = frameTime(1n, rate),
+      on = frameTime(500n, rate);
+    for (const [name, endUs, first] of [
+      ["on a frame", on, 0n],
+      ["just before a frame", on - 1n, 1n],
+      ["just behind a frame", on + 1n, frameTime(501n, rate) - on - 1n],
+    ] as const) {
+      const loop = { startUs: 3n * SECOND, endUs },
+        length = endUs - loop.startUs,
+        { clips } = chooseMusic(
+          [track(1, { loop })],
+          request(),
+          target(0, { durationUs: video, frameRate: rate }),
+        )!;
+      assert.ok(clips.length > 80, name);
+      assert.deepEqual([clips[0]!.timelineStartUs, clips[0]!.inPoint], ["0", "0"]);
+      for (const [n, clip] of clips.entries()) {
+        const cut = BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint),
+          next = clips[n + 1];
+        if (!next) {
+          assert.equal(cut, video, "the last repetition is trimmed");
+          break;
+        }
+        assert.equal(next.timelineStartUs, String(cut), "no gap and no overlap");
+        // From the start of the music, so an error of one turn would stay in all later ones.
+        const late = cut - (endUs + BigInt(n) * length);
+        assert.ok(late >= 0n && late <= frame, `${name}, cut ${n}: ${late}`);
+        if (n === 0) assert.equal(late, first, name);
+        assert.equal(BigInt(clip.outPoint), endUs + late);
+        assert.equal(BigInt(next.inPoint), loop.startUs + late);
+      }
+    }
+  }
+});
+
+test("QA-414R1-1: no cut lies behind the sound that the import measured", () => {
+  const act = (endUs: bigint, fps: bigint, seconds = 40, durationUs = 24n * SECOND) =>
+    chooseMusic(
+      [track(1, { durationUs, loop: { startUs: 0n, endUs } })],
+      request(),
+      target(seconds, { frameRate: frameRate(fps, 1n) }),
+    )?.clips.map((c) => c.inPoint) ?? null;
+  // 16.000001 s is a microsecond behind a frame, so the next one comes almost a frame later.
+  assert.deepEqual(act(16_000_001n, 5n), ["0", "199999", "199998"]);
+  assert.equal(act(16_000_001n, 4n), null);
+  // The place of the cut counts and not the rate.
+  assert.deepEqual(act(16_000_000n, 4n), ["0", "0", "0"]);
+  // The video ends before the next frame, but 290 ms behind the loop.
+  assert.equal(act(20_010_000n, 1n, 20.3, 20_260_000n), null);
+  assert.deepEqual(act(20_010_000n, 1n, 20.2, 20_260_000n), ["0"]);
+  // The track covers the video, so nothing repeats.
+  assert.deepEqual(act(16_000_001n, 4n, 24), ["0"]);
 });
 
 test("a longer track is trimmed, and a shorter one repeats its loop", () => {
@@ -144,6 +203,7 @@ test("every bed covers the whole video, stays inside its track and repeats exact
           frameRate(25n, 1n),
           frameRate(30000n, 1001n),
           frameRate(60n, 1n),
+          frameRate(3n, 1n),
         ),
       }),
       ({ bpm, durationUs, loop, end, rate }) => {
@@ -167,6 +227,7 @@ test("every bed covers the whole video, stays inside its track and repeats exact
           assert.ok(from - (n ? loop.startUs : 0n) <= frameTime(1n, rate) + 2n);
           // The music is whole loops back, to the microsecond.
           assert.equal(start - from, BigInt(n) * (loop.endUs - loop.startUs));
+          if (clips.length > 1) assert.ok(to <= loop.endUs + MUSIC_LOOP_LIMITS.lateUs);
           at += to - from;
         }
         assert.equal(at, end);

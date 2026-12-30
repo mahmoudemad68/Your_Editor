@@ -1,6 +1,7 @@
 /** Music of the asset registry for a whole video (US-414): which track, how it repeats and how it
  * fades. The tempo of a track gives the places where a repetition and a fade do not break the beat.
  * All of it follows from the arguments, so the same request on the same registry has one answer. */
+import { MUSIC_LOOP_LIMITS } from "../../kernel/music-loop.js";
 import { frameTime, type FrameRate } from "../../kernel/time.js";
 import { AUDIO_MIX_LIMITS, type MusicClip } from "./audio-mix.js";
 
@@ -74,7 +75,8 @@ function frameFrom(time: bigint, rate: FrameRate): bigint {
  * The track from its start until the end of the video. Only a track with a loop repeats: it plays to
  * the end of the loop and goes on at its start, again and again. Clips start on frames and a loop
  * seldom ends on one, so a repetition starts on the next frame and skips the part of a frame that it
- * comes late: the beat goes on exactly. Null if the track cannot fill the video.
+ * comes late: the beat goes on exactly. The import has measured the sound around every cut up to
+ * `lateUs` behind the loop, so none is made later. Null if the track cannot fill the video.
  */
 function placeMusic(track: MusicTrack, target: MusicTarget): MusicClip[] | null {
   const { durationUs: end, frameRate: rate, identify } = target,
@@ -86,9 +88,9 @@ function placeMusic(track: MusicTrack, target: MusicTarget): MusicClip[] | null 
       timelineStartUs: String(start),
     });
   if (track.durationUs >= end) return [clip(0, 0n, 0n, end)];
-  // Until the next frame the track plays on behind the end of the loop. The frame clock rounds.
-  const late = frameTime(1n, rate) + 3n;
-  if (!loop || loop.endUs - loop.startUs <= late || loop.endUs + late > track.durationUs)
+  const { minUs, tailUs, lateUs } = MUSIC_LOOP_LIMITS;
+  // The registry has no other loops, and the clips below depend on it.
+  if (!loop || loop.endUs - loop.startUs < minUs || loop.endUs + tailUs > track.durationUs)
     return null;
   const clips: MusicClip[] = [],
     // From the start of the music, never added up, so rounding does not grow.
@@ -96,15 +98,12 @@ function placeMusic(track: MusicTrack, target: MusicTarget): MusicClip[] | null 
   let start = 0n;
   for (let n = 0; start < end; n++) {
     if (n === AUDIO_MIX_LIMITS.maxMusicClips) return null;
-    const next = frameTime(frameFrom(turn(BigInt(n + 1)), rate), rate);
-    clips.push(
-      clip(
-        n,
-        start,
-        n === 0 ? 0n : loop.startUs + start - turn(BigInt(n)),
-        (next < end ? next : end) - start,
-      ),
-    );
+    const turned = turn(BigInt(n + 1)),
+      frame = frameTime(frameFrom(turned, rate), rate),
+      next = frame < end ? frame : end;
+    // The track plays until `next`, and the next repetition starts as far behind the loop start.
+    if (next - turned > lateUs) return null;
+    clips.push(clip(n, start, n === 0 ? 0n : loop.startUs + start - turn(BigInt(n)), next - start));
     start = next;
   }
   return clips;

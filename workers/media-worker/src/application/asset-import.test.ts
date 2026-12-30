@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  type Asset,
+  Asset,
   AssetConflict,
   type AssetId,
   type AssetRepository,
@@ -184,7 +184,7 @@ function world(options: { hideFirstLookups?: number } = {}) {
     music: {
       sample: async (filePath, { startUs, lengthUs }) => {
         log.push(`sample ${filePath} ${startUs}+${lengthUs}`);
-        const count = (Number(lengthUs) * MUSIC_LOOP_RATE) / 1e6;
+        const count = (2 * Number(lengthUs) * MUSIC_LOOP_RATE) / 1e6;
         return new Int16Array(count).fill(filePath.includes("intro") && !startUs ? 0 : 5000);
       },
     },
@@ -283,9 +283,26 @@ test("US-414 a loop is stored only when its sound goes on without a hole", async
   assert.deepEqual(again.differences, [
     { field: "loop", kept: "1000000-19200000", claimed: "0-19200000" },
   ]);
-  // The file ends too soon after the loop. Only its measured length can tell.
+  // The file ends too soon after the loop. Only its measured length can tell, and no sound is decoded.
+  const sampled = log.filter((line) => line.startsWith("sample")).length;
   const short = await act("long-1.m4a", 0, 23_800_000);
   assert.ok(short.status === "rejected" && short.code === "invalid_metadata");
+  assert.equal(log.filter((line) => line.startsWith("sample")).length, sampled);
+});
+
+test("US-414 a loop that an older check stored is measured again only as a new asset", async () => {
+  const { deps, rows } = world(),
+    pack = looped("longintro-1.m4a", 0, 19_200_000),
+    lenient = { sample: async () => new Int16Array(2.5 * MUSIC_LOOP_RATE).fill(5000) };
+  const [old] = await importAssetPack(pack, signal(), { ...deps, music: lenient });
+  assert.equal(old!.status, "imported");
+  // A duplicate keeps the loop, and nothing tells the operator that it is bad.
+  const [again] = await importAssetPack(pack, signal(), deps);
+  assert.ok(again!.status === "duplicate" && again!.differences.length === 0);
+  assert.ok(rows[0]!.details.music?.loop);
+  rows.length = 0;
+  const [anew] = await importAssetPack(pack, signal(), deps);
+  assert.ok(anew!.status === "rejected" && anew!.code === "loop_not_continuous");
 });
 
 test("US-414 a manifest gives a loop as whole microseconds of a possible range", () => {
@@ -306,29 +323,64 @@ test("US-414 a manifest gives a loop as whole microseconds of a possible range",
     loop(value);
 });
 
+/** Interleaved stereo. `end` starts a second before the end of the loop, `start` at its start. */
+const tone = (seconds: number, height = 5000, right = 1) =>
+  Int16Array.from({ length: 2 * Math.round(seconds * MUSIC_LOOP_RATE) }, (_, n) =>
+    Math.round((n % 2 ? right : 1) * height * Math.sin((n >> 1) / 5)),
+  );
+const hole = (sound: Int16Array, from: number, to: number) =>
+  Int16Array.from(sound).fill(
+    0,
+    2 * Math.round(from * MUSIC_LOOP_RATE),
+    2 * Math.round(to * MUSIC_LOOP_RATE),
+  );
+const [end, start] = [tone(1.25), tone(1)];
+
 test("US-414 the check of a loop hears silence, a jump in level and a short hole", () => {
-  const second = MUSIC_LOOP_RATE,
-    tone = (length: number, height = 5000) =>
-      Int16Array.from({ length }, (_, n) => height * Math.sin(n / 5)),
-    end = tone(1.25 * second),
-    start = tone(second),
-    hole = (sound: Int16Array, from: number) =>
-      Int16Array.from(sound).fill(0, from * second, (from + 0.05) * second);
   assert.ok(loopIsContinuous(end, start));
   // AAC decoders may give one sample less.
-  assert.ok(loopIsContinuous(end.subarray(1), start.subarray(1)));
-  assert.ok(loopIsContinuous(end, tone(second, 3000)));
+  assert.ok(loopIsContinuous(end.subarray(2), start.subarray(2)));
+  assert.ok(loopIsContinuous(end, tone(1, 3000)));
   for (const [name, a, b] of [
-    ["silence before the jump", tone(1.25 * second, 0), start],
-    ["silence after it", end, tone(second, 0)],
-    ["silence on both sides", tone(1.25 * second, 0), tone(second, 0)],
-    ["half as loud", end, tone(second, 2000)],
-    ["twice as loud", end, tone(second, 12000)],
-    ["a hole after the start", end, hole(start, 0.1)],
-    ["a hole behind the end", hole(end, 1.2), start],
-    ["a file that ends", end.subarray(0, 1.1 * second), start],
+    ["silence before the jump", tone(1.25, 0), start],
+    ["silence after it", end, tone(1, 0)],
+    ["silence on both sides", tone(1.25, 0), tone(1, 0)],
+    ["half as loud", end, tone(1, 2000)],
+    ["twice as loud", end, tone(1, 12000)],
+    ["a hole after the start", end, hole(start, 0.1, 0.15)],
+    ["a hole behind the end", hole(end, 1.2, 1.25), start],
+    ["a file that ends", end.subarray(0, 2.2 * MUSIC_LOOP_RATE), start],
   ] as const)
     assert.ok(!loopIsContinuous(a, b), name);
+});
+
+test("QA-414R1-1 no hole is accepted next to a cut, wherever a frame puts it", () => {
+  for (const [name, a, b] of [
+    ["200 ms before the end", hole(end, 0.8, 0.999), start],
+    ["the last 50 ms before the end", hole(end, 0.95, 1), start],
+    ["across two windows of a fixed grid", hole(end, 0.8725, 0.9275), start],
+    ["across the end of the loop", hole(end, 0.97, 1.03), start],
+    ["across two windows after the start", end, hole(start, 0.0725, 0.1275)],
+    // A repetition can start up to 200 ms late, and needs 200 ms of music from there.
+    ["390 ms after the start", end, hole(start, 0.34, 0.39)],
+  ] as const)
+    assert.ok(!loopIsContinuous(a, b), name);
+  // 30 ms on either side are no hole, but the cut makes 60 ms of them.
+  const [left, right] = [hole(end, 0.97, 1), hole(start, 0, 0.03)];
+  assert.ok(loopIsContinuous(left, start));
+  assert.ok(loopIsContinuous(end, right));
+  assert.ok(!loopIsContinuous(left, right));
+  // The same with a cut that comes 100 ms late.
+  assert.ok(!loopIsContinuous(hole(end, 1.07, 1.1), hole(start, 0.1, 0.13)));
+  assert.ok(loopIsContinuous(end, hole(start, 0.5, 0.75)), "a rest after the cut");
+});
+
+test("QA-414R1-1 channels of opposite phase do not cancel each other", () => {
+  const [wideEnd, wideStart] = [tone(1.25, 5000, -1), tone(1, 5000, -1)];
+  assert.ok(loopIsContinuous(wideEnd, wideStart));
+  assert.ok(loopIsContinuous(end, wideStart));
+  assert.ok(!loopIsContinuous(hole(wideEnd, 0.8, 0.999), wideStart));
+  assert.ok(!loopIsContinuous(wideEnd, hole(wideStart, 0.1, 0.15)));
 });
 
 test("US-411 a refused file leaves nothing and does not stop the others", async () => {

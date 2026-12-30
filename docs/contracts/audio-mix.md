@@ -76,11 +76,11 @@ The [search by meaning](asset-registry.md#search-by-meaning-us-412) is not part 
 ### Length, loop and fades
 
 - A track that is long enough is trimmed to the length of the video.
-- A shorter one repeats only the loop that the registry stores for it. It plays from its start to the end of the loop and goes on at the start of the loop, so an intro is heard once and an outro never. A video starts clips on frames, and a loop seldom ends on one. The repetition starts on the next frame and skips that part of a frame in the loop, so the beat goes on exactly. The mixer joins the two with ramps of 5 ms.
+- A shorter one repeats only the loop that the registry stores for it. It plays from its start to the end of the loop and goes on at the start of the loop, so an intro is heard once and an outro never. A video starts clips on frames, and a loop seldom ends on one. The repetition starts on the next frame and skips that part of a frame in the loop, so the beat goes on exactly. The mixer joins the two with ramps of 5 ms. A cut is made only where the import has measured the sound on both sides, which is up to 200 ms behind the loop.
 - A shorter one without a loop is not chosen, however well its moods fit. Its file may start or end in silence or in another part of the music, and then every repetition would be an audible break. If no other track fits either, the answer is `music_no_match`.
 - The fade in lasts up to two beats. The fade out lasts about two bars and starts on a beat. Both are shorter in a short video, where together they take less than half of it.
 
-`tests/integration/music-mix.test.mjs` measures length, loops, fades and ducking in the sound of a real render mix, at 25 and at 30000/1001 frames per second. It uses a track of the starter pack and recorded speech. A track with a silent first second shows that the import refuses a loop with a hole in it.
+`tests/integration/music-mix.test.mjs` measures length, loops, fades and ducking in the sound of a real render mix, at 25 and at 30000/1001 frames per second. It uses a track of the starter pack and recorded speech. It listens for holes of 50 ms on both sides of every cut. Tracks with a silent first second, a silent lead-in to the end of the loop and a rest at the cut show that the import refuses such a loop.
 
 ### Library music in a timeline
 
@@ -141,7 +141,7 @@ Sound under 400 ms cannot be normalized. It keeps the levels of the timeline, wi
 
 - `editing.add-music` takes only an asset of the project. Uploads accept only video files, so that music is the sound of an uploaded video. Music of the registry comes from `editing.select-music`, after an operator has [imported a pack](asset-registry.md#import).
 - The registry has no time signature and no position of the first beat. The fades assume a first beat at the start of the file, so with another track the fade out can start between two beats. The loop does not depend on it.
-- The import measures the level on both sides of a loop. Whether the melody and the harmony fit is up to the person who reviews the pack.
+- The import measures the level on both sides of a loop, of both channels together. A hole in only one of them can pass. Whether the melody and the harmony fit is up to the person who reviews the pack.
 - A pack can name moods outside `MUSIC_MOODS`. No request finds a track by those.
 - A bed has at most 128 clips, so a very short track cannot fill a very long video and is not chosen for it.
 - The preview in the browser plays no music. It is heard in a rendered preview.

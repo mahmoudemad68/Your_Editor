@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createUuidV7, instant } from "../../packages/domain/dist/index.js";
 import {
   generateStarterPack,
   writeAudio,
   writeClip,
 } from "../../tools/assets/generate-starter-pack.mjs";
 import { BROLL, MUSIC, SOUND_EFFECTS } from "../../tools/assets/starter-pack.mjs";
-import { bedLoop, musicBed, SAMPLE_RATE, soundEffect } from "../../tools/assets/synth.mjs";
+import { bedLoop, musicBed, soundEffect } from "../../tools/assets/synth.mjs";
 
 const worker = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -20,7 +22,9 @@ const worker = path.resolve(
 const require = createRequire(path.join(worker, "package.json"));
 const { parseAssetPack } = require("./dist/application/asset-pack.js");
 const { inspectIcon } = require("./dist/application/icon-svg.js");
-const { loopIsContinuous, MUSIC_LOOP_RATE } = require("./dist/application/music-loop.js");
+const { importAssetPack } = require("./dist/application/import-asset-pack.js");
+const { AssetPackDirectory } = require("./dist/infrastructure/asset-pack-directory.js");
+const { SandboxedMusicSampler } = require("./dist/infrastructure/music-sampler.js");
 const { SandboxedAssetValidator } = require("./dist/infrastructure/asset-file-validator.js");
 const { parseValidationPolicy } = require("./dist/application/validation-policy.js");
 
@@ -77,19 +81,63 @@ test("US-411 the starter sounds are deterministic", () => {
   assert.ok(!soundEffect(effect).equals(soundEffect({ ...effect, seed: 2 })));
 });
 
-test("US-414 the loop of every bed is in its music and has no hole", () => {
-  for (const [index, { bpm, moods: _, ...bed }] of MUSIC.entries()) {
-    const pcm = musicBed({ bpm, seed: 1000 + index, ...bed }),
-      { startUs, endUs } = bedLoop({ bpm, ...bed }),
-      part = (from, seconds) =>
-        Int16Array.from({ length: seconds * MUSIC_LOOP_RATE }, (_, n) =>
-          pcm.readInt16LE(4 * (Math.round((from / 1e6) * SAMPLE_RATE) + n * 3)),
-        );
-    assert.ok(loopIsContinuous(part(endUs - 1e6, 1.25), part(startUs, 1)), MUSIC[index].name);
-    // Whole bars, to the microsecond.
-    const bars = (endUs - startUs) / (240e6 / bpm);
+test("US-414 the loop of every bed lasts whole bars", () => {
+  for (const { bpm, moods: _, ...bed } of MUSIC) {
+    const { startUs, endUs } = bedLoop({ bpm, ...bed }),
+      bars = (endUs - startUs) / (240e6 / bpm);
+    // To the microsecond.
     assert.ok(Math.abs(bars - Math.round(bars)) < 1e-6 && Math.round(bars) >= 4);
   }
+});
+
+test("US-414 the import measures the loop of every encoded bed and accepts it", async (t) => {
+  const directory = temporary(t),
+    policy = parseValidationPolicy({}),
+    ffmpeg = process.env.FFMPEG_PATH || "ffmpeg",
+    sampler = new SandboxedMusicSampler(policy, ffmpeg),
+    manifest = generateStarterPack(directory, {
+      encodeClip: (clip, seed, output) => writeFileSync(output, JSON.stringify([clip, seed])),
+    }),
+    beds = manifest.assets.filter(({ category }) => category === "music"),
+    rows = [],
+    sampled = [];
+  const run = async (assets) =>
+    importAssetPack(
+      parseAssetPack({ ...manifest, assets }, "first_party"),
+      globalThis.AbortSignal.timeout(300_000),
+      {
+        files: await AssetPackDirectory.open(directory, null),
+        validator: new SandboxedAssetValidator(
+          policy,
+          ffmpeg,
+          process.env.FFPROBE_PATH || "ffprobe",
+        ),
+        objects: { put: async () => undefined },
+        assets: { findByContent: async () => null, save: async (asset) => void rows.push(asset) },
+        music: {
+          sample: (...call) => {
+            sampled.push(call[1]);
+            return sampler.sample(...call);
+          },
+        },
+        now: () => instant(5n),
+        newId: () => createUuidV7(Date.now(), randomBytes(10)),
+      },
+    );
+  const results = await run(beds);
+  assert.equal(beds.length, MUSIC.length);
+  assert.deepEqual(
+    results.filter(({ status }) => status !== "imported"),
+    [],
+  );
+  assert.equal(sampled.length, 2 * MUSIC.length, "both sides of every jump");
+  assert.ok(rows.every(({ details }) => details.music.loop));
+  // Behind the end of the file nothing is decoded.
+  const [first] = globalThis.structuredClone(beds);
+  first.music.loop.endUs = 1_800_000_000;
+  const [refused] = await run([first]);
+  assert.deepEqual([refused.status, refused.code], ["rejected", "invalid_metadata"]);
+  assert.equal(sampled.length, 2 * MUSIC.length);
 });
 
 test("US-411 encoded starter media passes hostile-file validation", async (t) => {

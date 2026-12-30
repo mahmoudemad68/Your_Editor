@@ -5,6 +5,7 @@
 import { type Instant } from "../../kernel/clock.js";
 import { DomainError } from "../../kernel/error.js";
 import { type AssetId, assetId } from "../../kernel/id.js";
+import { MUSIC_LOOP_LIMITS, type MusicLoop } from "../../kernel/music-loop.js";
 import {
   type AssetLicense,
   assetLicense,
@@ -53,18 +54,6 @@ export interface AssetSource {
   readonly name: string;
   readonly url: string | null;
 }
-
-/** The part of a track that can repeat, in integer microseconds of the file. A person chose it by ear
- * and the import measured both sides of the jump. */
-export interface MusicLoop {
-  readonly startUs: bigint;
-  readonly endUs: bigint;
-}
-export const MUSIC_LOOP_LIMITS = Object.freeze({
-  minUs: 2_000_000n,
-  /** The music goes on behind the end of the loop: a repetition starts up to a frame later. */
-  tailUs: 250_000n,
-});
 
 export interface MusicTraits {
   readonly bpm: number;

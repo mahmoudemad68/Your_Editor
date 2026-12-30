@@ -79,8 +79,12 @@ export function buildSandboxDecodeArgs(
   ];
 }
 
-/** Writes a part of the sound to standard output as bare 16-bit mono samples, so its reader needs no
- * decoder. Run it only inside the US-127 native sandbox. */
+/** Decoding starts this much earlier than the wanted sound, or at the start of the file. */
+const SAMPLE_LEAD_US = 1_000_000n;
+/** Writes a part of the sound to standard output as bare 16-bit stereo samples, so its reader needs no
+ * decoder. The clock and the two channels are those of the mix, so a reader measures what a listener
+ * gets. An AAC decoder gives too little sound for the first 20 ms after a seek, hence the lead. Run it
+ * only inside the US-127 native sandbox. */
 export function buildSandboxSampleArgs(
   filePath: string,
   demuxer: "mov" | "matroska",
@@ -90,6 +94,7 @@ export function buildSandboxSampleArgs(
   localMediaPath(filePath);
   if (!Number.isSafeInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000)
     throw new Error("Unsupported sample rate.");
+  const seekUs = range.startUs > SAMPLE_LEAD_US ? range.startUs - SAMPLE_LEAD_US : 0n;
   return [
     "-hide_banner",
     "-loglevel",
@@ -99,8 +104,8 @@ export function buildSandboxSampleArgs(
     "-err_detect",
     "explode",
     ...sandboxDecodeInput(demuxer),
-    "-ss",
-    secondsFromUs(range.startUs),
+    // Even a seek to 0 loses the first sound.
+    ...(seekUs ? ["-ss", secondsFromUs(seekUs)] : []),
     "-i",
     filePath,
     "-map",
@@ -108,10 +113,14 @@ export function buildSandboxSampleArgs(
     "-vn",
     "-sn",
     "-dn",
+    "-ss",
+    secondsFromUs(range.startUs - seekUs),
     "-t",
     secondsFromUs(range.lengthUs),
+    "-af",
+    "aresample=async=1:first_pts=0",
     "-ac",
-    "1",
+    "2",
     "-ar",
     String(sampleRate),
     "-c:a",
