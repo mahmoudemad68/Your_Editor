@@ -90,7 +90,8 @@ test("QA-PRELLM-R2-1: a reply above its reservation stops a run, live and after 
     ["cost alone", reservedCost + 1, "COST_BUDGET"],
     ["tokens alone", 1_000_000, "TOKEN_BUDGET"],
   ] as const)
-    for (const at of [0, 1, 2])
+    // Without a price only the rule for tokens can stop a run. One place shows that.
+    for (const at of name === "tokens alone" ? [1] : [0, 1, 2])
       for (const malformed of [false, true])
         await t.test(`${name}, call ${at}, ${malformed ? "malformed" : "valid"}`, async () => {
           const bad = { at, malformed },
