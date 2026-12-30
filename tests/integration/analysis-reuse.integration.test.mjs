@@ -803,6 +803,37 @@ for (const schemaVersion of ["1.1.0", "1.2.0", "1.3.0"])
     assert.deepEqual(await readable(it, pin), ACCEPTED);
   });
 
+test("a queue that never answers costs one timeout, however many tasks wait", async () => {
+  const it = await footage();
+  await derive(it, "proxy");
+  assert.equal(await store.discover(BASE, 100), 1);
+  const asked = [];
+  const silent = {
+    enqueue: (job) => {
+      asked.push(job.jobType);
+      return new Promise(() => undefined);
+    },
+    requestCancel: async () => undefined,
+  };
+  const started = Date.now();
+  await store.recover(silent, 100);
+  const elapsed = Date.now() - started;
+  assert.equal(asked.length, 4);
+  // Each call has two seconds. One after another they took eight, the limit of the paused-Redis check.
+  assert.ok(elapsed < 4000, `${elapsed} ms`);
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM analysis_tasks WHERE media_asset_id=$1 AND NOT published",
+    [it.asset],
+  );
+  assert.equal(rows[0].n, 4);
+  // Nothing counts as published, so the tasks are offered again when their claim ends.
+  await pool.query(
+    "UPDATE analysis_tasks SET publication_lease_until_ms=0 WHERE media_asset_id=$1",
+    [it.asset],
+  );
+  assert.deepEqual(await work(), ["audio", "faces", "speech", "transcript"]);
+});
+
 test("US-207: a video without sound waits for its proxy or for the end of its derivation", async () => {
   const silent = async () => {
     const it = await footage();

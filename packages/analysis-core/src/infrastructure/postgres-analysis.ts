@@ -765,6 +765,10 @@ export class PostgresAnalysis implements AnalysisReader {
       throw new Error("Analysis result conflict.");
   }
 
+  /**
+   * One pass over expired, unpublished and finished tasks. The queue calls of each step run side by
+   * side, so an unreachable queue costs one timeout for each step and not one for each task.
+   */
   async recover(queue: JobQueue, limit = 8): Promise<void> {
     const jobs = new PostgresJobRepository(this.pool);
     const expired = await this.pool.query<{ job_id: string }>(
@@ -772,8 +776,12 @@ export class PostgresAnalysis implements AnalysisReader {
       WHERE t.deadline_at_ms<=(extract(epoch FROM clock_timestamp())*1000)::bigint AND j.status IN ('Queued','Retrying','Running') LIMIT $1`,
       [limit],
     );
+    await Promise.all(
+      expired.rows.map(({ job_id: id }) =>
+        bounded(queue.requestCancel(id), 1000).catch(() => undefined),
+      ),
+    );
     for (const { job_id: id } of expired.rows) {
-      await bounded(queue.requestCancel(id), 1000).catch(() => undefined);
       const job = await jobs.findById(jobId(id));
       if (job && ["Queued", "Retrying", "Running"].includes(job.status)) {
         const cancelled = job.cancel(
@@ -816,37 +824,41 @@ export class PostgresAnalysis implements AnalysisReader {
         ORDER BY t.job_id LIMIT $1 FOR UPDATE OF t SKIP LOCKED) RETURNING job_id`,
       [limit],
     );
-    for (const { job_id: id } of claimed.rows) {
-      const job = await jobs.findById(jobId(id));
-      if (!job || job.status !== "Queued") continue;
-      try {
-        await bounded(
-          queue.enqueue({
-            id: job.id,
-            queueName: job.queueName!,
-            jobType: job.jobType!,
-            idempotencyKey: job.idempotencyKey!,
-            subject: job.subject,
-            payload: job.payload,
-            timeoutMs: job.timeoutMs!,
-            maxAttempts: job.maxAttempts!,
-            backoffBaseMs: 1000,
-          }),
-        );
-      } catch {
-        continue;
-      }
-      await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
-    }
+    await Promise.all(
+      claimed.rows.map(async ({ job_id: id }) => {
+        const job = await jobs.findById(jobId(id));
+        if (!job || job.status !== "Queued") return;
+        try {
+          await bounded(
+            queue.enqueue({
+              id: job.id,
+              queueName: job.queueName!,
+              jobType: job.jobType!,
+              idempotencyKey: job.idempotencyKey!,
+              subject: job.subject,
+              payload: job.payload,
+              timeoutMs: job.timeoutMs!,
+              maxAttempts: job.maxAttempts!,
+              backoffBaseMs: 1000,
+            }),
+          );
+        } catch {
+          return;
+        }
+        await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
+      }),
+    );
     const terminal = await this.pool.query<{ job_id: string }>(
       `SELECT t.job_id FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
       WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') ORDER BY t.job_id LIMIT $1`,
       [limit],
     );
+    const notices: Promise<void>[] = [];
     for (const { job_id: id } of terminal.rows) {
       await this.applyTerminal(id);
-      await bounded(queue.publishState?.(id) ?? Promise.resolve()).catch(() => undefined);
+      notices.push(bounded(queue.publishState?.(id) ?? Promise.resolve()).catch(() => undefined));
     }
+    await Promise.all(notices);
   }
 
   private async applyTerminal(id: string) {
