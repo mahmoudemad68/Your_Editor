@@ -93,7 +93,17 @@ cookies and keys are absent from public events and reports.
 
 Every admitted model call carries its configured provider/model/version/profile,
 including failed and unconfirmed calls. A missing provider receipt has unavailable
-usage, not zero or not-applicable usage. Paired intent/result server timestamps
+usage, not zero or not-applicable usage.
+
+Each call reserves tokens and cost before it is sent. When the receipt reports more tokens than the
+call reserved, or a higher cost at the prices of the run, the reply is not used and the run stops
+with `TOKEN_BUDGET` or `COST_BUDGET`. The tokens come first, and usage of exactly the reservation is
+within it. This holds for an invalid reply too, so an overrun never leads to a repair. The audit
+record of the call then has `budgetStop` with that reason next to the receipt and the real outcome
+of the reply. The record, its event and the missing reply are written in one transaction before the
+run stops, and no lookup returns the reply. The call is charged once.
+
+Paired intent/result server timestamps
 retain the runtime interval when no provider latency receipt exists. The configured
 identity does not assert that an unknown-outcome request reached that provider.
 
@@ -343,8 +353,9 @@ and the safe-zone guides of the editor from the same file.
    message holds the request, the preferences and the preset names. It does not hold the
    transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
    When the reading leads to another ratio than the project remembers, the model gets a
-   [warning](creative-memory.md#deviations) and reads the request once more. The first plan stays
-   when the second reading alone [cannot give one](creative-memory.md#when-the-second-reading-gives-no-plan).
+   [warning](creative-memory.md#deviations) and reads the request once more. The first plan stays only
+   when the request shows that [the second reading alone is wrong](creative-memory.md#when-the-second-reading-gives-no-plan).
+   Every plan has to keep to [what the request states](#what-the-request-states).
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
@@ -362,8 +373,17 @@ says which call gave the reading and why the other one was left out. It changes 
 
 A first reading and the reading after a warning can fail in the same way, but they mean different
 things. Each call therefore stores its `purpose`, `reading` or `warning`, in the audit record that is
-written together with the intent, in one transaction. The end of the call is written in one transaction too: outcome,
-failure or receipt, and the checked reply. The purpose cannot change then.
+written together with the intent, in one transaction. The end of the call is written in one
+transaction too: outcome, failure or receipt, budget stop, the checked reply and the events. A failed
+`reading` that can be repaired has its `planning_feedback` event there, so it has exactly one whenever
+the worker is lost. The purpose cannot change then.
+
+Every kind of run first checks its recorded calls, before it uses a reply or repairs a failure. Each
+call has to belong to this run: its place, its context, the profile with the prices, and the identity
+in its receipt. A call that does not fit, or a valid one without a receipt, stops the run with
+`PLAN_INVALID`. A stored `budgetStop` then stops the run again with the same reason. A call without
+one is measured again against its own reservation, which covers calls from before that field. Nothing
+takes a stop back or rewrites an old record.
 
 A run that stopped before its plan was stored goes through its calls again, in their order:
 
@@ -422,6 +442,29 @@ call is a tool attempt of its own, with its own receipt and undo.
 | `length_limit`         | At least one more cut would make the result too short. Earlier cuts can be there          |
 | `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
 | `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
+
+### What the request states
+
+A model reads the request, and a reading is no proof of what the creator wrote. The configuration has
+no field for the platform or the length, only the text of the request and the preferences. Trusted
+code therefore looks for both in that text itself, with a closed grammar for English and Arabic
+(`packages/agent-core/src/short-form-intent.ts`). It gives each value one of three states:
+
+| State      | When                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| `explicit` | The request states one value in a known form: "a 61-second TikTok", "Make a one-minute Reel", "ريلز مدته ٤٥ ثانية" |
+| `none`     | Only for the length: a request that the grammar recognizes and that has no word for a time, a length or a number   |
+| `unknown`  | Everything else: two values, a range, a limit such as "up to 60 seconds", an unclear unit, another language        |
+
+The result depends on the text and the presets alone, so a restarted run gets the same.
+
+- A platform and a length that are both `explicit` are compared with the preset after the first valid
+  reading. A length above the cap is refused as below, whatever the model read.
+- No plan is accepted that leaves an `explicit` value, with or without a warning, and also not a stored
+  plan of a resumed run. A length above the cap is refused with the cap. Any other difference is a
+  misread request and stops the run with `PLAN_INVALID`.
+- `unknown` proves nothing. The reading of the model then counts, but it is never a reason to keep a
+  first plan after a refusal.
 
 ### Refusals
 

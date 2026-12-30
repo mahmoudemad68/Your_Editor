@@ -180,6 +180,8 @@ An `unconfirmed` step normally means that the outcome of a tool is unknown. A st
 
 `ToolExecutor` makes its own decision for callers without a guard. It refuses a tool that differs from its entry in `REVIEWED_TOOLS`, or has none, with `denied`. Then it authorizes the caller and every asset argument. All of this happens before it reserves budget, starts the tool or queues a job. A refusal there is audited as `rejected` with no cost.
 
+**Model calls.** A provider that uses more than a call reserved ends the run, and its reply is not used, whether it was valid or not. The reason is stored in the same transaction as the receipt, so a worker that is lost at that moment cannot turn the stop into an accepted reply. A restarted worker checks the identity, the profile with the prices and the usage of every recorded call before it uses any of them ([restart before the plan](../contracts/agent-planning.md#restart-before-the-plan)).
+
 `RemoteToolConsumer` runs in the worker and does not rely on the coordinator that queued the call. It refuses an unreviewed tool with `denied` before it calls the implementation or accepts a stored result. The job then fails permanently. No start marker was written, so settlement releases the reservation.
 
 **Logging.** The agent worker logs `agent.tool.rejected` to standard error with the run ID, project ID, tool name and version, and a code. The values come from the grant and the registry. Arguments are never logged, and an unregistered name is reported as `unregistered_tool` because the requested text is model output.

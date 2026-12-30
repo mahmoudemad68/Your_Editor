@@ -94,23 +94,32 @@ The tolerances are a choice and were not measured with viewers. 0.05 is 5% of th
 
 The warning has two readers:
 
-- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not. When that reading alone cannot give a plan, the [first plan stays](#when-the-second-reading-gives-no-plan).
+- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not, and it may correct a wrong first one. The first plan stays only when the request itself shows that [the second reading alone is wrong](#when-the-second-reading-gives-no-plan).
 - **The log, when the call runs.** The worker logs `agent.memory.deviation` with both values, which are closed style values. In a run whose model still decides after the call, the feedback of its next message has `memory_deviation:<field>`.
 
 The second reading is a model call like any other: it counts against the calls, tokens and cost of the run. It takes the one call that a run keeps for a repair, so it is left out when an invalid reply has already used that call. Then only the log has the warning. The same goes for a value that a person saves while the run is working, because the warning compares with the frozen context.
 
 #### When the second reading gives no plan
 
-The first reading has already given a plan from the same presets, timeline, context and permissions. The run keeps that plan when one of these checks shows that only the second reply is the cause:
+Two readings that differ show only that one of them is wrong. The run keeps its first plan when [what the request states](agent-planning.md#what-the-request-states) settles which one:
 
-| `warning.rejected`     | The second reading                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| `reply_invalid`        | Is outside the closed schema or was cut off                                                |
-| `platform_unsupported` | Names no platform of the presets                                                           |
-| `duration_above_cap`   | Asks for more than the cap of its platform                                                 |
-| `duration_unavailable` | Asks for a duration that the source has too little speech for, while the first one fits it |
+- The first reading keeps to every value that the request states.
+- For the platform and the length, wherever the two readings differ, the request states the value, or for the length shows that it asks for none. An `unknown` value is no evidence.
+- The first plan can be prepared from the same timeline, transcript and permissions.
 
-The plan stores this reason and which of the two calls it follows from. Every other failure ends the run as before: a refusal of the first reading, a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error. A failed call stays in the ledger and stays charged. A first reading that is wrong in itself is kept too: the run cannot tell that the second one was right to say "unsupported".
+An invalid reply is no second reading. For `reply_invalid` the first plan only has to keep to the request and be possible.
+
+| `warning.rejected`     | The second reading                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `reply_invalid`        | Is outside the closed schema or was cut off                                         |
+| `platform_unsupported` | Names no platform of the presets                                                    |
+| `duration_above_cap`   | Asks for more than the cap of its platform                                          |
+| `invalid_target`       | Asks for a length that is no valid target of a selection                            |
+| `source_too_long`      | Asks for a length for which the source has more speech than one selection can score |
+| `source_too_short`     | Asks for a length that the source has too little speech for                         |
+| `request_conflict`     | Could give a plan, but leaves a platform or a length that the request states        |
+
+The plan stores this reason and which of the two calls it follows from. Without that evidence the failure of the second reading ends the run with its own reason and problem. For example, a request for a 61-second TikTok ends with `duration_above_cap` even when the first reading said 45 seconds. Every other failure ends the run as before: a refusal of the first reading, a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error. A failed call stays in the ledger and stays charged.
 
 A run that stops before its plan is stored continues with the same calls. See [restart before the plan](agent-planning.md#restart-before-the-plan).
 
