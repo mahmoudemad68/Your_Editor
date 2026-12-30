@@ -24,6 +24,22 @@ Images built from Dockerfiles that `compose.yaml` already references:
 
 `tools/benchmarks/rendering/docker/Dockerfile` is a research harness and is not a runtime service, so it is outside this matrix. The SeaweedFS image is the digest pinned in `infra/seaweedfs/Dockerfile`. Master, volume, filer, and the S3 gateway share that one image, so the workflow scans it once. Object ingress is not in this tree.
 
+## Components that the scanners do not list
+
+These are compiled into a wheel. Its metadata does not name them, so pip-audit, Syft and Trivy report nothing about them. Check their advisories by hand when the wheel changes and at each release.
+
+| Component                    | Inside                                                        | Used for                                                                   | On an advisory                                                                            |
+| ---------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| OpenCV 4.10.0, core, imgproc | MediaPipe 0.10.33 wheel (`mediapipe`), in the AI worker image | Pixel operations on decoded frames of the proxy, never on an uploaded file | Replace MediaPipe or stop the faces analyzer. OpenCV cannot be upgraded inside the wheel. |
+
+The [minimal OpenCV wheel](opencv-minimal-wheel.md) is not installed yet. When it is, it belongs in this table with its version.
+
+**MediaPipe upgrades** are not routine. Dependabot proposes no version update for it, only security updates. The 0.10.35 wheel contains an HTTP logging client, and upstream reports usage logging in newer releases. A pull request that changes the pin needs:
+
+1. an inspection of the new wheel for network code and for its embedded libraries, with this table updated;
+2. a face detection run without network access that shows no connection attempt;
+3. the face fixtures of [US-207](../contracts/face-tracking.md) with unchanged expectations.
+
 ## Policy
 
 Trivy `0.75.0` writes a JSON report at `--severity HIGH,CRITICAL` and then fails the image job on `--severity CRITICAL --exit-code 1`. The SBOM is SPDX JSON from Syft `1.54.0`. SBOM files, Trivy JSON, Trivy version text, and dependency reports are uploaded even when a later critical scan fails.

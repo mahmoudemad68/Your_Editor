@@ -101,6 +101,20 @@ test("dependabot watches the deployed postgres and redis images", () => {
   assert.match(dependabot, /-\s+\/infra\/redis\n/);
 });
 
+test("dependabot proposes no routine MediaPipe upgrade and hides no security update", () => {
+  const [, uv] = read(".github/dependabot.yml").split("package-ecosystem: uv\n");
+  assert.match(
+    uv,
+    /ignore:\n {6}- dependency-name: mediapipe\n {8}update-types:\n(?: {10}- version-update:semver-(?:major|minor|patch)\n){3}$/,
+  );
+  // An entry without update types would also stop security updates.
+  assert.equal(uv.match(/dependency-name:/g).length, uv.match(/update-types:/g).length);
+  // The pin is exact, and the inventory names what is inside that wheel.
+  const pin = /"mediapipe==([\d.]+)"/.exec(read("workers/ai-worker/pyproject.toml"))[1];
+  const inventory = read("docs/operations/supply-chain-security.md");
+  assert.match(inventory, new RegExp(`^\\| OpenCV .*\\| MediaPipe ${pin} `, "m"));
+});
+
 test("dependabot only watches directories that exist", () => {
   const dependabot = read(".github/dependabot.yml");
   const directories = [...dependabot.matchAll(/directory: (\S+)|- (\/\S+)/g)].map(
