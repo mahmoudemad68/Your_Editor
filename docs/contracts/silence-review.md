@@ -183,10 +183,16 @@ be heard:
   answer of the storage that is not exactly the range that was asked for, is 502.
 - The answer is `private, no-store`. No link to the speech file leaves the server.
 - A user may ask for 60 ranges a minute and have 3 requests open; 8 may be open for all users
-  together. Above that the answer is 429 with `Retry-After` in seconds, after the membership check and
-  before the storage is asked. A request is open until its caller has the whole answer, disconnects or
-  gets an error, and for 30 seconds at most. The counters are in the memory of one API process, like
-  the [limit on undo and redo](timeline-versions.md#rate-limit).
+  together. Above that the answer is 429 with `Retry-After` in seconds, after the membership check
+  and before the storage is asked. A request takes its place only if it is still open, and keeps it
+  until its caller has the whole answer, disconnects or gets an error, and for 30 seconds at most,
+  counted from the start. Closing gives the place back at once, also while the database or the
+  storage is still at work. What they return then is dropped, and nothing more is asked. The
+  counters are in the memory of one API process, like the [limit on undo and
+  redo](timeline-versions.md#rate-limit).
+- A lookup in the database cannot be called back. At most 8 of them may be unsettled, closed requests
+  included. Above that the answer is 503, not 429. A lookup has the time that its request has left, and
+  never more than the limits of the pool.
 
 Any member may use both. Membership and the asset are checked on every request, before anything is
 looked up, signed or read. The caller names a Project, a MediaAsset and two times, never an object.

@@ -22,8 +22,17 @@ import {
 } from "./speech-slice.js";
 import { ObjectStorageUnavailable } from "./upload-errors.js";
 
+/** A request that somebody still waits for: until the signal, and until a time that never moves. */
+export interface OpenRequest {
+  readonly signal: AbortSignal;
+  /** On the clock of `performance.now()`. */
+  readonly endsAt: number;
+}
 /** Read-only port: the API never generates or schedules derivatives. */
-export type DerivedAssetReader = Pick<DerivedAssetRepository, "listByMediaAsset">;
+export interface DerivedAssetReader extends Pick<DerivedAssetRepository, "listByMediaAsset"> {
+  /** With `request` the lookup takes no longer than the request may, and few of them run at once. */
+  listByMediaAsset(id: MediaAssetId, request?: OpenRequest): Promise<readonly DerivedAsset[]>;
+}
 /** The storage that previews need. `stat` hashes a whole object, which is too slow for a preview. */
 export interface PreviewObjectStorage extends IObjectStorage, RangeObjectStorage {
   /** Whether an object of exactly this size exists. Reads no content. */
@@ -53,7 +62,36 @@ export class SpeechNotAvailable extends Error {
     super("Speech is not available for this range of the media.");
   }
 }
+/** The caller is gone, or the time for the answer is over. Nobody reads what would be written. */
+export class SpeechAbandoned extends Error {
+  constructor() {
+    super("The speech request is closed.");
+    this.name = "SpeechAbandoned";
+  }
+}
 const SPEECH_TIMEOUT_MS = 15_000;
+
+/** Throws once nobody waits any more. The time counts too, because its timer can run late. */
+export function assertOpen({ signal, endsAt }: OpenRequest): void {
+  if (signal.aborted || performance.now() >= endsAt) throw new SpeechAbandoned();
+}
+
+/** The result of the work, unless the request closes first. A later result or failure is dropped. */
+async function whileOpen<T>(request: OpenRequest, work: Promise<T>): Promise<T> {
+  let close = () => {};
+  const closed = new Promise<never>((_resolve, reject) => {
+    close = () => reject(new SpeechAbandoned());
+  });
+  if (request.signal.aborted) close();
+  request.signal.addEventListener("abort", close, { once: true });
+  try {
+    const result = await Promise.race([work, closed]);
+    assertOpen(request);
+    return result;
+  } finally {
+    request.signal.removeEventListener("abort", close);
+  }
+}
 
 /** Newest usable persisted candidate per variant; createdAt DESC, UUID DESC.
  * Historical policies remain valid. No parameter signatures are hardcoded. The speech is the
@@ -129,24 +167,26 @@ export class MediaLibrary {
   /**
    * The extracted speech in the range as a complete WAV file. No URL to the whole file leaves.
    *
-   * An answer keeps its place in the budget until `done` is aborted: when the caller has all of it,
-   * or is gone. A request without an answer gives its place back at once.
+   * The place in the budget belongs to the request from the moment it is taken: closing the request
+   * gives it back, whatever a lookup or a read is still doing. An answer keeps it until then, that
+   * is until the caller has all of it. A request without an answer gives it back at once.
    */
   async speech(
     actor: UserId,
     projectId: ProjectId,
     id: MediaAssetId,
     range: SpeechRange,
-    done: AbortSignal,
+    request: OpenRequest,
   ): Promise<Uint8Array> {
     const asset = await this.details.execute(actor, projectId, id);
+    assertOpen(request);
+    // Nothing can close the request between these two.
     const leave = this.budget.enter(actor);
+    request.signal.addEventListener("abort", leave, { once: true });
     try {
-      const wav = await this.readSpeech(asset, range, done);
-      if (done.aborted) leave();
-      else done.addEventListener("abort", leave, { once: true });
-      return wav;
+      return await this.readSpeech(asset, range, request);
     } catch (error) {
+      request.signal.removeEventListener("abort", leave);
       leave();
       throw error;
     }
@@ -155,9 +195,10 @@ export class MediaLibrary {
   private async readSpeech(
     asset: MediaAsset,
     range: SpeechRange,
-    signal: AbortSignal,
+    request: OpenRequest,
   ): Promise<Uint8Array> {
-    const artifact = (await this.select(asset)).speech?.artifact;
+    const { speech } = await whileOpen(request, this.select(asset, request));
+    const artifact = speech?.artifact;
     if (
       !artifact ||
       asset.duration === null ||
@@ -167,17 +208,21 @@ export class MediaLibrary {
       throw new SpeechNotAvailable();
     let wav: Uint8Array | null;
     try {
-      wav = await readSpeechSlice(
-        this.objects,
-        {
-          key: artifact.storageKey,
-          byteSize: Number(artifact.byteSize),
-          sourceDurationUs: asset.duration,
-        },
-        range,
-        AbortSignal.any([signal, AbortSignal.timeout(SPEECH_TIMEOUT_MS)]),
+      wav = await whileOpen(
+        request,
+        readSpeechSlice(
+          this.objects,
+          {
+            key: artifact.storageKey,
+            byteSize: Number(artifact.byteSize),
+            sourceDurationUs: asset.duration,
+          },
+          range,
+          AbortSignal.any([request.signal, AbortSignal.timeout(SPEECH_TIMEOUT_MS)]),
+        ),
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof SpeechAbandoned) throw error;
       throw new ObjectStorageUnavailable();
     }
     if (wav === null) throw new SpeechNotAvailable();
@@ -195,7 +240,7 @@ export class MediaLibrary {
     }
   }
 
-  private async select(source: MediaAsset): Promise<PreviewSelection> {
+  private async select(source: MediaAsset, request?: OpenRequest): Promise<PreviewSelection> {
     const selected: PreviewSelection = {
       proxy: null,
       poster: null,
@@ -208,7 +253,7 @@ export class MediaLibrary {
       source.validation.status !== "validated"
     )
       return selected;
-    const candidates = [...(await this.derived.listByMediaAsset(source.id))].sort((a, b) =>
+    const candidates = [...(await this.derived.listByMediaAsset(source.id, request))].sort((a, b) =>
       compareOrder(b, a),
     );
     for (const asset of candidates) {

@@ -31,7 +31,13 @@ import {
   type ProjectId,
 } from "@editagent/domain";
 import { GetMediaDetails } from "../application/media-details.js";
-import { MediaLibrary, SpeechNotAvailable } from "../application/media-library.js";
+import {
+  assertOpen,
+  MediaLibrary,
+  type OpenRequest,
+  SpeechAbandoned,
+  SpeechNotAvailable,
+} from "../application/media-library.js";
 import { SPEECH_LIMITS } from "../application/speech-budget.js";
 import { MAX_SPEECH_SLICE_US, type SpeechRange } from "../application/speech-slice.js";
 import {
@@ -50,7 +56,31 @@ export const SPEECH_REPLY_TIMEOUT_MS = 30_000;
 interface SpeechReply {
   readonly destroyed: boolean;
   destroy(): unknown;
-  once(event: "close", listener: () => void): unknown;
+  once(event: "close" | "finish", listener: () => void): unknown;
+  off(event: "close" | "finish", listener: () => void): unknown;
+}
+
+/**
+ * A request that closes with its reply: after the last byte, when the listener moved on and needs no
+ * more of it, and in any case when its time is over.
+ */
+function openUntilClosed(reply: SpeechReply): OpenRequest {
+  const done = new AbortController();
+  const close = () => {
+    clearTimeout(late);
+    reply.off("finish", close);
+    reply.off("close", close);
+    done.abort();
+  };
+  const late = setTimeout(() => {
+    // First, because a reply need not report that it was closed.
+    close();
+    reply.destroy();
+  }, SPEECH_REPLY_TIMEOUT_MS);
+  reply.once("finish", close);
+  reply.once("close", close);
+  if (reply.destroyed) close();
+  return { signal: done.signal, endsAt: performance.now() + SPEECH_REPLY_TIMEOUT_MS };
 }
 
 @ApiTags("media")
@@ -145,26 +175,19 @@ export class MediaController {
     @Query("endUs") endUs?: unknown,
   ): Promise<StreamableFile> {
     const actor = requireActor(request);
-    // Closes after the last byte, and also when the listener moved on and needs no more of it.
-    const done = new AbortController();
-    if (reply.destroyed) done.abort();
-    else {
-      const late = setTimeout(() => reply.destroy(), SPEECH_REPLY_TIMEOUT_MS);
-      reply.once("close", () => {
-        clearTimeout(late);
-        done.abort();
-      });
-    }
+    const open = openUntilClosed(reply);
     try {
       const wav = await this.library.speech(
         actor,
         parseProjectRouteId(rawProjectId),
         parseMediaAssetId(rawMediaAssetId),
         parseSpeechRange(startUs, endUs),
-        done.signal,
+        open,
       );
+      assertOpen(open);
       return new StreamableFile(wav, { type: "audio/wav", length: wav.byteLength });
     } catch (error) {
+      if (open.signal.aborted) throw new SpeechAbandoned();
       if (error instanceof SpeechNotAvailable) throw new NotFoundException(error.message);
       throw error;
     }

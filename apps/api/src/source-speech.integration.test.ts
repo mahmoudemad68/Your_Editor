@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Writable } from "node:stream";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   instant,
   MediaAsset,
@@ -19,8 +20,14 @@ import { createApiApplication } from "./create-api-application.js";
 import { bindActor } from "./presentation/actor.js";
 import type { MediaPreviewResponseDto } from "./presentation/media-library.dto.js";
 import { ffmpegWav } from "./speech-wav-test-fixture.js";
+import { DatabaseUnavailable } from "./application/database-unavailable.js";
+import { SPEECH_LIMITS } from "./application/speech-budget.js";
+import { createDatabasePool } from "./infrastructure/database-pool.js";
 import { applyMigrations } from "./infrastructure/migrate.js";
-import { PostgresDerivedAssetReader } from "./infrastructure/postgres-derived-asset-reader.js";
+import {
+  MAX_OPEN_LOOKUPS,
+  PostgresDerivedAssetReader,
+} from "./infrastructure/postgres-derived-asset-reader.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { S3ObjectStorage } from "./infrastructure/s3-object-storage.js";
@@ -67,6 +74,10 @@ class ObservedStorage extends S3ObjectStorage {
 
 describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => {
   let pool: Pool;
+  /** As in production, with shorter limits. Only the lookups of derivatives use it. */
+  let lookups: Pool;
+  const CONNECT_MS = 400,
+    STATEMENT_MS = 1_500;
   let projects: PostgresProjectRepository;
   let media: PostgresMediaAssetRepository;
   let objects: ObservedStorage;
@@ -88,6 +99,11 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
     url.pathname = `/${TEST_DATABASE}`;
     pool = new Pool({ connectionString: url.toString() });
     await applyMigrations(pool);
+    lookups = createDatabasePool({
+      databaseUrl: url.toString(),
+      databaseConnectTimeoutMs: CONNECT_MS,
+      databaseStatementTimeoutMs: STATEMENT_MS,
+    });
     for (const user of [OWNER, VIEWER, STRANGER])
       await pool.query(
         `INSERT INTO users (id, email, password_hash, failed_login_count, created_at, updated_at)
@@ -114,7 +130,7 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
       {
         projects,
         media,
-        derivedAssets: new PostgresDerivedAssetReader(pool),
+        derivedAssets: new PostgresDerivedAssetReader(lookups),
         objects,
         clock: { now: () => NOW },
         ids: { next: () => PROJECT },
@@ -144,6 +160,7 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
   after(async () => {
     await app.close();
     for (const key of stored) await objects.delete(key);
+    await lookups.end();
     await pool.end();
     const admin = new Pool({ connectionString: ADMIN_URL });
     await admin.query(`DROP DATABASE ${TEST_DATABASE} WITH (FORCE)`);
@@ -265,11 +282,12 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
     resource: string,
     actor: string | null = OWNER,
     project: string = asset.projectId,
+    signal: AbortSignal | null = null,
   ) =>
-    fetch(
-      `${base}/projects/${project}/media/${asset.id}/${resource}`,
-      actor ? { headers: { "x-test-actor": actor } } : {},
-    );
+    fetch(`${base}/projects/${project}/media/${asset.id}/${resource}`, {
+      signal,
+      ...(actor ? { headers: { "x-test-actor": actor } } : {}),
+    });
   async function preview(asset: MediaAsset, actor?: string) {
     const response = await get(asset, "preview?speechAudio=true", actor);
     assert.equal(response.status, 200);
@@ -403,6 +421,148 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
     for (const resource of ["preview?speechAudio=true", range("0", "1000000")])
       assert.equal((await get(asset, resource, VIEWER)).status, 404);
     assert.deepEqual([objects.signed, objects.read], [[], []]);
+  });
+
+  /** Runs while no lookup of derivatives can go on in PostgreSQL. */
+  async function blocked<T>(work: () => Promise<T>): Promise<T> {
+    const blocker = await pool.connect();
+    try {
+      await blocker.query("BEGIN; LOCK TABLE derived_assets IN ACCESS EXCLUSIVE MODE");
+      return await work();
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+  }
+  /** Lookups that PostgreSQL is running now. */
+  const running = async () => {
+    const { rows } = await pool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database()
+         AND state = 'active' AND wait_event_type = 'Lock' AND query LIKE '%FROM derived_assets%'`,
+    );
+    return rows[0]!.n;
+  };
+  const until = async (name: string, holds: () => Promise<boolean> | boolean) => {
+    for (let turn = 0; !(await holds()); turn++) {
+      if (turn > 500) assert.fail(name);
+      await delay(10);
+    }
+  };
+
+  test("a lookup that is blocked in PostgreSQL holds no place of a caller who is gone", async () => {
+    const asset = await video();
+    await derive(asset, "asr");
+    objects.read.length = 0;
+    const slice = range("0", "1000000");
+    await blocked(async () => {
+      const leave = new AbortController();
+      const ask = (signal?: AbortSignal) => get(asset, slice, OWNER, PROJECT, signal);
+      const first = Array.from({ length: SPEECH_LIMITS.active }, () => ask(leave.signal));
+      for (const each of first) each.catch(() => undefined);
+      await until("the lookups block", async () => (await running()) === SPEECH_LIMITS.active);
+      const refused = await ask();
+      assert.deepEqual([refused.status, refused.headers.get("retry-after")], [429, "1"]);
+      leave.abort();
+      await Promise.allSettled(first);
+      // The first lookups are still blocked, and the same user gets as far as they did.
+      const again: Promise<Response>[] = [];
+      await until("the places are back", async () => {
+        const stop = new AbortController();
+        const next = ask(stop.signal);
+        const status = await Promise.race([next.then((r) => r.status), delay(150, "waits")]);
+        if (status === "waits") again.push(next);
+        return status === "waits";
+      });
+      assert.ok((await running()) > SPEECH_LIMITS.active);
+      // Without a disconnect the statement limit ends it, as a failure of the database.
+      assert.equal((await again[0]!).status, 503);
+    });
+    assert.deepEqual(objects.read, []);
+    await until("all have ended", async () => (await running()) === 0);
+    assert.equal((await get(asset, slice)).status, 200);
+  });
+
+  test("callers who come and go leave few lookups behind, and connections for the others", async () => {
+    const asset = await video();
+    await derive(asset, "asr");
+    const reader = new PostgresDerivedAssetReader(lookups);
+    const work: Promise<string>[] = [];
+    await blocked(async () => {
+      for (let n = 0; n < 40; n++) {
+        const leave = new AbortController();
+        work.push(
+          reader
+            .listByMediaAsset(asset.id, {
+              signal: leave.signal,
+              endsAt: performance.now() + 30_000,
+            })
+            .then(
+              () => "found",
+              (error: unknown) =>
+                error instanceof DatabaseUnavailable ? "unavailable" : String(error),
+            ),
+        );
+        await delay(5);
+        leave.abort();
+      }
+      assert.ok((await running()) <= MAX_OPEN_LOOKUPS);
+      assert.ok(lookups.totalCount - lookups.idleCount <= MAX_OPEN_LOOKUPS);
+      const other = await lookups.query<{ one: number }>("SELECT 1 AS one");
+      assert.equal(other.rows[0]!.one, 1, "another route still gets a connection");
+      assert.deepEqual(new Set(await Promise.all(work)), new Set(["unavailable"]));
+    });
+    await until("all have ended", async () => (await running()) === 0);
+    const open = { signal: new AbortController().signal, endsAt: performance.now() + 30_000 };
+    assert.equal((await reader.listByMediaAsset(asset.id, open)).length, 1);
+    assert.equal(lookups.waitingCount, 0);
+  });
+
+  test("a lookup takes no longer than its request may, and leaves no limit behind", async () => {
+    const asset = await video();
+    const reader = new PostgresDerivedAssetReader(lookups);
+    const { signal } = new AbortController();
+    const started = performance.now();
+    await blocked(() =>
+      assert.rejects(
+        reader.listByMediaAsset(asset.id, { signal, endsAt: started + 300 }),
+        DatabaseUnavailable,
+      ),
+    );
+    const took = performance.now() - started;
+    assert.ok(took > 200 && took < STATEMENT_MS / 2, `${took} ms`);
+    const shown = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        lookups.query<{ statement_timeout: string }>("SHOW statement_timeout"),
+      ),
+    );
+    for (const { rows } of shown) assert.equal(rows[0]!.statement_timeout, "1500ms");
+    // Its time is over already.
+    await assert.rejects(
+      reader.listByMediaAsset(asset.id, { signal, endsAt: performance.now() - 1 }),
+      DatabaseUnavailable,
+    );
+  });
+
+  test("a pool without a free connection is a failure of the database, not a used place", async () => {
+    const asset = await video();
+    await derive(asset, "asr");
+    const slice = range("0", "1000000");
+    const taken = await Promise.all(
+      Array.from({ length: lookups.options.max ?? 10 }, () => lookups.connect()),
+    );
+    try {
+      for (let turn = 0; turn < 2; turn++) {
+        const started = performance.now();
+        const answers = await Promise.all(
+          Array.from({ length: SPEECH_LIMITS.active }, () => get(asset, slice)),
+        );
+        for (const { status } of answers) assert.equal(status, 503);
+        assert.ok(performance.now() - started < 3 * CONNECT_MS);
+      }
+    } finally {
+      for (const client of taken) client.release();
+    }
+    assert.equal((await get(asset, slice)).status, 200);
   });
 
   test("the log names no object and no signature", () => {

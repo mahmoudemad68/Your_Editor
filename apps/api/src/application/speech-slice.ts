@@ -143,6 +143,7 @@ export async function readSpeechSlice(
   const data = header === null ? null : pcmData(header, size);
   const samples = data === null ? null : speechSamples(range, data, speech.sourceDurationUs);
   if (data === null || samples === null) return null;
+  signal.throwIfAborted();
   const bytes = await objects.readRange(
     {
       key,
