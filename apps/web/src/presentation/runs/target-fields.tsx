@@ -30,14 +30,18 @@ const NOT_SHORT_FORM = "none";
 function problems(
   platform: string,
   text: string,
+  always: boolean,
 ): { platform: "missing" | null; seconds: Problem | null } {
   const seconds = readSeconds(text),
     maximum = maximumSeconds(platform);
   if (platform === NOT_SHORT_FORM) return { platform: null, seconds: null };
   return {
     platform: platform ? null : "missing",
+    // Without a platform it is not certain that the video needs a length.
     seconds: !text.trim()
-      ? "missing"
+      ? platform || always
+        ? "missing"
+        : null
       : seconds === null
         ? "invalid"
         : maximum !== undefined && seconds > maximum
@@ -63,7 +67,7 @@ export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
   const [shown, setShown] = useState({ platform: false, seconds: false });
   const platformField = useRef<HTMLSelectElement>(null);
   const secondsField = useRef<HTMLInputElement>(null);
-  const found = problems(draft.platform, draft.seconds);
+  const found = problems(draft.platform, draft.seconds, always);
   return {
     draft,
     always,

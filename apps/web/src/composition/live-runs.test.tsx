@@ -555,9 +555,11 @@ for (const [language, copy, platform] of [
       send = () => fireEvent.click(screen.getByRole("button", { name: copy.retry }));
     // Nothing is chosen for the creator, so a video without a length is never an accident.
     assert.equal(select.value, "");
-    fireEvent.change(seconds()!, { target: { value: "45" } });
-    send();
-    assert.equal(within(group).getByRole("alert").textContent, target.platformMissing);
+    for (const text of ["", "45"]) {
+      fireEvent.change(seconds()!, { target: { value: text } });
+      send();
+      assert.equal(within(group).getByRole("alert").textContent, target.platformMissing);
+    }
     assert.equal(document.activeElement, select);
     assert.equal(admissions.length, 0);
     fireEvent.change(select, {
