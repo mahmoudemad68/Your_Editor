@@ -150,9 +150,7 @@ export async function runCaptionRepairProof({
     const { parseRenderInput, TimelineRenderContractError } = renderRequire(
         "./dist/infrastructure/contract.js",
       ),
-      { TimelineMappingError, mapTimeline } = renderRequire(
-        "./dist/application/timeline-mapping.js",
-      ),
+      { TimelineMappingError, mapTimeline } = renderRequire("@editagent/composition"),
       { CaptionReadabilityError } = renderRequire("@editagent/domain"),
       catalog = JSON.parse(
         await readFile(path.join(root, "workers/render-worker/dist/bundle/catalog.json"), "utf8"),

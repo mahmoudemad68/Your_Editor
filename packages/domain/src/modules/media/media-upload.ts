@@ -32,6 +32,9 @@ export function videoMimeType(value: string): VideoMimeType {
   );
 }
 
+/** Still pictures that the renderer can draw. No upload route accepts them yet. */
+export const IMAGE_MIME_TYPES: readonly string[] = ["image/png", "image/jpeg"];
+
 export function mediaByteSize(value: bigint | number | string): bigint {
   const size = typeof value === "bigint" ? value : parseByteSize(value);
   if (size < 1n || size > MAX_MEDIA_BYTES) {

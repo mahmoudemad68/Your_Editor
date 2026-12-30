@@ -1,6 +1,7 @@
 import React from "react";
 import { UnicodeText } from "./unicode-text.js";
 import { WordCaption } from "./word-captions.js";
+import { useMediaSource, type MediaSource } from "./media-source.js";
 import { textStyle, WithTextFaces } from "./text-faces.js";
 import {
   AbsoluteFill,
@@ -9,16 +10,19 @@ import {
   Audio,
   Img,
   Freeze,
-  staticFile,
   useCurrentFrame,
 } from "remotion";
 import type {
   ComponentBinding,
+  CompositionAsset,
   TextFaces,
   TimelineInput,
-  VerifiedAsset,
 } from "../application/ports.js";
-import type { MappedClip, TimelinePlan } from "../application/timeline-mapping.js";
+import {
+  sourceStartFrame,
+  type MappedClip,
+  type TimelinePlan,
+} from "../application/timeline-mapping.js";
 import { pictureLayout, zoomTransform, type ObjectFit } from "../application/picture-layout.js";
 import type { ReframeV1, ZoomV1 } from "@editagent/domain";
 export interface TimelineCompositionProps extends Record<string, unknown> {
@@ -28,9 +32,9 @@ export interface TimelineCompositionProps extends Record<string, unknown> {
   fps: number;
   durationInFrames: number;
   plan: TimelinePlan;
-  assets: VerifiedAsset[];
-  /** Staged file with the finished soundtrack of all clips, or null without sound. Required, so no
-   * typed caller forgets it; untyped input props that miss it are drawn without sound. */
+  assets: CompositionAsset[];
+  /** Name of the finished soundtrack of all clips, or null without sound. Required, so no typed
+   * caller forgets it; untyped input props that miss it are drawn without sound. */
   audioMix: string | null;
   /** Checked font files of the captions and titles (US-407). Null draws with the installed font. */
   textFaces: TextFaces | null;
@@ -85,7 +89,7 @@ const Zoomed: React.FC<{
     </AbsoluteFill>
   </AbsoluteFill>
 );
-function content(m: MappedClip, p: TimelineCompositionProps) {
+function content(m: MappedClip, frame: number, p: TimelineCompositionProps, url: MediaSource) {
   const c = m.clip;
   if (c.kind === "caption")
     return (
@@ -140,7 +144,7 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
   if (c.kind === "audio") return null;
   const a = p.assets.find((a) => a.sourceId === c.sourceId);
   if (!a) throw new Error("Missing verified source.");
-  const src = staticFile(a.name);
+  const src = url(a.name);
   const picture = (media: Media) => {
     const framed = m.reframe ? (
       <Reframed path={m.reframe} mapped={m} timing={p.plan.timing} media={media} />
@@ -157,15 +161,18 @@ function content(m: MappedClip, p: TimelineCompositionProps) {
   };
   if (a.kind === "image")
     return picture((objectFit) => (
-      <Img src={src} style={{ width: "100%", height: "100%", objectFit }} />
+      // Every host names the whole picture, and nothing describes one still in it.
+      <Img src={src} alt="" style={{ width: "100%", height: "100%", objectFit }} />
     ));
   return picture((objectFit) => (
-    <OffthreadVideo
-      src={a.proxy ? staticFile(a.proxy.name) : src}
-      trimBefore={m.sourceOffsetFrames}
-      muted
-      style={{ width: "100%", height: "100%", objectFit }}
-    />
+    // What `trimBefore` does, but that refuses a start before the file.
+    <Sequence layout="none" from={-sourceStartFrame(m, frame, p.plan.timing.frameRate, a.proxy)}>
+      <OffthreadVideo
+        src={a.proxy ? url(a.proxy.name) : src}
+        muted
+        style={{ width: "100%", height: "100%", objectFit }}
+      />
+    </Sequence>
   ));
 }
 const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?: boolean }> = ({
@@ -173,11 +180,16 @@ const Visible: React.FC<{ mapped: MappedClip; p: TimelineCompositionProps; hold?
   p,
   hold = false,
 }) => {
-  const f = useCurrentFrame();
+  const f = useCurrentFrame(),
+    url = useMediaSource();
   const alpha = !hold && m.fadeInFrames > 0 ? Math.min(1, (f + 1) / m.fadeInFrames) : 1;
   return (
     <AbsoluteFill style={{ opacity: m.opacity * alpha }}>
-      {hold ? <Freeze frame={m.durationInFrames - 1}>{content(m, p)}</Freeze> : content(m, p)}
+      {hold ? (
+        <Freeze frame={m.durationInFrames - 1}>{content(m, m.durationInFrames - 1, p, url)}</Freeze>
+      ) : (
+        content(m, f, p, url)
+      )}
     </AbsoluteFill>
   );
 };
@@ -202,38 +214,42 @@ export const TimelineComposition: React.FC<TimelineCompositionProps> = (p) => {
   );
 };
 const Layers: React.FC<TimelineCompositionProps> = (p) => (
-  <WithTextFaces faces={p.textFaces}>
+  // The preview can get other faces while it is mounted. They never change in a render.
+  <WithTextFaces key={JSON.stringify(p.textFaces)} faces={p.textFaces}>
     <Picture {...p} />
   </WithTextFaces>
 );
-const Picture: React.FC<TimelineCompositionProps> = (p) => (
-  <AbsoluteFill style={{ backgroundColor: p.background }}>
-    {p.audioMix != null && <Audio src={staticFile(p.audioMix)} />}
-    {p.plan.clips.map((m) => (
-      <React.Fragment key={m.clip.id}>
-        <Sequence from={m.from} durationInFrames={m.durationInFrames} name={m.clip.id}>
-          <Visible mapped={m} p={p} />
-        </Sequence>
-        {m.holdFrames > 0 && (
-          <Sequence from={m.from + m.durationInFrames} durationInFrames={m.holdFrames}>
-            <Visible mapped={m} p={p} hold />
+const Picture: React.FC<TimelineCompositionProps> = (p) => {
+  const url = useMediaSource();
+  return (
+    <AbsoluteFill style={{ backgroundColor: p.background }}>
+      {p.audioMix != null && <Audio src={url(p.audioMix)} />}
+      {p.plan.clips.map((m) => (
+        <React.Fragment key={m.clip.id}>
+          <Sequence from={m.from} durationInFrames={m.durationInFrames} name={m.clip.id}>
+            <Visible mapped={m} p={p} />
           </Sequence>
-        )}
-      </React.Fragment>
-    ))}
-    {p.plan.captionsV1?.map((caption, i) => (
-      <WordCaption
-        key={`${caption.captionId}-${caption.sourceClipId}-${i}`}
-        schemaVersion="1.0.0"
-        caption={caption}
-        textFaces={p.textFaces}
-        width={p.plan.timing.width}
-        height={p.plan.timing.height}
-        frameRate={{
-          numerator: String(p.plan.timing.frameRate.numerator),
-          denominator: String(p.plan.timing.frameRate.denominator),
-        }}
-      />
-    ))}
-  </AbsoluteFill>
-);
+          {m.holdFrames > 0 && (
+            <Sequence from={m.from + m.durationInFrames} durationInFrames={m.holdFrames}>
+              <Visible mapped={m} p={p} hold />
+            </Sequence>
+          )}
+        </React.Fragment>
+      ))}
+      {p.plan.captionsV1?.map((caption, i) => (
+        <WordCaption
+          key={`${caption.captionId}-${caption.sourceClipId}-${i}`}
+          schemaVersion="1.0.0"
+          caption={caption}
+          textFaces={p.textFaces}
+          width={p.plan.timing.width}
+          height={p.plan.timing.height}
+          frameRate={{
+            numerator: String(p.plan.timing.frameRate.numerator),
+            denominator: String(p.plan.timing.frameRate.denominator),
+          }}
+        />
+      ))}
+    </AbsoluteFill>
+  );
+};

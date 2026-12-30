@@ -351,5 +351,8 @@ exact origins only:
   endpoint when it runs (`apps/web/src/composition/content-security-policy.ts`). Without it, only
   previews fail. The policy has no rule for other resource types.
 
-Until the file is loaded, and when it does not load, the page shows no sample text. Another font in
+The [composition preview](rendering.md#in-browser-preview) of the editor loads the chosen fonts the same
+way, under the same two rules.
+
+Until the file is loaded, and when it does not load, the library shows no sample text. Another font in
 its place would look like a preview.

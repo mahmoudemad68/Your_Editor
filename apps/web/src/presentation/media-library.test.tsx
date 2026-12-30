@@ -38,6 +38,8 @@ const ITEM: LibraryItem = {
 };
 const PREVIEW: MediaPreview = {
   expiresInSeconds: 900,
+  frameRate: null,
+  image: { available: false, url: null },
   proxy: { available: true, url: "https://private.test/proxy.mp4" },
   poster: { available: true, url: "https://private.test/poster.jpg" },
   sprite: {

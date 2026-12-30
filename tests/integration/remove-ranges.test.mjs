@@ -24,7 +24,7 @@ const {
   renderFfmpegCut,
 } = require("../../workers/render-worker/dist/infrastructure/ffmpeg-render.js");
 const { timelineAudio } = require("../../workers/render-worker/dist/application/timeline-audio.js");
-const { mapTimeline } = require("../../workers/render-worker/dist/application/timeline-mapping.js");
+const { mapTimeline } = require("../../packages/composition/dist/index.js");
 const { renderAudioMix } = require("../../workers/render-worker/dist/infrastructure/audio-mix.js");
 const { writeAudioMix } = require("../../packages/media-core/dist/index.js");
 

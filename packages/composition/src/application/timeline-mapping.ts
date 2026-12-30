@@ -10,7 +10,7 @@ import {
   type AudioMixV1,
   type ZoomV1,
 } from "@editagent/domain";
-import type { RenderInput, TimelineInput } from "./ports.js";
+import type { CompositionProxy, RenderInput, TimelineInput } from "./ports.js";
 /** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
 export function firstFrameAt(time: bigint, rate: FrameRate): number {
   if (time < 0n) throw new Error("Negative frame boundary.");
@@ -47,6 +47,39 @@ export function clipVolume(clip: ClipSnapshot, trackGainDb: number): number {
     .filter((e) => e.kind === "gain")
     .reduce((v, e) => v + e.value, clip.volumeDb + trackGainDb);
   return Math.pow(10, Math.min(12, Math.max(-60, gain)) / 20);
+}
+/**
+ * A source frame often starts at a time that microseconds or a decimal fraction cannot hold, such
+ * as 2/3 s. A position on the frame's boundary can therefore lie up to about 2 µs before it. The
+ * renderer rounds that to the time base of the file and shows the frame; a browser rounds down and
+ * shows the one before. This many microseconds put the position inside the frame for both.
+ */
+const SOURCE_LEAD_US = 20;
+/** Every US-128 proxy has this rate. */
+const PROXY_FPS = 30;
+/**
+ * Where a clip starts to read its file, in composition frames, when it draws its frame `frame`.
+ * Every host seeks from here. It can lie before the start of the file, but no frame reads there.
+ *
+ * A proxy puts each frame of the original on the nearest frame of its own 30 fps grid, which can be
+ * earlier or later than the original's time: frame 2 of 25 fps is at 0.08 s, and at 0.067 s in the
+ * proxy. With the rate of the original, the position is the middle of the proxy frame that holds
+ * the source frame of a render. Without it, the proxy can be one frame away.
+ */
+export function sourceStartFrame(
+  { sourceOffsetFrames }: Pick<MappedClip, "sourceOffsetFrames">,
+  frame: number,
+  { numerator, denominator }: TimelinePlan["timing"]["frameRate"],
+  proxy?: CompositionProxy,
+): number {
+  const start = sourceOffsetFrames + (SOURCE_LEAD_US * numerator) / (denominator * 1000000),
+    source = proxy?.sourceFrameRate;
+  if (!source) return start;
+  const sourceFrame = Math.floor(
+      ((start + frame) * denominator * source.numerator) / (numerator * source.denominator),
+    ),
+    proxyFrame = Math.round((sourceFrame * PROXY_FPS * source.denominator) / source.numerator);
+  return ((proxyFrame + 0.5) * numerator) / (denominator * PROXY_FPS) - frame;
 }
 export interface MappedClip {
   clip: ClipSnapshot;

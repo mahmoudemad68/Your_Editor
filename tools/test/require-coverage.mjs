@@ -5,6 +5,7 @@ const reports = [
   "coverage/lcov.info",
   "apps/api/coverage/lcov.info",
   "apps/web/coverage/lcov.info",
+  "packages/composition/coverage/lcov.info",
   "packages/domain/coverage/lcov.info",
   "packages/media-core/coverage/lcov.info",
   "packages/schemas/coverage/lcov.info",
