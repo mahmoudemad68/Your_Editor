@@ -109,7 +109,7 @@ sudoedit /etc/editagent/anthropic-api-key   # one line, the key and nothing else
 
 With one Compose host and one `runtime.env`, a single `up` does steps 3 and 4 together. A run that the API admits before the worker is ready waits in the queue.
 
-**Turn it off.** Remove the settings from the API and restart it, so no new run is opened. Let the open runs finish, or not: then remove them from the worker and restart it. A worker without the planner ends an open run without a call to the provider. Remove all the settings together, because one that is left over without the provider stops the start. To stop all calls at once, disable the key in the Console: every further call fails, and its run stops with `PROVIDER_UNAVAILABLE`.
+**Turn it off.** Remove the settings from the API and restart it, so no new run is opened. Let the open runs finish, or not: then remove them from the worker and restart it. A worker without the planner ends an open run without a call to the provider, and cancels its render if one is still open. Remove all the settings together, because one that is left over without the provider stops the start. To stop all calls at once, disable the key in the Console: every further call fails, and its run stops with `PROVIDER_UNAVAILABLE`.
 
 **Change the key.** Write the new key into a new file with the same owner and mode, move it over the old one and recreate the worker (`docker compose up -d --force-recreate agent-worker`). The worker reads the file once, when it starts, so it uses the old key until then. Disable the old key in the Console when the new worker is ready.
 

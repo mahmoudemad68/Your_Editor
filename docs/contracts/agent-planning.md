@@ -231,6 +231,9 @@ a completed accessible job. Evaluating verifies duration, frames, dimensions,
 codecs and frame rate before completion. Cancellation cleans up the bound render,
 including admission whose acknowledgement was not saved: cleanup matches only the
 exact durable receipt, actor, project and render job type, without resubmitting.
+Every second the agent worker also looks for cancelled and failed runs whose render
+has not ended, because the worker of such a run may be lost, and cancels them through the
+same port. A worker without a planner does that too. No render can be admitted for an ended run.
 
 ### QA88 repair: render cleanup authority and linearization
 
@@ -334,8 +337,11 @@ lists them and says how to turn the planner on and off.
   only a subset of JSON Schema: limits move into descriptions there, and every reply is still checked with the full
   schema. A thinking block in a reply is neither read nor stored.
 - **Render.** A run outlives the session of its creator, so the worker does not call the API for the
-  render. It writes the same job as the API does (`timelineRenderJob`), while the transaction that
-  checked the membership and the state of the timeline is open.
+  render. It writes the same job as the API does (`timelineRenderJob`) in the admission transaction,
+  which holds the run, the membership and the state of the timeline and binds the job to the run. The
+  job exists if and only if that transaction commits, and an aborted admission can write nothing later.
+  The job goes on the queue after the commit. The run offers it again every five seconds while it
+  waits, and a restarted worker does the same for a job that a lost one had stored.
 - **Key.** Only the agent worker reads it, once, from a file. The file must be regular, at most 1 KiB,
   closed to other users, and hold one line. The key is in one closure and in the header of a request.
   It is in no setting, log, span, metric, receipt, table or queue. An error says what is wrong with

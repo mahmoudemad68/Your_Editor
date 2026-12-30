@@ -1101,9 +1101,9 @@ test(
                 assert.deepEqual(await read(), []);
                 const render: AgentRenderPort = {
                   ...deps.render,
-                  async start(input, signal) {
+                  async start(input, signal, db) {
                     seen.push(await read(), await read(viewer), await read(owner, newAgentId()));
-                    return deps.render.start(input, signal);
+                    return deps.render.start(input, signal, db);
                   },
                   async inspect(project, id, signal) {
                     seen.push(await read());

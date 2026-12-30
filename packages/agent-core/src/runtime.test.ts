@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EnqueueJobCommand, JobEnvelope, JobQueue } from "@editagent/domain";
+import type { Pool } from "pg";
 import { world, project, run as renderingRun, id } from "./fixtures/loop-world.test.js";
 import { AGENT_RUN_CONCURRENCY, checkedRunConcurrency } from "./contracts.js";
-import type { PostgresAgentRuns } from "./postgres.js";
+import { PostgresAgentRuns } from "./postgres.js";
 import { consumeControlledAgentRuns } from "./runtime.js";
 
 interface Admitted {
@@ -98,6 +99,26 @@ async function until(check: () => boolean, ms = 10_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+test("a connection that could not roll back never returns to the pool", async () => {
+  for (const [answers, broken] of [
+    [true, false],
+    [false, true],
+  ]) {
+    const released: unknown[] = [];
+    const client = {
+      async query(sql: string) {
+        if (sql === "BEGIN" || (sql === "ROLLBACK" && answers)) return { rows: [], rowCount: 0 };
+        throw new Error(sql === "ROLLBACK" ? "no answer to the rollback" : "the statement failed");
+      },
+      release: (destroy: unknown) => released.push(destroy),
+    };
+    const runs = new PostgresAgentRuns({ connect: async () => client } as unknown as Pool);
+    // The caller sees why the work failed, and not that the rollback failed too.
+    await assert.rejects(runs.get(id(1), project, id(2)), /the statement failed/);
+    assert.deepEqual(released, [broken]);
+  }
+});
 
 test("a run that waits for a long render does not make a queued run miss its deadline", async () => {
   const l = ledger(),

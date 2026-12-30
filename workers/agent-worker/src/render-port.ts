@@ -1,6 +1,11 @@
 import type { Pool } from "pg";
 import { instant, jobId, type JobQueue } from "@editagent/domain";
-import { cancelJob, PostgresJobRepository, type RunJobDeps } from "@editagent/job-queue";
+import {
+  cancelJob,
+  PostgresJobRepository,
+  type RunJobDeps,
+  type TransactionSql,
+} from "@editagent/job-queue";
 import { currentTraceContext } from "@editagent/shared";
 import { RenderValidationV1Schema } from "@editagent/schemas";
 import {
@@ -16,7 +21,7 @@ import { contentHash } from "@editagent/tool-sdk";
 
 /** What every render port of a run reads and stops in the job ledger. How a render is requested, and
  * how its result is read, differs. */
-export abstract class LedgerRenderPort {
+export class LedgerRenderPort {
   constructor(
     protected readonly pool: Pool,
     protected readonly queue: JobQueue,
@@ -38,8 +43,11 @@ export abstract class LedgerRenderPort {
   protected requestId(receipt: string) {
     return "req_" + receipt.replaceAll("-", "");
   }
-  protected async admitted(input: AgentRenderRequest): Promise<void> {
-    const result = await this.pool.query(
+  protected async admitted(
+    input: AgentRenderRequest,
+    db: Pick<TransactionSql, "query"> = this.pool,
+  ): Promise<void> {
+    const result = await db.query(
       `SELECT r.id FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
       WHERE r.id=$1 AND r.project_id=$2 AND r.actor_id=$3 AND r.runtime_driver='controlled-loop-v1'
       AND r.state='Rendering' AND s.render_receipt_id=$4 AND s.render_outcome='running'`,

@@ -1,6 +1,14 @@
 import type { Pool } from "pg";
 import type { JobQueue } from "@editagent/domain";
-import { enqueueJob, timelineRenderJob } from "@editagent/job-queue";
+import {
+  jobsWithin,
+  publishStoredJob,
+  storeJob,
+  TIMELINE_RENDER_BACKOFF_MS,
+  timelineRenderJob,
+  type TransactionSql,
+} from "@editagent/job-queue";
+import { countError } from "@editagent/shared";
 import { RenderValidationV1Schema } from "@editagent/schemas";
 import {
   AgentError,
@@ -13,8 +21,9 @@ import { LedgerRenderPort } from "./render-port.js";
 
 /** The render of a run of a configured planner. A run outlives the session of its creator, so this
  * port has no session and calls no API: it writes the same job that the API writes for the same
- * request. The loop calls `start` inside `renderAdmission`, whose transaction holds the membership,
- * the project and the current state of the timeline until the job is stored. */
+ * request. `start` writes it in the admission transaction, which holds the run, the membership, the
+ * project and the current state of the timeline, so the job exists if and only if that transaction
+ * commits. `publish` puts it on the queue afterwards. */
 export class QueueTimelineRenderPort extends LedgerRenderPort implements AgentRenderPort {
   constructor(
     pool: Pool,
@@ -24,10 +33,10 @@ export class QueueTimelineRenderPort extends LedgerRenderPort implements AgentRe
     super(pool, queue);
     if (!/^[a-f0-9]{64}$/.test(renderVersion)) throw new AgentError("invalid_input");
   }
-  async start(input: AgentRenderRequest, _signal: AbortSignal) {
-    await this.admitted(input);
-    const { jobId } = await enqueueJob(
-      this.deps(),
+  async start(input: AgentRenderRequest, _signal: AbortSignal, db: TransactionSql) {
+    await this.admitted(input, db);
+    const { jobId } = await storeJob(
+      { jobs: jobsWithin(db), now: this.deps().now },
       timelineRenderJob({
         id: newAgentId(),
         actor: input.actorId,
@@ -39,6 +48,14 @@ export class QueueTimelineRenderPort extends LedgerRenderPort implements AgentRe
       }),
     );
     return { jobId };
+  }
+  async publish(id: string): Promise<void> {
+    try {
+      await publishStoredJob(this.deps(), id, TIMELINE_RENDER_BACKOFF_MS);
+    } catch (error) {
+      countError("agent.render.publish", error);
+      throw error;
+    }
   }
   async inspect(project: string, id: string, _signal: AbortSignal) {
     const row = (

@@ -11,6 +11,7 @@ import {
   renderDimensions,
   snapToFrame,
 } from "@editagent/domain";
+import type { TransactionSql } from "@editagent/job-queue";
 import { contentHash, validateEditingParameters, type ToolRegistry } from "@editagent/tool-sdk";
 import {
   EditPlanV1Schema,
@@ -393,7 +394,17 @@ export interface AgentRenderRequest {
 /** Trusted orchestration port, not an advertised model tool. No CLI, storage
  * key, filter, URL or extra permission is accepted from a model. */
 export interface AgentRenderPort {
-  start(input: AgentRenderRequest, signal: AbortSignal): Promise<{ jobId: string }>;
+  /** Requests the render. `db` is the admission transaction, which holds the run, the membership and
+   * the timeline. A port that writes the job itself writes it there, so an aborted admission leaves no
+   * job. After that transaction every statement on `db` is refused. */
+  start(
+    input: AgentRenderRequest,
+    signal: AbortSignal,
+    db: TransactionSql,
+  ): Promise<{ jobId: string }>;
+  /** Puts the job that `start` stored on the queue. The loop calls it only after the commit, and again
+   * while it waits, because a worker can be lost in between. Left out by a port whose `start` does both. */
+  publish?(jobId: string): Promise<void>;
   reconcile(input: AgentRenderRequest, signal: AbortSignal): Promise<{ jobId: string } | null>;
   inspect(
     projectId: string,

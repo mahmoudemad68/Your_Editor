@@ -968,19 +968,21 @@ export async function runControlledAgentLoop(
       session = await runs.loopSession(lease);
       renderJob = session.render_job_id;
       if (!renderJob) {
-        const admitted = await runs.renderAdmission(lease, async (receiptId, actorId, timeline) => {
-          const input = { runId: id, receiptId, actorId, projectId: run.projectId, timeline };
-          return boundedOperation(
-            () =>
-              admission.resumed
-                ? deps.render.reconcile(input, signal)
-                : deps.render.start(input, signal),
-            signal,
-          );
-        });
+        const admitted = await runs.renderAdmission(
+          lease,
+          async (receiptId, actorId, timeline, db) => {
+            const input = { runId: id, receiptId, actorId, projectId: run.projectId, timeline };
+            return boundedOperation(
+              () =>
+                admission.resumed
+                  ? deps.render.reconcile(input, signal)
+                  : deps.render.start(input, signal, db),
+              signal,
+            );
+          },
+        );
         if (!admitted) throw new PlanningError("RENDER_UNCONFIRMED");
         renderJob = admitted.jobId;
-        await runs.attachRender(lease, renderJob);
       }
       if (session.render_outcome === "succeeded") {
         const current = await deps.authority.timeline(run.projectId, run.source!.timelineId);
@@ -993,9 +995,11 @@ export async function runControlledAgentLoop(
         // A render takes minutes, so the polls slow down. The heartbeat still sees a cancellation
         // within its own interval.
         let pause = 100;
+        const publish = renderPublication(deps.render, renderJob);
         for (;;) {
           signal.throwIfAborted();
           await runs.renew(lease);
+          publish();
           const status = await boundedOperation(
             () => deps.render.inspect(run.projectId, renderJob!, signal),
             signal,
@@ -1044,6 +1048,25 @@ export async function runControlledAgentLoop(
       }, cleanup);
     }
   }
+}
+/** How often a waiting run offers its stored render to the queue again. */
+const RENDER_PUBLICATION_MS = 5000;
+/** Publishes the committed render of a run, also one that a lost worker had stored. It never holds up
+ * the wait: a queue that is away gets the render when it is back, or the render budget ends the run. */
+function renderPublication(render: AgentRenderPort, jobId: string): () => void {
+  let pending = false,
+    next = 0;
+  return () => {
+    if (!render.publish || pending || Date.now() < next) return;
+    pending = true;
+    void render
+      .publish(jobId)
+      .catch(() => undefined)
+      .finally(() => {
+        pending = false;
+        next = Date.now() + RENDER_PUBLICATION_MS;
+      });
+  };
 }
 /** Ends a run again that one of its recorded calls has ended, also when the worker was lost before it
  * could say so: first a call above its reservation, then a failure that allows no repair. The profile

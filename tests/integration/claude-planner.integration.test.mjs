@@ -376,35 +376,49 @@ async function ended(id, ms = 60_000) {
     await delay(50);
   }
 }
-/** The agent worker with the planner, as its index.ts composes it, until `work` is done. */
-async function withWorker(work) {
+/** The agent worker with the planner, as its index.ts composes it and ends it. With a connection of its
+ * own a stop leaves the run and its message as the loss of the process does. */
+function runWorker(render = new QueueTimelineRenderPort(pool, queue, RENDER_VERSION), own) {
   const stop = new AbortController();
   let errors = 0;
-  const running = [
-    consumeControlledWorker(
-      {
-        pool,
-        queue,
-        permit: planner.permit,
-        modelForRun: async () =>
-          plannerModel(planner, () => KEY, {
-            endpoint,
-            allowedOrigins: [new URL(endpoint).origin],
-            allowedAddresses: ["127.0.0.1"],
-          }),
-        render: new QueueTimelineRenderPort(pool, queue, RENDER_VERSION),
-        logger: createServiceLogger("agent-worker", sink()),
-      },
-      stop.signal,
-      () => (errors += 1),
-    ),
-    renderer(stop.signal),
-  ];
+  const running = consumeControlledWorker(
+    {
+      pool,
+      queue: own ?? queue,
+      permit: planner.permit,
+      modelForRun: async () =>
+        plannerModel(planner, () => KEY, {
+          endpoint,
+          allowedOrigins: [new URL(endpoint).origin],
+          allowedAddresses: ["127.0.0.1"],
+        }),
+      render,
+      logger: createServiceLogger("agent-worker", sink()),
+    },
+    stop.signal,
+    () => (errors += 1),
+  );
+  return {
+    async stop() {
+      stop.abort();
+      await own?.close(true);
+      await running;
+      return errors;
+    },
+  };
+}
+/** That worker and a renderer until `work` is done. */
+async function withWorker(work) {
+  const stop = new AbortController(),
+    worker = runWorker(),
+    rendering = renderer(stop.signal);
+  let errors;
   try {
     await work();
   } finally {
     stop.abort();
-    await Promise.all(running);
+    errors = await worker.stop();
+    await rendering;
   }
   return errors;
 }
@@ -503,6 +517,210 @@ test("a run with a target and a revision are planned, edited and rendered by the
       renderVersion: RENDER_VERSION,
       props: JSON.parse(JSON.stringify({ timeline: stored.snapshot, ...editorPresentation() })),
     });
+  }
+});
+
+/** The render jobs of a project in the ledger, and the ids of those that are on the queue. */
+async function rendersOf(p) {
+  const { rows } = await pool.query(
+    `SELECT j.id,j.status,s.render_job_id=j.id AS bound FROM jobs j
+     LEFT JOIN agent_runs r ON r.project_id=j.subject_id LEFT JOIN agent_loop_sessions s ON s.run_id=r.id
+     WHERE j.job_type='render.remotion' AND j.subject_id=$1`,
+    [p.id],
+  );
+  const published = await withRedis(async (client) => {
+    const ids = [];
+    for (const key of await client.keys("bull:render-remotion-v1:*"))
+      if ((await client.type(key)) === "hash")
+        if ((await client.hget(key, "data"))?.includes(p.id)) ids.push(key.split(":").at(-1));
+    return ids;
+  });
+  return { rows, published };
+}
+async function eventually(check, message) {
+  const end = Date.now() + 30_000;
+  while (!(await check())) {
+    assert.ok(Date.now() < end, message);
+    await delay(50);
+  }
+}
+const signalled = () => {
+  let done;
+  const promise = new Promise((resolve) => (done = resolve));
+  return { promise, done };
+};
+/** The production port, held once while the admission transaction is open: between its check of the run
+ * and its write, or after its write. */
+class HeldRenderPort extends QueueTimelineRenderPort {
+  entered = signalled();
+  gate = signalled();
+  late = signalled();
+  held = false;
+  constructor(when) {
+    super(pool, queue, RENDER_VERSION);
+    this.when = when;
+  }
+  async hold(when) {
+    if (this.when !== when || this.held) return;
+    this.held = true;
+    this.entered.done();
+    await this.gate.promise;
+  }
+  async admitted(...input) {
+    await super.admitted(...input);
+    await this.hold("before its write");
+  }
+  async start(...input) {
+    try {
+      const result = await super.start(...input);
+      await this.hold("after its write");
+      this.late.done("written");
+      return result;
+    } catch (error) {
+      this.late.done(error.code);
+      throw error;
+    }
+  }
+}
+/** A short-form run of a new project, admitted by the API. */
+async function admitted(t) {
+  const api = await serve(t, new PostgresAgentRuns(pool, planner.permit, planner));
+  const p = await project();
+  script = answers(p, { platform: "reels", durationSeconds: 30, captions: true, framing: "fill" });
+  const run = await api(`/${p.id}/agent-runs`, asking(p, target));
+  assert.equal(run.status, 201, JSON.stringify(run.body));
+  return { p, id: run.body.id, cancel: () => api(`/${p.id}/agent-runs/${run.body.id}/cancel`, {}) };
+}
+
+for (const [when, outcome] of [
+  ["before its write", "fenced"],
+  ["after its write", "written"],
+])
+  test(`an abort that wins while the render is admitted leaves no render, with the writer held ${when}`, async (t) => {
+    const { p, id, cancel } = await admitted(t);
+    const held = new HeldRenderPort(when),
+      worker = runWorker(held);
+    await held.entered.promise;
+    // The abort ends the transaction. Only then does the writer go on.
+    await worker.stop();
+    assert.equal((await stateOf(id)).state, "Rendering");
+    held.gate.done();
+    assert.equal(await held.late.promise, outcome);
+    assert.deepEqual(await rendersOf(p), { rows: [], published: [] });
+
+    assert.equal((await cancel()).status, 201);
+    const next = runWorker();
+    await delay(2500);
+    assert.equal(await next.stop(), 0);
+    assert.deepEqual(await rendersOf(p), { rows: [], published: [] });
+  });
+
+test("a live worker that loses its lease while the render is admitted stores no render later", async (t) => {
+  const { p, id } = await admitted(t);
+  const held = new HeldRenderPort("before its write"),
+    worker = runWorker(held);
+  try {
+    await held.entered.promise;
+    // The heartbeat waits for the run row until its query times out, and that aborts the admission. The
+    // same worker takes the run again, finds that no render was accepted and does not ask twice.
+    assert.equal((await ended(id)).state, "Failed");
+    const { rows } = await pool.query("SELECT planning_stop_reason FROM agent_runs WHERE id=$1", [
+      id,
+    ]);
+    assert.equal(rows[0].planning_stop_reason, "RENDER_UNCONFIRMED");
+    held.gate.done();
+    assert.equal(await held.late.promise, "fenced");
+    assert.deepEqual(await rendersOf(p), { rows: [], published: [] });
+  } finally {
+    held.gate.done();
+    await worker.stop();
+  }
+});
+
+test("a cancellation during the admission waits for it, finds the render and cancels it", async (t) => {
+  const { p, id, cancel } = await admitted(t);
+  const held = new HeldRenderPort("after its write"),
+    worker = runWorker(held);
+  try {
+    await held.entered.promise;
+    const cancelled = cancel();
+    // It waits for the run row, which the admission holds.
+    assert.equal(await Promise.race([cancelled, delay(300, "waiting")]), "waiting");
+    held.gate.done();
+    assert.equal((await cancelled).status, 201);
+    assert.equal((await stateOf(id)).state, "Cancelled");
+    await eventually(
+      async () => (await rendersOf(p)).rows[0]?.status === "Cancelled",
+      "the render was not cancelled",
+    );
+  } finally {
+    held.gate.done();
+    await worker.stop();
+  }
+  const { rows } = await rendersOf(p);
+  assert.deepEqual([rows.length, rows[0].bound], [1, true]);
+});
+
+/** The worker is lost after the commit of the admission and before the render is on the queue. */
+async function lostBeforePublication(t) {
+  const run = await admitted(t);
+  const publishing = signalled();
+  const port = new QueueTimelineRenderPort(pool, queue, RENDER_VERSION);
+  port.publish = () => {
+    publishing.done();
+    return new Promise(() => undefined);
+  };
+  // Renewed at half of this time, so the message comes back after the five seconds of the run lease,
+  // as it does with the 30 seconds of production.
+  const worker = runWorker(port, new BullMqJobQueue(redisUrl, { lockDurationMs: 12_000 }));
+  await publishing.promise;
+  await worker.stop();
+  const { rows, published } = await rendersOf(run.p);
+  assert.deepEqual(
+    [rows.map(({ status, bound }) => ({ status, bound })), published],
+    [[{ status: "Queued", bound: true }], []],
+  );
+  return { ...run, render: rows[0].id };
+}
+
+test("the next worker publishes a render that a lost one had stored, and the run completes", async (t) => {
+  const { p, id, render } = await lostBeforePublication(t);
+  const worker = runWorker(),
+    stop = new AbortController();
+  let rendering;
+  try {
+    await eventually(
+      async () => (await rendersOf(p)).published.length > 0,
+      "the render was not published",
+    );
+    rendering = renderer(stop.signal);
+    assert.equal((await ended(id)).state, "Completed");
+  } finally {
+    stop.abort();
+    await worker.stop();
+    await rendering;
+  }
+  const { rows, published } = await rendersOf(p);
+  assert.deepEqual([rows.map((row) => row.id), published], [[render], [render]]);
+});
+
+test("a run that is cancelled after its worker was lost leaves no render to run", async (t) => {
+  for (const shipped of [false, true]) {
+    const { p, cancel, render } = await lostBeforePublication(t);
+    assert.equal((await cancel()).status, 201);
+    assert.equal((await rendersOf(p)).rows[0].status, "Queued");
+    // Also a worker whose operator has turned the planner off since.
+    const worker = shipped ? await startWorker(t, {}) : runWorker();
+    try {
+      await eventually(
+        async () => (await rendersOf(p)).rows[0].status === "Cancelled",
+        "the render was not cancelled",
+      );
+    } finally {
+      await worker.stop();
+    }
+    const { rows, published } = await rendersOf(p);
+    assert.deepEqual([rows.map((row) => row.id), published], [[render], []]);
   }
 });
 

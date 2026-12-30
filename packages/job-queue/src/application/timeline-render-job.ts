@@ -4,10 +4,12 @@ import {
   type RenderProfile,
   type Timeline,
 } from "@editagent/domain";
-import type { enqueueJob } from "./run-job.js";
+import type { JobRequest } from "./run-job.js";
 
 /** A captioned 45-second 1080p final measured 327 s; see docs/contracts/rendering-validation.md. */
 const TIMEOUT_MS: Readonly<Record<RenderProfile, number>> = { preview: 300_000, final: 600_000 };
+/** The ledger does not hold it, so whoever publishes a stored render job passes it again. */
+export const TIMELINE_RENDER_BACKOFF_MS = 1000;
 
 /** The one render job of a timeline, for a creator (the API) and for an agent run (the agent worker).
  * The key names the project, the actor and the request, so the same request never renders twice. The
@@ -21,7 +23,7 @@ export function timelineRenderJob(input: {
   readonly profile: RenderProfile;
   readonly renderVersion: string;
   readonly loudness?: LoudnessTarget;
-}): Parameters<typeof enqueueJob>[1] {
+}): JobRequest {
   const { timeline, requestId, profile, loudness, renderVersion } = input;
   return {
     id: input.id,
@@ -40,6 +42,6 @@ export function timelineRenderJob(input: {
     subject: { kind: "project", projectId: timeline.projectId },
     timeoutMs: TIMEOUT_MS[profile],
     maxAttempts: 3,
-    backoffBaseMs: 1000,
+    backoffBaseMs: TIMELINE_RENDER_BACKOFF_MS,
   };
 }

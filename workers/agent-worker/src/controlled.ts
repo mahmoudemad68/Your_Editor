@@ -219,5 +219,5 @@ export async function consumeControlledWorker(
       jobSignal,
     );
   };
-  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency);
+  await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency, c.render);
 }

@@ -21,6 +21,7 @@ import {
   loadAgentWorkerConfig,
   loadTelemetryConfig,
 } from "./infrastructure/config.js";
+import { LedgerRenderPort } from "./render-port.js";
 import { QueueTimelineRenderPort } from "./render-queue-port.js";
 
 export async function main(): Promise<void> {
@@ -76,7 +77,14 @@ export async function main(): Promise<void> {
         stop.signal,
         onError,
       )
-    : consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, onError);
+    : consumeAgentRuns(
+        new PostgresAgentRuns(pool),
+        queue,
+        stop.signal,
+        onError,
+        // It starts no render. It cancels those of runs that an earlier planner left behind.
+        new LedgerRenderPort(pool, queue),
+      );
   let closing = false;
   const close = async () => {
     if (closing) return;

@@ -495,7 +495,7 @@ export async function runAgentLoopProof({
     }
     phase = "unacknowledged-render-cancellation";
     // Separate adversarial lifecycle probe, not a second model/planning claim:
-    // simulate a crash after real API admission but before attachRender commits.
+    // simulate a crash after real API admission but before the binding of the job commits.
     // Pause only this test's owned renderer, ensuring a queued admission rather
     // than racing an eight-second fixture that can finish before cancellation.
     execFileSync("docker", ["pause", renderContainer], { stdio: "ignore" });

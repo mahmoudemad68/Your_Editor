@@ -12,7 +12,8 @@ import {
 } from "@editagent/domain";
 import { contentHash, jsonValue } from "@editagent/tool-sdk";
 import { currentTraceContext, recordModelCall } from "@editagent/shared";
-import type { Pool, PoolClient } from "pg";
+import type { TransactionSql } from "@editagent/job-queue";
+import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { ContextResult } from "./context.js";
 import {
   assertControlledReplayPermit,
@@ -287,16 +288,19 @@ export class PostgresAgentRuns implements AgentApi {
   }
   private async tx<T>(work: (db: PoolClient) => Promise<T>): Promise<T> {
     const db = await this.pool.connect();
+    let broken = false;
     try {
       await db.query("BEGIN");
       const result = await work(db);
       await db.query("COMMIT");
       return result;
     } catch (error) {
-      await db.query("ROLLBACK");
+      // A connection that may still have the transaction open must not go back into the pool: the
+      // COMMIT of its next user would write what was to be undone. It is closed instead.
+      await db.query("ROLLBACK").catch(() => (broken = true));
       throw error;
     } finally {
-      db.release();
+      db.release(broken);
     }
   }
   private async access(
@@ -1099,10 +1103,19 @@ export class PostgresAgentRuns implements AgentApi {
       await this.event(db, row, "plan_committed");
     });
   }
-  async renderAdmission<T>(
+  /** Admits the render of a run. The transaction holds the run, the membership and the timeline while
+   * `work` requests the job or finds it, and it binds that job to the run before it commits. What `work`
+   * writes on `db` is therefore committed with the binding or not at all. An abort may leave `work`
+   * running, so `db` takes no statement once the transaction ends. */
+  async renderAdmission(
     lease: RunLease,
-    work: (receiptId: string, actor: string, timeline: Timeline) => Promise<T>,
-  ): Promise<T> {
+    work: (
+      receiptId: string,
+      actor: string,
+      timeline: Timeline,
+      db: TransactionSql,
+    ) => Promise<{ jobId: string } | null>,
+  ): Promise<{ jobId: string } | null> {
     return this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       if (row.state !== "Rendering") throw new AgentError("conflict");
@@ -1126,14 +1139,48 @@ export class PostgresAgentRuns implements AgentApi {
         contentHash(current.snapshot) !== current.state_sha256
       )
         throw new AgentError("fenced");
-      const result = await work(
-        session.render_receipt_id,
-        row.actor_id,
-        Timeline.restore(current.snapshot),
-      );
+      let open = true;
+      const sql: TransactionSql = {
+        async query<R extends QueryResultRow>(text: string, values?: unknown[]) {
+          if (!open) throw new AgentError("fenced");
+          return db.query<R>(text, values);
+        },
+      };
+      let result: { jobId: string } | null;
+      try {
+        result = await work(
+          session.render_receipt_id,
+          row.actor_id,
+          Timeline.restore(current.snapshot),
+          sql,
+        );
+      } finally {
+        open = false;
+      }
+      if (result) {
+        const bound = await db.query(
+          "UPDATE agent_loop_sessions SET render_job_id=$2 WHERE run_id=$1 AND render_outcome='running' AND (render_job_id IS NULL OR render_job_id=$2)",
+          [row.id, checkedUuid(result.jobId)],
+        );
+        if (bound.rowCount !== 1) throw new AgentError("fenced");
+      }
       await this.fenced(db, lease);
       return result;
     });
+  }
+  /** The ended runs whose render has not ended. The worker of a run cancels its render itself, unless
+   * that worker was lost first. No render can be admitted for an ended run, so this finds them all. */
+  async abandonedRenders(): Promise<{ runId: string; projectId: string; generation: number }[]> {
+    return (
+      await this.pool.query<{ runId: string; projectId: string; generation: number }>(
+        `SELECT r.id AS "runId",r.project_id AS "projectId",r.generation FROM jobs j
+        JOIN agent_runs r ON r.project_id=j.subject_id JOIN agent_loop_sessions s ON s.run_id=r.id
+        WHERE j.status IN ('Queued','Retrying','Running') AND j.job_type='render.remotion' AND j.subject_kind='project'
+        AND r.runtime_driver='controlled-loop-v1' AND r.state IN ('Cancelled','Failed')
+        AND j.idempotency_key='render:'||r.project_id::text||':'||r.actor_id::text||':req_'||replace(s.render_receipt_id::text,'-','')
+        ORDER BY j.created_at,j.id LIMIT 64`,
+      )
+    ).rows;
   }
   /** Requests the render once. The budget starts here and a restart keeps it. */
   async beginRender(
@@ -1170,16 +1217,6 @@ export class PostgresAgentRuns implements AgentApi {
       row.loop_render_deadline_at_ms = started.deadline;
       await this.event(db, row, "render_intent");
       return { receiptId, resumed: false, deadlineAtMs: deadlineOf(row) };
-    });
-  }
-  async attachRender(lease: RunLease, id: string): Promise<void> {
-    await this.tx(async (db) => {
-      const row = await this.fenced(db, lease);
-      const result = await db.query(
-        "UPDATE agent_loop_sessions SET render_job_id=$2 WHERE run_id=$1 AND render_outcome='running' AND (render_job_id IS NULL OR render_job_id=$2)",
-        [row.id, checkedUuid(id)],
-      );
-      if (result.rowCount !== 1) throw new AgentError("fenced");
     });
   }
   async finishRender(

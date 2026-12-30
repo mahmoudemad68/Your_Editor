@@ -277,12 +277,17 @@ function world(
       renderOutcome = "running";
       return { receiptId: renderReceipt, resumed, deadlineAtMs: deadline };
     },
-    renderAdmission: async <T>(
+    renderAdmission: async (
       _lease: unknown,
-      work: (receipt: string, actor: string, current: Timeline) => Promise<T>,
-    ) => work(renderReceipt!, owner, timeline),
-    attachRender: async (_lease: unknown, job: string) => {
-      attached = job;
+      work: (
+        receipt: string,
+        actor: string,
+        current: Timeline,
+      ) => Promise<{ jobId: string } | null>,
+    ) => {
+      const admitted = await work(renderReceipt!, owner, timeline);
+      attached = admitted?.jobId ?? attached;
+      return admitted;
     },
     finishRender: async (_lease: unknown, proof: unknown) => {
       renderOutcome = "succeeded";

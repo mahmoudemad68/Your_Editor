@@ -15,6 +15,7 @@ import {
   AGENT_RUN_CONCURRENCY,
   checkedRunConcurrency,
 } from "./contracts.js";
+import type { AgentRenderPort } from "./planning.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
 /** Drives every run of a worker without a planner, and the runs that ask for none. No model, prompt,
@@ -127,6 +128,11 @@ export async function recordStyleDecision(
   }
 }
 
+/** Cancels the render of an ended run. It checks the generation and the state of the run itself. Both
+ * compositions of the agent worker pass one; a consumer without it leaves such renders alone. */
+export type RenderCleanup = Pick<AgentRenderPort, "cancel">;
+const RENDER_CLEANUP_MS = 1000;
+
 /** Reuses US-129 job admission/retry/lease handling. PG pending rows are the
  * durable outbox: Redis unavailability never loses an accepted AgentRun. */
 export async function publishAgentRun(
@@ -181,8 +187,9 @@ export async function consumeAgentRuns(
   queue: JobQueue,
   signal: AbortSignal,
   onError: () => void,
+  render?: RenderCleanup,
 ): Promise<void> {
-  return consumeRuns(runs, queue, signal, onError, runInfrastructure);
+  return consumeRuns(runs, queue, signal, onError, runInfrastructure, undefined, render);
 }
 /** The composition with a permit: an isolated qualification, or a worker whose operator turned a
  * planner on. No admission payload chooses a driver. */
@@ -193,9 +200,10 @@ export async function consumeControlledAgentRuns(
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
   concurrency?: number,
+  render?: RenderCleanup,
 ): Promise<void> {
   runs.loopProfile();
-  return consumeRuns(runs, queue, signal, onError, driver, concurrency);
+  return consumeRuns(runs, queue, signal, onError, driver, concurrency, render);
 }
 /** Observational: a failed read costs one sample and never the run. */
 async function recordFinishedRun(runs: PostgresAgentRuns, id: string): Promise<void> {
@@ -215,9 +223,11 @@ async function consumeRuns(
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
   concurrency = AGENT_RUN_CONCURRENCY,
+  render?: RenderCleanup,
 ): Promise<void> {
   checkedRunConcurrency(concurrency, runs.pool.options.max);
   const jobs = new PostgresJobRepository(runs.pool);
+  let cleanupAt = 0;
   const publish = async () => {
     for (const id of await runs.unheldIds()) {
       if (signal.aborted) return;
@@ -227,6 +237,13 @@ async function consumeRuns(
       if (signal.aborted) return;
       await publishAgentRun(runs, queue, id);
     }
+    // A run that was cancelled or expired after its worker was lost has nobody else for this.
+    if (!render || Date.now() < cleanupAt) return;
+    for (const { runId, projectId, generation } of await runs.abandonedRenders()) {
+      if (signal.aborted) return;
+      await render.cancel(runId, projectId, null, generation);
+    }
+    cleanupAt = Date.now() + RENDER_CLEANUP_MS;
   };
   const deliver = () =>
     runNextJob(

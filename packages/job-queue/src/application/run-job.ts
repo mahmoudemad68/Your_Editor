@@ -67,26 +67,20 @@ export interface RunJobDeps {
 
 const CANCEL_POLL_MS = 50;
 
-export async function enqueueJob(
-  deps: RunJobDeps,
-  input: {
-    readonly id: string;
-    readonly queueName: string;
-    readonly jobType: string;
-    readonly idempotencyKey: string;
-    readonly payload: Readonly<Record<string, unknown>>;
-    readonly subject: JobSubject;
-    readonly timeoutMs: number;
-    readonly maxAttempts: number;
-    readonly backoffBaseMs: number;
-  },
-): Promise<{ jobId: string; duplicate: boolean }> {
-  const existing = await deps.jobs.findByIdempotencyKey(input.idempotencyKey);
-  if (existing) {
-    await republishQueued(deps, existing, input);
-    return { jobId: existing.id, duplicate: true };
-  }
-  const job = Job.create(jobId(input.id), input.subject, deps.now(), {
+export interface JobRequest {
+  readonly id: string;
+  readonly queueName: string;
+  readonly jobType: string;
+  readonly idempotencyKey: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly subject: JobSubject;
+  readonly timeoutMs: number;
+  readonly maxAttempts: number;
+  readonly backoffBaseMs: number;
+}
+
+const queuedJob = (input: JobRequest, now: Instant): Job =>
+  Job.create(jobId(input.id), input.subject, now, {
     queueName: input.queueName,
     jobType: input.jobType,
     idempotencyKey: input.idempotencyKey,
@@ -94,6 +88,45 @@ export async function enqueueJob(
     maxAttempts: input.maxAttempts,
     payload: input.payload,
   });
+
+/** The durable half of `enqueueJob`, for a caller whose transaction decides whether the job exists.
+ * `jobs` writes in that transaction. Nothing is on the queue yet, so no worker can see a job that is
+ * rolled back. After the commit the caller calls `publishStoredJob` until the job has started. */
+export async function storeJob(
+  deps: { readonly jobs: Pick<JobRepository, "findByIdempotencyKey" | "save">; now: () => Instant },
+  input: JobRequest,
+): Promise<{ jobId: string; duplicate: boolean }> {
+  const existing = await deps.jobs.findByIdempotencyKey(input.idempotencyKey);
+  if (existing) {
+    if (!sameStoredWork(existing, input)) throw new IdempotencyConflictError();
+    return { jobId: existing.id, duplicate: true };
+  }
+  const job = queuedJob(input, deps.now());
+  await deps.jobs.save(job);
+  return { jobId: job.id, duplicate: false };
+}
+
+/** Puts a stored job on the queue if it still waits there. The queue keeps one message for a job, so
+ * a repeated call changes nothing, and a worker drops the message of a job that has ended. */
+export async function publishStoredJob(
+  deps: Pick<RunJobDeps, "jobs" | "queue">,
+  id: string,
+  backoffBaseMs: number,
+): Promise<void> {
+  const stored = await deps.jobs.findById(jobId(id));
+  if (stored?.status === "Queued") await publishQueued(deps, stored, backoffBaseMs);
+}
+
+export async function enqueueJob(
+  deps: RunJobDeps,
+  input: JobRequest,
+): Promise<{ jobId: string; duplicate: boolean }> {
+  const existing = await deps.jobs.findByIdempotencyKey(input.idempotencyKey);
+  if (existing) {
+    await republishQueued(deps, existing, input);
+    return { jobId: existing.id, duplicate: true };
+  }
+  const job = queuedJob(input, deps.now());
   try {
     await deps.jobs.save(job);
   } catch (error) {
@@ -346,26 +379,21 @@ async function runReservedJob(
   return "done";
 }
 
-async function republishQueued(
-  deps: RunJobDeps,
-  stored: Job,
-  input: {
-    readonly queueName: string;
-    readonly jobType: string;
-    readonly idempotencyKey: string;
-    readonly payload: Readonly<Record<string, unknown>>;
-    readonly subject: JobSubject;
-    readonly timeoutMs: number;
-    readonly maxAttempts: number;
-    readonly backoffBaseMs: number;
-  },
-): Promise<void> {
+async function republishQueued(deps: RunJobDeps, stored: Job, input: JobRequest): Promise<void> {
   if (!sameStoredWork(stored, input)) {
     throw new IdempotencyConflictError();
   }
   if (stored.status !== "Queued") {
     return;
   }
+  await publishQueued(deps, stored, input.backoffBaseMs);
+}
+
+async function publishQueued(
+  deps: Pick<RunJobDeps, "jobs" | "queue">,
+  stored: Job,
+  backoffBaseMs: number,
+): Promise<void> {
   if (
     stored.queueName == null ||
     stored.jobType == null ||
@@ -384,7 +412,7 @@ async function republishQueued(
     subject: stored.subject,
     timeoutMs: stored.timeoutMs,
     maxAttempts: stored.maxAttempts,
-    backoffBaseMs: input.backoffBaseMs,
+    backoffBaseMs,
   };
   await inStoredTrace(deps.jobs, stored.id, () => deps.queue.enqueue(command));
 }

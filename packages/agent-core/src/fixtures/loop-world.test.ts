@@ -585,11 +585,10 @@ export function world(options: Options = {}, saved = persisted()) {
       renderDeadline = Date.now() + budgetMs;
       return { receiptId: id(++sequence), resumed: false, deadlineAtMs: renderDeadline };
     },
-    renderAdmission: async <T>(
+    renderAdmission: async (
       _lease: unknown,
-      work: (receipt: string, actor: string, current: Timeline) => Promise<T>,
+      work: (receipt: string, actor: string, current: Timeline) => Promise<unknown>,
     ) => work(id(sequence), owner, timeline),
-    attachRender: async () => undefined,
     finishRender: async (_lease: unknown, proof: unknown) => {
       renderOutcome = "succeeded";
       renderOutput = proof;
