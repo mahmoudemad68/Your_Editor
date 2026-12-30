@@ -25,7 +25,8 @@ interface ProxyRow {
   content_sha256: string;
   byte_size: string;
 }
-/** Authorization is the durable Job project subject, never a URL or payload routing hint. */
+/** Authorization is the durable Job project subject, never a URL or payload routing hint. Music of the
+ * shared registry belongs to no project: it needs the recorded credit of this one (US-414). */
 export class PostgresRenderAssetResolver implements IRenderAssetResolver {
   constructor(private readonly pool: Pick<Pool, "query">) {}
   private async rows(project: string, ids: readonly string[]) {
@@ -43,7 +44,11 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
         'edited-video',d.media_asset_id::text,d.parameter_signature,d.metadata->>'producer',
         CASE WHEN jsonb_typeof(d.metadata->'audioPresent')='boolean' THEN (d.metadata->>'audioPresent')::boolean ELSE NULL END
       FROM derived_assets d JOIN projects p ON p.id=d.project_id
-      WHERE d.project_id=$1 AND p.deleted_at IS NULL AND d.id=ANY($2::uuid[]) AND d.kind='edited-video'`,
+      WHERE d.project_id=$1 AND p.deleted_at IS NULL AND d.id=ANY($2::uuid[]) AND d.kind='edited-video'
+      UNION ALL SELECT l.id::text,'audio',l.duration_us::text,l.storage_key,l.mime_type,l.content_sha256,l.byte_size::text,l.content_sha256,
+        'library',l.id::text,NULL,NULL,(l.audio_codec IS NOT NULL)
+      FROM assets l JOIN project_asset_credits c ON c.asset_id=l.id AND c.content_sha256=l.content_sha256 JOIN projects p ON p.id=c.project_id
+      WHERE c.project_id=$1 AND p.deleted_at IS NULL AND l.id=ANY($2::uuid[]) AND l.category='music'`,
         [project, ids],
       )
     ).rows;
@@ -100,9 +105,12 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
       const sha = row?.content_sha256 ?? "";
       const byteSize = Number(row?.byte_size);
       const edited = row?.source_type === "edited-video";
+      const library = row?.source_type === "library";
       const expectedKey = edited
         ? `projects/${project}/derived/${row?.root_media_id}/edited-video/${row?.parameter_signature}/${sha}.mp4`
-        : `projects/${project}/media/sha256/${sha}`;
+        : library
+          ? `assets/sha256/${sha}.m4a`
+          : `projects/${project}/media/sha256/${sha}`;
       const extensions: Record<string, string> = {
         "video/mp4": "mp4",
         "video/quicktime": "mp4",
@@ -112,6 +120,7 @@ export class PostgresRenderAssetResolver implements IRenderAssetResolver {
         "audio/x-wav": "wav",
         "image/png": "png",
         "image/jpeg": "jpg",
+        ...(library ? { "audio/mp4": "m4a" } : {}),
       };
       const extension = row && extensions[row.mime_type];
       total += byteSize;

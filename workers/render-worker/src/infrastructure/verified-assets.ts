@@ -123,7 +123,7 @@ export async function verifyStagedAssets(
       throw new Error("Invalid staged identity.");
     if (stagedBytes([...assets, a]) > MAX_STAGED_BYTES)
       throw new Error("Staged inputs exceed the workspace limit.");
-    await verifyFile(a, "mp4|wav|png|jpg", work, signal);
+    await verifyFile(a, "mp4|m4a|wav|png|jpg", work, signal);
     if (a.proxy) await verifyFile(a.proxy, "mp4", work, signal);
     ids.add(a.sourceId);
     if (

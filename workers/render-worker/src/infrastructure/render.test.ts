@@ -326,6 +326,65 @@ test("a preview uses only the proxy made from the current source bytes", async (
     await assert.rejects(resolve("preview", [bad]), /untrusted/);
 });
 
+test("US-414: library music needs its own storage key, and a project cannot borrow either rule", async () => {
+  const project = "018fe277-6ec0-7000-8000-000000000002",
+    sha = "b".repeat(64),
+    source = { id, kind: "audio" as const, durationUs: "16000000" };
+  const track = {
+    id,
+    kind: "audio",
+    duration: "16000000",
+    storage_key: `assets/sha256/${sha}.m4a`,
+    mime_type: "audio/mp4",
+    content_sha256: sha,
+    byte_size: "1000",
+    validation_source_sha256: sha,
+    source_type: "library",
+    root_media_id: id,
+    audio_present: true,
+  };
+  const resolve = (rows: object[]) =>
+    new PostgresRenderAssetResolver({
+      query: async (text: string, values: unknown[]) => {
+        // The credit of this project is what gives it the file, not the row of the registry.
+        assert.match(text, /FROM assets l JOIN project_asset_credits c ON c\.asset_id=l\.id/);
+        assert.match(text, /c\.project_id=\$1 AND p\.deleted_at IS NULL AND l\.id=ANY/);
+        assert.deepEqual(values, [project, [id]]);
+        return { rows };
+      },
+    } as never).resolve(project, [source], new AbortController().signal);
+  assert.deepEqual(await resolve([track]), [
+    {
+      sourceId: id,
+      kind: "audio",
+      durationUs: "16000000",
+      sha256: sha,
+      byteSize: 1000,
+      name: `${sha}.m4a`,
+      objectKey: `assets/sha256/${sha}.m4a`,
+      audioPresent: true,
+    },
+  ]);
+  for (const rows of [
+    [],
+    [track, track],
+    [{ ...track, storage_key: `projects/${project}/media/sha256/${sha}` }],
+    [{ ...track, storage_key: `assets/sha256/${"c".repeat(64)}.m4a` }],
+    [{ ...track, duration: "15000000" }],
+    [{ ...track, mime_type: "image/svg+xml" }],
+    // Media of a project under the key or in the format of the library.
+    [{ ...track, source_type: "original" }],
+    [
+      {
+        ...track,
+        source_type: "original",
+        storage_key: `projects/${project}/media/sha256/${sha}`,
+      },
+    ],
+  ])
+    await assert.rejects(resolve(rows), /untrusted|Ambiguous/);
+});
+
 test("a proxy never decides whether a preview can finish or what its identity is", async () => {
   const work = await mkdtemp(path.join(tmpdir(), "render-staging-"));
   const file = (letter: string, extra = {}) => ({
