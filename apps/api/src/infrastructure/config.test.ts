@@ -152,6 +152,7 @@ test("the API reads the planner that the agent worker has, and never where its k
       ...apiEnv,
       EDITAGENT_PLANNER_PROVIDER: "anthropic",
       EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: "200000",
+      EDITAGENT_RENDER_VERSION: "a".repeat(64),
       EDITAGENT_ANTHROPIC_API_KEY_FILE: key,
     });
   assert.deepEqual(config.planner, {
@@ -159,6 +160,7 @@ test("the API reads the planner that the agent worker has, and never where its k
     model: "claude-sonnet-5-5",
     maxTokensPerRun: 200_000,
     maxCostMicrosPerRun: 750_000,
+    renderVersion: "a".repeat(64),
   });
   assert.equal(JSON.stringify(config).includes(key), false);
   for (const change of [
@@ -166,6 +168,9 @@ test("the API reads the planner that the agent worker has, and never where its k
     { EDITAGENT_PLANNER_PROVIDER: undefined },
     { EDITAGENT_PLANNER_MODEL: "claude-sonnet-5-6" },
     { EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: "0" },
+    // The worker cannot start without it, so the API opens no run for a planner either.
+    { EDITAGENT_RENDER_VERSION: undefined },
+    { EDITAGENT_RENDER_VERSION: "" },
   ])
     assert.throws(
       () =>
@@ -173,6 +178,7 @@ test("the API reads the planner that the agent worker has, and never where its k
           ...apiEnv,
           EDITAGENT_PLANNER_PROVIDER: "anthropic",
           EDITAGENT_PLANNER_MODEL: "claude-sonnet-5-5",
+          EDITAGENT_RENDER_VERSION: "a".repeat(64),
           ...change,
         }),
       ConfigurationError,

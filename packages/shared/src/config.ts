@@ -72,10 +72,14 @@ export interface PlannerSettings {
   readonly maxCostMicrosPerRun: number;
 }
 
-export interface AgentWorkerPlannerConfig extends PlannerSettings {
+/** The planner of a running service. A run ends in a render, so the render catalog belongs to it. */
+export interface ServicePlannerSettings extends PlannerSettings {
+  readonly renderVersion: string;
+}
+
+export interface AgentWorkerPlannerConfig extends ServicePlannerSettings {
   /** The path of the key. The key itself is never in the environment. */
   readonly apiKeyFile: string;
-  readonly renderVersion: string;
 }
 
 export interface ObjectStorageConfig {
@@ -493,17 +497,19 @@ const plannerSchema = z
         },
   );
 
-const workerPlannerSchema = z.object({
+const keyFileSchema = z.object({
   EDITAGENT_ANTHROPIC_API_KEY_FILE: optionalValue()
     .refine((value) => value !== undefined && value.length <= 4096 && value.startsWith("/"), {
       error:
         "EDITAGENT_ANTHROPIC_API_KEY_FILE must be the absolute path of the file that holds the key, not the key.",
     })
     .transform((value) => value!),
+});
+const plannerRenderSchema = z.object({
   EDITAGENT_RENDER_VERSION: optionalValue()
     .refine((value) => value !== undefined && /^[a-f0-9]{64}$/.test(value), {
       error:
-        "EDITAGENT_RENDER_VERSION must be the render catalog SHA-256 that the API uses: a planner renders what it edits.",
+        "EDITAGENT_RENDER_VERSION must be the render catalog SHA-256, the same for the API and the agent worker: a planner renders what it edits.",
     })
     .transform((value) => value!),
 });
@@ -586,22 +592,28 @@ export function parseWebConfig(env: EnvSource): WebConfig {
 
 export function parseAgentWorkerConfig(env: EnvSource): AgentWorkerConfig {
   const base = parseProcessEnv("Agent worker", agentSchema, env),
-    planner = parsePlannerSettings("Agent worker", env);
+    planner = parseServicePlanner("Agent worker", env);
   if (planner === undefined) return base;
-  const files = parseProcessEnv(
-    "Agent worker",
-    workerPlannerSchema,
+  const files = parseProcessEnv("Agent worker", keyFileSchema, env, PlannerConfigurationError);
+  return { ...base, planner: { ...planner, apiKeyFile: files.EDITAGENT_ANTHROPIC_API_KEY_FILE } };
+}
+
+/** What the API and the agent worker both need for a planner. Both refuse to start without all of it,
+ * so the API opens no paid run for a worker that these settings would stop. Only the worker reads
+ * where the key is. */
+export function parseServicePlanner(
+  processName: string,
+  env: EnvSource,
+): ServicePlannerSettings | undefined {
+  const planner = parsePlannerSettings(processName, env);
+  if (planner === undefined) return undefined;
+  const { EDITAGENT_RENDER_VERSION: renderVersion } = parseProcessEnv(
+    processName,
+    plannerRenderSchema,
     env,
     PlannerConfigurationError,
   );
-  return {
-    ...base,
-    planner: {
-      ...planner,
-      apiKeyFile: files.EDITAGENT_ANTHROPIC_API_KEY_FILE,
-      renderVersion: files.EDITAGENT_RENDER_VERSION,
-    },
-  };
+  return { ...planner, renderVersion };
 }
 
 /** The planner, or undefined when nothing asks for one. A setting without the provider is half of a

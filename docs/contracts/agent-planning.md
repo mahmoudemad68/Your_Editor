@@ -299,7 +299,9 @@ authority. The architecture rule and its allowlist remain unchanged.
 
 Code: `packages/agent-core/src/planner.ts` and `planner-key.ts`. The settings are read by
 `packages/shared/src/config.ts`; the [release guide](../release/README.md#turn-on-the-claude-planner)
-lists them and says how to turn the planner on and off.
+lists them and says how to turn the planner on and off. The API and the agent worker both refuse to
+start when the provider is named without the render catalog hash or with any other invalid value. Where
+the key is, only the worker reads and checks.
 
 - **Provider.** `anthropic` only, with a model from a closed list. The list has one entry,
   `claude-sonnet-5-5`. Another model needs a reviewed price, request shape and size in

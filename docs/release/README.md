@@ -87,10 +87,10 @@ The planner is off by default, and a deployment without these settings behaves a
 | `EDITAGENT_PLANNER_MODEL`                   | API, agent worker | `claude-sonnet-5-5`, which is the default and the only model on the list                                                         |
 | `EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN`      | API, agent worker | What one run may reserve, 1,024 to 2,000,000. Default 400,000                                                                    |
 | `EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN` | API, agent worker | What one run may reserve in millionths of a US dollar, 1 to 1,000,000 (1 USD). Default 750,000                                   |
-| `EDITAGENT_RENDER_VERSION`                  | API, agent worker | The render catalog hash that the API already uses. The planner needs it                                                          |
+| `EDITAGENT_RENDER_VERSION`                  | API, agent worker | The render catalog hash that the API already uses. With a provider, neither service starts without it                            |
 | `EDITAGENT_ANTHROPIC_API_KEY_FILE`          | Agent worker      | The absolute path of the key file. With Compose: the path on the host, which the worker gets as `/run/secrets/anthropic_api_key` |
 
-A service with an invalid or partial configuration does not start. It names the setting and the problem and never a value. No setting holds the key itself, and none changes the endpoint.
+A service with an invalid or partial configuration does not start. Both services check the provider, the model, the limits and the render catalog hash. Only the agent worker knows where the key is, so only it refuses a missing or unusable key file: start it first, as below. The service names the setting and the problem and never a value. No setting holds the key itself, and none changes the endpoint.
 
 **The key file.** Use a key of its own workspace in the Claude Console, with a monthly spend limit there: the limits of this repository are for one run, and only the Console has one for the account. Keep the file outside the repository and the release bundles. Compose mounts it as it is, so user 10001 of the container has to be able to read it, and the worker refuses a file that other users can read:
 

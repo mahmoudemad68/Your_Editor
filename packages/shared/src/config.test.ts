@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ConfigurationError,
+  PlannerConfigurationError,
   parseAgentWorkerConfig,
   parseApiConfig,
   parseMediaWorkerConfig,
   parsePlannerSettings,
   parseRenderWorkerConfig,
+  parseServicePlanner,
   parseWebConfig,
 } from "./config.js";
 
@@ -263,6 +265,21 @@ test("a planner gets the default model and conservative limits, and both service
     EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: "1",
   }).planner!;
   assert.deepEqual([limits.maxTokensPerRun, limits.maxCostMicrosPerRun], [2_000_000, 1]);
+});
+
+test("both services need the render catalog of a planner, and neither needs it without one", () => {
+  const { EDITAGENT_ANTHROPIC_API_KEY_FILE: _file, ...shared } = plannerEnv;
+  assert.equal(parseServicePlanner("API", shared)?.renderVersion, "a".repeat(64));
+  assert.equal(parseServicePlanner("API", { EDITAGENT_RENDER_VERSION: "" }), undefined);
+  assert.equal(parseServicePlanner("API", { EDITAGENT_RENDER_VERSION: "a".repeat(64) }), undefined);
+  for (const value of [undefined, "", " ", "../catalog", "A".repeat(64)])
+    assert.throws(
+      () => parseServicePlanner("API", { ...shared, EDITAGENT_RENDER_VERSION: value }),
+      (error: unknown) =>
+        error instanceof PlannerConfigurationError &&
+        error.message.includes("EDITAGENT_RENDER_VERSION") &&
+        !error.message.includes("../catalog"),
+    );
 });
 
 test("an invalid or partial planner configuration is refused, and no message repeats a value", () => {
