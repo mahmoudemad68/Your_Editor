@@ -1100,24 +1100,68 @@ test("a render that ends while its cancellation is under way keeps its result", 
 test("the cancellation port refuses a run that is not ended, and what is not the render of the run", async (t) => {
   const {
     live,
+    ended: [stale, elsewhere, foreign],
+    othersUntouched,
+  } = await abandonedAmongOthers(t, 3);
+  const worker = cancelling(t);
+  // Each case has a run, and so a lock, of its own. No worker looks for abandoned renders here.
+  for (const [name, run, wrong] of [
+    ["a run that has not ended", live, {}],
+    ["an older generation", stale, { generation: (await generationOf(stale.id)) - 1 }],
+    ["another project", elsewhere, { p: live.p }],
+    ["the render of another run", foreign, { render: live.render }],
+  ]) {
+    const right = { ...run, generation: await generationOf(run.id) };
+    const before = await ledgerRow(run.render);
+    assert.equal(await lockIsFree(run.id), true, `${name}: the lock was not free before`);
+    const { error } = await attempted(() => worker.cancel({ ...right, ...wrong }));
+    assert.equal(error?.code, "not_found", `${name}: ${error ?? "was not refused"}`);
+    assert.equal(await lockIsFree(run.id), true, `${name}: the refusal kept the lock`);
+    assert.deepEqual(worker.calls, [], `${name}: the queue was asked`);
+    assert.deepEqual(await ledgerRow(run.render), before, `${name}: the job was changed`);
+    assert.equal(await queue.isCancelRequested(run.render), false, name);
+  }
+  for (const run of [stale, elsewhere, foreign])
+    await cancelsOnce(worker, { ...run, generation: await generationOf(run.id) });
+  await othersUntouched();
+});
+
+test("a cancellation leaves a render alone that another worker is cancelling", async (t) => {
+  const {
     ended: [abandoned],
     othersUntouched,
   } = await abandonedAmongOthers(t);
-  const port = new LedgerRenderPort(pool, queue);
-  const generation = async (id) =>
-    (await pool.query("SELECT generation FROM agent_runs WHERE id=$1", [id])).rows[0].generation;
-  const last = await generation(abandoned.id);
-  for (const input of [
-    [live.id, live.p.id, live.render, await generation(live.id)],
-    [abandoned.id, abandoned.p.id, abandoned.render, last - 1],
-    [abandoned.id, live.p.id, abandoned.render, last],
-    [abandoned.id, abandoned.p.id, live.render, last],
-  ])
-    await assert.rejects(port.cancel(...input), { code: "not_found" });
-  assert.equal(await jobStatus(abandoned.render), "Queued");
-  assert.equal(await queue.isCancelRequested(abandoned.render), false);
-  await port.cancel(abandoned.id, abandoned.p.id, abandoned.render, last);
-  assert.equal(await jobStatus(abandoned.render), "Cancelled");
+  const run = { ...abandoned, generation: await generationOf(abandoned.id) };
+  const asked = signalled(),
+    answer = signalled();
+  const holder = cancelling(t, {
+      request: () => {
+        asked.done();
+        return answer.promise;
+      },
+    }),
+    contender = cancelling(t);
+  const before = await ledgerRow(run.render);
+  const first = attempted(() => holder.cancel(run));
+  try {
+    await asked.promise;
+    assert.equal(await lockIsFree(run.id), false);
+    // It returns while the first one still waits for its answer.
+    await contender.cancel(run);
+    assert.equal(await lockIsFree(run.id), false);
+    assert.deepEqual([holder.calls, contender.calls], [["requestCancel"], []]);
+    assert.deepEqual(await ledgerRow(run.render), before);
+    assert.equal(await queue.isCancelRequested(run.render), false);
+  } finally {
+    answer.done();
+  }
+  assert.equal((await first).error, null);
+  const row = await ledgerRow(run.render);
+  assert.equal(row.status, "Cancelled");
+  // Its lock is free again, and there is nothing left to do.
+  await contender.cancel(run);
+  assert.deepEqual(await ledgerRow(run.render), row);
+  assert.deepEqual([holder.calls, contender.calls], [["requestCancel", "discardQueued"], []]);
   await othersUntouched();
 });
 
