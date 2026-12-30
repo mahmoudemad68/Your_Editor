@@ -18,6 +18,8 @@ export interface JobEnvelope {
   readonly maxAttempts: number;
   readonly attempt: number;
   readonly backoffBaseMs: number;
+  /** Telemetry only. It never decides who may run a job, where it goes or whether it repeats. */
+  readonly traceContext?: { readonly traceparent: string; readonly tracestate?: string };
   readonly subject: {
     readonly kind: "project" | "media-asset" | "derived-asset";
     readonly id: string;

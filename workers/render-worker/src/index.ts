@@ -9,8 +9,18 @@ import {
   observePostgresPool,
   postgresAndRedisReady,
 } from "@editagent/job-queue";
-import { createServiceLogger, startHealthServer, startNoopTracing } from "@editagent/shared";
-import { loadRenderWorkerConfig, ConfigurationError } from "./infrastructure/config.js";
+import {
+  createServiceLogger,
+  recordError,
+  startHealthServer,
+  startTelemetry,
+  stopTelemetry,
+} from "@editagent/shared";
+import {
+  ConfigurationError,
+  loadRenderWorkerConfig,
+  loadTelemetryConfig,
+} from "./infrastructure/config.js";
 import { createStorage, RenderObjects } from "./infrastructure/storage.js";
 import { executorReady } from "./infrastructure/remote-render.js";
 import { createRenderReadiness, storageReady } from "./infrastructure/readiness.js";
@@ -25,7 +35,7 @@ import { toolQueueName } from "@editagent/tool-sdk";
 import { PostgresRenderValidation } from "./infrastructure/render-validation.js";
 export async function main() {
   const config = loadRenderWorkerConfig();
-  startNoopTracing("render-worker");
+  await startTelemetry(loadTelemetryConfig());
   const logger = createServiceLogger("render-worker");
   const pool = new Pool({
     connectionString: config.databaseUrl,
@@ -105,7 +115,8 @@ export async function main() {
           sheets.finish(async (id) => (await jobs.findById(jobId(id)))?.status === "Completed"),
         );
         if (result === "idle") await new Promise<void>((resolve) => setTimeout(resolve, 100));
-      } catch {
+      } catch (error) {
+        recordError("render.consumer", error);
         logger.error({ errorCode: "render_consumer_failed" }, "render.consumer.failed");
         if (!shutdown.signal.aborted)
           await new Promise<void>((resolve) => setTimeout(resolve, 500));
@@ -122,6 +133,7 @@ export async function main() {
     await queue.close(true);
     s3.destroy();
     await pool.end();
+    await stopTelemetry();
   };
   process.once("SIGTERM", () => void stop());
   process.once("SIGINT", () => void stop());

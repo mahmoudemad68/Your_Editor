@@ -13,6 +13,8 @@ export interface JobDeadLetter {
 export interface JobRepository {
   findById(id: JobId): Promise<Job | null>;
   findByIdempotencyKey(idempotencyKey: string): Promise<Job | null>;
+  /** The W3C traceparent stored with the job, so a later republication stays in its trace. */
+  findTraceParent?(id: JobId): Promise<string | null>;
   save(job: Job): Promise<void>;
   appendAttempt(attempt: JobAttempt): Promise<void>;
   /**

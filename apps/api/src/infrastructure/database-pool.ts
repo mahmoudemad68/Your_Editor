@@ -15,13 +15,14 @@ export type DatabasePoolConfig = Pick<
 const QUERY_TIMEOUT_GRACE_MS = 500;
 
 /**
- * The only way apps/api opens a pool for requests. Waiting for a connection and
+ * How the API opens its pool for requests. Waiting for a connection and
  * waiting for a statement are both bounded, and either failure is reported as
  * DatabaseUnavailable. DATABASE_URL cannot change these limits.
  *
- * One other pool exists: RedisJobEventPublisher in packages/job-queue, which the
- * workers share, opens its own. In the API it copies this pool's options, so it gets
- * the same client and cleaned URL, and it sets its own shorter limits (250 ms).
+ * Two other pools exist. createTelemetryPool below is one. RedisJobEventPublisher in
+ * packages/job-queue, which the workers share, opens its own. In the API it copies this
+ * pool's options, so it gets the same client and cleaned URL, and it sets its own
+ * shorter limits (250 ms).
  */
 export function createDatabasePool(config: DatabasePoolConfig): Pool {
   return open(
@@ -31,6 +32,36 @@ export function createDatabasePool(config: DatabasePoolConfig): Pool {
       connectionTimeoutMillis: config.databaseConnectTimeoutMs,
       statement_timeout: config.databaseStatementTimeoutMs,
       query_timeout: config.databaseStatementTimeoutMs + QUERY_TIMEOUT_GRACE_MS,
+    }),
+  );
+}
+
+/** Reads that only telemetry needs. They must cost a request next to nothing. */
+export const TELEMETRY_LIMITS = {
+  connections: 2,
+  acquireMs: 75,
+  statementMs: 100,
+  queryGraceMs: 20,
+} as const;
+
+/**
+ * A pool for telemetry reads, apart from the pool for requests, so that neither can use up
+ * the connections of the other. It opens a connection only when one is needed. A deployment
+ * with tighter limits than these keeps them.
+ */
+export function createTelemetryPool(config: DatabasePoolConfig): Pool {
+  const statementMs = Math.min(TELEMETRY_LIMITS.statementMs, config.databaseStatementTimeoutMs);
+  return open(
+    new BoundedPool({
+      Client: BoundedClient,
+      connectionString: withoutTimeouts(config.databaseUrl),
+      max: TELEMETRY_LIMITS.connections,
+      connectionTimeoutMillis: Math.min(
+        TELEMETRY_LIMITS.acquireMs,
+        config.databaseConnectTimeoutMs,
+      ),
+      statement_timeout: statementMs,
+      query_timeout: statementMs + TELEMETRY_LIMITS.queryGraceMs,
     }),
   );
 }

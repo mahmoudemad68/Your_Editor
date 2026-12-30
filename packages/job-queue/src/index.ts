@@ -8,6 +8,7 @@ export {
   LockLostError,
   PermanentJobError,
 } from "./application/job-errors.js";
+export { jobEnvelope, receivedEnvelope, traceEnqueue } from "./application/job-envelope.js";
 export type { IsolatedHandler, JobSupervisor } from "./application/job-supervisor.js";
 export {
   MEDIA_INSPECT_BACKOFF_MS,
@@ -21,6 +22,7 @@ export {
 export {
   cancelJob,
   enqueueJob,
+  inStoredTrace,
   runNextJob,
   type JobLifecycleEvent,
   type RunJobDeps,

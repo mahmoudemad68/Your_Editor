@@ -6,6 +6,7 @@ export {
   parseApiConfig,
   parseMediaWorkerConfig,
   parseRenderWorkerConfig,
+  parseTelemetryConfig,
   parseWebConfig,
 } from "./config.js";
 export type {
@@ -14,6 +15,7 @@ export type {
   EnvSource,
   ObjectStorageConfig,
   StorageWorkerConfig,
+  TelemetryConfig,
   WebConfig,
 } from "./config.js";
 export { keepProcessAlive, processReadyFilePath } from "./lifecycle.js";
@@ -29,7 +31,37 @@ export {
 export type { LoggedJob } from "./correlation.js";
 export { createServiceLogger, logWithCorrelation } from "./logger.js";
 export type { JsonLogger } from "./logger.js";
-export { startNoopTracing } from "./tracing.js";
+export { startTelemetry, stopTelemetry } from "./start-telemetry.js";
+export {
+  acceptTraceContext,
+  acceptTraceParent,
+  currentTraceContext,
+  withTraceContext,
+} from "./trace-context.js";
+export type { TraceContext } from "./trace-context.js";
+export {
+  boundedLabel,
+  countError,
+  errorType,
+  observeQueues,
+  openSpan,
+  recordAgentRunUsage,
+  recordError,
+  recordHttpRequest,
+  recordJobDuration,
+  recordJobTransition,
+  recordModelCall,
+  recordRenderDuration,
+  withSpan,
+} from "./telemetry.js";
+export type {
+  ActiveSpan,
+  JobOutcome,
+  JobState,
+  OpenSpan,
+  QueueSample,
+  SpanAttributes,
+} from "./telemetry.js";
 export { WORKER_HEALTH_PORT, startHealthServer } from "./health-server.js";
 
 export class AppError extends Error {

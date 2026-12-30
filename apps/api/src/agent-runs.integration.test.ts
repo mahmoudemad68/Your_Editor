@@ -11,6 +11,7 @@ import {
   AgentError,
   PostgresAgentRuns,
   newAgentId,
+  readRenderTraceParents,
   runInfrastructure,
   consumeAgentRuns,
   publishAgentRun,
@@ -1051,6 +1052,42 @@ test(
                   assert.equal(cancelled, 1);
                 },
               );
+            await loopTest.test(
+              "US-608 the trace of a run is found by its actor and only while its render waits for admission",
+              async () => {
+                const f = await fixture(),
+                  deps = await compose(f),
+                  run = await enable(f, deps.model),
+                  trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                  read = (actor: string = owner, project: string = f.project) =>
+                    readRenderTraceParents(pool, actor, project),
+                  seen: (readonly string[])[] = [];
+                await pool.query("UPDATE agent_runs SET trace_parent=$2 WHERE id=$1", [
+                  run.id,
+                  trace,
+                ]);
+                assert.deepEqual(await read(), []);
+                const render: AgentRenderPort = {
+                  ...deps.render,
+                  async start(input, signal) {
+                    seen.push(await read(), await read(viewer), await read(owner, newAgentId()));
+                    return deps.render.start(input, signal);
+                  },
+                  async inspect(project, id, signal) {
+                    seen.push(await read());
+                    return deps.render.inspect(project, id, signal);
+                  },
+                };
+                await runControlledAgentLoop(
+                  { ...deps, render },
+                  run.id,
+                  new AbortController().signal,
+                );
+                assert.equal((await runs.get(owner, f.project, run.id)).state, "Completed");
+                assert.deepEqual(seen, [[trace], [], [], []]);
+                assert.deepEqual(await read(), []);
+              },
+            );
             await loopTest.test(
               "queue completion, duplicate delivery, two durable edits, old admission and v1.1 receipts",
               async () => {

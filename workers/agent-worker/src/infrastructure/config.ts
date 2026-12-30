@@ -1,5 +1,11 @@
-import { parseAgentWorkerConfig, type AgentWorkerConfig, type EnvSource } from "@editagent/shared";
-import { ConfigurationError } from "@editagent/shared";
+import {
+  ConfigurationError,
+  parseAgentWorkerConfig,
+  parseTelemetryConfig,
+  type AgentWorkerConfig,
+  type EnvSource,
+  type TelemetryConfig,
+} from "@editagent/shared";
 import {
   AGENT_RENDER_BUDGET_MS,
   checkedRenderBudget,
@@ -12,6 +18,11 @@ export { ConfigurationError } from "@editagent/shared";
 /** Process boundary for agent-worker configuration. Reads the environment once. */
 export function loadAgentWorkerConfig(env: EnvSource = process.env): AgentWorkerConfig {
   return parseAgentWorkerConfig(env);
+}
+
+/** Optional tracing and metrics. Everything stays off until an endpoint or a port is set. */
+export function loadTelemetryConfig(env: EnvSource = process.env): TelemetryConfig {
+  return parseTelemetryConfig("agent-worker", env);
 }
 /** Only the separately invoked isolated runner calls this loader. Normal main
  * never selects a planner from these flags. Keys/provider URLs are not read. */

@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { createUuidV7, JobAttempt, type JobEnvelope, jobId, mediaAssetId } from "@editagent/domain";
@@ -19,6 +18,7 @@ import { BullMqJobQueue } from "./bullmq-job-queue.js";
 import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const handlerModule = path.join(__dirname, "../handlers/sample-handlers.js");
 
@@ -53,33 +53,6 @@ function clock() {
     current += 1n;
     return current;
   };
-}
-
-async function applyJobMigration(pool: Pool): Promise<void> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      id text PRIMARY KEY,
-      applied_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-  const file = "0005_jobs.sql";
-  const existing = await pool.query("SELECT id FROM schema_migrations WHERE id = $1", [file]);
-  if ((existing.rowCount ?? 0) > 0) {
-    return;
-  }
-  const sql = await readFile(path.join(repoRoot, "apps/api/migrations", file), "utf8");
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(sql);
-    await client.query("INSERT INTO schema_migrations (id) VALUES ($1)", [file]);
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
 }
 
 function subject(media: string) {
@@ -137,7 +110,7 @@ test("queue contracts hold on Redis and Postgres", { timeout: 90_000 }, async ()
   const supervisor = new ChildProcessJobSupervisor();
   const deps = { jobs, queue, now, newAttemptId: newId, supervisor };
   try {
-    await applyJobMigration(pool);
+    await applyMigrations(pool);
 
     const firstId = newId();
     const enqueued = await enqueueJob(deps, {

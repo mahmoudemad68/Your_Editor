@@ -2,17 +2,27 @@ import { RedisJobEventPublisher } from "@editagent/job-queue";
 import { assertValidationSandbox } from "./infrastructure/media-validator.js";
 import { Pool } from "pg";
 import { BullMqJobQueue, observePostgresPool, postgresAndRedisReady } from "@editagent/job-queue";
-import { createServiceLogger, startHealthServer, startNoopTracing } from "@editagent/shared";
+import {
+  createServiceLogger,
+  recordError,
+  startHealthServer,
+  startTelemetry,
+  stopTelemetry,
+} from "@editagent/shared";
 import { consumeMediaJobs } from "./consume-media-jobs.js";
 import { consumeAnalysis } from "./consume-analysis.js";
-import { jobScratchRoot, loadMediaWorkerConfig } from "./infrastructure/config.js";
+import {
+  jobScratchRoot,
+  loadMediaWorkerConfig,
+  loadTelemetryConfig,
+} from "./infrastructure/config.js";
 import { removeStaleJobScratch } from "./infrastructure/job-resources.js";
 import { mediaAdapterPackage } from "./infrastructure/marker.js";
 
-export function main(): void {
+export async function main(): Promise<void> {
   const config = loadMediaWorkerConfig();
   assertValidationSandbox();
-  startNoopTracing("media-worker");
+  await startTelemetry(loadTelemetryConfig());
   const logger = createServiceLogger("media-worker");
   const pool = new Pool({ connectionString: config.databaseUrl });
   observePostgresPool(pool, () => {
@@ -35,7 +45,8 @@ export function main(): void {
     logger,
     config.mediaInspectQueue,
     shutdown.signal,
-  ).catch(() => {
+  ).catch((error: unknown) => {
+    recordError("media.consumer", error);
     logger.error({ errorCode: "consumer_stopped" }, "service.consumer.stopped");
   });
   const analyzing = consumeAnalysis(
@@ -45,7 +56,8 @@ export function main(): void {
     shutdown.signal,
     config.analysis,
     config.ffmpegPath,
-  ).catch(() => {
+  ).catch((error: unknown) => {
+    recordError("analysis.consumer", error);
     logger.error({ errorCode: "analysis_consumer_stopped" }, "service.analysis.stopped");
   });
   const stop = async () => {
@@ -57,6 +69,7 @@ export function main(): void {
     await consuming;
     await analyzing;
     await pool.end();
+    await stopTelemetry();
   };
   process.once("SIGTERM", () => {
     void stop();
@@ -67,11 +80,9 @@ export function main(): void {
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (error: unknown) {
+  main().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`${message}\n`);
     process.exit(1);
-  }
+  });
 }

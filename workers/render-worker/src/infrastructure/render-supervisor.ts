@@ -1,5 +1,5 @@
 import { compositionTiming } from "@editagent/composition";
-import { createServiceLogger } from "@editagent/shared";
+import { createServiceLogger, recordRenderDuration } from "@editagent/shared";
 import { isRenderOutputFailure, type JobEnvelope } from "@editagent/domain";
 import {
   PermanentJobError,
@@ -8,7 +8,16 @@ import {
   type IsolatedHandler,
 } from "@editagent/job-queue";
 import type { IRenderStrategy, RenderArtifact } from "../application/ports.js";
+import { renderEngine } from "../application/strategy-selection.js";
 import { parseRenderInput, progressPercentage } from "./contract.js";
+/** The strategy label of the duration metric. An input that no strategy accepts has none. */
+function engineOf(input: ReturnType<typeof parseRenderInput>): string {
+  try {
+    return renderEngine(input);
+  } catch {
+    return "none";
+  }
+}
 export class RenderJobSupervisor implements JobSupervisor {
   constructor(
     private strategy: IRenderStrategy,
@@ -46,6 +55,8 @@ export class RenderJobSupervisor implements JobSupervisor {
     let value = 0;
     let chain = Promise.resolve();
     let artifact: RenderArtifact | undefined;
+    const measure = (outcome: "completed" | "cancelled" | "failed") =>
+      recordRenderDuration(engineOf(input), outcome, (Date.now() - started) / 1000);
     try {
       await this.onProgress(envelope.jobId, 0, envelope.attempt);
       artifact = await this.strategy.render(
@@ -68,6 +79,7 @@ export class RenderJobSupervisor implements JobSupervisor {
       abort.signal.throwIfAborted();
       await this.onProgress(envelope.jobId, 100, envelope.attempt);
       abort.signal.throwIfAborted();
+      measure("completed");
       logger.info(
         {
           ...context,
@@ -80,6 +92,7 @@ export class RenderJobSupervisor implements JobSupervisor {
         "render.finished",
       );
     } catch (error) {
+      measure(abort.signal.aborted ? "cancelled" : "failed");
       if (artifact && abort.signal.aborted) {
         try {
           await this.strategy.discard(artifact);

@@ -9,6 +9,7 @@ import {
   JobAttempt,
   type JobEnvelope,
   type JobFailure,
+  type JobId,
   type JobQueue,
   type JobReceipt,
   type JobRepository,
@@ -16,8 +17,22 @@ import {
   type ReservedJob,
   jobId,
 } from "@editagent/domain";
-import { acceptCorrelationId } from "@editagent/shared";
+import {
+  acceptCorrelationId,
+  acceptTraceContext,
+  acceptTraceParent,
+  countError,
+  recordError,
+  recordJobDuration,
+  recordJobTransition,
+  withSpan,
+  withTraceContext,
+  type ActiveSpan,
+  type JobOutcome,
+  type JobState,
+} from "@editagent/shared";
 
+import { jobAttributes } from "./job-envelope.js";
 import {
   IdempotencyConflictError,
   InvalidJobEnvelopeError,
@@ -117,6 +132,7 @@ export async function cancelJob(deps: RunJobDeps, id: string): Promise<void> {
   }
   const cancelled = job.cancel(deps.now());
   await deps.jobs.save(cancelled);
+  recordJobTransition(job.jobType ?? "unknown", "cancelled");
   await publishState(deps, id);
   if (job.queueName) {
     await deps.queue.discardQueued(id, job.queueName);
@@ -133,6 +149,7 @@ export async function runNextJob(
     reserved = await deps.queue.reserve(queueName);
   } catch (error) {
     if (error instanceof InvalidJobEnvelopeError) {
+      recordError("job.envelope", error);
       await persistInvalidEnvelope(deps, error.jobId);
       return "done";
     }
@@ -141,12 +158,30 @@ export async function runNextJob(
   if (!reserved) {
     return "idle";
   }
+  const { envelope } = reserved;
+  return withSpan(
+    `process ${envelope.jobType}`,
+    {
+      kind: "consumer",
+      parent: acceptTraceContext(envelope.traceContext),
+      attributes: { ...jobAttributes(envelope), "job.attempt": envelope.attempt },
+    },
+    (span) => settleReservedJob(deps, reserved, handler, span),
+  );
+}
+
+async function settleReservedJob(
+  deps: RunJobDeps,
+  reserved: ReservedJob,
+  handler: IsolatedHandler,
+  span: ActiveSpan,
+): Promise<"done"> {
   const controller = new AbortController();
   deps.queue.whenLockLost(reserved.receipt, () => {
     controller.abort(new LockLostError());
   });
   try {
-    return await runReservedJob(deps, reserved, handler, controller);
+    return await runReservedJob(deps, reserved, handler, controller, span);
   } catch (error) {
     if (!(error instanceof JobWriteFencedError)) throw error;
     // Stop at the failed write. Never append an attempt or run a handler from
@@ -167,6 +202,7 @@ async function runReservedJob(
   reserved: ReservedJob,
   handler: IsolatedHandler,
   controller: AbortController,
+  span: ActiveSpan,
 ): Promise<"done"> {
   if (controller.signal.aborted) {
     return "done";
@@ -227,6 +263,15 @@ async function runReservedJob(
   if (controller.signal.aborted) {
     return "done";
   }
+  const handlerStarted = performance.now();
+  const measure = (outcome: JobOutcome): void => {
+    span.set({ "job.outcome": outcome });
+    recordJobDuration(
+      reserved.envelope.jobType,
+      outcome,
+      (performance.now() - handlerStarted) / 1000,
+    );
+  };
   let handlerFinished = false;
   const timeout = setTimeout(() => {
     if (!handlerFinished) {
@@ -257,7 +302,12 @@ async function runReservedJob(
       throw controller.signal.reason;
     }
   } catch (error) {
-    await settleFailure(deps, started, attempt, reserved.receipt, reserved.envelope, error);
+    if (!isCancelled(error)) {
+      recordError("job", error, reserved.envelope.jobType);
+    }
+    measure(
+      await settleFailure(deps, started, attempt, reserved.receipt, reserved.envelope, error),
+    );
     return "done";
   } finally {
     handlerFinished = true;
@@ -270,6 +320,7 @@ async function runReservedJob(
   // is reconciled by the next reservation.
   await flushProgress(deps, started.id);
   const committed = await commitCompletion(deps, started, attempt, reserved.receipt, controller);
+  measure(committed === "committed" ? "finished" : "abandoned");
   if (committed === "committed") {
     await emitLifecycle(deps, "job.finished", reserved.envelope);
   }
@@ -324,7 +375,7 @@ async function republishQueued(
   ) {
     throw new IdempotencyConflictError();
   }
-  await deps.queue.enqueue({
+  const command = {
     id: stored.id,
     queueName: stored.queueName,
     jobType: stored.jobType,
@@ -334,7 +385,18 @@ async function republishQueued(
     timeoutMs: stored.timeoutMs,
     maxAttempts: stored.maxAttempts,
     backoffBaseMs: input.backoffBaseMs,
-  });
+  };
+  await inStoredTrace(deps.jobs, stored.id, () => deps.queue.enqueue(command));
+}
+
+/** Publishes a stored job inside the trace that created it. A failed lookup only costs the link. */
+export async function inStoredTrace<T>(
+  jobs: Pick<JobRepository, "findTraceParent">,
+  id: JobId,
+  publish: () => Promise<T>,
+): Promise<T> {
+  const stored = await jobs.findTraceParent?.(id).catch(() => null);
+  return withTraceContext(acceptTraceParent(stored), publish);
 }
 
 function sameStoredWork(
@@ -405,6 +467,7 @@ async function persistInvalidEnvelope(deps: RunJobDeps, id: string): Promise<voi
   const failedAt = running === current ? at : deps.now();
   const failed = running.fail(failedAt, reason);
   await deps.jobs.save(failed);
+  recordJobTransition(failed.jobType ?? "unknown", "failed");
   await publishState(deps, failed.id);
   await deps.jobs.appendAttempt(
     JobAttempt.start(deps.newAttemptId(), failed.id, failed.attemptCount, failedAt).finish(
@@ -432,6 +495,7 @@ async function recoverAbandonedRun(
   if (current.status !== "Running") {
     return current;
   }
+  countError("job.worker_lost", { code: "worker_failed" }, envelope.jobType);
   const at = deps.now();
   const attempts = await deps.jobs.listAttempts(current.id);
   const open = [...attempts].reverse().find((attempt) => attempt.finishedAt == null);
@@ -468,9 +532,9 @@ async function settleFailure(
   receipt: JobReceipt,
   envelope: JobEnvelope,
   error: unknown,
-): Promise<void> {
+): Promise<JobOutcome> {
   if (error instanceof LockLostError || error instanceof JobExecutionUnconfirmedError) {
-    return;
+    return "abandoned";
   }
   await flushProgress(deps, started.id);
   const at = deps.now();
@@ -483,7 +547,7 @@ async function settleFailure(
     } catch {
       // Cancellation already committed; a lost transport receipt is reconciled after Redis recovers.
     }
-    return;
+    return "cancelled";
   }
   const reason = error instanceof Error ? error.message : "job failed";
   const permanent = error instanceof PermanentJobError;
@@ -493,7 +557,7 @@ async function settleFailure(
     await deps.jobs.appendAttempt(attempt.finish("Retrying", at, reason));
     await emitLifecycle(deps, "job.retrying", envelope);
     await acknowledgeFailure(deps, receipt, { reason, transient: true });
-    return;
+    return "retrying";
   }
   const failed = started.fail(at, reason);
   await deps.jobs.save(failed);
@@ -506,6 +570,7 @@ async function settleFailure(
   });
   await emitLifecycle(deps, "job.failed", envelope);
   await acknowledgeFailure(deps, receipt, { reason, transient: false });
+  return "failed";
 }
 
 async function acknowledgeFailure(
@@ -633,6 +698,7 @@ async function emitLifecycle(
   message: JobLifecycleEvent["message"],
   envelope: Pick<JobEnvelope, "jobId" | "jobType" | "payload" | "subject">,
 ): Promise<void> {
+  recordJobTransition(envelope.jobType, message.slice("job.".length) as JobState);
   await publishState(deps, envelope.jobId);
   if (deps.onLifecycle === undefined) {
     return;

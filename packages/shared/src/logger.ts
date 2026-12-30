@@ -10,6 +10,7 @@ export type JsonLogger = Logger;
 const LOG_FIELDS = new Set([
   "service",
   "correlationId",
+  "requestId",
   "traceId",
   "jobId",
   "jobType",

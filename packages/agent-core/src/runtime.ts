@@ -1,5 +1,6 @@
 import { instant, projectId, jobId, type JobQueue } from "@editagent/domain";
-import { enqueueJob, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
+import { enqueueJob, inStoredTrace, PostgresJobRepository, runNextJob } from "@editagent/job-queue";
+import { acceptTraceParent, recordAgentRunUsage, withTraceContext } from "@editagent/shared";
 import {
   type MemoryDeviation,
   type RunToolGuard,
@@ -134,8 +135,12 @@ export async function publishAgentRun(
   id: string,
 ): Promise<void> {
   const row = (
-    await runs.pool.query<{ project_id: string; correlation_id: string }>(
-      "SELECT project_id,correlation_id FROM agent_runs WHERE id=$1 AND state NOT IN ('Completed','Failed','Cancelled')",
+    await runs.pool.query<{
+      project_id: string;
+      correlation_id: string;
+      trace_parent: string | null;
+    }>(
+      "SELECT project_id,correlation_id,trace_parent FROM agent_runs WHERE id=$1 AND state NOT IN ('Completed','Failed','Cancelled')",
       [id],
     )
   ).rows[0];
@@ -154,23 +159,22 @@ export async function publishAgentRun(
     maxAttempts: 3,
     backoffBaseMs: 400,
   };
-  await enqueueJob(
-    {
-      jobs,
-      queue,
-      now: () => instant(BigInt(Date.now())),
-      newAttemptId: newAgentId,
-      supervisor: {
-        async run() {
-          throw new AgentError("invalid_input");
-        },
+  const deps = {
+    jobs,
+    queue,
+    now: () => instant(BigInt(Date.now())),
+    newAttemptId: newAgentId,
+    supervisor: {
+      async run() {
+        throw new AgentError("invalid_input");
       },
     },
-    input,
-  );
+  };
+  // The request that admitted the run is long over. Its trace is continued from the run row.
+  await withTraceContext(acceptTraceParent(row.trace_parent), () => enqueueJob(deps, input));
   const stored = await jobs.findById(jobId(id));
   if (stored?.status === "Running" || stored?.status === "Retrying")
-    await queue.enqueue({ ...input, id: jobId(id) });
+    await inStoredTrace(jobs, jobId(id), () => queue.enqueue({ ...input, id: jobId(id) }));
 }
 export async function consumeAgentRuns(
   runs: PostgresAgentRuns,
@@ -192,6 +196,15 @@ export async function consumeControlledAgentRuns(
 ): Promise<void> {
   runs.requireControlledReplay();
   return consumeRuns(runs, queue, signal, onError, driver, concurrency);
+}
+/** Observational: a failed read costs one sample and never the run. */
+async function recordFinishedRun(runs: PostgresAgentRuns, id: string): Promise<void> {
+  try {
+    const usage = await runs.finishedUsage(id);
+    if (usage) recordAgentRunUsage(usage);
+  } catch {
+    /* The ledger still has the receipts. */
+  }
 }
 /** One publisher and `concurrency` deliveries side by side. A run can wait 15 minutes for its
  * render, and the 120-second deadline of a queued run passes meanwhile. */
@@ -236,6 +249,7 @@ async function consumeRuns(
               if (jobSignal.aborted) throw jobSignal.reason;
               throw new Error("agent_runtime_failed");
             }
+            await recordFinishedRun(runs, envelope.jobId);
           },
         },
       },

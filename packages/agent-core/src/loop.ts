@@ -15,6 +15,7 @@ import {
   type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
 import { hasVisibleText } from "@editagent/domain";
+import { withSpan } from "@editagent/shared";
 import {
   editPlanJsonSchema,
   editPlanV1_2JsonSchema,
@@ -493,7 +494,27 @@ export async function runControlledAgentLoop(
         rejection: unknown = null,
         validated: unknown = null;
       try {
-        reply = await boundedOperation(() => deps.model[mode](request, signal), signal);
+        reply = await withSpan(
+          "model call",
+          {
+            kind: "client",
+            attributes: {
+              "gen_ai.provider.name": deps.model.capabilities.provider,
+              "gen_ai.request.model": deps.model.capabilities.modelId,
+              "agent.run.id": id,
+              "agent.model.call.id": audit.callId,
+              "agent.model.mode": mode,
+            },
+          },
+          async (span) => {
+            const answer = await boundedOperation(() => deps.model[mode](request, signal), signal);
+            span.set({
+              "gen_ai.usage.input_tokens": answer.receipt?.usage?.inputTokens ?? 0,
+              "gen_ai.usage.output_tokens": answer.receipt?.usage?.outputTokens ?? 0,
+            });
+            return answer;
+          },
+        );
         claimed = reply.receipt;
       } catch (e) {
         const error = e instanceof ProviderError ? e : new ProviderError("transport_unknown");
