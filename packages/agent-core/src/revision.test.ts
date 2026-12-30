@@ -65,7 +65,12 @@ import {
   type SpokenRecord,
   type World,
 } from "./fixtures/loop-world.test.js";
-import { kitchenSpeech, longSpeech } from "./fixtures/captured-speech.test.js";
+import {
+  heightSpeech,
+  kitchenSpeech,
+  longSpeech,
+  pausedSpeech,
+} from "./fixtures/captured-speech.test.js";
 import {
   others,
   pieces,
@@ -1320,24 +1325,82 @@ test("QA-215R3-1: transcript records are joined to words before the search", asy
         JSON.stringify(texts),
       );
   });
-  await t.test("a pause of 0.7 seconds or another record divides", () => {
-    const after = (...pauses: number[]) => {
-      const texts = pauses.length > 1 ? [" 3", ".", "5"] : [" 3", ".5"];
-      let at = 0;
-      return found(
-        texts.map((text, n) => {
-          const start = at + (n ? pauses[n - 1]! : 0);
-          at = start + 200_000;
-          return [text, start, at];
-        }),
-      );
-    };
-    assert.deepEqual(after(699_999), [["3.5 0-1"]]);
-    assert.deepEqual(after(700_000), [["3 0-0"], ["0.5 0-0"]]);
-    assert.deepEqual(after(699_999, 699_999), [["3.5 0-2"]]);
-    assert.deepEqual(after(0, 700_000), [["3 0-0"], ["5 0-0"]]);
-    assert.deepEqual(after(700_000, 0), [["3 0-0"], [], ["5 0-0"]]);
-    assert.deepEqual(found(records(["2 uh|,500"], true)), [["2 0-0", "uh 1-1", "500 2-2"]]);
+  await t.test(
+    "a pause of 0.7 seconds divides words and lists, and another record divides all",
+    () => {
+      /** "3~.5" is "3" and ".5" with a pause of this length between them. */
+      const after = (sentence: string, spaced: boolean, pauseUs: number) => {
+        const pauses = new Set<number>(),
+          texts = sentence.split(" ").flatMap((word) =>
+            word.split(/(?=[|~])/).map((part) => {
+              return { part, begins: !/^[|~]/.test(part) };
+            }),
+          );
+        texts.forEach(({ part }, n) => part.startsWith("~") && pauses.add(n));
+        let at = 0;
+        return found(
+          texts.map(({ part, begins }, n): SpokenRecord => {
+            const start = at + (pauses.has(n) ? pauseUs : 40_000);
+            at = start + 200_000;
+            return [(spaced && begins ? " " : "") + part.replace(/^[|~]/, ""), start, at];
+          }),
+        ).map((sentence) => sentence.join(","));
+      };
+      // The rest of a number is the rest of it after any pause, in both shapes.
+      for (const [sentence, ...words] of [
+        ["so 3~.5", "so 0-0,3.5 1-2"],
+        ["so 3~.5~%", "so 0-0,3.5 1-3"],
+        ["so $2~,500 now", "so 0-0,2,500 1-2,now 3-3"],
+        ["so 1~,000~,000", "so 0-0,1,000,000 1-3"],
+        ["so 5~:30", "so 0-0,5:30 1-2"],
+        ["so 5~-10", "so 0-0,5-10 1-2"],
+        ["so ٢~٬٥٠٠", "so 0-0,2,500 1-2"],
+        ["so ٣~٫٥~٪", "so 0-0,3.5 1-3"],
+        // Nothing shows that these go on, so a pause ends the sentence as before.
+        ["so ab~cd", "so 0-0,ab 1-1", "cd 0-0"],
+        ["so 2~500", "so 0-0,2 1-1", "500 0-0"],
+        ["so 2,~500", "so 0-0,2 1-1", "500 0-0"],
+        ["so o~'clock", "so 0-0,o 1-1", "clock 0-0"],
+      ] as const)
+        for (const spaced of [true, false])
+          for (const pause of [700_000, 1_850_000, 60_000_000])
+            assert.deepEqual(
+              after(sentence, spaced, pause),
+              words,
+              `${sentence} ${spaced} ${pause}`,
+            );
+      // A sign of its own is punctuation or a part of the number, and only the spaces tell.
+      for (const [sentence, joined, first, second] of [
+        ["so 2|,~500", "so 0-0,2,500 1-3", "so 0-0,2 1-1", "500 0-0"],
+        ["so 3|.~5", "so 0-0,3.5 1-3", "so 0-0,3 1-1", "5 0-0"],
+        ["so 6~'2", "so 0-0,6'2 1-2", "so 0-0,6 1-1", "2 0-0"],
+        ["so $~2", "so 0-0,2 1-2", "so 0-0", "2 0-0"],
+      ] as const) {
+        assert.deepEqual(after(sentence, true, 700_000), [joined], sentence);
+        assert.deepEqual(after(sentence, false, 700_000), [first, second], sentence);
+        assert.deepEqual(after(sentence, false, 699_999), [joined], sentence);
+      }
+      assert.deepEqual(after("an o~'clock", true, 699_999), ["an 0-0,o'clock 1-2"]);
+      assert.deepEqual(found(records(["2 uh|,500"], true)), [["2 0-0", "uh 1-1", "500 2-2"]]);
+    },
+  );
+  await t.test("the feet and inches of a height are one word", () => {
+    for (const spaced of [true, false])
+      for (const [sentence, ...words] of [
+        ["is 6|'2 tall", "is 0-0", "6'2 1-2", "tall 3-3"],
+        [`is 6|'2"|, tall`, "is 0-0", "6'2 1-2", "tall 4-4"],
+        [`is 6|'2|" tall`, "is 0-0", "6'2 1-3", "tall 4-4"],
+        [`is 6|'|2|" tall`, "is 0-0", "6'2 1-4", "tall 5-5"],
+        ["is 6|′2″ tall", "is 0-0", "6'2 1-2", "tall 3-3"],
+        ["is 6|’2|″ tall", "is 0-0", "6'2 1-3", "tall 4-4"],
+        ["is ٦|′٢″ tall", "is 0-0", "6'2 1-2", "tall 3-3"],
+        [`is 6'2" tall`, "is 0-0", "6'2 1-1", "tall 2-2"],
+        // A quotation after a number is no part of it.
+        [`in 5 "10 loaves" here`, ..."in 0-0,5 1-1,10 2-2,loaves 3-3,here 4-4".split(",")],
+        [`in 5 '10' here`, ..."in 0-0,5 1-1,10 2-2,here 3-3".split(",")],
+      ] as const)
+        assert.deepEqual(found(records([sentence], spaced)).flat(), words, sentence);
+    assert.deepEqual(searchTokens(`6'2" 6′2″ 6’2” 6'2'' ٦′٢″`), Array(5).fill("6'2"));
   });
   await t.test(
     "quotation marks are told from an apostrophe by the space or the second mark",
@@ -1360,6 +1423,8 @@ test("QA-215R3-1: a piece of a number is never cut, and the whole number is", as
     ["5:30", "5:30", ["30", "5"], "We met at 5|:30 in the morning."],
     ["12/05/2024", "12/05/2024", ["12", "2024"], "It was 12|/05|/2024 in Cairo."],
     ["o'clock", "o'clock", ["clock"], "He came at five o|'clock."],
+    [`6'2"`, "6'2", ["2", "6", "62"], `The player is 6|'2", and fast.`],
+    ["6′2″", "6'2", ["2", "6"], "The player is 6|′|2|″ and fast."],
     ["O'Brien", "O’Brien", ["Brien"], "Then O|’|Brien came."],
     ["2,500 جنيه", "2,500 جنيه", ["500 جنيه", "٥٠٠"], "دفعنا 2|,500 جنيه للفرن."],
     ["2,500", "٢٬٥٠٠", ["٥٠٠", "2"], "دفعنا ٢|٬٥٠٠ جنيه للفرن."],
@@ -1524,6 +1589,15 @@ test("QA-215R3-2: a range of numbers is one word", async (t) => {
 });
 
 test("QA-215R3-1: requests about recorded speech, as the recognizer wrote it", async (t) => {
+  for (const [spoken, phrase, first, last, said] of [
+    [pausedSpeech, "$2,500", 7, 13, "2,500"],
+    [pausedSpeech, "2,500", 7, 13, "2,500"],
+    [heightSpeech, `6'2"`, 7, 14, "6'2"],
+    [heightSpeech, "6’2", 7, 14, "6'2"],
+  ] as const)
+    await t.test(phrase, async () =>
+      assertRecordsCut(await removingFrom(spoken, phrase), spoken, [[first, last]], [said]),
+    );
   for (const [phrase, first, last, said] of [
     ["$2,500", 7, 13, "2,500"],
     ["2,500", 7, 13, "2,500"],
@@ -1548,6 +1622,10 @@ test("QA-215R3-1: requests about recorded speech, as the recognizer wrote it", a
     ...["2 million", "5 million", "10 hours", "5 hours"].map(
       (phrase) => [longSpeech, phrase, "topic_not_found"] as const,
     ),
+    ...["500", "$500", "2", "$2"].map(
+      (phrase) => [pausedSpeech, phrase, "topic_not_found"] as const,
+    ),
+    ...["2", "6"].map((phrase) => [heightSpeech, phrase, "topic_not_found"] as const),
     // Found, but in a sentence of 21 seconds without an end.
     [longSpeech, "2.5 million", "passage_unclear"],
     [longSpeech, "5-10 hours", "passage_unclear"],

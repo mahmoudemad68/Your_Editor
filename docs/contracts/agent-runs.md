@@ -9,8 +9,8 @@ US-301/302/304/305 and CP1 remain separate dependencies. CP2 remains NOT_MET.
 
 `POST /projects/{projectId}/agent-runs` accepts only an `idempotencyKey` (16–96
 ASCII letters, digits, hyphens or underscores) and optionally BOTH `timelineId`
-and `stateSha256`. With both of them it also accepts a `revision`, described below. No
-other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
+and `stateSha256`. With both of them it also accepts either a `revision` or a target, described
+below. No other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
 Foreign and nonexistent resources produce the same 404. Cookie mutation requests
 retain the existing CSRF guard. Authentication uses the existing session boundary:
 an access token is refused once its session signs out.
@@ -23,7 +23,8 @@ from a changed timeline. Snapshots remain private database data.
 
 `revision` is `{ request, creativity }` (US-415): one change to the current video in 1 to 1,000
 characters, and the [creativity level](../security/agent-security-model.md#creativity-level).
-The server sets every other part of the configuration.
+The server sets every other part of the configuration. A request without
+[visible text](creative-memory.md#hidden-characters) is 400, and any other is stored as it was written.
 
 - A server without a planner answers 503 with the code `PLANNER_NOT_CONFIGURED` and stores
   nothing. Production has no planner, so this is its answer today. Membership is checked first, so
@@ -33,6 +34,42 @@ The server sets every other part of the configuration.
   person stays.
 - An idempotency key stands for its request text and level too. The same key with another
   request is 409.
+
+A target is `targetPlatform` and `targetDurationUs`: what the finished short-form video has to be. The
+creator sets it in fields. Every short-form run needs both, and they alone set its platform and its
+length: the text of the request is never read for either.
+
+- One field without the other, or with null, is 400 with the code `target_required`, and nothing is
+  stored. A pair without a timeline and a pair next to a `revision` are 400 too.
+- A body without the pair is a valid request for a run that is not short-form. The body does not say what
+  kind of run it is for, so the loop refuses a short-form run without the pair, with the same code and
+  before any model call. See [the required target](agent-planning.md#the-required-target) for the rule.
+- `targetPlatform` is the id of a [platform preset](agent-planning.md#platform-presets), and any other
+  value is 400.
+- `targetDurationUs` is a decimal string of integer microseconds (ADR-008) with whole seconds, from
+  `1000000` to `3600000000`. The unit of a reading is a second, so a fraction is 400 and is never
+  rounded.
+- A length above the cap of the platform is admitted. The run refuses it before any edit, with
+  `duration_above_cap` and both lengths, so there is one place that knows the cap.
+- Whole sentences are selected and hesitations are cut out, so the finished video can be up to 10%
+  shorter or longer than the target. It is never longer than the cap.
+- The pair is stored with the run (migration 0043) and never changes. The key stands for it too: the
+  same key with another pair, or without it, is 409.
+- When a controlled session is opened for the run, it gets the pair from the run. A session of
+  another kind, or one that states another pair, is a conflict. See
+  [the required target](agent-planning.md#the-required-target).
+
+In the web app both values are required fields of one form (`target-fields.tsx`), with the limit of the
+platform, in English and Arabic. The form says that the text of the request sets neither. No platform is
+chosen in advance: a video that is not short-form is a choice of its own in the platform field, so nobody
+sends a request without the two values by accident. A run that was refused for its target, or that left
+stages out, was short-form, and its form does not have that choice. A failed or cancelled run of a timeline
+shows the form beside "Run again", with the values that its refusal states. The composer of the demo
+assistant has it too, and starts with the platform and the length that its sample instruction names. The
+live assistant has no composer until a planner is configured.
+
+A run that is not short-form has no target and is stored, hashed and answered as before. The run view does not repeat the
+target, because its schema is closed and older clients would refuse a new field.
 
 Oversized and unreadable bodies are refused before admission, as described in
 [HTTP request bodies](http-request-bodies.md).
@@ -136,6 +173,9 @@ SHA-256 and stable receipt. Confirmed results record output hash, measured durat
 actual SDK cost, command receipt and checkpoint. Unconfirmed results explicitly
 have unknown timing/output/cost. No LLM ran, so tokens are null with
 `tokenMeasurement=not_applicable` and `decision=no_llm`, not fabricated zeros.
+The model audit of a short-form reading also has `purpose`, which is `reading` or
+[`warning`](agent-planning.md#restart-before-the-plan). It is missing on every other call and
+on calls from before the field.
 The internal correlation UUID is generated by the server. The request correlation
 is represented only by its SHA-256, preventing arbitrary header text entering audit.
 No raw tool input, complete transcript, prompt, storage key, media, stack or account data is
@@ -172,7 +212,8 @@ The request and the transcript are divided into words by the same rule:
 
 - An apostrophe between two letters or digits is part of the word, straight or curly. "Don" does
   not find "don't", and "its" does not find "it's". Quotation marks around a word are not part of
-  it. Beside an Arabic letter an apostrophe is always a quotation mark.
+  it. Beside an Arabic letter an apostrophe is always a quotation mark. A height such as 6'2" is one
+  word, with straight, curly or prime marks: "2" does not find it. The mark for inches is ignored.
 - A comma, point, colon or slash between two digits is part of the number, and so are the Arabic
   signs ٬ ٫ and ،. "500" does not find "2,500", "5" does not find "3.5", and "30" does not find
   "5:30". Arabic digits and signs equal the Latin ones, so "2,500" finds ٢٬٥٠٠. The number has to
@@ -193,8 +234,11 @@ summary names the whole number:
 - Without a space they are joined only where a sign of the rule stands between two digits, or an
   apostrophe between two letters that are not Arabic. The sign begins the next record or is a record
   of its own. After a sign at the end of a record a new word begins, as in "2." and "500".
-- A pause of 0.7 seconds or more divides them. A number said with such a pause inside it is then
-  two words: "500" can find the ",500" of "$2,500", and a request for "$2,500" is refused.
+- A pause of 0.7 seconds or more divides letters, but not a number: "$2", a pause and ",500" are
+  still "2,500", however long the pause is. "500" does not find it, and a cut for "$2,500" includes
+  the pause. In a transcript without any spaces this holds for a record that begins with a sign and
+  a digit, or with a percent sign. A sign in a record of its own, such as the "," of "2", "," and
+  "500", and the apostrophe of a height can be punctuation there, so such a pause divides them.
 - The cut keeps the times of the transcript: the start of the first record and the end of the last
   one of the sentence. When an earlier split goes through the sentence, also between the records of
   one number, the request is refused as `several_clips`.

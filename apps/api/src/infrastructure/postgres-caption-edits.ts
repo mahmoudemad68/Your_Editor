@@ -172,14 +172,19 @@ export class PostgresCaptionEdits implements CaptionEditPort {
     // replays this execution. Only a committed matching receipt can be replayed.
     let proposal;
     try {
-      proposal = await this.tools().executeWithIdentity(execution, {
-        name: `editing.${request.operation}`,
-        version: "1.0.0",
-        callerId: actor,
-        projectId: project,
-        resource: { kind: "timeline", id: timeline },
-        input: request.input,
-      });
+      // A person makes this edit, so no agent run and no creativity level is behind it.
+      proposal = await this.tools().executeWithIdentity(
+        execution,
+        {
+          name: `editing.${request.operation}`,
+          version: "1.0.0",
+          callerId: actor,
+          projectId: project,
+          resource: { kind: "timeline", id: timeline },
+          input: request.input,
+        },
+        "no_run",
+      );
     } catch (error) {
       if (isToolStoreFailure(error)) throw new DatabaseUnavailable(error);
       if (error instanceof ToolError) throw new TimelineConflict();

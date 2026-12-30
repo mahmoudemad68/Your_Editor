@@ -59,6 +59,7 @@ export function runReasonText(
   const copy = messagesFor(language).liveRuns,
     { refusal } = run;
   if (refusal?.code === "platform_unsupported") return copy.platformUnsupported;
+  if (refusal?.code === "target_required") return copy.targetRequired;
   if (refusal?.platform && refusal.requestedDurationUs && refusal.maximumDurationUs)
     return copy.durationAboveCap(
       platformName(refusal.platform, language),

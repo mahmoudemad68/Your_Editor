@@ -509,6 +509,14 @@ test("score replies are matched to the units that were asked about, without repa
     validateHighlightScores({ scores: [score(5, "password=hunter2"), score(4)] }, units),
     [score(4), score(5, "[REDACTED]")],
   );
+  // Neither is what a reader of the record cannot see, and the record always has a reason.
+  assert.deepEqual(
+    validateHighlightScores(
+      { scores: [score(4, "Clear.\u{e0061}\u200b"), score(5, "\u{e0061}")] },
+      units,
+    ),
+    [score(4), score(5, "[REDACTED]")],
+  );
   for (const scores of [[score(4)], [score(4), score(4)], [score(4), score(6)]])
     assert.throws(() => validateHighlightScores({ scores }, units), /PLAN_INVALID/);
   assert.ok(HighlightScoresV1Schema.safeParse({ scores: [score(1, "نصيحة واضحة.")] }).success);

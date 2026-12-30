@@ -1,10 +1,10 @@
-/** US-415: how a revision request becomes a run, on a scripted database. The real one is covered by
+/** US-415 and the target of a run: how a request becomes a run, on a scripted database. The real one is covered by
  * `agent-runs.integration.test.ts` in CI. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pool } from "pg";
 import { contentHash } from "@editagent/tool-sdk";
-import type { LoopConfiguration } from "@editagent/schemas";
+import type { LoopConfiguration, RunTarget } from "@editagent/schemas";
 import { PostgresAgentRuns } from "./postgres.js";
 import { createControlledReplayPermit } from "./qualification.js";
 import { revisionConfiguration } from "./revision.js";
@@ -21,6 +21,7 @@ function admission({
   permitted = true,
   role = "editor" as string | null,
   existing = undefined as LoopConfiguration | null | undefined,
+  target = null as RunTarget | null,
 } = {}) {
   const queries: { text: string; values: readonly unknown[] }[] = [];
   const row = {
@@ -42,6 +43,8 @@ function admission({
     runtime_driver: "infrastructure-v1",
     planning_stop_reason: null,
     tool_attempts: 0,
+    target_platform: target?.platform ?? null,
+    target_duration_us: target?.durationUs ?? null,
   };
   const answer = (text: string, values: readonly unknown[]): unknown[] => {
     if (text.includes("project_memberships")) return role ? [{ role }] : [];
@@ -77,6 +80,7 @@ function admission({
   return {
     start: (input: unknown = body, target = project) => runs.start(owner, target, input, "trace"),
     writes: () => queries.filter((q) => /^\s*(INSERT|UPDATE|DELETE)/.test(q.text)),
+    run: () => queries.find((q) => q.text.includes("INSERT INTO agent_runs")),
     committed: () => queries.some((q) => q.text === "COMMIT"),
     session: () => queries.find((q) => q.text.includes("INSERT INTO agent_loop_sessions")),
   };
@@ -144,6 +148,20 @@ test("an idempotency key stands for one request", async () => {
   });
 });
 
+test("an accepted request is stored as it was written, hidden characters included", async () => {
+  // The stored text is the evidence of what was sent. The model gets its visible part.
+  for (const written of [
+    "Louder music\u{e0067}\u{e006f}",
+    "می\u200cخواهم آرام باشد",
+    "\u200f٥٠%",
+  ]) {
+    const a = admission();
+    await a.start({ ...body, revision: { ...revision, request: written } });
+    const { creator } = JSON.parse(a.session()!.values[1] as string) as LoopConfiguration;
+    assert.equal(creator.request, written);
+  }
+});
+
 test("a revision body has exactly its known fields", async () => {
   const { stateSha256: _, ...unversioned } = body;
   for (const input of [
@@ -152,6 +170,10 @@ test("a revision body has exactly its known fields", async () => {
     { ...body, tools: ["editing.delete-range"] },
     { ...body, revision: null },
     { ...body, revision: { ...revision, request: "" } },
+    // Text that shows nothing is no instruction, whatever it is made of.
+    ...["\u200e \u061c", "\u{e0067}\u{e006f}", "\u00ad\u00ad", "\u064e\u0651", "\u3164"].map(
+      (blank) => ({ ...body, revision: { ...revision, request: blank } }),
+    ),
     { ...body, revision: { ...revision, request: "x".repeat(1001) } },
     { ...body, revision: { ...revision, creativity: "unlimited" } },
     { ...body, revision: { ...revision, projectId: id(91) } },
@@ -161,4 +183,95 @@ test("a revision body has exactly its known fields", async () => {
     await assert.rejects(a.start(input), { code: "invalid_input" });
     assert.deepEqual(a.writes(), []);
   }
+});
+
+const target: RunTarget = { platform: "tiktok", durationUs: "45000000" },
+  { revision: _revision, ...editing } = body,
+  asked = { ...editing, targetPlatform: target.platform, targetDurationUs: target.durationUs };
+
+test("QA-PRELLM-R3-2: a run keeps the platform and the length that the creator set", async () => {
+  const a = admission({ target });
+  await a.start(asked);
+  assert.deepEqual(a.run()!.values.slice(-2), ["tiktok", "45000000"]);
+  assert.equal(a.committed(), true);
+  // Without them the run is stored as before.
+  const plain = admission();
+  await plain.start(editing);
+  assert.deepEqual(plain.run()!.values.slice(-2), [null, null]);
+  // A length above the cap is a request that the run answers. The bounds are one second and one hour.
+  for (const targetDurationUs of ["1000000", "61000000", "3600000000"]) {
+    const b = admission();
+    await b.start({ ...asked, targetDurationUs });
+    assert.equal(b.run()!.values.at(-1), targetDurationUs);
+  }
+});
+
+test("QA-PRELLM-R3-2: a target is one supported platform with whole seconds, for a timeline", async () => {
+  const { targetPlatform: _platform, ...noPlatform } = asked,
+    { targetDurationUs: _duration, ...noDuration } = asked,
+    { timelineId: _timeline, ...noTimeline } = asked,
+    { idempotencyKey, targetPlatform, targetDurationUs } = asked;
+  for (const input of [
+    noTimeline,
+    { idempotencyKey, targetPlatform, targetDurationUs },
+    { ...asked, revision },
+    { ...asked, target },
+    // Half of a pair is no short-form request where it cannot be one.
+    { idempotencyKey, targetPlatform },
+    { ...noDuration, revision },
+    ...["TikTok", "vimeo", "", 1, ["tiktok"], "__proto__"].map((x) => ({
+      ...asked,
+      targetPlatform: x,
+    })),
+    ...[
+      "0",
+      "-45000000",
+      "+45000000",
+      "045000000",
+      "45",
+      "45500000",
+      "45000001",
+      "45000000.0",
+      "4.5e7",
+      " 45000000",
+      "45000000\n",
+      "٤٥٠٠٠٠٠٠",
+      "3601000000",
+      "9999000000",
+      "10000000000",
+      "",
+      45_000_000,
+    ].map((x) => ({ ...asked, targetDurationUs: x })),
+  ]) {
+    const a = admission();
+    await assert.rejects(a.start(input), { code: "invalid_input" }, JSON.stringify(input));
+    assert.deepEqual([a.writes(), a.committed()], [[], false]);
+  }
+  // Owner decision 2026-12-30: a short-form run needs both, so half of the pair says which is missing.
+  for (const input of [
+    noPlatform,
+    noDuration,
+    { ...asked, targetPlatform: null },
+    { ...asked, targetDurationUs: null },
+    { ...asked, targetPlatform: null, targetDurationUs: null },
+  ]) {
+    const a = admission();
+    await assert.rejects(a.start(input), { code: "target_required" }, JSON.stringify(input));
+    assert.deepEqual([a.writes(), a.committed()], [[], false]);
+  }
+});
+
+test("QA-PRELLM-R3-2: an idempotency key stands for its target too", async () => {
+  const same = admission({ existing: null, target });
+  assert.equal((await same.start(asked)).id, id(90));
+  assert.deepEqual(same.writes(), []);
+  for (const [stored, input] of [
+    [target, editing],
+    [null, asked],
+    [target, { ...asked, targetPlatform: "reels" }],
+    [target, { ...asked, targetDurationUs: "46000000" }],
+  ] as const)
+    await assert.rejects(admission({ existing: null, target: stored }).start(input), {
+      code: "conflict",
+    });
 });

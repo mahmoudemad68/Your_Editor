@@ -19,6 +19,7 @@ import type {
   LoopConfigurationV1_1,
   LoopConfigurationV1_3,
   RevisionReading,
+  RunTarget,
   ShortFormReading,
 } from "@editagent/schemas";
 import { qualificationCapabilities } from "./agent-loop-provider.test.js";
@@ -120,12 +121,16 @@ export const highlightConfiguration = (targetDurationUs: string): LoopConfigurat
     maxOutputTokens: 1024,
   },
 });
-export const shortFormConfiguration = (request: string): LoopConfigurationV1_3 => ({
+/** A 30-second Reel, unless the test sets other fields. Null is a run whose creator set none. */
+export const shortFormConfiguration = (
+  request: string,
+  target: RunTarget | null = { platform: "reels", durationUs: "30000000" },
+): LoopConfigurationV1_3 => ({
   schemaVersion: "1.3.0",
   creator: { request, preferences: "", creativity: "balanced" },
   requiredCapabilities: ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
   analysisRequirement: "transcript",
-  shortForm: { audience: "owners of small food shops" },
+  shortForm: { audience: "owners of small food shops", ...(target ? { target } : {}) },
   limits: {
     maxIterations: 8,
     maxTools: 8,

@@ -58,6 +58,16 @@ export class ProjectExceptionFilter implements ExceptionFilter {
         });
         return;
       }
+      if (code === "target_required") {
+        // The code of the refusal that a run without them ends with.
+        response.status(400).json({
+          statusCode: 400,
+          code: "target_required",
+          message:
+            "A short-form run needs both targetPlatform and targetDurationUs. Nothing was started.",
+        });
+        return;
+      }
       const status =
         code === "not_found"
           ? 404

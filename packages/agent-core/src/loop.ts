@@ -14,6 +14,7 @@ import {
   MEMORY_TOOL,
   type CaptionEvidenceReader,
 } from "@editagent/tool-sdk";
+import { hasVisibleText } from "@editagent/domain";
 import { withSpan } from "@editagent/shared";
 import {
   editPlanJsonSchema,
@@ -25,6 +26,7 @@ import {
   type EditPlanV1_3,
   type LoopConfigurationV1_4,
   type ModelAuditV1,
+  type ModelCallPurpose,
   type PlatformPreset,
   type RevisionReading,
   type ShortFormReading,
@@ -33,7 +35,13 @@ import {
 } from "@editagent/schemas";
 import { AGENT_RENDER_BUDGET_MS, AgentError, checkedRenderBudget } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId } from "./postgres.js";
-import { buildAgentContext, type AgentContextSource, type ContextRequest } from "./context.js";
+import {
+  buildAgentContext,
+  hasCurrentSanitation,
+  hasTarget,
+  type AgentContextSource,
+  type ContextRequest,
+} from "./context.js";
 import { creativityPrompt, packagedPrompts, isolatedJson, type PromptRegistry } from "./prompts.js";
 import { executeAgentTool, recordStyleDecision } from "./runtime.js";
 import { runToolGrant } from "./run-grant.js";
@@ -53,13 +61,16 @@ import {
 } from "./highlights.js";
 import {
   SHORT_FORM_PROMPT,
+  hasShortFormTarget,
   isShortFormRun,
   planShortForm,
   resumeShortForm,
   shortFormClip,
   shortFormHighlights,
   shortFormReadingRequest,
+  shortFormRefusal,
   shortFormStepInput,
+  shortFormWarnings,
   validateShortFormReading,
   validateShortFormResult,
   ShortFormRefused,
@@ -68,6 +79,7 @@ import {
   shortFormDecisions,
   type ShortFormRefusal,
   type ShortFormSkip,
+  type TargetedShortForm,
 } from "./short-form.js";
 import {
   REVISION_PROMPT,
@@ -84,6 +96,8 @@ import {
 } from "./revision.js";
 import { proposeCleanup, type CleanupProposal } from "./cleanup.js";
 import type { PinnedTranscript } from "./export-commands.js";
+import { boundTarget } from "./run-target.js";
+import { budgetStopOf, isRepairable } from "./model-calls.js";
 import {
   ProviderError,
   estimatePrice,
@@ -93,6 +107,8 @@ import {
   type IToolCallingModel,
   type ModelReply,
   type ModelRequest,
+  type ProviderCapabilities,
+  type ProviderReceipt,
 } from "./provider.js";
 import {
   PlanningError,
@@ -179,12 +195,29 @@ export async function runControlledAgentLoop(
     )
       throw new PlanningError("PROVIDER_OUTCOME_UNCONFIRMED");
     const config = session.configuration;
+    // Admission refuses such a run. One from before that check has nothing to do either.
+    if (!hasVisibleText(config.creator.request)) throw new PlanningError("PLAN_INVALID");
     if (config.requiredCapabilities.some((c) => c === "captions" || c === "remove_silences"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
     let run = await runs.workerView(lease);
     project = run.projectId;
     if (!run.source) throw new PlanningError("PLAN_INVALID");
     if (run.state === "Pending") await runs.move(lease, "Observing");
+    const refuseShortForm = (refusal: ShortFormRefused["refusal"]): never => {
+      deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...refusal });
+      throw new ShortFormRefused(refusal);
+    };
+    // The platform and the length come from the fields of the request and from nowhere else. A run
+    // without them goes no further, whatever it has done before and whatever its text says.
+    if (isShortFormRun(config) && !hasShortFormTarget(config)) {
+      stopAsRecorded(deps.model.capabilities, await runs.modelCalls(lease));
+      refuseShortForm({
+        code: "target_required",
+        platform: null,
+        requestedDurationUs: null,
+        maximumDurationUs: null,
+      });
+    }
     const actor = await runs.workerActor(lease),
       original = await runs.originalTimeline(lease);
     const reportRejection = (toolName: string, toolVersion: string, code: string) => {
@@ -224,12 +257,13 @@ export async function runControlledAgentLoop(
     // before any model call or edit.
     if (!guard.grant.permissions.includes("render"))
       throw new PlanningError("CAPABILITY_UNAVAILABLE");
-    const shortForm = isShortFormRun(config) ? config : null;
+    const shortForm = isShortFormRun(config) && hasShortFormTarget(config) ? config : null;
     if (shortForm) {
       shortFormClip(original);
       if (!deps.evidence) throw new PlanningError("CAPABILITY_UNAVAILABLE");
     }
-    const revision = isRevisionRun(config) ? config : null;
+    const revision = isRevisionRun(config) ? config : null,
+      presets = deps.presets ?? platformPresets;
     // The plan format and prompt that know range removal are used only when the run has it.
     const removesRanges =
       !shortForm && !revision && config.requiredCapabilities.some((c) => c === "remove_ranges");
@@ -256,6 +290,7 @@ export async function runControlledAgentLoop(
         responseMargin: config.limits.maxOutputTokens + 1024,
         toolMargin: 4096,
       },
+      ...(shortForm ? { target: boundTarget(shortForm.shortForm.target, presets) } : {}),
     };
     // The model sees only the tools this run was granted, not every tool the worker pins.
     const source: AgentContextSource = {
@@ -277,7 +312,12 @@ export async function runControlledAgentLoop(
       if (
         createHash("sha256").update(context.serialized).digest("hex") !== context.sha256 ||
         context.summary.contextSha256 !== context.sha256 ||
-        prompts.load(promptPin.id, promptPin.version).templateHash !== context.summary.templateHash
+        prompts.load(promptPin.id, promptPin.version).templateHash !==
+          context.summary.templateHash ||
+        // Text that older rules made safe is never sent again, however intact it is.
+        !hasCurrentSanitation(context) ||
+        // Another target or another preset would change what the finished video has to be.
+        !hasTarget(context, contextRequest.target)
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
@@ -289,6 +329,28 @@ export async function runControlledAgentLoop(
       context = built;
       await runs.freezeLoopContext(lease, context);
     }
+    /** What a receipt has to say to be evidence for a call of this run. */
+    const isReceiptOf = (receipt: ProviderReceipt, requestSha256: string) =>
+      receipt.profileSha256 === session.profile_sha256 &&
+      receipt.requestSha256 === requestSha256 &&
+      receipt.modelId === deps.model.capabilities.modelId &&
+      receipt.modelVersion === deps.model.capabilities.modelVersion &&
+      receipt.provider === deps.model.capabilities.provider &&
+      receipt.configurationVersion === deps.model.capabilities.configurationVersion &&
+      receipt.evidence === deps.model.capabilities.evidence;
+    // This comes before any stored reply is used and before a failure becomes feedback.
+    const ledger = await runs.modelCalls(lease);
+    for (const [ordinal, prior] of ledger.entries())
+      if (
+        prior.ordinal !== ordinal ||
+        prior.contextSha256 !== context.sha256 ||
+        prior.providerProfile.profileSha256 !== session.profile_sha256 ||
+        (prior.receipt
+          ? !isReceiptOf(prior.receipt, prior.requestSha256)
+          : prior.outcome === "succeeded" || prior.budgetStop)
+      )
+        throw new PlanningError("PLAN_INVALID");
+    stopAsRecorded(deps.model.capabilities, ledger);
     if (config.analysisRequirement === "transcript") {
       const envelope = JSON.parse(context.serialized) as {
         untrustedData: { analysis: { sections?: { transcript?: { status?: string } } }[] };
@@ -309,10 +371,8 @@ export async function runControlledAgentLoop(
       request: config.creator.request,
       creativity: config.creator.creativity,
     }).instructions;
-    // After the selection has committed, a resumed run needs neither the transcript nor a score.
-    const prepareSelection = async (request: HighlightRequest): Promise<HighlightRun | null> => {
-      if (run.checkpoint > 0) return null;
-      const prepared = await prepareHighlights(
+    const tryPrepareSelection = (request: HighlightRequest) =>
+      prepareHighlights(
         {
           authority: deps.authority,
           evidence: deps.evidence,
@@ -325,6 +385,10 @@ export async function runControlledAgentLoop(
         context,
         signal,
       );
+    // After the selection has committed, a resumed run needs neither the transcript nor a score.
+    const prepareSelection = async (request: HighlightRequest): Promise<HighlightRun | null> => {
+      if (run.checkpoint > 0) return null;
+      const prepared = await tryPrepareSelection(request);
       return "status" in prepared ? refuse(prepared) : prepared;
     };
     let highlights = isHighlightRun(config) ? await prepareSelection(config) : null;
@@ -371,6 +435,7 @@ export async function runControlledAgentLoop(
       mode: "structured" | "tools",
       request: ModelRequest,
       validate: (reply: ModelReply) => unknown,
+      purpose?: ModelCallPurpose,
     ): Promise<unknown> => {
       signal.throwIfAborted();
       await runs.renew(lease);
@@ -402,6 +467,7 @@ export async function runControlledAgentLoop(
         throw new PlanningError("COST_BUDGET");
       const audit: ModelAuditV1 = {
         callId: newAgentId(),
+        ...(purpose ? { purpose } : {}),
         providerProfile: {
           provider: deps.model.capabilities.provider,
           modelId: deps.model.capabilities.modelId,
@@ -422,7 +488,11 @@ export async function runControlledAgentLoop(
         failure: null,
       };
       await runs.beginModelCall(lease, audit);
-      let reply: ModelReply;
+      let reply: ModelReply | null = null,
+        failure: ModelAuditV1["failure"] = null,
+        claimed: ProviderReceipt | null,
+        rejection: unknown = null,
+        validated: unknown = null;
       try {
         reply = await withSpan(
           "model call",
@@ -445,77 +515,66 @@ export async function runControlledAgentLoop(
             return answer;
           },
         );
+        claimed = reply.receipt;
       } catch (e) {
         const error = e instanceof ProviderError ? e : new ProviderError("transport_unknown");
-        await runs.finishModelCall(lease, {
-          ...audit,
-          outcome: error.code === "transport_unknown" ? "unconfirmed" : "failed",
-          failure: error.code,
-        });
-        if (error.code === "transport_unknown")
-          throw new PlanningError("PROVIDER_OUTCOME_UNCONFIRMED");
-        if (error.code === "refused") throw new PlanningError("PROVIDER_REFUSED");
-        if (error.code === "budget_exceeded") throw new PlanningError("TOKEN_BUDGET");
-        if (error.code === "invalid_response" || error.code === "truncated") return null;
-        throw new PlanningError("PROVIDER_UNAVAILABLE");
+        failure = error.code;
+        // Nobody knows whether that call was answered, so nothing can say what it used.
+        claimed = failure === "transport_unknown" ? null : error.receipt;
       }
-      let validated: unknown;
-      if (
-        !ProviderReceiptV1Schema.safeParse(reply.receipt).success ||
-        reply.receipt.profileSha256 !== session.profile_sha256 ||
-        reply.receipt.requestSha256 !== digest ||
-        reply.receipt.modelId !== deps.model.capabilities.modelId ||
-        reply.receipt.modelVersion !== deps.model.capabilities.modelVersion ||
-        reply.receipt.provider !== deps.model.capabilities.provider ||
-        reply.receipt.configurationVersion !== deps.model.capabilities.configurationVersion ||
-        reply.receipt.mode !== mode ||
-        reply.receipt.deadlineAtMs !== request.deadlineAtMs ||
-        reply.receipt.evidence !== deps.model.capabilities.evidence
-      ) {
-        await runs.finishModelCall(lease, {
-          ...audit,
-          outcome: "failed",
-          failure: "invalid_response",
-        });
-        return null;
+      // The same proof is asked of a reply and of a failure. What does not prove itself is not kept.
+      const receipt =
+        claimed &&
+        ProviderReceiptV1Schema.safeParse(claimed).success &&
+        isReceiptOf(claimed, digest) &&
+        claimed.mode === mode &&
+        claimed.deadlineAtMs === request.deadlineAtMs
+          ? claimed
+          : null;
+      // Known before the reply can be used, and stored with it. A valid reply above the reservation
+      // is not used, and an unusable one is not repaired.
+      const budgetStop =
+        receipt && budgetStopOf(deps.model.capabilities, receipt.usage, audit.reservation);
+      if (reply) {
+        if (!receipt) failure = "invalid_response";
+        else
+          try {
+            validated = validate(reply);
+          } catch (error) {
+            failure = "invalid_response";
+            rejection = error;
+          }
       }
-      try {
-        validated = validate(reply);
-      } catch (e) {
-        await runs.finishModelCall(lease, {
-          ...audit,
-          outcome: "failed",
-          receipt: reply.receipt,
-          failure: "invalid_response",
-        });
-        if (e instanceof PlanningError && e.code !== "PLAN_INVALID") throw e;
-        return null;
-      }
+      const finished: ModelAuditV1 = {
+        ...audit,
+        outcome:
+          failure === null
+            ? "succeeded"
+            : failure === "transport_unknown"
+              ? "unconfirmed"
+              : "failed",
+        receipt,
+        failure,
+        ...(budgetStop ? { budgetStop } : {}),
+      };
       await runs.finishModelCall(
         lease,
-        { ...audit, outcome: "succeeded", receipt: reply.receipt },
-        validated,
+        finished,
+        failure !== null || budgetStop ? null : validated,
       );
-      const reported =
-        (reply.receipt.usage.inputTokens ?? 0) + (reply.receipt.usage.outputTokens ?? 0);
-      if (reported > tokens) throw new PlanningError("TOKEN_BUDGET");
-      const observedEstimate = estimatePrice(
-        deps.model.capabilities,
-        reply.receipt.usage.inputTokens ?? 0,
-        reply.receipt.usage.outputTokens ?? 0,
-      );
-      if (observedEstimate !== null && observedEstimate > cost)
-        throw new PlanningError("COST_BUDGET");
-      return validated;
+      if (budgetStop) throw new PlanningError(budgetStop);
+      if (failure === null) return validated;
+      if (rejection instanceof PlanningError && rejection.code !== "PLAN_INVALID") throw rejection;
+      return unusableReply(finished);
     };
-    const presets = deps.presets ?? platformPresets;
     const validatePlan = (value: unknown): EditPlan => {
       if (isHighlightRun(config))
         return validateHighlightPlan(value, original, context, deps.registry, config);
-      if (isShortFormRun(config))
-        return resumeShortForm(value, presets, original, context, deps.registry, config);
-      // A revision plan comes from a reading, never from a reply, and is checked below.
-      if (isRevisionRun(config)) throw new PlanningError("PLAN_INVALID");
+      if (shortForm)
+        return resumeShortForm(value, presets, original, context, deps.registry, shortForm);
+      // A revision plan comes from a reading, never from a reply, and is checked below. A short-form
+      // run without a target has ended above.
+      if (isRevisionRun(config) || isShortFormRun(config)) throw new PlanningError("PLAN_INVALID");
       try {
         return validateEditPlan(value, original, context, deps.registry, config);
       } catch (error) {
@@ -530,28 +589,92 @@ export async function runControlledAgentLoop(
     const skipStage = async (skipped: SkippedStage) => {
       if (await runs.recordSkippedStage(lease, skipped)) reportSkip(skipped);
     };
-    /** The model reads the request; the plan that follows from it is built here. */
-    const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
-      for (;;) {
-        const value = await call(
-          "structured",
-          shortFormReadingRequest(c, presets, feedback, instructions, run.deadlineAtMs),
-          (reply) => validateShortFormReading(reply.structured, presets),
-        );
-        if (value === null) {
+    /** The model reads the style of the video from the request; the plan that follows is built here.
+     * When that plan leaves the remembered style, the model gets the warning and reads the request once
+     * more before anything is edited. Its second reading counts, whether it changed or not. The first
+     * plan stays only when the second reply is of no use.
+     *
+     * A run that stopped before its plan was stored takes the same path again. Each attempt in the
+     * ledger answers for itself, by its place, its purpose and its request, so the messages, the
+     * feedback and the charges are those of a run that never stopped. */
+    const readShortForm = async (c: TargetedShortForm): Promise<EditPlan> => {
+      const recorded = await runs.modelCalls(lease),
+        { target } = c.shortForm;
+      let attempts = 0;
+      const read = async (
+        purpose: ModelCallPurpose,
+        warnings: readonly MemoryDeviation[] = [],
+      ): Promise<{ call: number; reading: ShortFormReading | null }> => {
+        const request = shortFormReadingRequest(
+            c,
+            presets,
+            feedback,
+            instructions,
+            run.deadlineAtMs,
+            warnings,
+          ),
+          index = attempts++,
+          prior = recorded[index];
+        let value: unknown;
+        if (prior) {
+          const digest = requestHash("structured", request);
+          // Another build wrote this ledger, or it did not say what the call was for. Asking again
+          // would charge the run twice, and a guess could turn a warning into a failed reading.
+          if (prior.purpose !== purpose || prior.requestSha256 !== digest)
+            throw new PlanningError("PLAN_INVALID");
+          if (prior.outcome === "succeeded") {
+            value = await runs.validatedModelResult(lease, digest);
+            if (value === null) throw new PlanningError("PLAN_INVALID");
+          } else value = unusableReply(prior);
+        } else
+          value = await call(
+            "structured",
+            request,
+            (reply) => validateShortFormReading(reply.structured, target),
+            purpose,
+          );
+        return {
+          call: index,
+          reading: value === null ? null : validateShortFormReading(value, target),
+        };
+      };
+      const planned = (reading: ShortFormReading): EditPlanV1_3 =>
+        planShortForm(reading, presets, original, context, deps.registry, c);
+      const choose = async (): Promise<EditPlanV1_3> => {
+        // The answer does not depend on a reading, so none is paid for.
+        const refusal = shortFormRefusal(target, presets);
+        if (refusal) return refuseShortForm(refusal);
+        let first = await read("reading");
+        while (!first.reading) {
+          // The event for it was written together with the failed call.
           feedback.push("reading_validation_failed");
-          await runs.planningFeedback(lease);
-          continue;
+          first = await read("reading");
         }
-        const reading: ShortFormReading = validateShortFormReading(value, presets);
-        try {
-          return planShortForm(reading, presets, original, context, deps.registry, c);
-        } catch (error) {
-          if (error instanceof ShortFormRefused)
-            deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...error.refusal });
-          throw error;
-        }
-      }
+        const plan = planned(first.reading),
+          warnings = shortFormWarnings(plan, context);
+        // The configuration keeps one call for a repair. The warning takes it, so it is left out
+        // when an unusable reply has used that call.
+        if (feedback.length || !warnings.length) return plan;
+        const second = await read("warning", warnings);
+        if (second.reading)
+          return {
+            ...planned(second.reading),
+            warning: { call: second.call, selectedCall: second.call, rejected: null },
+          };
+        // No other reading exists, so the first one has to stand on its own.
+        const own = await tryPrepareSelection(shortFormHighlights(c, plan));
+        if ("status" in own) return refuse(own);
+        return {
+          ...plan,
+          warning: { call: second.call, selectedCall: first.call, rejected: "reply_invalid" },
+        };
+      };
+      const chosen = await choose();
+      // A call without a purpose is no reading, so it never becomes feedback for one. A reading that
+      // this path did not reach belongs to another path.
+      if (recorded.slice(attempts).some((prior) => prior.purpose))
+        throw new PlanningError("PLAN_INVALID");
+      return chosen;
     };
     /** What a reading is resolved against. Only a removal needs the words of the video. */
     const revisionFacts = async (
@@ -614,11 +737,11 @@ export async function runControlledAgentLoop(
     if (!plan) {
       // A previously failed attempt contributes bounded feedback after restart;
       // raw provider responses and transcript text never become audit messages.
-      for (const prior of await runs.modelCalls(lease))
-        if (prior.outcome === "failed")
-          feedback.push(
-            shortForm || revision ? "reading_validation_failed" : "prior_validation_failed",
-          );
+      // A short-form run has two kinds of attempt and replays them one by one instead.
+      if (!shortForm)
+        for (const prior of await runs.modelCalls(lease))
+          if (prior.outcome === "failed")
+            feedback.push(revision ? "reading_validation_failed" : "prior_validation_failed");
       if (shortForm) {
         plan = await readShortForm(shortForm);
         await runs.commitPlan(lease, plan);
@@ -916,6 +1039,39 @@ export async function runControlledAgentLoop(
         if (generation !== null) await deps.render.cancel(id, project!, renderJob, generation);
       }, cleanup);
     }
+  }
+}
+/** Ends a run again that one of its recorded calls has ended, also when the worker was lost before it
+ * could say so: first a call above its reservation, then a failure that allows no repair. The profile
+ * hash of the run covers the prices, so the cost is that of the original ones. */
+function stopAsRecorded(
+  capabilities: ProviderCapabilities,
+  calls: readonly Pick<ModelAuditV1, "budgetStop" | "failure" | "receipt" | "reservation">[],
+): void {
+  for (const { budgetStop, receipt, reservation } of calls) {
+    const stop = budgetStop ?? (receipt && budgetStopOf(capabilities, receipt.usage, reservation));
+    if (stop) throw new PlanningError(stop);
+  }
+  for (const call of calls) if (call.failure !== null) unusableReply(call);
+}
+/** What a failed call means for the run: null when another reply may be better, and otherwise the
+ * stop. A recorded failure means the same after a restart. */
+function unusableReply(call: Pick<ModelAuditV1, "failure" | "receipt">): null {
+  if (isRepairable(call)) return null;
+  switch (call.failure) {
+    // An answer came, may have been charged, and did not show its usage. Its reservation stays
+    // charged and nothing is sent after it.
+    case "invalid_response":
+    case "truncated":
+      throw new PlanningError("PROVIDER_INVALID_RESPONSE");
+    case "transport_unknown":
+      throw new PlanningError("PROVIDER_OUTCOME_UNCONFIRMED");
+    case "refused":
+      throw new PlanningError("PROVIDER_REFUSED");
+    case "budget_exceeded":
+      throw new PlanningError("TOKEN_BUDGET");
+    default:
+      throw new PlanningError("PROVIDER_UNAVAILABLE");
   }
 }
 /** The analysis that the frozen context pins, read with the same checks as for a selection. */

@@ -42,6 +42,10 @@ export interface ToolAuthority {
   authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void>;
   timeline(projectId: string, timelineId: string): Promise<Timeline>;
 }
+/** Whose creativity level a call has (US-410). An agent run has the level of its durable record. A
+ * call that a person makes belongs to no run, so its caller says `no_run`. There is no default: a
+ * missing or unknown level is refused, because it cannot be told from an agent that lost its level. */
+export type CallLevel = CreativityLevel | "no_run";
 export type ExecutionOutcome =
   "running" | "succeeded" | "rejected" | "failed" | "cancelled" | "timed_out";
 export type CleanupStatus = "not_required" | "succeeded" | "failed" | "unconfirmed";
@@ -176,9 +180,11 @@ export class ToolExecutor {
     )
       throw new ToolError("invalid_concurrency");
   }
+  /** A call of no agent run, under an identity of its own. Agent code may not name this method
+   * (tests/architecture/agent-tool-surface.test.mjs). */
   async execute(call: ToolCall, signal?: AbortSignal): Promise<ToolExecution> {
     try {
-      return await this.executeOwned(call, signal);
+      return await this.executeOwned(call, "no_run", signal);
     } catch (error) {
       if (error instanceof ToolError) throw error;
       throw new ToolError("audit_recovery_failed");
@@ -187,17 +193,16 @@ export class ToolExecutor {
   /** Trusted durable coordinators persist this identity BEFORE calling. The audit
    * primary key admits it once; a duplicate/unknown outcome never reruns a tool.
    * This identity is deliberately not part of the public ToolCall input contract.
-   * `creativity` is the level of the agent run that makes the call, from its durable record. The
-   * run guard always passes it. A call that a person makes belongs to no run and has none. */
+   * The run guard passes the level of its run. */
   async executeWithIdentity(
     id: string,
     call: ToolCall,
+    level: CallLevel,
     signal?: AbortSignal,
-    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     try {
       checkedId(id);
-      return await this.executeOwned(call, signal, id, creativity);
+      return await this.executeOwned(call, level, signal, id);
     } catch (error) {
       if (error instanceof ToolError) throw error;
       throw new ToolError("audit_recovery_failed");
@@ -205,9 +210,9 @@ export class ToolExecutor {
   }
   private async executeOwned(
     call: ToolCall,
+    level: CallLevel,
     signal?: AbortSignal,
     identity?: string,
-    creativity?: CreativityLevel,
   ): Promise<ToolExecution> {
     const id = identity ?? createUuidV7(Date.now(), randomBytes(10));
     let malformed = false;
@@ -299,7 +304,7 @@ export class ToolExecutor {
         throw new ToolError("denied");
       const tool = this.registry.lookup(call.name, call.version);
       requireReviewedTool(this.registry, tool);
-      if (creativity !== undefined) requireToolForLevel(creativity, tool.manifest.name);
+      if (level !== "no_run") requireToolForLevel(level, tool.manifest.name);
       timeout = setTimeout(
         () => controller.abort(new ToolError("timed_out")),
         Math.max(0, startedAtMs + tool.manifest.timeoutMs - Date.now()),
@@ -315,7 +320,7 @@ export class ToolExecutor {
           inputDiagnostics = error.message;
         throw error;
       }
-      if (creativity !== undefined) requireInputForLevel(creativity, tool.manifest.name, input);
+      if (level !== "no_run") requireInputForLevel(level, tool.manifest.name, input);
       await withAbort(this.authorizeReferences(tool, call, input), controller.signal);
       const warnings = await withAbort(
         this.deviations(tool.manifest.name, call.projectId, input),

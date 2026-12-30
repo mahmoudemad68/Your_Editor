@@ -11,6 +11,7 @@ import {
   registerEditingTools,
   type ToolCall,
 } from "@editagent/tool-sdk";
+import { atBalanced } from "./run-executor.test.js";
 
 async function main(): Promise<void> {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -61,11 +62,19 @@ async function main(): Promise<void> {
           process.send?.({ phase: "unconfirmed_failed" });
           return;
         }
-        await executor.executeWithIdentity(step.receiptId, call);
+        await executor.executeWithIdentity(step.receiptId, call, "balanced");
         process.send?.({ phase: "admitted_without_checkpoint" });
         await new Promise(() => undefined);
       }
-      if (!(await executeAgentTool(runs, lease, executor, call, new AbortController().signal))) {
+      if (
+        !(await executeAgentTool(
+          runs,
+          lease,
+          atBalanced(executor),
+          call,
+          new AbortController().signal,
+        ))
+      ) {
         process.send?.({ phase: "failed" });
         return;
       }

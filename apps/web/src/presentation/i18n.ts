@@ -525,9 +525,28 @@ const en = {
       INTERNAL: "Something went wrong while the run was working.",
     },
     platformUnsupported:
-      "The request does not name a supported platform. Name one, for example TikTok or Instagram Reels, and start again.",
+      "This platform is not supported. Choose another platform in its field and start again.",
+    target: {
+      legend: "Platform and length",
+      platform: "Platform",
+      choose: "Choose a platform",
+      notShortForm: "None: this is not a short-form video",
+      seconds: "Length in seconds",
+      limitOfPlatform: "Required for a short-form video. Each platform has its own limit.",
+      limit: (platform: string, maximum: number) =>
+        `Required. The limit for ${platform} is ${maximum} seconds.`,
+      platformRequired: "Choose a platform. A short-form video needs one.",
+      platformMissing: "Choose a platform, or choose that this is not a short-form video.",
+      secondsMissing: "Enter a length in seconds. A short-form video needs one.",
+      secondsInvalid: "Enter whole seconds, for example 45.",
+      aboveLimit: (platform: string, maximum: number) =>
+        `This is above the limit for ${platform}. Enter ${maximum} seconds or less.`,
+      help: "Only these fields set the platform and the length. The text of the request does not change them. Sentences are kept whole and hesitations are cut out, so the finished video can be up to 10% shorter or longer than this length. It is never above the limit of the platform.",
+    },
+    targetRequired:
+      "A short-form video needs a platform and a length in their own fields. The text of the request does not set them. Fill in both fields and start again.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>
-      `The request asks for ${requested} seconds, but the limit for ${platform} is ${maximum} seconds. Ask for a shorter video and start again.`,
+      `The length was set to ${requested} seconds, but the limit for ${platform} is ${maximum} seconds. Enter a shorter length and start again.`,
     skippedTitle: "Left out of this edit",
     editStages: {
       highlights: "Highlights",
@@ -1153,10 +1172,28 @@ const ar: Messages = {
       RENDER_BUDGET: "استغرق تصيير الفيديو وقتًا طويلًا فأُوقف. التعديلات محفوظة.",
       INTERNAL: "حدث خطأ أثناء عمل التشغيل.",
     },
-    platformUnsupported:
-      "لا يذكر الطلب منصة مدعومة. اذكر منصة، مثل تيك توك أو ريلز، ثم ابدأ مجددًا.",
+    platformUnsupported: "هذه المنصة غير مدعومة. اختر منصة أخرى في حقلها ثم ابدأ مجددًا.",
+    target: {
+      legend: "المنصة والمدة",
+      platform: "المنصة",
+      choose: "اختر منصة",
+      notShortForm: "بلا منصة: ليس فيديو قصيرًا",
+      seconds: "المدة بالثواني",
+      limitOfPlatform: "مطلوبة للفيديو القصير. لكل منصة حدّها الأقصى.",
+      limit: (platform: string, maximum: number) =>
+        `مطلوبة. الحد الأقصى على ${platform} بالثواني هو ${maximum}.`,
+      platformRequired: "اختر منصة. الفيديو القصير يحتاج إلى منصة.",
+      platformMissing: "اختر منصة، أو اختر أن هذا ليس فيديو قصيرًا.",
+      secondsMissing: "أدخل المدة بالثواني. الفيديو القصير يحتاج إلى مدة.",
+      secondsInvalid: "أدخل عددًا صحيحًا من الثواني، مثل 45.",
+      aboveLimit: (platform: string, maximum: number) =>
+        `هذه المدة أعلى من الحد الأقصى على ${platform}. أدخل ${maximum} أو أقل.`,
+      help: "هذان الحقلان وحدهما يحددان المنصة والمدة، ولا يغيّرهما نص الطلب. تبقى الجمل كاملة وتُحذف أصوات التردد، لذلك قد يكون الفيديو النهائي أقصر من هذه المدة أو أطول منها بنسبة تصل إلى 10%، لكنه لا يتجاوز أبدًا الحد الأقصى للمنصة.",
+    },
+    targetRequired:
+      "يحتاج الفيديو القصير إلى منصة ومدة في حقليهما، ونص الطلب لا يحددهما. املأ الحقلين ثم ابدأ مجددًا.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>
-      `المدة المطلوبة بالثواني ${requested}، والحد الأقصى على ${platform} هو ${maximum}. اطلب فيديو أقصر ثم ابدأ مجددًا.`,
+      `المدة المحددة بالثواني ${requested}، والحد الأقصى على ${platform} هو ${maximum}. أدخل مدة أقصر ثم ابدأ مجددًا.`,
     skippedTitle: "ما لم يشمله هذا التحرير",
     editStages: {
       highlights: "أبرز اللقطات",

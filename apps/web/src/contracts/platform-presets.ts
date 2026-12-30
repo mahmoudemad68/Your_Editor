@@ -7,6 +7,7 @@ export interface PlatformPreset {
   readonly id: string;
   readonly names: readonly string[];
   readonly aspect: "9:16" | "1:1" | "16:9";
+  readonly maxDurationUs: string;
   /** Parts of the frame, in thousandths, that the app of the platform covers. */
   readonly safeZonePermille: Readonly<Record<"left" | "right" | "top" | "bottom", number>>;
 }
@@ -16,6 +17,11 @@ export type TargetPlatform = string;
 export const PLATFORM_PRESETS = config.presets as readonly PlatformPreset[];
 export const platformPreset = (id: TargetPlatform): PlatformPreset | undefined =>
   PLATFORM_PRESETS.find((preset) => preset.id === id);
+/** The longest video that the platform takes, in seconds. */
+export function maximumSeconds(id: TargetPlatform): number | undefined {
+  const preset = platformPreset(id);
+  return preset && Number(preset.maxDurationUs) / 1_000_000;
+}
 /** The configured name in this language, or the first one. */
 export function platformName(id: TargetPlatform, language: Language): string {
   const names = platformPreset(id)?.names ?? [];

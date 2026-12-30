@@ -72,7 +72,12 @@ import {
   ToolExecutor,
   ToolError,
   ToolRegistry,
+  registerCaptionTools,
   registerEditingTools,
+  registerHighlightTools,
+  registerReframeTool,
+  PostgresCaptionEvidence,
+  PostgresCreativeMemoryStore,
   PostgresToolAuthority,
   PostgresToolAuditRepository,
   RunToolGuard,
@@ -91,6 +96,7 @@ import { JwtSessionTokens } from "./infrastructure/jwt-session-tokens.js";
 import { PostgresRefreshSessionRepository } from "./infrastructure/postgres-identity-repository.js";
 import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
+import { atBalanced } from "./fixtures/run-executor.test.js";
 import { authenticateRequest } from "./presentation/authenticate-request.js";
 import { requireCookieCsrf } from "./presentation/csrf.js";
 
@@ -231,11 +237,11 @@ test(
         clip,
         snapshot,
         hash,
-        start: () =>
+        start: (more: object = {}) =>
           runs.start(
             owner,
             project,
-            { idempotencyKey: newAgentId(), timelineId: id, stateSha256: hash },
+            { idempotencyKey: newAgentId(), timelineId: id, stateSha256: hash, ...more },
             newAgentId(),
           ),
       };
@@ -454,7 +460,14 @@ test(
             model: LanguageModel,
             config: LoopConfiguration = configuration,
           ) => {
-            const run = await f.start();
+            // The creator of a short-form run sets its platform and length in the request.
+            const target = config.schemaVersion === "1.3.0" ? config.shortForm.target : undefined,
+              run = await f.start(
+                target && {
+                  targetPlatform: target.platform,
+                  targetDurationUs: target.durationUs,
+                },
+              );
             await runs.enableControlledReplay(
               owner,
               f.project,
@@ -540,6 +553,157 @@ test(
                     .rowCount,
                   0,
                 );
+              },
+            );
+            await loopTest.test(
+              "QA-PRELLM-R3-2 the platform and the length of a request are stored once and bound to its run",
+              async () => {
+                const f = await fixture(),
+                  profile = contentHash(qualificationModel(f.snapshot).capabilities),
+                  base = shortFormConfiguration("Make a video about pricing", null),
+                  target = { platform: "tiktok", durationUs: "45000000" },
+                  asked = {
+                    idempotencyKey: newAgentId(),
+                    timelineId: f.id,
+                    stateSha256: f.hash,
+                    targetPlatform: target.platform,
+                    targetDurationUs: target.durationUs,
+                  },
+                  enableFor = (id: string, config: LoopConfiguration) =>
+                    runs.enableControlledReplay(owner, f.project, id, config, profile),
+                  configurationOf = async (id: string) =>
+                    (
+                      await pool.query<{ configuration: LoopConfiguration }>(
+                        "SELECT configuration FROM agent_loop_sessions WHERE run_id=$1",
+                        [id],
+                      )
+                    ).rows[0]!.configuration;
+                const response = await post(`/${f.project}/agent-runs`, asked);
+                assert.equal(response.status, 201);
+                const run = AgentRunSchema.parse(await response.json());
+                const row = (
+                  await pool.query(
+                    "SELECT target_platform,target_duration_us FROM agent_runs WHERE id=$1",
+                    [run.id],
+                  )
+                ).rows[0];
+                assert.deepEqual(row, {
+                  target_platform: "tiktok",
+                  target_duration_us: "45000000",
+                });
+                // The same key is the same request, also after it was opened. Another pair is not.
+                for (const [body, status] of [
+                  [asked, 201],
+                  [{ ...asked, targetDurationUs: "46000000" }, 409],
+                  [{ ...asked, targetPlatform: "reels" }, 409],
+                  [
+                    { idempotencyKey: asked.idempotencyKey, timelineId: f.id, stateSha256: f.hash },
+                    409,
+                  ],
+                  [{ ...asked, idempotencyKey: newAgentId(), targetPlatform: "vimeo" }, 400],
+                  [{ ...asked, idempotencyKey: newAgentId(), targetDurationUs: "45500000" }, 400],
+                ] as const)
+                  assert.equal((await post(`/${f.project}/agent-runs`, body)).status, status);
+                // One field alone asks for a short-form video that nobody has described. It is refused
+                // by name, and nothing is stored for it.
+                const admitted = async () =>
+                  (await pool.query("SELECT id FROM agent_runs WHERE project_id=$1", [f.project]))
+                    .rowCount;
+                assert.equal(await admitted(), 1);
+                for (const half of [
+                  { targetPlatform: undefined },
+                  { targetDurationUs: undefined },
+                  { targetPlatform: null },
+                  { targetDurationUs: null },
+                ]) {
+                  const refused = await post(`/${f.project}/agent-runs`, {
+                    ...asked,
+                    idempotencyKey: newAgentId(),
+                    ...half,
+                  });
+                  assert.equal(refused.status, 400);
+                  assert.deepEqual(await refused.json(), {
+                    statusCode: 400,
+                    code: "target_required",
+                    message:
+                      "A short-form run needs both targetPlatform and targetDurationUs. Nothing was started.",
+                  });
+                }
+                assert.equal(await admitted(), 1);
+
+                // The session gets the pair from the run. It cannot bring another one.
+                for (const config of [
+                  configuration,
+                  {
+                    ...base,
+                    shortForm: {
+                      ...base.shortForm,
+                      target: { ...target, durationUs: "44000000" },
+                    },
+                  },
+                ])
+                  await assert.rejects(enableFor(run.id, config), { code: "conflict" });
+                await enableFor(run.id, base);
+                await enableFor(run.id, base);
+                const bound = { ...base, shortForm: { ...base.shortForm, target } };
+                assert.deepEqual(await configurationOf(run.id), bound);
+                const lease = (await runs.claim(run.id))!;
+                assert.deepEqual((await runs.loopSession(lease)).configuration, bound);
+
+                const plain = await f.start();
+                await assert.rejects(enableFor(plain.id, bound), { code: "conflict" });
+                await enableFor(plain.id, base);
+                assert.deepEqual(await configurationOf(plain.id), base);
+
+                // Neither record can be changed, and no half of a pair can be stored.
+                for (const change of [
+                  "target_duration_us=46000000",
+                  "target_platform='reels'",
+                  "target_platform=NULL,target_duration_us=NULL",
+                ])
+                  await assert.rejects(
+                    pool.query(`UPDATE agent_runs SET ${change} WHERE id=$1`, [run.id]),
+                    /Agent run target is immutable/,
+                  );
+                await assert.rejects(
+                  pool.query(
+                    `UPDATE agent_loop_sessions SET configuration=jsonb_set(configuration,'{shortForm,target,durationUs}','"46000000"') WHERE run_id=$1`,
+                    [run.id],
+                  ),
+                  /Agent loop identity is immutable/,
+                );
+                const insert = (platform: string | null, duration: string | null) =>
+                  pool.query(
+                    `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,target_platform,target_duration_us)
+                     SELECT $1,project_id,actor_id,$2,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,1,1,1,$3,$4 FROM agent_runs WHERE id=$5`,
+                    [newAgentId(), contentHash(newAgentId()), platform, duration, run.id],
+                  );
+                for (const [platform, duration] of [
+                  ["tiktok", null],
+                  [null, "45000000"],
+                  ["tiktok", "45500000"],
+                  ["tiktok", "0"],
+                  ["tiktok", "3601000000"],
+                  ["Tik Tok", "45000000"],
+                ] as const)
+                  await assert.rejects(insert(platform, duration), { code: "23514" });
+
+                // Somebody with the rights of the database owner changes one of the two records.
+                await pool.query(
+                  "ALTER TABLE agent_runs DISABLE TRIGGER agent_run_target_immutable",
+                );
+                try {
+                  await pool.query(
+                    "UPDATE agent_runs SET target_duration_us=60000000 WHERE id=$1",
+                    [run.id],
+                  );
+                } finally {
+                  await pool.query(
+                    "ALTER TABLE agent_runs ENABLE TRIGGER agent_run_target_immutable",
+                  );
+                }
+                await assert.rejects(runs.loopSession(lease), { code: "PLAN_INVALID" });
+                for (const id of [run.id, plain.id]) await runs.cancel(owner, f.project, id);
               },
             );
             await loopTest.test(
@@ -743,7 +907,7 @@ test(
                 assert.deepEqual(await audit(), []);
                 // Without the guard the refusal is audited, but nothing is reserved or queued.
                 await assert.rejects(
-                  executor.executeWithIdentity(newAgentId(), concat(own, foreignAsset)),
+                  executor.executeWithIdentity(newAgentId(), concat(own, foreignAsset), "balanced"),
                   denied,
                 );
                 const refused = {
@@ -1438,6 +1602,318 @@ test(
                   assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
                 },
               );
+            /** A worker for short-form runs that this test drives itself. */
+            const shortFormWorker = async (
+              f: Awaited<ReturnType<typeof fixture>>,
+              model: LanguageModel,
+            ) => {
+              const deps = await compose(f, model),
+                evidence = new PostgresCaptionEvidence(pool),
+                registry = registerHighlightTools(
+                  registerEditingTools(new ToolRegistry(), deps.authority, undefined, evidence),
+                  deps.authority,
+                  evidence,
+                );
+              registerCaptionTools(registry, deps.authority, evidence);
+              registerReframeTool(registry, deps.authority, {
+                read: async () => assert.fail("no subject track exists"),
+              });
+              const source = new PostgresAgentContextSource(pool, registry, {
+                pins: [
+                  { name: "editing.select-highlights", version: "1.0.0" },
+                  { name: "editing.remove-ranges", version: "1.0.0" },
+                  { name: "editing.reframe-video", version: "1.0.0" },
+                  { name: "editing.add-caption", version: "1.0.0" },
+                ],
+                creativity: ["balanced"],
+              });
+              return { ...deps, registry, source, evidence };
+            };
+            const expireLease = (id: string) =>
+              pool.query(
+                "UPDATE agent_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",
+                [id],
+              );
+            const feedbackEvents = async (id: string) =>
+              (
+                await pool.query(
+                  "SELECT 1 FROM agent_events WHERE run_id=$1 AND event->>'kind'='planning_feedback'",
+                  [id],
+                )
+              ).rowCount;
+            for (const [name, stop, outputTokens, legacy] of [
+              ["tokens", "TOKEN_BUDGET", 10_000_000, false],
+              ["cost", "COST_BUDGET", 3 * 1024 + 1, false],
+              ["cost, stored by an older build", "COST_BUDGET", 3 * 1024 + 1, true],
+            ] as const)
+              await loopTest.test(
+                `QA-PRELLM-R2-1 a valid reply above its reservation stops the run after two restarts: ${name}`,
+                async () => {
+                  const f = await highlightFixture(),
+                    base = shortFormConfiguration("A 30-second Reel about pricing"),
+                    config = {
+                      ...base,
+                      limits: { ...base.limits, reservedCostMicros: 1_000_000 },
+                    },
+                    honest = highlightModel(f.snapshot, reel).model,
+                    // One micro for each output token. A call reserves three times 1024 of them.
+                    capabilities = {
+                      ...honest.capabilities,
+                      pricing: {
+                        ...honest.capabilities.pricing!,
+                        inputMicrosPerMillionTokens: 0,
+                        outputMicrosPerMillionTokens: 1_000_000,
+                      },
+                    };
+                  let asked = 0;
+                  const model: LanguageModel = {
+                      ...honest,
+                      capabilities,
+                      structured: async (request, signal) => {
+                        asked++;
+                        const reply = await honest.structured(request, signal);
+                        return {
+                          ...reply,
+                          receipt: {
+                            ...reply.receipt,
+                            profileSha256: contentHash(capabilities),
+                            usage: { ...reply.receipt.usage, outputTokens },
+                          },
+                        };
+                      },
+                    },
+                    deps = await shortFormWorker(f, model),
+                    run = await enable(f, model, config);
+                  /** The worker is lost after the reply is stored and before the run is stopped. */
+                  class Lost extends PostgresAgentRuns {
+                    override async finishModelCall(
+                      ...[lease, audit, result]: Parameters<PostgresAgentRuns["finishModelCall"]>
+                    ): Promise<void> {
+                      const { budgetStop, ...unmarked } = audit;
+                      assert.equal(budgetStop, stop);
+                      assert.equal(result, null);
+                      // The store keeps no reply next to a stop, and no token overrun without one.
+                      await assert.rejects(super.finishModelCall(lease, audit, reel), {
+                        code: "invalid_input",
+                      });
+                      if (stop === "TOKEN_BUDGET")
+                        await assert.rejects(super.finishModelCall(lease, unmarked, reel), {
+                          code: "invalid_input",
+                        });
+                      if (legacy) await super.finishModelCall(lease, unmarked, reel);
+                      else await super.finishModelCall(lease, audit, result);
+                    }
+                    override async planningStop(): Promise<void> {
+                      throw new AgentError("fenced");
+                    }
+                  }
+                  const drive = (store: PostgresAgentRuns) =>
+                      runControlledAgentLoop(
+                        { ...deps, runs: store },
+                        run.id,
+                        new AbortController().signal,
+                      ),
+                    rows = async () =>
+                      (
+                        await pool.query<{
+                          outcome: string;
+                          stop: string | null;
+                          kept: boolean;
+                          tokens: string;
+                        }>(
+                          "SELECT outcome,audit->>'budgetStop' AS stop,validated_result IS NOT NULL AS kept,audit->'receipt'->'usage'->>'outputTokens' AS tokens FROM agent_model_calls WHERE run_id=$1",
+                          [run.id],
+                        )
+                      ).rows,
+                    stored = [
+                      {
+                        outcome: "succeeded",
+                        stop: legacy ? null : stop,
+                        kept: legacy,
+                        tokens: String(outputTokens),
+                      },
+                    ];
+                  for (let worker = 0; worker < 2; worker++) {
+                    await assert.rejects(drive(new Lost(pool, permit)), { code: "fenced" });
+                    assert.deepEqual(await rows(), stored);
+                    await expireLease(run.id);
+                  }
+                  if (!legacy) {
+                    const lease = (await runs.claim(run.id))!,
+                      [call] = await runs.modelCalls(lease);
+                    assert.equal(await runs.validatedModelResult(lease, call!.requestSha256), null);
+                    // Nobody can take the stop back.
+                    await assert.rejects(
+                      pool.query(
+                        "UPDATE agent_model_calls SET audit=audit-'budgetStop' WHERE run_id=$1",
+                        [run.id],
+                      ),
+                    );
+                    await expireLease(run.id);
+                  }
+                  await drive(runs);
+                  const result = await runs.get(owner, f.project, run.id);
+                  assert.deepEqual(
+                    [result.state, result.planning?.stopReason, result.checkpoint],
+                    ["Failed", stop, 0],
+                  );
+                  assert.deepEqual(await rows(), stored);
+                  assert.equal(asked, 1);
+                  assert.equal(deps.starts(), 0);
+                  assert.equal(await feedbackEvents(run.id), 0);
+                  assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+                  // The owner sees in the audit why the reply was not used.
+                  const { events } = await runs.audit(owner, f.project, run.id, undefined, 100);
+                  assert.deepEqual(
+                    events.flatMap((e) =>
+                      e.kind === "model_result" && e.schemaVersion === "1.1.0"
+                        ? [[e.model?.outcome, e.model?.budgetStop]]
+                        : [],
+                    ),
+                    [["succeeded", legacy ? undefined : stop]],
+                  );
+                },
+              );
+            await loopTest.test(
+              "QA-PRELLM-R2-3 a failed reading and its feedback event are stored together",
+              async () => {
+                const f = await highlightFixture(),
+                  malformed = highlightModel(f.snapshot, "It is a Reel." as never).model,
+                  deps = await shortFormWorker(f, malformed),
+                  run = await enable(
+                    f,
+                    malformed,
+                    shortFormConfiguration("A 30-second Reel about pricing"),
+                  );
+                /** The worker is lost right after the reply is stored. */
+                class Lost extends PostgresAgentRuns {
+                  override async finishModelCall(
+                    ...result: Parameters<PostgresAgentRuns["finishModelCall"]>
+                  ): Promise<void> {
+                    await super.finishModelCall(...result);
+                    throw new AgentError("fenced");
+                  }
+                }
+                await assert.rejects(
+                  runControlledAgentLoop(
+                    { ...deps, runs: new Lost(pool, permit) },
+                    run.id,
+                    new AbortController().signal,
+                  ),
+                  { code: "fenced" },
+                );
+                assert.equal(await feedbackEvents(run.id), 1);
+                await expireLease(run.id);
+                const { id, result } = await runThroughWorker(f, async () => run, reel);
+                assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
+                assert.equal(await feedbackEvents(id), 1);
+              },
+            );
+            await loopTest.test(
+              "QA-PRELLM-1 the ledger keeps what a warning was for, and a resumed short-form run asks nothing again",
+              async () => {
+                const f = await highlightFixture(),
+                  config = shortFormConfiguration("A 30-second Reel about pricing");
+                await new PostgresCreativeMemoryStore(pool).record({
+                  projectId: f.project,
+                  actorId: owner,
+                  timelineId: null,
+                  executionId: null,
+                  origin: "user_settings",
+                  change: { aspectRatio: "16:9" },
+                });
+                // The first reading is valid. The answer to the warning is not.
+                const honest = highlightModel(f.snapshot, reel).model,
+                  malformed = highlightModel(f.snapshot, "It is a Reel." as never).model;
+                let asked = 0;
+                const model: LanguageModel = {
+                  ...honest,
+                  structured: (request, signal) =>
+                    (asked++ ? malformed : honest).structured(request, signal),
+                };
+                const deps = await shortFormWorker(f, model),
+                  run = await enable(f, model, config);
+                /** The worker is lost right before it stores the plan. */
+                class Lost extends PostgresAgentRuns {
+                  override async commitPlan(): Promise<void> {
+                    throw new AgentError("fenced");
+                  }
+                }
+                await assert.rejects(
+                  runControlledAgentLoop(
+                    { ...deps, runs: new Lost(pool, permit) },
+                    run.id,
+                    new AbortController().signal,
+                  ),
+                  AgentError,
+                );
+                const calls = async () =>
+                    (
+                      await pool.query<{
+                        purpose: string | null;
+                        outcome: string;
+                        failure: string;
+                      }>(
+                        "SELECT audit->>'purpose' AS purpose,outcome,audit->>'failure' AS failure FROM agent_model_calls WHERE run_id=$1 ORDER BY ordinal",
+                        [run.id],
+                      )
+                    ).rows,
+                  stopped = [
+                    { purpose: "reading", outcome: "succeeded", failure: null },
+                    { purpose: "warning", outcome: "failed", failure: "invalid_response" },
+                  ];
+                assert.deepEqual(await calls(), stopped);
+                assert.equal(asked, 2);
+                await expireLease(run.id);
+                // The ledger itself refuses a reading without a purpose, and another purpose at the end.
+                const lease = (await runs.claim(run.id))!,
+                  [first] = await runs.modelCalls(lease),
+                  { purpose: _purpose, ...unnamed } = first!,
+                  next = {
+                    ...unnamed,
+                    callId: newAgentId(),
+                    ordinal: 2,
+                    outcome: "running" as const,
+                    receipt: null,
+                  };
+                await assert.rejects(runs.beginModelCall(lease, next), { code: "conflict" });
+                assert.deepEqual(await calls(), stopped);
+                await expireLease(run.id);
+                const { id, result, requests } = await runThroughWorker(f, async () => run, reel);
+                assert.deepEqual([result.state, result.stopReason], ["Completed", null]);
+                const all = await calls(),
+                  scores = all.slice(2);
+                assert.deepEqual(all.slice(0, 2), stopped);
+                // Every request of the second worker was a score.
+                assert.equal(scores.length, requests);
+                assert.ok(scores.every((c) => c.purpose === null && c.outcome === "succeeded"));
+                const { plan } = (
+                  await pool.query<{ plan: EditPlanV1_3 }>(
+                    "SELECT plan FROM agent_loop_sessions WHERE run_id=$1",
+                    [id],
+                  )
+                ).rows[0]!;
+                assert.deepEqual(plan.warning, {
+                  call: 1,
+                  selectedCall: 0,
+                  rejected: "reply_invalid",
+                });
+                assert.equal(plan.output.aspect, "9:16");
+                // The public audit has the purpose as well.
+                const { events } = await runs.audit(owner, f.project, id, undefined, 100);
+                assert.deepEqual(
+                  events.flatMap((e) =>
+                    e.kind === "model_result" && e.schemaVersion === "1.1.0" && e.model?.purpose
+                      ? [[e.model.purpose, e.model.outcome]]
+                      : [],
+                  ),
+                  [
+                    ["reading", "succeeded"],
+                    ["warning", "failed"],
+                  ],
+                );
+              },
+            );
             await loopTest.test(
               "US-415 a revision through the real agent-worker is one version and one undo, and a stale state is a conflict",
               async () => {
@@ -1542,14 +2018,17 @@ test(
                 const f = await highlightFixture(),
                   { id, result, requests, renders } = await runThroughWorker(
                     f,
-                    shortFormConfiguration("A two-minute Reel"),
-                    { ...reel, durationSeconds: 120 },
+                    shortFormConfiguration("A short Reel", {
+                      platform: "reels",
+                      durationUs: "120000000",
+                    }),
+                    reel,
                   );
                 assert.deepEqual(
                   [result.state, result.planning?.stopReason, result.checkpoint],
                   ["Failed", "CAPABILITY_UNAVAILABLE", 0],
                 );
-                assert.deepEqual([requests, renders], [1, 0]);
+                assert.deepEqual([requests, renders], [0, 0]);
                 assert.equal((await storedTimeline(f)).state_sha256, f.hash);
                 const problem = (await planningOf(f, id)).refusal;
                 assert.deepEqual(
@@ -1560,6 +2039,95 @@ test(
                 await assert.rejects(
                   pool.query("UPDATE agent_loop_sessions SET refusal=NULL WHERE run_id=$1", [id]),
                 );
+              },
+            );
+            await loopTest.test(
+              "QA-PRELLM-R4-2 the target of a run wins over its text, and a run without one does nothing",
+              async () => {
+                const targeted = (seconds: number) =>
+                    shortFormConfiguration(
+                      "Make a 61-second Reel. It must be exactly 61 seconds.",
+                      {
+                        platform: "tiktok",
+                        durationUs: `${seconds}000000`,
+                      },
+                    ),
+                  capped = ["urn:editagent:problem:duration-above-cap", "61000000", "60000000"],
+                  unset = ["urn:editagent:problem:target-required", null, null];
+                // Every reading would say 45 seconds. No refusal pays for one.
+                for (const [start, refusal, platform] of [
+                  [targeted(61), capped, "tiktok"],
+                  ...[
+                    "Make a TikTok about pricing. Match the reference clip's duration.",
+                    "Make a TikTok about pricing. The finished video must be the length we agreed on.",
+                    "اصنع تيك توك عن التسعير. يجب أن تكون مدة الفيديو مثل مدة المقطع المرجعي.",
+                    "Make a 61-second TikTok.",
+                    "Make a 45-second TikTok.",
+                  ].map((text) => [shortFormConfiguration(text, null), unset, null] as const),
+                ] as const) {
+                  const f = await highlightFixture(),
+                    { id, result, requests, renders } = await runThroughWorker(f, start, {
+                      ...reel,
+                      platform: "tiktok",
+                    });
+                  assert.deepEqual(
+                    [result.state, result.planning?.stopReason, result.checkpoint],
+                    ["Failed", "CAPABILITY_UNAVAILABLE", 0],
+                  );
+                  assert.deepEqual([requests, renders], [0, 0]);
+                  assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+                  const problem = (await planningOf(f, id)).refusal;
+                  assert.deepEqual(
+                    [problem?.type, problem?.requestedDurationUs, problem?.maximumDurationUs],
+                    refusal,
+                  );
+                  assert.equal(problem?.platform, platform);
+                  for (const [table, column, value] of [
+                    ["agent_model_calls", "run_id", id],
+                    ["agent_steps", "run_id", id],
+                    ["tool_executions", "project_id", f.project],
+                    ["project_creative_memory", "project_id", f.project],
+                  ])
+                    assert.equal(
+                      (await pool.query(`SELECT 1 FROM ${table} WHERE ${column}=$1`, [value]))
+                        .rowCount,
+                      0,
+                    );
+                }
+                const f = await highlightFixture(),
+                  {
+                    id: completed,
+                    result,
+                    renders,
+                  } = await runThroughWorker(f, targeted(45), {
+                    ...reel,
+                    platform: "tiktok",
+                    durationSeconds: 45,
+                  });
+                assert.deepEqual(
+                  [result.state, result.stopReason, renders],
+                  ["Completed", null, 1],
+                );
+                // The run records that its fields, and not the text, set the video.
+                assert.deepEqual(
+                  (
+                    await pool.query(
+                      `SELECT r.target_platform,r.target_duration_us,s.configuration->'shortForm'->'target' AS target,
+                         s.plan->>'targetDurationUs' AS planned FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id WHERE r.id=$1`,
+                      [completed],
+                    )
+                  ).rows,
+                  [
+                    {
+                      target_platform: "tiktok",
+                      target_duration_us: "45000000",
+                      target: { platform: "tiktok", durationUs: "45000000" },
+                      planned: "45000000",
+                    },
+                  ],
+                );
+                const { durationUs } = (await storedTimeline(f)).snapshot.composition;
+                assert.ok(Number(durationUs) >= 40_500_000 && Number(durationUs) <= 49_500_000);
               },
             );
             await loopTest.test(
@@ -3080,7 +3648,7 @@ test(
           const intent = await runs.beginStep(lease, call.name, call.version, call.input);
           assert.ok(intent);
           await assert.rejects(runs.move(lease, "Evaluating"), AgentError);
-          const result = await executor.executeWithIdentity(intent.receiptId, call);
+          const result = await executor.executeWithIdentity(intent.receiptId, call, "balanced");
           await runs.cancel(owner, f.project, run.id);
           await assert.rejects(
             runs.finishStep(lease, intent, {
@@ -3091,7 +3659,7 @@ test(
             }),
             AgentError,
           );
-          await assert.rejects(executor.executeWithIdentity(intent.receiptId, call));
+          await assert.rejects(executor.executeWithIdentity(intent.receiptId, call, "balanced"));
           assert.equal(
             (await pool.query("SELECT state_sha256 FROM editing_timelines WHERE id=$1", [f.id]))
               .rows[0].state_sha256,
@@ -3108,7 +3676,13 @@ test(
             owner,
           ]);
           await assert.rejects(
-            executeAgentTool(runs, lease2, executor, call, new AbortController().signal),
+            executeAgentTool(
+              runs,
+              lease2,
+              atBalanced(executor),
+              call,
+              new AbortController().signal,
+            ),
           );
         },
       );
@@ -3133,14 +3707,18 @@ test(
           const input = { clipId: f.clip, startUs: "200000", endUs: "1800000" },
             intent = await runs.beginStep(lease, "editing.trim-video", "1.0.0", input);
           assert.ok(intent);
-          const result = await executor.executeWithIdentity(intent.receiptId, {
-            name: "editing.trim-video",
-            version: "1.0.0",
-            callerId: owner,
-            projectId: f.project,
-            resource: { kind: "timeline", id: f.id },
-            input,
-          });
+          const result = await executor.executeWithIdentity(
+            intent.receiptId,
+            {
+              name: "editing.trim-video",
+              version: "1.0.0",
+              callerId: owner,
+              projectId: f.project,
+              resource: { kind: "timeline", id: f.id },
+              input,
+            },
+            "balanced",
+          );
           const manual = applyCommand(Timeline.restore(f.snapshot), {
             ...result.commands[0]!,
             id: newAgentId(),
@@ -3204,7 +3782,7 @@ test(
           };
           const intent = await runs.beginStep(lease, call.name, call.version, call.input);
           assert.ok(intent);
-          const result = await executor.executeWithIdentity(intent.receiptId, call);
+          const result = await executor.executeWithIdentity(intent.receiptId, call, "balanced");
           await pool.query(
             `CREATE FUNCTION agent_test_slow_effect() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='${f.id}'::uuid THEN PERFORM pg_sleep(5.2); END IF; RETURN NEW; END; $$; CREATE TRIGGER agent_test_slow_effect BEFORE UPDATE ON editing_timelines FOR EACH ROW EXECUTE FUNCTION agent_test_slow_effect()`,
           );

@@ -1,4 +1,4 @@
-import { AgentRunListV1Schema, AgentRunSchema } from "@editagent/schemas";
+import { AgentRunListV1Schema, AgentRunSchema, RunTargetSchema } from "@editagent/schemas";
 import type { AgentRunPage, AgentRunRecord } from "../agent-run-contract";
 import { proxyError, type ProxyError } from "../contracts/proxy-errors";
 import { loadWebConfig } from "../infrastructure/config";
@@ -30,14 +30,23 @@ async function admissionBody(request: Request): Promise<string | null> {
     return null;
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { idempotencyKey, timelineId, stateSha256, ...rest } = body as Record<string, unknown>;
+  const { idempotencyKey, timelineId, stateSha256, targetPlatform, targetDurationUs, ...rest } =
+    body as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return null;
   if (typeof idempotencyKey !== "string" || !IDEMPOTENCY_KEY.test(idempotencyKey)) return null;
-  if (timelineId === undefined && stateSha256 === undefined)
+  const targeted = targetPlatform !== undefined || targetDurationUs !== undefined;
+  if (timelineId === undefined && stateSha256 === undefined && !targeted)
     return JSON.stringify({ idempotencyKey });
   if (typeof timelineId !== "string" || !isRunId(timelineId)) return null;
   if (typeof stateSha256 !== "string" || !SHA256.test(stateSha256)) return null;
-  return JSON.stringify({ idempotencyKey, timelineId, stateSha256 });
+  if (!targeted) return JSON.stringify({ idempotencyKey, timelineId, stateSha256 });
+  const target = RunTargetSchema.safeParse({
+    platform: targetPlatform,
+    durationUs: targetDurationUs,
+  });
+  return target.success
+    ? JSON.stringify({ idempotencyKey, timelineId, stateSha256, targetPlatform, targetDurationUs })
+    : null;
 }
 
 async function forward<T>(

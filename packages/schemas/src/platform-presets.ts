@@ -33,19 +33,15 @@ export const PlatformOutputSchema = z.strictObject({
 export type PlatformOutput = z.infer<typeof PlatformOutputSchema>;
 export const PlatformPresetSchema = PlatformOutputSchema.extend({
   id: platformPresetId,
-  /** How a creator may call it. Shown to the model as data. */
+  /** Its names in the web app and in a refusal. The model gets them as data. */
   names: z
     .array(z.string().regex(/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} -]{0,39}$/u))
     .min(1)
     .max(8),
-  /** Used when the request names no duration. */
-  defaultDurationUs: us,
 }).superRefine((p, context) => {
   const size = SIZES[p.aspect];
   if (p.width !== size.width || p.height !== size.height)
     context.addIssue({ code: "custom", message: "The frame size does not match the aspect." });
-  if (BigInt(p.defaultDurationUs) > BigInt(p.maxDurationUs))
-    context.addIssue({ code: "custom", message: "The default duration is above the cap." });
 });
 export type PlatformPreset = z.infer<typeof PlatformPresetSchema>;
 export const PlatformPresetsSchema = z.strictObject({

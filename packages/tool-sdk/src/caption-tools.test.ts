@@ -122,8 +122,8 @@ test("two caption manifests are strict, pinned, local, zero-cost and discoverabl
 test("caption tool outputs deterministic validated source-bound commands; no mutation until commit", async () => {
   const a = setup(),
     b = setup();
-  const x = await a.executor.executeWithIdentity(id(100), a.call),
-    y = await b.executor.executeWithIdentity(id(100), b.call);
+  const x = await a.executor.executeWithIdentity(id(100), a.call, "no_run"),
+    y = await b.executor.executeWithIdentity(id(100), b.call, "no_run");
   assert.equal(a.timeline().captionsV1.length, 0);
   assert.equal(x.commands.length, 1);
   assert.equal(serializeCommand(x.commands[0]!), serializeCommand(y.commands[0]!));
@@ -133,15 +133,19 @@ test("caption tool outputs deterministic validated source-bound commands; no mut
   const c = next.captionsV1[0]!;
   assert.equal(c.evidence.documentSha256, input.analysisSha256);
   assert.equal(c.blocks[0]!.lines.flat()[1]!.confidence, null);
-  const style = await a.executor.executeWithIdentity(id(101), {
-    ...a.call,
-    name: "editing.update-caption-style",
-    input: { captionId: c.id, style: { ...DEFAULT_CAPTION_STYLE, highlight: "#00ff00" } },
-  });
+  const style = await a.executor.executeWithIdentity(
+    id(101),
+    {
+      ...a.call,
+      name: "editing.update-caption-style",
+      input: { captionId: c.id, style: { ...DEFAULT_CAPTION_STYLE, highlight: "#00ff00" } },
+    },
+    "no_run",
+  );
   const changed = applyCommand(next, style.commands[0]!).timeline;
   assert.deepEqual(changed.captionsV1[0]!.blocks, c.blocks);
   assert.equal(changed.captionsV1[0]!.style.highlight, "#00ff00");
-  await assert.rejects(() => a.executor.executeWithIdentity(id(100), a.call));
+  await assert.rejects(() => a.executor.executeWithIdentity(id(100), a.call, "no_run"));
   assert.equal(a.reads(), 1);
   assert.equal(
     (style.output as { basisSha256: string }).basisSha256,

@@ -39,6 +39,7 @@ import { TimelineEditor } from "./application/timeline-editor.js";
 import { TimelineSilence } from "./application/timeline-silence.js";
 import { TimelineStateExpired, TimelineVersions } from "./application/timeline-versions.js";
 import { createApiApplication } from "./create-api-application.js";
+import { atBalanced } from "./fixtures/run-executor.test.js";
 import { issueSessionAccess } from "./fixtures/access-session.js";
 import {
   SOURCE_SHA,
@@ -380,7 +381,7 @@ test(
             await executeAgentTool(
               runs,
               lease,
-              executor,
+              atBalanced(executor),
               {
                 name: "editing.trim-video",
                 version: "1.0.0",

@@ -49,11 +49,13 @@ const JOINT =
 const WORD = new RegExp(`(?:[\\p{L}\\p{N}]|${JOINT})+`, "gu");
 const BETWEEN_WORDS = new RegExp(`(?!${JOINT})[^\\p{L}\\p{N}\\p{M}]`, "gu");
 /** The text with one sign for each of these, and without invisible characters. Other signs that are
- * typed as an apostrophe go before the decomposition, which would make a space of some. */
+ * typed as an apostrophe go before the decomposition, which would make a space of some. The sign for
+ * inches becomes a quotation mark, which is no part of a word: 6′2″ is the word "6'2". */
 const plainSigns = (text: string): string =>
   text
     .replace(/\p{Cf}/gu, "")
     .replace(/[‘‛ʼʹ′´`]/g, "'")
+    .replace(/″|''/g, '"')
     .normalize("NFKC")
     .replace(/⁄/g, "/");
 /** ".5" is "0.5", and not "5". */
@@ -178,15 +180,24 @@ interface Sentence {
   /** `first` and `last` are the records that a word is made of. */
   readonly tokens: readonly (Token & { readonly first: number; readonly last: number })[];
 }
-/** Speech recognition writes "$2,500" as the records " $2" and ",500", and "o'clock" as " o" and
- * "'clock". It puts a space before each new word and none before the rest of one, but a transcript
- * from elsewhere may have no spaces at all. So a space always divides, and records without one are
- * joined only where the sign between them belongs to one word: a sign of `JOINT` between two digits,
- * or an apostrophe between two letters that are not Arabic. The sign leads the next record or is a
- * record of its own. After a number that ends in a sign, as in "2." and "500", a new word begins. */
+/** Speech recognition writes "$2,500" as the records " $2" and ",500", "o'clock" as " o" and "'clock",
+ * and 6'2" as " 6" and "'2\"". It puts a space before each new word and none before the rest of one,
+ * but a transcript from elsewhere may have no spaces at all. So a space always divides, and records
+ * without one are joined only where the sign between them belongs to one word: a sign of `JOINT`
+ * between two digits, or an apostrophe between two letters that are not Arabic. The sign leads the
+ * next record or is a record of its own. After a number that ends in a sign, as in "2." and "500", a
+ * new word begins.
+ *
+ * A pause of `SENTENCE_PAUSE_US` divides letters, but not the digits of one number: people do stop
+ * inside "two thousand … five hundred", and "500" must not cut a part of "$2,500". A record that
+ * starts with a sign and a digit after a digit goes on with the number however long the pause is.
+ * Where the sign can also be punctuation, because it is a record of its own or an apostrophe, only
+ * a transcript with spaces shows that, and without them the pause divides. */
 const NUMBER_SIGN = "[.,:/٫٬،‐–-]";
 const ENDS_IN_DIGIT = /\p{Nd}$/u;
 const NUMBER_GOES_ON = new RegExp(`^${NUMBER_SIGN}\\p{Nd}`, "u");
+/** The inches of a height or the minutes of an angle. */
+const INCHES_GO_ON = /^['’]\p{Nd}/u;
 const ENDS_IN_LETTER = /(?!\p{Script=Arabic})\p{L}\p{M}*$/u;
 const LETTERS_GO_ON = /^['’](?!\p{Script=Arabic})\p{L}/u;
 const LONE_SIGN = new RegExp(`^(?:${NUMBER_SIGN}|['’])$`, "u");
@@ -204,20 +215,40 @@ function endOfWord(
 ): number {
   const near = (at: number) =>
       at + 1 < words.length && words[at + 1]!.startUs - words[at]!.endUs < SENTENCE_PAUSE_US,
-    goesOn = (text: string, rest: string) =>
-      (ENDS_IN_DIGIT.test(text) && NUMBER_GOES_ON.test(rest)) ||
-      (ENDS_IN_LETTER.test(text) && LETTERS_GO_ON.test(rest) && (spaced || !QUOTATION.test(rest)));
+    goesOn = (text: string, rest: string, close: boolean) => {
+      const sure = spaced || (close && !QUOTATION.test(rest));
+      return ENDS_IN_DIGIT.test(text)
+        ? NUMBER_GOES_ON.test(rest) || (sure && INCHES_GO_ON.test(rest))
+        : close && sure && ENDS_IN_LETTER.test(text) && LETTERS_GO_ON.test(rest);
+    };
   let at = from;
-  // A currency sign before the number and a percent sign after it are parts of the same place.
-  if (/^\s*\p{Sc}$/u.test(texts[at]!) && near(at) && /^\p{Nd}/u.test(texts[at + 1]!)) at++;
-  while (near(at) && at - from < MAX_JOINED) {
+  // A currency sign before the number and a percent or inch sign after it are parts of the same place.
+  if (
+    /^\s*\p{Sc}$/u.test(texts[at]!) &&
+    (spaced || near(at)) &&
+    /^\p{Nd}/u.test(texts[at + 1] ?? "")
+  )
+    at++;
+  while (at + 1 < words.length && at - from < MAX_JOINED) {
     const text = texts[at]!,
-      next = texts[at + 1]!;
-    if (goesOn(text, next)) at++;
-    else if (LONE_SIGN.test(next) && near(at + 1) && goesOn(text, next + texts[at + 2]!)) at += 2;
+      next = texts[at + 1]!,
+      after = texts[at + 2],
+      close = near(at) && near(at + 1);
+    if (goesOn(text, next, near(at))) at++;
+    else if (
+      after !== undefined &&
+      LONE_SIGN.test(next) &&
+      (spaced || close) &&
+      goesOn(text, next + after, close)
+    )
+      at += 2;
     else break;
   }
-  return near(at) && ENDS_IN_DIGIT.test(texts[at]!) && /^[%٪]/.test(texts[at + 1]!) ? at + 1 : at;
+  const sign = texts[at + 1] ?? "";
+  return ENDS_IN_DIGIT.test(texts[at]!) &&
+    (/^[%٪]/.test(sign) || ((spaced || near(at)) && /^"(?![\p{L}\p{N}])/u.test(sign)))
+    ? at + 1
+    : at;
 }
 /** The sentences of a whole source, for every search in it. */
 export function sentencesOf(words: readonly SpokenWord[]): Sentence[] {

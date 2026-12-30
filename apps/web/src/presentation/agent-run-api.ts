@@ -25,6 +25,12 @@ export const browserAgentRunApi: AgentRunApi = {
         {
           idempotencyKey,
           ...(source ? { timelineId: source.timelineId, stateSha256: source.stateSha256 } : {}),
+          ...(source?.target
+            ? {
+                targetPlatform: source.target.platform,
+                targetDurationUs: source.target.durationUs,
+              }
+            : {}),
         },
         signal,
       ),

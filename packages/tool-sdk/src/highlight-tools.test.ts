@@ -110,6 +110,7 @@ function setup(timeline = timelineOf(), speech = words, stored?: CaptionEvidence
           resource: { kind: "timeline", id: ids.timeline },
           input: { ...input, ...change },
         },
+        "no_run",
         signal,
       ),
     reads: () => reads,

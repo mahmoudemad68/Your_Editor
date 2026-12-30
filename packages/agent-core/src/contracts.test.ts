@@ -45,6 +45,14 @@ test("failed and unconfirmed model calls retain configured identity without fabr
       }).success,
     );
     assert(!ModelAuditV1Schema.safeParse({ ...audit, prompt: "private" }).success);
+    // The purpose is closed, and a record from before it stays readable without one.
+    for (const [purpose, valid] of [
+      ["reading", true],
+      ["warning", true],
+      ["score", false],
+      [null, false],
+    ] as const)
+      assert.equal(ModelAuditV1Schema.safeParse({ ...audit, purpose }).success, valid);
   }
 });
 const run: AgentRunView = {

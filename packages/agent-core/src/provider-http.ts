@@ -82,6 +82,7 @@ const parsedJson = (value: string): unknown => {
     throw new ProviderError("invalid_response");
   }
 };
+type Envelope = Readonly<Record<string, unknown>>;
 export abstract class HttpLanguageModel implements LanguageModel {
   readonly capabilities: ProviderCapabilities;
   private readonly endpoint: URL;
@@ -164,14 +165,16 @@ export abstract class HttpLanguageModel implements LanguageModel {
     return this.invoke("vision", r, s);
   }
   protected abstract wire(mode: ProviderMode, r: ModelRequest): unknown;
+  /** Who answered and what it used. This reads no finish reason, tool or content, so it holds for a
+   * reply that `decode` rejects. It throws when the reply does not prove both. Its input is parsed and
+   * not checked yet, so every field that it reads has a check of its own. */
+  protected abstract account(data: Envelope): { usage: ModelUsage; requestId: string | null };
+  /** Its input is canonical JSON within the limits of `jsonValue`. */
   protected abstract decode(
     mode: ProviderMode,
-    value: unknown,
+    data: Envelope,
     request: ModelRequest,
-  ): Pick<ModelReply, "text" | "calls" | "structured"> & {
-    usage: ModelUsage;
-    requestId: string | null;
-  };
+  ): Pick<ModelReply, "text" | "calls" | "structured">;
   protected abstract path(): string;
   protected abstract headers(secret: string): Record<string, string>;
   protected tokenUsage(
@@ -210,6 +213,7 @@ export abstract class HttpLanguageModel implements LanguageModel {
     if (remaining <= 0) throw new ProviderError("timeout");
     const deadline = AbortSignal.timeout(remaining),
       signal = AbortSignal.any([outer, deadline]);
+    let receipt: ProviderReceipt | null = null;
     try {
       const wire = Buffer.from(JSON.stringify(jsonValue(this.wire(mode, r))));
       let attempts = 0;
@@ -233,27 +237,20 @@ export abstract class HttpLanguageModel implements LanguageModel {
           throw new ProviderError("authentication");
         if (response.status < 200 || response.status >= 300)
           throw new ProviderError(response.status >= 500 ? "unavailable" : "invalid_request");
+        // The body is within its byte limit, and nothing else is known about it. The rules for content
+        // come after the receipt: a provider can put the generated arguments into this object as they
+        // are, and one bad value there must not hide what the reply used.
         let value: unknown;
         try {
-          value = jsonValue(
-            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(response.body)),
-          );
+          value = JSON.parse(new TextDecoder().decode(response.body));
         } catch {
           throw new ProviderError("invalid_response");
         }
-        let decoded: ReturnType<HttpLanguageModel["decode"]>;
-        try {
-          decoded = this.decode(mode, value, r);
-        } catch (e) {
-          throw e instanceof ProviderError ? e : new ProviderError("invalid_response");
-        }
-        if (
-          mode === "tools" &&
-          (decoded.calls.length !== 1 || !r.tools!.some((t) => t.name === decoded.calls[0]!.name))
-        )
-          throw new ProviderError("invalid_response");
-        const estimate = estimatePrice(this.capabilities, estimateRequest(r), r.maxOutputTokens);
-        const receipt: ProviderReceipt = {
+        const data = object(value),
+          { usage, requestId } = this.account(data),
+          estimate = estimatePrice(this.capabilities, estimateRequest(r), r.maxOutputTokens);
+        // Built before the content is read: a reply that cannot be used was paid for as well.
+        receipt = deepFreeze({
           schemaVersion: "1.0.0",
           provider: this.capabilities.provider,
           modelId: this.capabilities.modelId,
@@ -262,29 +259,42 @@ export abstract class HttpLanguageModel implements LanguageModel {
           configurationVersion: this.capabilities.configurationVersion,
           requestSha256: requestHash(mode, r),
           transportProfileSha256: this.transportProfileSha256,
-          requestIdSha256: decoded.requestId === null ? null : hash(decoded.requestId),
+          requestIdSha256: requestId === null ? null : hash(requestId),
           mode,
           evidence: this.capabilities.evidence,
-          usage: decoded.usage,
+          usage,
           estimatedInputTokens: estimateRequest(r),
           estimatedCostMicros: estimate === null ? null : estimate * attempts,
           pricingVersion: this.capabilities.pricing?.version ?? null,
           attempts,
           durationMs: Date.now() - started,
           deadlineAtMs: r.deadlineAtMs,
-        };
-        return deepFreeze({
-          text: decoded.text,
-          calls: decoded.calls,
-          structured: decoded.structured,
-          receipt,
         });
+        let decoded: ReturnType<HttpLanguageModel["decode"]>;
+        try {
+          // Throws at a byte that is no UTF-8.
+          new TextDecoder("utf-8", { fatal: true }).decode(response.body);
+          decoded = this.decode(mode, object(jsonValue(data)), r);
+        } catch (e) {
+          throw e instanceof ProviderError ? e : new ProviderError("invalid_response");
+        }
+        if (
+          mode === "tools" &&
+          (decoded.calls.length !== 1 || !r.tools!.some((t) => t.name === decoded.calls[0]!.name))
+        )
+          throw new ProviderError("invalid_response");
+        return deepFreeze({ ...decoded, receipt });
       }
       throw new ProviderError("unavailable");
     } catch (e) {
-      if (outer.aborted) throw new ProviderError("cancelled");
-      if (deadline.aborted) throw new ProviderError("timeout");
-      throw e instanceof ProviderError ? e : new ProviderError("transport_unknown");
+      const code = outer.aborted
+        ? "cancelled"
+        : deadline.aborted
+          ? "timeout"
+          : e instanceof ProviderError
+            ? e.code
+            : "transport_unknown";
+      throw new ProviderError(code, receipt);
     }
   }
   private async post(
@@ -445,11 +455,22 @@ export class OpenAICompatibleProvider extends HttpLanguageModel {
         : {}),
     };
   }
-  protected decode(mode: ProviderMode, value: unknown, _request: ModelRequest) {
-    const data = object(value),
-      choices = array(data.choices);
-    if (choices.length !== 1 || data.model !== this.capabilities.modelId)
+  protected account(data: Envelope) {
+    // Compatible servers may leave `object` out. Another kind of object is no completion.
+    if (
+      (data.object !== undefined && data.object !== "chat.completion") ||
+      data.model !== this.capabilities.modelId
+    )
       throw new ProviderError("invalid_response");
+    const u = data.usage === undefined ? {} : object(data.usage);
+    return {
+      usage: this.tokenUsage(u.prompt_tokens, u.completion_tokens),
+      requestId: data.id === undefined ? null : text(data.id, 128),
+    };
+  }
+  protected decode(mode: ProviderMode, data: Envelope) {
+    const choices = array(data.choices);
+    if (choices.length !== 1) throw new ProviderError("invalid_response");
     const choice = object(choices[0]),
       message = object(choice.message);
     if (message.refusal || choice.finish_reason === "content_filter")
@@ -475,13 +496,10 @@ export class OpenAICompatibleProvider extends HttpLanguageModel {
     if (mode !== "tools" && calls.length) throw new ProviderError("invalid_response");
     const content =
       message.content === null || message.content === undefined ? null : text(message.content);
-    const u = data.usage === undefined ? {} : object(data.usage);
     return {
       text: mode === "structured" ? null : content,
       calls,
       structured: mode === "structured" ? parsedJson(text(content)) : null,
-      usage: this.tokenUsage(u.prompt_tokens, u.completion_tokens),
-      requestId: data.id === undefined ? null : text(data.id, 128),
     };
   }
 }
@@ -531,14 +549,26 @@ export class AnthropicProvider extends HttpLanguageModel {
         : {}),
     };
   }
-  protected decode(mode: ProviderMode, value: unknown, request: ModelRequest) {
-    const data = object(value);
+  protected account(data: Envelope) {
     if (
       data.type !== "message" ||
       data.role !== "assistant" ||
       data.model !== this.capabilities.modelId
     )
       throw new ProviderError("invalid_response");
+    const u = data.usage === undefined ? {} : object(data.usage);
+    const input =
+      u.input_tokens === undefined
+        ? undefined
+        : usageCount(u.input_tokens) +
+          usageCount(u.cache_read_input_tokens ?? 0) +
+          usageCount(u.cache_creation_input_tokens ?? 0);
+    return {
+      usage: this.tokenUsage(input, u.output_tokens, "native_input_and_cache_sum"),
+      requestId: data.id === undefined ? null : text(data.id, 128),
+    };
+  }
+  protected decode(mode: ProviderMode, data: Envelope, request: ModelRequest) {
     if (data.stop_reason === "refusal") throw new ProviderError("refused");
     if (["max_tokens", "model_context_window_exceeded"].includes(String(data.stop_reason)))
       throw new ProviderError("truncated");
@@ -566,19 +596,10 @@ export class AnthropicProvider extends HttpLanguageModel {
       throw new ProviderError("invalid_response");
     if (mode === "structured" && (calls.length !== 1 || calls[0]!.name !== request.format!.name))
       throw new ProviderError("invalid_response");
-    const u = data.usage === undefined ? {} : object(data.usage);
-    const input =
-      u.input_tokens === undefined
-        ? undefined
-        : usageCount(u.input_tokens) +
-          usageCount(u.cache_read_input_tokens ?? 0) +
-          usageCount(u.cache_creation_input_tokens ?? 0);
     return {
       text: mode === "structured" ? null : texts.join(""),
       calls: mode === "structured" ? [] : calls,
       structured: mode === "structured" ? calls[0]!.arguments : null,
-      usage: this.tokenUsage(input, u.output_tokens, "native_input_and_cache_sum"),
-      requestId: data.id === undefined ? null : text(data.id, 128),
     };
   }
 }
