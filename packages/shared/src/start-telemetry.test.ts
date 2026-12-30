@@ -11,14 +11,13 @@ import { startTelemetry, stopTelemetry } from "./start-telemetry.js";
 import { recordJobTransition, withSpan } from "./telemetry.js";
 
 test("telemetry configuration is optional and empty means unset", () => {
-  const off = { serviceName: "api", trustTraceparent: false };
+  const off = { serviceName: "api" };
   assert.deepEqual(parseTelemetryConfig("api", {}), off);
   assert.deepEqual(
     parseTelemetryConfig("api", {
       OTEL_EXPORTER_OTLP_ENDPOINT: "",
       OTEL_EXPORTER_PROMETHEUS_PORT: "",
       OTEL_SERVICE_NAME: " ",
-      EDITAGENT_TRUST_TRACEPARENT: "",
     }),
     off,
   );
@@ -35,15 +34,22 @@ test("telemetry configuration is optional and empty means unset", () => {
       OTEL_SERVICE_NAME: "api-blue",
       OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo:4318/",
       OTEL_EXPORTER_PROMETHEUS_PORT: "9464",
-      EDITAGENT_TRUST_TRACEPARENT: "true",
     }),
     {
       serviceName: "api-blue",
-      trustTraceparent: true,
       tracesUrl: "http://tempo:4318/v1/traces",
       metrics: { host: "127.0.0.1", port: 9464 },
     },
   );
+});
+
+test("the removed EDITAGENT_TRUST_TRACEPARENT changes nothing, whatever its value", () => {
+  const env = { OTEL_EXPORTER_OTLP_ENDPOINT: "http://tempo:4318" };
+  for (const value of ["true", "false", "yes", ""])
+    assert.deepEqual(
+      parseTelemetryConfig("api", { ...env, EDITAGENT_TRUST_TRACEPARENT: value }),
+      parseTelemetryConfig("api", env),
+    );
 });
 
 test("a wrong telemetry value stops the start and names the variable", () => {
@@ -52,7 +58,6 @@ test("a wrong telemetry value stops the start and names the variable", () => {
     ["OTEL_EXPORTER_OTLP_ENDPOINT", "http://user:secret@tempo:4318"],
     ["OTEL_EXPORTER_PROMETHEUS_PORT", "70000"],
     ["OTEL_SERVICE_NAME", "a b"],
-    ["EDITAGENT_TRUST_TRACEPARENT", "yes"],
   ] as const) {
     assert.throws(
       () => parseTelemetryConfig("api", { [name]: value }),

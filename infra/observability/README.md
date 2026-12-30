@@ -18,14 +18,13 @@ GPU metrics need the NVIDIA runtime and a second profile: `--profile observabili
 
 ## Settings of every service
 
-| Variable                                         | Default                           | Meaning                                                                                        |
-| ------------------------------------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                    | Empty: no traces                  | Base URL of an OTLP/HTTP receiver                                                              |
-| `OTEL_EXPORTER_PROMETHEUS_PORT`                  | Empty: no metrics                 | Port of the metrics endpoint                                                                   |
-| `OTEL_EXPORTER_PROMETHEUS_HOST`                  | `127.0.0.1`; `0.0.0.0` in Compose | Address of the metrics endpoint. It has no authentication, so never publish it                 |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Every trace                       | For example `parentbased_traceidratio` and `0.1`                                               |
-| `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`         | The service name, `false`         | Standard meaning                                                                               |
-| `EDITAGENT_TRUST_TRACEPARENT`                    | `false`                           | API only. Leave it off; see [trace context of jobs](../../docs/contracts/job-trace-context.md) |
+| Variable                                         | Default                           | Meaning                                                                        |
+| ------------------------------------------------ | --------------------------------- | ------------------------------------------------------------------------------ |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                    | Empty: no traces                  | Base URL of an OTLP/HTTP receiver                                              |
+| `OTEL_EXPORTER_PROMETHEUS_PORT`                  | Empty: no metrics                 | Port of the metrics endpoint                                                   |
+| `OTEL_EXPORTER_PROMETHEUS_HOST`                  | `127.0.0.1`; `0.0.0.0` in Compose | Address of the metrics endpoint. It has no authentication, so never publish it |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Every trace                       | For example `parentbased_traceidratio` and `0.1`                               |
+| `OTEL_SERVICE_NAME`, `OTEL_SDK_DISABLED`         | The service name, `false`         | Standard meaning                                                               |
 
 ## What is where
 

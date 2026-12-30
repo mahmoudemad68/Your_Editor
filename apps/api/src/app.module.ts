@@ -83,7 +83,9 @@ export interface ApiComposition {
   readonly timelineCaptions?: TimelineCaptions;
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
   readonly timelineVersions?: Pick<TimelineVersions, "list" | "read" | "diff" | "move">;
-  readonly agentRuns?: AgentRuns & Partial<AgentRenderTraces>;
+  readonly agentRuns?: AgentRuns;
+  /** Lets the render request of an agent run join the trace of the run. */
+  readonly renderTraces?: AgentRenderTraces;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
   readonly timelineExports?: Pick<TimelineExports, "start" | "read" | "cancel" | "download">;
   readonly analysis?: AnalysisReader;
@@ -99,8 +101,6 @@ export interface ApiComposition {
   readonly presignTtlSeconds: number;
   readonly uploadSessions?: UploadSessionRepository;
   readonly logger?: JsonLogger;
-  /** Continue the trace of any incoming `traceparent`. For an API that only services can reach. */
-  readonly trustTraceparent?: boolean;
   readonly publication?: UploadPublication;
   readonly readiness?: ReadinessProbe;
   readonly auth?: {

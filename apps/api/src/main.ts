@@ -34,12 +34,17 @@ import {
   PostgresRefreshSessionRepository,
   PostgresUserRepository,
 } from "./infrastructure/postgres-identity-repository.js";
-import { createDatabasePool, migrateDatabase } from "./infrastructure/database-pool.js";
+import {
+  createDatabasePool,
+  createTelemetryPool,
+  migrateDatabase,
+} from "./infrastructure/database-pool.js";
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
 import { PostgresDerivedAssetReader } from "./infrastructure/postgres-derived-asset-reader.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
+import { PostgresRenderTraces } from "./infrastructure/postgres-render-traces.js";
 import {
   PostgresUploadPublication,
   startPublicationRecovery,
@@ -144,6 +149,8 @@ export async function bootstrap(): Promise<void> {
     },
     config.renderVersion,
   );
+  // Without tracing there is no trace to join, and nothing opens these connections.
+  const telemetryPool = telemetry.tracesUrl === undefined ? undefined : createTelemetryPool(config);
   const app = await createApiApplication({
     fonts: new FontRegistry(
       projects,
@@ -162,6 +169,7 @@ export async function bootstrap(): Promise<void> {
     ),
     timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool), clock),
     agentRuns: new PostgresAgentRuns(pool),
+    ...(telemetryPool && { renderTraces: new PostgresRenderTraces(telemetryPool) }),
     editor,
     timelineExports: new TimelineExports(projects, editor, renders, objects, (key, ttl) =>
       objects.presignDownload(key, ttl),
@@ -197,7 +205,6 @@ export async function bootstrap(): Promise<void> {
     presignTtlSeconds: config.objectStorage.presignTtlSeconds,
     uploadSessions: new PostgresUploadSessionRepository(pool),
     logger,
-    trustTraceparent: telemetry.trustTraceparent,
     readiness: {
       check: () => postgresAndRedisReady(pool, config.redisUrl),
     },
@@ -209,6 +216,7 @@ export async function bootstrap(): Promise<void> {
     stopQueueMetrics();
     await app.close();
     await queue.close(true);
+    await telemetryPool?.end();
     await pool.end();
     await stopTelemetry();
   };

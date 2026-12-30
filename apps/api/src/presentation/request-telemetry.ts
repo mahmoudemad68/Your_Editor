@@ -1,5 +1,4 @@
 import {
-  acceptTraceContext,
   acceptTraceParent,
   openSpan,
   recordHttpRequest,
@@ -38,6 +37,8 @@ const PROBES = new Set(["/health", "/ready"]);
 const UNMATCHED = "unmatched";
 const UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
 const RENDER_PATH = new RegExp(`^/projects/(${UUID})/timelines/${UUID}/render$`);
+/** 5% of the 4 seconds that the agent worker gives its whole render request. */
+const LOOKUP_DEADLINE_MS = 200;
 
 /**
  * Opens the server span of a request and counts the request. Only the route pattern is
@@ -46,13 +47,14 @@ const RENDER_PATH = new RegExp(`^/projects/(${UUID})/timelines/${UUID}/render$`)
  * Every request starts a trace of its own, whatever `traceparent` it sends. The one exception
  * is the render that an agent run asks for. `begin` runs first and opens no span for such a
  * request. `continueAgentRun` runs after authentication and opens it, in the trace that the
- * database holds for that run or in a new one. The answer to the request is the same either way.
+ * database holds for that run or in a new one. It waits at most LOOKUP_DEADLINE_MS for that
+ * answer, and the span has its final parent before the render is admitted: the job takes its
+ * trace from the span. The answer to the request is the same either way.
  */
-export function traceRequests(options: {
-  /** True only where every caller is an internal service. */
-  readonly trustTraceparent: boolean;
-  readonly renderTraces?: AgentRenderTraces | undefined;
-}): { readonly begin: Handler; readonly continueAgentRun: Handler } {
+export function traceRequests(renderTraces: AgentRenderTraces | undefined): {
+  readonly begin: Handler;
+  readonly continueAgentRun: Handler;
+} {
   const claims = new WeakMap<object, RenderClaim>();
   return {
     begin(request, response, next) {
@@ -90,11 +92,7 @@ export function traceRequests(options: {
           ...(stream ? {} : { seconds: (performance.now() - started) / 1000 }),
         });
       });
-      if (options.trustTraceparent) {
-        open(acceptTraceContext(request.headers)).run(next);
-        return;
-      }
-      const claim = options.renderTraces === undefined ? undefined : claimedRender(request);
+      const claim = renderTraces === undefined ? undefined : claimedRender(request);
       if (claim === undefined) {
         open(undefined).run(next);
         return;
@@ -104,11 +102,11 @@ export function traceRequests(options: {
     },
     continueAgentRun(request, _response, next) {
       const claim = claims.get(request);
-      if (claim === undefined || options.renderTraces === undefined) {
+      if (claim === undefined || renderTraces === undefined) {
         next();
         return;
       }
-      void confirmedParent(options.renderTraces, request, claim).then((parent) => {
+      void confirmedParent(renderTraces, request, claim).then((parent) => {
         claim.open(parent).run(next);
       });
     },
@@ -124,7 +122,7 @@ function claimedRender(request: TracedRequest): Omit<RenderClaim, "open"> | unde
 /**
  * The claimed parent, if it is in the trace of a run of the signed-in caller that waits for
  * this project's render now. The trace comes from the database, so a caller can never bring
- * one. A failed lookup costs the link and not the request.
+ * one. A failed or late lookup costs the link and not the request.
  */
 async function confirmedParent(
   traces: AgentRenderTraces,
@@ -133,13 +131,31 @@ async function confirmedParent(
 ): Promise<TraceContext | undefined> {
   const actor = boundActor(request);
   if (actor === undefined) return undefined;
+  const stored = await withinDeadline(() => traces.renderTraceParents(actor, project));
+  return stored?.some((own) => traceIdOf(own) === traceIdOf(parent.traceparent))
+    ? parent
+    : undefined;
+}
+
+/**
+ * The result of `lookup`, or undefined once it has failed or LOOKUP_DEADLINE_MS have passed.
+ * Never rejects. A lookup that is still running is left behind; it has limits of its own.
+ */
+async function withinDeadline<T>(lookup: () => Promise<T>): Promise<T | undefined> {
+  const started = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), LOOKUP_DEADLINE_MS);
+  });
   try {
-    const stored = await traces.renderTraceParents(actor, project);
-    return stored.some((own) => traceIdOf(own) === traceIdOf(parent.traceparent))
-      ? parent
-      : undefined;
+    // The race also handles a rejection that comes after the deadline.
+    const result = await Promise.race([lookup(), expired]);
+    // After a blocked event loop, a late result can win the race against the timer.
+    return performance.now() - started < LOOKUP_DEADLINE_MS ? result : undefined;
   } catch {
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

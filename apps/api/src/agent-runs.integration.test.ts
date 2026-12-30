@@ -11,6 +11,7 @@ import {
   AgentError,
   PostgresAgentRuns,
   newAgentId,
+  readRenderTraceParents,
   runInfrastructure,
   consumeAgentRuns,
   publishAgentRun,
@@ -927,7 +928,7 @@ test(
                   run = await enable(f, deps.model),
                   trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
                   read = (actor: string = owner, project: string = f.project) =>
-                    runs.renderTraceParents(actor, project),
+                    readRenderTraceParents(pool, actor, project),
                   seen: (readonly string[])[] = [];
                 await pool.query("UPDATE agent_runs SET trace_parent=$2 WHERE id=$1", [
                   run.id,

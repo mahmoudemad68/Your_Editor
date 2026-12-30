@@ -75,11 +75,6 @@ export interface TelemetryConfig {
   readonly tracesUrl?: string;
   /** Internal Prometheus listener. Without it no metric is recorded. */
   readonly metrics?: { readonly host: string; readonly port: number };
-  /**
-   * Continue a trace named by an incoming HTTP `traceparent` header. Off by default:
-   * a public caller must not be able to choose trace ids or force sampling.
-   */
-  readonly trustTraceparent: boolean;
 }
 
 const requiredMessage = (name: string, hint: string): string => `${name} is required. ${hint}`;
@@ -468,10 +463,6 @@ const telemetrySchema = z.object({
       (/^[0-9]{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535),
     { error: "OTEL_EXPORTER_PROMETHEUS_PORT must be an integer from 1 to 65535." },
   ),
-  EDITAGENT_TRUST_TRACEPARENT: telemetryValue().refine(
-    (value) => value === undefined || value === "true" || value === "false",
-    { error: "EDITAGENT_TRUST_TRACEPARENT must be true or false." },
-  ),
 });
 
 function isCollectorUrl(value: string | undefined): boolean {
@@ -541,10 +532,7 @@ export function parseRenderWorkerConfig(env: EnvSource): StorageWorkerConfig {
 /** The standard OpenTelemetry variables this repository supports. All of them are optional. */
 export function parseTelemetryConfig(serviceName: string, env: EnvSource): TelemetryConfig {
   const values = parseProcessEnv("Telemetry", telemetrySchema, env);
-  const base = {
-    serviceName: values.OTEL_SERVICE_NAME ?? serviceName,
-    trustTraceparent: values.EDITAGENT_TRUST_TRACEPARENT === "true",
-  };
+  const base = { serviceName: values.OTEL_SERVICE_NAME ?? serviceName };
   if (values.OTEL_SDK_DISABLED?.toLowerCase() === "true") {
     return base;
   }

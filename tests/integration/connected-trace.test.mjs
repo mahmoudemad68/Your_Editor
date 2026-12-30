@@ -6,11 +6,12 @@
  * an in-memory exporter, so the test needs no service. The Python consumer runs as its own
  * process. The SQL itself runs in the integration tests of each package.
  */
-/* global AbortController, setImmediate */
+/* global AbortController, performance, setImmediate */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
+import process from "node:process";
 import { Writable } from "node:stream";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,6 +26,7 @@ import { InMemoryProjectRepository } from "../../apps/api/dist/application/in-me
 import { MemoryObjectStorage } from "../../apps/api/dist/application/memory-object-storage.js";
 import { createApiApplication } from "../../apps/api/dist/create-api-application.js";
 import { JwtSessionTokens } from "../../apps/api/dist/infrastructure/jwt-session-tokens.js";
+import { PostgresRenderTraces } from "../../apps/api/dist/infrastructure/postgres-render-traces.js";
 import { PostgresTimelineRenders } from "../../apps/api/dist/infrastructure/postgres-timeline-renders.js";
 import { PostgresUploadPublication } from "../../apps/api/dist/infrastructure/postgres-upload-publication.js";
 import {
@@ -48,6 +50,7 @@ import {
 } from "../../packages/job-queue/dist/index.js";
 import { createServiceLogger } from "../../packages/shared/dist/index.js";
 import { captureTelemetry } from "../../packages/shared/dist/telemetry-testing.js";
+import { controlledTime, deferred, LOOKUP_DEADLINE_MS } from "./support/controlled-time.mjs";
 import { insertedRow, memoryLedger } from "./support/memory-ledger.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -209,8 +212,22 @@ test("one agent run is one connected trace from the API request to every worker 
   });
   const runs = new PostgresAgentRuns(ledger.pool, permit);
   const deps = jobDeps(ledger);
+  // The slowest lookup that still counts: its answer arrives 1 ms before the deadline.
+  const time = controlledTime(t);
+  const lookups = {
+    connect: async () => ({
+      release() {},
+      async query(sql, values) {
+        assert.ok(readsRenderTraces(sql));
+        await new Promise((resolve) => setImmediate(resolve));
+        time.advance(LOOKUP_DEADLINE_MS - 1);
+        return ledger.pool.query(sql, values);
+      },
+    }),
+  };
   const origin = await serve(t, {
     agentRuns: runs,
+    renderTraces: new PostgresRenderTraces(lookups),
     timelineExports: await renderAdmission(ledger.pool, deps),
   });
 
@@ -304,7 +321,7 @@ async function serveRenders(t, traces = async () => [`00-${RUN_TRACE}-aaaaaaaaaa
   const lookups = [];
   const ledger = memoryLedger((sql) => (admitsRender(sql) ? [{ id: TIMELINE.id }] : []));
   const origin = await serve(t, {
-    agentRuns: {
+    renderTraces: {
       renderTraceParents: async (...caller) => {
         lookups.push(caller);
         return traces();
@@ -328,7 +345,7 @@ async function serveRenders(t, traces = async () => [`00-${RUN_TRACE}-aaaaaaaaaa
     assert.equal(server.length, 1);
     return { status: response.status, span: server[0], lookups: [...lookups] };
   };
-  return { ledger, render };
+  return { ledger, render, origin };
 }
 const isNewRoot = (span) => {
   assert.equal(span.parentSpanContext, undefined);
@@ -336,44 +353,105 @@ const isNewRoot = (span) => {
   assert.equal(FOREIGN_TRACE.includes(span.spanContext().traceId), false);
 };
 
-test("only the render request of a waiting agent run may name its parent span", async (t) => {
-  const { render, ledger } = await serveRenders(t);
-  const traceparent = `00-${RUN_TRACE}-${RUN_SPAN}-01`;
-  const own = await render({ ...(await signIn()), traceparent });
-  assert.equal(own.status, 201);
-  assert.deepEqual(own.lookups, [[OWNER, PROJECT]]);
-  assert.equal(own.span.spanContext().traceId, RUN_TRACE);
-  assert.equal(own.span.parentSpanContext.spanId, RUN_SPAN);
-
-  // A signed-in member who sends a trace that is not the one of the run.
-  const forged = await render({
-    ...(await signIn()),
-    traceparent: FOREIGN_TRACE,
-    tracestate: "vendor=forged",
+/** The switch that once made the API trust every caller. A deployment may still set it. */
+function withStaleTrustSetting(t) {
+  const name = "EDITAGENT_TRUST_TRACEPARENT";
+  const before = process.env[name];
+  process.env[name] = "true";
+  t.after(() => {
+    if (before === undefined) delete process.env[name];
+    else process.env[name] = before;
   });
-  assert.equal(forged.status, 201);
-  isNewRoot(forged.span);
-  assert.equal(forged.span.spanContext().traceState, undefined);
-  // The context changes no outcome: both renders were admitted.
-  assert.equal(ledger.jobs.size, 2);
+}
 
-  // Without a session or a CSRF token the right trace is refused as well, and nothing is read.
-  const { "x-editagent-csrf": _csrf, ...withoutCsrf } = await signIn();
-  for (const [headers, status] of [
-    [{ traceparent }, 401],
-    [{ authorization: "Bearer forged", traceparent }, 401],
-    [{ ...withoutCsrf, traceparent }, 403],
-  ]) {
-    const refused = await render(headers);
-    assert.equal(refused.status, status);
-    assert.deepEqual(refused.lookups, []);
-    isNewRoot(refused.span);
-  }
-  // Nor does any other route look at the header.
-  const other = await render({ ...(await signIn()), traceparent }, `/projects/${PROJECT}/other`);
-  assert.deepEqual(other.lookups, []);
-  isNewRoot(other.span);
-  assert.equal(ledger.jobs.size, 2);
+for (const stale of [false, true])
+  test(`only the render request of a waiting agent run may name its parent span${stale ? ", also with the removed trust setting" : ""}`, async (t) => {
+    if (stale) withStaleTrustSetting(t);
+    const { render, ledger, origin } = await serveRenders(t);
+    const traceparent = `00-${RUN_TRACE}-${RUN_SPAN}-01`;
+    const own = await render({
+      ...(await signIn()),
+      traceparent,
+      tracestate: "vendor=forged",
+      baggage: "note=forged",
+    });
+    assert.equal(own.status, 201);
+    // The parent is all that the headers may give, to the span and to the job.
+    assert.equal(own.span.spanContext().traceState, undefined);
+    assert.equal(ledger.messages[0].data.includes("forged"), false);
+    assert.equal(JSON.stringify(own.span.attributes).includes("forged"), false);
+    assert.deepEqual(own.lookups, [[OWNER, PROJECT]]);
+    assert.equal(own.span.spanContext().traceId, RUN_TRACE);
+    assert.equal(own.span.parentSpanContext.spanId, RUN_SPAN);
+
+    // A signed-in member who sends a trace that is not the one of the run.
+    const forged = await render({
+      ...(await signIn()),
+      traceparent: FOREIGN_TRACE,
+      tracestate: "vendor=forged",
+    });
+    assert.equal(forged.status, 201);
+    isNewRoot(forged.span);
+    assert.equal(forged.span.spanContext().traceState, undefined);
+    // The context changes no outcome: both renders were admitted.
+    assert.equal(ledger.jobs.size, 2);
+
+    // Without a session or a CSRF token the right trace is refused as well, and nothing is read.
+    const { "x-editagent-csrf": _csrf, ...withoutCsrf } = await signIn();
+    for (const [headers, status] of [
+      [{ traceparent }, 401],
+      [{ authorization: "Bearer forged", traceparent }, 401],
+      [{ ...withoutCsrf, traceparent }, 403],
+    ]) {
+      const refused = await render(headers);
+      assert.equal(refused.status, status);
+      assert.deepEqual(refused.lookups, []);
+      isNewRoot(refused.span);
+    }
+    // Nor does any other route look at the header.
+    const other = await render({ ...(await signIn()), traceparent }, `/projects/${PROJECT}/other`);
+    assert.deepEqual(other.lookups, []);
+    isNewRoot(other.span);
+    assert.equal(ledger.jobs.size, 2);
+
+    // The status poll that the worker sends next, and a request without a session.
+    const [job] = ledger.jobs.keys();
+    for (const [path, headers] of [
+      [`/projects/${PROJECT}/exports/${job}`, await signIn()],
+      ["/projects", {}],
+    ]) {
+      telemetry.reset();
+      await (await fetch(origin + path, { headers: { ...headers, traceparent } })).text();
+      const [poll] = telemetry.spans().filter((span) => span.kind === 1);
+      isNewRoot(poll);
+    }
+  });
+
+test("a match that comes too late leaves the API and the render job together in a new trace", async (t) => {
+  const time = controlledTime(t);
+  const lookup = deferred();
+  const { render, ledger } = await serveRenders(t, () => {
+    setImmediate(() => time.advance(LOOKUP_DEADLINE_MS));
+    return lookup.promise;
+  });
+  const started = performance.now();
+  const late = await render({
+    ...(await signIn()),
+    traceparent: `00-${RUN_TRACE}-${RUN_SPAN}-01`,
+  });
+  assert.equal(performance.now() - started, LOOKUP_DEADLINE_MS);
+  assert.equal(late.status, 201);
+  assert.equal(late.lookups.length, 1);
+  isNewRoot(late.span);
+
+  lookup.resolve([`00-${RUN_TRACE}-aaaaaaaaaaaaaaaa-01`]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await runNextJob(jobDeps(ledger), "render-remotion-v1", {}), "done");
+  const spans = telemetry.spans();
+  assertConnected(spans, late.span.name);
+  isChild(named(spans, "enqueue render.remotion"), late.span);
+  isChild(named(spans, "process render.remotion"), named(spans, "enqueue render.remotion"));
+  assert.equal(ledger.jobs.size, 1);
 });
 
 test("a render without a waiting run, or with a failed lookup, is admitted in a new trace", async (t) => {

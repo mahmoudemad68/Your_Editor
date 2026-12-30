@@ -279,8 +279,6 @@ services:
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-}
-      # Off. Agent renders join their trace without it: docs/contracts/job-trace-context.md.
-      EDITAGENT_TRUST_TRACEPARENT: ${EDITAGENT_TRUST_TRACEPARENT:-}
       <<: [*object-storage, *telemetry]
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
       EDITAGENT_RENDER_VERSION: ${EDITAGENT_RENDER_VERSION:-}

@@ -33,17 +33,34 @@ Some loops publish work after its request has ended: agent runs, the upload outb
 
 ## Which `traceparent` the API accepts
 
-The API gives every request a trace of its own and ignores the caller's `traceparent` and `tracestate`, because a public caller could otherwise attach requests to any trace.
+The API gives every request a trace of its own and ignores the caller's `traceparent`, `tracestate` and `baggage`, because a public caller could otherwise attach requests to any trace.
 
-There is one exception, and it needs no setting. The agent worker starts the render of a run through the public render route, with the session of the run's owner. The server span of `POST /projects/:projectId/timelines/:timelineId/render` continues the caller's `traceparent` when all of this holds:
+There is one exception. No setting changes it or adds another. The agent worker starts the render of a run through the public render route, with the session of the run's owner. The server span of `POST /projects/:projectId/timelines/:timelineId/render` continues the caller's `traceparent` when all of this holds:
 
 1. Request authentication and the CSRF check have accepted the caller.
 2. The database has a run of that caller, in that project, whose render is requested and not yet admitted.
 3. The trace ID in the header is the one stored with that run (`agent_runs.trace_parent`).
 
-So the trace always comes from the database. The header adds only which span of that trace is the parent. No API response names a trace (the `traceId` of a problem response is the correlation ID), and a caller who learned the ID of their own run could at most place their own render request in that run's trace. Anything else, including a failed lookup, gives the request a new trace. The check decides nothing but the parent of a span: authentication, admission and the response are the same with and without it.
+So the trace always comes from the database. The header adds only which span of that trace is the parent; `tracestate` and `baggage` are dropped here too. No API response names a trace (the `traceId` of a problem response is the correlation ID), and a caller who learned the ID of their own run could at most place their own render request in that run's trace. Anything else, including a failed or late lookup, gives the request a new trace. Status polls and every other route never look at the header. The check decides nothing but the parent of a span: authentication, admission and the response are the same with and without it.
 
-`EDITAGENT_TRUST_TRACEPARENT=true` accepts the header of **every** caller, on every route. It is off by default, no part of EditAgent needs it, and it is only for an API that no public caller can reach directly. Compose publishes the API port, so leave it off there.
+A proxy in front of the API may strip `traceparent` from external requests, but it must pass on the header of the agent worker, or the render of a run gets a trace of its own.
+
+### Limits of the lookup
+
+The lookup in step 2 runs after authentication and CSRF and before the render is admitted, because the render job takes its trace from the server span. It may not use up the 4 seconds that the agent worker gives the whole request:
+
+| Limit                                                   |             Value |
+| ------------------------------------------------------- | ----------------: |
+| Longest wait of the request, from before the connection |            200 ms |
+| Getting a connection                                    |             75 ms |
+| The statement, in PostgreSQL                            |            100 ms |
+| The statement, in the API                               |            120 ms |
+| Lookups at a time, each with a connection of its own    | 2 per API process |
+
+- Past the 200 ms the request goes on in a new trace and does not wait for the lookup to clean up. The render job is then in that new trace as well. A result that comes later changes nothing.
+- A third lookup does not queue. Its request gets a new trace at once.
+- The connections belong to a pool that only this lookup uses, so it cannot take one from the requests. The pool opens them when they are needed, and never while tracing is off.
+- The values are fixed in the code. The settings for the API's other database limits accept nothing tighter, so they do not change them.
 
 ## What is recorded
 

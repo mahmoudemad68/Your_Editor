@@ -223,6 +223,24 @@ function receiptUsage(receipt: ModelReceipt) {
     estimatedCostMicros: receipt.estimatedCostMicros ?? 0,
   };
 }
+/** The stored `traceparent` of each run of this actor that waits for its render of the project to
+ * be admitted. Telemetry only: the API lets the render request of the worker join it. It is not a
+ * method of the repository below, because the API reads it over a pool of its own. */
+export async function readRenderTraceParents(
+  db: Pick<PoolClient, "query">,
+  actor: string,
+  project: string,
+): Promise<string[]> {
+  return (
+    await db.query<{ trace_parent: string }>(
+      `SELECT r.trace_parent FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
+      WHERE r.project_id=$1 AND r.actor_id=$2 AND r.state='Rendering' AND r.trace_parent IS NOT NULL
+      AND s.render_outcome='running' AND s.render_job_id IS NULL
+      ORDER BY r.created_at_ms DESC,r.id DESC LIMIT 16`,
+      [project, actor],
+    )
+  ).rows.map((r) => r.trace_parent);
+}
 export class PostgresAgentRuns implements AgentApi {
   constructor(
     readonly pool: Pool,
@@ -1405,19 +1423,6 @@ export class PostgresAgentRuns implements AgentApi {
       await this.event(db, row, "planning_feedback");
       return true;
     });
-  }
-  /** The stored `traceparent` of each run of this actor that waits for its render of the project
-   * to be admitted. Telemetry only: the API lets the render request of the worker join it. */
-  async renderTraceParents(actor: string, project: string): Promise<string[]> {
-    return (
-      await this.pool.query<{ trace_parent: string }>(
-        `SELECT r.trace_parent FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
-        WHERE r.project_id=$1 AND r.actor_id=$2 AND r.state='Rendering' AND r.trace_parent IS NOT NULL
-        AND s.render_outcome='running' AND s.render_job_id IS NULL
-        ORDER BY r.created_at_ms DESC,r.id DESC LIMIT 16`,
-        [project, actor],
-      )
-    ).rows.map((r) => r.trace_parent);
   }
   /** The pending runs that no worker holds. A held run may have its row locked for seconds, while
    * it asks for its render, and it needs no settlement. */

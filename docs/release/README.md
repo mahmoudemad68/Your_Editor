@@ -49,7 +49,7 @@ The first release that contains migration `0042_trace_context.sql` needs this or
 
 1. **Schema.** Start the new API first. It applies the migration before it serves; wait for its `/ready`. Older writers keep working against the new schema.
 2. **Consumers.** Upgrade every worker, with `OTEL_EXPORTER_OTLP_ENDPOINT` unset everywhere. An older consumer rejects an envelope with a trace context, which fails the job for good.
-3. **Producers of trace context.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` only when no older worker runs any more.
+3. **Producers of trace context.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` only when no older worker runs any more. Leave two free PostgreSQL connections per API replica for the [trace lookup](../contracts/job-trace-context.md#limits-of-the-lookup).
 
 Compose starts the workers without waiting for the API. A new worker that is up before the migration logs database errors (`42703`), repeats its loop every half second or less and recovers when the API is ready, so a single-host `up` needs no other step. A job that it reserved meanwhile is delivered again. To avoid the errors, run `docker compose up -d --wait api` before the rest.
 
@@ -117,6 +117,7 @@ A `503` for a write does not say whether it committed. If the connection was los
 - Sign-out and refresh use it to wait up to 5 seconds for each lock and 6 seconds for each statement, because an open event stream can delay a revocation for longer than the default statement limit. They wait for at most two locks in turn, the account row and the stream lock, so one of them can take about 10 seconds. A sign-out that carries both an access and a refresh token runs two such transactions, one for each, and may wait 10 seconds in total. That keeps it inside the web proxy's 15 seconds unless the database is also slow to answer in other ways. Past a limit the answer is the same `503`, and the transaction that reached it revoked nothing; for the exceptions see [Revocations that cannot finish](../architecture/data-model.md#revocations-that-cannot-finish).
 - Multipart upload requests use it to wait up to 10 seconds for the upload session's advisory lock, then answer `503`. If PostgreSQL stops answering during that wait, the request can take 11 seconds to fail. A completion that already holds the lock is not limited.
 - Job events are published through a separate pool of two connections with fixed 250 ms limits. The workers share that code, so it is not built by the API's pool factory; in the API it takes the factory's cleaned URL.
+- With tracing on (`OTEL_EXPORTER_OTLP_ENDPOINT` set), each API replica can open **two more connections**, for the [trace lookup of agent renders](../contracts/job-trace-context.md#limits-of-the-lookup). Count them against `max_connections`. Their limits are fixed at 75 ms to connect and 100 ms per statement, and reaching one never fails a request.
 - `cleanup-upload-sessions.js` uses the same limits and exits nonzero when one is reached.
 - `statement_timeout` is sent as a connection startup parameter. PgBouncer rejects that unless its `ignore_startup_parameters` lists `statement_timeout`; with it ignored, only the API's own limit (the statement timeout plus 500 ms) applies.
 - The workers have their own limits and do not read these variables.
