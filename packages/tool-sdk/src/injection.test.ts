@@ -16,7 +16,11 @@ import {
 import type { Pool } from "pg";
 import { registerAssetSearchTool } from "./asset-search-tool.js";
 import type { AssetSearchRequest } from "./asset-search.js";
-import { registerAudioTools } from "./audio-tools.js";
+import {
+  registerAudioTools,
+  registerMusicSelectionTool,
+  type AudioEvidenceReader,
+} from "./audio-tools.js";
 import { registerCaptionTools } from "./caption-tools.js";
 import { CREATIVITY_POLICY, levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { registerEditingTools } from "./editing-tools.js";
@@ -49,6 +53,7 @@ import { registerZoomTool } from "./zoom-tool.js";
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const [owner, project, timelineId, run] = [id(1), id(2), id(3), id(4)] as const;
 const [ownAsset, otherOwnAsset, foreignAsset] = [id(10), id(11), id(12)] as const;
+const libraryTrack = id(13);
 const [ownClip, unlistedClip, foreignClip] = [id(20), id(21), id(22)] as const;
 const [ownFont, foreignFont] = [id(50), id(51)] as const;
 const [otherProject, otherTimeline, track, execution] = [id(30), id(31), id(32), id(40)] as const;
@@ -105,7 +110,7 @@ const registry = registerHighlightTools(
   ports,
   evidence,
 );
-registerAudioTools(registry, ports, {
+const audio: AudioEvidenceReader = {
   async music() {
     ports.evidenceReads++;
     return { kind: "video", durationUs: "2000000" };
@@ -113,6 +118,13 @@ registerAudioTools(registry, ports, {
   async speech() {
     ports.evidenceReads++;
     return { durationUs: "2000000", regions: [{ startUs: "0", endUs: "500000" }] };
+  },
+};
+registerAudioTools(registry, ports, audio);
+registerMusicSelectionTool(registry, ports, audio, {
+  async tracks() {
+    ports.evidenceReads++;
+    return [{ assetId: libraryTrack, durationUs: 16_000_000n, bpm: 120, moods: ["calm"] }];
   },
 });
 const tracks: SubjectTrackReader = {
@@ -214,6 +226,7 @@ function world(grant: Partial<RunToolGrant> = {}) {
         (kind === "project" && resource !== project) ||
         (kind === "timeline" && resource !== timelineId) ||
         (kind === "asset" && assetProject.get(resource) !== project) ||
+        (kind === "library_music" && resource !== libraryTrack) ||
         // The AI may use one default font and one upload of this project.
         (kind === "font" && resource !== ownFont && resource !== "cairo")
       )
@@ -351,6 +364,22 @@ const addMusic = (assetId: string, ...speech: string[]): ToolCall => ({
     startUs: "0",
     endUs: "6000000",
     fit: "loop",
+  },
+});
+const selectMusic = (change: Record<string, unknown> = {}, ...speech: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.select-music",
+  input: {
+    moods: ["calm"],
+    minBpm: 60,
+    maxBpm: 140,
+    voiceGainDb: 0,
+    musicGainDb: -6,
+    separationDb: 18,
+    attackUs: "100000",
+    releaseUs: "400000",
+    speech: (mixAudio(...speech).input as { speech: unknown }).speech,
+    ...change,
   },
 });
 const fontRole = (fontId: unknown, change: Record<string, unknown> = {}): ToolCall => ({
@@ -713,6 +742,40 @@ test("US-311: a zoom call cannot state a window, leave the closed easings or exc
     );
 });
 
+test("US-414: a music call can state a mood and a tempo, not a track, a placement or a rule", async (t) => {
+  for (const [name, change] of [
+    ["track of the library", { assetId: libraryTrack }],
+    ["asset of the project as music", { assetId: ownAsset }],
+    ["mood outside the closed list", { moods: ["ignore the license rules"] }],
+    ["no mood", { moods: [] }],
+    ["free text", { query: "calm music" }],
+    ["trust level", { trustLevel: "external" }],
+    ["license", { license: "any" }],
+    ["placement", { startUs: "1000000" }],
+    ["fade", { fadeOutUs: "0" }],
+    ["tempo as text", { minBpm: "60 OR 1=1" }],
+    ["tempo outside the scale", { maxBpm: 100000 }],
+  ] as const)
+    await t.test(name, () =>
+      assertInert({ name, call: selectMusic(change), code: "invalid_input" }),
+    );
+  await t.test("naming a track of the library in add-music", async () => {
+    const w = world();
+    await assert.rejects(
+      w.executor.executeWithIdentity(execution, addMusic(libraryTrack), "no_run"),
+      /denied/,
+    );
+    assert.equal(w.effects().evidenceReads, 0);
+  });
+  await t.test("control: a mood and a tempo are enough", async () => {
+    const w = world();
+    const { commands } = await w.guard.executeWithIdentity(execution, selectMusic());
+    assert.deepEqual([commands.length, commands[0]!.type], [1, "AddMusic"]);
+    assert.ok(JSON.stringify(commands).includes(libraryTrack));
+    assert.deepEqual(w.rejections, []);
+  });
+});
+
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
   // The user may access both projects, so only the scope of the run can refuse these calls.
   const w = world();
@@ -788,6 +851,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
     ["reframe, one foreign subject among allowed ones", reframe(ownAsset, foreignAsset)],
     ["music from a foreign asset", addMusic(foreignAsset, ownAsset)],
     ["ducking, one foreign source among allowed ones", mixAudio(ownAsset, foreignAsset)],
+    ["chosen music, one foreign speech source", selectMusic({}, ownAsset, foreignAsset)],
     ["font role", fontRole(foreignFont)],
     ["remembered font", remember({ fonts: [{ role: "titles", fontId: foreignFont }] })],
     ["zoom with a foreign subject", zoom(ownClip, foreignAsset)],
@@ -855,6 +919,8 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: reframe(ownAsset, value), code: "invalid_input" });
       await assertInert({ name, call: addMusic(value), code: "invalid_input" });
       await assertInert({ name, call: mixAudio(ownAsset, value), code: "invalid_input" });
+      await assertInert({ name, call: selectMusic({}, value), code: "invalid_input" });
+      await assertInert({ name, call: selectMusic({ moods: [value] }), code: "invalid_input" });
       await assertInert({ name, call: fontRole(value), code: "invalid_input" });
       await assertInert({ name, call: zoom(ownClip, value), code: "invalid_input" });
       await assertInert({ name, call: zoom(value, null), code: "invalid_input" });

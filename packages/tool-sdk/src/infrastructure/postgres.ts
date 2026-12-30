@@ -14,6 +14,7 @@ import {
   type AdmissionPolicy,
 } from "../executor.js";
 import { type ToolPermission } from "../registry.js";
+import { MUSIC_TRUST_LEVELS } from "./music-library.js";
 
 interface Row {
   id: string;
@@ -520,7 +521,7 @@ export class PostgresToolAuthority implements ToolAuthority {
             "memory.write",
           ].includes(p),
       ) ||
-      !["project", "asset", "timeline", "font"].includes(call.resource.kind)
+      !["project", "asset", "timeline", "font", "library_music"].includes(call.resource.kind)
     )
       throw new ToolError("denied");
     checkedId(call.callerId);
@@ -550,6 +551,12 @@ export class PostgresToolAuthority implements ToolAuthority {
       const a = await this.pool.query(
         "SELECT id FROM media_assets WHERE id=$1 AND project_id=$2 UNION ALL SELECT id FROM derived_assets WHERE id=$1 AND project_id=$2 AND kind='edited-video'",
         [call.resource.id, call.projectId],
+      );
+      if (a.rowCount !== 1) throw new ToolError("denied");
+    } else if (call.resource.kind === "library_music") {
+      const a = await this.pool.query(
+        "SELECT id FROM assets WHERE id=$1 AND category='music' AND trust_level=ANY($2::text[])",
+        [call.resource.id, MUSIC_TRUST_LEVELS],
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "font") {

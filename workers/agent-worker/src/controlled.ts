@@ -29,6 +29,8 @@ import {
   PostgresCaptionEvidence,
   PostgresAudioEvidence,
   registerAudioTools,
+  registerMusicSelectionTool,
+  PostgresMusicLibrary,
   PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
   contentHash,
@@ -77,7 +79,10 @@ export async function consumeControlledWorker(
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
-  registerAudioTools(registry, authority, new PostgresAudioEvidence(c.pool));
+  const audio = new PostgresAudioEvidence(c.pool);
+  registerAudioTools(registry, authority, audio);
+  // Registered, but no run kind pins it and no capability grants it: no stage chooses music yet.
+  registerMusicSelectionTool(registry, authority, audio, new PostgresMusicLibrary(c.pool));
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.

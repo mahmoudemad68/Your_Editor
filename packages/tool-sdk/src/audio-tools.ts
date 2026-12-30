@@ -2,13 +2,17 @@ import {
   AUDIO_MIX_LIMITS,
   AddMusic,
   DomainError,
+  MUSIC_MOODS,
   SetAudioMix,
   applyCommand,
+  chooseMusic,
   mergeSpeechRegions,
   planMusicClips,
   serializeCommand,
   type AudioMixV1,
   type EditCommand,
+  type MusicRequest,
+  type MusicTrack,
   type SpeechEvidence,
   type SpeechRegion,
   type Timeline,
@@ -35,6 +39,11 @@ export interface AudioEvidenceReader {
     signal: AbortSignal,
   ): Promise<{ readonly durationUs: string; readonly regions: readonly SpeechRegion[] }>;
 }
+/** Port to the music of the shared asset registry that a tool may choose without a person (US-414). */
+export interface MusicLibrary {
+  /** At least every track that fits the request. `chooseMusic` applies the request again. */
+  tracks(request: MusicRequest, signal: AbortSignal): Promise<readonly MusicTrack[]>;
+}
 interface MixInput {
   /** Level of the voice; under a loudness target only its balance against the music. */
   readonly voiceGainDb: number;
@@ -58,6 +67,7 @@ interface MusicInput extends MixInput {
   readonly endUs: string;
   readonly fit: "loop" | "once";
 }
+type SelectInput = Omit<MixInput, "fadeInUs" | "fadeOutUs"> & MusicRequest;
 const hex = (n: number) => "[0-9a-f]".repeat(n);
 const END = "$(?![\\s\\S])";
 const id = {
@@ -110,13 +120,11 @@ const MAX_COMMAND = 65_536;
 const LEVELS =
   "voiceGainDb is the voice level. In a render to a loudness target it is the balance of voice and music: with ducking, a positive value lowers the music and a negative one raises it, at most to the loudness of the voice. Under ducked speech the music always stays separationDb below.";
 const manifest = (
-  identity: Pick<ToolManifest, "id" | "name" | "description">,
+  identity: Pick<ToolManifest, "id" | "name" | "description" | "version">,
   input: Record<string, unknown>,
 ): ToolManifest => ({
   schemaVersion: 1,
   ...identity,
-  // 2.0.0: a loudness target with ducked music reads the voice gain as a balance.
-  version: "2.0.0",
   inputSchema: object(input),
   outputSchema: object({
     schemaVersion: { type: "integer", const: 1 },
@@ -135,11 +143,14 @@ const manifest = (
   mutating: true,
   validationRules: [],
 });
+/** 2.0.0: a loudness target with ducked music reads the voice gain as a balance. */
+const MIX_VERSION = "2.0.0";
 export const audioToolManifests = (): readonly ToolManifest[] => [
   manifest(
     {
       id: "018fe277-6ec0-7000-8000-218222000301",
       name: "editing.add-music",
+      version: MIX_VERSION,
       description:
         "Propose a music bed from an asset of the project: placed, trimmed or looped to length, faded and ducked under the detected speech of the named sources. No speech reference means no ducking. Replaces an earlier bed. " +
         LEVELS +
@@ -151,6 +162,7 @@ export const audioToolManifests = (): readonly ToolManifest[] => [
     {
       id: "018fe277-6ec0-7000-8000-218222000302",
       name: "editing.mix-audio",
+      version: MIX_VERSION,
       description:
         "Propose new levels, fades and ducking for the voice and the current music bed. No speech reference means no ducking. Without a bed only the voice gain can change. " +
         LEVELS +
@@ -159,6 +171,29 @@ export const audioToolManifests = (): readonly ToolManifest[] => [
     levels,
   ),
 ];
+export const SELECT_MUSIC_TOOL = Object.freeze({ name: "editing.select-music", version: "1.0.0" });
+const { fadeInUs: _in, fadeOutUs: _out, ...chosenLevels } = levels;
+const tempo = { type: "integer", minimum: 20, maximum: 300 };
+export const selectMusicToolManifest = (): ToolManifest =>
+  manifest(
+    {
+      id: "018fe277-6ec0-7000-8000-218222000303",
+      ...SELECT_MUSIC_TOOL,
+      description:
+        "Propose a music bed for the whole video from the licensed library. It takes the track with most of the moods in the tempo range, repeats or trims it on the beat, fades it at both ends and ducks it under the detected speech of the named sources. No speech reference means no ducking. Replaces an earlier bed. " +
+        LEVELS +
+        " No render.",
+    },
+    {
+      moods: {
+        ...list({ type: "string", enum: [...MUSIC_MOODS], maxLength: 12 }, 5, 1),
+        uniqueItems: true,
+      },
+      minBpm: tempo,
+      maxBpm: tempo,
+      ...chosenLevels,
+    },
+  );
 
 class AudioTool implements ITool {
   constructor(
@@ -323,6 +358,36 @@ async function addMusic(
     mix: await tool.mix(input, trackId, timeline, context, signal),
   });
 }
+const selectMusic =
+  (library: MusicLibrary) =>
+  async (
+    tool: AudioTool,
+    input: SelectInput,
+    timeline: Timeline,
+    context: ToolContext,
+    signal: AbortSignal,
+  ): Promise<EditCommand> => {
+    const { moods, minBpm, maxBpm } = input,
+      { durationUs, frameRate } = timeline.composition;
+    if (minBpm > maxBpm) throw new ToolError("invalid_input");
+    if (durationUs === 0n) throw new ToolError("invalid_subject");
+    const request = { moods, minBpm, maxBpm },
+      tracks = await withAbort(library.tracks(request, signal), signal),
+      choice = chooseMusic(tracks, request, {
+        durationUs,
+        frameRate,
+        identify: (n) => fragmentId(context.executionId, `music-clip:${n}`),
+      });
+    if (!choice) throw new ToolError("music_no_match");
+    const { track, clips } = choice,
+      trackId = fragmentId(context.executionId, "music-track"),
+      fades = { fadeInUs: String(choice.fadeInUs), fadeOutUs: String(choice.fadeOutUs) };
+    return AddMusic(context.executionId, timeline.id, {
+      source: { id: track.assetId, kind: "audio", durationUs: String(track.durationUs) },
+      clips,
+      mix: await tool.mix({ ...input, ...fades }, trackId, timeline, context, signal),
+    });
+  };
 async function mixAudio(
   tool: AudioTool,
   input: MixInput,
@@ -349,6 +414,18 @@ export function registerAudioTools(
   registry.register(mix!, {
     mode: "in-process",
     tool: new AudioTool(authority, evidence, mixAudio),
+  });
+  return registry;
+}
+export function registerMusicSelectionTool(
+  registry: ToolRegistry,
+  authority: ToolAuthority,
+  evidence: AudioEvidenceReader,
+  library: MusicLibrary,
+): ToolRegistry {
+  registry.register(selectMusicToolManifest(), {
+    mode: "in-process",
+    tool: new AudioTool(authority, evidence, selectMusic(library)),
   });
   return registry;
 }

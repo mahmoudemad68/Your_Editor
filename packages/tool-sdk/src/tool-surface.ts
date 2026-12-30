@@ -28,6 +28,9 @@ export interface ReviewedTool {
   /** True for a tool that changes every picture clip of its timeline without naming them. The run
    * guard then checks the source of each of those clips like a named asset. */
   readonly everyPictureClip?: true;
+  /** True for a tool that chooses the music of its proposal from the shared library itself (US-414).
+   * Only the music of such a tool may be an asset that is not one of the project. */
+  readonly libraryMusic?: true;
 }
 const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
 const media: Pick<ReviewedTool, "permissions" | "mutating" | "mode"> = {
@@ -62,6 +65,8 @@ const mix: Readonly<Record<string, ArgumentKind>> = {
   "/speech/*/sourceSha256": "sha256",
   "/speech/*/analysisSha256": "sha256",
 };
+/** The same where the tool chooses the fades from the tempo of the music (US-414). */
+const { "/fadeInUs": _in, "/fadeOutUs": _out, ...chosenMix } = mix;
 /** The complete tool surface, by exact name and version. Registering a tool does not make it
  * executable: it needs a security-reviewed entry here first. See
  * docs/security/agent-security-model.md before adding one. */
@@ -213,6 +218,22 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
         "/fit": "literal",
         ...mix,
       },
+    },
+  ],
+  [
+    // US-414. The call names no music: the tool takes it from the licensed library.
+    "editing.select-music@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/moods/*": "literal",
+        "/minBpm": "number",
+        "/maxBpm": "number",
+        ...chosenMix,
+      },
+      libraryMusic: true,
     },
   ],
   [
@@ -413,6 +434,9 @@ export function assertReviewedToolSurface(registry: ToolRegistry): void {
 /** Whether the review says that the tool changes clips that a call does not name. */
 export const changesEveryPictureClip = (tool: RegisteredTool): boolean =>
   REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.everyPictureClip === true;
+/** Whether the review says that the tool chooses library music. */
+export const choosesLibraryMusic = (tool: RegisteredTool): boolean =>
+  REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.libraryMusic === true;
 /** Project resources named by a schema-validated input, found by reviewed path. */
 export function argumentReferences(
   tool: RegisteredTool,

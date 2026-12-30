@@ -72,6 +72,7 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   ["editing.update-caption-style", "caption"],
   ["editing.normalize-audio", "audio"],
   ["editing.add-music", "audio"],
+  ["editing.select-music", "audio"],
   ["editing.mix-audio", "audio"],
   ["editing.set-font-role", "typography"],
   ["editing.crop-video", "framing"],

@@ -56,7 +56,7 @@ const MATCHES = `a.category = $2
   AND (a.license_url IS NULL OR lower(a.license_url COLLATE "C") !~ ALL ($9::text[]))
   AND a.id <> ALL ($10::uuid[])`;
 
-interface LicenseRow {
+export interface LicenseRow {
   license_kind: LicenseKind;
   license_id: string;
   license_url: string | null;
@@ -199,7 +199,7 @@ const claim = (row: LicenseRow) => ({
   attribution: row.attribution,
 });
 /** The rule for new assets, which also reads an encoded URL. The SQL above cannot. */
-function licenseAllowed(row: LicenseRow): boolean {
+export function licenseAllowed(row: LicenseRow): boolean {
   try {
     assetLicense(claim(row));
     return true;

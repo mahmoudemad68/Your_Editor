@@ -316,6 +316,8 @@ export function safeErrorCode(code: unknown): string {
     "highlight_source_too_long",
     "highlight_too_many_cuts",
     "highlight_no_feasible_selection",
+    // US-414: no track of the library has the mood and tempo and can fill the video.
+    "music_no_match",
     "cancelled",
     "timed_out",
     "remote_unavailable",
