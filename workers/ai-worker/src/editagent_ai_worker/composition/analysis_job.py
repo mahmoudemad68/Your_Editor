@@ -1,7 +1,8 @@
-"""Isolated handler: authorized durable subject -> bounded S3 staging or stream -> receipt."""
+"""Isolated handler: authorized durable subject -> bounded S3 staging -> receipt."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -26,7 +27,11 @@ from botocore.exceptions import ConnectionError as StorageConnectionError
 from psycopg.types.json import Jsonb
 
 from editagent_ai_worker.contracts.media_analysis_generated import AnalyzerProvenance, Failure
-from editagent_ai_worker.domain.analysis.faces import FaceModelError, FaceTimeout
+from editagent_ai_worker.domain.analysis.faces import (
+    MAX_PROXY_BYTES,
+    FaceModelError,
+    FaceTimeout,
+)
 from editagent_ai_worker.domain.analysis.transcription import (
     TranscriptionError,
     TranscriptionTimeout,
@@ -43,6 +48,7 @@ from editagent_ai_worker.infrastructure.asr_config import AsrSettings
 from editagent_ai_worker.infrastructure.config import (
     analysis_workspace_root,
     load_ai_worker_settings,
+    proxy_scratch,
 )
 from editagent_ai_worker.infrastructure.faster_whisper import ASR_ALGORITHM, FasterWhisperAdapter
 from editagent_ai_worker.infrastructure.transcript_schema import to_document as transcript_document
@@ -126,6 +132,7 @@ def detect_faces(
     *,
     deadline_ms: int,
     progress: Callable[[int], None],
+    scratch: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The faces section and the parameters it was made with."""
     from editagent_ai_worker.composition.faces import (
@@ -176,6 +183,7 @@ def detect_faces(
         settings,
         check,
         report,
+        scratch,
     )
     return (
         completed_section(
@@ -190,7 +198,7 @@ def detect_faces(
 
 
 def main() -> int:
-    resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024**2, 512 * 1024**2))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024**2, MAX_PROXY_BYTES))
     phase = "admission"
     try:
         raw = sys.stdin.buffer.read(65537)
@@ -294,7 +302,7 @@ def main() -> int:
             ) as temporary:
                 path = Path(temporary) / "audio.wav"
                 phase = "staging"
-                if envelope["jobType"] != "analysis.faces.v1":  # The proxy is streamed instead.
+                if envelope["jobType"] != "analysis.faces.v1":  # It stages its own proxy.
                     stage_audio(s3, settings.s3_bucket, key, path, audio_hash, int(deadline))
                 identity = AudioIdentity(
                     str(asset),
@@ -308,6 +316,8 @@ def main() -> int:
                 effective_parameters: dict[str, Any] = {"deployment": configuration_parameters}
                 phase = "inference"
                 if envelope["jobType"] == "analysis.faces.v1":
+                    # The only job that writes more than the default limit: its staged proxy.
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_PROXY_BYTES, MAX_PROXY_BYTES))
                     section, effective_parameters["faces"] = detect_faces(
                         lambda: s3.get_object(Bucket=settings.s3_bucket, Key=key)["Body"],
                         kind,
@@ -323,6 +333,7 @@ def main() -> int:
                             percentage,
                             stage="decoding",
                         ),
+                        scratch=proxy_scratch(Path(temporary)),
                     )
                 elif envelope["jobType"] == "analysis.speech.v1":
                     section = detect_speech(path, identity, configuration_parameters["vad"])
@@ -402,6 +413,8 @@ def main() -> int:
         retryable = isinstance(
             error, (StorageConnectionError, HTTPClientError, psycopg.OperationalError)
         )
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            retryable = True  # Another job or service filled the disk. The proxy is not at fault.
         if isinstance(error, ClientError):
             status = int(error.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 400))
             retryable = status >= 500 or status == 429

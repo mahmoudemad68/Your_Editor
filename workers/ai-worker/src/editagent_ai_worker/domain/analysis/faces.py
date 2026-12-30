@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 MAX_DURATION_US = 1_800_000_000  # Existing MediaAsset/SRS thirty-minute limit.
+# Thirty minutes at the proxy recipe's 4 Mbit/s, with headroom.
+MAX_PROXY_BYTES = 1024**3
 MAX_TRACKS = 128  # Schema bound of FaceAnalysis.tracks.
 # Below the schema's 108,000. The agent context refuses a document above 8 MiB or 600,000 nodes,
 # and one observation costs about 130 bytes and 8 nodes. Five faces for thirty minutes at five

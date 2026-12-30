@@ -63,11 +63,12 @@ def analyse_proxy(
     settings: FaceSettings,
     check: Callable[[], None],
     progress: Callable[[int], None] | None = None,
+    scratch: Path | None = None,
 ) -> FaceAnalysis:
     tracking = settings.tracking()
     with build_face_detector(settings) as detector:
         return analyse_faces(
-            proxy_frames(open_stream, proxy, tracking.sample_interval_us, check),
+            proxy_frames(open_stream, proxy, tracking.sample_interval_us, check, scratch),
             detector,
             IouFaceTracker(tracking),
             duration_us,

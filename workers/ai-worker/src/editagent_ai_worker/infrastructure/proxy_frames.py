@@ -1,23 +1,30 @@
-"""Sampled upright frames from the verified proxy, streamed so that no copy reaches the disk.
+"""Sampled upright frames from the verified proxy.
 
 The input is always the US-128 proxy that the media worker's sandbox encoded, never the uploaded
-file. It is read twice: once to check its SHA-256 before a decoder sees a byte, and once to decode.
-The second read is hashed as well, so the decoded bytes are the verified ones.
+file. It is downloaded once, into a file without a name, and its SHA-256 is checked before a decoder
+sees a byte. The decoder then reads that same open file, so storage that changes its answer cannot
+put other bytes in front of it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Protocol
+from pathlib import Path
+from typing import IO, Protocol
 
 import av
 
-from editagent_ai_worker.domain.analysis.faces import MAX_DURATION_US, InvalidVideo, VideoFrame
+from editagent_ai_worker.domain.analysis.faces import (
+    MAX_DURATION_US,
+    MAX_PROXY_BYTES,
+    InvalidVideo,
+    VideoFrame,
+)
 
-# Thirty minutes at the proxy recipe's 4 Mbit/s and 30 frames per second, with headroom.
-MAX_PROXY_BYTES = 1024**3
+# Thirty minutes at the proxy recipe's 30 frames per second, with headroom.
 MAX_PROXY_FRAMES = MAX_DURATION_US // 1_000_000 * 30 + 60
 MAX_PROXY_SIDE = 4096
 MAX_PROXY_PIXELS = 540 * MAX_PROXY_SIDE
@@ -37,29 +44,39 @@ class ProxyIdentity:
     height: int
 
 
-class _Verified:
-    """Counts and hashes what passes through. It has no seek, so the decoder reads it once."""
+class _Staged:
+    """The verified file as the decoder sees it: read once from the start, without a seek."""
 
-    def __init__(self, stream: ByteStream, check: Callable[[], None]) -> None:
-        self._stream = stream
+    def __init__(self, file: IO[bytes], check: Callable[[], None]) -> None:
+        self._file = file
         self._check = check
-        self._digest = hashlib.sha256()
-        self._size = 0
 
     def read(self, size: int = -1) -> bytes:
         self._check()
-        block = self._stream.read(_BLOCK if size < 0 else size)
-        self._size += len(block)
-        if self._size > MAX_PROXY_BYTES:
-            raise InvalidVideo("Proxy exceeds the analysis bound")
-        self._digest.update(block)
-        return block
+        return self._file.read(_BLOCK if size < 0 else size)
 
-    def finish(self, sha256: str) -> None:
-        while self.read(_BLOCK):
-            pass
-        if self._digest.hexdigest() != sha256:
-            raise InvalidVideo("Proxy identity mismatch")
+
+def _stage(
+    open_stream: Callable[[], ByteStream], file: IO[bytes], sha256: str, check: Callable[[], None]
+) -> None:
+    digest, size = hashlib.sha256(), 0
+    stream = open_stream()
+    try:
+        while True:
+            check()
+            block = stream.read(_BLOCK)
+            if not block:
+                break
+            size += len(block)
+            if size > MAX_PROXY_BYTES:
+                raise InvalidVideo("Proxy exceeds the analysis bound")
+            digest.update(block)
+            file.write(block)
+    finally:
+        stream.close()
+    if digest.hexdigest() != sha256:
+        raise InvalidVideo("Proxy identity mismatch")
+    file.seek(0)
 
 
 def proxy_frames(
@@ -67,35 +84,28 @@ def proxy_frames(
     proxy: ProxyIdentity,
     interval_us: int,
     check: Callable[[], None],
+    scratch: Path | None = None,
 ) -> Iterator[VideoFrame]:
     """The first frame at or after each multiple of `interval_us`.
 
-    `check` runs before every read and frame and raises to stop. The result may only be used after
-    the iterator ends: the last step is the second identity check.
+    `check` runs before every read and frame and raises to stop. The proxy is staged on the file
+    system of `scratch`, which needs room for `MAX_PROXY_BYTES`. The system frees that room when
+    this process ends, however it ends.
     """
     if not (0 < proxy.width <= MAX_PROXY_SIDE and 0 < proxy.height <= MAX_PROXY_SIDE) or (
         proxy.width * proxy.height > MAX_PROXY_PIXELS
     ):
         raise InvalidVideo("Unsupported proxy size")
-    stream = open_stream()
-    try:
-        _Verified(stream, check).finish(proxy.sha256)
-    finally:
-        stream.close()
-    stream = open_stream()
-    try:
-        verified = _Verified(stream, check)
+    with tempfile.TemporaryFile(dir=scratch) as file:
+        _stage(open_stream, file, proxy.sha256, check)
         try:
-            yield from _decoded(verified, proxy, interval_us, check)
+            yield from _decoded(_Staged(file, check), proxy, interval_us, check)
         except av.FFmpegError as exc:
             raise InvalidVideo("Proxy could not be decoded") from exc
-        verified.finish(proxy.sha256)
-    finally:
-        stream.close()
 
 
 def _decoded(
-    source: _Verified, proxy: ProxyIdentity, interval_us: int, check: Callable[[], None]
+    source: _Staged, proxy: ProxyIdentity, interval_us: int, check: Callable[[], None]
 ) -> Iterator[VideoFrame]:
     # One fixed container and codec, and no protocol the file could open by itself.
     with av.open(

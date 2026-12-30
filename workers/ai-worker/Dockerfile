@@ -27,7 +27,8 @@ RUN --mount=type=secret,id=proxy_ca \
 
 FROM python:3.11-slim-trixie@sha256:45037981b62b34b44602584fccbc4d884d5f7dc92c7ee86bb38a698a79fe1e51 AS runtime
 RUN groupadd --system --gid 10001 editagent \
-    && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent
+    && useradd --system --uid 10001 --gid 10001 --home-dir /home/editagent --create-home --shell /usr/sbin/nologin editagent \
+    && install -d -o 10001 -g 10001 -m 0700 /analysis-scratch
 WORKDIR /app
 COPY workers/ai-worker/licenses /usr/share/doc/editagent-models/
 COPY --from=build --chown=10001:10001 /app/.venv /app/.venv

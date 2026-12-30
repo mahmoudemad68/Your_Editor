@@ -33,6 +33,7 @@ from editagent_ai_worker.domain.analysis.faces import (
 )
 from editagent_ai_worker.domain.analysis.voice_activity import AudioIdentity
 from editagent_ai_worker.infrastructure import face_model
+from editagent_ai_worker.infrastructure import proxy_frames as proxy_reader
 from editagent_ai_worker.infrastructure.analysis_failures import AnalysisInputError
 from editagent_ai_worker.infrastructure.face_config import FaceSettings, load_face_settings
 from editagent_ai_worker.infrastructure.faces_schema import _box
@@ -160,13 +161,10 @@ def test_a_sample_is_the_first_frame_at_or_after_its_time() -> None:
     ]
 
 
-def read(
-    data: bytes, proxy: ProxyIdentity | None = None, second: bytes | None = None, **change: Any
-) -> int:
-    known = proxy or ProxyIdentity(hashlib.sha256(data).hexdigest(), 302, 540)
+def read(data: bytes, **change: Any) -> int:
+    known = ProxyIdentity(hashlib.sha256(data).hexdigest(), 302, 540)
     known = ProxyIdentity(**{**vars(known), **change})
-    streams = [data, data if second is None else second]
-    return sum(1 for _ in proxy_frames(lambda: io.BytesIO(streams.pop(0)), known, STEP, nothing))
+    return sum(1 for _ in proxy_frames(lambda: io.BytesIO(data), known, STEP, nothing))
 
 
 def test_the_reader_accepts_only_the_verified_upright_proxy() -> None:
@@ -194,15 +192,79 @@ def test_the_reader_accepts_only_the_verified_upright_proxy() -> None:
         lambda: read(good[: len(good) // 2]),
         lambda: read(remuxed.getvalue()),
         lambda: read(sideways, width=640, height=360),
-        # The storage answers differently the second time.
-        lambda: read(good, second=good + b"\0"),
-        lambda: read(good, second=(FIXTURES / "phone-270.mp4").read_bytes()),
     ):
         with pytest.raises(InvalidVideo):
             refused()  # type: ignore[no-untyped-call]
 
 
-def test_a_deadline_stops_reading_and_every_stream_is_closed() -> None:
+def test_the_decoder_never_sees_bytes_that_were_not_verified(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Two proxies of the same size; storage answers with either, or with the wrong one later."""
+    good, other = ((FIXTURES / f"phone-{turn}.mp4").read_bytes() for turn in (90, 270))
+    proxy = ProxyIdentity(hashlib.sha256(good).hexdigest(), 302, 540)
+    fed: list[bytes] = []
+    real = av.open
+
+    def spy(source: Any, *args: Any, **options: Any) -> Any:
+        fed.append(b"")
+
+        class Recorded:
+            def read(self, size: int = -1) -> bytes:
+                block: bytes = source.read(size)
+                fed[-1] += block
+                return block
+
+        # The decoder gets no seek and no name to open the file again.
+        assert not hasattr(source, "seek") and not hasattr(source, "name")
+        return real(Recorded(), *args, **options)
+
+    monkeypatch.setattr(av, "open", spy)
+
+    def frames(*answers: bytes) -> tuple[int, int]:
+        fed.clear()
+        left = list(answers)
+        count = sum(
+            1
+            for _ in proxy_frames(
+                lambda: io.BytesIO(left.pop(0)), proxy, STEP, nothing, scratch=tmp_path
+            )
+        )
+        return count, len(left)
+
+    # The second answer is never asked for.
+    assert frames(good, other) == (20, 1)
+    assert len(fed) == 1 and fed[0] and good.startswith(fed[0])
+    for substituted in (other, good + b"\0", good[:-1], other[:1024] + good[1024:]):
+        with pytest.raises(InvalidVideo, match="identity"):
+            frames(substituted, good)
+        assert fed == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_staged_proxy_is_bounded_and_leaves_nothing_behind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data = (FIXTURES / "phone-90.mp4").read_bytes()
+    proxy = ProxyIdentity(hashlib.sha256(data).hexdigest(), 302, 540)
+
+    def frames() -> Any:
+        return proxy_frames(lambda: io.BytesIO(data), proxy, STEP, nothing, scratch=tmp_path)
+
+    running = frames()
+    next(running)
+    assert list(tmp_path.iterdir()) == []  # No other process can find the file by a name.
+    running.close()
+    monkeypatch.setattr(proxy_reader, "MAX_PROXY_BYTES", len(data))
+    assert len(list(frames())) == 20
+    monkeypatch.setattr(proxy_reader, "MAX_PROXY_BYTES", len(data) - 1)
+    monkeypatch.setattr(av, "open", None)
+    with pytest.raises(InvalidVideo, match="bound"):
+        list(frames())
+
+
+@pytest.mark.parametrize("calls_left", [1, 20])
+def test_a_deadline_stops_staging_and_decoding_and_closes_the_stream(calls_left: int) -> None:
     data = (FIXTURES / "phone-90.mp4").read_bytes()
     proxy = ProxyIdentity(hashlib.sha256(data).hexdigest(), 302, 540)
     opened: list[io.BytesIO] = []
@@ -215,17 +277,17 @@ def test_a_deadline_stops_reading_and_every_stream_is_closed() -> None:
     def check() -> None:
         nonlocal calls
         calls += 1
-        if calls > 20:
+        if calls > calls_left:
             raise FaceTimeout("late")
 
     with pytest.raises(FaceTimeout):
         for _ in proxy_frames(open_stream, proxy, STEP, check):
             pass
-    assert len(opened) == 2
+    assert len(opened) == 1
     assert all(stream.closed for stream in opened)
 
 
-def test_a_transport_error_while_decoding_keeps_its_own_type() -> None:
+def test_a_transport_error_while_staging_keeps_its_own_type() -> None:
     data = (FIXTURES / "phone-90.mp4").read_bytes()
     proxy = ProxyIdentity(hashlib.sha256(data).hexdigest(), 302, 540)
 
@@ -235,9 +297,8 @@ def test_a_transport_error_while_decoding_keeps_its_own_type() -> None:
                 raise ConnectionResetError("private host name")
             return super().read(size)
 
-    streams = [io.BytesIO(data), Dropped(data)]
     with pytest.raises(ConnectionResetError):
-        list(proxy_frames(lambda: streams.pop(0), proxy, STEP, nothing))
+        list(proxy_frames(lambda: Dropped(data), proxy, STEP, nothing))
 
 
 def job(change: dict[str, Any] | None = None, **arguments: Any) -> tuple[Any, Any, list[int]]:

@@ -131,7 +131,7 @@ test("media, render and AI workers share no network with each other or the publi
   assert.deepEqual(members("analysis_control"), ["ai-worker", "ai-worker-gpu", ...stores]);
 });
 
-test("disk use is bounded: tmpfs for rendering, file size and job quota for media", () => {
+test("disk use is bounded: tmpfs for rendering, file size and job quota for media and analysis", () => {
   for (const name of ["render-work", "render-control"])
     assert.match(compose.volumes[name].driver_opts.o, /^size=\d+,.*nosuid,nodev,noexec$/, name);
   for (const name of ["render-worker", "render-executor"])
@@ -147,6 +147,17 @@ test("disk use is bounded: tmpfs for rendering, file size and job quota for medi
     mounted.map(([name]) => name),
     ["media-worker"],
   );
+  for (const [name, { volumes = [], environment }] of Object.entries(compose.services)) {
+    const analysis = /^ai-worker/.test(name);
+    assert.equal(volumes.includes("analysis-scratch:/analysis-scratch"), analysis, name);
+    // This parser leaves a merge key as it is.
+    const settings = { ...environment?.["<<"], ...environment };
+    if (analysis) assert.equal(settings.EDITAGENT_ANALYSIS_SCRATCH, "/analysis-scratch", name);
+  }
+  // The job limits one file to the largest proxy it accepts, and it stages one.
+  const read = (file) => readFileSync(`workers/ai-worker/src/editagent_ai_worker/${file}`, "utf8");
+  assert.match(read("domain/analysis/faces.py"), /^MAX_PROXY_BYTES = 1024\*\*3$/m);
+  assert.match(read("composition/analysis_job.py"), /RLIMIT_FSIZE, \(\S.*, MAX_PROXY_BYTES\)/);
 });
 
 test("every worker image ends as the unprivileged user", () => {
