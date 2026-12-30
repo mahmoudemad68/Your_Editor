@@ -7,6 +7,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { ASSET_FRAME_BYTES } from "@editagent/media-core";
 import {
   Asset,
   type AssetCategory,
@@ -20,6 +21,7 @@ import { AssetRejected } from "../application/import-asset-pack.js";
 import { MediaRejected } from "../application/validate-media.js";
 import { parseValidationPolicy } from "../application/validation-policy.js";
 import { describeImport, importExitCode } from "../import-assets.js";
+import { SandboxedFrameCapture } from "./asset-frame-capture.js";
 import { SandboxedAssetValidator } from "./asset-file-validator.js";
 import { AssetPackDirectory } from "./asset-pack-directory.js";
 import { SandboxedMediaValidator } from "./media-validator.js";
@@ -228,6 +230,54 @@ test("US-411 every media file passes the US-127 sandbox", { timeout: 120_000 }, 
     ["lut", audio, "unsupported_category"],
   ] as const)
     await assert.rejects(check(category, file), rejected(code), `${category} ${file}`);
+});
+
+test("US-412 the frame of a clip leaves the sandbox as pixels", { timeout: 120_000 }, async (t) => {
+  const root = await directory(t);
+  const ffmpeg = process.env["FFMPEG_PATH"] ?? "ffmpeg";
+  const capture = new SandboxedFrameCapture(parseValidationPolicy({}), ffmpeg);
+  const make = (name: string, args: string[]) => {
+    const file = path.join(root, name);
+    const made = spawnSync("ffmpeg", ["-v", "error", "-y", ...args, file], { encoding: "utf8" });
+    assert.equal(made.status, 0, made.stderr);
+    return file;
+  };
+  const color = (name: string) => ["-f", "lavfi", "-i", `color=${name}:s=128x96:r=30:d=1`];
+  /** The mean of the red, green and blue values. */
+  const mean = (pixels: Uint8Array) => {
+    assert.equal(pixels.length, ASSET_FRAME_BYTES);
+    const sums = [0, 0, 0];
+    pixels.forEach((value, index) => (sums[index % 3]! += value));
+    return sums.map((sum) => Math.round((sum * 3) / pixels.length));
+  };
+  const near = (actual: number[], expected: number[]) =>
+    assert.ok(
+      actual.every((value, index) => Math.abs(value - expected[index]!) <= 6),
+      `${actual} is not near ${expected}`,
+    );
+  // Red, then blue: the middle of three seconds is blue.
+  const parts = [...color("red"), ...color("blue"), ...color("blue")];
+  const joined = make("parts.mp4", [
+    ...parts,
+    "-filter_complex",
+    "[0:v][1:v][2:v]concat=n=3:v=1",
+    "-c:v",
+    "libx264",
+  ]);
+  near(mean(await capture.capture(joined, 3_000_000n, signal())), [0, 0, 255]);
+  // The picture ends long before the sound, so the first frame is the one that exists.
+  const short = make("short.mp4", [
+    ...color("red"),
+    ...["-f", "lavfi", "-i", "sine=duration=6", "-c:v", "libx264", "-c:a", "aac"],
+  ]);
+  near(mean(await capture.capture(short, 6_000_000n, signal())), [255, 0, 0]);
+  const list = path.join(root, "list.mp4");
+  await writeFile(list, "#EXTM3U\nhttp://127.0.0.1:1/a.ts\n");
+  await assert.rejects(
+    capture.capture(list, 1_000_000n, signal()),
+    rejected("unsafe_external_reference"),
+  );
+  await assert.rejects(capture.capture(joined, 3_000_000n, AbortSignal.abort()), /abort/i);
 });
 
 test("US-411 the object store receives the registered digest", async (t) => {

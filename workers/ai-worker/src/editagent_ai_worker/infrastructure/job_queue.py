@@ -48,8 +48,12 @@ class BullMqConsumer:
             [dict[str, Any], list[asyncio.subprocess.Process]], Awaitable[str | tuple[str, str]]
         ]
         | None = None,
+        validate: Callable[[dict[str, Any]], int | None] | None = None,
     ) -> None:
+        """`validate` compares a message with its stored intent and can return a deadline. The
+        default is that of an analysis."""
         self._history = JobHistory(database_url)
+        self._validate = validate or self._history.validate_analysis
         self._lock_ms = lock_ms
         self._processes: list[asyncio.subprocess.Process] = []
         self._handler = handler
@@ -92,9 +96,7 @@ class BullMqConsumer:
             try:
                 envelope = _envelope(job.data, int(getattr(job, "attemptsStarted", 0) or 0))
                 if self._handler is not None:
-                    durable_deadline_ms = await asyncio.to_thread(
-                        self._history.validate_analysis, envelope
-                    )
+                    durable_deadline_ms = await asyncio.to_thread(self._validate, envelope)
             except (ValidationError, QueueProtocolError, ValueError):
                 await self._settle_invalid(job, token, job_id)
                 return {"result": "failed", "jobId": job_id, "status": "Failed"}

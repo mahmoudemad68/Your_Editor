@@ -22,13 +22,14 @@ test("every reviewed tool has a category, and no category is left over", () => {
 });
 
 test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", () => {
-  // `memory` edits nothing. Its arguments have the levels of what they decide (US-409).
+  // `memory` and `search` edit nothing. Their arguments have levels of their own.
   assert.deepEqual([...conservative.tools].sort(), [
     "audio",
     "caption",
     "cleanup",
     "cut",
     "memory",
+    "search",
   ]);
   // Written out, so that a change of a category shows up here as a change of what a creator allows.
   assert.deepEqual(
@@ -128,4 +129,25 @@ test("US-409: a run cannot remember a style that its own level does not allow", 
   });
   // The arguments of every other tool are a question of its category alone.
   requireInputForLevel("conservative", "editing.add-zoom", { zoomIntensity: 3 });
+});
+
+test("US-412: a run searches only the asset sources of its level", () => {
+  const allowed = (level: string) =>
+    ["music", "sound_effect", "broll", "icon"].filter((category) => {
+      try {
+        requireInputForLevel(level as CreativityLevel, "assets.search-assets", { category });
+        return true;
+      } catch (error) {
+        assert.equal((error as { code: string }).code, "creativity_denied");
+        return false;
+      }
+    });
+  assert.deepEqual(allowed("conservative"), ["music"]);
+  assert.deepEqual(allowed("balanced"), ["music", "broll", "icon"]);
+  assert.deepEqual(allowed("creative"), ["music", "sound_effect", "broll", "icon"]);
+  assert.deepEqual(allowed("autonomous"), []);
+  assert.throws(
+    () => requireInputForLevel("creative", "assets.search-assets", { category: "font" }),
+    { code: "creativity_denied" },
+  );
 });

@@ -5,7 +5,8 @@ B-roll and icons. Every asset has a license, a source, a content digest and a tr
 media (US-122) and [fonts](font-registry.md) keep their own registries.
 
 The registry is shared by all Projects. There is no HTTP route yet: an operator imports packs, and
-the search tools of US-412 to US-414 read through `IAssetProvider`.
+[the search by meaning](#search-by-meaning-us-412) reads the tables directly. The insertion tools of
+US-413 and US-414 do not exist yet.
 
 ## Asset
 
@@ -102,7 +103,8 @@ To extend a list:
 2. Look for old rows that the new list refuses. This statement fails while there is one:
    `ALTER TABLE assets VALIDATE CONSTRAINT assets_license;` (and the same for `assets_license_url`).
 3. Read the terms of each such asset. If they do not allow commercial use and edited copies, take the
-   asset down by deleting its row. Until then a search still returns it.
+   asset down by deleting its row. Until then `IAssetProvider` still returns it.
+   The search by meaning does not.
 
 ## Search and providers
 
@@ -115,6 +117,110 @@ registry, and its bytes are never quarantined. US-507 adds internet providers be
 trust levels. A named license never matches a license id. A search returns 1 to 200 assets (default
 50), oldest first. `matchesAssetQuery` defines the meaning, and the Postgres repository is tested
 against it.
+
+## Search by meaning (US-412)
+
+`assets.search-assets@1.0.0` in the Tool SDK takes a short text in Arabic or English and one category,
+and returns the assets that fit best. No agent run has it and no API route uses it yet: US-413 and
+US-414 decide who gets it.
+
+| Input                            | Rule                                                                      |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `query`                          | 1 to 200 characters, and something to see. See below                      |
+| `category`                       | `music`, `sound_effect`, `broll` or `icon`                                |
+| `orientation`                    | `landscape`, `portrait` or `square`. For a 9:16 video, ask for `portrait` |
+| `minDurationUs`, `maxDurationUs` | Whole microseconds, both inclusive                                        |
+| `licenses`                       | SPDX ids, or `named` for a license without one                            |
+| `limit`                          | 1 to 20                                                                   |
+
+Invisible characters are removed from `query`. The joiners and direction marks that Arabic and Persian
+texts need stay (U+200C to U+200F and U+061C). A query with nothing to see, such as spaces or only
+those marks, is refused with `invalid_input`.
+
+Every filter is strict. The SQL applies all of them before it ranks and before it cuts at `limit`, so
+the answer has fewer assets only when fewer match. An asset without an orientation or a duration
+never matches a filter on it. The [license rules](#licenses) are a filter of every search: an asset
+whose license is refused today is not returned, also when it was registered before the rule.
+
+The answer has the id, category, score, measured values, SPDX id or `named`, whether a credit is
+required, and the trust level. It has no name, tag, description or credit, because those are texts of
+an asset pack and a model would read them. `notIndexed` counts the assets that match the filters but
+have no vector yet. The license rules hold for this count exactly as for the results.
+
+### Models
+
+Both models run on the CPU of the AI worker, inside its image. No text, transcript or picture goes to
+another service. `infrastructure/embedding_model.py` pins each file by commit, size and SHA-256. The
+image build downloads them, and the worker checks them when it starts.
+
+| Compares                | Model                                                                                           | License    | Vector | Files  |
+| ----------------------- | ----------------------------------------------------------------------------------------------- | ---------- | ------ | ------ |
+| Texts of every category | `sentence-transformers/paraphrase-multilingual-mpnet-base-v2`, 8-bit ONNX                       | Apache-2.0 | 768    | 288 MB |
+| Text with B-roll frames | `google/siglip2-base-patch16-224`, 8-bit ONNX of `onnx-community/siglip2-base-patch16-224-ONNX` | Apache-2.0 | 768    | 412 MB |
+
+The text of an asset is its category, name, moods, tags and description. The score is the cosine of
+the two texts, and for B-roll plus the cosine of the query and the frame. The sum has no weights. An
+asset without a vector for its frame gets nothing for that part.
+
+### Vectors
+
+`0040_asset_search.sql` needs the [pgvector](https://github.com/pgvector/pgvector) extension, which
+`infra/postgres/Dockerfile` builds from a pinned commit. The extension is not a trusted one: the role
+that runs the migrations must be a superuser, or a superuser must create it in the schema `public`
+first.
+
+- `asset_frames` holds the frame of each B-roll clip.
+- `asset_embeddings` holds the vectors, with asset, kind, model name and revision as the key. The name
+  also states the quantization and the version of the input. A search compares only vectors of the
+  model that embedded its text.
+- `asset_search_queries` holds a search in progress.
+
+There is no approximate index. It would apply the filters after its own cut and could lose assets
+that match. A search reads the vectors of all assets that match, which is fast for thousands of
+assets. A much larger library needs another design.
+
+The AI worker looks for assets without a vector of the current models every five seconds. That covers
+new assets, an outage, and every asset after a change of a model. An asset that fails is logged as
+`asset.embedding.failed` and tried again after a restart. Vectors of an earlier model stay in the
+table and are not used.
+
+### A search
+
+1. The tool stores the text in `asset_search_queries` and queues the job `asset.embed-query.v1` on
+   `asset-embed-query-v1`. The job has the id of the row and no text, because jobs are kept.
+2. The AI worker replaces the text with its vectors.
+3. The tool ranks the assets in one SQL query and deletes the row.
+
+A process that stops in the middle can leave its row behind, with the text if it is not embedded yet.
+The worker deletes such a row within ten minutes after the search began. It looks every ten seconds
+for rows older than nine minutes. This has its own loop, so assets that wait for a vector do not delay
+it. While no AI worker runs or the database is away, nothing deletes the row. The worker does it as
+soon as both are back.
+
+The tool gives up after 20 seconds. The first search of a worker is slower because it loads the
+models, which then take about 900 MB of memory.
+
+### Relevance
+
+`tests/fixtures/asset-search/queries-v1.json` has 44 queries, 22 in English and 22 in Arabic, about
+the starter pack. The implementer wrote the labels before a model ran, and a person still has to
+review them. The numbers are precision in the first five results. A random order gives 0.20, and the
+best possible order gives 0.94, because some queries have fewer than five relevant assets.
+
+| Queries       | Precision at 5 |
+| ------------- | -------------- |
+| All           | 0.78           |
+| English       | 0.80           |
+| Arabic        | 0.76           |
+| B-roll        | 0.90           |
+| Icons         | 0.90           |
+| Sound effects | 0.68           |
+| Music         | 0.62           |
+
+`tests/integration/asset-search.integration.test.mjs` measures them through the tool, the queue, the
+worker and PostgreSQL, and fails below 0.6 for all, English or Arabic. This is not a blind test: the
+model and the wording of the asset text were chosen on the same queries. The B-roll is abstract color
+motion, so the numbers say little about real footage. Measure again with a real pack.
 
 ## Import
 
@@ -158,8 +264,12 @@ The command runs in the media worker, which has the sandboxed validator. The def
    icon must match an allowlist of SVG shapes and attributes in full, so scripts, styles, links,
    entities and text are refused. So are a root `width` or `height` above 9999, numbers above 100,000
    and nested transforms that enlarge more than 1,000 times.
-6. The object is stored with its digest, then the row. Two imports of the same file at the same time
-   store the same object, and the unique digest lets one row win. The other reports a duplicate.
+6. The same sandbox takes one frame from the middle of a B-roll clip, as 224x224 pixels without a
+   container. The search compares it. A clip that gives no frame is refused.
+7. The object is stored with its digest, then the row, then the frame. Two imports of the same file at
+   the same time store the same object, and the unique digest lets one row win. The other reports a
+   duplicate. A registered clip without a frame, such as one from before US-412, gets its frame when
+   its pack is imported again.
 
 The command prints these lines, and then the counts:
 

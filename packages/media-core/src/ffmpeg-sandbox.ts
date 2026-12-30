@@ -1,4 +1,4 @@
-import { localMediaPath } from "./ffmpeg-builder.js";
+import { localMediaPath, secondsFromUs } from "./ffmpeg-builder.js";
 export function sandboxDecodeInput(demuxer: "mov" | "matroska"): string[] {
   if (demuxer !== "mov" && demuxer !== "matroska") throw new Error("Unsupported decode format.");
   const args = [
@@ -76,5 +76,53 @@ export function buildSandboxDecodeArgs(
     "-f",
     "mp4",
     output,
+  ];
+}
+
+/** The picture that the asset search compares (US-412). The CHECK of asset_frames has its size. */
+export const ASSET_FRAME_SIDE = 224;
+export const ASSET_FRAME_BYTES = ASSET_FRAME_SIDE * ASSET_FRAME_SIDE * 3;
+/**
+ * Writes one frame to standard output as bare RGB pixels, so its reader needs no decoder. Run it
+ * only inside the US-127 native sandbox. The frame is stretched to a square, as the picture model
+ * expects.
+ */
+export function buildSandboxFrameArgs(
+  filePath: string,
+  demuxer: "mov" | "matroska",
+  atUs: bigint,
+): readonly string[] {
+  localMediaPath(filePath);
+  return [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-nostdin",
+    "-xerror",
+    "-err_detect",
+    "explode",
+    ...sandboxDecodeInput(demuxer),
+    "-ss",
+    secondsFromUs(atUs),
+    "-i",
+    filePath,
+    "-map",
+    "0:v:0",
+    "-an",
+    "-sn",
+    "-dn",
+    "-frames:v",
+    "1",
+    "-vf",
+    `scale=${ASSET_FRAME_SIDE}:${ASSET_FRAME_SIDE}`,
+    "-filter_threads",
+    "1",
+    "-c:v",
+    "rawvideo",
+    "-pix_fmt",
+    "rgb24",
+    "-f",
+    "rawvideo",
+    "-",
   ];
 }

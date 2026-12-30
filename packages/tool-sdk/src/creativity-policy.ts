@@ -1,6 +1,7 @@
 /** US-410: how much creative freedom a run has. This table is the only source. The registry uses it to
  * choose what a run sees, and the run guard and the executor use it to refuse a call. */
 import type { LoopConfiguration } from "@editagent/schemas";
+import type { AssetSearchCategory } from "./asset-search.js";
 import { ToolError, freeze } from "./validation.js";
 
 export type CreativityLevel = LoopConfiguration["creator"]["creativity"];
@@ -16,7 +17,9 @@ export type ToolCategory =
   | "motion_graphics"
   | "b_roll"
   // Style decisions that a project remembers (US-409). Its fields have the levels of `MEMORY_FIELDS`.
-  | "memory";
+  | "memory"
+  // Looks something up and edits nothing (US-412). `ASSET_SOURCES` has the levels of its arguments.
+  | "search";
 /** Component categories of the coming component registry (US-401). */
 export type ComponentCategory =
   | "text"
@@ -27,7 +30,7 @@ export type ComponentCategory =
   | "transition"
   | "layout"
   | "background";
-/** Asset sources of the coming asset registry (US-411). There is no internet source before US-520. */
+/** Asset sources of a run: the project itself and the asset registry (US-411). There is no internet source before US-520. */
 export type AssetSource =
   "project_upload" | "library_music" | "library_sound_effect" | "library_image" | "library_b_roll";
 
@@ -37,7 +40,7 @@ export interface CreativityPolicy {
   readonly assetSources: readonly AssetSource[];
 }
 const conservative: CreativityPolicy = {
-  tools: ["cleanup", "cut", "caption", "audio", "memory"],
+  tools: ["cleanup", "cut", "caption", "audio", "memory", "search"],
   components: [],
   assetSources: ["project_upload", "library_music"],
 };
@@ -78,6 +81,7 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   // A camera move that the source does not have.
   ["editing.add-zoom", "motion_graphics"],
   ["memory.record-style", "memory"],
+  ["assets.search-assets", "search"],
 ]);
 /** What a remembered style field would change, so a run cannot leave a decision for later runs that
  * its own level does not allow. A field that is not here describes no change of its own. */
@@ -87,6 +91,13 @@ const MEMORY_FIELDS: Readonly<Record<string, ToolCategory>> = freeze({
   fonts: "typography",
   aspectRatio: "framing",
   zoomIntensity: "motion_graphics",
+});
+/** The asset source that each category of the asset registry is. */
+const ASSET_SOURCES: Readonly<Record<AssetSearchCategory, AssetSource>> = freeze({
+  music: "library_music",
+  sound_effect: "library_sound_effect",
+  broll: "library_b_roll",
+  icon: "library_image",
 });
 
 /** Null for anything that is not a level, so every question about it is answered with no. */
@@ -103,7 +114,7 @@ export function levelAllowsTool(level: CreativityLevel, toolName: string): boole
 /** For the component registry (US-401). Nothing calls it yet. */
 export const levelAllowsComponent = (level: CreativityLevel, category: ComponentCategory) =>
   policyOf(level)?.components.includes(category) === true;
-/** For the asset registry (US-411). Nothing calls it yet. */
+/** For the assets of the registry. The asset search asks it for the category of a call. */
 export const levelAllowsAssetSource = (level: CreativityLevel, source: AssetSource) =>
   policyOf(level)?.assetSources.includes(source) === true;
 /** The refusal has its own code, so the log and the audit name the reason. A tool without a category
@@ -112,15 +123,22 @@ export function requireToolForLevel(level: CreativityLevel, toolName: string): v
   if (!levelAllowsTool(level, toolName))
     throw new ToolError(TOOL_CATEGORIES.has(toolName) ? "creativity_denied" : "denied");
 }
-/** The same question for the arguments of a tool that covers several categories (US-409). */
+/** The same question for the arguments of a tool that covers several categories (US-409) or several
+ * asset sources (US-412). */
 export function requireInputForLevel(
   level: CreativityLevel,
   toolName: string,
   input: unknown,
 ): void {
-  if (TOOL_CATEGORIES.get(toolName) !== "memory") return;
-  const policy = policyOf(level),
+  const category = TOOL_CATEGORIES.get(toolName),
     value = input as Record<string, unknown>;
+  if (category === "search") {
+    if (!levelAllowsAssetSource(level, ASSET_SOURCES[value.category as AssetSearchCategory]))
+      throw new ToolError("creativity_denied");
+    return;
+  }
+  if (category !== "memory") return;
+  const policy = policyOf(level);
   const refused = Object.entries(MEMORY_FIELDS).some(([field, category]) => {
     const decided = value[field];
     // `fonts` is a required list, and an empty one decides nothing.
