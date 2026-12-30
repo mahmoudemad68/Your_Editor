@@ -53,6 +53,15 @@ x-ai-environment: &ai-environment
   # The face analysis stages one proxy of up to 1 GiB, which does not fit in /tmp.
   EDITAGENT_ANALYSIS_SCRATCH: /analysis-scratch
 
+# Off while the provider is empty: every agent run then ends with PLANNER_NOT_CONFIGURED. The API and
+# the agent worker need the same four values. docs/release/README.md says how to turn it on.
+x-planner: &planner
+  EDITAGENT_PLANNER_PROVIDER: ${EDITAGENT_PLANNER_PROVIDER:-}
+  EDITAGENT_PLANNER_MODEL: ${EDITAGENT_PLANNER_MODEL:-}
+  EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: ${EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN:-}
+  EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: ${EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN:-}
+  EDITAGENT_RENDER_VERSION: ${EDITAGENT_RENDER_VERSION:-}
+
 # Worker isolation (US-422): docs/security/worker-isolation.md. Every worker has the same
 # baseline, checked by tests/architecture/worker-isolation.test.mjs. Media, render and AI
 # workers sit only on internal networks, which have no route to the internet.
@@ -284,9 +293,8 @@ services:
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       AUTH_TRUSTED_ORIGINS: ${AUTH_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:-}
-      <<: [*object-storage, *telemetry]
+      <<: [*object-storage, *telemetry, *planner]
       S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-${MINIO_PORT:-9000}}
-      EDITAGENT_RENDER_VERSION: ${EDITAGENT_RENDER_VERSION:-}
     networks: [default, app_telemetry]
     ports:
       - "${API_PORT:-3001}:3001"
@@ -365,7 +373,10 @@ services:
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: redis://redis:6379/0
-      <<: *telemetry
+      <<: [*telemetry, *planner]
+      # The path inside the container, and only when the operator names a file. The API never gets it.
+      EDITAGENT_ANTHROPIC_API_KEY_FILE: ${EDITAGENT_ANTHROPIC_API_KEY_FILE:+/run/secrets/anthropic_api_key}
+    secrets: [anthropic_api_key]
     depends_on:
       postgres:
         condition: service_healthy
@@ -793,6 +804,11 @@ secrets:
   # Written by infra/observability/prepare-secrets.sh.
   grafana_admin_password:
     file: ${GRAFANA_ADMIN_PASSWORD_FILE:-.local/observability/grafana-admin-password}
+
+  # A file outside the repository, which user 10001 can read and other users cannot. While no file is
+  # named, this is the empty device of the host, which holds nothing and which the worker refuses.
+  anthropic_api_key:
+    file: ${EDITAGENT_ANTHROPIC_API_KEY_FILE:-/dev/null}
 
 volumes:
   prometheus-data:
