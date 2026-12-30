@@ -89,6 +89,7 @@ test("a failure is a code without the upstream text, and a wrong file is not pas
       "OBJECT_STORAGE_UNAVAILABLE",
     ],
     [() => Response.json({ message: "private" }, { status: 400 }), 400, "PROJECT_REQUEST_FAILED"],
+    [() => Response.json({ message: "private" }, { status: 429 }), 429, "SPEECH_LIMITED"],
     [
       () => Response.json({ message: "private" }, { status: 500 }),
       500,
@@ -111,6 +112,21 @@ test("a failure is a code without the upstream text, and a wrong file is not pas
     const text = await response.text();
     assert.equal((JSON.parse(text) as { code: string }).code, code);
     assert.doesNotMatch(text, /private/);
+  }
+});
+
+test("a limit passes on with the seconds to wait, and nothing else in that header", async () => {
+  for (const [sent, passed] of [
+    ["42", "42"],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", null],
+    ["0", null],
+  ] as const) {
+    const response = await proxySpeech(request(), PROJECT, MEDIA, async () =>
+      Response.json({}, { status: 429, headers: { "retry-after": sent } }),
+    );
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), passed);
+    assert.equal(((await response.json()) as { code: string }).code, "SPEECH_LIMITED");
   }
 });
 

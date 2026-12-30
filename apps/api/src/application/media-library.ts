@@ -12,6 +12,7 @@ import {
 } from "@editagent/domain";
 import { GetMediaDetails } from "./media-details.js";
 import { ProjectNotFoundError } from "./project-access.js";
+import { type SpeechBudget } from "./speech-budget.js";
 import {
   MAX_SPEECH_SLICE_US,
   type RangeObjectStorage,
@@ -62,6 +63,7 @@ export class MediaLibrary {
     private readonly derived: DerivedAssetReader,
     private readonly objects: PreviewObjectStorage,
     private readonly ttl: number,
+    private readonly budget: SpeechBudget,
   ) {
     this.details = new GetMediaDetails(projects, media);
   }
@@ -119,15 +121,37 @@ export class MediaLibrary {
     };
   }
 
-  /** The extracted speech in the range as a complete WAV file. No URL to the whole file leaves. */
+  /**
+   * The extracted speech in the range as a complete WAV file. No URL to the whole file leaves.
+   *
+   * An answer keeps its place in the budget until `done` is aborted: when the caller has all of it,
+   * or is gone. A request without an answer gives its place back at once.
+   */
   async speech(
     actor: UserId,
     projectId: ProjectId,
     id: MediaAssetId,
     range: SpeechRange,
-    signal: AbortSignal,
+    done: AbortSignal,
   ): Promise<Uint8Array> {
     const asset = await this.details.execute(actor, projectId, id);
+    const leave = this.budget.enter(actor);
+    try {
+      const wav = await this.readSpeech(asset, range, done);
+      if (done.aborted) leave();
+      else done.addEventListener("abort", leave, { once: true });
+      return wav;
+    } catch (error) {
+      leave();
+      throw error;
+    }
+  }
+
+  private async readSpeech(
+    asset: MediaAsset,
+    range: SpeechRange,
+    signal: AbortSignal,
+  ): Promise<Uint8Array> {
     const artifact = (await this.select(asset)).speech?.artifact;
     if (
       !artifact ||

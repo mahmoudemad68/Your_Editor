@@ -19,6 +19,7 @@ import {
   ApiQuery,
   ApiResponse,
   ApiTags,
+  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
 import {
@@ -31,6 +32,7 @@ import {
 } from "@editagent/domain";
 import { GetMediaDetails } from "../application/media-details.js";
 import { MediaLibrary, SpeechNotAvailable } from "../application/media-library.js";
+import { SPEECH_LIMITS } from "../application/speech-budget.js";
 import { MAX_SPEECH_SLICE_US, type SpeechRange } from "../application/speech-slice.js";
 import {
   MediaLibraryResponseDto,
@@ -39,6 +41,17 @@ import {
 } from "./media-library.dto.js";
 import { requireActor } from "./actor.js";
 import { MediaDetailsResponseDto, toMediaDetailsResponse } from "./media.dto.js";
+
+/**
+ * How long one speech request may take until the caller has the whole answer. The web server gives
+ * up sooner. Without a limit, a caller that reads nothing would keep its place in the budget.
+ */
+export const SPEECH_REPLY_TIMEOUT_MS = 30_000;
+interface SpeechReply {
+  readonly destroyed: boolean;
+  destroy(): unknown;
+  once(event: "close", listener: () => void): unknown;
+}
 
 @ApiTags("media")
 @Controller("projects/:projectId/media")
@@ -119,27 +132,36 @@ export class MediaController {
   @ApiNotFoundResponse({
     description: "The MediaAsset is not visible to the caller, or has no speech for the range.",
   })
+  @ApiTooManyRequestsResponse({
+    description: `More than ${SPEECH_LIMITS.perMinute} ranges in a minute or ${SPEECH_LIMITS.active} at once by the user, or ${SPEECH_LIMITS.shared} at once by everybody. Retry-After has the seconds.`,
+  })
   @ApiResponse({ status: 502, description: "Object storage is unavailable." })
   async speech(
     @Param("projectId") rawProjectId: string,
     @Param("mediaAssetId") rawMediaAssetId: string,
     @Req() request: object,
-    @Res({ passthrough: true })
-    reply: { once(event: "close", listener: () => void): unknown },
+    @Res({ passthrough: true }) reply: SpeechReply,
     @Query("startUs") startUs?: unknown,
     @Query("endUs") endUs?: unknown,
   ): Promise<StreamableFile> {
     const actor = requireActor(request);
-    const gone = new AbortController();
-    // A listener who moved on needs no more of the file. After a reply nothing is waiting.
-    reply.once("close", () => gone.abort());
+    // Closes after the last byte, and also when the listener moved on and needs no more of it.
+    const done = new AbortController();
+    if (reply.destroyed) done.abort();
+    else {
+      const late = setTimeout(() => reply.destroy(), SPEECH_REPLY_TIMEOUT_MS);
+      reply.once("close", () => {
+        clearTimeout(late);
+        done.abort();
+      });
+    }
     try {
       const wav = await this.library.speech(
         actor,
         parseProjectRouteId(rawProjectId),
         parseMediaAssetId(rawMediaAssetId),
         parseSpeechRange(startUs, endUs),
-        gone.signal,
+        done.signal,
       );
       return new StreamableFile(wav, { type: "audio/wav", length: wav.byteLength });
     } catch (error) {

@@ -3,6 +3,7 @@ import { AgentError } from "@editagent/agent-core";
 import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { SilenceReviewConflict } from "../application/silence-review.js";
+import { SpeechLimited } from "../application/speech-budget.js";
 import {
   TimelineHistoryConflict,
   TimelineMovesLimited,
@@ -157,7 +158,11 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(410).json({ statusCode: 410, code, message });
       return;
     }
-    if (exception instanceof FontRateLimited || exception instanceof TimelineMovesLimited) {
+    if (
+      exception instanceof FontRateLimited ||
+      exception instanceof SpeechLimited ||
+      exception instanceof TimelineMovesLimited
+    ) {
       response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
       response.status(429).json({ statusCode: 429, message: exception.message });
       return;

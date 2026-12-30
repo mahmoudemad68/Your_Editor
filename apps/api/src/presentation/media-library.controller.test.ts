@@ -1,7 +1,9 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { Writable } from "node:stream";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   DerivedAsset,
   instant,
@@ -15,11 +17,14 @@ import { createServiceLogger } from "@editagent/shared";
 import { InMemoryMediaAssetRepository } from "../application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "../application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
-import { spriteLayout } from "../application/media-library.js";
+import type { GetMediaDetails } from "../application/media-details.js";
+import { type MediaLibrary, spriteLayout } from "../application/media-library.js";
+import { SPEECH_LIMITS } from "../application/speech-budget.js";
 import { createApiApplication } from "../create-api-application.js";
 import type { MediaLibraryResponseDto, MediaPreviewResponseDto } from "./media-library.dto.js";
 import { ffmpegWav } from "../speech-wav-test-fixture.js";
 import { bindActor } from "./actor.js";
+import { MediaController, SPEECH_REPLY_TIMEOUT_MS } from "./media.controller.js";
 
 const id = (n: number) => `018f6b6e-7c3a-7000-8000-${String(n).padStart(12, "0")}`;
 const OWNER = userId(id(1)),
@@ -394,7 +399,7 @@ function speechRow(
   });
 }
 
-async function speechApi(assets: readonly MediaAsset[]) {
+async function speechApi(assets: readonly MediaAsset[], clock = { now: () => NOW }) {
   const projects = new InMemoryProjectRepository(),
     media = new InMemoryMediaAssetRepository();
   await projects.save(
@@ -411,6 +416,9 @@ async function speechApi(assets: readonly MediaAsset[]) {
     checked: [] as string[],
     read: [] as string[],
     lines: [] as string[],
+    /** Reads wait for this before they answer. */
+    slow: null as Promise<void> | null,
+    aborted: 0,
   };
   objects.presignGet = async (key: string) => {
     if (state.failure === "sign") throw new Error(`cannot sign ${key}`);
@@ -427,6 +435,14 @@ async function speechApi(assets: readonly MediaAsset[]) {
   objects.readRange = async (range, signal) => {
     state.read.push(`${range.key} ${range.start}-${range.end}`);
     if (state.failure === "read") throw new Error(`cannot read ${range.key}`);
+    if (state.slow)
+      await new Promise<void>((resolve, reject) => {
+        void state.slow!.then(resolve);
+        signal.addEventListener("abort", () => {
+          state.aborted++;
+          reject(new Error("aborted"));
+        });
+      });
     return readRange(range, signal);
   };
   const app = await createApiApplication(
@@ -435,7 +451,7 @@ async function speechApi(assets: readonly MediaAsset[]) {
       media,
       derivedAssets: { listByMediaAsset: async () => state.rows },
       objects,
-      clock: { now: () => NOW },
+      clock,
       ids: { next: () => PROJECT },
       mediaIds: { next: () => assets[0]!.id },
       presignTtlSeconds: 900,
@@ -462,11 +478,17 @@ async function speechApi(assets: readonly MediaAsset[]) {
     state,
     objects,
     close: () => app.close(),
-    get: (project: string, asset: MediaAsset, resource: string, actor?: string) =>
-      fetch(
-        `${base}/projects/${project}/media/${asset.id}/${resource}`,
-        actor ? { headers: { "x-test-actor": actor } } : {},
-      ),
+    get: (
+      project: string,
+      asset: MediaAsset,
+      resource: string,
+      actor?: string,
+      signal?: AbortSignal,
+    ) =>
+      fetch(`${base}/projects/${project}/media/${asset.id}/${resource}`, {
+        ...(actor ? { headers: { "x-test-actor": actor } } : {}),
+        ...(signal ? { signal } : {}),
+      }),
   };
 }
 
@@ -707,6 +729,144 @@ test("a speech range holds exactly its samples, for members of the Project", asy
   } finally {
     await close();
   }
+});
+
+test("speech requests above the limits wait, and every way out gives the place back", async (t) => {
+  let now = 100n;
+  const ready = proven(validated(source(80))),
+    other = validated(source(81, OTHER));
+  const { state, objects, get, close } = await speechApi([ready, other], {
+    now: () => instant(now),
+  });
+  state.rows = [speechRow(ready, 200, "asr", 101n), speechRow(other, 201, "asr", 101n)];
+  for (const { artifact } of state.rows)
+    await objects.put(artifact!.storageKey, ffmpegWav(65 * 16_000), "audio/wav", "");
+  const range = "speech?startUs=1000000&endUs=2000000";
+  const ask = (actor: string = OWNER, signal?: AbortSignal, resource = range) =>
+    get(PROJECT, ready, resource, actor, signal);
+  /** As many requests as one user may have, all of them inside the storage. */
+  const fill = async (signal?: AbortSignal) => {
+    let open = () => {};
+    state.read.length = 0;
+    state.slow = new Promise((resolve) => (open = resolve));
+    const waiting = Array.from({ length: SPEECH_LIMITS.active }, () => ask(OWNER, signal));
+    for (const each of waiting) each.catch(() => undefined);
+    while (state.read.length < SPEECH_LIMITS.active) await delay(5);
+    return { waiting, open };
+  };
+  const limited = async (response: Response, seconds: string) => {
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), seconds);
+    assert.deepEqual(await response.json(), {
+      statusCode: 429,
+      message: "Too many speech requests. Try again shortly.",
+    });
+  };
+  /** Polls, because the server hears of a closed connection a little later. */
+  const free = async (name: string) => {
+    state.slow = null;
+    for (let turn = 0; turn < 100; turn++) {
+      const answers = await Promise.all(
+        Array.from({ length: SPEECH_LIMITS.active }, () => ask(OWNER)),
+      );
+      await Promise.all(answers.map((answer) => answer.arrayBuffer()));
+      now += 60_000n;
+      if (answers.every(({ status }) => status === 200)) return;
+      await delay(10);
+    }
+    assert.fail(`${name} keeps its place`);
+  };
+  try {
+    await t.test("an answer", async () => {
+      const { waiting, open } = await fill();
+      await limited(await ask(), "1");
+      assert.equal(state.read.length, SPEECH_LIMITS.active, "the refused one read nothing");
+      // Nobody else is held up, and a stranger learns nothing about the limits.
+      state.slow = null;
+      assert.equal((await ask(VIEWER)).status, 200);
+      assert.equal((await ask(STRANGER)).status, 404);
+      open();
+      for (const each of waiting) assert.equal((await each).status, 200);
+      await free("an answer");
+    });
+    await t.test("a listener who is gone", async () => {
+      const gone = new AbortController();
+      const { waiting } = await fill(gone.signal);
+      state.aborted = 0;
+      gone.abort();
+      assert.ok((await Promise.allSettled(waiting)).every(({ status }) => status === "rejected"));
+      await free("a listener who is gone");
+      assert.equal(state.aborted, SPEECH_LIMITS.active, "the reads ended too");
+    });
+    await t.test("a refusal and a storage failure", async () => {
+      for (let turn = 0; turn < 2 * SPEECH_LIMITS.active; turn++) {
+        assert.equal(
+          (await ask(OWNER, undefined, "speech?startUs=64000000&endUs=65000001")).status,
+          404,
+        );
+        state.failure = "read";
+        assert.equal((await ask()).status, 502);
+        state.failure = null;
+      }
+      await free("a failure");
+    });
+    await t.test("a minute has a number of requests, before any of them reads", async () => {
+      now += 60_000n;
+      for (let n = 0; n < SPEECH_LIMITS.perMinute; n++) {
+        const response = await ask();
+        assert.equal(response.status, 200);
+        await response.arrayBuffer();
+      }
+      state.read.length = 0;
+      await limited(await ask(), "60");
+      assert.deepEqual(state.read, []);
+      now += 60_000n;
+      assert.equal((await ask()).status, 200);
+    });
+  } finally {
+    await close();
+  }
+});
+
+test("a caller that never takes the answer is cut off, and one that is gone is not waited for", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const signals: AbortSignal[] = [];
+  const library = {
+    async speech(...[, , , , signal]: Parameters<MediaLibrary["speech"]>) {
+      signals.push(signal);
+      return new Uint8Array(46);
+    },
+  } as unknown as MediaLibrary;
+  const controller = new MediaController({} as GetMediaDetails, library);
+  const request = {};
+  bindActor(request, OWNER);
+  class Reply extends EventEmitter {
+    destroyed = false;
+    destroy() {
+      this.destroyed = true;
+      this.emit("close");
+    }
+  }
+  const ask = (reply: Reply) => controller.speech(PROJECT, id(90), request, reply, "0", "1000");
+  const stuck = new Reply();
+  await ask(stuck);
+  t.mock.timers.tick(SPEECH_REPLY_TIMEOUT_MS - 1);
+  assert.deepEqual([stuck.destroyed, signals[0]!.aborted], [false, false]);
+  t.mock.timers.tick(1);
+  assert.deepEqual([stuck.destroyed, signals[0]!.aborted], [true, true]);
+
+  const served = new Reply();
+  await ask(served);
+  served.emit("close");
+  assert.equal(signals[1]!.aborted, true);
+  t.mock.timers.tick(SPEECH_REPLY_TIMEOUT_MS);
+  assert.equal(served.destroyed, false, "the timer went with the answer");
+
+  // The connection closed while the caller was being identified: its event is over.
+  const gone = new Reply();
+  gone.destroy();
+  await ask(gone);
+  assert.equal(signals[2]!.aborted, true);
 });
 
 test("sprite contract validates geometry, sample bounds, safe integer timestamps and single sample", () => {

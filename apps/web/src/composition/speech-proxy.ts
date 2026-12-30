@@ -10,6 +10,7 @@ const TIMEOUT_MS = 20_000;
 const FAILURES: Readonly<Record<number, keyof typeof projectErrorMessages>> = {
   401: "PROJECT_SIGN_IN_REQUIRED",
   404: "PROJECT_NOT_FOUND",
+  429: "SPEECH_LIMITED",
   502: "OBJECT_STORAGE_UNAVAILABLE",
 };
 
@@ -23,10 +24,14 @@ export async function proxySpeech(
   media: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const fail = (status: number, code: keyof typeof projectErrorMessages) =>
+  const fail = (
+    status: number,
+    code: keyof typeof projectErrorMessages,
+    more: Record<string, string> = {},
+  ) =>
     Response.json(
       { ok: false, status, code, message: projectErrorMessage(code) },
-      { status, headers },
+      { status, headers: { ...headers, ...more } },
     );
   if (isDemoIdentifier(project) || isDemoIdentifier(media)) return fail(404, "PROJECT_NOT_FOUND");
   const query = new URL(request.url).searchParams;
@@ -58,6 +63,9 @@ export async function proxySpeech(
         headers: { ...headers, "content-type": "audio/wav", "content-length": String(length) },
       });
     await response.body?.cancel();
+    const wait = response.headers.get("retry-after");
+    if (response.status === 429 && wait !== null && /^[1-9][0-9]{0,2}$/.test(wait))
+      return fail(429, "SPEECH_LIMITED", { "retry-after": wait });
     return response.ok
       ? fail(502, "PROJECT_SERVICE_UNAVAILABLE")
       : fail(

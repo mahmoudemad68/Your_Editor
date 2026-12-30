@@ -180,6 +180,11 @@ be heard:
 - A range outside the source, or a source without usable speech, is 404. A storage failure, or an
   answer of the storage that is not exactly the range that was asked for, is 502.
 - The answer is `private, no-store`. No link to the speech file leaves the server.
+- A user may ask for 60 ranges a minute and have 3 requests open; 8 may be open for all users
+  together. Above that the answer is 429 with `Retry-After` in seconds, after the membership check and
+  before the storage is asked. A request is open until its caller has the whole answer, disconnects or
+  gets an error, and for 30 seconds at most. The counters are in the memory of one API process, like
+  the [limit on undo and redo](timeline-versions.md#rate-limit).
 
 Any member may use both. Membership and the asset are checked on every request, before anything is
 looked up, signed or read. The caller names a Project, a MediaAsset and two times, never an object.

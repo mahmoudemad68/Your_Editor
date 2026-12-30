@@ -2372,6 +2372,13 @@ export interface operations {
         };
         content?: never;
       };
+      /** @description More than 60 ranges in a minute or 3 at once by the user, or 8 at once by everybody. Retry-After has the seconds. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Object storage is unavailable. */
       502: {
         headers: {

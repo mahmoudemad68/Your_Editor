@@ -40,6 +40,7 @@ import { ProjectCreativeMemory } from "./application/creative-memory.js";
 import { CreativeMemoryController } from "./presentation/creative-memory.controller.js";
 import { FontsController } from "./presentation/fonts.controller.js";
 import { GetMediaDetails } from "./application/media-details.js";
+import { SpeechBudget } from "./application/speech-budget.js";
 import {
   MediaLibrary,
   type DerivedAssetReader,
@@ -274,6 +275,7 @@ export class AppModule {
             },
             composition.objects,
             composition.presignTtlSeconds,
+            new SpeechBudget(composition.clock),
           ),
         },
         {
