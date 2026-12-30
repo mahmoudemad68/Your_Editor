@@ -147,14 +147,16 @@ function zooming(commands: readonly EditCommand[]) {
   return command;
 }
 const propose = async (options: Parameters<typeof setup>[0], change: object = {}) =>
-  zooming((await setup(options).executor.executeWithIdentity(id(100), call(change))).commands);
+  zooming(
+    (await setup(options).executor.executeWithIdentity(id(100), call(change), "no_run")).commands,
+  );
 
 test("proposes one deterministic, undoable command that records the intensity", async () => {
   const s = setup(),
     before = s.timeline.toSnapshot();
   const [first, second] = [
-    await s.executor.executeWithIdentity(id(100), call()),
-    await setup().executor.executeWithIdentity(id(100), call()),
+    await s.executor.executeWithIdentity(id(100), call(), "no_run"),
+    await setup().executor.executeWithIdentity(id(100), call(), "no_run"),
   ];
   assert.deepEqual(first.commands, second.commands);
   assert.equal((first.output as { basisSha256: string }).basisSha256, contentHash(before));
@@ -191,7 +193,8 @@ test("keeps the subject in the picture and weakens the zoom when the subject mov
 test("anchors at the point or at the center when there is no track", async () => {
   const s = setup();
   const center = zooming(
-    (await s.executor.executeWithIdentity(id(100), call({ subjects: [], intensity: 2 }))).commands,
+    (await s.executor.executeWithIdentity(id(100), call({ subjects: [], intensity: 2 }), "no_run"))
+      .commands,
   ).payload.zoom.window;
   assert.deepEqual(center, { x: 250000, y: 250000, size: 500000 });
   assert.equal(s.reads(), 0);
@@ -204,11 +207,15 @@ test("anchors at the point or at the center when there is no track", async () =>
 test("zooms inside the reframed crop", async () => {
   const s = setup();
   const [reframe] = (
-    await s.executor.executeWithIdentity(id(101), {
-      ...call(),
-      name: "editing.reframe-video",
-      input: { aspectRatio: "9:16", noSubject: "center-crop", subjects: [subject] },
-    })
+    await s.executor.executeWithIdentity(
+      id(101),
+      {
+        ...call(),
+        name: "editing.reframe-video",
+        input: { aspectRatio: "9:16", noSubject: "center-crop", subjects: [subject] },
+      },
+      "no_run",
+    )
   ).commands;
   assert.ok(reframe?.type === "ReframeTimeline");
   const timeline = applyCommand(s.timeline, reframe).timeline;
@@ -245,7 +252,7 @@ test("refuses arguments outside the closed schema", async () => {
     { window: { x: 0, y: 0, size: 1 } },
   ])
     await assert.rejects(
-      setup().executor.executeWithIdentity(id(100), call(change)),
+      setup().executor.executeWithIdentity(id(100), call(change), "no_run"),
       refused("invalid_input"),
       JSON.stringify(change),
     );
@@ -260,7 +267,7 @@ test("refuses a clip without a picture, an unknown clip and the subject of anoth
   ]) {
     const s = setup();
     await assert.rejects(
-      s.executor.executeWithIdentity(id(100), call(change)),
+      s.executor.executeWithIdentity(id(100), call(change), "no_run"),
       (error: unknown) => error instanceof ToolError && /invalid_input|denied/.test(error.code),
       JSON.stringify(change),
     );
@@ -284,13 +291,13 @@ test("refuses a range that the timeline cannot hold", async () => {
 
 test("authorizes the shown asset, also when the call names no subject", async () => {
   const s = setup();
-  await s.executor.executeWithIdentity(id(100), call());
+  await s.executor.executeWithIdentity(id(100), call(), "no_run");
   assert.ok(s.asked.includes(`${speaker} project.read,asset.read,analysis.read`));
   for (const subjects of [[], [subject]]) {
     const denied = setup();
     denied.denied.add(speaker);
     await assert.rejects(
-      denied.executor.executeWithIdentity(id(100), call({ subjects })),
+      denied.executor.executeWithIdentity(id(100), call({ subjects }), "no_run"),
       refused("denied"),
     );
     assert.equal(denied.reads(), 0);
@@ -299,7 +306,10 @@ test("authorizes the shown asset, also when the call names no subject", async ()
 
 test("the executor refuses the command when the asset loses access during the run", async () => {
   const s = setup({ onRead: () => s.denied.add(speaker) });
-  await assert.rejects(s.executor.executeWithIdentity(id(100), call()), refused("denied"));
+  await assert.rejects(
+    s.executor.executeWithIdentity(id(100), call(), "no_run"),
+    refused("denied"),
+  );
   assert.equal(s.reads(), 1);
 });
 

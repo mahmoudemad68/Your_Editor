@@ -1788,7 +1788,9 @@ test(
     const pool = new Pool({ connectionString: pg.url, options: `-c search_path=${namespace}` });
     const queue = new BullMqJobQueue(redis.url, { lockDurationMs: 2000, stalledIntervalMs: 200 });
     try {
-      await migrate(pool, (f) => f < "0025");
+      // 0042 depends only on 0005, 0006 and 0022. The current job repository needs its column.
+      const early = (f) => f < "0025" || f.startsWith("0042");
+      await migrate(pool, early);
       const schema = {
         type: "object",
         additionalProperties: false,
@@ -1923,7 +1925,7 @@ test(
         "UPDATE tool_remote_calls SET cleanup_status='unconfirmed' WHERE execution_id=$1",
         [started],
       );
-      await migrate(pool, (f) => f >= "0025");
+      await migrate(pool, (f) => !early(f));
 
       for (const id of [queued, started])
         await until(async () => {

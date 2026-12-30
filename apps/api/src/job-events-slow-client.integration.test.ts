@@ -97,7 +97,9 @@ function observe(response: ServerResponse): Trace {
     writes: 0,
     destroys: 0,
     drainBaseline: response.listenerCount("drain"),
-    closeBaseline: response.listenerCount("close"),
+    // Without one-shot listeners, such as the one that ends the request's span: they are gone
+    // after the close. Node wraps those, and the wrapper names the listener.
+    closeBaseline: response.rawListeners("close").filter((each) => !("listener" in each)).length,
   };
   const write = response.write.bind(response);
   response.write = (

@@ -33,9 +33,9 @@ import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const redisUrl = isolatedRedisUrl(6, process.env["REDIS_URL"]);
-const repoRoot = path.resolve(__dirname, "../../../..");
 const handlerModule = path.join(__dirname, "../handlers/sample-handlers.js");
 
 class AckFails extends BullMqJobQueue {
@@ -143,9 +143,7 @@ async function withDatabase(suffix: string, body: (pool: Pool) => Promise<void>)
   await admin.end();
   const pool = new Pool({ connectionString: databaseUrl(database) });
   try {
-    await pool.query(
-      await readFile(path.join(repoRoot, "apps/api/migrations/0005_jobs.sql"), "utf8"),
-    );
+    await applyMigrations(pool);
     await body(pool);
   } finally {
     await pool.end();

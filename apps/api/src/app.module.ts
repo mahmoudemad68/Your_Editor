@@ -1,5 +1,5 @@
 import { MediaInspectionJobs, type InspectionJobs } from "./application/inspection-job.js";
-import { AGENT_RUNS, type AgentRuns } from "./application/agent-runs.js";
+import { AGENT_RUNS, type AgentRenderTraces, type AgentRuns } from "./application/agent-runs.js";
 import { AgentRunsController } from "./presentation/agent-runs.controller.js";
 import { TimelineEditor } from "./application/timeline-editor.js";
 import { TimelineCaptions } from "./application/timeline-captions.js";
@@ -84,6 +84,8 @@ export interface ApiComposition {
   readonly timelineSilence?: Pick<TimelineSilence, "propose" | "apply" | "undo" | "history">;
   readonly timelineVersions?: Pick<TimelineVersions, "list" | "read" | "diff" | "move">;
   readonly agentRuns?: AgentRuns;
+  /** Lets the render request of an agent run join the trace of the run. */
+  readonly renderTraces?: AgentRenderTraces;
   readonly editor?: Pick<TimelineEditor, "create" | "read" | "edit">;
   readonly timelineExports?: Pick<TimelineExports, "start" | "read" | "cancel" | "download">;
   readonly analysis?: AnalysisReader;

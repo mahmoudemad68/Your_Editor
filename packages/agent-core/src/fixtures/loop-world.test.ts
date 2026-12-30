@@ -1,6 +1,7 @@
 /** Harness of the US-307, US-308 and US-415 scenario tests. The real loop, context builder, plan and score validators, run guard,
  * highlight tool and executor run against in-memory ports. Replies come from a synthetic
  * cassette through ReplayProvider. No provider is called and no reply was recorded from one. */
+import assert from "node:assert/strict";
 import {
   Timeline,
   applyCommand,
@@ -11,6 +12,7 @@ import {
 import {
   EditPlanSchema,
   LoopConfigurationSchema,
+  ModelAuditV1Schema,
   type EditPlanV1_1,
   type EditPlan,
   type LoopConfigurationV1_1,
@@ -40,9 +42,10 @@ import {
   type ToolAuthority,
   type ToolRejection,
 } from "@editagent/tool-sdk";
-import type { AgentContextSource } from "../context.js";
+import { ContextError, type AgentContextSource } from "../context.js";
 import type { HighlightRunRefusal } from "../highlights.js";
 import { runControlledAgentLoop } from "../loop.js";
+import { isRepairable } from "../model-calls.js";
 import type { AgentRenderPort } from "../planning.js";
 import type { PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
@@ -52,6 +55,7 @@ import type { ShortFormRefusal, ShortFormSkip, StepAttempt } from "../short-form
 import {
   requestHash,
   type LanguageModel,
+  type ModelReply,
   type ModelRequest,
   type ProviderCapabilities,
 } from "../provider.js";
@@ -212,16 +216,44 @@ export interface Options {
   readonly memory?: StyleMemory;
   /** Runs once, during the render wait. */
   readonly duringRender?: (saved: Saved) => void;
+  /** The worker dies: its lease is lost once this many model calls are in the ledger, or when it
+   * wants to store its plan. What it stored before stays in `saved`. */
+  readonly diesAfterCalls?: number;
+  readonly diesBeforePlan?: boolean;
+  /** It is lost before it can store why the run stops. */
+  readonly diesBeforeStop?: boolean;
+  /** The usage that the provider reports for each call of a worker, in place of one token each. */
+  readonly usage?: (call: number) => {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  };
+  /** Synthetic prices per million tokens. They are part of the profile that a run is bound to. */
+  readonly prices?: { readonly input: number; readonly output: number };
+  /** Access to the project ended. */
+  readonly accessLost?: boolean;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
   readonly cassette?: readonly ReplayEntry[];
+  /** Sends every request through this model instead, with what the script would have answered. */
+  readonly provider?: {
+    readonly capabilities: ProviderCapabilities;
+    readonly structured: (
+      request: ModelRequest,
+      scripted: unknown,
+      signal: AbortSignal,
+    ) => Promise<ModelReply>;
+  };
 }
 export const persisted = () => ({
   deadline: Date.now() + 60_000,
   state: "Pending",
   plan: null as EditPlan | null,
   context: null as { sha256: string } | null,
+  /** The provider profile that the first worker bound the run to. */
+  profile: null as string | null,
   calls: [] as ModelAuditV1[],
   results: new Map<string, unknown>(),
+  /** Events that say that a reply was not used. */
+  feedbackEvents: 0,
   /** What the committed steps left behind. Set by a test that resumes between two steps. */
   progress: null as {
     timeline: Timeline;
@@ -240,7 +272,20 @@ export function world(options: Options = {}, saved = persisted()) {
       : transcript(script),
     config = options.revision?.config ??
       options.shortForm?.config ?? { ...configuration, ...options.config },
-    capabilities = { ...profile, contextWindow: options.contextWindow ?? profile.contextWindow };
+    capabilities = options.provider?.capabilities ?? {
+      ...profile,
+      contextWindow: options.contextWindow ?? profile.contextWindow,
+      ...(options.prices
+        ? {
+            pricing: {
+              ...profile.pricing!,
+              version: "synthetic-v1",
+              inputMicrosPerMillionTokens: options.prices.input,
+              outputMicrosPerMillionTokens: options.prices.output,
+            },
+          }
+        : {}),
+    };
   const clipSnapshot = (key: string, start: string, end: string) => ({
     id: key,
     trackId: track,
@@ -367,6 +412,7 @@ export function world(options: Options = {}, saved = persisted()) {
     evidenceReads = 0,
     renderDeadline = Infinity,
     polls = 0,
+    lost = false,
     sequence = 1000;
   const steps: StepAttempt[] = [...(saved.progress?.steps ?? [])];
   const effects = { stepIntents: 0, commits: 0, renders: 0 },
@@ -403,7 +449,7 @@ export function world(options: Options = {}, saved = persisted()) {
     claim: async () => ({ id: run }),
     // Cancellation reaches the worker through the lease, as in the ledger.
     renew: async () => {
-      if (saved.state === "Cancelled" || Date.now() >= renderDeadline)
+      if (lost || saved.state === "Cancelled" || Date.now() >= renderDeadline)
         throw new AgentError("fenced");
     },
     phaseDeadline: async () => saved.deadline,
@@ -427,7 +473,7 @@ export function world(options: Options = {}, saved = persisted()) {
       saved.state = next;
     },
     loopSession: async () => ({
-      profile_sha256: contentHash(capabilities),
+      profile_sha256: (saved.profile ??= contentHash(capabilities)),
       configuration: LoopConfigurationSchema.parse(config),
       context_snapshot: saved.context,
       plan: saved.plan,
@@ -442,14 +488,45 @@ export function world(options: Options = {}, saved = persisted()) {
     validatedModelResult: async (_lease: unknown, digest: string) =>
       saved.results.get(digest) ?? null,
     beginModelCall: async (_lease: unknown, audit: ModelAuditV1) => {
-      saved.calls.push(audit);
+      // As in the ledger: one row for each attempt, in the closed format.
+      assert.equal(audit.ordinal, saved.calls.length);
+      saved.calls.push(ModelAuditV1Schema.parse(JSON.parse(JSON.stringify(audit))));
     },
     finishModelCall: async (_lease: unknown, audit: ModelAuditV1, value?: unknown) => {
-      saved.calls[audit.ordinal] = audit;
-      if (audit.outcome === "succeeded") saved.results.set(audit.requestSha256, value);
+      const { outcome, receipt, failure, budgetStop } = audit;
+      assert.deepEqual(audit, {
+        ...saved.calls[audit.ordinal],
+        outcome,
+        receipt,
+        failure,
+        ...(budgetStop ? { budgetStop } : {}),
+      });
+      // As in the ledger: a reply above its reservation is not kept.
+      if (budgetStop) assert.ok(receipt && (value ?? null) === null);
+      saved.calls[audit.ordinal] = ModelAuditV1Schema.parse(JSON.parse(JSON.stringify(audit)));
+      if (audit.outcome === "succeeded" && !budgetStop)
+        saved.results.set(audit.requestSha256, JSON.parse(JSON.stringify(value)));
+      // One transaction with the call, so a lost worker cannot separate them.
+      if (
+        audit.purpose === "reading" &&
+        audit.outcome === "failed" &&
+        isRepairable(audit) &&
+        !budgetStop
+      )
+        saved.feedbackEvents++;
+      if (saved.calls.length === options.diesAfterCalls) {
+        lost = true;
+        throw new AgentError("fenced");
+      }
     },
-    planningFeedback: async () => undefined,
+    planningFeedback: async () => {
+      saved.feedbackEvents++;
+    },
     commitPlan: async (_lease: unknown, value: unknown) => {
+      if (options.diesBeforePlan) {
+        lost = true;
+        throw new AgentError("fenced");
+      }
       saved.plan = EditPlanSchema.parse(value);
       if (saved.plan.schemaVersion === "1.3.0") saved.skipped = [...saved.plan.skipped];
     },
@@ -493,6 +570,10 @@ export function world(options: Options = {}, saved = persisted()) {
       return true;
     },
     planningStop: async (_lease: unknown, code: string, refusal: RunRefusal | null) => {
+      if (options.diesBeforeStop) {
+        lost = true;
+        throw new AgentError("fenced");
+      }
       planningStop = code;
       saved.refusal = refusal;
       saved.state = "Failed";
@@ -612,8 +693,9 @@ export function world(options: Options = {}, saved = persisted()) {
         ])
       : ["editing.select-highlights"];
   const source: AgentContextSource = {
-    withSnapshot: async (_request, read) =>
-      read({
+    withSnapshot: async (_request, read) => {
+      if (options.accessLost) throw new ContextError("not_found");
+      return read({
         runId: run,
         projectId: project,
         timeline: snapshot,
@@ -629,7 +711,8 @@ export function world(options: Options = {}, saved = persisted()) {
         ),
         fonts: [],
         memory: (await options.memory?.read(project)) ?? null,
-      }),
+      });
+    },
   };
   let scoreCalls = 0,
     readings = 0;
@@ -692,11 +775,12 @@ export function world(options: Options = {}, saved = persisted()) {
       };
       structured = options.plan?.(honest) ?? honest;
     }
+    if (options.provider) return options.provider.structured(request, structured, signal);
     const entry: ReplayEntry = {
       mode: "structured",
       requestSha256: requestHash("structured", request),
       reply: { text: null, structured, calls: [] },
-      syntheticUsage: { inputTokens: 1, outputTokens: 1 },
+      syntheticUsage: options.usage?.(requests.length - 1) ?? { inputTokens: 1, outputTokens: 1 },
     };
     const answer = await new ReplayProvider(capabilities, [entry]).structured(request, signal);
     recorded.push(recordReplayEntry("structured", request, answer));
@@ -763,6 +847,7 @@ export function world(options: Options = {}, saved = persisted()) {
     receipts,
     effects,
     document,
+    registry,
     renderCancels,
     evidenceReads: () => evidenceReads,
     outcome: () => ({ state: saved.state, planningStop }),

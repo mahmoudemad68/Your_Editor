@@ -3,7 +3,12 @@
 import { ArrowLeft, Ban, CircleAlert, CircleCheck, LoaderCircle, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentRunEvent } from "../../agent-run-contract";
-import { agentRunStatus, type AgentRunView, type SkippedStage } from "../../contracts/agent-port";
+import {
+  agentRunStatus,
+  type AgentRunView,
+  type RunRefusal,
+  type SkippedStage,
+} from "../../contracts/agent-port";
 import { useMessages } from "../i18n";
 import { Banner } from "../ui/banner";
 import { Button } from "../ui/button";
@@ -21,6 +26,7 @@ import { RunBadge } from "./run-badge";
 import { RunResult } from "./run-result";
 import { applyRunEvent, type RunStep } from "./run-steps";
 import { useRunRequest } from "./use-run-request";
+import { TargetFields, useTargetFields } from "./target-fields";
 import { openPath, useStartRun } from "./use-start-run";
 
 type Progress = {
@@ -39,6 +45,61 @@ const stepIcons = {
   failed: { Icon: CircleAlert, tone: "text-status-danger-text" },
   cancelled: { Icon: Ban, tone: "text-text-secondary" },
 } as const;
+
+/** Only a short-form run is refused for its platform or length, and only such a run leaves stages out.
+ * The run view does not say more about the kind of a run. */
+const isShortForm = ({ refusal, skippedStages }: AgentRunView) =>
+  skippedStages !== undefined || (refusal !== undefined && refusal.code !== "revision_refused");
+
+/** Starts the run again. A short-form run needs its platform and length, and any other run on a
+ * timeline needs the choice that it is none. */
+function RetryRun({
+  shortForm,
+  refusal,
+  timelineId,
+  starting,
+  start,
+}: {
+  shortForm: boolean;
+  refusal: RunRefusal | undefined;
+  timelineId: string | undefined;
+  starting: boolean;
+  start: ReturnType<typeof useStartRun>["start"];
+}) {
+  const { liveRuns: copy } = useMessages();
+  const fields = useTargetFields(
+    {
+      platform: refusal?.platform ?? "",
+      seconds: refusal?.requestedDurationUs
+        ? String(Number(refusal.requestedDurationUs) / 1_000_000)
+        : "",
+    },
+    shortForm,
+  );
+  return (
+    <form
+      noValidate
+      aria-label={copy.retry}
+      className="grid gap-ui-12"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const read = timelineId ? fields.read() : {};
+        if (read) void start(timelineId, read.target);
+      }}
+    >
+      {timelineId ? <TargetFields state={fields} /> : null}
+      <Button
+        type="submit"
+        size="md"
+        className="justify-self-start"
+        icon={<RotateCcw size={16} />}
+        loading={starting}
+      >
+        {starting ? copy.starting : copy.retry}
+      </Button>
+    </form>
+  );
+}
 
 /** One real agent run: recorded steps as they arrive, cancel, stop reason, retry and result. */
 export function LiveRunDetail({
@@ -231,21 +292,22 @@ export function LiveRunDetail({
             />
           )}
           {(status === "failed" || status === "cancelled") && (
-            <Banner
-              variant={status === "failed" ? "error" : "info"}
-              title={status === "failed" ? copy.failedTitle : copy.cancelledTitle}
-              description={runReasonText(shown, t.language)}
-            >
-              <Button
-                size="md"
-                className="mt-ui-8"
-                icon={<RotateCcw size={16} />}
-                loading={starting}
-                onClick={() => void start(shown.execution?.source?.timelineId)}
-              >
-                {starting ? copy.starting : copy.retry}
-              </Button>
-            </Banner>
+            <>
+              <Banner
+                variant={status === "failed" ? "error" : "info"}
+                title={status === "failed" ? copy.failedTitle : copy.cancelledTitle}
+                description={runReasonText(shown, t.language)}
+              />
+              <RetryRun
+                // The reason arrives after the end of the run. The form then starts with its values.
+                key={JSON.stringify(shown.refusal ?? null)}
+                shortForm={isShortForm(shown)}
+                refusal={shown.refusal}
+                timelineId={shown.execution.source?.timelineId}
+                starting={starting}
+                start={start}
+              />
+            </>
           )}
           {startError && (
             <Banner

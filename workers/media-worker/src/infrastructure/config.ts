@@ -5,9 +5,11 @@ import { analysisConfiguration, type AnalysisConfiguration } from "@editagent/an
 import {
   ConfigurationError,
   parseMediaWorkerConfig,
+  parseTelemetryConfig,
   WORKER_HEALTH_PORT,
   type EnvSource,
   type StorageWorkerConfig,
+  type TelemetryConfig,
 } from "@editagent/shared";
 
 export type { StorageWorkerConfig };
@@ -42,6 +44,11 @@ export function loadMediaWorkerConfig(env: EnvSource = process.env): MediaWorker
     validationPolicy: parseValidationPolicy(env),
     analysis: analysisConfiguration(env),
   };
+}
+
+/** Optional tracing and metrics. Everything stays off until an endpoint or a port is set. */
+export function loadTelemetryConfig(env: EnvSource = process.env): TelemetryConfig {
+  return parseTelemetryConfig("media-worker", env);
 }
 
 /** Parent of the per-job scratch directories. */

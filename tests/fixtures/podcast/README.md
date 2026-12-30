@@ -20,7 +20,9 @@ No pixel of the picture is as bright as caption text, so the test can find capti
 
 `reel-45s.cassette.json` holds the language-model replies for one short-form run:
 
-- `reading`: what the prompt asks for (Reels, 45 seconds, captions, fill), with the hash of the
+- `configuration.shortForm.target`: the platform and the length (Reels, 45 seconds), as the creator
+  sets them in the fields of the run request. The text of the prompt sets neither.
+- `reading`: the target again, with what the prompt asks for (captions, fill), and the hash of the
   request it answers.
 - `scores`: relevance, clarity and hook of each sentence.
 

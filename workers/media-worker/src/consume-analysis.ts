@@ -4,6 +4,7 @@ import { PostgresAnalysis, type AnalysisConfiguration } from "@editagent/analysi
 import { createUuidV7, instant, type JobQueue } from "@editagent/domain";
 import { ffmpegVersion } from "@editagent/media-core";
 import { runNextJob, PostgresJobRepository } from "@editagent/job-queue";
+import { recordError } from "@editagent/shared";
 import { type Pool } from "pg";
 import { ChildProcessJobSupervisor } from "./infrastructure/child-job-supervisor.js";
 
@@ -52,7 +53,8 @@ export async function consumeAnalysis(
         modulePath: path.join(__dirname, "handlers/analysis-audio.js"),
         exportName: "handleAudioAnalysis",
       });
-    } catch {
+    } catch (error) {
+      recordError("analysis.consumer", error);
       /* Fixed retry; durable intents/results remain recoverable. */
     }
     await new Promise<void>((resolve) => {

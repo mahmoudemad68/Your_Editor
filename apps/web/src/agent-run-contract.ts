@@ -10,10 +10,23 @@ export type AgentRunRecord = ReturnType<typeof AgentRunSchema.parse>;
 export type AgentRunPage = ReturnType<typeof AgentRunListV1Schema.parse>;
 export type AgentRunEvent = ReturnType<typeof AgentStepEventSchema.parse>;
 
+/** The platform and the length that the creator sets. They come before the text of a request. */
+export interface AgentRunTarget {
+  /** ID of a platform preset. */
+  readonly platform: string;
+  /** Whole seconds, in integer microseconds. */
+  readonly durationUs: string;
+}
+
 /** The whole admission body. The API refuses every other field, including a prompt. */
 export interface AgentRunAdmission {
   readonly idempotencyKey: string;
-  readonly source?: { readonly timelineId: string; readonly stateSha256: string };
+  readonly source?: {
+    readonly timelineId: string;
+    readonly stateSha256: string;
+    /** Only a run of a timeline can have one. */
+    readonly target?: AgentRunTarget;
+  };
 }
 
 /** Port for agent-run commands. Browser transport: presentation/agent-run-api. */

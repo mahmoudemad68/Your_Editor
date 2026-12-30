@@ -3,6 +3,7 @@ import {
   agentTerminal,
   assertAgentTransition,
   createUuidV7,
+  hasVisibleText,
   Timeline,
   parseCommand,
   applyCommand,
@@ -10,6 +11,7 @@ import {
   type AgentStopReason,
 } from "@editagent/domain";
 import { contentHash, jsonValue } from "@editagent/tool-sdk";
+import { currentTraceContext, recordModelCall } from "@editagent/shared";
 import type { Pool, PoolClient } from "pg";
 import type { ContextResult } from "./context.js";
 import { assertControlledReplayPermit, type ControlledReplayPermit } from "./qualification.js";
@@ -52,11 +54,20 @@ import {
   type AgentExport,
 } from "./contracts.js";
 import { exportedCommand } from "./export-commands.js";
+import { aboveTokens, isRepairable } from "./model-calls.js";
+import { PlanningError } from "./planning.js";
+import {
+  admittedTarget,
+  sameTarget,
+  storedTarget,
+  withRunTarget,
+  type StoredTarget,
+} from "./run-target.js";
 import { checkedStepCommands } from "./step-commands.js";
 import { revisionConfiguration } from "./revision.js";
 import type { StepAttempt } from "./short-form.js";
 
-type Row = {
+type Row = StoredTarget & {
   id: string;
   project_id: string;
   actor_id: string;
@@ -114,7 +125,12 @@ export interface LoopSession {
 function checkedRevision(input: unknown): LoopConfigurationV1_4 {
   const parsed = revisionRequestSchema.safeParse(input);
   if (!parsed.success) throw new AgentError("invalid_input");
-  return revisionConfiguration(parsed.data);
+  return admittedConfiguration(revisionConfiguration(parsed.data));
+}
+/** A new run needs instructions that somebody can read. The accepted text is stored unchanged. */
+function admittedConfiguration<T extends LoopConfiguration>(configuration: T): T {
+  if (!hasVisibleText(configuration.creator.request)) throw new AgentError("invalid_input");
+  return configuration;
 }
 export const newAgentId = () => createUuidV7(Date.now(), randomBytes(10));
 const clockSql = "(extract(epoch FROM clock_timestamp())*1000)::bigint";
@@ -208,6 +224,38 @@ function view(row: ViewRow): AgentRunView {
 }
 /** PG is the authority for cancellation, lease fences, checkpoints and replay.
  * Transactions share-lock membership and project rows to serialize revocation. */
+type ModelReceipt = NonNullable<ModelAuditV1["receipt"]>;
+export interface AgentRunUsage {
+  readonly outcome: string;
+  readonly tokens: number;
+  readonly estimatedCostMicros: number;
+}
+/** Tokens as the provider reported them. The cost is the ledger's estimate: no receipt has a real one. */
+function receiptUsage(receipt: ModelReceipt) {
+  return {
+    inputTokens: receipt.usage.inputTokens ?? 0,
+    outputTokens: receipt.usage.outputTokens ?? 0,
+    estimatedCostMicros: receipt.estimatedCostMicros ?? 0,
+  };
+}
+/** The stored `traceparent` of each run of this actor that waits for its render of the project to
+ * be admitted. Telemetry only: the API lets the render request of the worker join it. It is not a
+ * method of the repository below, because the API reads it over a pool of its own. */
+export async function readRenderTraceParents(
+  db: Pick<PoolClient, "query">,
+  actor: string,
+  project: string,
+): Promise<string[]> {
+  return (
+    await db.query<{ trace_parent: string }>(
+      `SELECT r.trace_parent FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id
+      WHERE r.project_id=$1 AND r.actor_id=$2 AND r.state='Rendering' AND r.trace_parent IS NOT NULL
+      AND s.render_outcome='running' AND s.render_job_id IS NULL
+      ORDER BY r.created_at_ms DESC,r.id DESC LIMIT 16`,
+      [project, actor],
+    )
+  ).rows.map((r) => r.trace_parent);
+}
 export class PostgresAgentRuns implements AgentApi {
   constructor(
     readonly pool: Pool,
@@ -374,12 +422,18 @@ export class PostgresAgentRuns implements AgentApi {
       ![
         "idempotencyKey",
         "idempotencyKey,stateSha256,timelineId",
+        // Both fields or neither, and only for a timeline: there is nothing else to finish. One of
+        // them alone has its own answer below.
+        "idempotencyKey,stateSha256,targetDurationUs,targetPlatform,timelineId",
+        "idempotencyKey,stateSha256,targetPlatform,timelineId",
+        "idempotencyKey,stateSha256,targetDurationUs,timelineId",
         // A revision always names the state that the creator saw.
         "idempotencyKey,revision,stateSha256,timelineId",
       ].includes(Object.keys(body).sort().join())
     )
       throw new AgentError("invalid_input");
-    const revision = "revision" in body ? checkedRevision(body.revision) : null;
+    const revision = "revision" in body ? checkedRevision(body.revision) : null,
+      target = admittedTarget(body);
     if (
       typeof body.idempotencyKey !== "string" ||
       !/^[a-zA-Z0-9_-]{16,96}$/.test(body.idempotencyKey)
@@ -409,7 +463,8 @@ export class PostgresAgentRuns implements AgentApi {
       if (existing) {
         if (
           existing.source_timeline_id !== (body.timelineId ?? null) ||
-          existing.source_sha256 !== (body.stateSha256 ?? null)
+          existing.source_sha256 !== (body.stateSha256 ?? null) ||
+          !sameTarget(storedTarget(existing), target)
         )
           throw new AgentError("conflict");
         const stored = (
@@ -454,8 +509,8 @@ export class PostgresAgentRuns implements AgentApi {
       }
       const row = (
         await db.query<Row>(
-          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms)
-    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9) RETURNING *`,
+          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent,target_platform,target_duration_us)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12,$13) RETURNING *`,
           [
             newAgentId(),
             project,
@@ -467,6 +522,9 @@ export class PostgresAgentRuns implements AgentApi {
             newAgentId(),
             AGENT_DEADLINE_MS,
             contentHash(correlationId),
+            currentTraceContext()?.traceparent ?? null,
+            target?.platform ?? null,
+            target?.durationUs ?? null,
           ],
         )
       ).rows[0]!;
@@ -689,13 +747,16 @@ export class PostgresAgentRuns implements AgentApi {
   ): Promise<void> {
     this.requireControlledReplay();
     if (!/^[a-f0-9]{64}$/.test(profileSha256)) throw new AgentError("forbidden");
-    const configuration = LoopConfigurationSchema.parse(input);
+    const requested = admittedConfiguration(LoopConfigurationSchema.parse(input));
     await this.tx(async (db) => {
       await this.access(db, actor, project, true);
       const row = await this.locked(db, id);
       if (row.project_id !== project || row.actor_id !== actor) throw new AgentError("not_found");
       if (row.state !== "Pending" || row.source_snapshot === null || row.generation !== 0)
         throw new AgentError("conflict");
+      // The target of the run comes from its admission, whoever opens the session.
+      const configuration = withRunTarget(requested, storedTarget(row));
+      if (!configuration) throw new AgentError("conflict");
       const existing = (
         await db.query<{ configuration: unknown; profile_sha256: string }>(
           "SELECT configuration,profile_sha256 FROM agent_loop_sessions WHERE run_id=$1",
@@ -735,7 +796,11 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<LoopSession>("SELECT * FROM agent_loop_sessions WHERE run_id=$1", [row.id])
       ).rows[0];
       if (!result) throw new AgentError("conflict");
-      LoopConfigurationSchema.parse(result.configuration);
+      const configuration = LoopConfigurationSchema.parse(result.configuration),
+        bound = withRunTarget(configuration, storedTarget(row));
+      // Both records hold the target. When they differ, nobody knows what the creator set.
+      if (!bound || contentHash(bound) !== contentHash(configuration))
+        throw new PlanningError("PLAN_INVALID");
       if (result.plan !== null) EditPlanSchema.parse(result.plan);
       return result;
     });
@@ -822,7 +887,12 @@ export class PostgresAgentRuns implements AgentApi {
   }
   async beginModelCall(lease: RunLease, model: ModelAuditV1): Promise<void> {
     const audit = ModelAuditV1Schema.parse(model);
-    if (audit.outcome !== "running" || audit.receipt !== null || audit.failure !== null)
+    if (
+      audit.outcome !== "running" ||
+      audit.receipt !== null ||
+      audit.failure !== null ||
+      audit.budgetStop
+    )
       throw new AgentError("invalid_input");
     await this.tx(async (db) => {
       const row = await this.fenced(db, lease);
@@ -835,9 +905,11 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<{
           context_snapshot: LoopSession["context_snapshot"];
           profile_sha256: string;
-        }>("SELECT context_snapshot,profile_sha256 FROM agent_loop_sessions WHERE run_id=$1", [
-          row.id,
-        ])
+          configuration_version: string;
+        }>(
+          "SELECT context_snapshot,profile_sha256,configuration->>'schemaVersion' AS configuration_version FROM agent_loop_sessions WHERE run_id=$1",
+          [row.id],
+        )
       ).rows[0];
       if (
         !stored?.context_snapshot ||
@@ -845,7 +917,10 @@ export class PostgresAgentRuns implements AgentApi {
         stored.context_snapshot.sha256 !== audit.contextSha256 ||
         stored.context_snapshot.summary.templateHash !== audit.templateHash ||
         stored.context_snapshot.summary.promptId !== audit.promptId ||
-        stored.context_snapshot.summary.promptVersion !== audit.promptVersion
+        stored.context_snapshot.summary.promptVersion !== audit.promptVersion ||
+        // Every reading of a short-form request says what it is for, and no other call does.
+        (audit.purpose !== undefined) !==
+          (stored.configuration_version === "1.3.0" && row.state === "Planning")
       )
         throw new AgentError("conflict");
       await db.query(
@@ -862,6 +937,8 @@ export class PostgresAgentRuns implements AgentApi {
       await this.event(db, row, "model_intent", null, audit);
     });
   }
+  /** Stores the outcome, the receipt or failure, the budget stop, the checked reply and the events in
+   * one transaction. A reply above its reservation is not kept, so nothing can use it later. */
   async finishModelCall(
     lease: RunLease,
     input: ModelAuditV1,
@@ -872,7 +949,11 @@ export class PostgresAgentRuns implements AgentApi {
     if (
       (audit.outcome === "succeeded" && (!audit.receipt || audit.failure !== null)) ||
       (audit.outcome === "failed" && audit.failure === null) ||
-      (audit.outcome === "unconfirmed" && (audit.receipt !== null || audit.failure === null))
+      (audit.outcome === "unconfirmed" && (audit.receipt !== null || audit.failure === null)) ||
+      // The store knows no prices, but it can count the tokens itself.
+      (audit.receipt !== null && aboveTokens(audit.receipt.usage, audit.reservation)) !==
+        (audit.budgetStop === "TOKEN_BUDGET") ||
+      (audit.budgetStop && (audit.receipt === null || validatedResult !== null))
     )
       throw new AgentError("invalid_input");
     const result = jsonValue(validatedResult);
@@ -892,6 +973,7 @@ export class PostgresAgentRuns implements AgentApi {
           outcome: audit.outcome,
           receipt: audit.receipt,
           failure: audit.failure,
+          ...(audit.budgetStop ? { budgetStop: audit.budgetStop } : {}),
         }) !== contentHash(audit)
       )
         throw new AgentError("fenced");
@@ -899,10 +981,48 @@ export class PostgresAgentRuns implements AgentApi {
         throw new AgentError("invalid_input");
       await db.query(
         "UPDATE agent_model_calls SET outcome=$2,audit=$3::jsonb,validated_result=$4::jsonb WHERE id=$1",
-        [audit.callId, audit.outcome, JSON.stringify(audit), JSON.stringify(result)],
+        [
+          audit.callId,
+          audit.outcome,
+          JSON.stringify(audit),
+          // No reply is NULL, not the JSON value null.
+          result === null ? null : JSON.stringify(result),
+        ],
       );
       await this.event(db, row, "model_result", null, audit);
+      // The feedback that the next reading gets. Here it is written once for each failed reading,
+      // whenever the worker is lost. A failed warning or score is no feedback for a reading.
+      if (
+        audit.purpose === "reading" &&
+        audit.outcome === "failed" &&
+        isRepairable(audit) &&
+        !audit.budgetStop
+      )
+        await this.event(db, row, "planning_feedback");
     });
+    const { receipt } = audit;
+    recordModelCall(
+      audit.outcome === "succeeded" ? "completed" : "failed",
+      receipt === null ? undefined : receiptUsage(receipt),
+    );
+  }
+  /** What a finished run used, summed from its stored receipts. Null while the run is open. */
+  async finishedUsage(id: string): Promise<AgentRunUsage | null> {
+    const row = (
+      await this.pool.query<{ state: string; receipts: ModelReceipt[] }>(
+        `SELECT r.state,COALESCE((SELECT jsonb_agg(c.audit->'receipt') FROM agent_model_calls c
+          WHERE c.run_id=r.id AND jsonb_typeof(c.audit->'receipt')='object'),'[]'::jsonb) AS receipts
+          FROM agent_runs r WHERE r.id=$1 AND r.state IN ('Completed','Failed','Cancelled')`,
+        [id],
+      )
+    ).rows[0];
+    if (!row) return null;
+    const used = row.receipts.map(receiptUsage);
+    return {
+      outcome: row.state,
+      tokens: used.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0),
+      estimatedCostMicros: used.reduce((sum, call) => sum + call.estimatedCostMicros, 0),
+    };
   }
   async modelCalls(lease: RunLease): Promise<ModelAuditV1[]> {
     return this.tx(async (db) => {
@@ -921,7 +1041,7 @@ export class PostgresAgentRuns implements AgentApi {
       return (
         (
           await db.query<{ validated_result: unknown }>(
-            "SELECT validated_result FROM agent_model_calls WHERE run_id=$1 AND request_sha256=$2 AND outcome='succeeded' AND validated_result IS NOT NULL ORDER BY ordinal DESC LIMIT 1",
+            "SELECT validated_result FROM agent_model_calls WHERE run_id=$1 AND request_sha256=$2 AND outcome='succeeded' AND validated_result IS NOT NULL AND audit->>'budgetStop' IS NULL ORDER BY ordinal DESC LIMIT 1",
             [lease.runId, requestSha256],
           )
         ).rows[0]?.validated_result ?? null

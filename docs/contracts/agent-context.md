@@ -119,6 +119,33 @@ kilobytes and is never truncated, because a context without the style would let 
 stored memory that does not match its schema fails the build with `invalid_input`. The preferences of
 the user are text that a person wrote, and they are redacted like other text.
 
+Every untrusted text in the context first loses the
+[characters that a reader does not see](creative-memory.md#hidden-characters), so nobody can hide an
+instruction or a credential in them. The stored text does not change.
+
+## Sanitation policy
+
+`sanitationPolicy` in the serialized context names the rules that made its text safe: which hidden
+characters go, which credentials are redacted and what is left out. The value is `SANITATION_POLICY`
+in `packages/agent-core/src/context.ts`. **Raise it with every change of these rules.** The prompt
+version does not show such a change, because the prompt can stay the same.
+
+- The field is part of the bytes that `contextSha256` covers and of the token estimate. The summary
+  has a copy.
+- A run that continues uses its frozen context only when both have exactly the current value. The
+  check comes after the authorization, the two hash comparisons and the comparison of the prompt, and before any
+  stored reply is used or a model is called. A missing, malformed, older or unknown value stops the
+  run with `PLAN_INVALID`. This includes every context from before the field.
+- An old context is never relabelled, hashed again or built again. The creator starts a new run.
+- The planner of a general run sees the value, because it gets exactly the hashed bytes. It is a
+  constant of the code beside `untrustedData`: it says nothing about the project, and no check reads
+  it from a reply. The readings of short-form and revision runs and the scores do not contain it.
+
+After the cleaning, a text can have [no visible content](creative-memory.md#hidden-characters) left.
+A request without content fails the build with `invalid_input`. An optional text is left out: the
+preferences, the family name of a font, and the text of a transcript segment or a word, which keeps
+its index and times. The text of a clip is then null.
+
 ## Budget, source coordinates and privacy
 
 The deterministic estimator is UTF-8 bytes plus 256 framing units. It is a

@@ -27,6 +27,10 @@ updates:
       - /infra/seaweedfs
       - /infra/postgres
       - /infra/redis
+      - /infra/observability/dcgm-exporter
+      - /infra/observability/grafana
+      - /infra/observability/prometheus
+      - /infra/observability/tempo
       - /workers/agent-worker
       - /workers/ai-worker
       - /workers/media-worker

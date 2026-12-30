@@ -93,7 +93,31 @@ cookies and keys are absent from public events and reports.
 
 Every admitted model call carries its configured provider/model/version/profile,
 including failed and unconfirmed calls. A missing provider receipt has unavailable
-usage, not zero or not-applicable usage. Paired intent/result server timestamps
+usage, not zero or not-applicable usage.
+
+Each call reserves tokens and cost before it is sent. When the receipt reports more tokens than the
+call reserved, or a higher cost at the prices of the run, the reply is not used and the run stops
+with `TOKEN_BUDGET` or `COST_BUDGET`. The tokens come first, and usage of exactly the reservation is
+within it. This holds for an invalid reply too, so an overrun never leads to a repair. The audit
+record of the call then has `budgetStop` with that reason next to the receipt and the real outcome
+of the reply. The record, its event and the missing reply are written in one transaction before the
+run stops, and no lookup returns the reply. The call is charged once.
+
+An HTTP adapter first checks who answered (envelope and configured model) and the usage counters, and
+builds the receipt from them. Only then does it apply the rules for canonical JSON to the answer and
+read the finish reason, the tool and the content. An answer that is cut off, refused, calls the wrong
+tool, has a broken form or holds a value that is not allowed, such as a number outside the safe range,
+therefore fails with its receipt, and the rule above applies to it. Usage is never taken from the text of an answer, from
+another model or from counters that are not whole numbers from 0 to 10,000,000.
+
+A failed answer gets a repair only when its receipt shows both counters and they are within the
+reservation. Without that proof the call may have cost anything: its full reservation stays charged
+once, no usage and no overrun is claimed, nothing more is sent, and the run stops with
+`PROVIDER_INVALID_RESPONSE`. The stored failure without counters is the durable sign of that, so a
+restarted run stops in the same way, also on a call of an older build. A valid answer without
+usage is still used, and its reservation stays charged.
+
+Paired intent/result server timestamps
 retain the runtime interval when no provider latency receipt exists. The configured
 identity does not assert that an unknown-outcome request reached that provider.
 
@@ -118,13 +142,17 @@ Each level also has its own prompt, under the same version as the base prompt:
 | `agent-plan@1.0.0`      | `agent-plan-conservative@1.0.0`      | The base prompt | `agent-plan-creative@1.0.0`      |
 | `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
 | `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
-| `short-form@1.0.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.0.0`      |
+| `short-form@1.2.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.2.0`      |
 | `revise-timeline@1.0.0` | `revise-timeline-conservative@1.0.0` | The base prompt | `revise-timeline-creative@1.0.0` |
 
 A variant is the text of the base prompt plus the rules of its level, and it accepts only that
 level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
 part of the frozen context, so a Conservative or Creative run whose context was frozen before this
-change stops with `PLAN_INVALID` when it is resumed.
+change stops with `PLAN_INVALID` when it is resumed. The same happens to a short-form run whose context
+was frozen with version 1.0.0, which did not know the warnings of the creative memory, or 1.1.0, which
+read the platform and the length in the text. A context
+that was frozen under another [sanitation policy](agent-context.md#sanitation-policy) stops every kind
+of run in the same way.
 
 ### Range removal (US-309)
 
@@ -309,8 +337,8 @@ timeout.
 
 ## Short-form runs (US-308)
 
-A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, such as
-"45-second Reel", into one plan. It uses the same queue, leases, ledgers, executor, render
+A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, for a platform and a
+length that the creator set, into one plan. It uses the same queue, leases, ledgers, executor, render
 step and replay-only gate as the other runs. `EditPlan@1.2.0` belongs to range removal
 (US-309), and no configuration has version 1.2.0. Migration
 `0030_agent_short_form_outcomes.sql` adds the render deadline, the stages that were left out
@@ -319,10 +347,10 @@ and the refusal to the private session record.
 ### Platform presets
 
 `packages/schemas/src/platform-presets.json` holds the presets: frame size, aspect ratio,
-longest and default duration, safe zone and loudness target. The values for TikTok, Reels
-and Shorts and the loudness target come from SRS section 9. The default duration of 30
-seconds, and the whole `square` and `landscape` presets apart from their loudness target,
-are choices of this repository.
+longest duration, safe zone and loudness target. The values for TikTok, Reels and Shorts and the
+loudness target come from SRS section 9. The whole `square` and `landscape` presets apart from their
+loudness target are choices of this repository. No preset has a default duration: the length comes
+from [the target](#the-required-target) of the run.
 
 A new platform is one more entry in that file. The loop, the model's reply format and the
 checks read it from there. The frame must be one that the reframe tool can make, so a new
@@ -335,10 +363,15 @@ and the safe-zone guides of the editor from the same file.
    `highlights`, `reframe` and `render`. `remove_ranges`, `timed_captions` and `creative_memory`
    are optional. The last one lets the run [record its style](creative-memory.md#short-form-runs).
    The timeline has to hold one plain video clip without captions, a crop path or a zoom.
-2. The model reads the request once and returns a platform ID from the presets or null, a
-   whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
-   message holds the request, the preferences and the preset names. It does not hold the
+   A run without [its target](#the-required-target), or with a length above the cap of its platform, is
+   refused before the next step.
+2. The model reads the request and returns whether captions are wanted, and `fill` or `fit`. It repeats
+   the platform and the seconds of the target, and the reply format has room for no others. The
+   message holds the target, the request, the preferences and the preset names. It does not hold the
    transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
+   When the ratio of the platform is not the one that the project remembers, the model gets a
+   [warning](creative-memory.md#deviations) and reads the request once more. An
+   [invalid second reply](creative-memory.md#when-the-second-reading-gives-no-plan) leaves the first plan.
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
@@ -349,7 +382,37 @@ and the safe-zone guides of the editor from the same file.
    timeline. The render proof then binds the file to that timeline.
 
 A resumed run builds the plan again from the stored reading. If a preset changed in the
-meantime the plans differ, and the run stops with `PLAN_INVALID`.
+meantime the plans differ, and the run stops with `PLAN_INVALID`. The optional `warning` of the plan
+says which call gave the reading and why the other one was left out. It changes no step.
+
+### Restart before the plan
+
+A first reading and the reading after a warning can fail in the same way, but they mean different
+things. Each call therefore stores its `purpose`, `reading` or `warning`, in the audit record that is
+written together with the intent, in one transaction. The end of the call is written in one
+transaction too: outcome, failure or receipt, budget stop, the checked reply and the events. A failed
+`reading` that can be repaired has its `planning_feedback` event there, so it has exactly one whenever
+the worker is lost. The purpose cannot change then.
+
+Every kind of run first checks its recorded calls, before it uses a reply or repairs a failure. Each
+call has to belong to this run: its place, its context, the profile with the prices, and the identity
+in its receipt. A call that does not fit, or a valid one without a receipt, stops the run with
+`PLAN_INVALID`. A stored `budgetStop` then stops the run again with the same reason. A call without
+one is measured again against its own reservation, which covers calls from before that field. Nothing
+takes a stop back or rewrites an old record. After that a recorded failure that allows no repair stops
+the run again, before a stored reply is looked up.
+
+A run that stopped before its plan was stored goes through its calls again, in their order:
+
+- Each recorded call has to match the step by its place, its purpose and the hash of its request. A
+  valid reply is used again, and a failed one counts as failed again. Nothing is asked or charged
+  twice.
+- Only a failed `reading` becomes `reading_validation_failed` in the next message. A failed `warning`
+  has used the call for a repair and leaves the first plan. A failed score is no reading.
+- A recorded stop, such as a refusal of the provider, stops the run again with the same reason.
+- When a call does not match, the run stops with `PLAN_INVALID` and asks nothing. This includes a
+  short-form run whose calls are from before `purpose`: nobody can tell what they were for, so
+  nothing is guessed. Its audit stays readable.
 
 ### Stages
 
@@ -397,10 +460,47 @@ call is a tool attempt of its own, with its own receipt and undo.
 | `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
 | `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
 
+### The required target
+
+Every short-form run needs `targetPlatform` and `targetDurationUs`, which the creator sets in fields of
+the [run request](agent-runs.md#admission-and-state) (Project Owner decision, 2026-12-30). They are the
+only source of the platform and the length of the finished video. The text of the request and the
+preferences are never parsed for either. The configuration has the pair as `shortForm.target`, and so has
+the frozen context.
+
+**Which runs are short-form.** A run is one when its stored configuration is `LoopConfiguration@1.3.0`.
+General (1.0.0), highlight (1.1.0) and revision (1.4.0) runs are not, and nothing changes for them. An
+admission body has no request text and no kind of run, so the API can see a short-form request only by its
+target fields. One of them without the other is refused there. A body with neither is a valid general run,
+and the loop refuses it when it is opened as a short-form run.
+
+**Without the pair**, the run stops with [`target_required`](#refusals) as soon as the worker has it: before
+the context, a reading, any model call, an edit, a render or a write to the creative memory. This also
+holds for a run from before the pair was required, wherever it stopped: a stored reading or plan came
+from the text, so it is not used. Its audit stays readable. Only a stop that its ledger holds already, such
+as a spent budget, keeps its own reason.
+
+**With the pair:**
+
+- The preset of the platform is checked before the first reading. A length above its cap is refused with
+  `duration_above_cap`, which has the requested length and the maximum. A platform that has no preset is
+  refused with `platform_unsupported`. No model call is paid for in either case.
+- The message to the model has the two values apart from the text of the creator, and the reply format
+  has room for no others. A reply that leaves them is an invalid reply, like one with a wrong shape, and
+  gets the same one repair. Nothing is replaced or clamped.
+- Every plan is compared with the target before it is accepted: the only one, the one after a warning,
+  the first one that stays after an invalid second reply, and a stored plan of a resumed run. A stored
+  reading or plan that differs was changed, so the run stops with `PLAN_INVALID`.
+- A text that states another length changes nothing and is no reason for a refusal. "Make a 61-second
+  TikTok" with 45 seconds in the fields gives a video of 45 seconds. The text is stored, hashed and
+  sent as it was written. That the fields set the video can be seen in the run: `target_platform` and
+  `target_duration_us` of `agent_runs`, `shortForm.target` of the configuration, `target` of the frozen
+  context, and the constraints and `targetDurationUs` of the plan.
+
 ### Refusals
 
-An unsupported platform or a duration above the cap stops the run with
-`CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
+A missing target, an unsupported platform or a duration above the cap stops the run with
+`CAPABILITY_UNAVAILABLE` before the first model call. The duration is never shortened. The run keeps the
 reason, and `GET .../agent-runs/{runId}` returns it in `planning.refusal` as an RFC 9457
 problem that states the cap:
 
@@ -418,8 +518,16 @@ problem that states the cap:
 ```
 
 An unsupported platform has the type `urn:editagent:problem:platform-unsupported` and no
-cap. The response itself is 200: the platform and the duration are known only after the
-worker has read the request. The web app shows its own English or Arabic text from the
+cap.
+
+`target_required`, with the type `urn:editagent:problem:target-required`, says that the run does not have
+both `targetPlatform` and `targetDurationUs`. Its `platform`, `requestedDurationUs` and
+`maximumDurationUs` are null, also when the text names a platform or a length: nothing was read out of
+the text. A client that checks `code` against a closed list has to know this value before a worker that
+writes it is deployed. The [admission](agent-runs.md#admission-and-state) answers one field without the
+other with 400 and the same code.
+
+The response itself is 200: it is the state of a run that was admitted, and the worker refused it. The web app shows its own English or Arabic text from the
 fields, not `detail`. The worker logs the same facts as `agent.short_form.refused`.
 
 ### Captions

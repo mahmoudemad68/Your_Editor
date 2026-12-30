@@ -20,9 +20,34 @@ Code: `packages/domain/src/creative-memory.ts`. Every field is optional. An unkn
 | `colors`          | `primary`, `accent` and `background` as `#rrggbb`                                                                                       |
 | `zoomIntensity`   | 1.01 to 3, as in a [zoom](zoom.md)                                                                                                      |
 | `musicGainDb`     | -60 to 12, as in the [audio mix](audio-mix.md)                                                                                          |
-| `userPreferences` | One line of text, at most 500 characters, without control characters or characters that change the text direction                       |
+| `userPreferences` | One line of text, at most 500 characters, without control characters and [hidden characters](#hidden-characters)                        |
 
 `editingStyle`, `pacing`, `transitionStyle` and `colors` are only advice for a planner: no tool takes them, so nothing compares a call with them.
+
+### Hidden characters
+
+Some characters show nothing to a reader, but a model reads them. A text could carry a whole instruction this way. `packages/domain/src/kernel/hidden-text.ts` defines them:
+
+| Characters                                                                                                                          | Rule                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Tags (U+E0000 to U+E007F), direction overrides, embeddings and isolates, zero-width spaces, soft hyphens, fillers, annotation marks | Never allowed. The flags of England, Scotland and Wales are written with tags, so they are refused too |
+| Variation selectors                                                                                                                 | U+FE0E and U+FE0F only, one directly after an emoji or in a keycap                                     |
+| Zero-width joiner and non-joiner (U+200D, U+200C)                                                                                   | One directly after a letter that is not Latin, or a joiner between two emoji                           |
+| Direction marks (U+200E, U+200F, U+061C)                                                                                            | One at a time                                                                                          |
+
+The joiners stay allowed in Arabic script because correct spelling needs them: Persian and Urdu words take a non-joiner, as in "می‌روم", and the Arabic abbreviation "هـ‍" takes a joiner. No Latin word needs one. The marks stay because keyboards add them beside numbers in Arabic text, and they reorder no letters.
+
+**What remains (Low, accepted).** Somebody could place single allowed characters in a visible text so that their positions have a meaning. This is a small channel that a reader does not see. It cannot spell text for a model, and closing it would break Persian, Urdu, Arabic and emoji.
+
+The characters that stay are for use inside a text. Alone they are no content, so the same file has a second rule, `hasVisibleText`: a text says something when at least one character is left that is no space, control character, format character, combining mark or ignorable character. The rule looks at character classes. It cannot know what a font draws, so a visible class without ink, such as the empty braille pattern U+2800, passes.
+
+| Text                                          | Without visible content                                                                            |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| New preferences                               | Refused. `null` forgets the preferences                                                            |
+| The request of a new run                      | Refused with 400. A stored run from before this rule stops with `PLAN_INVALID` before a model call |
+| Optional text for a model, older rows as well | [Left out](agent-context.md#sanitation-policy)                                                     |
+
+The settings route refuses new preferences with a hidden character. A request is different: it is accepted when it has visible text, and the run keeps it exactly as it was written, as evidence. Only the model gets the cleaned text. A row of preferences from before this rule can still be read and repaired, and the context builder removes the characters before a model sees the text. It does the same with the request, the words of the transcript and every other untrusted text, and it does so before it looks for credentials.
 
 ## Storage
 
@@ -37,11 +62,11 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 ## Who writes it
 
-| Origin           | Writer                                            | Rule                                                                                              |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `agent_decision` | The tool, for the agent's own choice              | Fills fields that are empty. A call that would replace a value is refused with `memory_conflict`. |
-| `user_request`   | The tool, for what the user asked for in the chat | Replaces values                                                                                   |
-| `user_settings`  | `PATCH /projects/{projectId}/creative-memory`     | Replaces and forgets values. The only origin that can write `userPreferences`.                    |
+| Origin           | Writer                                                                     | Rule                                                                                              |
+| ---------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `agent_decision` | The tool, for the agent's own choice                                       | Fills fields that are empty. A call that would replace a value is refused with `memory_conflict`. |
+| `user_request`   | The tool, for what the user asked for in the chat. No caller uses it today | Replaces values                                                                                   |
+| `user_settings`  | `PATCH /projects/{projectId}/creative-memory`                              | Replaces and forgets values. The only origin that can write `userPreferences`.                    |
 
 ### Tool
 
@@ -67,7 +92,24 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 The tolerances are a choice and were not measured with viewers. 0.05 is 5% of the frame size: 1.2 and 1.25 count as the same zoom, 1.2 and 1.3 do not. 1 dB is about the smallest change of level that most people notice. Colors, sizes, fonts and ratios are chosen from exact values, so any difference is one that somebody can see or that comes from another choice.
 
-The agent gets `memory_deviation:<field>` in its feedback and finds the remembered value in its context. The feedback has no value in it. The worker logs `agent.memory.deviation` with both values, which are closed style values.
+The warning has two readers:
+
+- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. The creator sets the platform in the [target](agent-planning.md#the-required-target) of the run. When its ratio is not the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the target and the request come before the memory. The second reading counts, whether it changed or not. It can change the captions and the framing, never the platform or the length. An [invalid second reply](#when-the-second-reading-gives-no-plan) leaves the first plan.
+- **The log, when the call runs.** The worker logs `agent.memory.deviation` with both values, which are closed style values. In a run whose model still decides after the call, the feedback of its next message has `memory_deviation:<field>`.
+
+The second reading is a model call like any other: it counts against the calls, tokens and cost of the run. It takes the one call that a run keeps for a repair, so it is left out when an invalid reply has already used that call. Then only the log has the warning. The same goes for a value that a person saves while the run is working, because the warning compares with the frozen context.
+
+#### When the second reading gives no plan
+
+Both readings have the platform and the length of the target, because a reply with others is an invalid one. So they differ at most in the captions and the framing, and both are possible under the same conditions.
+
+An invalid reply is no second reading: it is outside the closed schema, was cut off or leaves the target. The run then keeps its first plan. The plan stores `warning` with `rejected: "reply_invalid"` and which of the two calls it follows from. The failed call stays in the ledger and stays charged. Every other failure ends the run: a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error.
+
+Plans from before the target was required can have other values of `rejected`. They stay readable, and such a run goes [no further](agent-planning.md#the-required-target).
+
+A run that stops before its plan is stored continues with the same calls. See [restart before the plan](agent-planning.md#restart-before-the-plan).
+
+A [revision](agent-planning.md) gets no second reading. Its request is one explicit instruction for one change, and that comes before the memory. The log still has the deviation.
 
 Only the agent composition gives the executor a memory to compare with. A person who edits by hand gets no warning.
 
@@ -79,9 +121,11 @@ If the memory cannot be read, a call that states a style stops with `execution_f
 
 ## Short-form runs
 
-A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio as `user_request`, because the request names the platform, and the caption look as `agent_decision`. When such a write is refused, the worker logs it and the run continues.
+A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. Both are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform that the creator set for this one video, which is no statement about the style of the project. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
 
-The model reads the request without the memory, and no run kind offers it the memory tool. Trusted code makes these two calls.
+The video still follows the request. Only the memory keeps the older value, until a person changes it in the settings.
+
+The model reads the request without the memory, apart from the [warning](#deviations), and no run kind offers it the memory tool. Trusted code makes these two calls.
 
 ## Limits
 

@@ -42,6 +42,7 @@ export type {
   UserId,
   UuidV7,
 } from "./kernel/id.js";
+export { hasHiddenText, hasVisibleText, withoutHiddenText } from "./kernel/hidden-text.js";
 export { frameIndex, frameRate, microseconds, frameTime, snapToFrame } from "./kernel/time.js";
 export type { FrameIndex, FrameRate, Microseconds } from "./kernel/time.js";
 

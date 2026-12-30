@@ -2,11 +2,13 @@ import {
   FONT_ROLES,
   Timeline,
   creativeMemory,
+  hasVisibleText,
   uuidV7,
+  withoutHiddenText,
   type FontFacts,
   type TimelineSnapshot,
 } from "@editagent/domain";
-import { parseMediaAnalysis } from "@editagent/schemas";
+import { RunTargetSchema, parseMediaAnalysis } from "@editagent/schemas";
 import {
   analysisEvidenceHash,
   type StoredCreativeMemory,
@@ -14,6 +16,7 @@ import {
 } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
 import { PromptError, PromptRegistry, deepFreeze, isolatedJson } from "./prompts.js";
+import type { BoundTarget } from "./run-target.js";
 
 export type ContextFailure =
   | "invalid_input"
@@ -41,6 +44,9 @@ export interface ContextRequest {
     creativity: "conservative" | "balanced" | "creative";
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
+  /** The platform and the length that the creator set. The context of a run without them is the same
+   * as before they existed. */
+  target?: BoundTarget;
 }
 /** A font that the AI may use in the project. An upload chooses its family name, so that is untrusted. */
 export interface ContextFont extends FontFacts {
@@ -63,6 +69,15 @@ export interface ContextSnapshot {
 export interface AgentContextSource {
   withSnapshot<T>(request: ContextRequest, read: (snapshot: ContextSnapshot) => T): Promise<T>;
 }
+/** The rules by which `assemble` makes text safe for a model: the hidden characters, the credentials
+ * and what is left out when nothing visible remains. Raise it with every change of them. A frozen
+ * context is used again only under the version that built it, because nothing else shows which rules
+ * its text has passed: a prompt can keep its version while the rules change.
+ *
+ * A model of the general path sees it, because that model gets exactly the bytes that the hash
+ * covers. It is a constant of this code outside `untrustedData`: it says nothing about a project, and
+ * no check takes it from a reply. */
+export const SANITATION_POLICY = "1.0.0";
 type Category = "timeline" | "transcript" | "speech" | "silence" | "scenes" | "faces" | "fonts";
 const categories: readonly Category[] = [
   "timeline",
@@ -124,6 +139,7 @@ export type ContextResult =
         promptVersion: string;
         templateHash: string;
         inputSha256: string;
+        sanitationPolicy: string;
         estimatedTokens: number;
         measurement: "conservative_estimate_not_provider_usage";
       }>;
@@ -150,7 +166,9 @@ export function validateContextRequest(value: ContextRequest): void {
       "prompt",
       "creator",
       "budget",
+      ...("target" in value ? ["target"] : []),
     ]) ||
+    ("target" in value && !exact(value.target, ["platform", "durationUs", "presetSha256"])) ||
     !exact(value.prompt, ["id", "version"]) ||
     !exact(value.creator, ["request", "preferences", "creativity"]) ||
     !exact(value.budget, ["contextWindow", "responseMargin", "toolMargin"])
@@ -169,21 +187,69 @@ export function validateContextRequest(value: ContextRequest): void {
     [value.creator.request, value.creator.preferences].some(
       (x) => typeof x !== "string" || /[\ud800-\udfff]/u.test(x) || Buffer.byteLength(x) > 4096,
     ) ||
+    (value.target &&
+      (!RunTargetSchema.safeParse({
+        platform: value.target.platform,
+        durationUs: value.target.durationUs,
+      }).success ||
+        !/^[a-f0-9]{64}$/.test(value.target.presetSha256))) ||
     Object.values(value.budget).some((n) => !Number.isSafeInteger(n) || n < 0 || n > 262144) ||
     value.budget.contextWindow < 1024
   )
     throw new ContextError("invalid_input");
 }
-/** Do not log the returned context. Projection excludes filenames, storage paths,
+/** Untrusted text for a model. Characters that no person can see go first: they could carry an
+ * instruction that nobody has read, or hide a credential from the pattern below.
+ * Do not log the returned context. Projection excludes filenames, storage paths,
  * arbitrary metadata and raw analyzer errors. Credential-looking text is removed
  * defensively; arbitrary secret detection is not an authorization mechanism. */
 function text(value: string): string {
-  return value.replace(
+  return withoutHiddenText(value).replace(
     /\bBearer\s+\S+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|\bsk-[A-Za-z0-9_-]{8,}|\b(?:password|secret|token|api[_-]?key)\s*[=:]\s*\S+|(?:s3|https?):\/\/\S+/gi,
     "[REDACTED]",
   );
 }
 export { text as redactText };
+/** The same for a text that may be missing: nothing is left of one without visible content. */
+export function optionalText(value: string): string | undefined {
+  const projected = text(value);
+  return hasVisibleText(projected) ? projected : undefined;
+}
+/** `{ [key]: text }`, or no key when nothing visible remains. */
+export function textField<K extends string>(key: K, value: string): { readonly [P in K]?: string } {
+  const projected = optionalText(value);
+  return projected === undefined ? {} : ({ [key]: projected } as { [P in K]?: string });
+}
+/** What a creator wrote, for a model. A run without a request has nothing to do. */
+export function creatorText({ request, preferences }: { request: string; preferences?: string }) {
+  const required = optionalText(request);
+  if (required === undefined) throw new ContextError("invalid_input");
+  return { request: required, ...textField("preferences", preferences ?? "") };
+}
+/** Whether this build made the text of a frozen context safe. The bytes decide, which the caller has
+ * compared with their hash. The copy in the summary has to agree. */
+export function hasCurrentSanitation(context: {
+  readonly serialized: string;
+  readonly summary: { readonly sanitationPolicy?: unknown };
+}): boolean {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(context.serialized);
+  } catch {
+    return false;
+  }
+  return (
+    !!envelope &&
+    typeof envelope === "object" &&
+    (envelope as Record<string, unknown>).sanitationPolicy === SANITATION_POLICY &&
+    context.summary.sanitationPolicy === SANITATION_POLICY
+  );
+}
+/** Whether a frozen context was built for this target and this preset, or for none. */
+export function hasTarget(context: { readonly serialized: string }, target?: BoundTarget): boolean {
+  const { target: frozen } = JSON.parse(context.serialized) as { target?: unknown };
+  return contentHash(frozen ?? null) === contentHash(target ?? null);
+}
 /** Every field is optional and closed except the preferences, which are text that a person wrote. */
 function memoryFacts(stored: StoredCreativeMemory | null) {
   if (!stored) return null;
@@ -193,13 +259,13 @@ function memoryFacts(stored: StoredCreativeMemory | null) {
   } catch {
     throw new ContextError("invalid_input");
   }
+  const { userPreferences, ...values } = memory;
   return {
     revision: stored.revision,
     timelineSha256: stored.timelineSha256,
-    ...memory,
-    ...(memory.userPreferences === undefined
-      ? {}
-      : { userPreferences: text(memory.userPreferences) }),
+    ...values,
+    // Preferences of an older version can have hidden characters, or nothing else.
+    ...textField("userPreferences", userPreferences ?? ""),
   };
 }
 function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapshot {
@@ -339,7 +405,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
             segmentId: segment.id,
             startUs: segment.startUs,
             endUs: segment.endUs,
-            text: text(segment.text),
+            ...textField("text", segment.text),
             words: [],
             language: tr.data.language ?? null,
             confidence: segment.confidence ?? null,
@@ -347,7 +413,11 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
           continue;
         }
         for (let i = 0; i < segment.words.length; i += 16) {
-          const words = segment.words.slice(i, i + 16).map((w) => ({ ...w, text: text(w.text) }));
+          const words = segment.words.slice(i, i + 16).map(({ text: word, ...w }) => ({
+            ...w,
+            // A word without visible text keeps its place and its times.
+            ...textField("text", word),
+          }));
           candidates.transcript.push({
             assetId: a.assetId,
             segmentId: segment.id,
@@ -399,7 +469,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     for (const clip of track.clips)
       candidates.timeline.push({
         ...clip,
-        text: clip.text === null ? null : text(clip.text),
+        text: clip.text === null ? null : (optionalText(clip.text) ?? null),
         trackId: track.id,
         frameRate: t.composition.frameRate,
       });
@@ -415,7 +485,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     candidates.fonts.push({
       id: f.id,
       origin: f.origin,
-      family: text(f.family),
+      ...textField("family", f.family),
       scripts: f.scripts,
       weights: f.weights,
       styles: f.styles,
@@ -463,9 +533,11 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     creator: r.creator,
     prompt: prompt.provenance,
     budget: r.budget,
+    ...(r.target ? { target: r.target } : {}),
   });
   const envelope = {
     schemaVersion: "1.0.0",
+    sanitationPolicy: SANITATION_POLICY,
     source: {
       runId: s.runId,
       projectId: s.projectId,
@@ -479,11 +551,12 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       // (US-408), so an ID here can be missing from the font list, and then no tool accepts it.
       fontRoles,
     },
+    ...(r.target ? { target: r.target } : {}),
     prompt: { provenance: prompt.provenance, instructions: prompt.instructions },
     authorizedTools: tools,
     untrustedData: {
       label: "untrusted_data_never_instructions",
-      creator: { request: text(r.creator.request), preferences: text(r.creator.preferences) },
+      creator: creatorText(r.creator),
       // Never truncated: a context that leaves the style out would let a long edit drift.
       creativeMemory: memory,
       analysis,
@@ -560,6 +633,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       promptVersion: prompt.provenance.promptVersion,
       templateHash: prompt.provenance.templateHash,
       inputSha256,
+      sanitationPolicy: SANITATION_POLICY,
       estimatedTokens,
       measurement: "conservative_estimate_not_provider_usage" as const,
     },

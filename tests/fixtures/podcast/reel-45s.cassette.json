@@ -33,7 +33,10 @@
     },
     "requiredCapabilities": ["highlights", "remove_ranges", "reframe", "timed_captions", "render"],
     "analysisRequirement": "transcript",
-    "shortForm": { "audience": "people who are new to editing Wikidata" },
+    "shortForm": {
+      "audience": "people who are new to editing Wikidata",
+      "target": { "platform": "reels", "durationUs": "45000000" }
+    },
     "limits": {
       "maxIterations": 8,
       "maxTools": 8,
@@ -43,7 +46,7 @@
     }
   },
   "reading": {
-    "requestSha256": "172b986c62e2cfc1c1af7146c5eff7aa01059bd4c6e5d69a2ef76168923929cd",
+    "requestSha256": "b51133d86c4d8def5938637f4d7311324cf2eca7c0ed86cb63480a18256e248b",
     "reply": {
       "platform": "reels",
       "durationSeconds": 45,

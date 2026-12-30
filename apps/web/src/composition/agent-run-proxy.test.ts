@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import { agentRun, RUN_ID, RUN_PROJECT, RUN_TIMELINE } from "../agent-run-test-fixture";
 import { jobStreamRegistry } from "../infrastructure/job-stream-lifecycle";
+import { browserAgentRunApi } from "../presentation/agent-run-api";
 import { proxyAgentRun, proxyAgentRunEvents, proxyAgentRuns } from "./agent-run-proxy";
 
 const oldBase = process.env.API_BASE_URL;
@@ -103,6 +104,9 @@ test("a start admits a key with an optional saved timeline and nothing else", as
   const bound = { idempotencyKey: KEY, timelineId: RUN_TIMELINE, stateSha256: sha };
   assert.equal((await proxyAgentRuns(post(bound), RUN_PROJECT, accepted.fetchImpl)).status, 200);
   assert.equal(accepted.calls[0]!.init?.body, JSON.stringify(bound));
+  const targeted = { ...bound, targetPlatform: "tiktok", targetDurationUs: "45000000" };
+  assert.equal((await proxyAgentRuns(post(targeted), RUN_PROJECT, accepted.fetchImpl)).status, 200);
+  assert.equal(accepted.calls[1]!.init?.body, JSON.stringify(targeted));
 
   const refused = upstream(agentRun());
   const bodies: unknown[] = [
@@ -111,6 +115,16 @@ test("a start admits a key with an optional saved timeline and nothing else", as
     { idempotencyKey: KEY, timelineId: RUN_TIMELINE },
     { idempotencyKey: KEY, stateSha256: sha },
     { idempotencyKey: KEY, timelineId: "../admin", stateSha256: sha },
+    // Half a target, a target without a timeline, and values that are no target.
+    { ...bound, targetPlatform: "tiktok" },
+    { ...bound, targetDurationUs: "45000000" },
+    { idempotencyKey: KEY, targetPlatform: "tiktok", targetDurationUs: "45000000" },
+    { ...targeted, targetPlatform: "../admin" },
+    { ...targeted, targetPlatform: null },
+    { ...targeted, targetDurationUs: 45_000_000 },
+    { ...targeted, targetDurationUs: "45500000" },
+    { ...targeted, targetDurationUs: "3601000000" },
+    { ...targeted, targetMode: "exact" },
     [],
     "null",
     "{",
@@ -208,4 +222,42 @@ test("the event stream forwards a valid cursor, streams bytes and releases its s
   assert.equal(new TextDecoder().decode((await reader.read()).value), ": early\n\n");
   await reader.cancel();
   assert.equal(jobStreamRegistry.count, 0);
+});
+
+test("the browser sends the target of a run in the two fields that the proxy admits", async () => {
+  const bodies: string[] = [],
+    original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(String(init?.body));
+    return Response.json({ ok: true, data: agentRun() });
+  };
+  try {
+    const source = { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) },
+      target = { platform: "tiktok", durationUs: "45000000" };
+    await browserAgentRunApi.start(RUN_PROJECT, { idempotencyKey: KEY, source });
+    await browserAgentRunApi.start(RUN_PROJECT, {
+      idempotencyKey: KEY,
+      source: { ...source, target },
+    });
+    const { calls, fetchImpl } = upstream(agentRun());
+    for (const body of bodies)
+      assert.equal(
+        (await proxyAgentRuns(post(JSON.parse(body)), RUN_PROJECT, fetchImpl)).status,
+        200,
+      );
+    assert.deepEqual(
+      calls.map((call) => JSON.parse(String(call.init?.body)) as unknown),
+      [
+        { idempotencyKey: KEY, ...source },
+        {
+          idempotencyKey: KEY,
+          ...source,
+          targetPlatform: "tiktok",
+          targetDurationUs: "45000000",
+        },
+      ],
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
 });

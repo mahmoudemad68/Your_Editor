@@ -18,6 +18,7 @@ import {
   MEDIA_INSPECT_TIMEOUT_MS,
   publishMediaInspectJob,
 } from "@editagent/job-queue";
+import { acceptTraceParent, currentTraceContext, withTraceContext } from "@editagent/shared";
 import { type Pool, type PoolClient } from "pg";
 
 import { type UploadPublication } from "../application/uploads.js";
@@ -72,6 +73,7 @@ interface OutboxRow {
   attempt_count: number;
   last_error: string | null;
   available_at: string;
+  trace_parent?: string | null;
 }
 
 export interface UploadPublicationOptions {
@@ -231,7 +233,8 @@ export class PostgresUploadPublication implements UploadPublication {
                  outbox.status,
                  outbox.attempt_count,
                  outbox.last_error,
-                 outbox.available_at::text AS available_at`,
+                 outbox.available_at::text AS available_at,
+                 outbox.trace_parent`,
       [now, limit, this.workerId, mediaAssetId, leaseUntil],
     );
     return result.rows;
@@ -239,7 +242,10 @@ export class PostgresUploadPublication implements UploadPublication {
 
   private async deliver(row: OutboxRow): Promise<boolean> {
     try {
-      await withDeadline(this.publish(toRecord(row)), this.deadlineMs);
+      // The recovery loop may publish this row after the upload request has ended.
+      await withTraceContext(acceptTraceParent(row.trace_parent), () =>
+        withDeadline(this.publish(toRecord(row)), this.deadlineMs),
+      );
       return this.markDelivered(row);
     } catch (error) {
       if (error instanceof DispatcherCrash) {
@@ -464,11 +470,11 @@ async function insertIntent(
     `INSERT INTO inspect_publication_outbox (
        job_id, media_asset_id, correlation_id, queue_name, job_type, idempotency_key,
        timeout_ms, max_attempts, backoff_base_ms, status, attempt_count, error_history,
-       available_at, created_at, updated_at
+       available_at, created_at, updated_at, trace_parent
      ) VALUES (
        $1, $2, $3, $4, $5, $6,
        $7, $8, $9, 'Pending', 0, '[]'::jsonb,
-       $10, $10, $10
+       $10, $10, $10, $11
      )`,
     [
       intent.jobId,
@@ -481,6 +487,7 @@ async function insertIntent(
       intent.maxAttempts,
       intent.backoffBaseMs,
       now.toString(),
+      currentTraceContext()?.traceparent ?? null,
     ],
   );
 }

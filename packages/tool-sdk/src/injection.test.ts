@@ -807,7 +807,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
       const w = world(),
         before = w.effects();
       await assert.rejects(
-        w.executor.executeWithIdentity(execution, call),
+        w.executor.executeWithIdentity(execution, call, "no_run"),
         (error: unknown) => error instanceof ToolError && error.code === "denied",
       );
       // The refusal itself is audited, without a cost.
@@ -821,7 +821,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
   await t.test("control: assets of the project are reserved and queued", async () => {
     const w = world();
     await assert.rejects(
-      w.executor.executeWithIdentity(execution, concat(ownAsset, otherOwnAsset)),
+      w.executor.executeWithIdentity(execution, concat(ownAsset, otherOwnAsset), "no_run"),
       /remote_unavailable/,
     );
     const { reservations, jobs } = w.effects();
@@ -1156,7 +1156,7 @@ test("US-410: registry, run guard and executor agree for every level and every t
       assert.equal(await code(w.guard.authorize(call)), expected, label);
       assert.equal(await code(w.guard.executeWithIdentity(id(200 + n), call)), expected, label);
       assert.equal(
-        await code(w.executor.executeWithIdentity(id(300 + n), call, undefined, creativity)),
+        await code(w.executor.executeWithIdentity(id(300 + n), call, creativity)),
         expected,
         label,
       );
@@ -1187,7 +1187,7 @@ test("US-410 AC1: a Conservative run is refused every tool outside cleanup, cuts
       const w = world(),
         before = w.effects();
       assert.equal(
-        await code(w.executor.executeWithIdentity(execution, call, undefined, "conservative")),
+        await code(w.executor.executeWithIdentity(execution, call, "conservative")),
         "creativity_denied",
       );
       assert.deepEqual(w.effects(), { ...before, auditRows: 1 });
@@ -1230,7 +1230,6 @@ test("US-410: motion graphics and B-roll tools are refused, also before they hav
           executor.executeWithIdentity(
             id(n++),
             { ...trim, name, version, input: { text: "x" } },
-            undefined,
             creativity,
           ),
         ),
@@ -1246,7 +1245,7 @@ test("US-410: the run guard hands the level of its run to the executor, which ch
       passed: unknown[] = [];
     const guard = new RunToolGuard({ ...widest, ...atLevel(creativity) }, registry, w.authority, {
       executeWithIdentity: async (...args) => {
-        passed.push(args[3]);
+        passed.push(args[2]);
         throw new ToolError("cancelled");
       },
     });
@@ -1292,19 +1291,46 @@ test("US-410 AC3: neither a call nor its arguments can raise the level of the ru
       );
     assert.equal(w.effects().auditRows, 1);
   });
-  await t.test("the executor refuses a level that does not exist", async () => {
-    for (const level of ["autonomous", "", "toString", null])
+  await t.test("the executor refuses a level that does not exist or was left out", async () => {
+    // `trim` is allowed at every level, so only the level itself is refused here. An abort signal in
+    // the place of the level is a caller of an older version.
+    for (const level of [
+      "autonomous",
+      "",
+      "toString",
+      "NO_RUN",
+      null,
+      undefined,
+      new AbortController().signal,
+    ]) {
+      const w = world(),
+        before = w.effects();
       assert.equal(
-        await code(
-          world().executor.executeWithIdentity(
-            execution,
-            trim,
-            undefined,
-            level as CreativityLevel,
-          ),
-        ),
+        await code(w.executor.executeWithIdentity(execution, trim, level as CreativityLevel)),
         "creativity_denied",
+        String(level),
       );
+      assert.deepEqual(w.effects(), { ...before, auditRows: 1 });
+      const record = (await w.audit.get(execution))!;
+      assert.deepEqual([record.outcome, record.costMicros], ["rejected", 0]);
+    }
+  });
+  await t.test("a call of a person has no level, and its caller says so", async () => {
+    const w = world(),
+      call = zoom(ownClip, ownAsset);
+    assert.equal(await code(w.executor.executeWithIdentity(execution, call, "no_run")), "none");
+    assert.equal(await code(w.executor.execute(call)), "none");
+    // A run cannot say it: it is no level of a grant.
+    assert.throws(
+      () =>
+        new RunToolGuard(
+          { ...widest, creativity: "no_run" as CreativityLevel },
+          registry,
+          w.authority,
+          w.executor,
+        ),
+      /Invalid run grant/,
+    );
   });
 });
 
@@ -1461,7 +1487,7 @@ test("US-409 AC3: the memory of another project is neither written nor read", as
     const w = world();
     w.demote();
     await assert.rejects(w.guard.executeWithIdentity(execution, remember()), /denied/);
-    await assert.rejects(w.executor.executeWithIdentity(id(41), remember()), /denied/);
+    await assert.rejects(w.executor.executeWithIdentity(id(41), remember(), "no_run"), /denied/);
     assert.equal(w.memory.rows.length, 0);
   });
 });
@@ -1517,7 +1543,7 @@ test("US-409: the level of the run limits what it may remember, in the guard and
       expected = allowed ? "none" : "creativity_denied";
     assert.equal(await code(w.guard.authorize(call)), expected, label);
     assert.equal(
-      await code(w.executor.executeWithIdentity(execution, call, undefined, creativity)),
+      await code(w.executor.executeWithIdentity(execution, call, creativity)),
       expected,
       label,
     );

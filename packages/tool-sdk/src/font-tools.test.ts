@@ -74,6 +74,7 @@ test("proposes one undoable command for every role, bound to the timeline it rea
         { commands, output } = await s.executor.executeWithIdentity(
           executionId,
           call({ role, fontId }),
+          "no_run",
         );
       assert.deepEqual(commands, [SetFontRole(executionId, ids.timeline, { role, fontId })]);
       assert.equal((output as { basisSha256: string }).basisSha256, contentHash(before));
@@ -93,7 +94,7 @@ test("a font of another project or outside the selection is refused before a res
   for (const [n, fontId] of [FOREIGN, "helvetica", "cairo", FONT].entries()) {
     const executionId = id(100 + n);
     await assert.rejects(
-      s.executor.executeWithIdentity(executionId, call({ role: "captions", fontId })),
+      s.executor.executeWithIdentity(executionId, call({ role: "captions", fontId }), "no_run"),
       refused("denied"),
     );
     // "rejected" is the outcome before a reservation. Later it is "failed".
@@ -121,11 +122,12 @@ test("a role keeps a font that was unticked later, and only a new assignment of 
   const { commands } = await s.executor.executeWithIdentity(
     id(100),
     call({ role: "titles", fontId: "inter" }),
+    "no_run",
   );
   const applied = applyCommand(s.timeline, commands[0]);
   assert.deepEqual(applied.timeline.fontRolesV1, { captions: FONT, titles: "inter" });
   await assert.rejects(
-    s.executor.executeWithIdentity(id(101), call({ role: "titles", fontId: FONT })),
+    s.executor.executeWithIdentity(id(101), call({ role: "titles", fontId: FONT }), "no_run"),
     refused("denied"),
   );
   // Undo restores what the person had. It is no new choice of the AI.
@@ -152,7 +154,7 @@ test("the input is a role and a font ID and nothing else", async () => {
     { role: "captions", fontId: "cairo", url: "https://example.com/font.ttf" },
   ])
     await assert.rejects(
-      s.executor.executeWithIdentity(id(n++), call(input)),
+      s.executor.executeWithIdentity(id(n++), call(input), "no_run"),
       refused("invalid_input"),
     );
 });

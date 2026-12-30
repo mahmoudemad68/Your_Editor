@@ -162,8 +162,8 @@ const refused = (code: string) => (error: unknown) =>
 test("add-music proposes one deterministic, undoable bed ducked under detected speech", async () => {
   const s = setup(),
     before = s.timeline().toSnapshot(),
-    first = await s.executor.executeWithIdentity(id(100), addMusic()),
-    second = await setup().executor.executeWithIdentity(id(100), addMusic());
+    first = await s.executor.executeWithIdentity(id(100), addMusic(), "no_run"),
+    second = await setup().executor.executeWithIdentity(id(100), addMusic(), "no_run");
   assert.deepEqual(first.commands, second.commands);
   assert.deepEqual(s.timeline().toSnapshot(), before, "The proposal itself changes nothing");
   const output = first.output as { basisSha256: string; unanalyzedAssetIds: string[] };
@@ -195,12 +195,13 @@ test("add-music proposes one deterministic, undoable bed ducked under detected s
 
 test("mix-audio changes the current bed, and without one only the voice", async () => {
   const s = setup(),
-    added = await s.executor.executeWithIdentity(id(100), addMusic());
+    added = await s.executor.executeWithIdentity(id(100), addMusic(), "no_run");
   s.commit(added.commands[0]!);
   const tracks = s.timeline().toSnapshot().tracks;
   const result = await s.executor.executeWithIdentity(
     id(101),
     mixAudio({ musicGainDb: -20, speech: speech(speaker, guest) }),
+    "no_run",
   );
   assert.deepEqual(
     (result.output as { unanalyzedAssetIds: string[] }).unanalyzedAssetIds,
@@ -214,10 +215,14 @@ test("mix-audio changes the current bed, and without one only the voice", async 
 
   const plain = setup();
   await assert.rejects(
-    plain.executor.executeWithIdentity(id(102), mixAudio()),
+    plain.executor.executeWithIdentity(id(102), mixAudio(), "no_run"),
     refused("invalid_input"),
   );
-  const voice = await plain.executor.executeWithIdentity(id(103), mixAudio({ speech: [] }));
+  const voice = await plain.executor.executeWithIdentity(
+    id(103),
+    mixAudio({ speech: [] }),
+    "no_run",
+  );
   plain.commit(voice.commands[0]!);
   assert.deepEqual(plain.timeline().audioMixV1, {
     schemaVersion: "1.0.0",
@@ -256,7 +261,7 @@ test("the audio, font and zoom tools edit one timeline, and undo crosses all of 
   const commands: EditCommand[] = [],
     calls = [addMusic(), setFont, zoom, mixAudio({ musicGainDb: -20 })];
   for (const [n, call] of calls.entries()) {
-    const [command] = (await s.executor.executeWithIdentity(id(100 + n), call)).commands;
+    const [command] = (await s.executor.executeWithIdentity(id(100 + n), call, "no_run")).commands;
     commands.push(command!);
     s.commit(command!);
     states.push(bus.apply(command).toSnapshot());
@@ -297,6 +302,7 @@ test("the busiest speech and the shortest loop still fit one command", async () 
         releaseUs: "5000",
         speech: speech(speaker, guest),
       }),
+      "no_run",
     );
   const [command] = result.commands;
   assert.ok(command?.type === "AddMusic");
@@ -307,6 +313,7 @@ test("the busiest speech and the shortest loop still fit one command", async () 
     capped = await wide.executor.executeWithIdentity(
       id(100),
       addMusic({ attackUs: "5000", releaseUs: "5000", speech: speech(speaker, guest) }),
+      "no_run",
     ),
     [merged] = capped.commands;
   assert.ok(merged?.type === "AddMusic");
@@ -329,7 +336,7 @@ test("refuses arguments outside the closed schema", async () => {
     { speech: Array(17).fill(speech(speaker)[0]) },
   ])
     await assert.rejects(
-      setup().executor.executeWithIdentity(id(100), addMusic(change)),
+      setup().executor.executeWithIdentity(id(100), addMusic(change), "no_run"),
       refused("invalid_input"),
       JSON.stringify(change),
     );
@@ -346,12 +353,12 @@ test("refuses music and speech that do not fit the sources", async () => {
     [{ speech: speech(id(77)) }, "invalid_input"],
   ] as const)
     await assert.rejects(
-      setup().executor.executeWithIdentity(id(100), addMusic(change)),
+      setup().executor.executeWithIdentity(id(100), addMusic(change), "no_run"),
       refused(code),
       JSON.stringify(change),
     );
   await assert.rejects(
-    setup({ durationUs: "9000000" }).executor.executeWithIdentity(id(100), addMusic()),
+    setup({ durationUs: "9000000" }).executor.executeWithIdentity(id(100), addMusic(), "no_run"),
     refused("invalid_subject"),
   );
 });
@@ -360,9 +367,15 @@ test("every named asset is authorized, and once more before the command is accep
   for (const asset of [song, speaker]) {
     const s = setup();
     s.denied.add(asset);
-    await assert.rejects(s.executor.executeWithIdentity(id(100), addMusic()), refused("denied"));
+    await assert.rejects(
+      s.executor.executeWithIdentity(id(100), addMusic(), "no_run"),
+      refused("denied"),
+    );
     const late: ReturnType<typeof setup> = setup({ onRead: () => late.denied.add(asset) });
-    await assert.rejects(late.executor.executeWithIdentity(id(100), addMusic()), refused("denied"));
+    await assert.rejects(
+      late.executor.executeWithIdentity(id(100), addMusic(), "no_run"),
+      refused("denied"),
+    );
   }
 });
 

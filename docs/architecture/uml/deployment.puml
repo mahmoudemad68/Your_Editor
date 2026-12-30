@@ -74,6 +74,8 @@ legend bottom left
   TLS ingress are planned and Owner-gated (docs/release/README.md:20, :30, :40).
   Local Compose: media-worker, ai-worker and render-worker each join only
   their own internal network (media_control, analysis_control and
-  render_control). postgres, redis and seaweed-s3 join all three.
+  render_control). postgres, redis and seaweed-s3 join all three, and so do
+  Prometheus and Tempo with the opt-in observability profile. Those two reach
+  api, web and agent-worker over the internal network app_telemetry.
 endlegend
 @enduml

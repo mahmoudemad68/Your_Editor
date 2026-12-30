@@ -12,7 +12,7 @@ help:
 		'make test           Run the workspace test suite' \
 		'make seed           Check Postgres and Redis, and create the development bucket' \
 		'make up-gpu         Start the stack with the NVIDIA profile for the AI worker' \
-		'make compose-config Validate the default Compose file and the gpu profile'
+		'make compose-config Validate the default Compose file and its profiles'
 
 up:
 	./infra/seaweedfs/start-storage.sh

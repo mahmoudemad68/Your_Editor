@@ -1,0 +1,40 @@
+# Scrapes the services over the container networks. No service publishes its metrics port.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: editagent
+    static_configs:
+      - targets:
+          - api:9464
+          - web:9464
+          - agent-worker:9464
+          - media-worker:9464
+          - render-worker:9464
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: service
+
+  # Services that only one of the profiles starts. A name that does not resolve is no target.
+  - job_name: editagent-optional
+    dns_sd_configs:
+      - names: [ai-worker, ai-worker-gpu]
+        type: A
+        port: 9464
+        refresh_interval: 30s
+    relabel_configs: &by-name
+      - source_labels: [__meta_dns_name]
+        target_label: service
+      - source_labels: [__meta_dns_name]
+        target_label: instance
+
+  - job_name: dcgm
+    dns_sd_configs:
+      - names: [dcgm-exporter]
+        type: A
+        port: 9400
+        refresh_interval: 30s
+    relabel_configs: *by-name

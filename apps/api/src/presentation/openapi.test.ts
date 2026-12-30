@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { platformPresets } from "@editagent/schemas";
 import { test } from "node:test";
 import { type OpenAPIObject } from "@nestjs/swagger";
 
@@ -117,4 +118,27 @@ test("every operation with a request body documents the shared 413", () => {
   }
   assert.ok(withBody > 0);
   assert.ok(document.paths["/projects/{projectId}/agent-runs"]?.post?.responses["413"]);
+});
+
+test("a run admission documents the pair for the platform and the length", () => {
+  const file = path.resolve(__dirname, "../openapi.json");
+  const document = JSON.parse(readFileSync(file, "utf8")) as OpenAPIObject;
+  const schema = document.components?.schemas?.["StartAgentRunDto"];
+  assert.ok(schema && "properties" in schema && schema.properties);
+  // Additive: a client that knows neither field sends the same request as before.
+  assert.deepEqual(schema.required, ["idempotencyKey"]);
+  const { targetPlatform, targetDurationUs } = schema.properties;
+  assert.ok(targetPlatform && "enum" in targetPlatform);
+  assert.deepEqual(
+    targetPlatform.enum,
+    platformPresets.map((p) => p.id),
+  );
+  assert.ok(targetDurationUs && "pattern" in targetDurationUs);
+  const pattern = new RegExp(targetDurationUs.pattern!);
+  assert.deepEqual(
+    ["45000000", "61000000", "45", "0", "045000000", "45500000", "-45000000"].map((v) =>
+      pattern.test(v),
+    ),
+    [true, true, false, false, false, false, false],
+  );
 });

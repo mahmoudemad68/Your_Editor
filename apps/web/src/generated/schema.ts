@@ -1511,6 +1511,16 @@ export interface components {
       stateSha256?: string;
       /** @description US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured. */
       revision?: components["schemas"]["RevisionDto"];
+      /**
+       * @description The platform of the finished video, required for every short-form run together with targetDurationUs. One without the other is 400 with the code target_required. Needs timelineId and stateSha256, and does not go with a revision. The text of a request never sets the platform.
+       * @enum {string}
+       */
+      targetPlatform?: "tiktok" | "reels" | "shorts" | "square" | "landscape";
+      /**
+       * @description The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Required for every short-form run together with targetPlatform, and the only source of the length: the text of a request never sets it. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.
+       * @example 45000000
+       */
+      targetDurationUs?: string;
     };
     CreateTimelineDto: {
       /** Format: uuid */
@@ -3099,7 +3109,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
@@ -3357,7 +3371,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -3451,6 +3469,13 @@ export interface operations {
                 };
               };
         };
+      };
+      /** @description The request is invalid. The code target_required says that a short-form run has a platform without a length, or a length without a platform. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description The timeline changed since stateSha256 was read. */
       409: {
@@ -3630,7 +3655,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -3882,7 +3911,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -4208,7 +4241,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
@@ -4459,6 +4496,8 @@ export interface operations {
                       decision: "runtime" | "model" | "tool_execution";
                       model: {
                         callId: string;
+                        /** @enum {string} */
+                        purpose?: "reading" | "warning";
                         providerProfile: {
                           /** @enum {string} */
                           provider: "openai-compatible" | "anthropic" | "replay";
@@ -4544,6 +4583,8 @@ export interface operations {
                           | "unsupported_mode"
                           | "endpoint_denied"
                           | null;
+                        /** @enum {string} */
+                        budgetStop?: "TOKEN_BUDGET" | "COST_BUDGET";
                       } | null;
                       renderWaitMs?: number;
                     }
@@ -4830,7 +4871,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
@@ -5081,6 +5126,8 @@ export interface operations {
                       decision: "runtime" | "model" | "tool_execution";
                       model: {
                         callId: string;
+                        /** @enum {string} */
+                        purpose?: "reading" | "warning";
                         providerProfile: {
                           /** @enum {string} */
                           provider: "openai-compatible" | "anthropic" | "replay";
@@ -5166,6 +5213,8 @@ export interface operations {
                           | "unsupported_mode"
                           | "endpoint_denied"
                           | null;
+                        /** @enum {string} */
+                        budgetStop?: "TOKEN_BUDGET" | "COST_BUDGET";
                       } | null;
                       renderWaitMs?: number;
                     }

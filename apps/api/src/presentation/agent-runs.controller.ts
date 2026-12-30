@@ -19,6 +19,7 @@ import {
   agentExportOpenApiSchema,
   agentRunListOpenApiSchema,
 } from "@editagent/agent-core";
+import { platformPresets } from "@editagent/schemas";
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 type SchemaObject = ApiResponseSchemaHost["schema"];
 import { AGENT_RUNS, type AgentRuns } from "../application/agent-runs.js";
@@ -46,6 +47,21 @@ class StartAgentRunDto {
       "US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured.",
   })
   revision?: RevisionDto;
+  @ApiProperty({
+    required: false,
+    enum: platformPresets.map((p) => p.id),
+    description:
+      "The platform of the finished video, required for every short-form run together with targetDurationUs. One without the other is 400 with the code target_required. Needs timelineId and stateSha256, and does not go with a revision. The text of a request never sets the platform.",
+  })
+  targetPlatform?: string;
+  @ApiProperty({
+    required: false,
+    pattern: "^[1-9][0-9]{0,3}000000$",
+    example: "45000000",
+    description:
+      "The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Required for every short-form run together with targetPlatform, and the only source of the length: the text of a request never sets it. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.",
+  })
+  targetDurationUs?: string;
 }
 interface Request {
   headers: Record<string, string | string[] | undefined>;
@@ -72,6 +88,11 @@ export class AgentRunsController {
   @Post()
   @ApiBody({ type: StartAgentRunDto })
   @ApiResponse({ status: 201, schema: agentRunOpenApiSchema as SchemaObject })
+  @ApiResponse({
+    status: 400,
+    description:
+      "The request is invalid. The code target_required says that a short-form run has a platform without a length, or a length without a platform.",
+  })
   @ApiResponse({ status: 409, description: "The timeline changed since stateSha256 was read." })
   @ApiResponse({
     status: 503,

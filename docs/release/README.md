@@ -13,7 +13,7 @@ ghcr.io/<lowercase-owner>/<lowercase-repository>-<service>:sha-<40-character-com
 ghcr.io/<lowercase-owner>/<lowercase-repository>-<service>:main
 ```
 
-Services: api, web, media-worker, render-worker, agent-worker, ai-worker, seaweedfs, postgres, redis. `test-minio` is scanned but never published as a product. A SHA tag that already refers to a different image config is rejected. The mutable `main` alias is for discovery; deployment uses `image@sha256:digest` only.
+Services: api, web, media-worker, render-worker, agent-worker, ai-worker, seaweedfs, postgres, redis. `test-minio` and the four images of the opt-in observability profile are scanned but never published as a product. A SHA tag that already refers to a different image config is rejected. The mutable `main` alias is for discovery; deployment uses `image@sha256:digest` only.
 
 The 90-day `release-<SHA>` artifact contains `release.json`, per-image records, SPDX JSON SBOMs and a release bundle. Each record binds Git SHA, tag, registry digest, scanned image ID, SBOM filename and SHA-256. Assembly requires exactly nine services with matching commit and valid SBOM hashes. Download and retain known-good release bundles outside Actions retention for long-term rollback. GHCR tags/images and the release store must not be pruned while referenced by current/previous releases.
 
@@ -45,6 +45,38 @@ Smoke checks all 12 required Compose containers are running/healthy, every conta
 
 The first release that contains migration `0025_tool_budget_settlement.sql` cannot be rolled out next to older coordinators or workers. Follow the [0025 cutover](../tool-sdk/adding-a-tool.md#deploying-migration-0025) instead of a rolling update.
 
+The first release that contains migration `0042_trace_context.sql` needs this order, because every writer of `jobs` names the new column even while tracing is off:
+
+1. **Schema.** Start the new API first. It applies the migration before it serves; wait for its `/ready`. Older writers keep working against the new schema.
+2. **Consumers.** Upgrade every worker, with `OTEL_EXPORTER_OTLP_ENDPOINT` unset everywhere. An older consumer rejects an envelope with a trace context, which fails the job for good.
+3. **Producers of trace context.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` only when no older worker runs any more. Leave two free PostgreSQL connections per API replica for the [trace lookup](../contracts/job-trace-context.md#limits-of-the-lookup).
+
+Compose starts the workers without waiting for the API. A new worker that is up before the migration logs database errors (`42703`), repeats its loop every half second or less and recovers when the API is ready, so a single-host `up` needs no other step. A job that it reserved meanwhile is delivered again. To avoid the errors, run `docker compose up -d --wait api` before the rest.
+
+**Rollback** runs the other way: unset the endpoint on every service and let the queues drain before an older worker starts, because queued envelopes keep their trace context. The column can stay.
+
+The first release that contains migration `0043_agent_run_target.sql` needs this order. Every new admission of an agent run names its two columns, `target_platform` and `target_duration_us`, also when they are empty:
+
+1. **Schema.** Keep the planner disabled. Start the new API first; it applies the migration before it serves. Wait for its `/ready`. Older writers keep working, because the columns can be null. A new API on the old schema cannot admit a run (`42703`).
+2. **Readers.** Upgrade the web app and every `agent-worker`. Older ones do not know the target or the refusal `target_required`: an older API returns a wrong problem for it, an older web app rejects that run view and its proxy answers a request with a target with 400, and an older worker does not accept a configuration with a target.
+3. **Planner.** Enable a planner only when the API, the web app and all workers have this release. Today none can be enabled in production, so this step is a condition for the change that adds one.
+
+A short-form run from before this release has no target. It is not converted, and the new worker ends it with [`target_required`](../contracts/agent-planning.md#the-required-target) before any new effect. The creator starts a new run with both fields.
+
+**Rollback** to a release without the target:
+
+1. Disable the planner first, and keep it disabled while any reader or worker without the target runs. An older worker does not enforce the required fields, so on a run without them it would read the length in the text again.
+2. Let the runs with a target finish, or cancel them, before an older worker starts. This query has to return no row:
+
+   ```sql
+   SELECT id, state FROM agent_runs
+   WHERE target_platform IS NOT NULL AND state NOT IN ('Completed', 'Failed', 'Cancelled');
+   ```
+
+   The query matters: an older release that opens a waiting run as a short-form run does not look at the two columns, and its worker would read the length in the text. For a run that this release has opened, the target is in the configuration too. An older worker cannot read that one. It fails the run with `INTERNAL`, without a new model call or edit, and edits that were already saved stay in the timeline with their undo.
+
+3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
+
 ## Rollback
 
 After explicit Owner authorization, use the prior retained bundle and recorded digests, not an old source rebuild:
@@ -74,7 +106,7 @@ Dry runs use temporary release stores and fake command transports; no SSH/stagin
 
 `x-request-id` is an opaque correlation identifier, not a credential. IDs match `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}`; invalid/missing values are replaced. Browser SessionClient and upload adapter generate IDs; BFF preserves valid ones, API echoes/binds them, PostgreSQL Job payload/BullMQ envelope retains them and lifecycle logs use them. The real walking skeleton checks the browser-generated upload completion ID against API logs, durable Job and all worker lines for that Job.
 
-TS Pino/AI structlog output JSON with service, level/message and request/job correlation. Application logging accepts operational metadata, not arbitrary error/request/credential objects. Request paths exclude queries. JobEvent v1 and queue semantics are unchanged. Unrelated startup logs do not fabricate Job IDs. Expected HTTP errors keep existing status/contract; unexpected server errors return safe `application/problem+json`, including `traceId` equal to the request correlation ID, not a fabricated exported span ID. OpenTelemetry initializes idempotently without network export.
+TS Pino/AI structlog output JSON with service, level/message and request/job correlation. Application logging accepts operational metadata, not arbitrary error/request/credential objects. Request paths exclude queries. JobEvent v1 and queue semantics are unchanged. Unrelated startup logs do not fabricate Job IDs. Expected HTTP errors keep existing status/contract; unexpected server errors return safe `application/problem+json`, including `traceId` equal to the request correlation ID, not a fabricated exported span ID. OpenTelemetry exports traces and metrics only when it is configured; see [observability](../../infra/observability/README.md) and [trace context of jobs](../contracts/job-trace-context.md). Upgrade every worker before setting `OTEL_EXPORTER_OTLP_ENDPOINT`: an older consumer rejects an envelope with a trace context.
 
 | Service       | Liveness     | Readiness   | Dependency probe            | Compose check |
 | ------------- | ------------ | ----------- | --------------------------- | ------------- |
@@ -107,6 +139,7 @@ A `503` for a write does not say whether it committed. If the connection was los
 - Sign-out and refresh use it to wait up to 5 seconds for each lock and 6 seconds for each statement, because an open event stream can delay a revocation for longer than the default statement limit. They wait for at most two locks in turn, the account row and the stream lock, so one of them can take about 10 seconds. A sign-out that carries both an access and a refresh token runs two such transactions, one for each, and may wait 10 seconds in total. That keeps it inside the web proxy's 15 seconds unless the database is also slow to answer in other ways. Past a limit the answer is the same `503`, and the transaction that reached it revoked nothing; for the exceptions see [Revocations that cannot finish](../architecture/data-model.md#revocations-that-cannot-finish).
 - Multipart upload requests use it to wait up to 10 seconds for the upload session's advisory lock, then answer `503`. If PostgreSQL stops answering during that wait, the request can take 11 seconds to fail. A completion that already holds the lock is not limited.
 - Job events are published through a separate pool of two connections with fixed 250 ms limits. The workers share that code, so it is not built by the API's pool factory; in the API it takes the factory's cleaned URL.
+- With tracing on (`OTEL_EXPORTER_OTLP_ENDPOINT` set), each API replica can open **two more connections**, for the [trace lookup of agent renders](../contracts/job-trace-context.md#limits-of-the-lookup). Count them against `max_connections`. Their limits are fixed at 75 ms to connect and 100 ms per statement, and reaching one never fails a request.
 - `cleanup-upload-sessions.js` uses the same limits and exits nonzero when one is reached.
 - `statement_timeout` is sent as a connection startup parameter. PgBouncer rejects that unless its `ignore_startup_parameters` lists `statement_timeout`; with it ignored, only the API's own limit (the statement timeout plus 500 ms) applies.
 - The workers have their own limits and do not read these variables.

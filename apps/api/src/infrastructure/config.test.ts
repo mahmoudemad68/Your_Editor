@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { ConfigurationError, loadApiConfig } from "./config.js";
-import { createDatabasePool } from "./database-pool.js";
+import { createDatabasePool, createTelemetryPool } from "./database-pool.js";
 
 const databaseUrl = "postgresql://editagent:editagent-dev-password@postgres:5432/editagent";
 
@@ -83,6 +83,28 @@ test("the API pool is always bounded, and an unbounded setting stops startup", (
     () => loadApiConfig({ ...apiEnv, DATABASE_STATEMENT_TIMEOUT_MS: "0" }),
     /DATABASE_STATEMENT_TIMEOUT_MS must be a whole number of milliseconds from 100 through 60000/,
   );
+});
+
+test("the telemetry pool is small, short and never looser than the deployment", () => {
+  const url = `${databaseUrl}?statement_timeout=0&query_timeout=0&sslmode=no-verify`;
+  const config = loadApiConfig({ ...apiEnv, DATABASE_URL: url });
+  const pool = createTelemetryPool(config);
+  assert.equal(pool.options.max, 2);
+  assert.equal(pool.options.connectionTimeoutMillis, 75);
+  assert.equal(pool.options.statement_timeout, 100);
+  assert.equal(pool.options.query_timeout, 120);
+  // The same server, credentials and TLS mode as the pool for requests, and nothing is open yet.
+  assert.equal(pool.options.connectionString, createDatabasePool(config).options.connectionString);
+  assert.equal(pool.options.connectionString, `${databaseUrl}?sslmode=no-verify`);
+  assert.equal(pool.totalCount, 0);
+  const tighter = createTelemetryPool({
+    ...config,
+    databaseConnectTimeoutMs: 50,
+    databaseStatementTimeoutMs: 60,
+  }).options;
+  assert.equal(tighter.connectionTimeoutMillis, 50);
+  assert.equal(tighter.statement_timeout, 60);
+  assert.equal(tighter.query_timeout, 80);
 });
 
 test("a DATABASE_URL loses only the parameters that would replace a validated limit", () => {

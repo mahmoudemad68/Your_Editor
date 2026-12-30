@@ -121,8 +121,8 @@ export class RunToolGuard {
     return this.executor.executeWithIdentity(
       id,
       await this.admit(call, id, signal),
-      signal,
       this.grant.creativity,
+      signal,
     );
   }
   private async admit(

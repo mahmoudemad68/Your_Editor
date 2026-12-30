@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { instant, jobId, type JobQueue } from "@editagent/domain";
 import { cancelJob, PostgresJobRepository } from "@editagent/job-queue";
+import { currentTraceContext } from "@editagent/shared";
 import { RenderValidationV1Schema } from "@editagent/schemas";
 import {
   AgentError,
@@ -47,7 +48,11 @@ export class AuthenticatedTimelineRenderPort implements AgentRenderPort {
     try {
       const res = await fetch(this.origin + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: { ...(await this.headersForActor(actor)), "content-type": "application/json" },
+        headers: {
+          ...(await this.headersForActor(actor)),
+          ...currentTraceContext(),
+          "content-type": "application/json",
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: "error",
         signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),

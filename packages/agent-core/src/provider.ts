@@ -17,7 +17,12 @@ export type ProviderFailure =
   | "budget_exceeded"
   | "endpoint_denied";
 export class ProviderError extends Error {
-  constructor(readonly code: ProviderFailure) {
+  /** `receipt` is there when the provider answered and its usage could be checked, however useless
+   * the answer is. Without it nothing is known about what the call cost. */
+  constructor(
+    readonly code: ProviderFailure,
+    readonly receipt: ProviderReceipt | null = null,
+  ) {
     super(code);
     this.name = "ProviderError";
     this.stack = `ProviderError: ${code}`;

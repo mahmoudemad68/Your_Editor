@@ -183,6 +183,19 @@ jobs:
             dockerfile: infra/redis/Dockerfile
           - service: test-minio
             dockerfile: tests/integration/support/Minio.Dockerfile
+          # Upstream images of the opt-in observability profile: scanned, never published.
+          - service: prometheus
+            dockerfile: infra/observability/prometheus/Dockerfile
+            scan_only: "true"
+          - service: tempo
+            dockerfile: infra/observability/tempo/Dockerfile
+            scan_only: "true"
+          - service: grafana
+            dockerfile: infra/observability/grafana/Dockerfile
+            scan_only: "true"
+          - service: dcgm-exporter
+            dockerfile: infra/observability/dcgm-exporter/Dockerfile
+            scan_only: "true"
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -232,11 +245,11 @@ jobs:
         run: ./infra/scripts/supply-chain-scan-image.sh "${{ matrix.service }}" "editagent-${{ matrix.service }}:${GITHUB_SHA}"
 
       - name: Preserve scanned production image for main publication
-        if: needs.release-authorization.result == 'success' && needs.release-authorization.outputs.authorized == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.service != 'test-minio'
+        if: needs.release-authorization.result == 'success' && needs.release-authorization.outputs.authorized == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.service != 'test-minio' && matrix.scan_only != 'true'
         run: docker save "editagent-${{ matrix.service }}:${GITHUB_SHA}" | gzip > scanned-image.tar.gz
 
       - name: Upload scanned image
-        if: needs.release-authorization.result == 'success' && needs.release-authorization.outputs.authorized == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.service != 'test-minio'
+        if: needs.release-authorization.result == 'success' && needs.release-authorization.outputs.authorized == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.service != 'test-minio' && matrix.scan_only != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: scanned-image-${{ matrix.service }}

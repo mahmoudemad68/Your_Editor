@@ -1,10 +1,12 @@
 import {
   ConfigurationError,
   parseApiConfig,
+  parseTelemetryConfig,
   parseValidationPolicy,
   type ValidationPolicy,
   type ApiConfig,
   type EnvSource,
+  type TelemetryConfig,
 } from "@editagent/shared";
 
 export type { ApiConfig };
@@ -30,6 +32,11 @@ export function loadApiConfig(env: EnvSource = process.env): ApiRuntimeConfig {
     mediaInspectQueue: parseMediaInspectQueue(env),
     validationPolicy: parseValidationPolicy(env),
   };
+}
+
+/** Optional tracing and metrics. Everything stays off until an endpoint or a port is set. */
+export function loadTelemetryConfig(env: EnvSource = process.env): TelemetryConfig {
+  return parseTelemetryConfig("api", env);
 }
 
 function parseMediaInspectQueue(env: EnvSource): string {

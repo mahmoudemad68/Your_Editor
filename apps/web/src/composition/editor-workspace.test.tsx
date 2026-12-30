@@ -12,6 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { AgentPromptRequest } from "../contracts/agent-port";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, MediaJobApi } from "../job-contract";
 import { liveTransports } from "../live-transports-test-fixture";
@@ -19,7 +20,9 @@ import type { MediaLibraryApi } from "../media-library-contract";
 import type { ApiResult, ProjectApi } from "../project-contract";
 import { demoScenarioSummaries } from "../infrastructure/demo/scenarios";
 import { createDemoWorkspace } from "../infrastructure/demo/workspace";
+import { editorCopyFor } from "../presentation/editor/copy";
 import { DemoEditor } from "../presentation/editor/demo-editor";
+import { messagesFor } from "../presentation/i18n";
 import { DemoLinkProvider } from "../presentation/editor/demo-link";
 import { ManualEditor } from "../presentation/manual-editor";
 import { useEditorController } from "../presentation/editor/use-editor-controller";
@@ -1058,6 +1061,75 @@ test("demo assistant plan waits for approval, applies, highlights and undoes", a
     demo.dispose();
   }
 });
+
+for (const language of ["en", "ar"] as const)
+  test(`${language}: the assistant sends the platform and the length of its fields`, async () => {
+    const scenario = demoScenarioSummaries()[0]!,
+      demo = createDemoWorkspace(scenario.scenarioId, {
+        stepMs: 1,
+        storage: null,
+        mediaIndexedDB: new IDBFactory(),
+      }),
+      copy = messagesFor(language).liveRuns.target;
+    assert.ok(demo);
+    const asked: AgentPromptRequest[] = [],
+      agent = {
+        ...demo.agent,
+        startFromPrompt: (...args: Parameters<typeof demo.agent.startFromPrompt>) => {
+          asked.push(args[1]);
+          return demo.agent.startFromPrompt(...args);
+        },
+      };
+    try {
+      render(
+        <PreferencesProvider language={language}>
+          <WorkspaceProvider capabilities={{ ...demo, agent }}>
+            <DemoEditor scenario={scenario} />
+          </WorkspaceProvider>
+        </PreferencesProvider>,
+      );
+      fireEvent.click(
+        await screen.findByRole("tab", { name: editorCopyFor(language)("AI assistant") }),
+      );
+      const seconds = await screen.findByRole("textbox", { name: copy.seconds }),
+        send = () =>
+          fireEvent.click(
+            screen.getByRole("button", { name: editorCopyFor(language)("Plan edit") }),
+          );
+      await waitFor(() =>
+        assert.equal(
+          screen.getByRole<HTMLButtonElement>("button", {
+            name: editorCopyFor(language)("Plan edit"),
+          }).disabled,
+          false,
+        ),
+      );
+      // The fields start with the video that the sample instruction asks for.
+      const platform = screen.getByRole<HTMLSelectElement>("combobox", { name: copy.platform });
+      assert.deepEqual([platform.value, (seconds as HTMLInputElement).value], ["reels", "45"]);
+      fireEvent.change(seconds, { target: { value: "٦١" } });
+      fireEvent.change(platform, { target: { value: "tiktok" } });
+      send();
+      assert.equal(asked.length, 0);
+      assert.equal(document.activeElement, seconds);
+      // The instruction still says 45 seconds. It fills no empty field.
+      fireEvent.change(seconds, { target: { value: "" } });
+      send();
+      assert.equal(asked.length, 0);
+      assert.equal(screen.getByText(copy.secondsMissing).getAttribute("role"), "alert");
+      fireEvent.change(seconds, { target: { value: "٤٥" } });
+      send();
+      await waitFor(() => assert.equal(asked.length, 1));
+      assert.deepEqual(asked[0]!.brief, {
+        platform: "tiktok",
+        aspectRatio: "9:16",
+        durationSeconds: 45,
+      });
+    } finally {
+      cleanup();
+      demo.dispose();
+    }
+  });
 
 test("demo activity drawer lists the simulated render once it exists", async () => {
   const scenario = demoScenarioSummaries()[0]!;
