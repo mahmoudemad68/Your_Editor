@@ -1,6 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULT_FONT_IDS } from "@editagent/domain";
 import {
   BUNDLED_FONTS,
   MissingGlyphs,
@@ -9,23 +8,21 @@ import {
   readCoverage,
   type PlannedFont,
 } from "@editagent/font-core";
+import {
+  DRAWN_ROLES,
+  type DrawnRole,
+  FALLBACK_FONTS,
+  renderTexts,
+  roleFont,
+  textRuns,
+  type TimelinePlan,
+} from "@editagent/composition";
 import type { TextFace, TextFaces, TimelineInput, VerifiedFont } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
-import { DRAWN_ROLES, renderTexts, roleFont, type DrawnRole } from "../application/render-text.js";
-import { textRuns } from "../application/text-runs.js";
-import type { TimelinePlan } from "../application/timeline-mapping.js";
 
 /** Installed in the executor image. The browser finds it by its family name. */
 export const INSTALLED_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
 const INSTALLED = "installed";
-/** After the chosen font: Latin designs first, then the Arabic fallback of the registry. */
-const FALLBACK = [
-  "inter",
-  "montserrat",
-  "noto-sans-arabic",
-  "cairo",
-] as const satisfies readonly (typeof DEFAULT_FONT_IDS)[number][];
-
 /**
  * Checks every text of a render against its fonts, before a browser starts. Each character goes
  * to the first font that draws it: the chosen one, the default fonts, then the installed font.
@@ -78,7 +75,9 @@ export async function planTextFaces(
     );
     if (text.length === 0) continue;
     const chosen = roleFont(input, role);
-    const chain = new Set(chosen ? [chosen, ...FALLBACK, INSTALLED] : [INSTALLED, ...FALLBACK]);
+    const chain = new Set(
+      chosen ? [chosen, ...FALLBACK_FONTS, INSTALLED] : [INSTALLED, ...FALLBACK_FONTS],
+    );
     try {
       const planned = planFontFaces(text, await Promise.all([...chain].map(load)));
       for (const { fontId, unicodeRange } of planned)

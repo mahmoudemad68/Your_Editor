@@ -1,4 +1,4 @@
-import { compositionTiming } from "../application/timeline-mapping.js";
+import { compositionTiming } from "@editagent/composition";
 import { createServiceLogger, recordRenderDuration } from "@editagent/shared";
 import { isRenderOutputFailure, type JobEnvelope } from "@editagent/domain";
 import {

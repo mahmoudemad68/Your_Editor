@@ -117,6 +117,31 @@ Cuts retain touching half-open boundaries. Because the canonical domain has adja
 
 The component factory admits `solid-v1` (hex background) and `title-v1` (bounded literal Unicode text, colors and font size). Caption tracks use the registered caption layout with bounded color/font/direction fields. React renders text literally; no HTML injection, URL, CSS object, arbitrary font, executable module or unknown component is accepted. Missing/duplicate bindings and malformed text fail before Chromium starts. Renderer admission is 128 sources, 64 tracks, 2,048 clips, 128 component bindings, 1,000 UTF-16 code units per caption and 200 per title. These are worker resource budgets, not changes to project-domain limits.
 
+## In-browser preview
+
+US-418. `packages/composition` holds the only `TimelineV1` implementation: the timeline mapping, picture layout, text runs, the props builder and the React components. The render worker bundles it; `apps/web` runs it in `@remotion/player`, pinned to the same Remotion version. Both build their props with `timelineCompositionProps`, and both take the background, components and caption style from `editorPresentation` in the domain.
+
+The host supplies only the URLs of media and fonts. In a render, asset and font names resolve with `staticFile` against the private bundle server; nothing in a render payload can change that. In the browser, `MediaSourceProvider` maps each source id to a signed URL and each [registry font](font-registry.md) id to a signed font URL. `GET /projects/:projectId/media/:mediaId/preview` signs the links of a source only for a member of the project that owns it: the proxy of a video, or the validated original of a PNG or JPEG picture. The preview picks the link by the kind of the source and never takes a URL from a timeline. No upload route admits pictures yet (US-122).
+
+Signed URLs are credentials until they expire. The app never logs one or sends one to a server, and the preview reports a failed link without its URL. The browser itself can name the URL of a failed request in its console or network log, so a tool that collects those (error reporting, support bundles, test traces) must remove the query strings, or at least every credential value in them, before the output leaves the machine. The app has no such tool. Two test suites collect this output; [Signed URLs in browser evidence](../testing/README.md#signed-urls-in-browser-evidence) says where it may go.
+
+Both hosts seek to the same place, `sourceStartFrame`. It lies 20 µs after the start of a source frame, because a browser rounds a seek down to whole microseconds and would otherwise show the frame before. The proxy puts the frames of the original on its own 30 fps grid, so a paused preview that knows the constant rate of the original seeks to the middle of the proxy frame that holds the source frame of the render.
+
+The worker decides per character which font file draws it, from the glyphs in the file. A browser cannot read them, so `previewTextFaces` decides from the scripts that the registry lists for each font, with the same fallback order.
+
+The picture of a preview may differ from a render only in these ways:
+
+- It shows the 30 fps, 540p proxy instead of the original. During playback, or when the source has a variable or unknown rate or more than 30 fps, a frame can be one proxy frame away.
+- It is silent.
+- Text without a chosen font, and emoji, use the fonts installed on the viewer's computer when DejaVu Sans or Noto Color Emoji is missing.
+- A character that a chosen font lacks, although the registry lists its script, can come from another font. A render refuses text that no font can draw (`render_text_glyphs_missing`); the preview does not detect it.
+
+Three checks cover the match:
+
+- `preview-parity.test.ts` in the render worker compares the preview's props with the props of a validated render Job for the same timeline, in every profile. It also checks that every bundled font draws the same characters of English, Arabic and mixed text in both.
+- `tests/integration/preview-frame-identity.test.mjs` numbers every source frame. It requires the paused Player, in Chrome, and a render to show the same number around cuts and trims, at 30 and 25 fps and for a 25 fps source in a 30 fps timeline, and the same still picture. It also runs the capture and comparison of the graduation demo on a trimmed and split 25 fps source.
+- The graduation demo (`pnpm render:test --graduation-demo`) compares screenshots of the preview with the exported file at fixed frames. A screenshot counts only when the video is at the position that `sourceStartFrame` gives for the proxy, which is not the time in the original. The threshold is a mean RGB difference of 20 of 255 in the worst 10 × 10 tile of a 160 × 90 picture. It also checks that a trim saved in another tab reaches the preview within 2 seconds.
+
 ## Constrained asset resolution
 
 Issue #45 permits equivalent constrained storage access in place of browser-visible signed URLs. The coordinator resolves source IDs from the durable job's active project and requires uploaded, inspected, validated MediaAssets with matching kind, duration, content hash and validation hash. Storage keys must equal the canonical `projects/<project UUID>/media/sha256/<content hash>` identity. It does not accept URLs, presigned URLs, caller keys or filesystem paths. Authorized source bytes are streamed from configured private S3 into an exclusive scratch file, checked against exact SHA-256 and size, and exposed to the executor only as `<sha256>.<allowed extension>`. Total input bytes are capped at 512 MiB; the executor independently checks the staged identity, scope, regular-file status, realpath, size and hash before browser launch.
@@ -132,6 +157,18 @@ Production uses Remotion/renderer/bundler/native compositor 4.0.549 and React/Re
 The Technical Advisor, acting under the Owner's delegation, approved this exception to the project's practice of keeping dependency overrides within the parent package's declared range. Remotion renderer 4.0.549 pins `ws` to 8.23.0. The workspace and standalone rendering benchmark each override only this renderer's `ws` to 8.23.4, which includes the four fixes documented in the [8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) release notes. The override key matches only `@remotion/renderer@4.0.549` and stops applying without a warning when the renderer version changes (for example, a grouped Dependabot npm update to 4.0.550 would restore `ws` 8.23.0), and `pnpm audit` cannot flag the regression while the advisories are absent from its database. For every renderer bump, run `pnpm why ws -r` at the workspace root and `pnpm --ignore-workspace why ws` in `tools/benchmarks/rendering`, then update both override keys or remove both overrides if the new renderer resolves `ws` 8.23.4 or later on its own in both roots.
 
 The exact installed Remotion 4.0.549 `LICENSE.md` (unchanged in substance from 4.0.534 apart from two links, per QA FU-QF6a) grants free use to individuals, nonprofits, evaluation, and for-profit organizations with up to three employees; larger for-profit organizations need a Company License. The recorded individual Owner/project arrangement is eligible for implementation/evaluation. Reassess eligibility before commercial use if the legal entity changes. This is not an MIT license, and no paid Company License purchase is claimed.
+
+### Remotion licence record
+
+| Field            | Value                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Packages         | `remotion`, `@remotion/player`, `@remotion/renderer`, `@remotion/bundler` and the native compositor of the renderer |
+| Resolved version | 4.0.549 (`pnpm-lock.yaml`)                                                                                          |
+| Licence          | [LICENSE.md at v4.0.549](https://github.com/remotion-dev/remotion/blob/v4.0.549/LICENSE.md)                         |
+| Used for         | Server rendering in the render worker, and the editor's in-browser preview                                          |
+| Owner decision   | 2026-12-29: `packages/composition` and the Remotion Player in `apps/web` approved. Owner confirmed coverage         |
+
+`acknowledgeRemotionLicense` on the Player only hides Remotion's console notice. It relies on this record and grants nothing itself.
 
 The Linux x64/glibc native compositor is an explicit pinned optional dependency, and image construction verifies it is present. Browser and bundle acquisition happen at build time. Runtime images omit bundler/dev dependencies and unused global npm/corepack tools. No inference, Timeline editing, US-201/204/210 implementation, US-218 strategy, or follow-up Issues #43/#44 repair is included.
 

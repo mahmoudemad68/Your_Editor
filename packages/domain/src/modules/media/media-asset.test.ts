@@ -163,6 +163,29 @@ test("createUploaded records upload metadata without using the filename as a pat
   );
 });
 
+test("only a picture can have a picture MIME type, and an upload is still a video", () => {
+  const hash = "ab".repeat(32);
+  const upload = {
+    id: ASSET,
+    projectId: PROJECT,
+    createdAt: NOW,
+    displayFilename: "still.png",
+    mimeType: "video/mp4",
+    byteSize: 10,
+    contentSha256: hash,
+  };
+  const stored = MediaAsset.createUploaded(upload).toSnapshot();
+  for (const mimeType of ["image/png", "image/jpeg"]) {
+    assert.equal(MediaAsset.restore({ ...stored, kind: "image", mimeType }).mimeType, mimeType);
+    assert.throws(() => MediaAsset.restore({ ...stored, mimeType }), /MIME type/);
+    assert.throws(() => MediaAsset.createUploaded({ ...upload, mimeType }), /MIME type/);
+  }
+  assert.throws(
+    () => MediaAsset.restore({ ...stored, kind: "image", mimeType: "image/svg+xml" }),
+    /MIME type/,
+  );
+});
+
 test("DerivedAsset is not created as a MediaAsset kind", () => {
   const derived = DerivedAsset.create(
     derivedAssetId("018f6b6e-7c3a-7444-8d3e-9c0b1a2d3e4f"),

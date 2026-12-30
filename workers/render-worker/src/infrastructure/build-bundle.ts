@@ -69,6 +69,7 @@ async function main() {
       "font-core",
       "job-queue",
       "tool-sdk",
+      "composition",
     ])
       await runtime(path.join(repository, "packages", name, "dist"), "packages/" + name);
     for (const file of [
@@ -88,7 +89,14 @@ async function main() {
             type: "word-captions-v1",
             propsVersion: "1.0.0",
             implementationSha256: createHash("sha256")
-              .update(await readFile(path.join(__dirname, "../composition/word-captions.js")))
+              .update(
+                await readFile(
+                  path.join(
+                    repository,
+                    "packages/composition/dist/esm/composition/word-captions.js",
+                  ),
+                ),
+              )
               .digest("hex"),
           },
         ],

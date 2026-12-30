@@ -17,7 +17,7 @@ import {
   highlightSource,
   registerHighlightTools,
 } from "../../packages/tool-sdk/dist/index.js";
-import { mapTimeline } from "../../workers/render-worker/dist/application/timeline-mapping.js";
+import { mapTimeline } from "../../packages/composition/dist/index.js";
 
 const id = (n) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const [timelineId, project, asset, track, clip, owner] = [1, 2, 3, 4, 5, 6].map(id);

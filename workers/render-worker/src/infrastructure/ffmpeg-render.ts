@@ -7,8 +7,8 @@ import {
   buildCutRenderArgs,
   type CutSegment,
 } from "@editagent/media-core";
+import { mapTimeline } from "@editagent/composition";
 import type { TimelineInput, VerifiedAsset, RenderProgress } from "../application/ports.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
 import { renderEngine, UnsupportedRenderFeatureError } from "../application/strategy-selection.js";
 import { renderAudioMix } from "./audio-mix.js";
 import { outputTiming, profileEncoder } from "../application/render-profile.js";

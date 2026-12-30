@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { DEFAULT_CAPTION_STYLE, type FontRolesV1 } from "@editagent/domain";
 import { BUNDLED_FONTS, readBundledFont, type BundledFontId } from "@editagent/font-core";
 import { PermanentJobError } from "@editagent/job-queue";
+import { mapTimeline, projectFontIds, renderTexts } from "@editagent/composition";
 import type {
   IRenderFonts,
   ResolvedAsset,
@@ -15,8 +16,6 @@ import type {
   TimelineInput,
 } from "../application/ports.js";
 import { RenderOutputError } from "../application/render-output-error.js";
-import { projectFontIds, renderTexts } from "../application/render-text.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
 import { fitWorkspace } from "./asset-staging.js";
 import { parseRenderInput } from "./contract.js";
 import { startBundleServer } from "./local-bundle-server.js";

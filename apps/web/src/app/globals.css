@@ -316,6 +316,25 @@ body {
   overflow-wrap: anywhere;
 }
 
+/*
+ * The preview runs the render worker's composition, whose own page has no design system. This drops
+ * the inherited text styles and the preflight inside the picture; the composition's inline styles
+ * and the Player's own (unlayered) rules still win.
+ */
+@layer components {
+  .composition-canvas {
+    all: initial;
+    position: absolute;
+    inset: 0;
+    display: block;
+    direction: ltr;
+  }
+
+  .composition-canvas * {
+    all: revert;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-ui-fast: var(--duration-ui-instant);

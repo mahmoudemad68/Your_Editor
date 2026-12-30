@@ -1,21 +1,14 @@
 /** Rendering ports contain no browser, queue, SQL or object-storage SDK types. */
-import type {
-  LoudnessTarget,
-  RenderProfile,
-  TimelineSnapshot,
-  SourceSnapshot,
-} from "@editagent/domain";
-export interface FixtureInput {
-  readonly schemaVersion: 1;
-  readonly renderVersion: string;
-  readonly compositionId: "FixtureV1";
-  readonly width: number;
-  readonly height: number;
-  readonly frameRate: { numerator: number; denominator: number };
-  readonly durationInFrames: number;
-  readonly props: { title: string; background: string };
-  readonly correlationId: string;
-}
+import type { RenderProfile, SourceSnapshot } from "@editagent/domain";
+import type { RenderInput } from "@editagent/composition";
+export type {
+  ComponentBinding,
+  FixtureInput,
+  RenderInput,
+  TextFace,
+  TextFaces,
+  TimelineInput,
+} from "@editagent/composition";
 export interface RenderProgress {
   readonly renderedFrames: number;
   readonly encodedFrames: number;
@@ -59,35 +52,6 @@ export interface IFinishedRenders {
   keep(render: FinishedRender): Promise<void>;
 }
 
-export type ComponentBinding =
-  | { readonly componentId: string; readonly type: "solid-v1"; readonly props: { color: string } }
-  | {
-      readonly componentId: string;
-      readonly type: "title-v1";
-      readonly props: { color: string; text: string; background: string; fontSize: number };
-    };
-export interface TimelineInput {
-  readonly schemaVersion: 1;
-  readonly renderVersion: string;
-  readonly compositionId: "TimelineV1";
-  /** Absent only on jobs admitted before US-315; those keep their original output settings. */
-  readonly profile?: RenderProfile;
-  /** Platform loudness (US-314). Absent means that the mix keeps the levels of the timeline. */
-  readonly loudness?: LoudnessTarget;
-  readonly correlationId: string;
-  readonly props: {
-    timeline: TimelineSnapshot;
-    background: string;
-    captionStyle: {
-      color: string;
-      background: string;
-      fontSize: number;
-      direction: "auto" | "ltr" | "rtl";
-    };
-    components: ComponentBinding[];
-  };
-}
-export type RenderInput = FixtureInput | TimelineInput;
 /** Private fixed-operation recipe. Public callers never supply paths or executable filters. */
 export interface MediaEditInput {
   readonly schemaVersion: 1;
@@ -130,14 +94,6 @@ export interface IRenderFonts {
   resolve(projectId: string, fontIds: readonly string[]): Promise<ResolvedFont[]>;
   stage(fonts: readonly ResolvedFont[], work: string, signal: AbortSignal): Promise<void>;
 }
-/** One served font file and the characters that it draws. */
-export interface TextFace {
-  readonly name: string;
-  /** A CSS `unicode-range` value. */
-  readonly unicodeRange: string;
-}
-/** The faces of each kind of text, best first. A character outside them uses the installed fonts. */
-export type TextFaces = Readonly<Record<"captions" | "titles", readonly TextFace[]>>;
 export interface ResolvedAsset extends Omit<VerifiedAsset, "proxy"> {
   readonly objectKey: string;
   readonly proxy?: StagedFile & { readonly objectKey: string };
