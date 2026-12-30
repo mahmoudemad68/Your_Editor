@@ -101,8 +101,8 @@ compute a duration from the silence and the padding.
 
 #### Analysis pin
 
-`analysisSha256` is the SHA-256 of the canonical JSON of the whole stored analysis. It equals the
-hash that captions and agent runs use for the same document, but it has no size limit of its own: a
+`analysisSha256` is the SHA-256 of the canonical JSON of the stored analysis without its scenes, faces
+and objects, which no silence review uses. It equals the hash that captions and agent runs use for the same document, but it has no size limit of its own: a
 30 minute analysis is about 3 MB, and `contentHash` of the Tool SDK refuses more than 1 MiB. The
 schema of the analysis bounds the document. A request uses the pin that was
 [recorded when the analysis was written](media-analysis.md#recorded-document-hash).

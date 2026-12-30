@@ -237,27 +237,38 @@ and reader content hashes are regression-tested against merged PR #40.
 
 ## Recorded document hash
 
-Captions, silence reviews, music ducking and agent runs pin the SHA-256 of the canonical JSON of the
-whole stored document. That hash takes more than 100 ms for a 30 minute analysis, so it is computed once.
+Captions, silence reviews, music ducking and agent runs pin the evidence they use. The pin is the
+SHA-256 of the canonical JSON of the stored document in which `scenes`, `faces` and `objects` count as
+`not_available` (`analysisEvidence` in `packages/schemas`). None of those consumers reads these three
+sections, so a new faces result leaves every pin valid. A change to the source, the transcript, the
+sound, the metadata or the schema version ends it. One pin serves all consumers, because they pass it
+on to each other and timelines store it. Captions therefore also lose their pin when only the sound
+was analysed again, as before. A document without the three sections has the hash of the whole
+document. The agent context shows every section, so its `inputSha256` covers the whole document.
+
+The hash takes more than 100 ms for a 30 minute analysis, so it is computed once.
 `media_analyses` has two columns for it (migration `0033`):
 
-| Column                 | Content                                                 | Set by                                           |
-| ---------------------- | ------------------------------------------------------- | ------------------------------------------------ |
-| `document_sha256`      | the pin                                                 | the writer, in the statement that writes the row |
-| `document_text_sha256` | SHA-256 of `document::text`, the exact bytes of the pin | a trigger; a value from a client is ignored      |
+| Column                 | Content                                                 | Set by                                             |
+| ---------------------- | ------------------------------------------------------- | -------------------------------------------------- |
+| `document_sha256`      | the pin                                                 | the writer, in the transaction that writes the row |
+| `document_text_sha256` | SHA-256 of `document::text`, the exact bytes of the pin | a trigger; a value from a client is ignored        |
 
 - **Reading.** `storedAnalysis` of the Tool SDK hashes the text it received, which takes a few
   milliseconds, and uses the recorded pin only if that equals `document_text_sha256`. Otherwise it
   computes the pin from the document. A document that was changed without its hashes, even with the
   trigger disabled, therefore gets its own pin, and every edit that holds the old one is refused.
 - **Writing.** An unchanged document keeps its hashes; another `document_sha256` for it is refused
-  with SQLSTATE `23514`. A new document without a new hash clears both columns.
+  with SQLSTATE `23514`. A new document with the old hash clears both columns, because the trigger
+  cannot tell whether the writer meant it. A faces result does keep the hash, so the analysis store
+  records it again in the same transaction. A faces result also leaves an older document in its
+  schema version.
 - **Missing hashes.** Both columns are null for a row from before the migration and after a write by a
   worker of an earlier release. Such a row stays readable with the same pin. The media worker records
   the hash (`recordMissingHashes`), under the row lock and at most eight rows in each round.
 
 The document, its schema and `revision` are not affected, and the value of the pin is the same as before.
-The trigger does not check that a new `document_sha256` is the canonical hash of its document. That
+The trigger does not check that a new `document_sha256` is the pin of its document. That
 rests on the analysis store (`PostgresAnalysis`) being the only code that writes the column.
 
 ## Boundaries and known limitations

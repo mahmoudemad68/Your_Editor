@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { createUuidV7, Job, jobId, mediaAssetId, instant, type JobQueue } from "@editagent/domain";
 import { PostgresJobRepository, enqueueJob } from "@editagent/job-queue";
 import {
+  analysisEvidence,
   parseMediaAnalysis,
   migrateMediaAnalysisToV1_3,
   validateMediaAnalysisV1_3,
@@ -60,10 +61,34 @@ function currentVersion(document: unknown): MediaAnalysisV1_3 {
   const parsed = parseMediaAnalysis(document);
   return migrateMediaAnalysisToV1_3(parsed);
 }
+/**
+ * The stored document that a new section goes into. Faces are the same in every version, so they
+ * leave an older document in its version: a migration would change the pin of its other sections.
+ */
+const writable = (document: unknown, analyzers: readonly Analyzer[]): AnalysisDocument =>
+  analyzers.every((analyzer) => analyzer === "faces")
+    ? parseMediaAnalysis(document)
+    : currentVersion(document);
+/** The value of `document_sha256`: the pin of the sections that captions and silence edits use. */
+const evidenceHash = (document: unknown) => configurationHash(analysisEvidence(document));
 /** The values of `document` and `document_sha256`. The hash is taken from the JSON that is stored. */
 function hashed(document: AnalysisDocument): [string, string] {
   const json = JSON.stringify(document);
-  return [json, configurationHash(JSON.parse(json))];
+  return [json, evidenceHash(JSON.parse(json))];
+}
+/** Replaces the document, under the row lock of the caller. */
+async function replaceDocument(c: PoolClient, id: string, document: AnalysisDocument) {
+  const [json, hash] = hashed(document);
+  await c.query(
+    "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
+    [id, json, hash],
+  );
+  // The trigger takes an unchanged hash beside a changed document for a writer that gave none, and
+  // clears it. New faces do leave the hash as it is, so it is recorded again.
+  await c.query(
+    "UPDATE media_analyses SET document_sha256=$2 WHERE media_asset_id=$1 AND document_sha256 IS NULL",
+    [id, hash],
+  );
 }
 const newId = () => createUuidV7(Date.now(), randomBytes(10));
 async function bounded<T>(operation: Promise<T>, milliseconds = 2000): Promise<T> {
@@ -499,13 +524,10 @@ export class PostgresAnalysis implements AnalysisReader {
         "SELECT document FROM media_analyses WHERE media_asset_id=$1",
         [id],
       );
-      const pending = withSection(currentVersion(current.rows[0]!.document), analyzer, {
+      const pending = withSection(writable(current.rows[0]!.document, [analyzer]), analyzer, {
         status: "not_available",
       });
-      await c.query(
-        "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
-        [id, ...hashed(pending)],
-      );
+      await replaceDocument(c, id, pending);
       const next = await c.query<{ job_id: string }>(
         "SELECT job_id FROM analysis_tasks WHERE media_asset_id=$1 AND analyzer=$2 ORDER BY generation DESC LIMIT 1",
         [id, analyzer],
@@ -613,22 +635,16 @@ export class PostgresAnalysis implements AnalysisReader {
         stale.push(analyzer);
       }
     }
-    if (stale.length === 0) {
-      // Full hit: the document, its revision and every receipt stay as they are.
-      await c.query(
-        "UPDATE media_analyses SET reanalysis_requested_by=NULL WHERE media_asset_id=$1",
-        [id],
-      );
-      return 0;
-    }
-    let pending: AnalysisDocument = currentVersion(analysis.document);
+    await c.query(
+      "UPDATE media_analyses SET reanalysis_requested_by=NULL WHERE media_asset_id=$1",
+      [id],
+    );
+    // Full hit: the document, its revision and every receipt stay as they are.
+    if (stale.length === 0) return 0;
+    let pending = writable(analysis.document, stale);
     for (const analyzer of stale)
       pending = withSection(pending, analyzer, { status: "not_available" });
-    await c.query(
-      `UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1,reanalysis_requested_by=NULL
-      WHERE media_asset_id=$1`,
-      [id, ...hashed(pending)],
-    );
+    await replaceDocument(c, id, pending);
     return stale.length;
   }
 
@@ -655,7 +671,7 @@ export class PostgresAnalysis implements AnalysisReader {
         if (rows[0])
           await c.query("UPDATE media_analyses SET document_sha256=$2 WHERE media_asset_id=$1", [
             id,
-            configurationHash(rows[0].document),
+            evidenceHash(rows[0].document),
           ]);
         await c.query("COMMIT");
         recorded += rows.length;
@@ -822,16 +838,9 @@ export class PostgresAnalysis implements AnalysisReader {
       }
       await this.pool.query("UPDATE analysis_tasks SET published=true WHERE job_id=$1", [id]);
     }
-    // Captions, silence edits and agent runs pin the hash of the whole document, and they start as
-    // soon as speech and silence are ready. Faces landing after that would invalidate their evidence,
-    // so a finished section waits for a faces job in flight. Its deadline bounds the wait. Failures
-    // are shown at once: nothing can pin a section that has no result.
     const terminal = await this.pool.query<{ job_id: string }>(
       `SELECT t.job_id FROM analysis_tasks t JOIN jobs j ON j.id=t.job_id
-      WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') AND (t.analyzer='faces' OR j.status<>'Completed' OR NOT EXISTS(
-        SELECT 1 FROM analysis_tasks f JOIN jobs fj ON fj.id=f.job_id WHERE f.media_asset_id=t.media_asset_id
-        AND f.analyzer='faces' AND fj.status IN ('Queued','Retrying','Running')))
-      ORDER BY t.analyzer<>'faces',t.job_id LIMIT $1`,
+      WHERE NOT t.applied AND j.status IN ('Completed','Failed','Cancelled') ORDER BY t.job_id LIMIT $1`,
       [limit],
     );
     for (const { job_id: id } of terminal.rows) {
@@ -939,14 +948,11 @@ export class PostgresAnalysis implements AnalysisReader {
             };
         }
         const document = withSection(
-          currentVersion(t.document),
+          writable(t.document, [t.analyzer]),
           t.analyzer,
           section as AnalysisSection,
         );
-        await c.query(
-          "UPDATE media_analyses SET document=$2,document_sha256=$3,revision=revision+1 WHERE media_asset_id=$1",
-          [t.media_asset_id, ...hashed(document)],
-        );
+        await replaceDocument(c, t.media_asset_id, document);
       }
       await c.query("UPDATE analysis_tasks SET applied=true WHERE job_id=$1", [id]);
       await c.query("COMMIT");

@@ -1,4 +1,5 @@
 import { uuidV7 } from "@editagent/domain";
+import { analysisEvidence } from "@editagent/schemas";
 import { createHash } from "node:crypto";
 import Ajv2020, { type ValidateFunction, type ErrorObject } from "ajv/dist/2020.js";
 
@@ -108,14 +109,18 @@ function storedJson(value: unknown): string {
   throw new ToolError("invalid_json", "Expected finite canonical JSON");
 }
 /**
- * Pins one stored media analysis. It is the value `contentHash` gives, without its limits of 1 MiB
- * and 100,000 values, which an analysis passes after about ten minutes of video. The value is also
- * that of `configurationHash` in analysis-core, which this package may not import.
+ * The hash of a stored media analysis, or of a part of it. It is the value `contentHash` gives,
+ * without its limits of 1 MiB and 100,000 values, which an analysis passes after about ten minutes
+ * of video. The value is also that of `configurationHash` in analysis-core, which this package may
+ * not import. The pin of a document is `analysisEvidenceHash`.
  * Only for documents that our own workers wrote. Caller input keeps the limits of `contentHash`.
  */
 export function analysisDocumentHash(document: unknown): string {
   return createHash("sha256").update(storedJson(document)).digest("hex");
 }
+/** Pins the sections that captions, silence cuts, range removals and ducking take evidence from. */
+export const analysisEvidenceHash = (document: unknown): string =>
+  analysisDocumentHash(analysisEvidence(document));
 export function freeze<T>(v: T): T {
   if (v && typeof v === "object") {
     for (const c of Object.values(v)) freeze(c);

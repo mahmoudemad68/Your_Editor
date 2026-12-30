@@ -9,6 +9,7 @@ export * from "./creativity-policy.js";
 export {
   ToolError,
   analysisDocumentHash,
+  analysisEvidenceHash,
   contentHash,
   canonicalJson,
   jsonValue,

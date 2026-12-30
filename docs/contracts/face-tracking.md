@@ -23,7 +23,7 @@ Observations are sparse. A face that is missed for up to `max_gap_us` stays in i
 
 ## How it works
 
-1. **Input.** The verified proxy derivative, never the uploaded file. The media worker decoded and re-encoded the upload in its sandbox. The isolated analysis child streams the proxy from private storage and hashes it in full before a decoder sees a byte. It then decodes it with PyAV, restricted to one H.264 stream in an MP4 container, without other protocols, and hashes the bytes again. Pictures, frames and bytes are bounded, and a frame count that differs from the container's is refused.
+1. **Input.** The verified proxy derivative, never the uploaded file. The media worker decoded and re-encoded the upload in its sandbox. The isolated analysis child downloads the proxy once from private storage into a file without a name and checks its SHA-256 before a decoder sees a byte. PyAV then decodes that same open file, restricted to one H.264 stream in an MP4 container, without other protocols. Storage that answers differently later cannot change what is decoded. A proxy has at most 1 GiB. Pictures, frames and bytes are bounded, and a frame count that differs from the container's is refused.
 2. **Detection.** MediaPipe Face Detector with the BlazeFace full-range model, on sampled frames.
 3. **Tracking.** IoU matching in the style of ByteTrack. Confident detections are matched to all open tracks, then weak detections to tracks seen in the sample before. Weak detections never start a track. A second box on a face that is already followed is ignored, because a turned head is often reported twice.
 4. **Smoothing.** A centered, weighted mean of the box edges. It looks both ways in time, so it adds no lag.
@@ -59,24 +59,26 @@ Environment variables with the prefix `EDITAGENT_FACES_`, read by the media work
 
 `analysis.faces.v1` on the queue `media-analysis-v1-faces`, with the job, receipt, retry and reuse rules of the [other analyzers](transcription-analysis.md). A video without sound gets this one job. An asset without a proxy gets none, and its other sections are not affected.
 
-**Finished sections wait for a faces job in flight.** Captions, silence edits and agent runs pin the hash of the whole document. If faces were added after the transcript became visible, work started in between would lose its evidence. The transcript of a 10-minute video therefore appears up to about 45 s later. The deadline of the faces job bounds the wait, and a failed faces job releases it. Failed sections are shown at once.
+**Faces do not change the evidence pin.** Every section is shown as soon as its job ends. Captions, silence edits, ducking and agent runs pin the [sections they use](media-analysis.md#recorded-document-hash), and faces are not among them. Work that started while the faces job was running, or before a retry of it, keeps its evidence.
 
 A failure of the detector does not affect other sections. The section fails with one of the [fixed reasons](analysis-failure-reasons.md): a damaged proxy or one with unexpected properties is `invalid_input`, a missed deadline is `timeout`, and a missing or changed model or runtime is `analyzer_unavailable`.
 
-An asset that was analysed before US-207 keeps its document. The next analysis request for it adds the faces, which changes its hash. There is no backfill.
+An asset that was analysed before US-207 keeps its document. The next analysis request for it adds the faces and keeps its schema version and its pin. There is no backfill.
 
-Deploy the AI worker before or together with the media worker. An older AI worker does not consume the new queue, and sections would wait until the deadline.
+Deploy the AI worker before or together with the media worker. An older AI worker does not consume the new queue, and the faces would fail at the deadline.
+
+The proxy is staged in the directory of `EDITAGENT_ANALYSIS_SCRATCH`, or in the job workspace if that is not set. `compose.yaml` sets it to a volume, because `/tmp` of the container is smaller than the largest proxy. A full disk fails the attempt as `unavailable`, and the job is tried again.
 
 ## Model and runtime
 
 The build of the image fetches these files and checks their SHA-256. The worker checks them again when it starts and when a job loads them. Nothing is downloaded while a job runs. The pins are in `workers/ai-worker/src/editagent_ai_worker/infrastructure/face_model.py`; locally, run `pnpm faces:setup`.
 
-| Part      | Version                | License    | Notes                                                                                                                                                                                                                     |
-| --------- | ---------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BlazeFace | full range, float16, 1 | Apache-2.0 | `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite`, 1,083,786 bytes, SHA-256 `3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b` |
-| MediaPipe | 0.10.33                | Apache-2.0 | Later releases contain network code, and 1.x reports usage to Google. Do not upgrade without checking that. The wheel contains parts of OpenCV 4.10.0, which a software bill of materials does not list.                  |
-| absl-py   | 2.5.1                  | Apache-2.0 | The only other new Python package. OpenCV, Matplotlib and sounddevice are excluded; MediaPipe only needs them for drawing and audio.                                                                                      |
-| libglvnd  | 1.7.0-1+b2             | MIT        | Three dispatch libraries from Debian that MediaPipe links to, also on the CPU. They are not installed in the system. Needs glibc 2.38 and x86-64.                                                                         |
+| Part      | Version                | License    | Notes                                                                                                                                                                                                                                                                                                          |
+| --------- | ---------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| BlazeFace | full range, float16, 1 | Apache-2.0 | `https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite`, 1,083,786 bytes, SHA-256 `3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b`                                                                                      |
+| MediaPipe | 0.10.33                | Apache-2.0 | Later releases contain network code, and 1.x reports usage to Google. Do not upgrade without checking that. The wheel contains parts of OpenCV 4.10.0, which a software bill of materials does not list; see the [inventory](../operations/supply-chain-security.md#components-that-the-scanners-do-not-list). |
+| absl-py   | 2.5.1                  | Apache-2.0 | The only other new Python package. OpenCV, Matplotlib and sounddevice are excluded; MediaPipe only needs them for drawing and audio.                                                                                                                                                                           |
+| libglvnd  | 1.7.0-1+b2             | MIT        | Three dispatch libraries from Debian that MediaPipe links to, also on the CPU. They are not installed in the system. Needs glibc 2.38 and x86-64.                                                                                                                                                              |
 
 The model card excludes surveillance and the identification of people. This analyzer does neither.
 

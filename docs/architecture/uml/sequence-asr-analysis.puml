@@ -44,7 +44,7 @@ else acoustic
   Media -> PG : Record validated result; settle Job
 else faces
   Q --> AI : Reserve media-analysis-v1-faces Job
-  AI -> S3 : Stream and verify the proxy
+  AI -> S3 : Stage the proxy once and verify it
   AI -> Model : Detect faces on sampled frames
   Model --> AI : Boxes, tracked in the worker
   AI -> PG : Record validated result; settle Job
@@ -60,8 +60,8 @@ API --> Member : Versioned document
 note over Media, PG
   A failed analyzer leaves other sections available.
   Superseded, cancelled or expired results cannot
-  complete a section. Finished sections wait
-  for a faces Job in flight. Scenes and objects
+  complete a section. Faces do not change the
+  evidence pin. Scenes and objects
   are not_available today
   (docs/roadmap/phases/phase-2-perception-editing-core.md:156).
 end note

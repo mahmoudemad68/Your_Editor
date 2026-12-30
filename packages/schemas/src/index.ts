@@ -70,6 +70,7 @@ export {
   migrateMediaAnalysisV1ToV1_1,
   migrateMediaAnalysisToV1_2,
   migrateMediaAnalysisToV1_3,
+  analysisEvidence,
 } from "./media-analysis-versions.js";
 export {
   MediaAnalysisSchema,
