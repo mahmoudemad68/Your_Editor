@@ -5,13 +5,16 @@ pip-audit 2.10 emits an object with a dependencies array. Older examples emit
 a top-level array. Vulnerability objects do not include severity, so this
 script reads CVSS v3 and v4 vectors from OSV. Critical findings fail the gate.
 A finding with no severity, or a severity that cannot be scored, also fails.
-High findings are printed and do not fail by themselves.
+High findings are printed and do not fail by themselves. With --installed, a
+distribution in that directory that the report does not cover fails as well.
 """
 
+import argparse
+import importlib.metadata
 import json
 import math
 import os
-import sys
+import re
 import urllib.request
 
 from cvss4 import cvss_v4_score
@@ -200,7 +203,27 @@ def classify(report):
     return critical, high, other, unknown, unparseable
 
 
-def main(path, raw_status, reject_high=False):
+def not_audited(report, installed):
+    """Installed distributions without a result. pip-audit only warns about some."""
+
+    def normal(name):
+        return re.sub(r"[-_.]+", "-", name).lower()
+
+    present = {
+        (normal(item.metadata["Name"]), item.version)
+        for item in importlib.metadata.distributions(path=[installed])
+    }
+    if not present:
+        raise SystemExit("No installed Python distributions were found to audit.")
+    audited = {
+        (normal(item.get("name", "")), item.get("version"))
+        for item in load_dependencies(report)
+        if isinstance(item.get("vulns"), list)
+    }
+    return sorted(f"{name}=={version}" for name, version in present - audited)
+
+
+def main(path, raw_status, reject_high=False, installed=None):
     try:
         with open(path, encoding="utf-8") as handle:
             report = json.load(handle)
@@ -225,7 +248,12 @@ def main(path, raw_status, reject_high=False):
         print("Python vulnerabilities with no severity:")
         for item in unknown:
             print(f"- {item}")
-    if critical or unparseable or unknown or (reject_high and high):
+    missing = not_audited(report, installed) if installed else []
+    if missing:
+        print("Installed Python distributions that were not audited:")
+        for item in missing:
+            print(f"- {item}")
+    if critical or unparseable or unknown or missing or (reject_high and high):
         raise SystemExit(1)
     if raw_status not in (0, 1):
         raise SystemExit(f"pip-audit failed with status {raw_status}.")
@@ -238,10 +266,15 @@ def main(path, raw_status, reject_high=False):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4) or (
-        len(sys.argv) == 4 and sys.argv[3] != "--reject-high"
-    ):
-        raise SystemExit(
-            "usage: python_audit_report.py <report.json> <pip-audit-status> [--reject-high]"
-        )
-    main(sys.argv[1], int(sys.argv[2]), len(sys.argv) == 4)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("report")
+    parser.add_argument("pip_audit_status", type=int)
+    parser.add_argument("--reject-high", action="store_true")
+    parser.add_argument("--installed", metavar="SITE_PACKAGES")
+    arguments = parser.parse_args()
+    main(
+        arguments.report,
+        arguments.pip_audit_status,
+        arguments.reject_high,
+        arguments.installed,
+    )

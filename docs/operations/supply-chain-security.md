@@ -8,7 +8,7 @@ Dependency scans:
 
 - Gitleaks `8.30.1` over the git history, with `.gitleaks.toml`.
 - `pnpm audit` of the frozen lockfile. The JSON report is kept. Critical findings fail the dependency job. High findings are printed and kept.
-- `uv export --all-groups` plus `pip-audit` for `workers/ai-worker`, including the locked development group. `UV_NO_DEV`, `UV_NO_GROUP`, and `UV_NO_DEFAULT_GROUPS` are unset so they cannot drop that group. Severity comes from OSV CVSS v3 and CVSS v4.0 vectors. Critical findings fail the job. A finding with no severity, or a severity that cannot be scored, also fails. High findings are printed and the JSON report is kept.
+- `pip-audit` of what `uv` installs for `workers/ai-worker`. `uv sync --frozen --all-groups` installs the lockfile, with the development group, into a temporary environment, and the audit reads the distributions in it. It does not resolve anything, so packages that `exclude-dependencies` leaves out are neither installed nor audited. The step fails if the environment is empty or if an installed distribution has no audit result. `UV_NO_DEV`, `UV_NO_GROUP`, and `UV_NO_DEFAULT_GROUPS` are unset so they cannot drop that group. Severity comes from OSV CVSS v3 and CVSS v4.0 vectors. Critical findings fail the job. A finding with no severity, or a severity that cannot be scored, also fails. High findings are printed and the JSON report is kept.
 
 Images built from Dockerfiles that `compose.yaml` already references:
 
