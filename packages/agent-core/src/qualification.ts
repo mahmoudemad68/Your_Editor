@@ -6,7 +6,15 @@ import { AgentError } from "./contracts.js";
 export interface ControlledReplayPermit {
   readonly mode: "isolated-replay-v1";
 }
-const issued = new WeakSet<object>();
+/** The other in-process capability: the operator turned a planner on. It holds the hash of the one
+ * provider profile that its runs may use. `planner.ts` issues it. */
+export interface ConfiguredPlannerPermit {
+  readonly mode: "configured-planner-v1";
+  readonly profileSha256: string;
+}
+export type LoopPermit = ControlledReplayPermit | ConfiguredPlannerPermit;
+const replays = new WeakSet<object>(),
+  planners = new WeakSet<object>();
 export function createControlledReplayPermit(configuration: {
   nodeEnvironment: string | undefined;
   runtime: string | undefined;
@@ -19,9 +27,23 @@ export function createControlledReplayPermit(configuration: {
   )
     throw new AgentError("forbidden");
   const permit = Object.freeze({ mode: "isolated-replay-v1" as const });
-  issued.add(permit);
+  replays.add(permit);
   return permit;
 }
-export function assertControlledReplayPermit(permit: ControlledReplayPermit | undefined): void {
-  if (!permit || !issued.has(permit)) throw new AgentError("forbidden");
+export function assertControlledReplayPermit(
+  permit: LoopPermit | undefined,
+): asserts permit is ControlledReplayPermit {
+  if (!permit || !replays.has(permit)) throw new AgentError("forbidden");
+}
+/** Not exported by the package: only `planner.ts` calls it, with a profile that it built itself. */
+export function issueConfiguredPlannerPermit(profileSha256: string): ConfiguredPlannerPermit {
+  const permit = Object.freeze({ mode: "configured-planner-v1" as const, profileSha256 });
+  planners.add(permit);
+  return permit;
+}
+/** The profile that a configured planner is bound to, and null for an isolated replay. */
+export function loopPermitProfile(permit: LoopPermit | undefined): string | null {
+  if (permit && planners.has(permit)) return (permit as ConfiguredPlannerPermit).profileSha256;
+  assertControlledReplayPermit(permit);
+  return null;
 }

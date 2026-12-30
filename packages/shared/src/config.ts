@@ -14,6 +14,10 @@ export class ConfigurationError extends Error {
   }
 }
 
+/** A problem with the planner settings. Its message is fixed text and the names of variables, so a
+ * process may print it as it is. */
+export class PlannerConfigurationError extends ConfigurationError {}
+
 export interface ApiObjectStorageConfig {
   readonly endpoint: string;
   readonly publicEndpoint: string;
@@ -50,9 +54,28 @@ export interface WebConfig {
 export interface AgentWorkerConfig {
   readonly databaseUrl: string;
   readonly redisUrl: string;
-  readonly llmApiKey?: string;
-  readonly llmBaseUrl?: string;
-  readonly llmProvider?: string;
+  /** Absent unless the operator turned the planner on. */
+  readonly planner?: AgentWorkerPlannerConfig;
+}
+
+/** The models that a planner may use. Each one has a reviewed price, request shape and size in
+ * `packages/agent-core/src/planner.ts`, so a new entry does not compile without them. */
+export const PLANNER_MODELS = ["claude-sonnet-5-5"] as const;
+export type PlannerModel = (typeof PLANNER_MODELS)[number];
+
+/** The API and the agent worker need the same values: together they decide what a run is bound to. */
+export interface PlannerSettings {
+  readonly provider: "anthropic";
+  readonly model: PlannerModel;
+  /** The most that one run may reserve, with every retry of every call counted. */
+  readonly maxTokensPerRun: number;
+  readonly maxCostMicrosPerRun: number;
+}
+
+export interface AgentWorkerPlannerConfig extends PlannerSettings {
+  /** The path of the key. The key itself is never in the environment. */
+  readonly apiKeyFile: string;
+  readonly renderVersion: string;
 }
 
 export interface ObjectStorageConfig {
@@ -168,13 +191,6 @@ function optionalHttpUrl(name: string) {
       }
     },
     { error: `${name} must be an http:// or https:// URL when it is set.` },
-  );
-}
-
-function optionalProviderName(name: string) {
-  return optionalNonEmpty(name).refine(
-    (value) => value === undefined || /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value),
-    { error: `${name} must be a short provider id such as openai, ollama, or vllm.` },
   );
 }
 
@@ -372,35 +388,11 @@ const webSchema = z
   }));
 
 const agentSchema = z
-  .object({
-    DATABASE_URL: databaseUrl(),
-    REDIS_URL: redisUrl(),
-    LLM_API_KEY: optionalNonEmpty("LLM_API_KEY"),
-    LLM_BASE_URL: optionalHttpUrl("LLM_BASE_URL"),
-    LLM_PROVIDER: optionalProviderName("LLM_PROVIDER"),
-  })
-  .transform((env): AgentWorkerConfig => {
-    const config: {
-      databaseUrl: string;
-      redisUrl: string;
-      llmApiKey?: string;
-      llmBaseUrl?: string;
-      llmProvider?: string;
-    } = {
-      databaseUrl: env.DATABASE_URL,
-      redisUrl: env.REDIS_URL,
-    };
-    if (env.LLM_API_KEY !== undefined) {
-      config.llmApiKey = env.LLM_API_KEY;
-    }
-    if (env.LLM_BASE_URL !== undefined) {
-      config.llmBaseUrl = env.LLM_BASE_URL;
-    }
-    if (env.LLM_PROVIDER !== undefined) {
-      config.llmProvider = env.LLM_PROVIDER;
-    }
-    return config;
-  });
+  .object({ DATABASE_URL: databaseUrl(), REDIS_URL: redisUrl() })
+  .transform((env): AgentWorkerConfig => ({
+    databaseUrl: env.DATABASE_URL,
+    redisUrl: env.REDIS_URL,
+  }));
 
 const storageWorkerSchema = z
   .object({
@@ -437,7 +429,7 @@ const storageWorkerSchema = z
   }));
 
 /** Compose passes an unset variable as an empty string, so empty means unset here. */
-const telemetryValue = () =>
+const optionalValue = () =>
   z
     .string()
     .optional()
@@ -446,18 +438,88 @@ const telemetryValue = () =>
       return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
     });
 
+const PLANNER_VARIABLES = [
+  "EDITAGENT_PLANNER_MODEL",
+  "EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN",
+  "EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN",
+  "EDITAGENT_ANTHROPIC_API_KEY_FILE",
+] as const;
+
+function wholeNumber(name: string, minimum: number, maximum: number, fallback: number) {
+  return optionalValue()
+    .refine(
+      (value) =>
+        value === undefined ||
+        (/^[1-9][0-9]{0,8}$/.test(value) && Number(value) >= minimum && Number(value) <= maximum),
+      { error: `${name} must be a whole number from ${minimum} to ${maximum}.` },
+    )
+    .transform((value) => (value === undefined ? fallback : Number(value)));
+}
+
+/** No message repeats a value: somebody may put the key itself into one of these by mistake. The
+ * bounds are those of a stored run configuration. */
+const plannerSchema = z
+  .object({
+    EDITAGENT_PLANNER_PROVIDER: optionalValue().refine(
+      (value) => value === undefined || value === "anthropic",
+      { error: "EDITAGENT_PLANNER_PROVIDER must be anthropic, or unset for no planner." },
+    ),
+    EDITAGENT_PLANNER_MODEL: optionalValue()
+      .refine((value) => value === undefined || PLANNER_MODELS.some((model) => model === value), {
+        error: `EDITAGENT_PLANNER_MODEL must be one of: ${PLANNER_MODELS.join(", ")}.`,
+      })
+      .transform((value) => (value as PlannerModel | undefined) ?? PLANNER_MODELS[0]),
+    EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: wholeNumber(
+      "EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN",
+      1024,
+      2_000_000,
+      400_000,
+    ),
+    EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: wholeNumber(
+      "EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN",
+      1,
+      1_000_000,
+      750_000,
+    ),
+  })
+  .transform((env): PlannerSettings | undefined =>
+    env.EDITAGENT_PLANNER_PROVIDER === undefined
+      ? undefined
+      : {
+          provider: "anthropic",
+          model: env.EDITAGENT_PLANNER_MODEL,
+          maxTokensPerRun: env.EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN,
+          maxCostMicrosPerRun: env.EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN,
+        },
+  );
+
+const workerPlannerSchema = z.object({
+  EDITAGENT_ANTHROPIC_API_KEY_FILE: optionalValue()
+    .refine((value) => value !== undefined && value.length <= 4096 && value.startsWith("/"), {
+      error:
+        "EDITAGENT_ANTHROPIC_API_KEY_FILE must be the absolute path of the file that holds the key, not the key.",
+    })
+    .transform((value) => value!),
+  EDITAGENT_RENDER_VERSION: optionalValue()
+    .refine((value) => value !== undefined && /^[a-f0-9]{64}$/.test(value), {
+      error:
+        "EDITAGENT_RENDER_VERSION must be the render catalog SHA-256 that the API uses: a planner renders what it edits.",
+    })
+    .transform((value) => value!),
+});
+
 const telemetrySchema = z.object({
-  OTEL_SDK_DISABLED: telemetryValue(),
-  OTEL_SERVICE_NAME: telemetryValue().refine(
+  OTEL_SDK_DISABLED: optionalValue(),
+  OTEL_SERVICE_NAME: optionalValue().refine(
     (value) => value === undefined || /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value),
     { error: "OTEL_SERVICE_NAME must be a short service name." },
   ),
-  OTEL_EXPORTER_OTLP_ENDPOINT: telemetryValue().refine(isCollectorUrl, {
+  OTEL_EXPORTER_OTLP_ENDPOINT: optionalValue().refine(isCollectorUrl, {
     error:
       "OTEL_EXPORTER_OTLP_ENDPOINT must be an http:// or https:// base URL without credentials or a query.",
   }),
-  OTEL_EXPORTER_PROMETHEUS_HOST: telemetryValue(),
-  OTEL_EXPORTER_PROMETHEUS_PORT: telemetryValue().refine(
+  OTEL_EXPORTER_PROMETHEUS_HOST: optionalValue(),
+  OTEL_EXPORTER_PROMETHEUS_PORT: optionalValue().refine(
     (value) =>
       value === undefined ||
       (/^[0-9]{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535),
@@ -494,14 +556,19 @@ function splitList(value: string | undefined): readonly string[] {
     .filter((part) => part.length > 0);
 }
 
-function parseProcessEnv<T>(processName: string, schema: z.ZodType<T>, env: EnvSource): T {
+function parseProcessEnv<T>(
+  processName: string,
+  schema: z.ZodType<T>,
+  env: EnvSource,
+  Problem: typeof ConfigurationError = ConfigurationError,
+): T {
   const result = schema.safeParse(env);
   if (!result.success) {
     const lines = result.error.issues.map((issue) => {
       const field = issue.path.length > 0 ? issue.path.map(String).join(".") : "environment";
       return `- ${field}: ${issue.message}`;
     });
-    throw new ConfigurationError(
+    throw new Problem(
       processName,
       `${processName} configuration error. Fix the environment and restart.\n${lines.join("\n")}`,
     );
@@ -518,7 +585,39 @@ export function parseWebConfig(env: EnvSource): WebConfig {
 }
 
 export function parseAgentWorkerConfig(env: EnvSource): AgentWorkerConfig {
-  return parseProcessEnv("Agent worker", agentSchema, env);
+  const base = parseProcessEnv("Agent worker", agentSchema, env),
+    planner = parsePlannerSettings("Agent worker", env);
+  if (planner === undefined) return base;
+  const files = parseProcessEnv(
+    "Agent worker",
+    workerPlannerSchema,
+    env,
+    PlannerConfigurationError,
+  );
+  return {
+    ...base,
+    planner: {
+      ...planner,
+      apiKeyFile: files.EDITAGENT_ANTHROPIC_API_KEY_FILE,
+      renderVersion: files.EDITAGENT_RENDER_VERSION,
+    },
+  };
+}
+
+/** The planner, or undefined when nothing asks for one. A setting without the provider is half of a
+ * configuration, so it is refused: the operator expects a planner that would not be there. */
+export function parsePlannerSettings(
+  processName: string,
+  env: EnvSource,
+): PlannerSettings | undefined {
+  const settings = parseProcessEnv(processName, plannerSchema, env, PlannerConfigurationError),
+    alone = PLANNER_VARIABLES.filter((name) => env[name]?.trim());
+  if (settings === undefined && alone.length > 0)
+    throw new PlannerConfigurationError(
+      processName,
+      `${processName} configuration error. ${alone.join(", ")} set without EDITAGENT_PLANNER_PROVIDER.`,
+    );
+  return settings;
 }
 
 export function parseMediaWorkerConfig(env: EnvSource): StorageWorkerConfig {

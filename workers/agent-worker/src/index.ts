@@ -1,4 +1,10 @@
-import { PostgresAgentRuns, consumeAgentRuns } from "@editagent/agent-core";
+import {
+  PostgresAgentRuns,
+  configuredPlanner,
+  consumeAgentRuns,
+  plannerModel,
+  readPlannerKey,
+} from "@editagent/agent-core";
 import { BullMqJobQueue, observePostgresPool, postgresAndRedisReady } from "@editagent/job-queue";
 import {
   createServiceLogger,
@@ -9,14 +15,24 @@ import {
   WORKER_HEALTH_PORT,
 } from "@editagent/shared";
 import { Pool } from "pg";
+import { consumeControlledWorker } from "./controlled.js";
 import {
   agentStartupMessage,
   loadAgentWorkerConfig,
   loadTelemetryConfig,
 } from "./infrastructure/config.js";
+import { QueueTimelineRenderPort } from "./render-queue-port.js";
 
 export async function main(): Promise<void> {
   const config = loadAgentWorkerConfig();
+  // Before anything connects or consumes: with an unreadable key the worker does not start. The key
+  // stays in this closure and goes nowhere but into the header of a request to the provider.
+  const enabled = config.planner && {
+    planner: configuredPlanner(config.planner),
+    key: readPlannerKey(config.planner.apiKeyFile),
+    renderVersion: config.planner.renderVersion,
+    component: `${config.planner.provider}:${config.planner.model}`,
+  };
   await startTelemetry(loadTelemetryConfig());
   const logger = createServiceLogger("agent-worker");
   const pool = new Pool({
@@ -24,7 +40,8 @@ export async function main(): Promise<void> {
     // The least that AGENT_RUN_CONCURRENCY needs; see checkedRunConcurrency.
     max: 10,
     connectionTimeoutMillis: 1000,
-    query_timeout: 2000,
+    // A planner reads whole transcripts and timelines.
+    query_timeout: enabled ? 5000 : 2000,
   });
   observePostgresPool(pool, () =>
     logger.error({ errorCode: "postgres_connection_lost" }, "postgres.pool.disconnected"),
@@ -42,10 +59,24 @@ export async function main(): Promise<void> {
       }
     },
   });
-  const consuming = consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, () => {
+  const onError = () => {
     recordError("agent.consumer", { code: "agent_consumer_failed" });
     logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed");
-  });
+  };
+  const consuming = enabled
+    ? consumeControlledWorker(
+        {
+          pool,
+          queue,
+          modelForRun: async () => plannerModel(enabled.planner, () => enabled.key),
+          render: new QueueTimelineRenderPort(pool, queue, enabled.renderVersion),
+          permit: enabled.planner.permit,
+          logger,
+        },
+        stop.signal,
+        onError,
+      )
+    : consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, onError);
   let closing = false;
   const close = async () => {
     if (closing) return;
@@ -63,7 +94,7 @@ export async function main(): Promise<void> {
   process.once("SIGINT", () => {
     void close();
   });
-  logger.info({ driver: "infrastructure-v1", planner: "not_configured" }, "service.started");
+  logger.info({ component: enabled?.component ?? "planner:not_configured" }, "service.started");
 }
 if (require.main === module)
   void main().catch((error: unknown) => {

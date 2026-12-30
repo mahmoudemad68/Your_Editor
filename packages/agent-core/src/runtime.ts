@@ -17,8 +17,8 @@ import {
 } from "./contracts.js";
 import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
 
-/** No model, prompt, scripted plan, tool input or executable module is accepted
- * by the production admission API. Later planning stories supply their own driver. */
+/** Drives every run of a worker without a planner, and the runs that ask for none. No model, prompt,
+ * scripted plan, tool input or executable module is accepted by the production admission API. */
 export async function runInfrastructure(
   runs: PostgresAgentRuns,
   id: string,
@@ -184,8 +184,8 @@ export async function consumeAgentRuns(
 ): Promise<void> {
   return consumeRuns(runs, queue, signal, onError, runInfrastructure);
 }
-/** Separate trusted qualification composition. Production main never selects
- * this consumer and no admission payload chooses a driver. */
+/** The composition with a permit: an isolated qualification, or a worker whose operator turned a
+ * planner on. No admission payload chooses a driver. */
 export async function consumeControlledAgentRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
@@ -194,7 +194,7 @@ export async function consumeControlledAgentRuns(
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
   concurrency?: number,
 ): Promise<void> {
-  runs.requireControlledReplay();
+  runs.loopProfile();
   return consumeRuns(runs, queue, signal, onError, driver, concurrency);
 }
 /** Observational: a failed read costs one sample and never the run. */

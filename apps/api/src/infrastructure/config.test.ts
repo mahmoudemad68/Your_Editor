@@ -142,3 +142,39 @@ test("render catalog identity is optional and strictly operator configured", () 
     ConfigurationError,
   );
 });
+
+test("the API reads the planner that the agent worker has, and never where its key is", () => {
+  assert.equal("planner" in loadApiConfig(apiEnv), false);
+  // Compose passes an unset variable as an empty string.
+  assert.equal("planner" in loadApiConfig({ ...apiEnv, EDITAGENT_PLANNER_PROVIDER: "" }), false);
+  const key = "/run/secrets/anthropic_api_key",
+    config = loadApiConfig({
+      ...apiEnv,
+      EDITAGENT_PLANNER_PROVIDER: "anthropic",
+      EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: "200000",
+      EDITAGENT_ANTHROPIC_API_KEY_FILE: key,
+    });
+  assert.deepEqual(config.planner, {
+    provider: "anthropic",
+    model: "claude-sonnet-5-5",
+    maxTokensPerRun: 200_000,
+    maxCostMicrosPerRun: 750_000,
+  });
+  assert.equal(JSON.stringify(config).includes(key), false);
+  for (const change of [
+    { EDITAGENT_PLANNER_PROVIDER: "openai-compatible" },
+    { EDITAGENT_PLANNER_PROVIDER: undefined },
+    { EDITAGENT_PLANNER_MODEL: "claude-sonnet-5-6" },
+    { EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: "0" },
+  ])
+    assert.throws(
+      () =>
+        loadApiConfig({
+          ...apiEnv,
+          EDITAGENT_PLANNER_PROVIDER: "anthropic",
+          EDITAGENT_PLANNER_MODEL: "claude-sonnet-5-5",
+          ...change,
+        }),
+      ConfigurationError,
+    );
+});

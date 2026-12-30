@@ -1,5 +1,5 @@
 import { PostgresInspectionJobs } from "./infrastructure/postgres-inspection-jobs.js";
-import { PostgresAgentRuns } from "@editagent/agent-core";
+import { PostgresAgentRuns, configuredPlanner } from "@editagent/agent-core";
 import { PostgresAnalysis } from "@editagent/analysis-core";
 import { RedisJobEventPublisher, RedisJobEventSubscriber } from "@editagent/job-queue";
 import { PostgresUploadSessionRepository } from "./infrastructure/postgres-upload-sessions.js";
@@ -149,6 +149,7 @@ export async function bootstrap(): Promise<void> {
     },
     config.renderVersion,
   );
+  const planner = config.planner && configuredPlanner(config.planner);
   // Without tracing there is no trace to join, and nothing opens these connections.
   const telemetryPool = telemetry.tracesUrl === undefined ? undefined : createTelemetryPool(config);
   const app = await createApiApplication({
@@ -168,7 +169,7 @@ export async function bootstrap(): Promise<void> {
       createUuidV7(Date.now(), randomBytes(10)),
     ),
     timelineVersions: new TimelineVersions(projects, new PostgresTimelineVersions(pool), clock),
-    agentRuns: new PostgresAgentRuns(pool),
+    agentRuns: new PostgresAgentRuns(pool, planner?.permit, planner),
     ...(telemetryPool && { renderTraces: new PostgresRenderTraces(telemetryPool) }),
     editor,
     timelineExports: new TimelineExports(projects, editor, renders, objects, (key, ttl) =>

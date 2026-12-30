@@ -1,11 +1,13 @@
 import {
   ConfigurationError,
   parseApiConfig,
+  parsePlannerSettings,
   parseTelemetryConfig,
   parseValidationPolicy,
   type ValidationPolicy,
   type ApiConfig,
   type EnvSource,
+  type PlannerSettings,
   type TelemetryConfig,
 } from "@editagent/shared";
 
@@ -16,6 +18,8 @@ export interface ApiRuntimeConfig extends ApiConfig {
   readonly renderVersion?: string;
   readonly mediaInspectQueue: string;
   readonly validationPolicy: ValidationPolicy;
+  /** The planner that the agent worker has. The API never gets the key of the provider. */
+  readonly planner?: PlannerSettings;
 }
 
 /** Process boundary for API configuration. Reads the environment once. */
@@ -26,7 +30,9 @@ export function loadApiConfig(env: EnvSource = process.env): ApiRuntimeConfig {
       "API",
       "EDITAGENT_RENDER_VERSION must be a render catalog SHA-256.",
     );
+  const planner = parsePlannerSettings("API", env);
   return {
+    ...(planner ? { planner } : {}),
     ...(renderVersion ? { renderVersion } : {}),
     ...parseApiConfig(env),
     mediaInspectQueue: parseMediaInspectQueue(env),

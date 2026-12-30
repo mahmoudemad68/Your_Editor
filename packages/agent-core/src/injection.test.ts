@@ -213,7 +213,7 @@ function world(
   const deadline = Date.now() + 60_000;
   // Only what the loop calls. A missing method is a TypeError, which fails the test.
   const runs = {
-    requireControlledReplay() {},
+    loopProfile: () => null,
     claim: async () => ({ id: run }),
     renew: async () => undefined,
     phaseDeadline: async () => deadline,

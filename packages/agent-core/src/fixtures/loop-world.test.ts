@@ -229,6 +229,8 @@ export interface Options {
   };
   /** Synthetic prices per million tokens. They are part of the profile that a run is bound to. */
   readonly prices?: { readonly input: number; readonly output: number };
+  /** The profile that the permit of a configured planner names. By default this is a replay. */
+  readonly plannerProfile?: string;
   /** Access to the project ended. */
   readonly accessLost?: boolean;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
@@ -445,7 +447,7 @@ export function world(options: Options = {}, saved = persisted()) {
   });
   // Only what the loop calls. A missing method is a TypeError, which fails the test.
   const runs = {
-    requireControlledReplay() {},
+    loopProfile: () => options.plannerProfile ?? null,
     claim: async () => ({ id: run }),
     // Cancellation reaches the worker through the lease, as in the ledger.
     renew: async () => {

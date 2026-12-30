@@ -28,7 +28,8 @@ export interface ProviderTransportPolicy {
   /** Trusted composition only. Never construct this object from API/model input. */
   readonly endpoint: string;
   readonly allowedOrigins: readonly string[];
-  /** Explicit trusted DNS address set. Resolution is pinned to an approved IP. */
+  /** Explicit trusted DNS address set: addresses, or subnets such as "192.0.2.0/24" that the owner of
+   * the endpoint publishes. Resolution is pinned to an approved IP. */
   readonly allowedAddresses: readonly string[];
   readonly secret: () => string;
   readonly timeoutMs: number;
@@ -36,6 +37,12 @@ export interface ProviderTransportPolicy {
   readonly minIntervalMs: number;
   readonly maxResponseBytes: number;
   readonly openAiOutputLimitField?: "max_tokens" | "max_completion_tokens";
+  /** Request fields that only some Claude models accept. `between_tools` turns thinking off, so all of
+   * the output limit is left for the answer. */
+  readonly anthropic?: {
+    readonly thinking: "between_tools";
+    readonly effort: "low" | "medium" | "high";
+  };
 }
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 const linkLocal = new BlockList();
@@ -57,6 +64,30 @@ function approvedAddress(value: string): string {
   if (linkLocal.check(address, isIP(address) === 4 ? "ipv4" : "ipv6"))
     throw new ProviderError("endpoint_denied");
   return address;
+}
+/** Nobody publishes a wider subnet than these for one endpoint, so a wider one is a mistake. */
+const widestPrefix = { ipv4: 16, ipv6: 32 } as const;
+/** The approved entries in one spelling and in order, and the check of an address against them. */
+function approvedAddresses(values: readonly string[]) {
+  const list = new BlockList(),
+    entries = values.map((value) => {
+      const [network, prefix, ...rest] = value.split("/"),
+        address = approvedAddress(network!),
+        family = isIP(address) === 4 ? "ipv4" : "ipv6";
+      if (prefix === undefined) {
+        list.addAddress(address, family);
+        return address;
+      }
+      const bits = /^[1-9][0-9]{0,2}$/.test(prefix) ? Number(prefix) : 0;
+      if (rest.length || bits < widestPrefix[family] || bits > (family === "ipv4" ? 32 : 128))
+        throw new ProviderError("endpoint_denied");
+      list.addSubnet(address, bits, family);
+      return `${address}/${bits}`;
+    });
+  return {
+    entries: [...new Set(entries)].sort(),
+    has: (address: string) => list.check(address, isIP(address) === 4 ? "ipv4" : "ipv6"),
+  };
 }
 const object = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new ProviderError("invalid_response");
@@ -87,8 +118,10 @@ export abstract class HttpLanguageModel implements LanguageModel {
   readonly capabilities: ProviderCapabilities;
   private readonly endpoint: URL;
   private readonly policy: ProviderTransportPolicy;
+  private readonly approved: (address: string) => boolean;
   private readonly transportProfileSha256: string;
   protected readonly outputLimitField: "max_tokens" | "max_completion_tokens";
+  protected readonly anthropic: ProviderTransportPolicy["anthropic"];
   private nextAt = 0;
   protected constructor(
     c: ProviderCapabilities,
@@ -100,7 +133,7 @@ export abstract class HttpLanguageModel implements LanguageModel {
       const u = new URL(p.endpoint);
       const hostname = u.hostname.replace(/^\[|\]$/g, "");
       if (isIP(hostname)) approvedAddress(hostname);
-      const addresses = [...new Set(p.allowedAddresses.map(approvedAddress))].sort();
+      const { entries: addresses, has } = approvedAddresses(p.allowedAddresses);
       if (
         !p.allowedOrigins.includes(u.origin) ||
         u.username ||
@@ -128,16 +161,23 @@ export abstract class HttpLanguageModel implements LanguageModel {
         typeof p.secret !== "function" ||
         (p.openAiOutputLimitField !== undefined &&
           (c.provider !== "openai-compatible" ||
-            !["max_tokens", "max_completion_tokens"].includes(p.openAiOutputLimitField)))
+            !["max_tokens", "max_completion_tokens"].includes(p.openAiOutputLimitField))) ||
+        (p.anthropic !== undefined &&
+          (c.provider !== "anthropic" ||
+            p.anthropic.thinking !== "between_tools" ||
+            !["low", "medium", "high"].includes(p.anthropic.effort)))
       )
         throw new Error();
+      this.approved = has;
       this.endpoint = u;
       this.outputLimitField = p.openAiOutputLimitField ?? "max_completion_tokens";
       this.policy = Object.freeze({
         ...p,
         allowedOrigins: Object.freeze([...p.allowedOrigins]),
         allowedAddresses: Object.freeze(addresses),
+        ...(p.anthropic ? { anthropic: Object.freeze({ ...p.anthropic }) } : {}),
       });
+      this.anthropic = this.policy.anthropic;
       this.transportProfileSha256 = contentHash({
         endpoint: u.href,
         allowedOrigins: [...p.allowedOrigins].sort(),
@@ -147,6 +187,7 @@ export abstract class HttpLanguageModel implements LanguageModel {
         minIntervalMs: p.minIntervalMs,
         maxResponseBytes: p.maxResponseBytes,
         outputLimitField: c.provider === "openai-compatible" ? this.outputLimitField : null,
+        ...(p.anthropic ? { anthropic: p.anthropic } : {}),
       });
     } catch {
       throw new ProviderError("endpoint_denied");
@@ -173,7 +214,6 @@ export abstract class HttpLanguageModel implements LanguageModel {
   protected abstract decode(
     mode: ProviderMode,
     data: Envelope,
-    request: ModelRequest,
   ): Pick<ModelReply, "text" | "calls" | "structured">;
   protected abstract path(): string;
   protected abstract headers(secret: string): Record<string, string>;
@@ -274,7 +314,7 @@ export abstract class HttpLanguageModel implements LanguageModel {
         try {
           // Throws at a byte that is no UTF-8.
           new TextDecoder("utf-8", { fatal: true }).decode(response.body);
-          decoded = this.decode(mode, object(jsonValue(data)), r);
+          decoded = this.decode(mode, object(jsonValue(data)));
         } catch (e) {
           throw e instanceof ProviderError ? e : new ProviderError("invalid_response");
         }
@@ -309,10 +349,7 @@ export abstract class HttpLanguageModel implements LanguageModel {
       const canonical = approvedAddress(address);
       return { address: canonical, family: isIP(canonical) };
     });
-    if (
-      !addresses.length ||
-      addresses.some((a) => !this.policy.allowedAddresses.includes(a.address))
-    )
+    if (!addresses.length || addresses.some((a) => !this.approved(a.address)))
       throw new ProviderError("endpoint_denied");
     const secret = this.policy.secret();
     if (!secret || secret.length > 4096 || /[\r\n]/.test(secret))
@@ -535,16 +572,22 @@ export class AnthropicProvider extends HttpLanguageModel {
       max_tokens: r.maxOutputTokens,
       system: systems.join("\n"),
       messages,
+      // Current models refuse a forced tool, so a reply without the one call is an invalid one.
       ...(mode === "tools"
         ? {
             tools: r.tools!.map((t) => ({ name: t.name, input_schema: t.inputSchema })),
-            tool_choice: { type: "any", disable_parallel_tool_use: true },
+            tool_choice: { type: "auto", disable_parallel_tool_use: true },
           }
         : {}),
-      ...(mode === "structured"
+      ...(this.anthropic ? { thinking: { type: this.anthropic.thinking } } : {}),
+      ...(this.anthropic || mode === "structured"
         ? {
-            tools: [{ name: r.format!.name, input_schema: r.format!.schema }],
-            tool_choice: { type: "tool", name: r.format!.name, disable_parallel_tool_use: true },
+            output_config: {
+              ...(this.anthropic ? { effort: this.anthropic.effort } : {}),
+              ...(mode === "structured"
+                ? { format: { type: "json_schema", schema: claudeOutputSchema(r.format!.schema) } }
+                : {}),
+            },
           }
         : {}),
     };
@@ -557,22 +600,28 @@ export class AnthropicProvider extends HttpLanguageModel {
     )
       throw new ProviderError("invalid_response");
     const u = data.usage === undefined ? {} : object(data.usage);
-    const input =
-      u.input_tokens === undefined
-        ? undefined
-        : usageCount(u.input_tokens) +
-          usageCount(u.cache_read_input_tokens ?? 0) +
-          usageCount(u.cache_creation_input_tokens ?? 0);
+    if (u.input_tokens === undefined)
+      return {
+        usage: this.tokenUsage(undefined, u.output_tokens, "native_input_and_cache_sum"),
+        requestId: data.id === undefined ? null : text(data.id, 128),
+      };
+    const read = usageCount(u.cache_read_input_tokens ?? 0),
+      written = usageCount(u.cache_creation_input_tokens ?? 0),
+      input = usageCount(u.input_tokens) + read + written;
     return {
-      usage: this.tokenUsage(input, u.output_tokens, "native_input_and_cache_sum"),
+      usage: {
+        ...this.tokenUsage(input, u.output_tokens, "native_input_and_cache_sum"),
+        ...(read ? { cacheReadInputTokens: read } : {}),
+        ...(written ? { cacheWriteInputTokens: written } : {}),
+      },
       requestId: data.id === undefined ? null : text(data.id, 128),
     };
   }
-  protected decode(mode: ProviderMode, data: Envelope, request: ModelRequest) {
+  protected decode(mode: ProviderMode, data: Envelope) {
     if (data.stop_reason === "refusal") throw new ProviderError("refused");
     if (["max_tokens", "model_context_window_exceeded"].includes(String(data.stop_reason)))
       throw new ProviderError("truncated");
-    if (!["end_turn", "tool_use"].includes(String(data.stop_reason)))
+    if (data.stop_reason !== (mode === "tools" ? "tool_use" : "end_turn"))
       throw new ProviderError("invalid_response");
     const texts: string[] = [],
       calls: ModelToolCall[] = [];
@@ -585,23 +634,60 @@ export class AnthropicProvider extends HttpLanguageModel {
           name: text(block.name, 64),
           arguments: jsonValue(block.input),
         });
-      else throw new ProviderError("unsupported_mode");
+      // Reasoning is no part of the answer. It is neither read nor kept.
+      else if (block.type !== "thinking" && block.type !== "redacted_thinking")
+        throw new ProviderError("unsupported_mode");
     }
-    if (
-      (mode === "tools" || mode === "structured") &&
-      (!calls.length || data.stop_reason !== "tool_use")
-    )
-      throw new ProviderError("invalid_response");
-    if (mode !== "tools" && mode !== "structured" && calls.length)
-      throw new ProviderError("invalid_response");
-    if (mode === "structured" && (calls.length !== 1 || calls[0]!.name !== request.format!.name))
-      throw new ProviderError("invalid_response");
+    if ((mode === "tools") !== calls.length > 0) throw new ProviderError("invalid_response");
     return {
       text: mode === "structured" ? null : texts.join(""),
-      calls: mode === "structured" ? [] : calls,
-      structured: mode === "structured" ? calls[0]!.arguments : null,
+      calls,
+      structured: mode === "structured" ? parsedJson(texts.join("")) : null,
     };
   }
+}
+const described = [
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+] as const;
+/** The schema in the subset that structured outputs accept
+ * (https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules). What the
+ * API cannot enforce becomes part of the description, or is left out when it is a pattern. The caller
+ * parses every reply with the full schema in any case. */
+export function claudeOutputSchema(
+  schema: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const nested = (v: unknown) => claudeOutputSchema(v as Record<string, unknown>),
+    each = (v: unknown) =>
+      Object.fromEntries(Object.entries(v as object).map(([name, value]) => [name, nested(value)])),
+    limits = described
+      // A whole number carries the safe range of JavaScript, which tells a model nothing.
+      .filter((k) => schema[k] !== undefined && Math.abs(Number(schema[k])) !== 2 ** 53 - 1)
+      .map((k) => `${k} ${String(schema[k])}`),
+    description = [schema.description, limits.length ? `Limits: ${limits.join(", ")}.` : undefined]
+      .filter((part) => part !== undefined)
+      .join(" "),
+    branches = schema.anyOf ?? schema.oneOf;
+  return {
+    ...(description ? { description } : {}),
+    ...Object.fromEntries(
+      ["type", "enum", "const", "required", "$ref"].flatMap((k) =>
+        schema[k] === undefined ? [] : [[k, schema[k]]],
+      ),
+    ),
+    ...(schema.properties === undefined ? {} : { properties: each(schema.properties) }),
+    ...(schema.type === "object" ? { additionalProperties: false } : {}),
+    ...(schema.items === undefined ? {} : { items: nested(schema.items) }),
+    ...(branches === undefined ? {} : { anyOf: (branches as unknown[]).map(nested) }),
+    ...(schema.$defs === undefined ? {} : { $defs: each(schema.$defs) }),
+  };
 }
 export function configuredHttpProvider(
   configuration: { capabilities: ProviderCapabilities; transport: ProviderTransportPolicy },

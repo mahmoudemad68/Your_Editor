@@ -15,4 +15,13 @@ export * from "./highlights.js";
 export * from "./short-form.js";
 export * from "./revision.js";
 export * from "./loop.js";
-export * from "./qualification.js";
+export {
+  assertControlledReplayPermit,
+  createControlledReplayPermit,
+  loopPermitProfile,
+  type ConfiguredPlannerPermit,
+  type ControlledReplayPermit,
+  type LoopPermit,
+} from "./qualification.js";
+export * from "./planner.js";
+export * from "./planner-key.js";

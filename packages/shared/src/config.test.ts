@@ -5,6 +5,7 @@ import {
   parseAgentWorkerConfig,
   parseApiConfig,
   parseMediaWorkerConfig,
+  parsePlannerSettings,
   parseRenderWorkerConfig,
   parseWebConfig,
 } from "./config.js";
@@ -218,29 +219,91 @@ test("Agent worker config fails when DATABASE_URL or REDIS_URL is missing or inv
   );
 });
 
-test("Agent worker config allows an omitted provider secret and rejects an empty one", () => {
-  const config = parseAgentWorkerConfig({ DATABASE_URL: databaseUrl, REDIS_URL: redisUrl });
-  assert.equal(config.databaseUrl, databaseUrl);
-  assert.equal(config.redisUrl, redisUrl);
-  assert.equal(config.llmApiKey, undefined);
-  assertConfigError(
-    () =>
-      parseAgentWorkerConfig({ DATABASE_URL: databaseUrl, REDIS_URL: redisUrl, LLM_API_KEY: "  " }),
-    "LLM_API_KEY",
+const plannerEnv = {
+  DATABASE_URL: databaseUrl,
+  REDIS_URL: redisUrl,
+  EDITAGENT_PLANNER_PROVIDER: "anthropic",
+  EDITAGENT_ANTHROPIC_API_KEY_FILE: "/run/secrets/anthropic_api_key",
+  EDITAGENT_RENDER_VERSION: "a".repeat(64),
+};
+
+test("Agent worker config has no planner unless the operator names a provider", () => {
+  // Compose passes an unset variable as an empty string.
+  const empty = Object.fromEntries(
+    Object.keys(plannerEnv)
+      .filter((name) => name.startsWith("EDITAGENT_"))
+      .map((name) => [name, ""]),
   );
+  for (const more of [{}, empty])
+    assert.deepEqual(
+      parseAgentWorkerConfig({ DATABASE_URL: databaseUrl, REDIS_URL: redisUrl, ...more }),
+      { databaseUrl, redisUrl },
+    );
 });
 
-test("Agent worker config keeps optional provider settings when they are valid", () => {
-  const config = parseAgentWorkerConfig({
-    DATABASE_URL: databaseUrl,
-    REDIS_URL: redisUrl,
-    LLM_API_KEY: "dev-placeholder",
-    LLM_BASE_URL: "http://ollama:11434",
-    LLM_PROVIDER: "ollama",
+test("a planner gets the default model and conservative limits, and both services read the same ones", () => {
+  const settings = {
+    provider: "anthropic",
+    model: "claude-sonnet-5-5",
+    maxTokensPerRun: 400_000,
+    maxCostMicrosPerRun: 750_000,
+  };
+  assert.deepEqual(parseAgentWorkerConfig(plannerEnv).planner, {
+    ...settings,
+    apiKeyFile: "/run/secrets/anthropic_api_key",
+    renderVersion: "a".repeat(64),
   });
-  assert.equal(config.llmApiKey, "dev-placeholder");
-  assert.equal(config.llmBaseUrl, "http://ollama:11434");
-  assert.equal(config.llmProvider, "ollama");
+  // The API has no key, and does not need one.
+  assert.deepEqual(parsePlannerSettings("API", { EDITAGENT_PLANNER_PROVIDER: "anthropic" }), {
+    ...settings,
+  });
+  const limits = parseAgentWorkerConfig({
+    ...plannerEnv,
+    EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: "2000000",
+    EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: "1",
+  }).planner!;
+  assert.deepEqual([limits.maxTokensPerRun, limits.maxCostMicrosPerRun], [2_000_000, 1]);
+});
+
+test("an invalid or partial planner configuration is refused, and no message repeats a value", () => {
+  const misplaced = "sk-ant-placeholder-that-is-no-key";
+  for (const [change, field] of [
+    [{ EDITAGENT_PLANNER_PROVIDER: "openai-compatible" }, "EDITAGENT_PLANNER_PROVIDER"],
+    [{ EDITAGENT_PLANNER_PROVIDER: "Anthropic" }, "EDITAGENT_PLANNER_PROVIDER"],
+    [{ EDITAGENT_PLANNER_PROVIDER: misplaced }, "EDITAGENT_PLANNER_PROVIDER"],
+    // Half of a configuration: nothing names the provider.
+    [{ EDITAGENT_PLANNER_PROVIDER: "" }, "EDITAGENT_ANTHROPIC_API_KEY_FILE"],
+    [{ EDITAGENT_PLANNER_MODEL: "claude-opus-5-5" }, "EDITAGENT_PLANNER_MODEL"],
+    [{ EDITAGENT_PLANNER_MODEL: "claude-sonnet-5-5-20260101" }, "EDITAGENT_PLANNER_MODEL"],
+    [{ EDITAGENT_PLANNER_MODEL: misplaced }, "EDITAGENT_PLANNER_MODEL"],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: undefined }, "EDITAGENT_ANTHROPIC_API_KEY_FILE"],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: "relative/key" }, "EDITAGENT_ANTHROPIC_API_KEY_FILE"],
+    [{ EDITAGENT_ANTHROPIC_API_KEY_FILE: misplaced }, "EDITAGENT_ANTHROPIC_API_KEY_FILE"],
+    [{ EDITAGENT_RENDER_VERSION: "" }, "EDITAGENT_RENDER_VERSION"],
+    [{ EDITAGENT_RENDER_VERSION: "../catalog" }, "EDITAGENT_RENDER_VERSION"],
+    ...["0", "1023", "2000001", "1e5", "-5", "4.5", misplaced].map(
+      (value) =>
+        [
+          { EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN: value },
+          "EDITAGENT_PLANNER_MAX_TOKENS_PER_RUN",
+        ] as const,
+    ),
+    ...["0", "1000001", "0.5", "$1"].map(
+      (value) =>
+        [
+          { EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN: value },
+          "EDITAGENT_PLANNER_MAX_COST_MICROS_PER_RUN",
+        ] as const,
+    ),
+  ] as const)
+    assert.throws(
+      () => parseAgentWorkerConfig({ ...plannerEnv, ...change }),
+      (error: unknown) =>
+        error instanceof ConfigurationError &&
+        error.message.includes(field) &&
+        !error.message.includes(misplaced),
+      JSON.stringify(change),
+    );
 });
 
 test("Media and render worker config fail when object storage settings are missing", () => {

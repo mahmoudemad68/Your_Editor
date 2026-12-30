@@ -72,6 +72,10 @@ export const ProviderReceiptV1Schema = z.strictObject({
     ]),
     inputTokens: count.nullable(),
     outputTokens: count.nullable(),
+    /** Parts of `inputTokens` that the provider read from or wrote to its cache. Only when it reports
+     * some: this application asks for no caching. */
+    cacheReadInputTokens: count.optional(),
+    cacheWriteInputTokens: count.optional(),
     actualCostMicros: z.null(),
     tokenAccounting: z.enum([
       "provider_reported_total",
@@ -261,7 +265,8 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
   runtime: z.strictObject({
     driver: z.literal("controlled-loop-v1"),
-    planner: z.literal("replay_only"),
+    /** `configured` is a run of the provider that the operator turned on. */
+    planner: z.enum(["replay_only", "configured"]),
   }),
   planning: z.strictObject({
     schemaVersion: z.literal("1.0.0"),
@@ -823,6 +828,8 @@ export const editPlanJsonSchema = z.toJSONSchema(EditPlanV1Schema);
 export const editPlanV1_2JsonSchema = z.toJSONSchema(EditPlanV1_2Schema);
 export const LoopConfigurationV1Schema = z.strictObject({
   schemaVersion: z.literal("1.0.0"),
+  /** Written by the admission of a server whose planner is configured, and by nothing else. */
+  planner: z.literal("configured").optional(),
   creator: z.strictObject({
     request: z.string().min(1).max(4096),
     preferences: z.string().max(4096),

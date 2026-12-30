@@ -2968,7 +2968,7 @@ export interface operations {
                     /** @enum {string} */
                     driver: "controlled-loop-v1";
                     /** @enum {string} */
-                    planner: "replay_only";
+                    planner: "replay_only" | "configured";
                   };
                   planning: {
                     /** @enum {string} */
@@ -3230,7 +3230,7 @@ export interface operations {
                   /** @enum {string} */
                   driver: "controlled-loop-v1";
                   /** @enum {string} */
-                  planner: "replay_only";
+                  planner: "replay_only" | "configured";
                 };
                 planning: {
                   /** @enum {string} */
@@ -3514,7 +3514,7 @@ export interface operations {
                   /** @enum {string} */
                   driver: "controlled-loop-v1";
                   /** @enum {string} */
-                  planner: "replay_only";
+                  planner: "replay_only" | "configured";
                 };
                 planning: {
                   /** @enum {string} */
@@ -3770,7 +3770,7 @@ export interface operations {
                   /** @enum {string} */
                   driver: "controlled-loop-v1";
                   /** @enum {string} */
-                  planner: "replay_only";
+                  planner: "replay_only" | "configured";
                 };
                 planning: {
                   /** @enum {string} */
@@ -4100,7 +4100,7 @@ export interface operations {
                     /** @enum {string} */
                     driver: "controlled-loop-v1";
                     /** @enum {string} */
-                    planner: "replay_only";
+                    planner: "replay_only" | "configured";
                   };
                   planning: {
                     /** @enum {string} */
@@ -4458,6 +4458,8 @@ export interface operations {
                               | "unavailable";
                             inputTokens: number | null;
                             outputTokens: number | null;
+                            cacheReadInputTokens?: number;
+                            cacheWriteInputTokens?: number;
                             /** @enum {string|null} */
                             actualCostMicros: null;
                             /** @enum {string} */
@@ -4730,7 +4732,7 @@ export interface operations {
                     /** @enum {string} */
                     driver: "controlled-loop-v1";
                     /** @enum {string} */
-                    planner: "replay_only";
+                    planner: "replay_only" | "configured";
                   };
                   planning: {
                     /** @enum {string} */
@@ -5088,6 +5090,8 @@ export interface operations {
                               | "unavailable";
                             inputTokens: number | null;
                             outputTokens: number | null;
+                            cacheReadInputTokens?: number;
+                            cacheWriteInputTokens?: number;
                             /** @enum {string|null} */
                             actualCostMicros: null;
                             /** @enum {string} */

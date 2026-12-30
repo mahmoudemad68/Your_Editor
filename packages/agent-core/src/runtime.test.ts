@@ -42,7 +42,7 @@ function ledger(max = 10) {
   const pendingIds = async () => [...admitted.keys()].filter(open);
   const runs = {
     pool,
-    requireControlledReplay() {},
+    loopProfile: () => null,
     unheldIds: async () =>
       (await pendingIds()).filter((key) => jobs.get(key)?.status !== "Running"),
     deliverableIds: async () =>

@@ -153,15 +153,19 @@ export interface ControlledLoopDependencies {
   /** How long the run waits for its render, apart from the deadline of the other phases. */
   renderBudgetMs?: number;
 }
-/** Only the separate non-production composition may call this driver. The
- * production consumer still invokes runInfrastructure with no escape hatch. */
+/** Only a composition with a permit may call this driver. A controlled replay takes offline models and
+ * nothing else, and a configured planner only the one profile that its permit names. */
 export async function runControlledAgentLoop(
   deps: ControlledLoopDependencies,
   id: string,
   outer: AbortSignal,
 ): Promise<void> {
-  deps.runs.requireControlledReplay();
-  if (!["synthetic_replay", "offline_http_fixture"].includes(deps.model.capabilities.evidence))
+  const configured = deps.runs.loopProfile();
+  if (
+    configured === null
+      ? !["synthetic_replay", "offline_http_fixture"].includes(deps.model.capabilities.evidence)
+      : configured !== contentHash(deps.model.capabilities)
+  )
     throw new AgentError("forbidden");
   const { runs } = deps,
     lease = await runs.claim(id);

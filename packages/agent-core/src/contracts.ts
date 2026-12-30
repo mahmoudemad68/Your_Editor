@@ -82,7 +82,7 @@ export interface AgentRunView {
   source: { timelineId: string; stateSha256: string } | null;
   runtime:
     | { driver: "infrastructure-v1"; planner: "not_configured" }
-    | { driver: "controlled-loop-v1"; planner: "replay_only" };
+    | { driver: "controlled-loop-v1"; planner: "replay_only" | "configured" };
   planning?: {
     schemaVersion: "1.0.0";
     stopReason: PlanningStop | null;

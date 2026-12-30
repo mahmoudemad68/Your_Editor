@@ -2,18 +2,24 @@ export const productName = "EditAgent";
 
 export {
   ConfigurationError,
+  PLANNER_MODELS,
+  PlannerConfigurationError,
   parseAgentWorkerConfig,
   parseApiConfig,
   parseMediaWorkerConfig,
+  parsePlannerSettings,
   parseRenderWorkerConfig,
   parseTelemetryConfig,
   parseWebConfig,
 } from "./config.js";
 export type {
   AgentWorkerConfig,
+  AgentWorkerPlannerConfig,
   ApiConfig,
   EnvSource,
   ObjectStorageConfig,
+  PlannerModel,
+  PlannerSettings,
   StorageWorkerConfig,
   TelemetryConfig,
   WebConfig,
