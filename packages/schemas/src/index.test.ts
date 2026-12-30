@@ -6,7 +6,9 @@ import {
   mediaTimeSchema,
   platformPresets,
   RunProblemSchema,
+  RunRefusalSchema,
   runProblem,
+  shortFormReadingSchema,
   workerHealthSchema,
 } from "./index.js";
 
@@ -86,4 +88,35 @@ test("a refused run is a problem that states the cap of the platform", () => {
   });
   assert.ok(RunProblemSchema.safeParse(unknown).success);
   assert.equal(unknown.type, "urn:editagent:problem:platform-unsupported");
+  for (const [platform, requestedDurationUs] of [
+    [null, null],
+    ["tiktok", "45000000"],
+  ] as const) {
+    const refusal = {
+        code: "target_required",
+        platform,
+        requestedDurationUs,
+        maximumDurationUs: null,
+      } as const,
+      open = runProblem(RunRefusalSchema.parse(refusal));
+    assert.ok(RunProblemSchema.safeParse(open).success);
+    assert.deepEqual([open.type, open.status], ["urn:editagent:problem:target-required", 422]);
+  }
+});
+
+test("with a target a reading has room for its platform and its length only", () => {
+  const target = { platform: "tiktok", durationUs: "45000000" },
+    reading = { platform: "tiktok", durationSeconds: 45, captions: true, framing: "fill" };
+  for (const [change, bound, open] of [
+    [{}, true, true],
+    [{ durationSeconds: 44 }, false, true],
+    [{ durationSeconds: null }, false, true],
+    [{ platform: "reels" }, false, true],
+    [{ platform: null }, false, true],
+    [{ note: "x" }, false, false],
+  ] as const) {
+    const value = { ...reading, ...change };
+    assert.equal(shortFormReadingSchema(platformPresets, target).safeParse(value).success, bound);
+    assert.equal(shortFormReadingSchema(platformPresets).safeParse(value).success, open);
+  }
 });

@@ -368,7 +368,8 @@ and the safe-zone guides of the editor from the same file.
    When the reading leads to another ratio than the project remembers, the model gets a
    [warning](creative-memory.md#deviations) and reads the request once more. The first plan stays only
    when the request shows that [the second reading alone is wrong](creative-memory.md#when-the-second-reading-gives-no-plan).
-   Every plan has to keep to [what the request states](#what-the-request-states).
+   Every plan has to keep to [what the request states](#what-the-request-states), and a request that
+   leaves its length open is refused before this step.
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
@@ -459,31 +460,68 @@ call is a tool attempt of its own, with its own receipt and undo.
 
 ### What the request states
 
-A model reads the request, and a reading is no proof of what the creator wrote. The configuration has
-no field for the platform or the length, only the text of the request and the preferences. Trusted
-code therefore looks for both in that text itself, with a closed grammar for English and Arabic
-(`packages/agent-core/src/short-form-intent.ts`). It gives each value one of three states:
+A model reads the request, and a reading is no proof of what the creator wrote. The surest statement
+is the [target](agent-runs.md) of the run: `targetPlatform` and `targetDurationUs`, which the creator
+sets in fields. The configuration then has them as `shortForm.target`, and so has the frozen context.
 
-| State      | When                                                                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| `explicit` | The request states one value in a known form: "a 61-second TikTok", "Make a one-minute Reel", "ريلز مدته ٤٥ ثانية" |
-| `none`     | Only for the length: a request that the grammar recognizes and that has no word for a time, a length or a number   |
-| `unknown`  | Everything else: two values, a range, a limit such as "up to 60 seconds", an unclear unit, another language        |
+**With a target**, the text is not searched for a platform or a length:
+
+- The preset of the platform is checked before the first reading. A length above its cap is refused
+  with `duration_above_cap`, and no model call is paid for.
+- The message to the model has the two values apart from the text of the creator, and the reply format
+  has room for no others. A reply that leaves them is an invalid reply, like one with a wrong shape,
+  and gets the same one repair. Nothing is replaced or clamped.
+- Every plan is compared with the target before it is accepted: the only one, the one after a warning,
+  the first one that stays after a failed warning, and a stored plan of a resumed run. A stored
+  reading or plan that differs was changed, so the run stops with `PLAN_INVALID`.
+
+**Without a target**, trusted code looks for both values in the text of the request and the
+preferences, with a closed grammar for English and Arabic
+(`packages/agent-core/src/short-form-intent.ts`). It reads every sentence, and it gives each value one
+of these states:
+
+| State      | When                                                                                                                                                                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `explicit` | The request states one value in a known form: "a 61-second TikTok", "The finished video must be exactly 61 seconds long", "ريلز مدته ٤٥ ثانية", "يجب أن يكون الفيديو النهائي ٦١ ثانية" |
+| `unclear`  | Only for the length: the text has one, and not one value in a known form. Two values, a range, a limit such as "up to 60 seconds", a number without a unit, "as long as possible"      |
+| `none`     | Only for the length: a request that the grammar recognizes and that has no word for a time, a length or a number                                                                       |
+| `unknown`  | Everything else, such as "a short TikTok" or another language                                                                                                                          |
+
+A time that belongs to something else is not the length of the video: "a 5-second intro", "from my
+2-hour podcast", "the first 10 seconds", "about the 3-second rule". The list of these forms is closed.
+A time in any other place is `unclear`, so a form that nobody has thought of asks the creator instead
+of guessing. The grammar is no understanding of language. A creator who wants a certain length sets
+the fields.
 
 The result depends on the text and the presets alone, so a restarted run gets the same.
 
+- An `unclear` length ends the run with `target_required` before the first reading, with or without a
+  remembered style, and also a run whose plan is stored already.
 - A platform and a length that are both `explicit` are compared with the preset after the first valid
   reading. A length above the cap is refused as below, whatever the model read.
 - No plan is accepted that leaves an `explicit` value, with or without a warning, and also not a stored
-  plan of a resumed run. A length above the cap is refused with the cap. Any other difference is a
-  misread request and stops the run with `PLAN_INVALID`.
+  plan of a resumed run. A length above the cap is refused with the cap. Any other difference means
+  that the text was misread, and the run ends with `target_required`. It is not made shorter or longer.
 - `unknown` proves nothing. The reading of the model then counts, but it is never a reason to keep a
   first plan after a refusal.
 
+#### Quotations
+
+What stands in a complete quotation is a subject or a title: `Make a TikTok about the quote "Make a
+61-second TikTok"` asks for no length. The grammar leaves out what is between `"…"`, `'…'`, `“…”`,
+`„…“`, `‘…’`, `«…»` and `‹…›` (`packages/agent-core/src/quotations.ts`). Only this copy loses it: the
+stored request, its hashes and the text that the model reads keep every character.
+
+- An apostrophe, as in "don't", "customers'" or "'90s", and the sign for inches are no quotation marks.
+  A mark after a backslash is a character of its quotation.
+- An opening mark without its closing one hides nothing. When it is not certain that a mark is a
+  quotation, the text stays visible.
+- A quotation in the place of the value, such as `a "61-second" TikTok`, is `unclear`.
+
 ### Refusals
 
-An unsupported platform or a duration above the cap stops the run with
-`CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
+An unsupported platform, a duration above the cap or a length that the text leaves open stops the run
+with `CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
 reason, and `GET .../agent-runs/{runId}` returns it in `planning.refusal` as an RFC 9457
 problem that states the cap:
 
@@ -501,7 +539,14 @@ problem that states the cap:
 ```
 
 An unsupported platform has the type `urn:editagent:problem:platform-unsupported` and no
-cap. The response itself is 200: the platform and the duration are known only after the
+cap.
+
+`target_required`, with the type `urn:editagent:problem:target-required`, says that the text does not
+settle the video, so the creator has to set `targetPlatform` and `targetDurationUs`. Its `platform` and
+`requestedDurationUs` are the values that the text does state, or null, and it has no cap. A client that
+checks `code` against a closed list has to know this value before a worker that writes it is deployed.
+
+The response itself is 200: the platform and the duration are known only after the
 worker has read the request. The web app shows its own English or Arabic text from the
 fields, not `detail`. The worker logs the same facts as `agent.short_form.refused`.
 

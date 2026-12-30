@@ -177,6 +177,17 @@ export const RunRefusalSchema = z.discriminatedUnion("code", [
     requestedDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
     maximumDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
   }),
+  /** The text does not settle the platform and the length, so the creator has to set both of them in the
+   * fields of the request. The two values are the ones that the text does state. */
+  z.strictObject({
+    code: z.literal("target_required"),
+    platform: platformPresetId.nullable(),
+    requestedDurationUs: z
+      .string()
+      .regex(/^[1-9][0-9]{0,9}$/)
+      .nullable(),
+    maximumDurationUs: z.null(),
+  }),
   z.strictObject({ code: z.literal("revision_refused"), reason: revisionRefusalReason }),
 ]);
 export type RunRefusal = z.infer<typeof RunRefusalSchema>;
@@ -187,7 +198,12 @@ export const RunProblemSchema = z.strictObject({
   title: z.string().min(1).max(120),
   status: z.literal(422),
   detail: z.string().min(1).max(300),
-  code: z.enum(["platform_unsupported", "duration_above_cap", "revision_refused"]),
+  code: z.enum([
+    "platform_unsupported",
+    "duration_above_cap",
+    "target_required",
+    "revision_refused",
+  ]),
   platform: platformPresetId.nullable(),
   requestedDurationUs: z.string().max(10).nullable(),
   maximumDurationUs: z.string().max(10).nullable(),
@@ -221,6 +237,15 @@ export function runProblem(
       title: "Unsupported platform",
       status: 422,
       detail: "The request does not name a supported platform.",
+      ...refusal,
+    };
+  if (refusal.code === "target_required")
+    return {
+      type: "urn:editagent:problem:target-required",
+      title: "Platform and length needed",
+      status: 422,
+      detail:
+        "The text of the request does not settle the length of the video. Set targetPlatform and targetDurationUs.",
       ...refusal,
     };
   const name = presets.find((p) => p.id === refusal.platform)?.names[0] ?? refusal.platform;
@@ -641,15 +666,30 @@ const shortFormReading = {
 export type ShortFormReading = z.infer<z.ZodObject<typeof shortFormReading>> & {
   platform: string | null;
 };
-export function shortFormReadingSchema(presets: readonly Pick<PlatformPreset, "id">[]) {
+/** With a target the creator has set the platform and the length, so a reading has room for nothing
+ * else there. */
+export function shortFormReadingSchema(
+  presets: readonly Pick<PlatformPreset, "id">[],
+  target?: RunTarget,
+) {
   return z.strictObject({
     platform: z.enum(presets.map((p) => p.id)).nullable(),
     ...shortFormReading,
+    ...(target
+      ? {
+          platform: z.enum([target.platform]).describe("The creator set this value."),
+          durationSeconds: z
+            .literal(Number(target.durationUs) / 1_000_000)
+            .describe("The creator set this value."),
+        }
+      : {}),
   });
 }
 /** The same closed shape for a provider. The runtime parse stays mandatory. */
-export const shortFormReadingJsonSchema = (presets: readonly Pick<PlatformPreset, "id">[]) =>
-  z.toJSONSchema(shortFormReadingSchema(presets));
+export const shortFormReadingJsonSchema = (
+  presets: readonly Pick<PlatformPreset, "id">[],
+  target?: RunTarget,
+) => z.toJSONSchema(shortFormReadingSchema(presets, target));
 /** Why the reading after a warning gives no plan: the reply was invalid, the preset table refuses the
  * platform or the duration, the selection cannot be prepared for the duration (three reasons, as in
  * the domain), or the reading leaves what the request states. */
@@ -839,7 +879,8 @@ export const RunTargetSchema = z.strictObject({
 });
 export type RunTarget = z.infer<typeof RunTargetSchema>;
 /** US-308. The style comes from the creator's request, and so do the platform and the duration unless
- * the creator set both of them (`target`). Only the admission of the run adds a target. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
+ * the creator set both of them (`target`). Only the admission of the run adds a target.
+ * `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
  * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),

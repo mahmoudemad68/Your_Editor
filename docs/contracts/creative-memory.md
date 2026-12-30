@@ -104,10 +104,10 @@ The second reading is a model call like any other: it counts against the calls, 
 Two readings that differ show only that one of them is wrong. The run keeps its first plan when [what the request states](agent-planning.md#what-the-request-states) settles which one:
 
 - The first reading keeps to every value that the request states.
-- For the platform and the length, wherever the two readings differ, the request states the value, or for the length shows that it asks for none. An `unknown` value is no evidence.
+- For the platform and the length, wherever the two readings differ, the request states the value, or for the length shows that it asks for none. An `unknown` value is no evidence. A [target](agent-runs.md) states both values.
 - The first plan can be prepared from the same timeline, transcript and permissions.
 
-An invalid reply is no second reading. For `reply_invalid` the first plan only has to keep to the request and be possible.
+An invalid reply is no second reading, and with a target every reading that leaves it is one. For `reply_invalid` the first plan only has to keep to the request and be possible.
 
 | `warning.rejected`     | The second reading                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------- |

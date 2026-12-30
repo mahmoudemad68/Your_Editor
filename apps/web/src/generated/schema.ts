@@ -3016,7 +3016,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
@@ -3274,7 +3278,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -3547,7 +3555,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -3799,7 +3811,11 @@ export interface operations {
                     status: 422;
                     detail: string;
                     /** @enum {string} */
-                    code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                    code:
+                      | "platform_unsupported"
+                      | "duration_above_cap"
+                      | "target_required"
+                      | "revision_refused";
                     platform: string | null;
                     requestedDurationUs: string | null;
                     maximumDurationUs: string | null;
@@ -4125,7 +4141,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;
@@ -4751,7 +4771,11 @@ export interface operations {
                       status: 422;
                       detail: string;
                       /** @enum {string} */
-                      code: "platform_unsupported" | "duration_above_cap" | "revision_refused";
+                      code:
+                        | "platform_unsupported"
+                        | "duration_above_cap"
+                        | "target_required"
+                        | "revision_refused";
                       platform: string | null;
                       requestedDurationUs: string | null;
                       maximumDurationUs: string | null;

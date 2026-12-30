@@ -83,6 +83,7 @@ import {
   contradictsIntent,
   introducedBySecond,
   shortFormIntent,
+  targetIntent,
   type ShortFormIntent,
 } from "./short-form-intent.js";
 import {
@@ -570,9 +571,24 @@ export async function runControlledAgentLoop(
       deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...refusal });
       throw new ShortFormRefused(refusal);
     };
+    /** The text does not settle the video, so the creator has to set the platform and the length. */
+    const targetRequired = ({ platform, durationSeconds }: ShortFormIntent): never =>
+      refuseShortForm({
+        code: "target_required",
+        platform: platform.kind === "explicit" ? platform.value : null,
+        requestedDurationUs:
+          durationSeconds.kind === "explicit"
+            ? String(BigInt(durationSeconds.value) * 1_000_000n)
+            : null,
+        maximumDurationUs: null,
+      });
+    /** What the creator asks for: the fields of the request, or else its text. */
+    const intentOf = (c: NonNullable<typeof shortForm>): ShortFormIntent =>
+      target ? targetIntent(target) : shortFormIntent(c.creator, presets);
     /** No plan leaves what the request itself states, whichever reading it follows from. A stated
-     * length above the cap is refused with the cap. Another contradiction is a misread request, and
-     * nothing is put right by guessing. */
+     * length above the cap is refused with the cap. A plan that follows from a misread text is
+     * refused too, and nothing is put right by guessing. No reading can leave a target, so a plan
+     * that does was changed. */
     const accept = (intent: ShortFormIntent, plan: EditPlanV1_3): EditPlanV1_3 => {
       const { platform, durationSeconds } = intent;
       if (durationSeconds.kind === "explicit") {
@@ -585,8 +601,13 @@ export async function runControlledAgentLoop(
         );
         if (refusal) return refuseShortForm(refusal);
       }
-      if (contradictsIntent(intent, plan.constraints, presets))
-        throw new PlanningError("PLAN_INVALID");
+      if (
+        durationSeconds.kind === "unclear" ||
+        contradictsIntent(intent, plan.constraints, presets)
+      ) {
+        if (target) throw new PlanningError("PLAN_INVALID");
+        return targetRequired(intent);
+      }
       return plan;
     };
     /** The model reads the request; the plan that follows from it is built here. When that plan
@@ -599,7 +620,7 @@ export async function runControlledAgentLoop(
      * feedback and the charges are those of a run that never stopped. */
     const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
       const recorded = await runs.modelCalls(lease),
-        intent = shortFormIntent(c.creator, presets);
+        intent = intentOf(c);
       let attempts = 0;
       const read = async (
         purpose: ModelCallPurpose,
@@ -630,12 +651,12 @@ export async function runControlledAgentLoop(
           value = await call(
             "structured",
             request,
-            (reply) => validateShortFormReading(reply.structured, presets),
+            (reply) => validateShortFormReading(reply.structured, presets, target),
             purpose,
           );
         return {
           call: index,
-          reading: value === null ? null : validateShortFormReading(value, presets),
+          reading: value === null ? null : validateShortFormReading(value, presets, target),
         };
       };
       const planned = (reading: ShortFormReading): EditPlanV1_3 => {
@@ -648,6 +669,17 @@ export async function runControlledAgentLoop(
       };
       const prepared = (p: EditPlanV1_3) => tryPrepareSelection(shortFormHighlights(c, p));
       const choose = async (): Promise<EditPlanV1_3> => {
+        // Neither answer depends on a reading, so none is paid for.
+        if (target) {
+          const refusal = shortFormRefusal(
+            {
+              platform: target.platform,
+              durationSeconds: Number(target.durationUs) / 1_000_000,
+            },
+            presets,
+          );
+          if (refusal) return refuseShortForm(refusal);
+        } else if (intent.durationSeconds.kind === "unclear") return targetRequired(intent);
         let first = await read("reading");
         while (!first.reading) {
           // The event for it was written together with the failed call.
@@ -815,8 +847,7 @@ export async function runControlledAgentLoop(
     } else {
       plan = validatePlan(plan);
       // A plan of an older build may have been chosen without this check.
-      if (shortForm && plan.schemaVersion === "1.3.0")
-        accept(shortFormIntent(shortForm.creator, presets), plan);
+      if (shortForm && plan.schemaVersion === "1.3.0") accept(intentOf(shortForm), plan);
     }
     if (shortForm && plan.schemaVersion === "1.3.0")
       highlights = await prepareSelection(shortFormHighlights(shortForm, plan));

@@ -1970,6 +1970,74 @@ test(
               },
             );
             await loopTest.test(
+              "QA-PRELLM-R3-2 the target of a run wins over its text, and an open length asks for one",
+              async () => {
+                const prose = shortFormConfiguration(
+                    "Make a Reel. The finished video must be exactly 90 seconds long.",
+                  ),
+                  targeted =
+                    (f: Awaited<ReturnType<typeof highlightFixture>>, seconds: number) =>
+                    async (model: LanguageModel) => {
+                      const run = await f.start({
+                        targetPlatform: "tiktok",
+                        targetDurationUs: `${seconds}000000`,
+                      });
+                      await runs.enableControlledReplay(
+                        owner,
+                        f.project,
+                        run.id,
+                        prose,
+                        contentHash(model.capabilities),
+                      );
+                      return run;
+                    };
+                // Both readings would say 45 seconds. Neither refusal pays for one.
+                for (const [start, refusal] of [
+                  [
+                    (f: Awaited<ReturnType<typeof highlightFixture>>) => targeted(f, 61),
+                    ["urn:editagent:problem:duration-above-cap", "61000000", "60000000"],
+                  ],
+                  [
+                    () =>
+                      shortFormConfiguration(
+                        "Make a TikTok. The finished video must be 45 to 61 seconds long.",
+                      ),
+                    ["urn:editagent:problem:target-required", null, null],
+                  ],
+                ] as const) {
+                  const f = await highlightFixture(),
+                    { id, result, requests, renders } = await runThroughWorker(f, start(f), {
+                      ...reel,
+                      platform: "tiktok",
+                    });
+                  assert.deepEqual(
+                    [result.state, result.planning?.stopReason, result.checkpoint],
+                    ["Failed", "CAPABILITY_UNAVAILABLE", 0],
+                  );
+                  assert.deepEqual([requests, renders], [0, 0]);
+                  assert.equal((await storedTimeline(f)).state_sha256, f.hash);
+                  const problem = (await planningOf(f, id)).refusal;
+                  assert.deepEqual(
+                    [problem?.type, problem?.requestedDurationUs, problem?.maximumDurationUs],
+                    refusal,
+                  );
+                  assert.equal(problem?.platform, "tiktok");
+                }
+                const f = await highlightFixture(),
+                  { result, renders } = await runThroughWorker(f, targeted(f, 45), {
+                    ...reel,
+                    platform: "tiktok",
+                    durationSeconds: 45,
+                  });
+                assert.deepEqual(
+                  [result.state, result.stopReason, renders],
+                  ["Completed", null, 1],
+                );
+                const { durationUs } = (await storedTimeline(f)).snapshot.composition;
+                assert.ok(Number(durationUs) >= 40_500_000 && Number(durationUs) <= 49_500_000);
+              },
+            );
+            await loopTest.test(
               "QA-308-1 a render may outlive the model and tool deadline, and the audit has its wait",
               async () => {
                 const f = await fixture(),

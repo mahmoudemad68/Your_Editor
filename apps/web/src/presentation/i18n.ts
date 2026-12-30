@@ -526,6 +526,8 @@ const en = {
     },
     platformUnsupported:
       "The request does not name a supported platform. Name one, for example TikTok or Instagram Reels, and start again.",
+    targetRequired:
+      "The request does not say clearly which platform and length the video should have. Set the platform and the length in their fields and start again.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>
       `The request asks for ${requested} seconds, but the limit for ${platform} is ${maximum} seconds. Ask for a shorter video and start again.`,
     skippedTitle: "Left out of this edit",
@@ -1155,6 +1157,8 @@ const ar: Messages = {
     },
     platformUnsupported:
       "لا يذكر الطلب منصة مدعومة. اذكر منصة، مثل تيك توك أو ريلز، ثم ابدأ مجددًا.",
+    targetRequired:
+      "لا يوضح الطلب المنصة والمدة المطلوبتين للفيديو. حدّد المنصة والمدة في حقليهما ثم ابدأ مجددًا.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>
       `المدة المطلوبة بالثواني ${requested}، والحد الأقصى على ${platform} هو ${maximum}. اطلب فيديو أقصر ثم ابدأ مجددًا.`,
     skippedTitle: "ما لم يشمله هذا التحرير",

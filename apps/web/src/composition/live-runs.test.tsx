@@ -345,6 +345,32 @@ for (const [language, copy, platform] of [
     await screen.findByText(text);
   });
 
+  test(`${language}: a request with an unclear length asks for the two fields`, async () => {
+    await openRun(
+      shortFormRun({
+        state: "Failed",
+        stopReason: "TOOL_FAILED",
+        planning: {
+          stopReason: "CAPABILITY_UNAVAILABLE",
+          refusal: {
+            type: "urn:editagent:problem:target-required",
+            title: "Platform and length needed",
+            status: 422,
+            detail: "English server text",
+            code: "target_required",
+            platform: "tiktok",
+            requestedDurationUs: null,
+            maximumDurationUs: null,
+          },
+        },
+      }),
+      {},
+      language,
+    );
+    await screen.findByText(copy.targetRequired);
+    assert.equal(screen.queryByText("English server text"), null);
+  });
+
   test(`${language}: a finished run says that its captions are missing`, async () => {
     await openRun(
       shortFormRun({

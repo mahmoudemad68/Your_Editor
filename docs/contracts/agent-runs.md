@@ -48,6 +48,8 @@ text of the request.
   rounded.
 - A length above the cap of the platform is admitted. The run refuses it before any edit, with
   `duration_above_cap` and both lengths, so there is one place that knows the cap.
+- Whole sentences are selected and hesitations are cut out, so the finished video can be up to 10%
+  shorter or longer than the target. It is never longer than the cap.
 - The pair is stored with the run (migration 0043) and never changes. The key stands for it too: the
   same key with another pair, or without it, is 409.
 - When a controlled session is opened for the run, it gets the pair from the run. A session of
