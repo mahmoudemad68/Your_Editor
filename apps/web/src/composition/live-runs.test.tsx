@@ -143,6 +143,11 @@ test("a run without a planner explains why it stopped and can be run again", asy
   assert.equal(document.body.textContent?.includes("PLANNER_NOT_CONFIGURED"), false);
   assert.equal(screen.queryByRole("heading", { name: en.result }), null);
 
+  fireEvent.change(screen.getByRole("combobox", { name: en.target.platform }), {
+    target: {
+      value: screen.getByRole<HTMLOptionElement>("option", { name: en.target.notShortForm }).value,
+    },
+  });
   fireEvent.click(screen.getByRole("button", { name: en.retry }));
   await screen.findByText(en.startFailed);
   assert.deepEqual(run.paths, []);
@@ -352,7 +357,7 @@ for (const [language, copy, platform] of [
     await screen.findByText(text);
   });
 
-  test(`${language}: a request with an unclear length asks for the two fields`, async () => {
+  test(`${language}: a short-form run without its two fields asks for them`, async () => {
     await openRun(
       shortFormRun({
         state: "Failed",
@@ -365,7 +370,7 @@ for (const [language, copy, platform] of [
             status: 422,
             detail: "English server text",
             code: "target_required",
-            platform: "tiktok",
+            platform: null,
             requestedDurationUs: null,
             maximumDurationUs: null,
           },
@@ -394,7 +399,7 @@ for (const [language, copy, platform] of [
               status: 422,
               detail: "English server text",
               code: "target_required",
-              platform: "tiktok",
+              platform: null,
               requestedDurationUs: null,
               maximumDurationUs: null,
             },
@@ -426,14 +431,27 @@ for (const [language, copy, platform] of [
         assert.equal(field.getAttribute("aria-invalid"), "true");
         assert.ok(described(field).includes(text));
       };
-    // The form starts with what the request did state, and says how the fields work.
-    assert.deepEqual([select.value, seconds.value], ["tiktok", ""]);
+    // Both fields are empty and required, and the form says that they alone set the video. A
+    // short-form run cannot become another kind of run here.
+    assert.deepEqual([select.value, seconds.value], ["", ""]);
+    assert.deepEqual([select.required, seconds.required], [true, true]);
     assert.ok(described(group).includes(target.help));
-    assert.ok(described(seconds).includes(target.limit(platform, 60)));
+    assert.ok(described(seconds).includes(target.limitOfPlatform));
+    assert.equal(within(group).queryByRole("option", { name: target.notShortForm }), null);
     assert.equal(seconds.getAttribute("inputmode"), "numeric");
     assert.equal(within(group).queryByRole("alert"), null);
 
-    // One field without the other is not sent, and focus goes to the one that is missing.
+    // Nothing is sent without both, and focus goes to the first one that is missing.
+    send();
+    assert.deepEqual(
+      within(group)
+        .getAllByRole("alert")
+        .map((alert) => alert.textContent),
+      [target.platformRequired, target.secondsMissing],
+    );
+    assert.equal(document.activeElement, select);
+    fireEvent.change(select, { target: { value: "tiktok" } });
+    assert.ok(described(seconds).includes(target.limit(platform, 60)));
     send();
     problem(seconds, target.secondsMissing);
     assert.equal(document.activeElement, seconds);
@@ -455,7 +473,7 @@ for (const [language, copy, platform] of [
     fireEvent.change(select, { target: { value: "" } });
     fireEvent.change(seconds, { target: { value: "45" } });
     send();
-    problem(select, target.platformMissing);
+    problem(select, target.platformRequired);
     assert.equal(document.activeElement, select);
     assert.equal(admissions.length, 0);
 
@@ -476,6 +494,85 @@ for (const [language, copy, platform] of [
     assert.equal(admissions[1]!.idempotencyKey, admissions[0]!.idempotencyKey);
     assert.notEqual(admissions[2]!.idempotencyKey, admissions[0]!.idempotencyKey);
     await waitFor(() => assert.equal(run.paths.length, 1));
+  });
+
+  test(`${language}: a run above the cap starts its form with the refused values`, async () => {
+    const { target } = copy;
+    await openRun(
+      shortFormRun({
+        state: "Failed",
+        stopReason: "TOOL_FAILED",
+        source: { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) },
+        planning: {
+          stopReason: "CAPABILITY_UNAVAILABLE",
+          refusal: {
+            type: "urn:editagent:problem:duration-above-cap",
+            title: "Duration above the platform limit",
+            status: 422,
+            detail: "English server text",
+            code: "duration_above_cap",
+            platform: "tiktok",
+            requestedDurationUs: "61000000",
+            maximumDurationUs: "60000000",
+          },
+        },
+      }),
+      {},
+      language,
+    );
+    const group = await screen.findByRole("group", { name: target.legend }),
+      seconds = within(group).getByRole<HTMLInputElement>("textbox", { name: target.seconds });
+    assert.equal(within(group).getByRole<HTMLSelectElement>("combobox").value, "tiktok");
+    assert.equal(seconds.value, "61");
+    // It is no shorter by itself: the same values are refused here, with the limit.
+    fireEvent.click(screen.getByRole("button", { name: copy.retry }));
+    assert.equal(within(group).getByRole("alert").textContent, target.aboveLimit(platform, 60));
+    assert.equal(document.activeElement, seconds);
+  });
+
+  test(`${language}: a run of another kind needs the choice that it is not short-form`, async () => {
+    const { target } = copy,
+      admissions: AgentRunAdmission[] = [],
+      run = await openRun(
+        agentRun({
+          state: "Failed",
+          stopReason: "TOOL_FAILED",
+          source: { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) },
+        }),
+        {
+          agentRuns: {
+            start: async (_project, admission) => {
+              admissions.push(admission);
+              return ok(agentRun({ id: NEXT }));
+            },
+          },
+        },
+        language,
+      ),
+      group = await screen.findByRole("group", { name: target.legend }),
+      select = within(group).getByRole<HTMLSelectElement>("combobox", { name: target.platform }),
+      seconds = () => within(group).queryByRole("textbox", { name: target.seconds }),
+      send = () => fireEvent.click(screen.getByRole("button", { name: copy.retry }));
+    // Nothing is chosen for the creator, so a video without a length is never an accident.
+    assert.equal(select.value, "");
+    fireEvent.change(seconds()!, { target: { value: "45" } });
+    send();
+    assert.equal(within(group).getByRole("alert").textContent, target.platformMissing);
+    assert.equal(document.activeElement, select);
+    assert.equal(admissions.length, 0);
+    fireEvent.change(select, {
+      target: {
+        value: within(group).getByRole<HTMLOptionElement>("option", { name: target.notShortForm })
+          .value,
+      },
+    });
+    assert.equal(seconds(), null);
+    send();
+    await waitFor(() => assert.equal(run.paths.length, 1));
+    assert.deepEqual(admissions[0]!.source, {
+      timelineId: RUN_TIMELINE,
+      stateSha256: admissions[0]!.source!.stateSha256,
+    });
   });
 
   test(`${language}: a finished run says that its captions are missing`, async () => {

@@ -46,25 +46,36 @@ const stepIcons = {
   cancelled: { Icon: Ban, tone: "text-text-secondary" },
 } as const;
 
-/** Starts the run again. One that works on a timeline can have a platform and a length this time. */
+/** Only a short-form run is refused for its platform or length, and only such a run leaves stages out.
+ * The run view does not say more about the kind of a run. */
+const isShortForm = ({ refusal, skippedStages }: AgentRunView) =>
+  skippedStages !== undefined || (refusal !== undefined && refusal.code !== "revision_refused");
+
+/** Starts the run again. A short-form run needs its platform and length, and any other run on a
+ * timeline needs the choice that it is none. */
 function RetryRun({
+  shortForm,
   refusal,
   timelineId,
   starting,
   start,
 }: {
+  shortForm: boolean;
   refusal: RunRefusal | undefined;
   timelineId: string | undefined;
   starting: boolean;
   start: ReturnType<typeof useStartRun>["start"];
 }) {
   const { liveRuns: copy } = useMessages();
-  const fields = useTargetFields({
-    platform: refusal?.platform ?? "",
-    seconds: refusal?.requestedDurationUs
-      ? String(Number(refusal.requestedDurationUs) / 1_000_000)
-      : "",
-  });
+  const fields = useTargetFields(
+    {
+      platform: refusal?.platform ?? "",
+      seconds: refusal?.requestedDurationUs
+        ? String(Number(refusal.requestedDurationUs) / 1_000_000)
+        : "",
+    },
+    shortForm,
+  );
   return (
     <form
       noValidate
@@ -290,6 +301,7 @@ export function LiveRunDetail({
               <RetryRun
                 // The reason arrives after the end of the run. The form then starts with its values.
                 key={JSON.stringify(shown.refusal ?? null)}
+                shortForm={isShortForm(shown)}
                 refusal={shown.refusal}
                 timelineId={shown.execution.source?.timelineId}
                 starting={starting}

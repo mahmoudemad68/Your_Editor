@@ -1100,13 +1100,19 @@ for (const language of ["en", "ar"] as const)
           false,
         ),
       );
+      // The fields start with the video that the sample instruction asks for.
+      const platform = screen.getByRole<HTMLSelectElement>("combobox", { name: copy.platform });
+      assert.deepEqual([platform.value, (seconds as HTMLInputElement).value], ["reels", "45"]);
       fireEvent.change(seconds, { target: { value: "٦١" } });
-      fireEvent.change(screen.getByRole("combobox", { name: copy.platform }), {
-        target: { value: "tiktok" },
-      });
+      fireEvent.change(platform, { target: { value: "tiktok" } });
       send();
       assert.equal(asked.length, 0);
       assert.equal(document.activeElement, seconds);
+      // The instruction still says 45 seconds. It fills no empty field.
+      fireEvent.change(seconds, { target: { value: "" } });
+      send();
+      assert.equal(asked.length, 0);
+      assert.equal(screen.getByText(copy.secondsMissing).getAttribute("role"), "alert");
       fireEvent.change(seconds, { target: { value: "٤٥" } });
       send();
       await waitFor(() => assert.equal(asked.length, 1));

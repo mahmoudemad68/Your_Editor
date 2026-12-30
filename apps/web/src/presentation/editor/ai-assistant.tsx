@@ -262,8 +262,9 @@ function DemoAssistant({
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
+  // The sample instruction and the fields ask for the same video. Only the fields set its length.
   const [prompt, setPrompt] = useState("Make a 45-second Reel");
-  const targetFields = useTargetFields();
+  const targetFields = useTargetFields({ platform: "reels", seconds: "45" });
   const [turns, setTurns] = useState<Turn[]>([]);
   const [run, setRun] = useState<AgentRunView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -509,6 +510,7 @@ function DemoAssistant({
       ) : null}
       {composerVisible ? (
         <form
+          noValidate
           className="grid gap-ui-8"
           onSubmit={(event) => {
             event.preventDefault();

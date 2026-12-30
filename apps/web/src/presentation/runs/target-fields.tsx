@@ -22,20 +22,22 @@ export function readSeconds(text: string): number | null {
   return /^[0-9]{1,4}$/.test(digits) && Number(digits) > 0 ? Number(digits) : null;
 }
 
-/** Both fields are optional, but one needs the other: the API takes a pair or nothing. */
+/** The choice of somebody who does not want a short-form video. It is never made by default, so nobody
+ * sends a request without the two fields by accident. No preset has this ID. */
+const NOT_SHORT_FORM = "none";
+
+/** A short-form video needs both fields: no text of a request is read for either. */
 function problems(
   platform: string,
   text: string,
 ): { platform: "missing" | null; seconds: Problem | null } {
-  const written = text.trim() !== "",
-    seconds = readSeconds(text),
+  const seconds = readSeconds(text),
     maximum = maximumSeconds(platform);
+  if (platform === NOT_SHORT_FORM) return { platform: null, seconds: null };
   return {
-    platform: written && !platform ? "missing" : null,
-    seconds: !written
-      ? platform
-        ? "missing"
-        : null
+    platform: platform ? null : "missing",
+    seconds: !text.trim()
+      ? "missing"
       : seconds === null
         ? "invalid"
         : maximum !== undefined && seconds > maximum
@@ -52,8 +54,9 @@ export interface TargetDraft {
 const EMPTY: TargetDraft = { platform: "", seconds: "" };
 
 /** The state of the two fields. `read` runs when the form is sent: it shows every problem, moves the
- * focus to the first one and then returns null. Without values it returns no target. */
-export function useTargetFields(initial: TargetDraft = EMPTY) {
+ * focus to the first one and then returns null. It returns no target only after the explicit choice of
+ * a video that is not short-form, which a request that is `always` short-form does not offer. */
+export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
   const [draft, setDraft] = useState(initial);
   // A problem shows when the form is sent and goes when its field changes. It is not shown when a field
   // is left: the text would move the button away from under the click that left the field.
@@ -63,6 +66,7 @@ export function useTargetFields(initial: TargetDraft = EMPTY) {
   const found = problems(draft.platform, draft.seconds);
   return {
     draft,
+    always,
     platformField,
     secondsField,
     problems: {
@@ -83,16 +87,21 @@ export function useTargetFields(initial: TargetDraft = EMPTY) {
         (found.platform ? platformField : secondsField).current?.focus();
         return null;
       }
-      const seconds = readSeconds(draft.seconds);
-      return draft.platform && seconds !== null
-        ? { target: { platform: draft.platform, durationUs: `${seconds}000000` } }
-        : {};
+      return draft.platform === NOT_SHORT_FORM
+        ? {}
+        : {
+            target: {
+              platform: draft.platform,
+              durationUs: `${readSeconds(draft.seconds)}000000`,
+            },
+          };
     },
   };
 }
 export type TargetFieldsState = ReturnType<typeof useTargetFields>;
 
-/** The platform and the length of the finished video, as fields of a run request. */
+/** The platform and the length of the finished video, as fields of a run request. The form around them
+ * needs `noValidate`: the messages are the ones here, in the language of the page. */
 export function TargetFields({ state }: { state: TargetFieldsState }) {
   const { language, liveRuns } = useMessages();
   const copy = liveRuns.target;
@@ -111,40 +120,51 @@ export function TargetFields({ state }: { state: TargetFieldsState }) {
         <Select
           ref={state.platformField}
           label={copy.platform}
+          required
           value={draft.platform}
-          error={found.platform ? alert(copy.platformMissing) : undefined}
+          error={
+            found.platform
+              ? alert(state.always ? copy.platformRequired : copy.platformMissing)
+              : undefined
+          }
           onChange={(event) => state.setPlatform(event.target.value)}
         >
-          <option value="">{copy.fromText}</option>
+          <option value="" disabled>
+            {copy.choose}
+          </option>
           {PLATFORM_PRESETS.map(({ id }) => (
             <option key={id} value={id}>
               {platformName(id, language)}
             </option>
           ))}
+          {state.always ? null : <option value={NOT_SHORT_FORM}>{copy.notShortForm}</option>}
         </Select>
-        <TextField
-          ref={state.secondsField}
-          label={copy.seconds}
-          helper={
-            preset && maximum !== undefined ? copy.limit(name, maximum) : copy.limitOfPlatform
-          }
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={8}
-          value={draft.seconds}
-          error={
-            found.seconds === null
-              ? undefined
-              : alert(
-                  found.seconds === "aboveCap" && maximum !== undefined
-                    ? copy.aboveLimit(name, maximum)
-                    : found.seconds === "missing"
-                      ? copy.secondsMissing
-                      : copy.secondsInvalid,
-                )
-          }
-          onChange={(event) => state.setSeconds(event.target.value)}
-        />
+        {draft.platform === NOT_SHORT_FORM ? null : (
+          <TextField
+            ref={state.secondsField}
+            label={copy.seconds}
+            required
+            helper={
+              preset && maximum !== undefined ? copy.limit(name, maximum) : copy.limitOfPlatform
+            }
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            value={draft.seconds}
+            error={
+              found.seconds === null
+                ? undefined
+                : alert(
+                    found.seconds === "aboveCap" && maximum !== undefined
+                      ? copy.aboveLimit(name, maximum)
+                      : found.seconds === "missing"
+                        ? copy.secondsMissing
+                        : copy.secondsInvalid,
+                  )
+            }
+            onChange={(event) => state.setSeconds(event.target.value)}
+          />
+        )}
       </div>
       <p id={helpId} className="ui-caption text-text-secondary">
         {copy.help}
