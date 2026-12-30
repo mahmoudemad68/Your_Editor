@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { createUuidV7, instant, type JobQueue } from "@editagent/domain";
 import { mediaInspectQueueName, runNextJob, type JobLifecycleEvent } from "@editagent/job-queue";
-import { type JsonLogger, logWithCorrelation } from "@editagent/shared";
+import { type JsonLogger, logWithCorrelation, recordError } from "@editagent/shared";
 import { type Pool } from "pg";
 
 import { ChildProcessJobSupervisor } from "./infrastructure/child-job-supervisor.js";
@@ -59,7 +59,8 @@ export async function consumeMediaJobs(
       if (outcome === "idle") {
         await delay(200);
       }
-    } catch {
+    } catch (error) {
+      recordError("media.consumer", error);
       logger.error({ errorCode: "job_loop_failed" }, "job.consumer.failed");
       await delay(500);
     }

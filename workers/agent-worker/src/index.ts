@@ -3,15 +3,21 @@ import { BullMqJobQueue, observePostgresPool, postgresAndRedisReady } from "@edi
 import {
   createServiceLogger,
   startHealthServer,
-  startNoopTracing,
+  recordError,
+  startTelemetry,
+  stopTelemetry,
   WORKER_HEALTH_PORT,
 } from "@editagent/shared";
 import { Pool } from "pg";
-import { loadAgentWorkerConfig, agentStartupMessage } from "./infrastructure/config.js";
+import {
+  agentStartupMessage,
+  loadAgentWorkerConfig,
+  loadTelemetryConfig,
+} from "./infrastructure/config.js";
 
 export async function main(): Promise<void> {
   const config = loadAgentWorkerConfig();
-  startNoopTracing("agent-worker");
+  await startTelemetry(loadTelemetryConfig());
   const logger = createServiceLogger("agent-worker");
   const pool = new Pool({
     connectionString: config.databaseUrl,
@@ -36,9 +42,10 @@ export async function main(): Promise<void> {
       }
     },
   });
-  const consuming = consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, () =>
-    logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed"),
-  );
+  const consuming = consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, () => {
+    recordError("agent.consumer", { code: "agent_consumer_failed" });
+    logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed");
+  });
   let closing = false;
   const close = async () => {
     if (closing) return;
@@ -48,6 +55,7 @@ export async function main(): Promise<void> {
     await queue.close(true);
     await consuming;
     await pool.end();
+    await stopTelemetry();
   };
   process.once("SIGTERM", () => {
     void close();

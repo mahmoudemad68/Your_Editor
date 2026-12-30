@@ -53,6 +53,16 @@ test("committed Compose config is valid for the default stack and the gpu profil
     [...defaultServices, "ai-worker-gpu"].sort(),
   );
 
+  const observability = ["--profile", "observability"];
+  assert.deepEqual(
+    serviceNames(observability),
+    [...defaultServices, "grafana", "prometheus", "tempo"].sort(),
+  );
+  assert.deepEqual(
+    serviceNames([...observability, "--profile", "observability-gpu"]),
+    [...defaultServices, "dcgm-exporter", "grafana", "prometheus", "tempo"].sort(),
+  );
+
   assert.equal(defaultConfig.includes("ai-worker-gpu"), false);
   assert.equal(defaultConfig.includes("cuda"), false);
   assert.match(defaultConfig, /EDITAGENT_AI_DEVICE: cpu/);

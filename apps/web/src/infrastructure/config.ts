@@ -1,4 +1,10 @@
-import { parseWebConfig, type EnvSource, type WebConfig } from "@editagent/shared";
+import {
+  parseTelemetryConfig,
+  parseWebConfig,
+  type EnvSource,
+  type TelemetryConfig,
+  type WebConfig,
+} from "@editagent/shared";
 
 export type { WebConfig };
 export { ConfigurationError } from "@editagent/shared";
@@ -14,4 +20,9 @@ export function loadDemoModeEnv(): ServerEnv {
 /** Process boundary for web configuration. The web process has no database credentials. */
 export function loadWebConfig(env: EnvSource = process.env): WebConfig {
   return parseWebConfig(env);
+}
+
+/** Optional tracing and metrics. Everything stays off until an endpoint or a port is set. */
+export function loadTelemetryConfig(env: EnvSource = process.env): TelemetryConfig {
+  return parseTelemetryConfig("web", env);
 }

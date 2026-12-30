@@ -13,6 +13,7 @@
     "@editagent/domain": "workspace:*",
     "@editagent/schemas": "workspace:*",
     "@editagent/job-queue": "workspace:*",
+    "@editagent/shared": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {

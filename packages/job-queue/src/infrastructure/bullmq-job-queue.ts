@@ -20,6 +20,7 @@ import { Queue, UnrecoverableError, Worker, type Job as BullJob } from "bullmq";
 import { Redis } from "ioredis";
 import Ajv2020 from "ajv/dist/2020.js";
 
+import { jobEnvelope, receivedEnvelope, traceEnqueue } from "../application/job-envelope.js";
 import { InvalidJobEnvelopeError } from "../application/job-errors.js";
 
 const PREFIX = "bull";
@@ -58,7 +59,7 @@ export class BullMqJobQueue implements JobQueue {
 
   async enqueue(command: EnqueueJobCommand): Promise<EnqueueJobResult> {
     this.assertOpen();
-    const envelope = envelopeFrom(command, 1);
+    const envelope = jobEnvelope(command);
     assertEnvelope(this.validateEnvelope, envelope);
     await this.publishState(command.id);
     const queue = this.queueFor(command.queueName);
@@ -67,13 +68,15 @@ export class BullMqJobQueue implements JobQueue {
       return { jobId: command.id, duplicate: true };
     }
     try {
-      await queue.add(command.jobType, envelope, {
-        jobId: command.id,
-        attempts: command.maxAttempts,
-        backoff: { type: "exponential", delay: command.backoffBaseMs },
-        removeOnComplete: false,
-        removeOnFail: false,
-      });
+      await traceEnqueue(envelope, (traced) =>
+        queue.add(command.jobType, traced, {
+          jobId: command.id,
+          attempts: command.maxAttempts,
+          backoff: { type: "exponential", delay: command.backoffBaseMs },
+          removeOnComplete: false,
+          removeOnFail: false,
+        }),
+      );
     } catch (error) {
       if (!isDuplicateJob(error)) {
         throw error;
@@ -94,7 +97,7 @@ export class BullMqJobQueue implements JobQueue {
     }
     this.inflight.set(token, job);
     const attempt = job.attemptsStarted > 0 ? job.attemptsStarted : 1;
-    const envelope = { ...(job.data as JobEnvelope), attempt };
+    const envelope = receivedEnvelope(job.data as JobEnvelope, attempt);
     if (!this.validateEnvelope(envelope)) {
       await this.settleUnrecoverable(queueName, job, token);
       throw new InvalidJobEnvelopeError(String(job.id));
@@ -371,32 +374,6 @@ async function sweepStalled(worker: Worker): Promise<void> {
   // BullMQ types keep the sweep private. Manual workers must run it before reserve
   // so a crashed worker's active job can return to the wait list.
   await (worker as unknown as { moveStalledJobsToWait(): Promise<void> }).moveStalledJobsToWait();
-}
-
-function envelopeFrom(command: EnqueueJobCommand, attempt: number): JobEnvelope {
-  return {
-    schemaVersion: 1,
-    jobId: command.id,
-    queueName: command.queueName,
-    jobType: command.jobType,
-    idempotencyKey: command.idempotencyKey,
-    payload: command.payload,
-    timeoutMs: command.timeoutMs,
-    maxAttempts: command.maxAttempts,
-    attempt,
-    backoffBaseMs: command.backoffBaseMs,
-    subject: subjectOf(command),
-  };
-}
-
-function subjectOf(command: EnqueueJobCommand): JobEnvelope["subject"] {
-  if (command.subject.kind === "project") {
-    return { kind: "project", id: command.subject.projectId };
-  }
-  if (command.subject.kind === "media-asset") {
-    return { kind: "media-asset", id: command.subject.mediaAssetId };
-  }
-  return { kind: "derived-asset", id: command.subject.derivedAssetId };
 }
 
 function assertEnvelope(validate: (data: unknown) => boolean, envelope: JobEnvelope): void {

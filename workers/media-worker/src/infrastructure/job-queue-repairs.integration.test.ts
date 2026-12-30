@@ -30,10 +30,10 @@ import { BullMqJobQueue } from "./bullmq-job-queue.js";
 import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const TEST_DATABASE = "editagent_us129_repair";
 const redisUrl = isolatedRedisUrl(2, process.env["REDIS_URL"]);
-const repoRoot = path.resolve(__dirname, "../../../..");
 const handlerModule = path.join(__dirname, "../handlers/sample-handlers.js");
 
 function spec(exportName: string): IsolatedHandler {
@@ -225,8 +225,7 @@ test("QA repairs hold on Redis and Postgres", { timeout: 60_000 }, async (t) => 
   await admin.query(`CREATE DATABASE ${TEST_DATABASE}`);
   await admin.end();
   const pool = new Pool({ connectionString: withDatabase(adminUrl(), TEST_DATABASE) });
-  const sql = await readFile(path.join(repoRoot, "apps/api/migrations/0005_jobs.sql"), "utf8");
-  await pool.query(sql);
+  await applyMigrations(pool);
   const jobs = new PostgresJobRepository(pool);
   const queue = new BullMqJobQueue(redisUrl, { lockDurationMs: 600, stalledIntervalMs: 200 });
   const supervisor = new ChildProcessJobSupervisor();

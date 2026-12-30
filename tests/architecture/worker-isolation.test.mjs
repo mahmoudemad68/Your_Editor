@@ -96,8 +96,11 @@ function problems(name, service, file = compose) {
   const networks = Array.isArray(service.networks)
     ? service.networks
     : Object.keys(service.networks ?? { default: {} });
-  if (expected.egress) check(networks.join() === "default", "networks");
-  else {
+  if (expected.egress) {
+    // Its metrics and traces go over a network without a route out (US-608).
+    check(networks.join() === "default,app_telemetry", "networks");
+    check(file.networks?.app_telemetry?.internal === true, "app_telemetry is not internal");
+  } else {
     check(networks.length === 1, "networks");
     for (const network of networks)
       check(file.networks?.[network]?.internal === true, `network ${network} is not internal`);
@@ -125,10 +128,11 @@ test("media, render and AI workers share no network with each other or the publi
       )
       .map(([name]) => name)
       .sort();
-  const stores = ["postgres", "redis", "seaweed-s3"];
-  assert.deepEqual(members("media_control"), ["media-worker", ...stores]);
-  assert.deepEqual(members("render_control"), ["postgres", "redis", "render-worker", "seaweed-s3"]);
-  assert.deepEqual(members("analysis_control"), ["ai-worker", "ai-worker-gpu", ...stores]);
+  // Prometheus and Tempo run only with the observability profile (US-608).
+  const shared = ["postgres", "prometheus", "redis", "seaweed-s3", "tempo"];
+  assert.deepEqual(members("media_control"), ["media-worker", ...shared].sort());
+  assert.deepEqual(members("render_control"), ["render-worker", ...shared].sort());
+  assert.deepEqual(members("analysis_control"), ["ai-worker", "ai-worker-gpu", ...shared].sort());
 });
 
 test("disk use is bounded: tmpfs for rendering, file size and job quota for media and analysis", () => {

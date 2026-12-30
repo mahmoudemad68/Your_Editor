@@ -74,6 +74,11 @@ export function requireActor(request: object): UserId {
   return actor;
 }
 
+/** The caller, if there is one. For telemetry: a route that needs a caller uses requireActor. */
+export function boundActor(request: object): UserId | undefined {
+  return (request as { [ACTOR_USER_ID]?: UserId })[ACTOR_USER_ID];
+}
+
 /** The verified access token's grant, if the request carried one. */
 export function presentedAccess(request: object): AccessGrant | undefined {
   refuseUnavailable(request);

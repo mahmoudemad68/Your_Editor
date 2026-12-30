@@ -11,6 +11,7 @@ import {
   type JobId,
   type JobRepository,
 } from "@editagent/domain";
+import { currentTraceContext } from "@editagent/shared";
 import { type Pool, type PoolClient } from "pg";
 import { JobWriteFencedError } from "../application/job-errors.js";
 
@@ -60,6 +61,14 @@ export class PostgresJobRepository implements JobRepository {
     ]);
     const row = result.rows[0];
     return row === undefined ? null : restoreJob(row);
+  }
+
+  async findTraceParent(id: JobId): Promise<string | null> {
+    const result = await this.pool.query<{ trace_parent: string | null }>(
+      "SELECT trace_parent FROM jobs WHERE id = $1",
+      [id],
+    );
+    return result.rows[0]?.trace_parent ?? null;
   }
 
   async save(job: Job): Promise<void> {
@@ -148,14 +157,16 @@ export class PostgresJobRepository implements JobRepository {
   }
 }
 
+/** The trace context is stored once, with the new row. A later status change does not move it. */
 async function writeJob(sql: Sql, job: Job): Promise<boolean> {
   const snapshot = job.toSnapshot();
   const result = await sql.query(
     `INSERT INTO jobs (
        id, queue_name, job_type, idempotency_key, status, subject_kind, subject_id,
-       payload, timeout_ms, max_attempts, attempt_count, failure_reason, created_at, updated_at
+       payload, timeout_ms, max_attempts, attempt_count, failure_reason, created_at, updated_at,
+       trace_parent
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14
+       $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13, $14, $15
      )
      ON CONFLICT (id) DO UPDATE SET
        status = EXCLUDED.status,
@@ -177,6 +188,7 @@ async function writeJob(sql: Sql, job: Job): Promise<boolean> {
       snapshot.failureReason,
       snapshot.createdAt.toString(),
       snapshot.updatedAt.toString(),
+      currentTraceContext()?.traceparent ?? null,
     ],
   );
   return !(result && typeof result === "object" && "rowCount" in result && result.rowCount === 0);
