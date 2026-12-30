@@ -22,8 +22,10 @@ const {
   beginWithBudget,
   changeBudget,
   createDatabasePool,
+  createTelemetryPool,
   migrateDatabase,
 } = require("./dist/infrastructure/database-pool.js");
+const { PostgresRenderTraces } = require("./dist/infrastructure/postgres-render-traces.js");
 const { UploadSessionBusy } = require("./dist/application/upload-errors.js");
 const { RedisJobEventPublisher } = require("@editagent/job-queue");
 const { DatabaseUnavailable } = require("./dist/application/database-unavailable.js");
@@ -323,6 +325,41 @@ test("a statement PostgreSQL cancels keeps its connection usable", async () => {
   await pool.query("SELECT 1");
   assert.equal(server.connections.length, 1);
   assert.equal(server.connections[0].startup.statement_timeout, String(STATEMENT_MS));
+});
+
+test("a trace lookup gives up on its own when the server stops answering, and recovers", async () => {
+  const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+  const server = await startServer(() => ({ rows: [{ trace_parent: parent }] }));
+  const pool = createTelemetryPool(server.config);
+  cleanup.push(async () => {
+    server.resume();
+    await pool.end();
+  });
+  const traces = new PostgresRenderTraces(pool);
+  const lookup = () => traces.renderTraceParents(ACTOR, PROJECT);
+  /** A loaded runner can miss 75 ms, which costs one trace and no more. */
+  const recovers = async () => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const found = await lookup().catch(() => []);
+      if (found.length > 0) return assert.deepEqual(found, [parent]);
+    }
+    assert.fail("no lookup succeeded");
+  };
+  await recovers();
+  assert.equal(server.connections[0].startup.statement_timeout, "100");
+
+  // The first two wait for an answer or for a connection. The third finds no free place.
+  server.pause();
+  const stuck = [unavailable(lookup), unavailable(lookup)];
+  const started = performance.now();
+  assert.deepEqual(await lookup(), []);
+  within(performance.now() - started, 0);
+  for (const waited of await Promise.all(stuck)) within(waited, 120);
+  assert.equal(pool.totalCount, 0, "no uncertain connection may return to the pool");
+  within(await unavailable(lookup), 75);
+
+  server.resume();
+  await recovers();
 });
 
 test("ordinary SQL errors reach the repositories unchanged", async () => {

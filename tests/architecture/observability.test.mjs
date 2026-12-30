@@ -106,6 +106,18 @@ test("telemetry of the services is off until it is configured", () => {
       assert.equal(merged(compose.services[name].environment)[key], value, `${name} ${key}`);
 });
 
+test("no setting makes the public API trust the trace context of its callers", () => {
+  const removed = "EDITAGENT_TRUST_TRACEPARENT";
+  for (const file of ["compose.yaml", ".env.example", `${DIR}/README.md`])
+    assert.equal(readFileSync(file, "utf8").includes(removed), false, file);
+  for (const file of ["apps/api/src", "packages/shared/src"].flatMap((source) =>
+    readdirSync(source, { recursive: true })
+      .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+      .map((name) => `${source}/${name}`),
+  ))
+    assert.doesNotMatch(readFileSync(file, "utf8"), /TRUST_TRACEPARENT|trustTraceparent/, file);
+});
+
 test("Grafana has no anonymous, embedded, public or plugin-installing access", () => {
   const { environment, secrets } = compose.services.grafana;
   for (const off of [
