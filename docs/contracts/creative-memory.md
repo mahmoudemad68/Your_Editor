@@ -82,13 +82,13 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 `ToolExecutor` compares a call with the memory after the call passed every other check. A deviation is a warning. The call runs unchanged, and nothing is repaired without being said.
 
-| Tool                                                   | Compared field  | Tolerance |
-| ------------------------------------------------------ | --------------- | --------- |
-| `editing.add-caption`, `editing.update-caption-style`  | `captionStyle`  | None      |
-| `editing.set-font-role`                                | `fonts`         | None      |
-| `editing.reframe-video`                                | `aspectRatio`   | None      |
-| `editing.add-zoom`                                     | `zoomIntensity` | 0.05      |
-| `editing.add-music`, `editing.mix-audio` (music level) | `musicGainDb`   | 1 dB      |
+| Tool                                                                           | Compared field  | Tolerance |
+| ------------------------------------------------------------------------------ | --------------- | --------- |
+| `editing.add-caption`, `editing.update-caption-style`                          | `captionStyle`  | None      |
+| `editing.set-font-role`                                                        | `fonts`         | None      |
+| `editing.reframe-video`                                                        | `aspectRatio`   | None      |
+| `editing.add-zoom`                                                             | `zoomIntensity` | 0.05      |
+| `editing.add-music`, `editing.select-music`, `editing.mix-audio` (music level) | `musicGainDb`   | 1 dB      |
 
 The tolerances are a choice and were not measured with viewers. 0.05 is 5% of the frame size: 1.2 and 1.25 count as the same zoom, 1.2 and 1.3 do not. 1 dB is about the smallest change of level that most people notice. Colors, sizes, fonts and ratios are chosen from exact values, so any difference is one that somebody can see or that comes from another choice.
 

@@ -77,6 +77,13 @@ A short-form run from before this release has no target. It is not converted, an
 
 3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
 
+The first release that contains migration `0044_project_asset_credits.sql` needs the schema first. The render worker and the agent worker read the new table for every timeline, also for one without library music:
+
+1. **Schema.** Start the new API first. It applies the migration before it serves; wait for its `/ready`. Older workers keep working, because they do not read the table.
+2. **Workers.** Then upgrade `render-worker` and `agent-worker`. On the old schema a render and an agent context fail with `42P01`.
+
+**Rollback:** roll back the workers, then the API. The table and its trigger can stay, and the credits must not be dropped: they are the record of what a published video owes. An older render worker refuses a timeline with library music as an untrusted asset, and an older agent worker does not find its source. Such a timeline is not changed, and it works again after the next upgrade.
+
 ## Rollback
 
 After explicit Owner authorization, use the prior retained bundle and recorded digests, not an old source rebuild:

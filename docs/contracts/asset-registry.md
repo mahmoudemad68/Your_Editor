@@ -5,8 +5,9 @@ B-roll and icons. Every asset has a license, a source, a content digest and a tr
 media (US-122) and [fonts](font-registry.md) keep their own registries.
 
 The registry is shared by all Projects. There is no HTTP route yet: an operator imports packs, and
-[the search by meaning](#search-by-meaning-us-412) reads the tables directly. The insertion tools of
-US-413 and US-414 do not exist yet.
+[the search by meaning](#search-by-meaning-us-412) reads the tables directly. The
+[music choice](audio-mix.md#music-from-the-registry-us-414) of US-414 puts a track into a timeline. The
+insertion tool for B-roll (US-413) does not exist yet.
 
 ## Asset
 
@@ -106,6 +107,23 @@ To extend a list:
    asset down by deleting its row. Until then `IAssetProvider` still returns it.
    The search by meaning does not.
 
+## Credits of a project (US-414)
+
+`project_asset_credits` (`0044_project_asset_credits.sql`) records which registry assets a project has
+used: the asset ID, its digest and name, the license (kind, ID and link), the attribution, and the name
+and link of the source. A video that uses an asset under CC BY needs exactly these to credit it.
+
+- A trigger on `editing_timelines` writes the row in the transaction that saves the timeline. Every way
+  to save a timeline is covered, and no tool can forget it. The rule holds for every category, so B-roll
+  of US-413 gets its credit the same way.
+- The row is a copy. A takedown deletes the asset, and a video that is already published still needs its
+  credit.
+- An undo does not remove the row, because an earlier export can contain the asset. The table therefore
+  says what the project has used, not what its timeline holds now.
+- The render worker reads library music only for a project that has the credit with the same digest.
+
+Nothing shows the credits to a person yet: there is no API route, no screen and no text in the export.
+
 ## Search and providers
 
 `IAssetProvider.search(query)` returns candidates with their license, source and trust level.
@@ -121,8 +139,8 @@ against it.
 ## Search by meaning (US-412)
 
 `assets.search-assets@1.0.0` in the Tool SDK takes a short text in Arabic or English and one category,
-and returns the assets that fit best. No agent run has it and no API route uses it yet: US-413 and
-US-414 decide who gets it.
+and returns the assets that fit best. No agent run has it and no API route uses it yet: US-413
+decides who gets it. US-414 chooses music without it.
 
 | Input                            | Rule                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------- |
