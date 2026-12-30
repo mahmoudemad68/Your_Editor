@@ -357,8 +357,8 @@ users, projects or runs, or the key in its body. The transcript is what people s
 personal data. Anthropic also sees the network address of the server. What Anthropic keeps, and for how long, follows from the agreement of
 the Owner with Anthropic, not from this repository.
 
-Known limits: a live reply is not part of any test here. `tools/agent/claude-smoke.mjs` makes one real
-call when a person runs it. The quality of a plan by a live model is not measured, and the red-team with
+Known limits: a live reply is not part of any test here. `tools/agent/claude-smoke.mjs` makes exactly
+one real request when a person runs it, without a retry. The quality of a plan by a live model is not measured, and the red-team with
 real models (US-602) has not been done.
 
 ## Highlight runs (US-307)

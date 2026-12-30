@@ -103,7 +103,7 @@ sudoedit /etc/editagent/anthropic-api-key   # one line, the key and nothing else
 **Order.**
 
 1. Finish the [0043 rollout](#deployment-smoke-and-failure): the API, the web app and every worker run a release with the target and with these settings. An older web app rejects a run view with `"planner": "configured"`, and an older worker ends such a run with `INTERNAL`.
-2. Check the key with one real call, which costs less than 0.05 USD: `node tools/agent/claude-smoke.mjs --key-file <path>` from a built checkout, as a user who can read the file.
+2. Check the key with exactly one real request: `node tools/agent/claude-smoke.mjs --key-file <path>` from a built checkout, as a user who can read the file. It never repeats the request, also not after a 429 or a 503. It sends nothing whose worst case costs more than 0.05 USD, and it fails when the usage in the answer costs more than that.
 3. Set the settings for the agent worker and restart it. Its log has `"component":"anthropic:claude-sonnet-5-5"`.
 4. Set the same values for the API and restart it. From then on it opens runs for the planner.
 

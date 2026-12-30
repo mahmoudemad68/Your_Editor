@@ -48,7 +48,7 @@ export const PLANNER_ENDPOINT = Object.freeze({
 /** Bounds of one call. They are the same for the offline transport of the tests. */
 export const PLANNER_TRANSPORT = Object.freeze({
   timeoutMs: 60_000,
-  maxAttempts: 3,
+  maxAttempts: 3 as const,
   minIntervalMs: 0,
   maxResponseBytes: 262_144,
   // Every reply is a small closed object. Thinking would take its tokens from the same limit.
@@ -116,6 +116,8 @@ export function plannerModel(
   secret: () => string,
   /** Tests only, and never used by a configured planner. */
   offline?: Pick<ProviderTransportPolicy, "endpoint" | "allowedOrigins" | "allowedAddresses">,
+  /** Trusted composition only. The smoke test passes 1, so a retryable answer ends it as well. */
+  maxAttempts: 1 | typeof PLANNER_TRANSPORT.maxAttempts = PLANNER_TRANSPORT.maxAttempts,
 ): LanguageModel {
   const target = capabilities.evidence === "offline_http_fixture" ? offline : PLANNER_ENDPOINT;
   // The adapter takes plain HTTP for the loopback interface only, so this is a server of a test.
@@ -123,7 +125,7 @@ export function plannerModel(
     throw new ProviderError("endpoint_denied");
   return new AnthropicProvider(
     capabilities,
-    { ...PLANNER_TRANSPORT, ...target, secret },
+    { ...PLANNER_TRANSPORT, ...target, maxAttempts, secret },
     new ProviderBudget({
       tokens: limits.reservedTokens,
       costMicros: limits.reservedCostMicros,

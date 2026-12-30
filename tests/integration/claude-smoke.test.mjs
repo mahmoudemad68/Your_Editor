@@ -10,19 +10,24 @@ import path from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 
-import { COST_CAP_MICROS, smoke, smokeSettings } from "../../tools/agent/claude-smoke.mjs";
+import {
+  COST_CAP_MICROS,
+  smoke,
+  smokeModel,
+  smokeSettings,
+} from "../../tools/agent/claude-smoke.mjs";
 
 const { URL } = globalThis;
 const root = path.resolve(import.meta.dirname, "../..");
 const require = createRequire(path.join(root, "packages/agent-core/package.json"));
-const { createControlledReplayPermit, offlinePlanner, plannerModel } = require("./dist/index.js");
+const { createControlledReplayPermit, offlinePlanner } = require("./dist/index.js");
 const key = randomBytes(24).toString("hex");
 const reading = {
   intent: "remove",
   reference: { kind: "topic", phrase: "coffee machine", which: "only" },
 };
 
-test("the smoke test makes one small call and returns the model, the reason, the usage and the price", async (t) => {
+test("the smoke test makes exactly one small request and returns the model, the reason, the usage and the price", async (t) => {
   const requests = [];
   let answer;
   const server = createServer((request, response) => {
@@ -54,16 +59,19 @@ test("the smoke test makes one small call and returns the model, the reason, the
     runtime: "development",
     qualification: "isolated-v1",
   });
-  const run = (next) => {
+  // Every case of this test counts its requests: one, whatever the answer is.
+  const run = async (next) => {
     answer = next;
     requests.length = 0;
-    return smoke(
-      plannerModel(offlinePlanner(smokeSettings(), permit), () => key, {
+    const result = await smoke(
+      smokeModel(offlinePlanner(smokeSettings(), permit), () => key, {
         endpoint,
         allowedOrigins: [new URL(endpoint).origin],
         allowedAddresses: ["127.0.0.1"],
       }),
     );
+    assert.equal(requests.length, 1, JSON.stringify(next));
+    return result;
   };
   const usage = {
     inputTokens: 900,
@@ -78,7 +86,6 @@ test("the smoke test makes one small call and returns the model, the reason, the
     stopReason: "end_turn",
     ...measured,
   });
-  assert.equal(requests.length, 1);
   assert.equal(requests[0].max_tokens, 256);
 
   const failed = { ok: false, model: "claude-sonnet-5-5" };
@@ -98,9 +105,21 @@ test("the smoke test makes one small call and returns the model, the reason, the
     stopReason: null,
     failure: "authentication",
   });
-  // Three attempts at most, and all of them fit under the cap.
-  assert.equal((await run({ status: 429 })).failure, "rate_limited");
-  assert.equal(requests.length, 3);
+  // A run of the planner sends these again. The answer allows that at once.
+  for (const [status, failure] of [
+    [429, "rate_limited"],
+    [503, "unavailable"],
+  ])
+    assert.deepEqual(await run({ status }), { ...failed, stopReason: null, failure });
+
+  // The usage of the answer counts, not what the request was estimated to cost.
+  const reported = (input_tokens) => run({ usage: { input_tokens, output_tokens: 40 } });
+  const above = await reported(30_000);
+  assert.deepEqual([above.ok, above.failure, above.costUsd], [false, "cost_above_cap", 0.0604]);
+  const atCap = await reported(24_800);
+  assert.deepEqual([atCap.ok, atCap.failure, atCap.costUsd], [true, undefined, 0.05]);
+  const unknown = await run({ usage: undefined });
+  assert.deepEqual([unknown.ok, unknown.costUsd], [true, null]);
   assert.equal(COST_CAP_MICROS, 50_000);
   assert.equal(smokeSettings().maxCostMicrosPerRun, COST_CAP_MICROS);
 });
