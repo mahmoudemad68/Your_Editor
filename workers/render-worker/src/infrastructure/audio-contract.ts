@@ -1,7 +1,7 @@
 import path from "node:path";
 import { FFprobeMediaProbe } from "@editagent/media-core";
 import type { RenderInput, VerifiedAsset } from "../application/ports.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
+import { mapTimeline } from "@editagent/composition";
 
 /** Used clips only: source presence cannot come from public composition props. */
 export function expectedTimelineAudio(

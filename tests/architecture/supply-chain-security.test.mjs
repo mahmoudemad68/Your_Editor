@@ -101,6 +101,20 @@ test("dependabot watches the deployed postgres and redis images", () => {
   assert.match(dependabot, /-\s+\/infra\/redis\n/);
 });
 
+test("dependabot proposes no routine MediaPipe upgrade and hides no security update", () => {
+  const [, uv] = read(".github/dependabot.yml").split("package-ecosystem: uv\n");
+  assert.match(
+    uv,
+    /ignore:\n {6}- dependency-name: mediapipe\n {8}update-types:\n(?: {10}- version-update:semver-(?:major|minor|patch)\n){3}$/,
+  );
+  // An entry without update types would also stop security updates.
+  assert.equal(uv.match(/dependency-name:/g).length, uv.match(/update-types:/g).length);
+  // The pin is exact, and the inventory names what is inside that wheel.
+  const pin = /"mediapipe==([\d.]+)"/.exec(read("workers/ai-worker/pyproject.toml"))[1];
+  const inventory = read("docs/operations/supply-chain-security.md");
+  assert.match(inventory, new RegExp(`^\\| OpenCV .*\\| MediaPipe ${pin} `, "m"));
+});
+
 test("dependabot only watches directories that exist", () => {
   const dependabot = read(".github/dependabot.yml");
   const directories = [...dependabot.matchAll(/directory: (\S+)|- (\/\S+)/g)].map(
@@ -414,7 +428,13 @@ test("the six reviewed secret exceptions preserve positive-control detection", (
 test("the Python audit includes locked development dependencies", () => {
   const script = read("infra/scripts/audit-python.sh");
   assert.equal(script.includes("--no-dev"), false);
-  assert.match(script, /--all-groups/);
+  // The installed distributions are audited, not a requirements file that pip resolves again.
+  assert.match(script, /uv sync \\\n(?: {2}\S.*\\\n)* {2}--frozen \\\n {2}--all-groups/);
+  assert.match(
+    script,
+    /^audit python-audit\.json --path "\$installed" --installed "\$installed"$/m,
+  );
+  assert.equal(script.includes("uv export"), false);
   assert.match(script, /unset UV_NO_DEV/);
   assert.match(script, /unset UV_NO_GROUP/);
   assert.match(script, /unset UV_NO_DEFAULT_GROUPS/);
@@ -440,6 +460,44 @@ test("the Python audit includes locked development dependencies", () => {
   for (const name of ["ruff==", "mypy==", "pytest==", "import-linter=="]) {
     assert.equal(exported.includes(name), true, name);
   }
+  // What uv installs from the lock leaves out the parts of MediaPipe that the worker does not use.
+  assert.match(exported, /^mediapipe==/m);
+  for (const name of ["matplotlib", "opencv-contrib-python", "sounddevice", "pillow"])
+    assert.equal(new RegExp(`^${name}==`, "m").test(exported), false, name);
+});
+
+test("a Python audit that covers fewer distributions than are installed fails", (t) => {
+  const directory = temporaryDirectory(t, "editagent-python-installed-"),
+    report = path.join(directory, "report.json"),
+    site = path.join(directory, "site");
+  const audit = (dependencies) => {
+    writeFileSync(report, JSON.stringify({ dependencies }));
+    return run("python3", [
+      path.join(root, "infra/scripts/python_audit_report.py"),
+      report,
+      "0",
+      "--installed",
+      site,
+    ]);
+  };
+  mkdirSync(site);
+  // An empty or misplaced environment is not a clean one.
+  assert.notEqual(audit([]).status, 0);
+  for (const name of ["Demo_One", "demo-two"]) {
+    mkdirSync(path.join(site, `${name}-1.0.dist-info`));
+    writeFileSync(
+      path.join(site, `${name}-1.0.dist-info/METADATA`),
+      `Metadata-Version: 2.4\nName: ${name}\nVersion: 1.0\n`,
+    );
+  }
+  const one = { name: "demo-one", version: "1.0", vulns: [] };
+  assert.equal(audit([one, { name: "demo-two", version: "1.0", vulns: [] }]).status, 0);
+  for (const second of [
+    [],
+    [{ name: "demo-two", version: "1.1", vulns: [] }],
+    [{ name: "demo-two", version: "1.0", skip_reason: "not found on PyPI" }],
+  ])
+    assert.equal(audit([one, ...second]).status, 1);
 });
 
 test("scanner archives are pinned and are not extracted before a checksum", (t) => {

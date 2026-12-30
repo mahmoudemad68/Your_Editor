@@ -37,3 +37,19 @@ test("companion parser reconstructs safe messages and rejects unbounded or dupli
   );
   assert.throws(() => parseAnalysisFailureDetails({ ...input, sourceSha256: "invalid" }));
 });
+test("companion parser accepts one failure for every analyzer", () => {
+  const analyzers = ["transcript", "audio", "speech", "faces"];
+  const parsed = parseAnalysisFailureDetails({
+    mediaAssetId: "01900000-0000-7000-8000-000000000001",
+    sourceSha256: "a".repeat(64),
+    failures: analyzers.map((analyzer) => ({
+      analyzer,
+      category: "analyzer_unavailable",
+      retryable: true,
+    })),
+  });
+  assert.deepEqual(
+    parsed.failures.map(({ analyzer, retryable }) => [analyzer, retryable]),
+    analyzers.map((analyzer) => [analyzer, true]),
+  );
+});

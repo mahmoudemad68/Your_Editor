@@ -49,8 +49,23 @@ export class SpriteLayoutDto {
 export class SpritePreviewDto extends PreviewAssetDto {
   @ApiProperty({ nullable: true, type: SpriteLayoutDto }) layout!: SpriteLayoutDto | null;
 }
+export class SourceFrameRateDto {
+  @ApiProperty() numerator!: string;
+  @ApiProperty() denominator!: string;
+}
 export class MediaPreviewResponseDto {
   @ApiProperty() expiresInSeconds!: number;
+  @ApiProperty({
+    nullable: true,
+    type: SourceFrameRateDto,
+    description: "Frame rate of the original. Null when it is variable or unknown.",
+  })
+  frameRate!: SourceFrameRateDto | null;
+  @ApiProperty({
+    type: PreviewAssetDto,
+    description: "The validated original of a still picture; unavailable for other kinds.",
+  })
+  image!: PreviewAssetDto;
   @ApiProperty({ type: PreviewAssetDto }) proxy!: PreviewAssetDto;
   @ApiProperty({ type: PreviewAssetDto }) poster!: PreviewAssetDto;
   @ApiProperty({ type: SpritePreviewDto }) sprite!: SpritePreviewDto;

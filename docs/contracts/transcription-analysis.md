@@ -42,7 +42,10 @@ bounded to 64 MiB; acoustic staging retains US-204's 2 GiB bound.
 Each analyzer has its own generation, durable Job, immutable configuration and
 receipt. A failed analyzer leaves other sections available. Acoustic and VAD
 receipts compose the audio section without treating acoustic silence as
-non-speech. Unimplemented scenes, faces and objects remain `not_available`.
+non-speech. Unimplemented scenes and objects remain `not_available`.
+[Face tracks](face-tracking.md) (US-207) read the `proxy` derivative instead of audio, so a
+video without sound gets them too. No section waits for another one: faces are not part
+of the hash that captions, silence edits and agent runs pin.
 Specific reruns use a terminal predecessor Job ID; repeated requests for that
 predecessor reuse the next generation. Result commits check current job attempt,
 deadline, generation, source identity, live project and initiating membership.

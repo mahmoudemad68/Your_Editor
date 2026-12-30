@@ -19,17 +19,17 @@ queue "Redis / BullMQ" as Q
 database PostgreSQL as PG
 database "SeaweedFS S3" as S3
 participant "Python AI worker" as AI
-participant "Local faster-whisper\nand Silero VAD" as Model
-participant "Scene and face\ndetectors" as Visual <<planned>> #FFE6B0
+participant "Local faster-whisper,\nSilero VAD and MediaPipe" as Model
+participant "Scene detector" as Visual <<planned>> #FFE6B0
 participant "Analysis API" as API
 actor "Project member" as Member
 
 Media -> PG : scheduleDerivations: validated video sources
 Media -> Q : Enqueue media.derive
 Q --> Media : Reserve media.derive
-Media -> S3 : Publish immutable asr and mix\naudio derivatives
+Media -> S3 : Publish immutable asr and mix\naudio derivatives and the proxy
 Media -> PG : discover: admit analyzer Jobs, configuration,\ngeneration and publication intents
-Media -> Q : recover: publish media-analysis-v1-\ntranscript, -speech and -audio
+Media -> Q : recover: publish media-analysis-v1-\ntranscript, -speech, -audio and -faces
 par transcript and speech
   Q --> AI : Reserve transcript or speech Job
   AI -> PG : Verify attempt, deadline, generation, source
@@ -42,10 +42,16 @@ else acoustic
   Media -> S3 : Read verified mix derivative
   Media -> Media : Measure silence and loudness
   Media -> PG : Record validated result; settle Job
+else faces
+  Q --> AI : Reserve media-analysis-v1-faces Job
+  AI -> S3 : Stage the proxy once and verify it
+  AI -> Model : Detect faces on sampled frames
+  Model --> AI : Boxes, tracked in the worker
+  AI -> PG : Record validated result; settle Job
 end
-group <<planned>> visual sections (US-206, US-207)
-  Media -> Visual : Shot, scene and face detection
-  Visual --> Media : Visual sections
+group <<planned>> scenes (US-206)
+  Media -> Visual : Shot and scene detection
+  Visual --> Media : Scene section
 end
 Media -> PG : recover: apply terminal tasks and assemble\nversioned MediaAnalysis for the current source
 Member -> API : GET /projects/{p}/media/{m}/analysis
@@ -54,8 +60,9 @@ API --> Member : Versioned document
 note over Media, PG
   A failed analyzer leaves other sections available.
   Superseded, cancelled or expired results cannot
-  complete a section. Visual sections are
-  not_available today
+  complete a section. Faces do not change the
+  evidence pin. Scenes and objects
+  are not_available today
   (docs/roadmap/phases/phase-2-perception-editing-core.md:156).
 end note
 @enduml

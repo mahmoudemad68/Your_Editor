@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { PermanentJobError } from "@editagent/job-queue";
 import { FFprobeMediaProbe } from "@editagent/media-core";
 import path from "node:path";
+import { compositionTiming, projectFontIds } from "@editagent/composition";
 import type {
   IRenderStrategy,
   RenderInput,
@@ -18,8 +19,6 @@ import { fitWorkspace, renderSignature, stageAssets } from "./asset-staging.js";
 import { remoteRender } from "./remote-render.js";
 import { RenderObjects, workspace } from "./storage.js";
 import { validateOutput } from "./probe-output.js";
-import { compositionTiming } from "../application/timeline-mapping.js";
-import { projectFontIds } from "../application/render-text.js";
 import { renderEngine } from "../application/strategy-selection.js";
 import { expectedTimelineAudio } from "./audio-contract.js";
 import { hasLoudnessRules, timelineSourcesAudible } from "./output-loudness.js";

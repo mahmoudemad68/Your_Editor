@@ -1,6 +1,6 @@
 import { frameTime, type SpeechEvidence } from "@editagent/domain";
 import type { MusicBedRecipe, SampleRange } from "@editagent/media-core";
-import { clipVolume, type MappedClip, type TimelinePlan } from "./timeline-mapping.js";
+import { clipVolume, type MappedClip, type TimelinePlan } from "@editagent/composition";
 
 export const AUDIO_RATE = 48000;
 /** Sound of one used clip, in samples per channel. */

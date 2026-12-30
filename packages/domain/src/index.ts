@@ -98,6 +98,7 @@ export {
   derivedAssetKind,
   displayFilename,
   Image,
+  IMAGE_MIME_TYPES,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_DURATION,
   mediaByteSize,
@@ -220,6 +221,7 @@ export * from "./modules/assets/font.js";
 export * from "./modules/assets/font-selection.js";
 export * from "./modules/editing/captions.js";
 export * from "./modules/rendering/render-profile.js";
+export * from "./modules/rendering/editor-presentation.js";
 
 export * from "./modules/jobs/job-events.js";
 

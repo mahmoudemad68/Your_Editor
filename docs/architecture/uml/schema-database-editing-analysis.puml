@@ -233,7 +233,7 @@ package "Analysis" {
     failure_category : text NULL
     .. constraints ..
     UNIQUE (media_asset_id, analyzer, generation)
-    analyzer IN ('transcript', 'audio', 'speech'); generation >= 1
+    analyzer IN ('transcript', 'audio', 'speech', 'faces'); generation >= 1
     (result IS NULL) = (result_attempt IS NULL); result_attempt > 0
     failure_category: 9 fixed values (0020)
     trigger analysis_result_fence: intent and result are immutable

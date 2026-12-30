@@ -54,7 +54,7 @@ export function failureDetail(category: unknown) {
 export type AnalysisFailureDetails = {
   mediaAssetId: string;
   sourceSha256: string;
-  failures: ({ analyzer: "audio" | "speech" | "transcript"; retryable: boolean } & Omit<
+  failures: ({ analyzer: "audio" | "speech" | "transcript" | "faces"; retryable: boolean } & Omit<
     ReturnType<typeof failureDetail>,
     "retryable"
   >)[];
@@ -68,7 +68,7 @@ export function parseAnalysisFailureDetails(raw: unknown): AnalysisFailureDetail
     typeof value["sourceSha256"] !== "string" ||
     !/^[a-f0-9]{64}$/.test(value["sourceSha256"]) ||
     !Array.isArray(value["failures"]) ||
-    value["failures"].length > 3
+    value["failures"].length > 4
   )
     throw new Error("Invalid analysis failure details.");
   const seen = new Set<string>();
@@ -79,7 +79,10 @@ export function parseAnalysisFailureDetails(raw: unknown): AnalysisFailureDetail
       const entry = item as Record<string, unknown>,
         analyzer = entry["analyzer"];
       if (
-        (analyzer !== "audio" && analyzer !== "speech" && analyzer !== "transcript") ||
+        (analyzer !== "audio" &&
+          analyzer !== "speech" &&
+          analyzer !== "transcript" &&
+          analyzer !== "faces") ||
         seen.has(analyzer)
       )
         throw new Error("Invalid analysis failure details.");

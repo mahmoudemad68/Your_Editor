@@ -24,7 +24,14 @@ export function isActive(item: ActivityItem): boolean {
 function jobKind(type: string): ActivityItem["job"] | undefined {
   if (type === "render.remotion") return "render";
   if (type === "media.inspect") return "inspection";
-  if (["analysis.audio.v1", "analysis.transcript.v1", "analysis.speech.v1"].includes(type))
+  if (
+    [
+      "analysis.audio.v1",
+      "analysis.transcript.v1",
+      "analysis.speech.v1",
+      "analysis.faces.v1",
+    ].includes(type)
+  )
     return "analysis";
   if (type === "media.proxy") return "media";
   return undefined;

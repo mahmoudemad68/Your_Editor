@@ -1,7 +1,7 @@
 import { renderDimensions } from "@editagent/domain";
 import type { CutEncoder } from "@editagent/media-core";
 import type { RenderInput } from "./ports.js";
-import { compositionTiming } from "./timeline-mapping.js";
+import { compositionTiming } from "@editagent/composition";
 
 export const MAX_OUTPUT_BYTES = 1073741824;
 /** Final bitrate ceiling, about what the major platforms recommend for 1080p uploads. */

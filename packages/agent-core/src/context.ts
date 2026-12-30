@@ -9,7 +9,11 @@ import {
   type TimelineSnapshot,
 } from "@editagent/domain";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import type { StoredCreativeMemory, ToolManifest } from "@editagent/tool-sdk";
+import {
+  analysisEvidenceHash,
+  type StoredCreativeMemory,
+  type ToolManifest,
+} from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
 import { PromptError, PromptRegistry, deepFreeze, isolatedJson } from "./prompts.js";
 
@@ -317,6 +321,9 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     fonts: [],
   };
   const analysis = [];
+  // The context shows every section, so its input is every section. The pin that a run hands to the
+  // editing tools covers only the sections they take evidence from: new faces do not make it stale.
+  const documents: (string | null)[] = [];
   for (const a of [...s.analyses].sort((a, b) => (a.assetId < b.assetId ? -1 : 1))) {
     if (!/^[a-f0-9]{64}$/.test(a.sourceSha256)) throw new ContextError("invalid_analysis");
     if (a.document === null) {
@@ -326,6 +333,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
         status: "unavailable",
         documentSha256: null,
       });
+      documents.push(null);
       continue;
     }
     if (Buffer.byteLength(JSON.stringify(a.document)) > 8 * 1024 * 1024)
@@ -365,11 +373,12 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     analysis.push({
       assetId: a.assetId,
       sourceSha256: a.sourceSha256,
-      documentSha256: contentHash(a.document),
+      documentSha256: analysisEvidenceHash(a.document),
       schemaVersion: d.schemaVersion,
       durationUs: d.source.durationUs ?? null,
       sections,
     });
+    documents.push(contentHash(a.document));
     const tr = d.sections.transcript;
     if (tr.status === "completed") {
       for (const segment of tr.data.segments) {
@@ -500,7 +509,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
   >;
   const inputSha256 = contentHash({
     source: s.sourceSha256,
-    analysis: analysis.map((a) => a.documentSha256),
+    analysis: documents,
     tools: tools.map((x) => x.manifestSha256),
     fonts: candidates.fonts,
     memory,

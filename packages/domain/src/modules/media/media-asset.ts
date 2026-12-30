@@ -32,6 +32,7 @@ import {
   assertMediaStorageKey,
   contentSha256,
   displayFilename,
+  IMAGE_MIME_TYPES,
   mediaByteSize,
   mediaStorageKey,
   videoMimeType,
@@ -137,7 +138,7 @@ export class MediaAsset {
     this.updatedAt = updated;
     requireAuditOrder(this.createdAt, this.updatedAt);
     this.duration = duration == null ? null : mediaDuration(duration);
-    const recorded = upload == null ? null : sealUpload(this.projectId, upload);
+    const recorded = upload == null ? null : sealUpload(this.projectId, this.kind, upload);
     this.storageKey = recorded?.storageKey ?? null;
     this.displayFilename = recorded?.displayFilename ?? null;
     this.mimeType = recorded?.mimeType ?? null;
@@ -492,6 +493,7 @@ export function mediaKind(value: string): MediaKind {
 
 function sealUpload(
   ownerProjectId: ProjectId,
+  kind: MediaKind,
   upload: MediaUploadMetadata,
 ): {
   storageKey: string;
@@ -508,7 +510,10 @@ function sealUpload(
   return {
     storageKey: assertMediaStorageKey(ownerProjectId, hash, upload.storageKey),
     displayFilename: displayFilename(upload.displayFilename),
-    mimeType: videoMimeType(upload.mimeType),
+    mimeType:
+      kind === "image" && IMAGE_MIME_TYPES.includes(upload.mimeType)
+        ? upload.mimeType
+        : videoMimeType(upload.mimeType),
     byteSize: mediaByteSize(upload.byteSize),
     contentSha256: hash,
     uploadState: "uploaded",

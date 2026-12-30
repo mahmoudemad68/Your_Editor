@@ -41,13 +41,13 @@ export class MediaAnalysisController {
         sourceSha256: { type: "string", pattern: "^[a-f0-9]{64}$" },
         failures: {
           type: "array",
-          maxItems: 3,
+          maxItems: 4,
           items: {
             type: "object",
             additionalProperties: false,
             required: ["analyzer", "category", "code", "message", "retryable"],
             properties: {
-              analyzer: { type: "string", enum: ["transcript", "audio", "speech"] },
+              analyzer: { type: "string", enum: ["transcript", "audio", "speech", "faces"] },
               category: { type: "string", enum: Object.keys(ANALYSIS_FAILURES) },
               code: {
                 type: "string",
@@ -84,7 +84,7 @@ export class MediaAnalysisController {
     @Req() request: object,
   ) {
     if (
-      !["transcript", "audio", "speech"].includes(analyzer) ||
+      !["transcript", "audio", "speech", "faces"].includes(analyzer) ||
       typeof body !== "object" ||
       body === null ||
       Array.isArray(body) ||
@@ -104,7 +104,7 @@ export class MediaAnalysisController {
     return this.analysis.rerun(
       requireActor(request),
       id,
-      analyzer as "transcript" | "audio" | "speech",
+      analyzer as "transcript" | "audio" | "speech" | "faces",
       prior,
     );
   }

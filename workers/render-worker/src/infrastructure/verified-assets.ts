@@ -1,13 +1,13 @@
 import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { MAX_FONT_BYTES } from "@editagent/domain";
+import { projectFontIds } from "@editagent/composition";
 import type {
   RendererWorkInput,
   StagedFile,
   VerifiedAsset,
   VerifiedFont,
 } from "../application/ports.js";
-import { projectFontIds } from "../application/render-text.js";
 import { fileSha } from "./storage.js";
 /**
  * Every staged byte of one job: originals, proxies, fonts and any later kind of input. The rest of

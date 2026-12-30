@@ -223,6 +223,132 @@ test("US-125 authenticated media list, persisted states/order and preview IDOR",
   }
 });
 
+test("a still picture gets a signed link only for members of its own project", async () => {
+  const projects = new InMemoryProjectRepository(),
+    media = new InMemoryMediaAssetRepository();
+  await projects.save(
+    Project.create(PROJECT, "Stills", OWNER, NOW)
+      .grantMembership(OWNER, EDITOR, "editor", NOW)
+      .grantMembership(OWNER, VIEWER, "viewer", NOW),
+    null,
+  );
+  await projects.save(Project.create(OTHER, "Other", STRANGER, NOW), null);
+  const still = (n: number, project = PROJECT, mimeType = "image/png") =>
+    MediaAsset.restore({ ...source(n, project).toSnapshot(), kind: "image", mimeType });
+  const inspected = (asset: MediaAsset) =>
+    MediaAsset.restore({
+      ...asset.toSnapshot(),
+      inspectionStatus: "completed",
+      container: "PNG",
+      videoCodec: "png",
+      width: 320,
+      height: 180,
+      displayWidth: 320,
+      displayHeight: 180,
+      rotation: 0,
+      frameRateMode: "unknown",
+      streams: [
+        {
+          codecType: "video",
+          codecName: "png",
+          width: 320,
+          height: 180,
+          sampleRate: null,
+          channels: null,
+        },
+      ],
+    });
+  const valid = (asset: MediaAsset) =>
+    inspected(asset).recordValidation("cd".repeat(32), null, NOW);
+  const ready = valid(still(30)),
+    photo = valid(still(31, PROJECT, "image/jpeg")),
+    pending = still(32),
+    unchecked = inspected(still(33)),
+    rejected = inspected(still(34)).recordValidation("cd".repeat(32), "invalid_signature", NOW),
+    video = validated(source(35)),
+    other = valid(still(36, OTHER));
+  for (const asset of [ready, photo, pending, unchecked, rejected, video, other])
+    await media.save(asset);
+  const signed: { key: string; ttl: number }[] = [];
+  let available = true;
+  const objects = new MemoryObjectStorage();
+  objects.presignGet = async (key: string, ttl?: number) => {
+    if (!available) throw new Error("storage");
+    signed.push({ key, ttl: ttl ?? 0 });
+    return { url: `https://private.test/${key}?signature=temporary` };
+  };
+  const app = await createApiApplication(
+    {
+      projects,
+      media,
+      derivedAssets: { listByMediaAsset: async () => [] },
+      objects,
+      clock: { now: () => NOW },
+      ids: { next: () => PROJECT },
+      mediaIds: { next: () => ready.id },
+      presignTtlSeconds: 900,
+    },
+    (use) =>
+      use((request, _response, next) => {
+        const actor = (request as { headers: Record<string, string> }).headers["x-test-actor"];
+        if (actor) bindActor(request, userId(actor));
+        next();
+      }),
+  );
+  await app.listen(0, "127.0.0.1");
+  const base = await app.getUrl();
+  const get = (project: string, asset: MediaAsset, actor?: string) =>
+    fetch(
+      `${base}/projects/${project}/media/${asset.id}/preview`,
+      actor ? { headers: { "x-test-actor": actor } } : {},
+    );
+  try {
+    // Nobody, a non-member, a member who names another project, and the other project's member who
+    // names this one.
+    assert.equal((await get(PROJECT, ready)).status, 401);
+    assert.equal((await get(PROJECT, ready, STRANGER)).status, 404);
+    assert.equal((await get(PROJECT, other, OWNER)).status, 404);
+    assert.equal((await get(OTHER, other, OWNER)).status, 404);
+    assert.equal((await get(OTHER, ready, STRANGER)).status, 404);
+    assert.deepEqual(signed, []);
+    for (const actor of [OWNER, EDITOR, VIEWER])
+      for (const asset of [ready, photo]) {
+        const response = await get(PROJECT, asset, actor);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+        const body = (await response.json()) as MediaPreviewResponseDto;
+        const key = `projects/${PROJECT}/media/sha256/${asset.contentSha256}`;
+        assert.deepEqual(body.image, {
+          available: true,
+          url: `https://private.test/${key}?signature=temporary`,
+        });
+        assert.equal(body.expiresInSeconds, 900);
+        assert.equal(body.frameRate, null);
+        assert.equal(body.proxy.available, false);
+        assert.deepEqual(signed.at(-1), { key, ttl: 900 });
+      }
+    const before = signed.length;
+    for (const asset of [pending, unchecked, rejected, video]) {
+      const response = await get(PROJECT, asset, OWNER);
+      assert.equal(response.status, 200);
+      const body = (await response.json()) as MediaPreviewResponseDto;
+      assert.deepEqual(body.image, { available: false, url: null });
+      // The original of a video is never signed here, only its rate is told.
+      assert.deepEqual(
+        body.frameRate,
+        asset === video ? { numerator: "25", denominator: "1" } : null,
+      );
+    }
+    assert.equal(signed.length, before);
+    available = false;
+    const failed = await get(PROJECT, ready, OWNER);
+    assert.equal(failed.status, 502);
+    assert.doesNotMatch(await failed.text(), /sha256|private\.test/);
+  } finally {
+    await app.close();
+  }
+});
+
 test("sprite contract validates geometry, sample bounds, safe integer timestamps and single sample", () => {
   assert.deepEqual(
     spriteLayout({ ...layout, columns: 1, rows: 1, timestampsUs: [5] }, 10n)?.timestampsUs,

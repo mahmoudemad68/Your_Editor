@@ -22,6 +22,19 @@ export const VAD_DEFAULTS = Object.freeze({
   padding_us: 100000,
   timeout_ms: 120000,
 });
+/** US-207. Mirrors `face_config.py`; docs/contracts/face-tracking.md explains each value. */
+export const FACES_DEFAULTS = Object.freeze({
+  version: "us207-v1",
+  samples_per_second: 5,
+  detection_confidence: 0.3,
+  start_confidence: 0.5,
+  min_iou: 0.2,
+  max_gap_us: 1000000,
+  min_observations: 5,
+  smoothing_us: 300000,
+  device: "cpu",
+  timeout_ms: 1200000,
+});
 /** Immutable revisions of the pinned model bundles. */
 export const ASR_MODEL_REVISIONS = Object.freeze({
   tiny: "d90ca5fe260221311c53c58e660288d3deb8d356",
@@ -37,6 +50,7 @@ export type AnalysisConfiguration = {
   fasterWhisperVersion: "1.2.1";
   asrAlgorithm: "ct2-contextual-v29";
   vad: typeof VAD_DEFAULTS;
+  faces: typeof FACES_DEFAULTS;
 };
 
 function parseSetting(raw: string): unknown {
@@ -46,6 +60,36 @@ function parseSetting(raw: string): unknown {
     // Operator values may accidentally contain credentials; never echo them.
     throw new Error("Invalid analysis deployment configuration.");
   }
+}
+
+function facesConfiguration(env: Readonly<Record<string, string | undefined>>) {
+  const faces: Record<string, unknown> = { ...FACES_DEFAULTS };
+  for (const [key, value] of Object.entries(FACES_DEFAULTS)) {
+    const raw = env[`EDITAGENT_FACES_${key.toUpperCase()}`];
+    // The version names the code of the worker, so it is not a setting.
+    if (raw === undefined || key === "version") continue;
+    faces[key] = typeof value === "string" ? raw : parseSetting(raw);
+  }
+  const { detection_confidence: detection, start_confidence: start, min_iou: overlap } = faces;
+  const within = (key: string, low: number, high: number) => {
+    const value = faces[key];
+    return Number.isSafeInteger(value) && Number(value) >= low && Number(value) <= high;
+  };
+  const share = (value: unknown) => typeof value === "number" && value > 0 && value < 1;
+  if (
+    !["cpu", "gpu"].includes(String(faces["device"])) ||
+    !within("samples_per_second", 1, 10) ||
+    !within("max_gap_us", Math.floor(1000000 / Number(faces["samples_per_second"])), 10000000) ||
+    !within("min_observations", 1, 1000) ||
+    !within("smoothing_us", 0, 2000000) ||
+    !within("timeout_ms", 1, 1800000) ||
+    !share(detection) ||
+    !share(start) ||
+    !share(overlap) ||
+    Number(detection) > Number(start)
+  )
+    throw new Error("Invalid analysis deployment configuration.");
+  return faces as typeof FACES_DEFAULTS;
 }
 
 /** Deployment values only; no caller may specify paths, modules, URLs or executable code. */
@@ -116,6 +160,7 @@ export function analysisConfiguration(
       throw new Error("Invalid analysis deployment configuration.");
   return {
     vad: vad as typeof VAD_DEFAULTS,
+    faces: facesConfiguration(env),
     schemaVersion: "1.3.0",
     modelRevision: asr["model"] === "tiny" ? ASR_MODEL_REVISIONS.tiny : ASR_MODEL_REVISIONS.small,
     fasterWhisperVersion: "1.2.1",

@@ -5,7 +5,11 @@ import { openBrowser, selectComposition, renderMedia, makeCancelSignal } from "@
 import { parseRenderInput } from "./contract.js";
 import { startBundleServer } from "./local-bundle-server.js";
 import { validateOutput } from "./probe-output.js";
-import { mapTimeline, captionFrameBoundaries } from "../application/timeline-mapping.js";
+import {
+  captionFrameBoundaries,
+  mapTimeline,
+  timelineCompositionProps,
+} from "@editagent/composition";
 import type { VerifiedAsset, VerifiedFont } from "../application/ports.js";
 import { verifyStaged } from "./verified-assets.js";
 import { planTextFaces } from "./text-faces.js";
@@ -102,21 +106,16 @@ async function run(
         .flatMap((m) => [m.from, m.from + m.durationInFrames + m.holdFrames])
         .filter((n) => n > 0 && n < timing.durationInFrames) ?? []),
     ];
-    const props = {
-      ...(input.compositionId === "FixtureV1"
-        ? input.props
+    const props =
+      plan && input.compositionId === "TimelineV1"
+        ? timelineCompositionProps(input, plan, { assets, audioMix, textFaces }, timing)
         : {
             ...input.props,
-            plan,
-            assets,
-            audioMix,
-            textFaces,
-          }),
-      width: timing.width,
-      height: timing.height,
-      fps: timing.frameRate.numerator / timing.frameRate.denominator,
-      durationInFrames: timing.durationInFrames,
-    };
+            width: timing.width,
+            height: timing.height,
+            fps: timing.frameRate.numerator / timing.frameRate.denominator,
+            durationInFrames: timing.durationInFrames,
+          };
     const encoder = profileEncoder(input);
     const composition = await selectComposition({
       serveUrl: server.serveUrl,

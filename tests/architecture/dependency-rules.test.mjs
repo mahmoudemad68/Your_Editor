@@ -5,11 +5,13 @@ import { cruise } from "dependency-cruiser";
 
 const require = createRequire(import.meta.url);
 const { forbidden } = require("../../tools/architecture/forbidden-rules.cjs");
+const { options } = require("../../.dependency-cruiser.cjs");
 
 const cruiseOptions = {
   ruleSet: { forbidden },
   validate: true,
   tsPreCompilationDeps: true,
+  enhancedResolveOptions: options.enhancedResolveOptions,
   doNotFollow: { path: "node_modules" },
   exclude: {
     path: "(^|/)(dist|dist-test|\\.next|coverage)/",
@@ -119,6 +121,48 @@ test("Next.js source may import react without an architecture violation", async 
   }
   assert.ok(reactImports.length > 0, "expected apps/web to import react or next");
   assert.ok(reactImports.every((dep) => dep.couldNotResolve !== true));
+});
+
+test("the configured report keeps and checks imports of the shared composition", async () => {
+  const web = "apps/web/src/presentation/editor/composition-preview.tsx";
+  const worker = "workers/render-worker/src/composition/index.tsx";
+  const run = async (rules) =>
+    JSON.parse(
+      (
+        await cruise([web, worker], {
+          ...options,
+          ruleSet: { forbidden: rules },
+          validate: true,
+          outputType: "json",
+        })
+      ).output,
+    );
+  const report = await run(forbidden);
+  const edges = (source, module) =>
+    report.modules
+      .find((entry) => entry.source === source)
+      .dependencies.filter((edge) => edge.module === module)
+      .map((edge) => edge.resolved);
+  assert.ok(edges(web, "@editagent/composition").includes("packages/composition/dist/index.d.ts"));
+  for (const importer of [web, worker])
+    assert.ok(
+      edges(importer, "@editagent/composition/react").includes(
+        "packages/composition/dist/react.d.ts",
+      ),
+      importer,
+    );
+  assert.equal(report.summary.error, 0);
+  // The allow-lists see these edges: without their entry for the package they reject them.
+  const strict = forbidden.map((rule) =>
+    ["web-allow-list", "render-worker-allow-list"].includes(rule.name)
+      ? {
+          ...rule,
+          to: { ...rule.to, pathNot: rule.to.pathNot.replace("packages/composition/|", "") },
+        }
+      : rule,
+  );
+  const names = new Set((await run(strict)).summary.violations.map(({ rule }) => rule.name));
+  assert.deepEqual([...names].sort(), ["render-worker-allow-list", "web-allow-list"]);
 });
 
 test("production source satisfies the architecture rules", async () => {

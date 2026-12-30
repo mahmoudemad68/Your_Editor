@@ -527,6 +527,7 @@ export function Timeline({
   stateSha256,
   lanes,
   duration,
+  lanesDuration,
   rate,
   clock,
   selectedId,
@@ -545,7 +546,10 @@ export function Timeline({
   timelineId: string;
   stateSha256: string;
   lanes: TrackLane[];
+  /** The end of the version in the preview, which the scrubber reaches. */
   duration: bigint;
+  /** The end of the version in the lanes. It differs while a draft on an older one is kept. */
+  lanesDuration: bigint;
   rate: FrameRate;
   clock: PreviewClock;
   selectedId: string | null;
@@ -564,7 +568,8 @@ export function Timeline({
   const [view, setView] = useState({ x: 0, width: 0 });
   const [menu, setMenu] = useState<{ item: TimelineItem; opening: ClipMenuOpening } | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
-  const span = duration > 0n ? (duration * 10n + 8n) / 9n : 50_000_000n;
+  const longest = duration > lanesDuration ? duration : lanesDuration;
+  const span = longest > 0n ? (longest * 10n + 8n) / 9n : 50_000_000n;
 
   useEffect(() => {
     const node = viewport.current;

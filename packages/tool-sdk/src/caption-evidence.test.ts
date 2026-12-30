@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { parseMediaAnalysis } from "@editagent/schemas";
 import { PostgresCaptionEvidence } from "./infrastructure/caption-evidence.js";
 import { storedAnalysis, type StoredAnalysisRow } from "./infrastructure/stored-analysis.js";
-import { ToolError, analysisDocumentHash, contentHash } from "./validation.js";
+import {
+  ToolError,
+  analysisDocumentHash,
+  analysisEvidenceHash,
+  contentHash,
+} from "./validation.js";
 import { ids, recordedAnalysis as recorded, textSha256 as textSha } from "./test-support.js";
 
 const LIMIT = 1_048_576,
@@ -116,6 +121,41 @@ test("the evidence of a 30 minute analysis is read, and only for its exact pin",
   }
   await assert.rejects(read(document, "e".repeat(64)), failsWith("invalid_subject"));
   await assert.rejects(read(document, pin, "e".repeat(64)), failsWith("invalid_subject"));
+});
+
+test("the pin covers every section except scenes, faces and objects", async () => {
+  const document = analysis(10),
+    pin = analysisDocumentHash(document);
+  // A document without those sections keeps the pin that captions and timelines already hold.
+  assert.equal(analysisEvidenceHash(document), pin);
+  const provenance = document.provenance;
+  for (const name of ["scenes", "faces", "objects"] as const) {
+    const changed = structuredClone(document) as { sections: Record<string, unknown> };
+    changed.sections[name] = {
+      status: "failed",
+      failure: { code: "internal", reason: "Analysis failed.", retryable: true },
+    };
+    assert.notEqual(analysisDocumentHash(changed), pin);
+    assert.equal(analysisEvidenceHash(changed), pin, name);
+  }
+  const faces = structuredClone(document) as { sections: Record<string, unknown> };
+  faces.sections["faces"] = {
+    status: "failed",
+    failure: { code: "internal", reason: "Analysis failed.", retryable: true },
+  };
+  assert.equal((await read(faces, pin)).words.length, 3600);
+  for (const changed of [
+    { ...document, sections: { ...document.sections, metadata: { status: "failed" } } },
+    { ...document, sections: { ...document.sections, transcript: { status: "not_available" } } },
+    { ...document, sections: { ...document.sections, audio: { status: "not_available" } } },
+    { ...document, sections: { ...document.sections, other: {} } },
+    { ...document, source: { ...document.source, durationUs: "1" } },
+    { ...document, provenance: { ...provenance, producerVersion: "2" } },
+  ])
+    assert.notEqual(analysisEvidenceHash(changed), pin);
+  // Input of another shape is hashed as it is.
+  for (const value of [null, [], "x", { sections: null }])
+    assert.equal(analysisEvidenceHash(value), analysisDocumentHash(value));
 });
 
 test("the recorded pin is used as it is while it belongs to the bytes that were read", async () => {

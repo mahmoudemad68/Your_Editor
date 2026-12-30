@@ -352,7 +352,9 @@ export function SilencePanel({
           {outcome.kind === "applied" ? (
             <>
               <p className="ui-caption">
-                {copyText("The preview plays the source. Export to watch the edited video.")}
+                {copyText(
+                  "The composition preview shows the edit without sound. Export to hear it.",
+                )}
               </p>
               <div className="mt-ui-8 flex flex-wrap gap-ui-8 empty:hidden">
                 {canEdit ? (

@@ -530,7 +530,7 @@ such run could finish inside 120 seconds.
 - **Loudness is not enforced.** The target is in the preset and the plan. No timeline tool
   sets it, and `render-job/1` has no field for it. The render rejects only a broken mix or a
   silent output; see [rendering](rendering.md).
-- There is no subject track before US-207, so `fill` crops the center and `fit` shows the
+- There is no subject track yet (US-207 only finds the faces), so `fill` crops the center and `fit` shows the
   whole picture on a blurred background.
 - The configuration allows at most eight tool calls in one short-form run. Cleanup leaves
   room for the later stages and can therefore stop early.

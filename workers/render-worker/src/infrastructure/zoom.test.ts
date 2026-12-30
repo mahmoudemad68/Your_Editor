@@ -20,12 +20,11 @@ import {
   type ZoomPlanInput,
   type ZoomV1,
 } from "@editagent/domain";
+import { mapTimeline, projectFontIds, type TimelineCompositionProps } from "@editagent/composition";
+import { TimelineComposition } from "@editagent/composition/react";
 import type { TimelineInput } from "../application/ports.js";
 import { outputTiming } from "../application/render-profile.js";
-import { projectFontIds } from "../application/render-text.js";
 import { UnsupportedRenderFeatureError, renderEngine } from "../application/strategy-selection.js";
-import { mapTimeline } from "../application/timeline-mapping.js";
-import { TimelineComposition, type TimelineCompositionProps } from "../composition/timeline.js";
 import { parseRenderInput, TimelineRenderContractError } from "./contract.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
