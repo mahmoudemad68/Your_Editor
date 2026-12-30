@@ -111,7 +111,7 @@ US-114 is a runtime and configuration baseline.
 
 ## What US-319 changes
 
-An agent run has its own permission sets and argument allow-lists, enforced on the server for every tool call, and an injection suite tests them. The [agent security model](agent-security-model.md) has the details. TM-024 stays open until the US-602 red-team with real models. TM-028 stays open because production has no planner to qualify yet.
+An agent run has its own permission sets and argument allow-lists, enforced on the server for every tool call, and an injection suite tests them. The [agent security model](agent-security-model.md) has the details. TM-024 stays open until the US-602 red-team with real models. TM-028 stays open because no live planner is qualified yet: the [configured planner](../contracts/agent-planning.md#the-configured-planner) is off by default.
 
 ## What US-422 changes
 

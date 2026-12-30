@@ -4,7 +4,7 @@ US-319. This page describes what an agent run may do, where that is enforced, an
 
 The starting assumption is that prompt injection sometimes succeeds. A transcript, a filename, on-screen text or the creator's request can contain instructions, and a model may follow them. The model is therefore treated as an untrusted caller. No permission depends on what a prompt says, on what the model claims, or on a tool list staying hidden.
 
-The production agent worker still has no planner. It stops with `PLANNER_NOT_CONFIGURED` and executes no tool. The controls below apply to the controlled agent loop, which today runs only in isolated qualification. They are the baseline for any later planner.
+By default the production agent worker has no planner. It stops with `PLANNER_NOT_CONFIGURED` and executes no tool. The controls below apply to the controlled agent loop. It runs in isolated qualification, and in production only when the operator turned on [the configured planner](../contracts/agent-planning.md#the-configured-planner), with the same controls.
 
 ## Permission sets
 
