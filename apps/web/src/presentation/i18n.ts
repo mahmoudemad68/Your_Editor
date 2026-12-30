@@ -1,5 +1,6 @@
 "use client";
 
+import type { RunMusicMood } from "@editagent/schemas";
 import { projectErrorMessage } from "../contracts/proxy-errors";
 import { directionFor, type Language } from "./preferences";
 import { usePreferences } from "./preferences-provider";
@@ -542,6 +543,32 @@ const en = {
       aboveLimit: (platform: string, maximum: number) =>
         `This is above the limit for ${platform}. Enter ${maximum} seconds or less.`,
       help: "Only these fields set the platform and the length. The text of the request does not change them. Sentences are kept whole and hesitations are cut out, so the finished video can be up to 10% shorter or longer than this length. It is never above the limit of the platform.",
+      music: "Background music",
+      noMusic: "No music",
+      musicHelp:
+        "Optional. Adds a track with this mood from the music library. It gets quieter when somebody speaks.",
+      moods: {
+        calm: "Calm",
+        confident: "Confident",
+        corporate: "Corporate",
+        curious: "Curious",
+        dark: "Dark",
+        dreamy: "Dreamy",
+        driving: "Driving",
+        energetic: "Energetic",
+        epic: "Epic",
+        focused: "Focused",
+        friendly: "Friendly",
+        gentle: "Gentle",
+        happy: "Happy",
+        hopeful: "Hopeful",
+        peaceful: "Peaceful",
+        relaxed: "Relaxed",
+        serious: "Serious",
+        tense: "Tense",
+        uplifting: "Uplifting",
+        warm: "Warm",
+      } satisfies Record<RunMusicMood, string>,
     },
     targetRequired:
       "A short-form video needs a platform and a length in their own fields. The text of the request does not set them. Fill in both fields and start again.",
@@ -553,6 +580,7 @@ const en = {
       cleanup: "Hesitation cleanup",
       reframe: "Reframing",
       captions: "Captions",
+      music: "Background music",
       audio: "Loudness",
     },
     skipReasons: {
@@ -567,6 +595,7 @@ const en = {
       length_limit: "More cuts would make the video too short.",
       tool_limit: "The run reached its limit of edits, so some cuts may be missing.",
     },
+    musicRejected: "No track of the music library could be added.",
     result: "Result",
     noResult: "This run finished without rendering a video.",
     view: "Compare",
@@ -1189,6 +1218,32 @@ const ar: Messages = {
       aboveLimit: (platform: string, maximum: number) =>
         `هذه المدة أعلى من الحد الأقصى على ${platform}. أدخل ${maximum} أو أقل.`,
       help: "هذان الحقلان وحدهما يحددان المنصة والمدة، ولا يغيّرهما نص الطلب. تبقى الجمل كاملة وتُحذف أصوات التردد، لذلك قد يكون الفيديو النهائي أقصر من هذه المدة أو أطول منها بنسبة تصل إلى 10%، لكنه لا يتجاوز أبدًا الحد الأقصى للمنصة.",
+      music: "موسيقى الخلفية",
+      noMusic: "بلا موسيقى",
+      musicHelp:
+        "اختياري. يضيف مقطوعة بهذا الطابع من مكتبة الموسيقى، وينخفض صوتها عندما يتكلم أحد.",
+      moods: {
+        calm: "هادئة",
+        confident: "واثقة",
+        corporate: "رسمية للأعمال",
+        curious: "فضولية",
+        dark: "قاتمة",
+        dreamy: "حالمة",
+        driving: "مندفعة",
+        energetic: "حيوية",
+        epic: "ملحمية",
+        focused: "مركّزة",
+        friendly: "ودّية",
+        gentle: "ناعمة",
+        happy: "مرحة",
+        hopeful: "متفائلة",
+        peaceful: "مسالمة",
+        relaxed: "مسترخية",
+        serious: "جادّة",
+        tense: "متوترة",
+        uplifting: "محفّزة",
+        warm: "دافئة",
+      },
     },
     targetRequired:
       "يحتاج الفيديو القصير إلى منصة ومدة في حقليهما، ونص الطلب لا يحددهما. املأ الحقلين ثم ابدأ مجددًا.",
@@ -1200,6 +1255,7 @@ const ar: Messages = {
       cleanup: "إزالة أصوات التردد",
       reframe: "إعادة التأطير",
       captions: "التسميات التوضيحية",
+      music: "موسيقى الخلفية",
       audio: "مستوى الصوت",
     },
     skipReasons: {
@@ -1214,6 +1270,7 @@ const ar: Messages = {
       length_limit: "المزيد من القص سيجعل الفيديو أقصر من اللازم.",
       tool_limit: "بلغ التشغيل حد التعديلات، فقد تنقص بعض عمليات القص.",
     },
+    musicRejected: "تعذّرت إضافة مقطوعة من مكتبة الموسيقى.",
     result: "النتيجة",
     noResult: "انتهى هذا التشغيل دون تصيير فيديو.",
     view: "المقارنة",

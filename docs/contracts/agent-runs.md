@@ -53,19 +53,23 @@ length: the text of the request is never read for either.
   `duration_above_cap` and both lengths, so there is one place that knows the cap.
 - Whole sentences are selected and hesitations are cut out, so the finished video can be up to 10%
   shorter or longer than the target. It is never longer than the cap.
-- The pair is stored with the run (migration 0043) and never changes. The key stands for it too: the
-  same key with another pair, or without it, is 409.
+- `targetMusicMood` is optional and only valid next to the other two (US-414). It is one value of the
+  closed list `MUSIC_MOODS`, and any other value is 400. It asks for a
+  [track of the music library](audio-mix.md#how-a-creator-gets-music) with this mood. Without the field
+  the video has no added music. Alone it is 400 with `target_required`.
+- The target is stored with the run (migrations 0043 and 0046) and never changes. The key stands for it too: the
+  same key with another platform, length or mood, or without them, is 409.
 - When a controlled session is opened for the run, it gets the pair from the run. A session of
   another kind, or one that states another pair, is a conflict. See
   [the required target](agent-planning.md#the-required-target).
 
-In the web app both values are required fields of one form (`target-fields.tsx`), with the limit of the
+In the web app platform and length are required fields of one form (`target-fields.tsx`), with the limit of the
 platform, in English and Arabic. The form says that the text of the request sets neither. No platform is
-chosen in advance: a video that is not short-form is a choice of its own in the platform field, so nobody
+chosen in advance. "Background music" is optional and starts with "No music". A video that is not short-form is a choice of its own in the platform field, so nobody
 sends a request without the two values by accident. A run that was refused for its target, or that left
 stages out, was short-form, and its form does not have that choice. A failed or cancelled run of a timeline
 shows the form beside "Run again", with the values that its refusal states. The composer of the demo
-assistant has it too, and starts with the platform and the length that its sample instruction names. The
+assistant has it too, and starts with the platform and the length that its sample instruction names. It has no music field, because it changes no real video. The
 live assistant has no composer until a planner is configured.
 
 A run that is not short-form has no target and is stored, hashed and answered as before. The run view does not repeat the

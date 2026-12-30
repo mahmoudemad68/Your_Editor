@@ -2,6 +2,7 @@ import type {
   AgentRunListV1Schema,
   AgentRunSchema,
   AgentStepEventSchema,
+  RunMusicMood,
 } from "@editagent/schemas";
 import type { ApiResult } from "./project-contract";
 
@@ -10,12 +11,14 @@ export type AgentRunRecord = ReturnType<typeof AgentRunSchema.parse>;
 export type AgentRunPage = ReturnType<typeof AgentRunListV1Schema.parse>;
 export type AgentRunEvent = ReturnType<typeof AgentStepEventSchema.parse>;
 
-/** The platform and the length that the creator sets. They come before the text of a request. */
+/** The platform, the length and the music that the creator sets. They come before the text of a request. */
 export interface AgentRunTarget {
   /** ID of a platform preset. */
   readonly platform: string;
   /** Whole seconds, in integer microseconds. */
   readonly durationUs: string;
+  /** The mood of the background music. Without one the video gets no music. */
+  readonly musicMood?: RunMusicMood;
 }
 
 /** The whole admission body. The API refuses every other field, including a prompt. */

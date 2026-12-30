@@ -1103,6 +1103,8 @@ for (const language of ["en", "ar"] as const)
       // The fields start with the video that the sample instruction asks for.
       const platform = screen.getByRole<HTMLSelectElement>("combobox", { name: copy.platform });
       assert.deepEqual([platform.value, (seconds as HTMLInputElement).value], ["reels", "45"]);
+      // The sample run adds no music, so the form does not offer any.
+      assert.equal(screen.queryByRole("combobox", { name: copy.music }), null);
       fireEvent.change(seconds, { target: { value: "٦١" } });
       fireEvent.change(platform, { target: { value: "tiktok" } });
       send();

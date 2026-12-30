@@ -23,6 +23,7 @@ import {
   highlightToolManifest,
   readCreativeMemory,
   reframeToolManifest,
+  selectMusicToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
@@ -46,6 +47,7 @@ const timelineManifests = new Map(
     highlightToolManifest(),
     reframeToolManifest(),
     fontRoleToolManifest(),
+    selectMusicToolManifest(),
   ]
     .filter((m) =>
       [
@@ -57,6 +59,7 @@ const timelineManifests = new Map(
         "editing.add-caption@1.0.0",
         "editing.update-caption-style@1.0.0",
         "editing.mix-audio@2.0.0",
+        "editing.select-music@1.0.0",
         "editing.set-font-role@1.0.0",
       ].includes(`${m.name}@${m.version}`),
     )

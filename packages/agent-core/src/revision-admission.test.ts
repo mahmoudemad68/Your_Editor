@@ -45,6 +45,7 @@ function admission({
     tool_attempts: 0,
     target_platform: target?.platform ?? null,
     target_duration_us: target?.durationUs ?? null,
+    target_music_mood: target?.musicMood ?? null,
   };
   const answer = (text: string, values: readonly unknown[]): unknown[] => {
     if (text.includes("project_memberships")) return role ? [{ role }] : [];
@@ -192,17 +193,17 @@ const target: RunTarget = { platform: "tiktok", durationUs: "45000000" },
 test("QA-PRELLM-R3-2: a run keeps the platform and the length that the creator set", async () => {
   const a = admission({ target });
   await a.start(asked);
-  assert.deepEqual(a.run()!.values.slice(-2), ["tiktok", "45000000"]);
+  assert.deepEqual(a.run()!.values.slice(-3), ["tiktok", "45000000", null]);
   assert.equal(a.committed(), true);
   // Without them the run is stored as before.
   const plain = admission();
   await plain.start(editing);
-  assert.deepEqual(plain.run()!.values.slice(-2), [null, null]);
+  assert.deepEqual(plain.run()!.values.slice(-3), [null, null, null]);
   // A length above the cap is a request that the run answers. The bounds are one second and one hour.
   for (const targetDurationUs of ["1000000", "61000000", "3600000000"]) {
     const b = admission();
     await b.start({ ...asked, targetDurationUs });
-    assert.equal(b.run()!.values.at(-1), targetDurationUs);
+    assert.equal(b.run()!.values.at(-2), targetDurationUs);
   }
 });
 
@@ -259,6 +260,40 @@ test("QA-PRELLM-R3-2: a target is one supported platform with whole seconds, for
     await assert.rejects(a.start(input), { code: "target_required" }, JSON.stringify(input));
     assert.deepEqual([a.writes(), a.committed()], [[], false]);
   }
+});
+
+test("QA-414-1: a run keeps the mood of the music that the creator chose, for a complete target", async () => {
+  const musical = { ...asked, targetMusicMood: "calm" },
+    stored: RunTarget = { ...target, musicMood: "calm" },
+    a = admission({ target: stored });
+  await a.start(musical);
+  assert.deepEqual(a.run()!.values.slice(-3), ["tiktok", "45000000", "calm"]);
+  const { targetPlatform: _platform, ...noPlatform } = musical,
+    { targetDurationUs: _duration, ...noDuration } = musical;
+  for (const [input, code] of [
+    ...["Calm", "loud", "", null, 1, ["calm"], "__proto__"].map(
+      (x) => [{ ...asked, targetMusicMood: x }, "invalid_input"] as const,
+    ),
+    [{ ...musical, revision }, "invalid_input"],
+    [{ idempotencyKey: asked.idempotencyKey, targetMusicMood: "calm" }, "invalid_input"],
+    [{ ...editing, targetMusicMood: "calm" }, "target_required"],
+    [noPlatform, "target_required"],
+    [noDuration, "target_required"],
+  ] as const) {
+    const b = admission();
+    await assert.rejects(b.start(input), { code }, JSON.stringify(input));
+    assert.deepEqual([b.writes(), b.committed()], [[], false]);
+  }
+  // The key stands for the music too.
+  assert.equal((await admission({ existing: null, target: stored }).start(musical)).id, id(90));
+  for (const [before, input] of [
+    [stored, asked],
+    [target, musical],
+    [stored, { ...musical, targetMusicMood: "epic" }],
+  ] as const)
+    await assert.rejects(admission({ existing: null, target: before }).start(input), {
+      code: "conflict",
+    });
 });
 
 test("QA-PRELLM-R3-2: an idempotency key stands for its target too", async () => {

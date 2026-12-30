@@ -362,6 +362,8 @@ and the safe-zone guides of the editor from the same file.
 1. The configuration states the audience and the capabilities. The run needs
    `highlights`, `reframe` and `render`. `remove_ranges`, `timed_captions` and `creative_memory`
    are optional. The last one lets the run [record its style](creative-memory.md#short-form-runs).
+   `music` comes only from the [target](#the-required-target): a configuration that states it without a
+   mood is refused.
    The timeline has to hold one plain video clip without captions, a crop path or a zoom.
    A run without [its target](#the-required-target), or with a length above the cap of its platform, is
    refused before the next step.
@@ -422,6 +424,7 @@ A run that stopped before its plan was stored goes through its calls again, in t
 | `cleanup`    | `editing.remove-ranges@1.0.0`     | See "Cleanup" below                                                                                    |
 | `reframe`    | `editing.reframe-video@1.0.0`     | Never                                                                                                  |
 | `captions`   | `editing.add-caption@1.0.0`       | `not_requested`, `not_granted`, `no_safe_layout`, or `tool_rejected` when the tool refuses at run time |
+| `music`      | `editing.select-music@1.0.0`      | See "Music" below. A run without a mood does not mention the stage                                     |
 | `audio`      | None yet                          | Always, as `tool_unavailable`, until US-314 gives the timeline a loudness step                         |
 
 A stage that is left out never passes in silence. The run view lists it in
@@ -460,12 +463,26 @@ call is a tool attempt of its own, with its own receipt and undo.
 | `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
 | `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
 
+### Music
+
+The stage exists only in a run whose creator set `targetMusicMood` (US-414). Other runs have the plan,
+the context and the hashes that they had before. It makes one call after the captions, because the bed
+gets the length of the finished edit. [Audio mix](audio-mix.md#how-a-creator-gets-music) describes the
+arguments and the choice of the track.
+
+| Reason                 | Meaning                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------- |
+| `evidence_unavailable` | No speech was detected in the source, or nobody looked. Music could then cover words unnoticed    |
+| `tool_unavailable`     | The registry of the worker does not have the tool                                                 |
+| `tool_rejected`        | No track of the library fits (`music_no_match`), or the tool refused. The video has no music then |
+
 ### The required target
 
 Every short-form run needs `targetPlatform` and `targetDurationUs`, which the creator sets in fields of
 the [run request](agent-runs.md#admission-and-state) (Project Owner decision, 2026-12-30). They are the
-only source of the platform and the length of the finished video. The text of the request and the
-preferences are never parsed for either. The configuration has the pair as `shortForm.target`, and so has
+only source of the platform and the length of the finished video. An optional `targetMusicMood` asks for
+[music](#music) and is part of the same target. The text of the request and the
+preferences are never parsed for any of them. The configuration has them as `shortForm.target`, and so has
 the frozen context.
 
 **Which runs are short-form.** A run is one when its stored configuration is `LoopConfiguration@1.3.0`.

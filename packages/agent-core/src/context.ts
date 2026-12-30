@@ -171,7 +171,13 @@ export function validateContextRequest(value: ContextRequest): void {
       "budget",
       ...("target" in value ? ["target"] : []),
     ]) ||
-    ("target" in value && !exact(value.target, ["platform", "durationUs", "presetSha256"])) ||
+    ("target" in value &&
+      !exact(value.target, [
+        "platform",
+        "durationUs",
+        "presetSha256",
+        ...(value.target && "musicMood" in value.target ? ["musicMood"] : []),
+      ])) ||
     !exact(value.prompt, ["id", "version"]) ||
     !exact(value.creator, ["request", "preferences", "creativity"]) ||
     !exact(value.budget, ["contextWindow", "responseMargin", "toolMargin"])
@@ -194,6 +200,7 @@ export function validateContextRequest(value: ContextRequest): void {
       (!RunTargetSchema.safeParse({
         platform: value.target.platform,
         durationUs: value.target.durationUs,
+        musicMood: value.target.musicMood,
       }).success ||
         !/^[a-f0-9]{64}$/.test(value.target.presetSha256))) ||
     Object.values(value.budget).some((n) => !Number.isSafeInteger(n) || n < 0 || n > 262144) ||

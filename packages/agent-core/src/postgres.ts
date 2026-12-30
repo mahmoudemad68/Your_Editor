@@ -418,18 +418,20 @@ export class PostgresAgentRuns implements AgentApi {
     const body = input as Record<string, unknown>;
     if (typeof correlationId !== "string" || correlationId.length > 128)
       throw new AgentError("invalid_input");
+    // Only for a timeline: there is nothing else to finish. An incomplete target has its own answer below.
+    const targetFields = ["targetDurationUs", "targetMusicMood", "targetPlatform"],
+      others = Object.keys(body)
+        .filter((key) => !targetFields.includes(key))
+        .sort()
+        .join(),
+      edit = "idempotencyKey,stateSha256,timelineId";
     if (
-      ![
-        "idempotencyKey",
-        "idempotencyKey,stateSha256,timelineId",
-        // Both fields or neither, and only for a timeline: there is nothing else to finish. One of
-        // them alone has its own answer below.
-        "idempotencyKey,stateSha256,targetDurationUs,targetPlatform,timelineId",
-        "idempotencyKey,stateSha256,targetPlatform,timelineId",
-        "idempotencyKey,stateSha256,targetDurationUs,timelineId",
-        // A revision always names the state that the creator saw.
-        "idempotencyKey,revision,stateSha256,timelineId",
-      ].includes(Object.keys(body).sort().join())
+      targetFields.some((key) => key in body)
+        ? others !== edit
+        : // A revision always names the state that the creator saw.
+          !["idempotencyKey", edit, "idempotencyKey,revision,stateSha256,timelineId"].includes(
+            others,
+          )
     )
       throw new AgentError("invalid_input");
     const revision = "revision" in body ? checkedRevision(body.revision) : null,
@@ -509,8 +511,8 @@ export class PostgresAgentRuns implements AgentApi {
       }
       const row = (
         await db.query<Row>(
-          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent,target_platform,target_duration_us)
-    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12,$13) RETURNING *`,
+          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent,target_platform,target_duration_us,target_music_mood)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12,$13,$14) RETURNING *`,
           [
             newAgentId(),
             project,
@@ -525,6 +527,7 @@ export class PostgresAgentRuns implements AgentApi {
             currentTraceContext()?.traceparent ?? null,
             target?.platform ?? null,
             target?.durationUs ?? null,
+            target?.musicMood ?? null,
           ],
         )
       ).rows[0]!;
@@ -1190,7 +1193,7 @@ export class PostgresAgentRuns implements AgentApi {
     input: unknown,
   ): Promise<StepIntent | null> {
     if (
-      !/^editing\.((trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption|update-caption-style)@1|mix-audio@2)\.0\.0$/.test(
+      !/^editing\.((trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption|update-caption-style|select-music)@1|mix-audio@2)\.0\.0$/.test(
         `${name}@${version}`,
       )
     )

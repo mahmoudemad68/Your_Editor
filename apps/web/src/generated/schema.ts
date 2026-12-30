@@ -1486,6 +1486,31 @@ export interface components {
        * @example 45000000
        */
       targetDurationUs?: string;
+      /**
+       * @description US-414: adds background music of this mood to a short-form run. The run chooses a reviewed track of the licensed library, and keeps it below the speech. Without this field the video gets no music. Needs targetPlatform and targetDurationUs, or the answer is 400 with the code target_required. The text of a request never asks for music.
+       * @enum {string}
+       */
+      targetMusicMood?:
+        | "calm"
+        | "confident"
+        | "corporate"
+        | "curious"
+        | "dark"
+        | "dreamy"
+        | "driving"
+        | "energetic"
+        | "epic"
+        | "focused"
+        | "friendly"
+        | "gentle"
+        | "happy"
+        | "hopeful"
+        | "peaceful"
+        | "relaxed"
+        | "serious"
+        | "tense"
+        | "uplifting"
+        | "warm";
     };
     CreateTimelineDto: {
       /** Format: uuid */
@@ -2995,7 +3020,7 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -3257,7 +3282,7 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -3541,7 +3566,7 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -3797,7 +3822,7 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -4127,7 +4152,7 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -4377,7 +4402,8 @@ export interface operations {
                           | "editing.reframe-video"
                           | "editing.add-caption"
                           | "editing.update-caption-style"
-                          | "editing.mix-audio";
+                          | "editing.mix-audio"
+                          | "editing.select-music";
                         /** @enum {string} */
                         version: "1.0.0" | "2.0.0";
                         inputSha256: string;
@@ -4518,7 +4544,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style and mix-audio command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio and select-music command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -4757,7 +4783,7 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "audio";
+                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -5007,7 +5033,8 @@ export interface operations {
                           | "editing.reframe-video"
                           | "editing.add-caption"
                           | "editing.update-caption-style"
-                          | "editing.mix-audio";
+                          | "editing.mix-audio"
+                          | "editing.select-music";
                         /** @enum {string} */
                         version: "1.0.0" | "2.0.0";
                         inputSha256: string;
@@ -5366,6 +5393,53 @@ export interface operations {
                           /** @enum {string} */
                           type: "SetAudioMix";
                           payload: {
+                            mix: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              voiceGainDb: number;
+                              music: {
+                                trackId: string;
+                                gainDb: number;
+                                fadeInUs: string;
+                                fadeOutUs: string;
+                                ducking: {
+                                  separationDb: number;
+                                  attackUs: string;
+                                  releaseUs: string;
+                                  speech: {
+                                    assetId: string;
+                                    sourceSha256: string;
+                                    documentSha256: string;
+                                    regions: {
+                                      startUs: string;
+                                      endUs: string;
+                                    }[];
+                                  }[];
+                                } | null;
+                              } | null;
+                            };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 5;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "AddMusic";
+                          payload: {
+                            source: {
+                              id: string;
+                              /** @enum {string} */
+                              kind: "audio";
+                              durationUs: string;
+                            };
+                            clips: {
+                              clipId: string;
+                              inPoint: string;
+                              outPoint: string;
+                              timelineStartUs: string;
+                            }[];
                             mix: {
                               /** @enum {string} */
                               schemaVersion: "1.0.0";

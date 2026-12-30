@@ -651,7 +651,7 @@ export async function runControlledAgentLoop(
           first = await read("reading");
         }
         const plan = planned(first.reading),
-          warnings = shortFormWarnings(plan, context);
+          warnings = shortFormWarnings(plan, context, c);
         // The configuration keeps one call for a repair. The warning takes it, so it is left out
         // when an unusable reply has used that call.
         if (feedback.length || !warnings.length) return plan;
@@ -868,9 +868,13 @@ export async function runControlledAgentLoop(
         // The same input gives the same result, so a failed step is not tried again.
         if (attempts > 0) throw new PlanningError("PLAN_INVALID");
         input = plan.steps[0]!.input;
-      } else if (step.tool === "editing.reframe-video" || step.tool === "editing.add-caption") {
-        if (plan.schemaVersion !== "1.3.0") throw new PlanningError("PLAN_INVALID");
-        input = shortFormStepInput(step, plan, context);
+      } else if (
+        step.tool === "editing.reframe-video" ||
+        step.tool === "editing.add-caption" ||
+        step.tool === "editing.select-music"
+      ) {
+        if (plan.schemaVersion !== "1.3.0" || !shortForm) throw new PlanningError("PLAN_INVALID");
+        input = shortFormStepInput(step, plan, context, shortForm);
       } else if (input === null) {
         // Only a plan with timed steps comes here: cleanup already has its input.
         const timed = step as TimedStep,
@@ -932,10 +936,15 @@ export async function runControlledAgentLoop(
         );
         // After the edits, so the memory is tied to the timeline that has the style.
         if (guard.grant.tools.some((t) => t.name === MEMORY_TOOL.name)) {
-          const captioned = (await runs.stepAttempts(lease)).some(
-            (a) => a.tool === "editing.add-caption" && a.outcome === "succeeded",
-          );
-          for (const input of shortFormDecisions(plan, context, captioned)) {
+          const succeeded = (await runs.stepAttempts(lease)).filter(
+              (a) => a.outcome === "succeeded",
+            ),
+            done = new Set(
+              plan.steps
+                .map((s) => s.tool)
+                .filter((tool) => succeeded.some((a) => a.tool === tool)),
+            );
+          for (const input of shortFormDecisions(plan, context, done)) {
             await runs.renew(lease);
             const code = await recordStyleDecision(
               guard,

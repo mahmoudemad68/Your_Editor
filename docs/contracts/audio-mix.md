@@ -39,7 +39,7 @@ Speech is named by asset ID, source hash and analysis hash. The caller cannot se
 
 Version 2.0.0 has the same closed input as 1.0.0, but `voiceGainDb` means something else under a loudness target. It replaces 1.0.0, which no run was ever granted, so no stored call depends on it.
 
-No API route offers the tools. A [revision](agent-planning.md) can use `editing.mix-audio`. No agent run is granted the other two yet. See the [agent security model](../security/agent-security-model.md).
+No API route offers the tools. A [revision](agent-planning.md) can use `editing.mix-audio`, and a [short-form run whose creator asked for music](#how-a-creator-gets-music) uses `editing.select-music`. No agent run is granted `editing.add-music` yet. See the [agent security model](../security/agent-security-model.md).
 
 ## Music from the registry (US-414)
 
@@ -52,6 +52,18 @@ No API route offers the tools. A [revision](agent-planning.md) can use `editing.
 | Levels, `speech`   | As for the other two tools, without the fades                                                                       |
 
 The caller cannot name a track, a place, a fade or a license, and cannot send text. If no track fits, the tool gives `music_no_match` and changes nothing.
+
+### How a creator gets music
+
+A creator picks a mood in the "Background music" field of the short-form form, or sends `targetMusicMood` in the [run request](agent-runs.md#admission-and-state). The field is empty at the start, and without a mood the run has no music: no capability, no stage and no words about it. The mood is stored with the platform and the length of the run and never changes. It gives the run the `music` capability, which grants this exact tool and version.
+
+The [music stage](agent-planning.md#music) runs last, when the length of the video is final. Trusted code builds the call: the mood, the whole tempo range, the analysed speech of the source, and the levels of `SHORT_FORM_MUSIC` (`packages/agent-core/src/short-form.ts`). The bed is at -12 dB, or at the level that the [project remembers](creative-memory.md), and at least 18 dB below the speech. No model has a part in it.
+
+The first saved timeline with the track adds its [credit row](#library-music-in-a-timeline). A video without a track that fits is finished without music, and the run says so.
+
+A [revision](agent-planning.md) can change the level of the music, but it cannot add or replace a track. Its model reads a free text, and a mood in it would need a new intent, a new prompt version and an answer for a text that asks for a song by name. A new short-form run with another mood does the same without a text.
+
+The worker that executes these runs is the controlled worker. Production has no planner, so it finishes no agent run yet, with or without music.
 
 ### Choice
 

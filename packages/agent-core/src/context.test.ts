@@ -645,6 +645,8 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
   assert.notEqual(context.sha256, plain.sha256);
   assert.notEqual(context.summary.inputSha256, plain.summary.inputSha256);
   assert.deepEqual([hasTarget(plain), hasTarget(context, bound)], [true, true]);
+  const musical = boundTarget({ ...target, musicMood: "calm" }, platformPresets);
+  assert.ok(hasTarget(await build({ ...f.request, target: musical }), musical));
   const raised = platformPresets.map((p) =>
     p.id === "tiktok" ? { ...p, maxDurationUs: "90000000" } : p,
   );
@@ -653,6 +655,7 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
     [context, undefined],
     [context, boundTarget({ ...target, durationUs: "61000000" }, platformPresets)],
     [context, boundTarget({ ...target, platform: "shorts" }, platformPresets)],
+    [context, boundTarget({ ...target, musicMood: "calm" }, platformPresets)],
     // The same target, measured against another version of its preset.
     [context, boundTarget(target, raised)],
     [context, boundTarget(target, [])],
@@ -662,6 +665,7 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
     { ...bound, presetSha256: "x" },
     { ...bound, durationUs: "45500000" },
     { ...bound, note: "text" },
+    { ...bound, musicMood: "loud" },
     undefined,
     null,
   ])

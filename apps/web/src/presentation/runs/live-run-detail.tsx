@@ -74,7 +74,7 @@ function RetryRun({
         ? String(Number(refusal.requestedDurationUs) / 1_000_000)
         : "",
     },
-    shortForm,
+    { always: shortForm, music: true },
   );
   return (
     <form
@@ -360,16 +360,22 @@ export function LiveRunDetail({
   );
 }
 
-/** What the result went without. Missing captions that were asked for need attention. */
+/** What the result went without. Missing captions or music that were asked for need attention. */
 function SkippedStages({ skipped }: { skipped: readonly SkippedStage[] }) {
   const copy = useMessages().liveRuns;
-  const incomplete = skipped.some((s) => s.stage === "captions" && s.reason !== "not_requested");
+  const incomplete = skipped.some(
+    (s) => (s.stage === "captions" || s.stage === "music") && s.reason !== "not_requested",
+  );
   return (
     <Banner role="status" variant={incomplete ? "warning" : "info"} title={copy.skippedTitle}>
       <ul className="mt-ui-4 grid gap-ui-4">
         {skipped.map(({ stage, reason }) => (
           <li key={stage} className="ui-label font-normal">
-            {`${copy.editStages[stage]}: ${copy.skipReasons[reason]}`}
+            {`${copy.editStages[stage]}: ${
+              stage === "music" && reason === "tool_rejected"
+                ? copy.musicRejected
+                : copy.skipReasons[reason]
+            }`}
           </li>
         ))}
       </ul>

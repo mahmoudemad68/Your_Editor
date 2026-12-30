@@ -31,6 +31,7 @@ import {
   registerAudioTools,
   registerMusicSelectionTool,
   PostgresMusicLibrary,
+  SELECT_MUSIC_TOOL,
   PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
   contentHash,
@@ -81,7 +82,6 @@ export async function consumeControlledWorker(
   registerCaptionTools(registry, authority, evidence);
   const audio = new PostgresAudioEvidence(c.pool);
   registerAudioTools(registry, authority, audio);
-  // Registered, but no run kind pins it and no capability grants it: no stage chooses music yet.
   registerMusicSelectionTool(registry, authority, audio, new PostgresMusicLibrary(c.pool));
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
@@ -114,6 +114,8 @@ export async function consumeControlledWorker(
     { name: "editing.remove-ranges", version: "1.0.0" },
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
+    // Only a run whose creator asked for music has the grant.
+    SELECT_MUSIC_TOOL,
   ]);
   const revisions = contextSource([
     { name: "editing.remove-ranges", version: "1.0.0" },

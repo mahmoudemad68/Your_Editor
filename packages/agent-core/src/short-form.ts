@@ -70,8 +70,9 @@ export class ShortFormRefused extends PlanningError {
 }
 
 /** Execution order. Highlights need one uncut clip, cleanup shortens the selected clips, a reframe
- * has to see the final clips, and captions need the final orientation. A stage without a step has no
- * timeline tool in this build and is always skipped with `tool_unavailable`: audio needs US-314.
+ * has to see the final clips, and captions need the final orientation. Music comes last, because its bed
+ * has the length of the finished edit. A stage without a step has no timeline tool in this build and is
+ * always skipped with `tool_unavailable`: audio is the loudness of the platform, which needs US-314.
  * To connect it, add its step here and its arguments in `shortFormStepInput`. */
 const STAGES: readonly {
   readonly stage: ShortFormStage;
@@ -98,8 +99,26 @@ const STAGES: readonly {
     capability: "timed_captions",
     step: { id: "captions", tool: "editing.add-caption", version: "1.0.0" },
   },
+  {
+    stage: "music",
+    capability: "music",
+    step: { id: "music", tool: "editing.select-music", version: "1.0.0" },
+  },
   { stage: "audio" },
 ];
+
+/** The levels of music that a creator chose by its mood alone. A remembered `musicGainDb` replaces the
+ * first one. Under speech the bed is at least `separationDb` below the voice. */
+export const SHORT_FORM_MUSIC = Object.freeze({
+  musicGainDb: -12,
+  voiceGainDb: 0,
+  separationDb: 18,
+  attackUs: "200000",
+  releaseUs: "500000",
+  // The mood decides. The tool accepts no wider range.
+  minBpm: 20,
+  maxBpm: 300,
+});
 
 /** A short-form run starts from one plain video clip. Captions block a change of orientation, and
  * a cut cannot carry an earlier crop path or zoom, so all are refused before a model call. */
@@ -199,16 +218,19 @@ const rememberedStyle = (context: SuccessfulContext): Partial<CreativeMemoryV1> 
 export const shortFormWarnings = (
   plan: EditPlanV1_3,
   context: SuccessfulContext,
+  config: TargetedShortForm,
 ): readonly MemoryDeviation[] =>
   plan.steps.flatMap((s) =>
     s.tool === "editing.reframe-video"
       ? memoryDeviations(
           { schemaVersion: "1.0.0", ...rememberedStyle(context) },
           s.tool,
-          shortFormStepInput(s, plan, context),
+          shortFormStepInput(s, plan, context, config),
         )
       : [],
   );
+const musicGainDb = (context: SuccessfulContext): number =>
+  rememberedStyle(context).musicGainDb ?? SHORT_FORM_MUSIC.musicGainDb;
 /** The captions of a run: the remembered look on the layout that the platform needs. */
 export function shortFormCaptions(
   output: PlatformOutput,
@@ -225,12 +247,17 @@ export function shortFormCaptions(
 export function shortFormDecisions(
   plan: EditPlanV1_3,
   context: SuccessfulContext,
-  captioned: boolean,
+  finished: ReadonlySet<Step["tool"]>,
 ): readonly unknown[] {
-  const style = captioned ? shortFormCaptions(plan.output, context) : null;
+  const style = finished.has("editing.add-caption")
+    ? shortFormCaptions(plan.output, context)
+    : null;
   return [
     { basis: "agent_decision", fonts: [], aspectRatio: plan.output.aspect },
     ...(style ? [{ basis: "agent_decision", fonts: [], captionStyle: captionLook(style) }] : []),
+    ...(finished.has("editing.select-music")
+      ? [{ basis: "agent_decision", fonts: [], musicGainDb: musicGainDb(context) }]
+      : []),
   ];
 }
 
@@ -284,12 +311,16 @@ export function planShortForm(
   const steps: Step[] = [],
     skipped: Skipped[] = [];
   for (const { stage, step, capability } of STAGES) {
+    // Without a mood there is no music, and nothing to say about it.
+    if (stage === "music" && target.musicMood === undefined) continue;
     const skip = (reason: Skipped["reason"]) => skipped.push({ stage, reason });
     if (!step || !capability) skip("tool_unavailable");
     else if (stage === "captions" && !reading.captions) skip("not_requested");
     else if (!config.requiredCapabilities.includes(capability)) skip("not_granted");
     else if (stage === "captions" && !shortFormCaptionStyle(output)) skip("no_safe_layout");
     else if (stage === "cleanup" && unclean) skip(unclean);
+    // Music that nobody can duck would cover speech that the analysis did not find.
+    else if (stage === "music" && facts.truncation.speech.total === 0) skip("evidence_unavailable");
     else if (
       facts.authorizedTools.some(
         (t) =>
@@ -346,7 +377,7 @@ export interface StepAttempt {
   readonly outcome: "running" | "succeeded" | "failed" | "unconfirmed";
 }
 /** Stages that a finished cut can do without. */
-const OPTIONAL: ReadonlySet<ShortFormStage> = new Set(["cleanup", "captions"]);
+const OPTIONAL: ReadonlySet<ShortFormStage> = new Set(["cleanup", "captions", "music"]);
 /** The next step, from the ledger alone, so a resumed run continues where it stood. Cleanup may take
  * several steps, one per clip, and `finished` says that it has none left. A failed optional stage
  * is reported and passed over. An intent without an outcome is returned again: the ledger refuses
@@ -394,6 +425,7 @@ export function shortFormStepInput(
   step: Exclude<Step, { tool: "editing.select-highlights" | "editing.remove-ranges" }>,
   plan: EditPlanV1_3,
   context: SuccessfulContext,
+  { shortForm: { target } }: TargetedShortForm,
 ): unknown {
   if (step.tool === "editing.reframe-video")
     return {
@@ -403,11 +435,19 @@ export function shortFormStepInput(
       subjects: [],
     };
   const assetId = plan.selectedMedia[0]!,
-    { sourceSha256, documentSha256 } = pinnedAnalysis(context, assetId);
+    { sourceSha256, documentSha256 } = pinnedAnalysis(context, assetId),
+    evidence = { assetId, sourceSha256, analysisSha256: documentSha256 };
+  if (step.tool === "editing.select-music") {
+    if (target.musicMood === undefined) throw new PlanningError("PLAN_INVALID");
+    return {
+      ...SHORT_FORM_MUSIC,
+      moods: [target.musicMood],
+      musicGainDb: musicGainDb(context),
+      speech: [evidence],
+    };
+  }
   return {
-    assetId,
-    sourceSha256,
-    analysisSha256: documentSha256,
+    ...evidence,
     style: shortFormCaptions(plan.output, context),
   };
 }

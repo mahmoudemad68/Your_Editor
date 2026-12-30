@@ -8,6 +8,7 @@ import {
   renderDimensions,
   type EditCommand,
   type TimelineSnapshot,
+  type MusicTrack,
 } from "@editagent/domain";
 import {
   EditPlanSchema,
@@ -34,7 +35,9 @@ import {
   registerEditingTools,
   registerHighlightTools,
   registerMemoryTool,
+  registerMusicSelectionTool,
   registerReframeTool,
+  type AudioEvidenceReader,
   type CaptionEvidenceReader,
   type ExecutionRecord,
   type MemoryDeviation,
@@ -170,6 +173,44 @@ export interface Unit {
   durationMs: number;
   text: string;
 }
+const SPEECH = { startUs: "13000", endUs: "3373000" };
+/** What the speech detector stores, with one region. */
+const speechAnalysis = (sourceSha256: string, durationUs: string) => ({
+  schemaVersion: 1,
+  source: {
+    sourceId: asset,
+    sourceSha256,
+    artifactId: "audio",
+    audioSha256: "c".repeat(64),
+    sourceDurationUs: durationUs,
+    scopeStartUs: "0",
+    scopeEndUs: durationUs,
+  },
+  speechRegions: [{ ...SPEECH, confidence: 0.9 }],
+  provenance: {
+    adapterVersion: "silero-onnx-stream-v1",
+    modelName: "silero-vad",
+    modelVersion: "v6-faster-whisper-1.2.1",
+    modelSha256: "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+    runtime: "onnxruntime",
+    runtimeVersion: "1",
+    numpyVersion: "1",
+    normalizedPcmSha256: "d".repeat(64),
+    configuration: {
+      speechThreshold: 0.5,
+      negativeThreshold: 0.35,
+      minSpeechUs: "250000",
+      minSilenceUs: "100000",
+      paddingUs: "30000",
+    },
+    sampleRate: 16000,
+    windowSamples: 512,
+    contextSamples: 64,
+    threads: 1,
+    device: "cpu",
+    confidenceAggregation: "sample_weighted_mean_in_padded_region",
+  },
+});
 export interface Options {
   readonly script?: readonly Line[];
   /** The exact records of the transcript, in place of those that are made from `script`. */
@@ -206,6 +247,10 @@ export interface Options {
   /** Measured silence of the source, by the qualified analyzer. Without it there is no audio
    * section, so nothing can be cut out of the speech. */
   readonly silence?: readonly { readonly startUs: string; readonly endUs: string }[];
+  /** Detected speech in the first seconds. Without it nothing can duck music. */
+  readonly speech?: true;
+  /** The reviewed music that the registry finds for any request (US-414). */
+  readonly tracks?: readonly MusicTrack[];
   /** Loudness every 50 ms. In a long source it is most of the analysis. */
   readonly levels?: boolean;
   readonly language?: string;
@@ -374,11 +419,12 @@ export function world(options: Options = {}, saved = persisted()) {
                 },
               },
         audio:
-          options.silence || options.levels
+          options.silence || options.levels || options.speech
             ? {
                 status: "completed",
                 data: {
                   ...(options.silence ? { silence: options.silence } : {}),
+                  ...(options.speech ? { speech: speechAnalysis(sha, durationUs) } : {}),
                   ...(options.levels
                     ? {
                         energyCurve: Array.from(
@@ -603,7 +649,8 @@ export function world(options: Options = {}, saved = persisted()) {
         call.projectId !== project ||
         (kind === "timeline" && resource !== timelineId) ||
         (kind === "asset" &&
-          (options.deniedAsset || !snapshot.sources.some((s) => s.id === resource)))
+          (options.deniedAsset || !snapshot.sources.some((s) => s.id === resource))) ||
+        (kind === "library_music" && !options.tracks?.some((t) => t.assetId === resource))
       )
         throw new ToolError("denied");
     },
@@ -660,15 +707,19 @@ export function world(options: Options = {}, saved = persisted()) {
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
-  registerAudioTools(registry, authority, {
+  const audio: AudioEvidenceReader = {
     music: async () => {
       throw new ToolError("invalid_subject");
     },
     speech: async (_project, _asset, source, documentSha) => {
       if (source !== sha || documentSha !== contentHash(document))
         throw new ToolError("invalid_subject");
-      return { durationUs, regions: [{ startUs: "13000", endUs: "3373000" }] };
+      return { durationUs, regions: [SPEECH] };
     },
+  };
+  registerAudioTools(registry, authority, audio);
+  registerMusicSelectionTool(registry, authority, audio, {
+    tracks: async () => options.tracks ?? [],
   });
   registerReframeTool(registry, authority, {
     read: async () => {
@@ -690,6 +741,7 @@ export function world(options: Options = {}, saved = persisted()) {
           "editing.remove-ranges",
           "editing.reframe-video",
           "editing.add-caption",
+          "editing.select-music",
         ])
       : ["editing.select-highlights"];
   const source: AgentContextSource = {

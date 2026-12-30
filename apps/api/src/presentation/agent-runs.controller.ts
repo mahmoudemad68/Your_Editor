@@ -19,7 +19,7 @@ import {
   agentExportOpenApiSchema,
   agentRunListOpenApiSchema,
 } from "@editagent/agent-core";
-import { platformPresets } from "@editagent/schemas";
+import { musicMoods, platformPresets } from "@editagent/schemas";
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 type SchemaObject = ApiResponseSchemaHost["schema"];
 import { AGENT_RUNS, type AgentRuns } from "../application/agent-runs.js";
@@ -62,6 +62,13 @@ class StartAgentRunDto {
       "The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Required for every short-form run together with targetPlatform, and the only source of the length: the text of a request never sets it. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.",
   })
   targetDurationUs?: string;
+  @ApiProperty({
+    required: false,
+    enum: [...musicMoods],
+    description:
+      "US-414: adds background music of this mood to a short-form run. The run chooses a reviewed track of the licensed library, and keeps it below the speech. Without this field the video gets no music. Needs targetPlatform and targetDurationUs, or the answer is 400 with the code target_required. The text of a request never asks for music.",
+  })
+  targetMusicMood?: string;
 }
 interface Request {
   headers: Record<string, string | string[] | undefined>;
@@ -167,7 +174,7 @@ export class AgentRunsController {
     status: 200,
     schema: agentExportOpenApiSchema as SchemaObject,
     description:
-      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style and mix-audio command receipts. See agent-runs.md.",
+      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio and select-music command receipts. See agent-runs.md.",
   })
   export(
     @Param("projectId") project: string,
