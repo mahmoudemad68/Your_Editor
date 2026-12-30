@@ -644,7 +644,7 @@ export async function runAgentLoopProof({
           actualDownload: true,
           actualUnacknowledgedQueuedRenderCancellation: true,
           leaseRecovery,
-          terminalCancellationSerializedWithClaim: true,
+          terminalCancellationRefusesClaim: true,
           providerMeasuredUsage: null,
           syntheticUsage: {
             unit: "synthetic_model_tokens",

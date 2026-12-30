@@ -48,7 +48,9 @@ export async function main(): Promise<void> {
     logger.error({ errorCode: "postgres_connection_lost" }, "postgres.pool.disconnected"),
   );
   const queue = new BullMqJobQueue(config.redisUrl),
-    // Renders are offered and cancelled again until that is done, so no request waits for a lost Redis.
+    // Renders are offered and cancelled again until that is done, so a command of this client fails when
+    // Redis has not answered it after a second. That is no limit for a whole call: the first publication
+    // still waits until BullMQ is connected. A cancellation has a limit of its own, in the render port.
     renders = new BullMqJobQueue(config.redisUrl, { commandTimeoutMs: 1000 }),
     stop = new AbortController();
   const health = startHealthServer(WORKER_HEALTH_PORT, {

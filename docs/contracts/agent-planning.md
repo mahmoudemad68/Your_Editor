@@ -276,6 +276,11 @@ one connection:
 The message of the cancelled job is removed from the queue after the commit. If that fails, the attempt
 counts as failed, but the job stays cancelled and a worker drops the message.
 
+The agent worker has a Redis client of its own for renders. A command of it fails when Redis has not
+answered after one second. That is separate from the three seconds above, and it is no limit for a
+publication: the first one waits until BullMQ is connected. The run does not wait for it, and offers its
+render again.
+
 A missing acknowledgement can only reconcile to the exact existing durable receipt; missing
 intent/association never permits enumeration, resubmission or unrelated cleanup.
 No public API/event schema or migration is changed by this repair.

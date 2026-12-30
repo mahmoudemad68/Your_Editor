@@ -30,7 +30,8 @@ export interface BullMqJobQueueOptions {
   readonly lockDurationMs?: number;
   readonly stalledIntervalMs?: number;
   /** Fails a command that Redis has not answered after this time, and does not send it again without
-   * end. Without it a command waits until Redis is back. Not for an instance that reserves jobs. */
+   * end. Without it a command waits until Redis is back. It is a limit for commands only: the first use
+   * of a queue also waits until BullMQ is connected. Not for an instance that reserves jobs. */
   readonly commandTimeoutMs?: number;
 }
 
