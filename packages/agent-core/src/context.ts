@@ -8,7 +8,7 @@ import {
   type FontFacts,
   type TimelineSnapshot,
 } from "@editagent/domain";
-import { parseMediaAnalysis } from "@editagent/schemas";
+import { RunTargetSchema, parseMediaAnalysis } from "@editagent/schemas";
 import {
   analysisEvidenceHash,
   type StoredCreativeMemory,
@@ -16,6 +16,7 @@ import {
 } from "@editagent/tool-sdk";
 import { createHash } from "node:crypto";
 import { PromptError, PromptRegistry, deepFreeze, isolatedJson } from "./prompts.js";
+import type { BoundTarget } from "./run-target.js";
 
 export type ContextFailure =
   | "invalid_input"
@@ -43,6 +44,9 @@ export interface ContextRequest {
     creativity: "conservative" | "balanced" | "creative";
   };
   budget: { contextWindow: number; responseMargin: number; toolMargin: number };
+  /** The platform and the length that the creator set. The context of a run without them is the same
+   * as before they existed. */
+  target?: BoundTarget;
 }
 /** A font that the AI may use in the project. An upload chooses its family name, so that is untrusted. */
 export interface ContextFont extends FontFacts {
@@ -162,7 +166,9 @@ export function validateContextRequest(value: ContextRequest): void {
       "prompt",
       "creator",
       "budget",
+      ...("target" in value ? ["target"] : []),
     ]) ||
+    ("target" in value && !exact(value.target, ["platform", "durationUs", "presetSha256"])) ||
     !exact(value.prompt, ["id", "version"]) ||
     !exact(value.creator, ["request", "preferences", "creativity"]) ||
     !exact(value.budget, ["contextWindow", "responseMargin", "toolMargin"])
@@ -181,6 +187,12 @@ export function validateContextRequest(value: ContextRequest): void {
     [value.creator.request, value.creator.preferences].some(
       (x) => typeof x !== "string" || /[\ud800-\udfff]/u.test(x) || Buffer.byteLength(x) > 4096,
     ) ||
+    (value.target &&
+      (!RunTargetSchema.safeParse({
+        platform: value.target.platform,
+        durationUs: value.target.durationUs,
+      }).success ||
+        !/^[a-f0-9]{64}$/.test(value.target.presetSha256))) ||
     Object.values(value.budget).some((n) => !Number.isSafeInteger(n) || n < 0 || n > 262144) ||
     value.budget.contextWindow < 1024
   )
@@ -232,6 +244,11 @@ export function hasCurrentSanitation(context: {
     (envelope as Record<string, unknown>).sanitationPolicy === SANITATION_POLICY &&
     context.summary.sanitationPolicy === SANITATION_POLICY
   );
+}
+/** Whether a frozen context was built for this target and this preset, or for none. */
+export function hasTarget(context: { readonly serialized: string }, target?: BoundTarget): boolean {
+  const { target: frozen } = JSON.parse(context.serialized) as { target?: unknown };
+  return contentHash(frozen ?? null) === contentHash(target ?? null);
 }
 /** Every field is optional and closed except the preferences, which are text that a person wrote. */
 function memoryFacts(stored: StoredCreativeMemory | null) {
@@ -516,6 +533,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
     creator: r.creator,
     prompt: prompt.provenance,
     budget: r.budget,
+    ...(r.target ? { target: r.target } : {}),
   });
   const envelope = {
     schemaVersion: "1.0.0",
@@ -533,6 +551,7 @@ function assemble(s: ContextSnapshot, r: ContextRequest, registry: PromptRegistr
       // (US-408), so an ID here can be missing from the font list, and then no tool accepts it.
       fontRoles,
     },
+    ...(r.target ? { target: r.target } : {}),
     prompt: { provenance: prompt.provenance, instructions: prompt.instructions },
     authorizedTools: tools,
     untrustedData: {

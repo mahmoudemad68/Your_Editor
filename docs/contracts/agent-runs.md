@@ -9,8 +9,8 @@ US-301/302/304/305 and CP1 remain separate dependencies. CP2 remains NOT_MET.
 
 `POST /projects/{projectId}/agent-runs` accepts only an `idempotencyKey` (16–96
 ASCII letters, digits, hyphens or underscores) and optionally BOTH `timelineId`
-and `stateSha256`. With both of them it also accepts a `revision`, described below. No
-other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
+and `stateSha256`. With both of them it also accepts either a `revision` or a target, described
+below. No other prompts, and no tools, scripts or caller-selected executable paths are accepted. Owner/Editor can start/cancel; current project members can read.
 Foreign and nonexistent resources produce the same 404. Cookie mutation requests
 retain the existing CSRF guard. Authentication uses the existing session boundary:
 an access token is refused once its session signs out.
@@ -34,6 +34,28 @@ The server sets every other part of the configuration. A request without
   person stays.
 - An idempotency key stands for its request text and level too. The same key with another
   request is 409.
+
+A target is `targetPlatform` and `targetDurationUs`: what the finished short-form video has to be. The
+creator sets it in fields, so nothing has to be read out of a text, and it takes precedence over the
+text of the request.
+
+- Both fields or neither. A partial pair, a pair without a timeline and a pair next to a `revision`
+  are 400.
+- `targetPlatform` is the id of a [platform preset](agent-planning.md#platform-presets), and any other
+  value is 400.
+- `targetDurationUs` is a decimal string of integer microseconds (ADR-008) with whole seconds, from
+  `1000000` to `3600000000`. The unit of a reading is a second, so a fraction is 400 and is never
+  rounded.
+- A length above the cap of the platform is admitted. The run refuses it before any edit, with
+  `duration_above_cap` and both lengths, so there is one place that knows the cap.
+- The pair is stored with the run (migration 0043) and never changes. The key stands for it too: the
+  same key with another pair, or without it, is 409.
+- When a controlled session is opened for the run, it gets the pair from the run. A session of
+  another kind, or one that states another pair, is a conflict. See
+  [what the request states](agent-planning.md#what-the-request-states).
+
+A run without a target is stored, hashed and answered as before. The run view does not repeat the
+target, because its schema is closed and older clients would refuse a new field.
 
 Oversized and unreadable bodies are refused before admission, as described in
 [HTTP request bodies](http-request-bodies.md).

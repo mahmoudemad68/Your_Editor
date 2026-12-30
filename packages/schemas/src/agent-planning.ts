@@ -828,8 +828,18 @@ export const LoopConfigurationV1_1Schema = LoopConfigurationV1Schema.extend({
   }),
 });
 export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
-/** US-308. The platform, the duration and the style come from the creator's request, so they are
- * not here. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
+/** The platform and the length that the creator set in fields of the run request. Whole seconds in the
+ * integer microseconds of ADR-008, up to the hour that a reading can name. */
+export const RunTargetSchema = z.strictObject({
+  platform: platformPresetId,
+  durationUs: z
+    .string()
+    .regex(/^[1-9][0-9]{0,3}000000$/)
+    .refine((us) => Number(us) <= 3_600_000_000),
+});
+export type RunTarget = z.infer<typeof RunTargetSchema>;
+/** US-308. The style comes from the creator's request, and so do the platform and the duration unless
+ * the creator set both of them (`target`). Only the admission of the run adds a target. `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
  * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),
@@ -848,7 +858,7 @@ export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
     .max(6)
     .refine((c) => c.includes("highlights") && c.includes("reframe")),
   analysisRequirement: z.literal("transcript"),
-  shortForm: z.strictObject({ audience: z.string().max(256) }),
+  shortForm: z.strictObject({ audience: z.string().max(256), target: RunTargetSchema.optional() }),
   limits: LoopConfigurationV1_1Schema.shape.limits.extend({
     maxTools: z.number().int().min(3).max(8),
   }),

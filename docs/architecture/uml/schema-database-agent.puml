@@ -1,13 +1,13 @@
 @startuml schema_database_agent
-' Physical PostgreSQL schema after apps/api/migrations/0030_agent_short_form_outcomes.sql, part 4 of 4:
+' Physical PostgreSQL schema after apps/api/migrations/0043_agent_run_target.sql, part 4 of 4:
 ' agent runs and the controlled planning loop.
 ' Sources: apps/api/migrations/0022_agent_runs.sql:2, apps/api/migrations/0022_agent_runs.sql:20,
 ' apps/api/migrations/0022_agent_runs.sql:33, apps/api/migrations/0023_agent_planning.sql:3,
 ' apps/api/migrations/0023_agent_planning.sql:10, apps/api/migrations/0023_agent_planning.sql:22,
-' apps/api/migrations/0030_agent_short_form_outcomes.sql:3
+' apps/api/migrations/0030_agent_short_form_outcomes.sql:3, apps/api/migrations/0043_agent_run_target.sql:3
 ' The blue-grey <<ref>> box is a table defined in schema-database-core.puml; only its key is repeated.
 !pragma layout smetana
-title EditAgent PostgreSQL schema after migration 0030: agent runs
+title EditAgent PostgreSQL schema after migration 0043: agent runs
 hide circle
 
 package "Referenced from the other schema files" {
@@ -41,6 +41,8 @@ package "Agent" {
     runtime_driver : text NOT NULL DEFAULT 'infrastructure-v1'
     planning_stop_reason : text NULL
     tool_attempts : integer NOT NULL DEFAULT 0
+    target_platform : text NULL
+    target_duration_us : bigint NULL
     .. constraints ..
     UNIQUE (project_id, actor_id, admission_key)
     id is UUIDv7; actor_id and source_timeline_id have no FK
@@ -48,6 +50,9 @@ package "Agent" {
     Evaluating, Completed, Failed, Cancelled)
     stop_reason: 9 codes, set exactly when Failed or Cancelled
     source_timeline_id, source_sha256, source_snapshot set together
+    target_platform, target_duration_us set together, only with a
+    source timeline, and never changed (trigger)
+    target_duration_us: whole seconds, 1 to 3600
     checkpoint 0 to 64; tool_attempts 0 to 64
     runtime_driver IN ('infrastructure-v1', 'controlled-loop-v1')
     planning_stop_reason: 15 codes (0030)
@@ -62,6 +67,7 @@ package "Agent" {
     apps/api/migrations/0023_agent_planning.sql:3
     apps/api/migrations/0028_agent_run_history.sql:3
     apps/api/migrations/0030_agent_short_form_outcomes.sql:3
+    apps/api/migrations/0043_agent_run_target.sql:3
   }
 
   entity "agent_steps" as agent_steps {

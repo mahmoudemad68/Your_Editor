@@ -9,11 +9,12 @@ import {
   type TimelineSnapshot,
 } from "@editagent/domain";
 import { contentHash, ToolRegistry } from "@editagent/tool-sdk";
-import { parseMediaAnalysis } from "@editagent/schemas";
+import { parseMediaAnalysis, platformPresets } from "@editagent/schemas";
 import {
   buildAgentContext,
   contextInputHash,
   estimateContextTokens,
+  hasTarget,
   MAX_CONTEXT_FONTS,
   type ContextSnapshot,
   type ContextRequest,
@@ -21,6 +22,7 @@ import {
 } from "./context.js";
 import { contextFonts, PostgresAgentContextSource } from "./context-postgres.js";
 import { packagedPrompts } from "./prompts.js";
+import { boundTarget } from "./run-target.js";
 const id = (n: number) => `019a0000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 export function contextFixture(minutes = 60) {
   const duration = String(minutes * 60000000),
@@ -595,4 +597,49 @@ test("US-409: a memory outside its schema stops the context", async () => {
       error: "invalid_input",
     });
   }
+});
+test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is unchanged without one", async () => {
+  const f = contextFixture(1),
+    build = async (request: ContextRequest) => {
+      const context = await buildAgentContext(f.source, packagedPrompts(), request);
+      assert.ok(context.ok);
+      return context;
+    },
+    plain = await build(f.request),
+    target = { platform: "tiktok", durationUs: "45000000" },
+    bound = boundTarget(target, platformPresets),
+    context = await build({ ...f.request, target: bound });
+  assert.ok(!("target" in JSON.parse(plain.serialized)));
+  assert.deepEqual(JSON.parse(context.serialized).target, bound);
+  assert.notEqual(context.sha256, plain.sha256);
+  assert.notEqual(context.summary.inputSha256, plain.summary.inputSha256);
+  assert.deepEqual([hasTarget(plain), hasTarget(context, bound)], [true, true]);
+  const raised = platformPresets.map((p) =>
+    p.id === "tiktok" ? { ...p, maxDurationUs: "90000000" } : p,
+  );
+  for (const [frozen, now] of [
+    [plain, bound],
+    [context, undefined],
+    [context, boundTarget({ ...target, durationUs: "61000000" }, platformPresets)],
+    [context, boundTarget({ ...target, platform: "shorts" }, platformPresets)],
+    // The same target, measured against another version of its preset.
+    [context, boundTarget(target, raised)],
+    [context, boundTarget(target, [])],
+  ] as const)
+    assert.equal(hasTarget(frozen, now), false);
+  for (const value of [
+    { ...bound, presetSha256: "x" },
+    { ...bound, durationUs: "45500000" },
+    { ...bound, note: "text" },
+    undefined,
+    null,
+  ])
+    assert.deepEqual(
+      await buildAgentContext(f.source, packagedPrompts(), {
+        ...f.request,
+        target: value,
+      } as unknown as ContextRequest),
+      { ok: false, error: "invalid_input" },
+    );
+  assert.equal(bound.presetSha256, contentHash(platformPresets.find((p) => p.id === "tiktok")!));
 });

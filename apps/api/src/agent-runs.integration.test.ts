@@ -236,11 +236,11 @@ test(
         clip,
         snapshot,
         hash,
-        start: () =>
+        start: (more: object = {}) =>
           runs.start(
             owner,
             project,
-            { idempotencyKey: newAgentId(), timelineId: id, stateSha256: hash },
+            { idempotencyKey: newAgentId(), timelineId: id, stateSha256: hash, ...more },
             newAgentId(),
           ),
       };
@@ -545,6 +545,132 @@ test(
                     .rowCount,
                   0,
                 );
+              },
+            );
+            await loopTest.test(
+              "QA-PRELLM-R3-2 the platform and the length of a request are stored once and bound to its run",
+              async () => {
+                const f = await fixture(),
+                  profile = contentHash(qualificationModel(f.snapshot).capabilities),
+                  base = shortFormConfiguration("Make a video about pricing"),
+                  target = { platform: "tiktok", durationUs: "45000000" },
+                  asked = {
+                    idempotencyKey: newAgentId(),
+                    timelineId: f.id,
+                    stateSha256: f.hash,
+                    targetPlatform: target.platform,
+                    targetDurationUs: target.durationUs,
+                  },
+                  enableFor = (id: string, config: LoopConfiguration) =>
+                    runs.enableControlledReplay(owner, f.project, id, config, profile),
+                  configurationOf = async (id: string) =>
+                    (
+                      await pool.query<{ configuration: LoopConfiguration }>(
+                        "SELECT configuration FROM agent_loop_sessions WHERE run_id=$1",
+                        [id],
+                      )
+                    ).rows[0]!.configuration;
+                const response = await post(`/${f.project}/agent-runs`, asked);
+                assert.equal(response.status, 201);
+                const run = AgentRunSchema.parse(await response.json());
+                const row = (
+                  await pool.query(
+                    "SELECT target_platform,target_duration_us FROM agent_runs WHERE id=$1",
+                    [run.id],
+                  )
+                ).rows[0];
+                assert.deepEqual(row, {
+                  target_platform: "tiktok",
+                  target_duration_us: "45000000",
+                });
+                // The same key is the same request, also after it was opened. Another pair is not.
+                for (const [body, status] of [
+                  [asked, 201],
+                  [{ ...asked, targetDurationUs: "46000000" }, 409],
+                  [{ ...asked, targetPlatform: "reels" }, 409],
+                  [
+                    { idempotencyKey: asked.idempotencyKey, timelineId: f.id, stateSha256: f.hash },
+                    409,
+                  ],
+                  [{ ...asked, idempotencyKey: newAgentId(), targetPlatform: undefined }, 400],
+                  [{ ...asked, idempotencyKey: newAgentId(), targetPlatform: "vimeo" }, 400],
+                  [{ ...asked, idempotencyKey: newAgentId(), targetDurationUs: "45500000" }, 400],
+                ] as const)
+                  assert.equal((await post(`/${f.project}/agent-runs`, body)).status, status);
+
+                // The session gets the pair from the run. It cannot bring another one.
+                for (const config of [
+                  configuration,
+                  {
+                    ...base,
+                    shortForm: {
+                      ...base.shortForm,
+                      target: { ...target, durationUs: "44000000" },
+                    },
+                  },
+                ])
+                  await assert.rejects(enableFor(run.id, config), { code: "conflict" });
+                await enableFor(run.id, base);
+                await enableFor(run.id, base);
+                const bound = { ...base, shortForm: { ...base.shortForm, target } };
+                assert.deepEqual(await configurationOf(run.id), bound);
+                const lease = (await runs.claim(run.id))!;
+                assert.deepEqual((await runs.loopSession(lease)).configuration, bound);
+
+                const plain = await f.start();
+                await assert.rejects(enableFor(plain.id, bound), { code: "conflict" });
+                await enableFor(plain.id, base);
+                assert.deepEqual(await configurationOf(plain.id), base);
+
+                // Neither record can be changed, and no half of a pair can be stored.
+                for (const change of [
+                  "target_duration_us=46000000",
+                  "target_platform='reels'",
+                  "target_platform=NULL,target_duration_us=NULL",
+                ])
+                  await assert.rejects(
+                    pool.query(`UPDATE agent_runs SET ${change} WHERE id=$1`, [run.id]),
+                    /Agent run target is immutable/,
+                  );
+                await assert.rejects(
+                  pool.query(
+                    `UPDATE agent_loop_sessions SET configuration=jsonb_set(configuration,'{shortForm,target,durationUs}','"46000000"') WHERE run_id=$1`,
+                    [run.id],
+                  ),
+                  /Agent loop identity is immutable/,
+                );
+                const insert = (platform: string | null, duration: string | null) =>
+                  pool.query(
+                    `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,target_platform,target_duration_us)
+                     SELECT $1,project_id,actor_id,$2,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,1,1,1,$3,$4 FROM agent_runs WHERE id=$5`,
+                    [newAgentId(), contentHash(newAgentId()), platform, duration, run.id],
+                  );
+                for (const [platform, duration] of [
+                  ["tiktok", null],
+                  [null, "45000000"],
+                  ["tiktok", "45500000"],
+                  ["tiktok", "0"],
+                  ["tiktok", "3601000000"],
+                  ["Tik Tok", "45000000"],
+                ] as const)
+                  await assert.rejects(insert(platform, duration), { code: "23514" });
+
+                // Somebody with the rights of the database owner changes one of the two records.
+                await pool.query(
+                  "ALTER TABLE agent_runs DISABLE TRIGGER agent_run_target_immutable",
+                );
+                try {
+                  await pool.query(
+                    "UPDATE agent_runs SET target_duration_us=60000000 WHERE id=$1",
+                    [run.id],
+                  );
+                } finally {
+                  await pool.query(
+                    "ALTER TABLE agent_runs ENABLE TRIGGER agent_run_target_immutable",
+                  );
+                }
+                await assert.rejects(runs.loopSession(lease), { code: "PLAN_INVALID" });
+                for (const id of [run.id, plain.id]) await runs.cancel(owner, f.project, id);
               },
             );
             await loopTest.test(

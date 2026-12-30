@@ -38,6 +38,7 @@ import { PostgresAgentRuns, newAgentId } from "./postgres.js";
 import {
   buildAgentContext,
   hasCurrentSanitation,
+  hasTarget,
   type AgentContextSource,
   type ContextRequest,
 } from "./context.js";
@@ -99,6 +100,7 @@ import {
 } from "./revision.js";
 import { proposeCleanup, type CleanupProposal } from "./cleanup.js";
 import type { PinnedTranscript } from "./export-commands.js";
+import { boundTarget } from "./run-target.js";
 import { budgetStopOf, isRepairable } from "./model-calls.js";
 import {
   ProviderError,
@@ -248,7 +250,9 @@ export async function runControlledAgentLoop(
       shortFormClip(original);
       if (!deps.evidence) throw new PlanningError("CAPABILITY_UNAVAILABLE");
     }
-    const revision = isRevisionRun(config) ? config : null;
+    const revision = isRevisionRun(config) ? config : null,
+      target = shortForm?.shortForm.target,
+      presets = deps.presets ?? platformPresets;
     // The plan format and prompt that know range removal are used only when the run has it.
     const removesRanges =
       !shortForm && !revision && config.requiredCapabilities.some((c) => c === "remove_ranges");
@@ -275,6 +279,7 @@ export async function runControlledAgentLoop(
         responseMargin: config.limits.maxOutputTokens + 1024,
         toolMargin: 4096,
       },
+      ...(target ? { target: boundTarget(target, presets) } : {}),
     };
     // The model sees only the tools this run was granted, not every tool the worker pins.
     const source: AgentContextSource = {
@@ -299,7 +304,9 @@ export async function runControlledAgentLoop(
         prompts.load(promptPin.id, promptPin.version).templateHash !==
           context.summary.templateHash ||
         // Text that older rules made safe is never sent again, however intact it is.
-        !hasCurrentSanitation(context)
+        !hasCurrentSanitation(context) ||
+        // Another target or another preset would change what the finished video has to be.
+        !hasTarget(context, contextRequest.target)
       )
         throw new PlanningError("PLAN_INVALID");
     } else {
@@ -538,7 +545,6 @@ export async function runControlledAgentLoop(
       if (rejection instanceof PlanningError && rejection.code !== "PLAN_INVALID") throw rejection;
       return unusableReply(finished);
     };
-    const presets = deps.presets ?? platformPresets;
     const validatePlan = (value: unknown): EditPlan => {
       if (isHighlightRun(config))
         return validateHighlightPlan(value, original, context, deps.registry, config);

@@ -19,6 +19,7 @@ import {
   agentExportOpenApiSchema,
   agentRunListOpenApiSchema,
 } from "@editagent/agent-core";
+import { platformPresets } from "@editagent/schemas";
 import type { ApiResponseSchemaHost } from "@nestjs/swagger";
 type SchemaObject = ApiResponseSchemaHost["schema"];
 import { AGENT_RUNS, type AgentRuns } from "../application/agent-runs.js";
@@ -46,6 +47,21 @@ class StartAgentRunDto {
       "US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured.",
   })
   revision?: RevisionDto;
+  @ApiProperty({
+    required: false,
+    enum: platformPresets.map((p) => p.id),
+    description:
+      "The platform of the finished video. Needs targetDurationUs, timelineId and stateSha256, and does not go with a revision. It takes precedence over the text of the request.",
+  })
+  targetPlatform?: string;
+  @ApiProperty({
+    required: false,
+    pattern: "^[1-9][0-9]{0,3}000000$",
+    example: "45000000",
+    description:
+      "The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Needs targetPlatform. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.",
+  })
+  targetDurationUs?: string;
 }
 interface Request {
   headers: Record<string, string | string[] | undefined>;

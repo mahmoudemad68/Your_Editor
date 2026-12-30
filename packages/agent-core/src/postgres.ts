@@ -54,11 +54,19 @@ import {
 } from "./contracts.js";
 import { exportedCommand } from "./export-commands.js";
 import { aboveTokens, isRepairable } from "./model-calls.js";
+import { PlanningError } from "./planning.js";
+import {
+  admittedTarget,
+  sameTarget,
+  storedTarget,
+  withRunTarget,
+  type StoredTarget,
+} from "./run-target.js";
 import { checkedStepCommands } from "./step-commands.js";
 import { revisionConfiguration } from "./revision.js";
 import type { StepAttempt } from "./short-form.js";
 
-type Row = {
+type Row = StoredTarget & {
   id: string;
   project_id: string;
   actor_id: string;
@@ -381,12 +389,15 @@ export class PostgresAgentRuns implements AgentApi {
       ![
         "idempotencyKey",
         "idempotencyKey,stateSha256,timelineId",
+        // Both fields or neither, and only for a timeline: there is nothing else to finish.
+        "idempotencyKey,stateSha256,targetDurationUs,targetPlatform,timelineId",
         // A revision always names the state that the creator saw.
         "idempotencyKey,revision,stateSha256,timelineId",
       ].includes(Object.keys(body).sort().join())
     )
       throw new AgentError("invalid_input");
-    const revision = "revision" in body ? checkedRevision(body.revision) : null;
+    const revision = "revision" in body ? checkedRevision(body.revision) : null,
+      target = admittedTarget(body);
     if (
       typeof body.idempotencyKey !== "string" ||
       !/^[a-zA-Z0-9_-]{16,96}$/.test(body.idempotencyKey)
@@ -416,7 +427,8 @@ export class PostgresAgentRuns implements AgentApi {
       if (existing) {
         if (
           existing.source_timeline_id !== (body.timelineId ?? null) ||
-          existing.source_sha256 !== (body.stateSha256 ?? null)
+          existing.source_sha256 !== (body.stateSha256 ?? null) ||
+          !sameTarget(storedTarget(existing), target)
         )
           throw new AgentError("conflict");
         const stored = (
@@ -461,8 +473,8 @@ export class PostgresAgentRuns implements AgentApi {
       }
       const row = (
         await db.query<Row>(
-          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms)
-    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9) RETURNING *`,
+          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,target_platform,target_duration_us)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12) RETURNING *`,
           [
             newAgentId(),
             project,
@@ -474,6 +486,8 @@ export class PostgresAgentRuns implements AgentApi {
             newAgentId(),
             AGENT_DEADLINE_MS,
             contentHash(correlationId),
+            target?.platform ?? null,
+            target?.durationUs ?? null,
           ],
         )
       ).rows[0]!;
@@ -696,13 +710,16 @@ export class PostgresAgentRuns implements AgentApi {
   ): Promise<void> {
     this.requireControlledReplay();
     if (!/^[a-f0-9]{64}$/.test(profileSha256)) throw new AgentError("forbidden");
-    const configuration = admittedConfiguration(LoopConfigurationSchema.parse(input));
+    const requested = admittedConfiguration(LoopConfigurationSchema.parse(input));
     await this.tx(async (db) => {
       await this.access(db, actor, project, true);
       const row = await this.locked(db, id);
       if (row.project_id !== project || row.actor_id !== actor) throw new AgentError("not_found");
       if (row.state !== "Pending" || row.source_snapshot === null || row.generation !== 0)
         throw new AgentError("conflict");
+      // The target of the run comes from its admission, whoever opens the session.
+      const configuration = withRunTarget(requested, storedTarget(row));
+      if (!configuration) throw new AgentError("conflict");
       const existing = (
         await db.query<{ configuration: unknown; profile_sha256: string }>(
           "SELECT configuration,profile_sha256 FROM agent_loop_sessions WHERE run_id=$1",
@@ -742,7 +759,11 @@ export class PostgresAgentRuns implements AgentApi {
         await db.query<LoopSession>("SELECT * FROM agent_loop_sessions WHERE run_id=$1", [row.id])
       ).rows[0];
       if (!result) throw new AgentError("conflict");
-      LoopConfigurationSchema.parse(result.configuration);
+      const configuration = LoopConfigurationSchema.parse(result.configuration),
+        bound = withRunTarget(configuration, storedTarget(row));
+      // Both records hold the target. When they differ, nobody knows what the creator set.
+      if (!bound || contentHash(bound) !== contentHash(configuration))
+        throw new PlanningError("PLAN_INVALID");
       if (result.plan !== null) EditPlanSchema.parse(result.plan);
       return result;
     });
