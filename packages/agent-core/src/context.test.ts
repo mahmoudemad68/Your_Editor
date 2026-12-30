@@ -220,6 +220,36 @@ test("historical versions and missing/failed analyzers never acquire invented me
     assert.equal(v.untrustedData.analysis[0].sections.transcript.reason, "unsupported");
   }
 });
+test("US-414: music of the asset registry needs no analysis, and every other source still does", async () => {
+  const f = contextFixture(1),
+    music = id(60),
+    timeline = structuredClone(f.snapshot.timeline);
+  timeline.sources = [...timeline.sources, { id: music, kind: "audio", durationUs: "16000000" }];
+  const sourceSha256 = contentHash(timeline),
+    request = { ...f.request, expectedSourceSha256: sourceSha256 };
+  const build = (library?: readonly string[]) => {
+    const snapshot = { ...f.snapshot, timeline, sourceSha256, ...(library ? { library } : {}) };
+    return buildAgentContext(
+      { withSnapshot: async (_r, read) => read(snapshot) },
+      packagedPrompts(),
+      request,
+    );
+  };
+  const context = await build([music]);
+  assert.ok(context.ok);
+  if (context.ok)
+    assert.deepEqual(
+      JSON.parse(context.serialized).untrustedData.analysis.map(
+        (a: { assetId: string }) => a.assetId,
+      ),
+      [id(5)],
+    );
+  // A source that is in neither list, an ID outside the timeline, and one ID in both lists.
+  for (const library of [undefined, [id(61)], [music, music], [id(5)]]) {
+    const refused = await build(library);
+    assert.equal(!refused.ok && refused.error, "invalid_analysis");
+  }
+});
 test("stale source, foreign asset, malformed or oversized analysis and unknown failures are typed", async () => {
   const cases: [(f: ReturnType<typeof contextFixture>) => void, string][] = [
     [
@@ -398,6 +428,7 @@ test("the agent gets only the fonts that a person selected", async () => {
             content_sha256: "a".repeat(64),
             document: f.document,
           }));
+        if (sql.includes("FROM project_asset_credits")) return [];
         if (sql.includes("FROM project_creative_memory")) {
           assert.deepEqual(values, [request.projectId]);
           return [];

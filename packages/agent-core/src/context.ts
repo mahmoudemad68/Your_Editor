@@ -59,6 +59,9 @@ export interface ContextSnapshot {
   timeline: TimelineSnapshot;
   sourceSha256: string;
   analyses: readonly { assetId: string; sourceSha256: string; document: unknown | null }[];
+  /** Sources from the shared asset registry (US-414). Nobody analyzes them, so they have no entry
+   * above, and a run that needs a transcript does not wait for the words of its music. */
+  library?: readonly string[];
   tools: readonly ToolManifest[];
   fonts: readonly ContextFont[];
   /** The style that the project remembers (US-409). Null while it remembers none. */
@@ -285,10 +288,11 @@ function checkedSnapshot(s: ContextSnapshot, r: ContextRequest): TimelineSnapsho
     Buffer.byteLength(JSON.stringify(s.timeline)) > 4 * 1024 * 1024
   )
     throw new ContextError("invalid_input");
+  const known = [...s.analyses.map((x) => x.assetId), ...(s.library ?? [])];
   if (
-    s.analyses.length !== t.sources.length ||
-    new Set(s.analyses.map((x) => x.assetId)).size !== s.analyses.length ||
-    s.analyses.some((a) => !t.sources.some((x) => x.id === a.assetId))
+    known.length !== t.sources.length ||
+    new Set(known).size !== known.length ||
+    known.some((id) => !t.sources.some((x) => x.id === id))
   )
     throw new ContextError("invalid_analysis");
   if (
