@@ -10,7 +10,7 @@ import { comparePreviewFrames } from "../../tools/render/preview-frames.mjs";
 import {
   capturePreviewFrames,
   previewTimes,
-} from "../../apps/web/graduation-demo/preview-frames.ts";
+} from "../../apps/web/graduation-demo/preview-frames.mjs";
 import {
   capturePlayer,
   renderTimeline,

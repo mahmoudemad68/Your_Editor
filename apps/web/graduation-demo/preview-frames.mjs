@@ -1,11 +1,22 @@
 import { previewCompositionProps, sourceStartFrame } from "@editagent/composition";
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+// This is JavaScript so that `tests/integration/preview-frame-identity.test.mjs` can load it on every
+// supported Node version. Node before 22.18 does not import TypeScript.
+
+/** @typedef {import("@playwright/test").Page} Page */
 
 const SETTLED_MS = 2_000;
-const canvas = (page: Page) => page.locator("[data-preview-state-sha256]");
+/** @param {Page} page */
+const canvas = (page) => page.locator("[data-preview-state-sha256]");
 
-/** Moves the paused preview to a frame that is a multiple of ten, with the scrubber's own keys. */
-async function showFrame(page: Page, frame: number) {
+/**
+ * Moves the paused preview to a frame that is a multiple of ten, with the scrubber's own keys.
+ *
+ * @param {Page} page
+ * @param {number} frame
+ */
+async function showFrame(page, frame) {
   const scrubber = page.getByRole("slider", { name: "Timeline scrubber" });
   await scrubber.press("Home");
   for (let at = 0; at < frame; at += 10) await scrubber.press("Shift+ArrowRight");
@@ -17,11 +28,12 @@ async function showFrame(page: Page, frame: number) {
  * the timeline is empty. The proxy has its own frame grid, so this is not the time in the original.
  * It takes the position from the mapping that the Player seeks with. `sourceFrameRate` is the
  * constant rate of the original, as the media route reports it.
+ *
+ * @param {Parameters<typeof previewCompositionProps>[0]} timeline
+ * @param {{ numerator: string, denominator: string }} sourceFrameRate
+ * @returns {(frame: number) => number | null}
  */
-export function previewTimes(
-  timeline: Parameters<typeof previewCompositionProps>[0],
-  sourceFrameRate: { numerator: string; denominator: string },
-) {
+export function previewTimes(timeline, sourceFrameRate) {
   const { clips, timing } = previewCompositionProps(timeline).plan;
   const { numerator, denominator } = timing.frameRate;
   const proxy = {
@@ -31,7 +43,7 @@ export function previewTimes(
       denominator: Number(sourceFrameRate.denominator),
     },
   };
-  return (frame: number): number | null => {
+  return (frame) => {
     const shown = clips.find(
       ({ clip, from, durationInFrames }) =>
         clip.kind === "video" && frame >= from && frame < from + durationInFrames,
@@ -46,13 +58,13 @@ export function previewTimes(
  * Saves a picture of the preview at each frame. `tools/render/preview-frames.mjs` compares them
  * with the exported file, because browser code may not start FFmpeg. `videoTime` is the position in
  * seconds of the video that a frame shows, or null where the timeline is empty.
+ *
+ * @param {Page} page
+ * @param {readonly number[]} frames
+ * @param {(frame: number) => number | null} videoTime
+ * @param {(frame: number) => string} file
  */
-export async function capturePreviewFrames(
-  page: Page,
-  frames: readonly number[],
-  videoTime: (frame: number) => number | null,
-  file: (frame: number) => string,
-) {
+export async function capturePreviewFrames(page, frames, videoTime, file) {
   await expect(canvas(page)).toBeVisible({ timeout: 30_000 });
   // The safe-zone guide is an overlay of the editor, not part of the picture.
   await page.getByRole("button", { name: "Guide: on" }).click();
@@ -67,7 +79,7 @@ export async function capturePreviewFrames(
             time === null
               ? videos.length === 0
               : videos.length === 1 &&
-                (videos as HTMLVideoElement[]).every(
+                /** @type {HTMLVideoElement[]} */ (videos).every(
                   (v) => !v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - time) < 0.01,
                 ),
           at,

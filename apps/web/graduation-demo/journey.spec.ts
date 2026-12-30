@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { capturePreviewFrames, previewTimes } from "./preview-frames";
+import { capturePreviewFrames, previewTimes } from "./preview-frames.mjs";
 
 /** Real services only. No page.route, fixture server, DB insertion or mocked job completion. */
 test("graduation upload → inspection → analysis → edit → render → download", async ({ page }) => {
