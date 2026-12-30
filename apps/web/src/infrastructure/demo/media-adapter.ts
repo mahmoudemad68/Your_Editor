@@ -46,6 +46,9 @@ export function createDemoMediaAdapter(
             }
           : notFoundApiResult(),
       ),
+    // The sample media has no sound of its own.
+    getSpeechSlice: (_projectId, _mediaId, _range, options) =>
+      step("media.speech", options?.signal, () => notFoundApiResult()),
   };
 }
 

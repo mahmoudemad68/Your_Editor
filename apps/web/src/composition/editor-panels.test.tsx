@@ -193,6 +193,7 @@ for (const { language, copy, action } of [
             media={{
               listMedia: async () => ({ ok: true, data: [] }),
               getMediaPreview: async () => ({ ok: false, status: 404, message: "Unavailable" }),
+              getSpeechSlice: async () => ({ ok: false, status: 404, message: "Unavailable" }),
             }}
             analysis={null}
             body={null}

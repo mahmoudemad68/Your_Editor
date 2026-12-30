@@ -89,6 +89,16 @@ function auditionText(status: AuditionStatus, copyText: EditorCopy): string {
       return copyText(
         "The source speech of this video is not available, so this cut cannot be heard here.",
       );
+    case "unverified":
+      return copyText(
+        "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.",
+      );
+    case "uncovered":
+      return copyText(
+        "The picture of this video does not cover this whole cut, so it cannot be heard here.",
+      );
+    case "too-long":
+      return copyText("This cut is longer than 5 minutes, so it cannot be heard here.");
     case "unsupported":
       return copyText(
         "This cut does not match one part of its source, so it cannot be heard here.",
@@ -124,7 +134,11 @@ function CutRow({
   const copyText = useEditorCopy();
   const noteId = useId();
   const running = runs(audition);
-  const retry = audition === "blocked" || audition === "failed" || audition === "unavailable";
+  const retry =
+    audition === "blocked" ||
+    audition === "failed" ||
+    audition === "unavailable" ||
+    audition === "unverified";
   const text = (
     <span className="grid gap-ui-2">
       <span className="ui-label">

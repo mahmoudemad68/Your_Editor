@@ -203,7 +203,11 @@ export class SessionClient {
 
 async function unauthorized(response: Response): Promise<boolean> {
   if (response.status === 401) return true;
-  if (!response.ok || response.headers.get("content-type")?.startsWith("text/event-stream"))
+  // Neither a stream nor sound can carry an envelope, and the copy would hold all of it.
+  if (
+    !response.ok ||
+    /^(?:text\/event-stream|audio\/)/.test(response.headers.get("content-type") ?? "")
+  )
     return false;
   const body: unknown = await response
     .clone()

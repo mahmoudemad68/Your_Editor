@@ -158,26 +158,50 @@ changed timeline.
 #### Listening to a cut
 
 The proxy of a video has no sound, so the web app plays it next to the speech that US-128 extracted
-from the same source (`asr`, 16 kHz mono). It asks for that link only when the creator previews a cut:
+from the same source (`asr`, 16 kHz mono). Two requests serve one audition.
 
-`GET /projects/{projectId}/media/{mediaAssetId}/preview?speechAudio=true`
+`GET /projects/{projectId}/media/{mediaAssetId}/preview?speechAudio=true` tells whether the source can
+be heard:
 
-- Any member may ask. Membership and the asset are checked before anything is looked up or signed.
-- The answer then has `speechAudio: { available, url }`. The URL is a signed GET that lives for
-  `expiresInSeconds`. Without the parameter the field is absent. Any other value is 400.
-- Only the newest `asr` file made from the current bytes of this source counts. If there is none, or
-  its object is missing or has another size, the answer is `{ "available": false, "url": null }`.
+- The answer then has `speechAudio: { available, picture }`. Without the parameter the field is absent.
+  Any other value is 400.
+- `available` is true when the newest `asr` file made from the current bytes of this source is stored
+  with its recorded size.
+- `picture: { originUs, endUs }` is where the proxy's picture lies on the timeline of the speech, in
+  source time. It is null unless the [inspection proved it](media-inspection-jobs.md#picture-timing) for
+  the current bytes and for the presets that made both files.
 
-The player maps `timeline` of the cut into the clip and plays it only if the result equals `source`.
-The sound is the clock, the picture follows it, and both stop at `endUs`. A cut that loads, is blocked
-by the browser, fails, or has no speech says so in its row and is never played as silence.
+`GET /projects/{projectId}/media/{mediaAssetId}/speech?startUs=…&endUs=…` answers with the sound:
 
-What is heard is a reference for speech: one channel, nothing above 8 kHz, before any edit. Stereo
-content can cancel in the mix to mono. The composition preview stays silent.
+- The answer is a complete WAV file that holds the samples in `[startUs, endUs)` and no others. A
+  sample belongs to the range when its time is not before `startUs` and is before `endUs`. If the range
+  ends with the source, its last sample can be missing, because the extraction rounds the length.
+- Times are canonical decimal microseconds. An empty range, or one longer than 300 seconds, is 400.
+- A range outside the source, or a source without usable speech, is 404. A storage failure, or an
+  answer of the storage that is not exactly the range that was asked for, is 502.
+- The answer is `private, no-store`. No link to the speech file leaves the server.
 
-The proxy starts at the first picture of the source and the speech at the start of the file. When the
-picture of a file starts later than its sound, the picture is early by that difference. The sound is on
-source time either way.
+Any member may use both. Membership and the asset are checked on every request, before anything is
+looked up, signed or read. The caller names a Project, a MediaAsset and two times, never an object.
+
+The player maps `timeline` of the cut into the clip and plays it only if the result equals `source`,
+and only if `picture` is present and covers the whole cut. It then subtracts `originUs` from source
+time to place the proxy. The sound is the clock and the picture follows it. The sound ends by itself at
+`endUs`, because the file has nothing more. The picture stops on the last proxy frame that starts
+before `endUs`.
+
+A cut that loads, is blocked by the browser, fails, has no speech, has no proven or no complete
+picture, or is longer than one answer says so in its row. It is never played as silence.
+
+Known limits:
+
+- What is heard is a reference for speech: one channel, nothing above 8 kHz, before any edit. Stereo
+  content can cancel in the mix to mono. The composition preview stays silent.
+- A source that was inspected before this evidence existed cannot be heard until its inspection runs
+  again. See [Picture timing](media-inspection-jobs.md#picture-timing).
+- While the page itself is blocked, nothing can stop the picture. It can run past `endUs` until the
+  page responds, and then returns to the last frame of the cut. The sound is not affected.
+- The ordinary source preview does not use `originUs`.
 
 ### Version history
 

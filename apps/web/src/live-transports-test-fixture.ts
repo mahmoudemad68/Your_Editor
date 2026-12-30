@@ -110,6 +110,7 @@ export function liveTransports({
         proxy: { available: true, url: "https://media.test/original.mp4" },
         poster: { available: true, url: "https://media.test/poster.jpg" },
       }),
+      getSpeechSlice: refuse,
     },
     editor: {
       create: ok(timeline),

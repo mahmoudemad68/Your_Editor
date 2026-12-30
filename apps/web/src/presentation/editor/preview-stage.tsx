@@ -29,6 +29,7 @@ import type { DemoEffect } from "../../contracts/demo-panels-port";
 import type { TargetPlatform } from "../../contracts/platform-presets";
 import type { CaptionStyle, EditorTimeline } from "../../editor-contract";
 import type { MediaLibraryApi } from "../../media-library-contract";
+import { MAX_SPEECH_US, type SpeechSlice } from "../../speech-slice";
 import { Button, IconButton } from "../ui/button";
 import { SegmentedControl } from "../ui/tabs";
 import { type PreviewClock, usePreviewTime } from "./preview-clock";
@@ -52,6 +53,10 @@ const AUDITION_TEXT: Partial<Record<AuditionStatus, EditorCopyKey>> = {
   blocked: "The browser blocked the sound. Use Retry on the cut to hear it.",
   unavailable:
     "The source speech of this video is not available, so this cut cannot be heard here.",
+  unverified:
+    "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.",
+  uncovered: "The picture of this video does not cover this whole cut, so it cannot be heard here.",
+  "too-long": "This cut is longer than 5 minutes, so it cannot be heard here.",
   unsupported: "This cut does not match one part of its source, so it cannot be heard here.",
 };
 /** Fetch a new signed link at four fifths of its lifetime, before the storage refuses the old one. */
@@ -60,8 +65,17 @@ const RENEW_AT = 0.8;
 interface LoadedSource {
   url: string;
   clipId: string;
-  /** Loaded for a cut only. The proxy itself has no sound. */
-  speech: { url: string; renewAtMs: number } | null;
+  /**
+   * Asked for a cut only. Whether the source can be heard next to this proxy, and the source time
+   * of the picture. The sound itself is fetched for each cut.
+   */
+  speech: { picture: { originUs: bigint; endUs: bigint } | null; renewAtMs: number } | null;
+}
+/** A cut whose sound is here. */
+interface Cue extends AuditionRange {
+  readonly cutId: string;
+  readonly originUs: bigint;
+  readonly speech: SpeechSlice;
 }
 
 export interface PlaybackHandle {
@@ -161,8 +175,8 @@ export function PreviewStage({
   // The cut on review, if any. Any other seek, step or play/pause ends it.
   const [audition, setAudition] = useState<CutAudition | null>(null);
   const reviewed = useRef<CutAudition | null>(null);
-  /** Set once the media of the cut are loaded. A new object plays again. */
-  const [cue, setCue] = useState<(AuditionRange & { cutId: string }) | null>(null);
+  /** Set once the sound of the cut is loaded. A new object plays again. */
+  const [cue, setCue] = useState<Cue | null>(null);
   const cuePlayback = useRef<ReturnType<typeof playSourceRange> | null>(null);
   const request = useRef<AbortController | null>(null);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
@@ -242,6 +256,23 @@ export function PreviewStage({
   );
 
   useEffect(() => clock.onSeek(stopCut), [clock]);
+  // A page that nobody sees draws no picture and runs its timers late. A cut ends there, also while
+  // it loads, and plays again only when it is asked for.
+  useEffect(() => {
+    const leave = () => {
+      const status = reviewed.current?.status;
+      if (status === "loading" || status === "playing" || status === "blocked") stopCut();
+    };
+    const hide = () => {
+      if (document.visibilityState === "hidden") leave();
+    };
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, []);
 
   useEffect(() => {
     if (video.current) {
@@ -257,10 +288,13 @@ export function PreviewStage({
   }, [volume, muted, laneMuted, usingVideo, source, cue]);
 
   useEffect(() => {
-    if (!cue || !video.current || !sound.current) return;
+    const audio = sound.current;
+    if (!cue || !video.current || !audio) return;
+    const url = URL.createObjectURL(cue.speech.wav);
+    audio.src = url;
     const current = playSourceRange({
       picture: video.current,
-      sound: sound.current,
+      sound: audio,
       ...cue,
       onTime: (sourceUs) => clock.publish(cue.timelineFromUs + (sourceUs - cue.fromUs)),
       onStatus(status) {
@@ -276,7 +310,14 @@ export function PreviewStage({
       },
     });
     cuePlayback.current = current;
-    return () => current.stop();
+    return () => {
+      current.stop();
+      if (cuePlayback.current === current) cuePlayback.current = null;
+      // Also drops what the element has decoded.
+      audio.removeAttribute("src");
+      audio.load();
+      URL.revokeObjectURL(url);
+    };
   }, [cue]);
 
   function review(next: CutAudition | null) {
@@ -324,20 +365,54 @@ export function PreviewStage({
     // The live composition is silent, and it shows the edit instead of the source.
     setView("source");
     review({ cutId: cut.id, status: "loading" });
-    const next = { ...range, cutId: cut.id };
-    if (sourceLoaded && source?.speech && Date.now() < source.speech.renewAtMs) return setCue(next);
-    void loadSource(true).then((result) => {
-      if (result === "ready") setCue(next);
+    void loadCut(range).then((result) => {
+      if (typeof result !== "string") setCue({ ...range, ...result, cutId: cut.id });
       else if (result !== "cancelled") review({ cutId: cut.id, status: result });
     });
   }
 
+  /** The proof and the sound of one cut, or why it cannot be played. */
+  async function loadCut(
+    range: AuditionRange,
+  ): Promise<Pick<Cue, "originUs" | "speech"> | AuditionStatus | "cancelled"> {
+    if (range.toUs - range.fromUs > MAX_SPEECH_US) return "too-long";
+    let timing = sourceLoaded ? source?.speech : null;
+    // A missing proof is asked for again, because a new inspection can bring it.
+    if (!timing?.picture || Date.now() >= timing.renewAtMs) {
+      const loaded = await loadSource(true);
+      if (typeof loaded === "string") return loaded;
+      timing = loaded.speech;
+    }
+    if (!timing) return "unavailable";
+    const { picture } = timing;
+    if (!picture) return "unverified";
+    // Nothing outside the picture is guessed: neither a first frame before it, nor a held last one.
+    if (range.fromUs < picture.originUs || range.toUs > picture.endUs) return "uncovered";
+    if (!media || !clip?.sourceId) return "failed";
+    request.current?.abort();
+    const { signal } = (request.current = new AbortController());
+    const result = await media.getSpeechSlice(
+      projectId,
+      clip.sourceId,
+      { startUs: String(range.fromUs), endUs: String(range.toUs) },
+      { signal },
+    );
+    if (signal.aborted) return "cancelled";
+    if (result.ok) return { originUs: picture.originUs, speech: result.data };
+    if (result.status === 404) return "unavailable";
+    // The timing may be the reason too, so Retry asks for both again.
+    setSource(null);
+    setSourceState("error");
+    setSourceMessage(localizeWorkspaceMessage(result.message, language));
+    return "failed";
+  }
+
   useImperativeHandle(handle, () => ({ toggle, stepFrames, playCut, stopCut }));
 
-  /** `withSpeech` also loads the separate sound that a cut needs. Without it a cut cannot play. */
+  /** `withSpeech` also asks for the timing that a cut needs. */
   async function loadSource(
     withSpeech = false,
-  ): Promise<"ready" | "unavailable" | "failed" | "cancelled"> {
+  ): Promise<LoadedSource | "unavailable" | "failed" | "cancelled"> {
     if (!media || !clip?.sourceId) return "failed";
     request.current?.abort();
     const { signal } = (request.current = new AbortController());
@@ -358,13 +433,22 @@ export function PreviewStage({
       setSourceState("unavailable");
       return "unavailable";
     }
-    const speech =
-      withSpeech && speechAudio?.available && speechAudio.url
-        ? { url: speechAudio.url, renewAtMs: Date.now() + expiresInSeconds * 1000 * RENEW_AT }
-        : null;
-    setSource({ url: proxy.url, clipId: clip.id, speech });
+    const picture = speechAudio?.picture;
+    const loaded: LoadedSource = {
+      url: proxy.url,
+      clipId: clip.id,
+      speech: speechAudio?.available
+        ? {
+            picture: picture
+              ? { originUs: BigInt(picture.originUs), endUs: BigInt(picture.endUs) }
+              : null,
+            renewAtMs: Date.now() + expiresInSeconds * 1000 * RENEW_AT,
+          }
+        : null,
+    };
+    setSource(loaded);
     setSourceState("idle");
-    return withSpeech && !speech ? "unavailable" : "ready";
+    return loaded;
   }
 
   const active = playing || audition?.status === "playing";
@@ -449,10 +533,19 @@ export function PreviewStage({
                 preload="metadata"
                 playsInline
                 onLoadedMetadata={(event) => {
+                  // A cut can see the metadata before this event, and has moved the picture then.
+                  if (cuePlayback.current) return;
                   const at = clock.get();
                   const inside = at >= clipFrom && at < clipFrom + (clipOut - clipIn);
+                  const sourceUs = inside ? clipIn + (at - clipFrom) : clipIn;
+                  // A cut that is still loading shows its own first frame meanwhile.
+                  const originUs = (reviewed.current && source.speech?.picture?.originUs) || 0n;
                   event.currentTarget.currentTime =
-                    Number(inside ? clipIn + (at - clipFrom) : clipIn) / 1_000_000;
+                    Number(sourceUs > originUs ? sourceUs - originUs : 0n) / 1_000_000;
+                }}
+                onPlay={(event) => {
+                  // WebKit can resume a picture that a cut has just paused for good.
+                  if (!playing && !cuePlayback.current) event.currentTarget.pause();
                 }}
                 onError={() => {
                   setSource(null);
@@ -461,10 +554,9 @@ export function PreviewStage({
                   setSourceMessage(copyText("The preview link expired or failed. Load it again."));
                 }}
               />
-              {/* No whole-file download: the browser reads only the parts it seeks to. */}
-              {source.speech ? (
-                <audio ref={sound} src={source.speech.url} preload="metadata" />
-              ) : null}
+              {/* One element for every cut: a browser that let the user start it keeps allowing it.
+                  Its file is only in this page, and holds one cut. */}
+              <audio ref={sound} preload="auto" />
             </>
           ) : illustrative ? (
             <div

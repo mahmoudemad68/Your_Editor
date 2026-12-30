@@ -713,7 +713,7 @@ const exceptionGroups: readonly (readonly [
   [
     "src/presentation/media-library-api.ts",
     "message",
-    ["The request was not completed."],
+    ["The Project service could not be reached.", "The request was not completed."],
     "Transport failure handled by localizeWorkspaceMessage",
   ],
   ["src/presentation/editor/panels/caption-model.ts", "content", ["WEBVTT"], "Caption file header"],

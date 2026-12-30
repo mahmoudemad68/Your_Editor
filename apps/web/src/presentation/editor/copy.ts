@@ -587,6 +587,12 @@ export const editorArabicCopy = {
     "منع المتصفح الصوت. اضغط «إعادة المحاولة» بجوار الجزء لسماعه.",
   "The source speech of this video is not available, so this cut cannot be heard here.":
     "كلام المصدر لهذا الفيديو غير متاح، لذلك لا يمكن سماع هذا الجزء هنا.",
+  "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.":
+    "لم يُتحقَّق بعد من توقيت معاينة هذا الفيديو، لذلك لا يمكن سماع أجزائه هنا.",
+  "The picture of this video does not cover this whole cut, so it cannot be heard here.":
+    "لا تغطي صورة هذا الفيديو هذا الجزء كاملًا، لذلك لا يمكن سماعه هنا.",
+  "This cut is longer than 5 minutes, so it cannot be heard here.":
+    "هذا الجزء أطول من 5 دقائق، لذلك لا يمكن سماعه هنا.",
   "This cut does not match one part of its source, so it cannot be heard here.":
     "لا يطابق هذا الجزء موضعًا واحدًا متصلًا في مصدره، لذلك لا يمكن سماعه هنا.",
   "The preview is muted, so this cut makes no sound.":
