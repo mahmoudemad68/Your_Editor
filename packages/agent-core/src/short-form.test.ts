@@ -1209,9 +1209,16 @@ test("QA-214-3: the model gets a warning before an edit leaves the remembered st
     assert.deepEqual(w.deviations, []);
   });
   await t.test("the warning comes once, whatever the second reading says", async () => {
-    const w = await start((call) => (call ? { ...reel, platform: "square" } : reel), wide);
+    const second = (call: number) => (call ? { ...reel, platform: "square" } : reel),
+      w = shortForm({ reading: second, request: "Make a 45-second video" }, { memory: wide });
+    await w.start();
+    assert.deepEqual(w.outcome(), completed);
     assert.equal(readings(w).length, 2);
     assert.equal(plan(w).output.aspect, "1:1");
+    // The usual request names a Reel, and no reading changes that.
+    const named = await start(second, wide);
+    assert.equal(readings(named).length, 2);
+    assert.equal(plan(named).output.aspect, "9:16");
   });
   await t.test("an unusable answer to the warning leaves the valid reading", async () => {
     const w = await start((call) => (call ? "It is a Reel." : reel), wide);

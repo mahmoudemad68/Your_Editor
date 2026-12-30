@@ -651,12 +651,16 @@ export function shortFormReadingSchema(presets: readonly Pick<PlatformPreset, "i
 export const shortFormReadingJsonSchema = (presets: readonly Pick<PlatformPreset, "id">[]) =>
   z.toJSONSchema(shortFormReadingSchema(presets));
 /** Why the reading after a warning gives no plan: the reply was invalid, the preset table refuses the
- * platform or the duration, or the source is too short for the duration. */
+ * platform or the duration, the selection cannot be prepared for the duration (three reasons, as in
+ * the domain), or the reading leaves what the request states. */
 const warningRejection = z.enum([
   "reply_invalid",
   "platform_unsupported",
   "duration_above_cap",
-  "duration_unavailable",
+  "invalid_target",
+  "source_too_long",
+  "source_too_short",
+  "request_conflict",
 ]);
 export type WarningRejection = z.infer<typeof warningRejection>;
 const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, tool: T) =>

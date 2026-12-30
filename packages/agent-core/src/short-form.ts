@@ -226,7 +226,7 @@ export function shortFormDecisions(
  * context, registry or grant. When the same presets have served another reading of the run, the
  * reading alone is therefore the cause. */
 export function shortFormRefusal(
-  reading: ShortFormReading,
+  reading: Pick<ShortFormReading, "platform" | "durationSeconds">,
   presets: readonly PlatformPreset[],
 ): Refusal | null {
   const requested =

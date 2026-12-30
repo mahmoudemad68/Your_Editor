@@ -1,4 +1,4 @@
-/** QA-PRELLM-1 and QA-PRELLM-3: a short-form run that was warned about the remembered style, stopped
+/** QA-PRELLM-1, QA-PRELLM-3, QA-PRELLM-R2-2 and QA-PRELLM-R2-3: a short-form run that was warned about the remembered style, stopped
  * at any point and resumed, does exactly what a run that never stopped does. The replies are
  * synthetic, on the harness of `fixtures/loop-world.test.ts`. */
 import assert from "node:assert/strict";
@@ -108,7 +108,12 @@ test("QA-PRELLM-1: a restart around the warning changes neither the requests nor
     ],
   ] as const)
     await t.test(name, async () => {
-      const change: Change = { config: smallest, reading: (n) => (n ? second : reel) },
+      const change: Change = {
+          config: smallest,
+          reading: (n) => (n ? second : reel),
+          // Only an open request leaves the platform to the second reading.
+          ...(second === square ? { request: "Make a 45-second video about pricing" } : {}),
+        },
         control = shortForm(change, { memory: await wide() });
       await control.start();
       assert.deepEqual(control.outcome(), completed);
@@ -183,10 +188,8 @@ test("QA-PRELLM-1: a repaired first reading comes back with its feedback and get
         [["reading_validation_failed"], false],
       ],
     );
-    // The event that follows a failed reply can be lost with the worker. The charge cannot.
-    const { feedbackEvents: _events, ...rest } = result(last),
-      { feedbackEvents: _expected, ...expected } = result(control);
-    assert.deepEqual(rest, expected);
+    // QA-PRELLM-R2-3: the event is stored together with the failed reply, so it is there once.
+    assert.deepEqual(result(last), result(control));
   }
 });
 
@@ -382,9 +385,12 @@ test("QA-PRELLM-3: the first plan stays when the second reading alone cannot be 
       "more than the source has",
       {},
       { platform: "square", durationSeconds: 500 },
-      "duration_unavailable",
+      "source_too_short",
     ],
-    ["less than a highlight needs", {}, { durationSeconds: 1 }, "duration_unavailable"],
+    ["less than a highlight needs", {}, { durationSeconds: 1 }, "invalid_target"],
+    ["more units than can be scored", {}, { durationSeconds: 5 }, "source_too_long"],
+    ["another platform than the request", {}, { platform: "square" }, "request_conflict"],
+    ["another length than the request", {}, { durationSeconds: 30 }, "request_conflict"],
   ] as const)
     await t.test(name, async () => {
       const change: Change = {
@@ -477,4 +483,250 @@ test("QA-PRELLM-3: every other failure still ends the run", async (t) => {
       assert.equal(w.saved.plan, null);
       assert.deepEqual(w.effects, untouched);
     });
+});
+
+const spoken = {
+  tiktok: "Make a 61-second TikTok.",
+  arabic: "اصنع تيك توك مدته ٦١ ثانية",
+  words: "اصنع تيك توك مدته دقيقة وثانية",
+};
+const tiktok = (durationSeconds: number | null): ShortFormReading => ({
+  ...reel,
+  platform: "tiktok",
+  durationSeconds,
+});
+const cap = (seconds: number) => ({
+  code: "duration_above_cap",
+  platform: "tiktok",
+  requestedDurationUs: `${seconds}000000`,
+  maximumDurationUs: "60000000",
+});
+/** The run and one that is lost after each number of calls, or before its plan. All end alike. */
+async function everywhere(
+  change: Change,
+  check: (w: World) => void,
+  requiredCapabilities = recording,
+): Promise<World> {
+  const full: Change = { ...change, config: { ...smallest, requiredCapabilities } },
+    memory = await wide(),
+    control = shortForm(full, { memory });
+  await control.start();
+  check(control);
+  const refused = control.saved.plan === null,
+    before = control.saved.calls.filter((c) => c.purpose).length;
+  if (refused) {
+    assert.deepEqual(control.effects, untouched);
+    assert.equal(memory.rows.length, 1);
+  }
+  for (const death of [
+    ...Array.from({ length: before }, (_, n) => ({ diesAfterCalls: n + 1 })),
+    ...(refused ? [{ diesBeforeStop: true }] : [{ diesBeforePlan: true }]),
+  ]) {
+    const saved = { ...persisted(), deadline: control.saved.deadline },
+      again = await wide(),
+      first = shortForm(full, { memory: again, ...death }, saved);
+    await assert.rejects(first.start(), { code: "fenced" });
+    const asked = saved.calls.length,
+      reading = full.reading as (n: number) => unknown,
+      last = shortForm({ ...full, reading: (n) => reading(n + asked) }, { memory: again }, saved);
+    await last.start();
+    check(last);
+    assert.deepEqual(result(last), result(control));
+    assert.deepEqual(last.saved.refusal, control.saved.refusal);
+    assert.deepEqual([...first.requests, ...last.requests], control.requests);
+    assert.equal(again.rows.length, memory.rows.length);
+    if (refused) assert.deepEqual(last.effects, untouched);
+  }
+  return control;
+}
+
+test("QA-PRELLM-R2-2: a stated length above the cap is refused, whatever the readings say", async (t) => {
+  for (const [language, request] of Object.entries(spoken))
+    for (const [name, first, second] of [
+      ["the second reading is right", tiktok(45), tiktok(61)],
+      ["the first reading is right", tiktok(61), tiktok(45)],
+      ["both are wrong", tiktok(45), tiktok(30)],
+      ["the second is no reply", tiktok(45), "A TikTok, sure!"],
+      ["another platform allows it", { ...reel, durationSeconds: 61 }, tiktok(45)],
+    ] as const)
+      await t.test(`${language}: ${name}`, async () => {
+        const w = await everywhere({ request, reading: (n) => (n ? second : first) }, (run) => {
+          assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+          assert.deepEqual(run.saved.refusal, cap(61));
+          assert.equal(run.shortFormRefusals.length, 1);
+          assert.equal(run.shortFormRefusals[0]!.code, "duration_above_cap");
+        });
+        // No reading can help, so none is paid for after the first.
+        assert.equal(w.requests.length, 1);
+      });
+  await t.test("without a warning", async () => {
+    for (const memory of [undefined, await remembers({ aspectRatio: "9:16" })]) {
+      const w = shortForm(
+        { request: spoken.tiktok, reading: () => tiktok(45) },
+        memory ? { memory } : {},
+      );
+      await w.start();
+      assert.deepEqual(w.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+      assert.deepEqual(w.saved.refusal, cap(61));
+      assert.deepEqual([w.requests.length, w.effects, w.saved.plan], [1, untouched, null]);
+    }
+  });
+  await t.test("the platform is only in the reading", async () => {
+    await everywhere(
+      { request: "Make a 61-second vertical video", reading: () => tiktok(45) },
+      (run) => {
+        assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+        assert.deepEqual(run.saved.refusal, cap(61));
+      },
+    );
+  });
+  await t.test("a plan that an older build has stored", async () => {
+    const saved = persisted(),
+      change: Change = { request: "Make a TikTok", reading: () => tiktok(45) },
+      first = shortForm(change, { diesAfterCalls: 2 }, saved);
+    await assert.rejects(first.start(), { code: "fenced" });
+    assert.ok(saved.plan);
+    const last = shortForm({ ...change, request: spoken.tiktok, reading: unasked }, {}, saved);
+    await last.start();
+    assert.deepEqual(last.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+    assert.deepEqual(last.saved.refusal, cap(61));
+    assert.deepEqual([last.requests.length, last.effects], [0, untouched]);
+  });
+});
+
+test("QA-PRELLM-R2-2: the first plan stays only when the request shows that the second reading is wrong", async (t) => {
+  const readings = (first: unknown, second: unknown) => (n: number) => (n ? second : first);
+  for (const [request, first, second, rejected] of [
+    ["Make a 45-second TikTok.", tiktok(45), tiktok(61), "duration_above_cap"],
+    ["اصنع تيك توك مدته ٤٥ ثانية", tiktok(45), tiktok(61), "duration_above_cap"],
+    ["اصنع تيك توك مدته خمس وأربعين ثانية", tiktok(45), tiktok(61), "duration_above_cap"],
+    ["Make a TikTok about pricing.", tiktok(null), tiktok(61), "duration_above_cap"],
+    [
+      "Make a 45-second TikTok.",
+      tiktok(45),
+      { ...tiktok(45), platform: null },
+      "platform_unsupported",
+    ],
+    ["Make a 45-second TikTok.", tiktok(45), tiktok(1), "invalid_target"],
+    ["Make a 45-second TikTok.", tiktok(45), tiktok(10), "source_too_long"],
+    [
+      "Make a 45-second TikTok.",
+      tiktok(45),
+      { ...reel, platform: "square", durationSeconds: 500 },
+      "source_too_short",
+    ],
+    [
+      "Make a TikTok about pricing.",
+      tiktok(45),
+      { ...reel, platform: "tiktok", durationSeconds: 1 },
+      "invalid_target",
+    ],
+    ["Make a 45-second TikTok.", tiktok(45), tiktok(30), "request_conflict"],
+    ["Make a 45-second TikTok.", tiktok(45), "A TikTok, sure!", "reply_invalid"],
+    ["Make a TikTok of about a minute.", tiktok(45), "A TikTok, sure!", "reply_invalid"],
+  ] as const)
+    await t.test(`kept, ${rejected}: ${request}`, async () => {
+      await everywhere({ request, reading: readings(first, second) }, (run) => {
+        assert.deepEqual(run.outcome(), completed);
+        assert.deepEqual(plan(run).constraints, first);
+        assert.deepEqual(plan(run).warning, { call: 1, selectedCall: 0, rejected });
+        // The reply is what it was: a valid reading does not become a failed call.
+        assert.equal(
+          run.saved.calls[1]!.outcome,
+          rejected === "reply_invalid" ? "failed" : "succeeded",
+        );
+        assert.deepEqual([run.saved.refusal, run.shortFormRefusals, run.refusals], [null, [], []]);
+      });
+    });
+  const nowhere = {
+    code: "platform_unsupported",
+    platform: null,
+    requestedDurationUs: "45000000",
+    maximumDurationUs: null,
+  };
+  for (const [request, first, second, refusal] of [
+    ["Make a TikTok of about a minute.", tiktok(45), tiktok(61), cap(61)],
+    ["Make a 45 to 61-second TikTok.", tiktok(45), tiktok(61), cap(61)],
+    ["Make a 61 TikTok.", tiktok(45), tiktok(61), cap(61)],
+    ["Make a short TikTok.", tiktok(45), tiktok(61), cap(61)],
+    ["اصنع تيك توك حوالي دقيقة", tiktok(45), tiktok(61), cap(61)],
+    // The first reading is wrong too, so there is nothing to keep.
+    ["Make a 45-second TikTok.", tiktok(30), tiktok(61), cap(61)],
+    ["Make a 45-second Snapchat video.", tiktok(45), { ...tiktok(45), platform: null }, nowhere],
+    ["Make a 45-second video.", tiktok(45), { ...tiktok(45), platform: null }, nowhere],
+  ] as const)
+    await t.test(`refused, ${refusal.code}: ${request}`, async () => {
+      await everywhere({ request, reading: readings(first, second) }, (run) => {
+        assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+        assert.deepEqual(run.saved.refusal, refusal);
+        assert.equal(run.shortFormRefusals.at(-1)!.code, refusal.code);
+      });
+    });
+  for (const [seconds, code] of [
+    [1, "invalid_target"],
+    [10, "source_too_long"],
+    [500, "source_too_short"],
+  ] as const)
+    await t.test(`refused, ${code}: an open length`, async () => {
+      const second = { ...reel, platform: "square", durationSeconds: seconds };
+      await everywhere(
+        { request: "Make a short video about pricing", reading: readings(reel, second) },
+        (run) => {
+          assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+          assert.equal(run.refusals.at(-1)!.code, code);
+          assert.equal(run.refusals.at(-1)!.requestedDurationUs, `${seconds}000000`);
+        },
+      );
+    });
+  await t.test("the source allows neither", async () => {
+    await everywhere(
+      {
+        request: "Make a 90-second Reel.",
+        reading: readings({ ...reel, durationSeconds: 90 }, { ...reel, durationSeconds: 91 }),
+      },
+      (run) => {
+        assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+        assert.deepEqual(run.saved.refusal, {
+          code: "duration_above_cap",
+          platform: "reels",
+          requestedDurationUs: "91000000",
+          maximumDurationUs: "90000000",
+        });
+      },
+    );
+  });
+  await t.test("a mistaken first reading is corrected", async () => {
+    await everywhere(
+      { request: "Make a 45-second TikTok.", reading: readings(tiktok(30), tiktok(45)) },
+      (run) => {
+        assert.deepEqual(run.outcome(), completed);
+        assert.deepEqual(plan(run).constraints, tiktok(45));
+        assert.deepEqual(plan(run).warning, { call: 1, selectedCall: 1, rejected: null });
+      },
+    );
+  });
+  for (const [name, first, second] of [
+    ["both contradict the request", tiktok(30), tiktok(20)],
+    ["the first does and the second is no reply", tiktok(30), "A TikTok, sure!"],
+    ["the platform is another one", reel, { ...reel, durationSeconds: 30 }],
+  ] as const)
+    await t.test(`stopped: ${name}`, async () => {
+      const change = { request: "Make a 45-second TikTok.", reading: readings(first, second) },
+        check = (run: World) => assert.deepEqual(run.outcome(), failed("PLAN_INVALID"));
+      if (name !== "both contradict the request") await everywhere(change, check);
+      // The first of its two reasons is that 20 seconds cannot be prepared.
+      else
+        await everywhere(change, (run) => {
+          assert.deepEqual(run.outcome(), failed("CAPABILITY_UNAVAILABLE"));
+          assert.equal(run.refusals.at(-1)!.code, "source_too_long");
+        });
+    });
+  await t.test("stopped: one reading that contradicts the request, without a warning", async () => {
+    const w = shortForm({ request: "Make a 45-second TikTok.", reading: () => tiktok(30) });
+    await w.start();
+    assert.deepEqual(w.outcome(), failed("PLAN_INVALID"));
+    assert.deepEqual([w.requests.length, w.effects, w.saved.plan], [1, untouched, null]);
+    // The reply was a valid one, and the ledger says so.
+    assert.equal(w.saved.calls[0]!.outcome, "succeeded");
+  });
 });

@@ -79,6 +79,12 @@ import {
   type ShortFormSkip,
 } from "./short-form.js";
 import {
+  contradictsIntent,
+  introducedBySecond,
+  shortFormIntent,
+  type ShortFormIntent,
+} from "./short-form-intent.js";
+import {
   REVISION_PROMPT,
   RevisionRefused,
   isRevisionRun,
@@ -548,16 +554,40 @@ export async function runControlledAgentLoop(
     const skipStage = async (skipped: SkippedStage) => {
       if (await runs.recordSkippedStage(lease, skipped)) reportSkip(skipped);
     };
+    const refuseShortForm = (refusal: ShortFormRefused["refusal"]): never => {
+      deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...refusal });
+      throw new ShortFormRefused(refusal);
+    };
+    /** No plan leaves what the request itself states, whichever reading it follows from. A stated
+     * length above the cap is refused with the cap. Another contradiction is a misread request, and
+     * nothing is put right by guessing. */
+    const accept = (intent: ShortFormIntent, plan: EditPlanV1_3): EditPlanV1_3 => {
+      const { platform, durationSeconds } = intent;
+      if (durationSeconds.kind === "explicit") {
+        const refusal = shortFormRefusal(
+          {
+            platform: platform.kind === "explicit" ? platform.value : plan.constraints.platform,
+            durationSeconds: durationSeconds.value,
+          },
+          presets,
+        );
+        if (refusal) return refuseShortForm(refusal);
+      }
+      if (contradictsIntent(intent, plan.constraints, presets))
+        throw new PlanningError("PLAN_INVALID");
+      return plan;
+    };
     /** The model reads the request; the plan that follows from it is built here. When that plan
      * leaves the remembered style, the model gets the warning and reads the request once more
      * before anything is edited. Its second reading counts, whether it changed or not. The first
-     * plan stays when the second reading alone cannot give one.
+     * plan stays only when the request itself shows that the second reading alone is wrong.
      *
      * A run that stopped before its plan was stored takes the same path again. Each attempt in the
      * ledger answers for itself, by its place, its purpose and its request, so the messages, the
      * feedback and the charges are those of a run that never stopped. */
     const readShortForm = async (c: NonNullable<typeof shortForm>): Promise<EditPlan> => {
-      const recorded = await runs.modelCalls(lease);
+      const recorded = await runs.modelCalls(lease),
+        intent = shortFormIntent(c.creator, presets);
       let attempts = 0;
       const read = async (
         purpose: ModelCallPurpose,
@@ -600,14 +630,11 @@ export async function runControlledAgentLoop(
         try {
           return planShortForm(reading, presets, original, context, deps.registry, c);
         } catch (error) {
-          if (error instanceof ShortFormRefused)
-            deps.onShortFormRefused?.({ runId: id, projectId: run.projectId, ...error.refusal });
+          if (error instanceof ShortFormRefused) return refuseShortForm(error.refusal);
           throw error;
         }
       };
-      /** Whether the source has enough speech for the duration of a plan. */
-      const available = async (p: EditPlanV1_3) =>
-        !("status" in (await tryPrepareSelection(shortFormHighlights(c, p))));
+      const prepared = (p: EditPlanV1_3) => tryPrepareSelection(shortFormHighlights(c, p));
       const choose = async (): Promise<EditPlanV1_3> => {
         let first = await read("reading");
         while (!first.reading) {
@@ -615,31 +642,62 @@ export async function runControlledAgentLoop(
           feedback.push("reading_validation_failed");
           first = await read("reading");
         }
-        const plan = planned(first.reading),
+        // No reading can make a request possible that names a platform and a length above its cap.
+        if (intent.platform.kind === "explicit" && intent.durationSeconds.kind === "explicit") {
+          const refusal = shortFormRefusal(
+            { platform: intent.platform.value, durationSeconds: intent.durationSeconds.value },
+            presets,
+          );
+          if (refusal) return refuseShortForm(refusal);
+        }
+        const reading = first.reading,
+          plan = planned(reading),
           warnings = shortFormWarnings(plan, context);
         // The configuration keeps one call for a repair. The warning takes it, so it is left out
         // when an unusable reply has used that call.
-        if (feedback.length || !warnings.length) return plan;
+        if (feedback.length || !warnings.length) return accept(intent, plan);
         const second = await read("warning", warnings),
           keepFirst = (rejected: WarningRejection): EditPlanV1_3 => ({
             ...plan,
             warning: { call: second.call, selectedCall: first.call, rejected },
           });
-        if (!second.reading) return keepFirst("reply_invalid");
-        // Only what the second reading alone causes is caught, and each check names its cause. The
-        // first plan came from the same presets, timeline, context, registry and grant, so every
-        // other failure has another cause and ends the run.
-        const refusal = shortFormRefusal(second.reading, presets);
-        if (refusal) return keepFirst(refusal.code);
-        const next = planned(second.reading);
-        if (
-          next.targetDurationUs !== plan.targetDurationUs &&
-          !(await available(next)) &&
-          (await available(plan))
-        )
-          return keepFirst("duration_unavailable");
+        if (!second.reading) {
+          // No other reading exists, so the first one has to stand on its own.
+          accept(intent, plan);
+          const own = await prepared(plan);
+          return "status" in own ? refuse(own) : keepFirst("reply_invalid");
+        }
+        const other = second.reading;
+        /** The first plan, when the request shows that only the second reading is wrong and the
+         * same evidence allows the first. Otherwise the failure is the answer of the run. */
+        const keepOr = async (
+          rejected: WarningRejection,
+          fail: () => EditPlanV1_3,
+        ): Promise<EditPlanV1_3> =>
+          introducedBySecond(intent, reading, other, presets) &&
+          !("status" in (await prepared(plan)))
+            ? keepFirst(rejected)
+            : fail();
+        const refusal = shortFormRefusal(other, presets);
+        if (refusal) return keepOr(refusal.code, () => refuseShortForm(refusal));
+        const next = planned(other);
+        if (next.targetDurationUs !== plan.targetDurationUs) {
+          const result = await prepared(next);
+          if ("status" in result)
+            switch (result.code) {
+              // Only the duration differs from what the first plan asks of the same source.
+              case "invalid_target":
+              case "source_too_long":
+              case "source_too_short":
+                return keepOr(result.code, () => refuse(result));
+              default:
+                return refuse(result);
+            }
+        }
+        if (contradictsIntent(intent, other, presets))
+          return keepOr("request_conflict", () => accept(intent, next));
         return {
-          ...next,
+          ...accept(intent, next),
           warning: { call: second.call, selectedCall: second.call, rejected: null },
         };
       };
@@ -742,7 +800,12 @@ export async function runControlledAgentLoop(
       if (plan.schemaVersion !== "1.4.0") throw new PlanningError("PLAN_INVALID");
       if (run.checkpoint === 0)
         plan = resumeRevision(plan, await revisionFacts(revision, plan.reading));
-    } else plan = validatePlan(plan);
+    } else {
+      plan = validatePlan(plan);
+      // A plan of an older build may have been chosen without this check.
+      if (shortForm && plan.schemaVersion === "1.3.0")
+        accept(shortFormIntent(shortForm.creator, presets), plan);
+    }
     if (shortForm && plan.schemaVersion === "1.3.0")
       highlights = await prepareSelection(shortFormHighlights(shortForm, plan));
     /** Scores every batch, then builds the tool input. The last stored reply also holds the

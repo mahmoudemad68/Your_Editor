@@ -1,5 +1,10 @@
 /** Short-form runs (US-308) on the harness of `loop-world.test.ts`. */
-import type { LoopConfigurationV1_3, PlatformPreset, ShortFormReading } from "@editagent/schemas";
+import {
+  platformPresets,
+  type LoopConfigurationV1_3,
+  type PlatformPreset,
+  type ShortFormReading,
+} from "@editagent/schemas";
 import { configuration, persisted, world, type Options } from "./loop-world.test.js";
 
 export const shortFormConfiguration: LoopConfigurationV1_3 = {
@@ -20,14 +25,26 @@ export const reel: ShortFormReading = {
   captions: true,
   framing: "fill",
 };
+/** A creator who asks for exactly what a reading says. The loop compares the two. */
+export const requestFor = (
+  { platform, durationSeconds }: Pick<ShortFormReading, "platform" | "durationSeconds">,
+  presets: readonly PlatformPreset[] = platformPresets,
+) =>
+  platform === reel.platform && durationSeconds === reel.durationSeconds
+    ? shortFormConfiguration.creator.request
+    : `Make a ${durationSeconds === null ? "" : `${durationSeconds}-second `}${
+        presets.find((p) => p.id === platform)?.names[0] ?? "video"
+      } with the best pricing advice`;
 export interface Change {
+  /** By default the request asks for the `reading`, or for a 45-second Reel when that is a function. */
+  readonly request?: string;
   readonly reading?: Partial<ShortFormReading> | ((call: number) => unknown);
   readonly config?: Partial<LoopConfigurationV1_3>;
   readonly presets?: readonly PlatformPreset[];
   readonly tools?: readonly string[];
 }
 export const shortForm = (
-  { reading = {}, config, presets, tools }: Change = {},
+  { request, reading = {}, config, presets, tools }: Change = {},
   options: Options = {},
   saved = persisted(),
 ) =>
@@ -36,7 +53,16 @@ export const shortForm = (
       size: { width: 1920, height: 1080 },
       ...options,
       shortForm: {
-        config: { ...shortFormConfiguration, ...config },
+        config: {
+          ...shortFormConfiguration,
+          ...config,
+          creator: config?.creator ?? {
+            ...shortFormConfiguration.creator,
+            request:
+              request ??
+              requestFor({ ...reel, ...(typeof reading === "function" ? {} : reading) }, presets),
+          },
+        },
         reading: typeof reading === "function" ? reading : () => ({ ...reel, ...reading }),
         ...(presets ? { presets } : {}),
         ...(tools ? { tools } : {}),
