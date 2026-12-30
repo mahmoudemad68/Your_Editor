@@ -113,6 +113,7 @@ describe("Postgres ProjectRepository", { concurrency: 1 }, () => {
       "0041_face_analysis.sql",
       "0042_trace_context.sql",
       "0043_agent_run_target.sql",
+      "0044_project_asset_credits.sql",
     ]);
     const again = await applyMigrations(pool);
     assert.deepEqual(again, []);
