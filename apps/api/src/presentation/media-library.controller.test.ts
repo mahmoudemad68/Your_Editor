@@ -18,6 +18,7 @@ import { MemoryObjectStorage } from "../application/memory-object-storage.js";
 import { spriteLayout } from "../application/media-library.js";
 import { createApiApplication } from "../create-api-application.js";
 import type { MediaLibraryResponseDto, MediaPreviewResponseDto } from "./media-library.dto.js";
+import { ffmpegWav } from "../speech-wav-test-fixture.js";
 import { bindActor } from "./actor.js";
 
 const id = (n: number) => `018f6b6e-7c3a-7000-8000-${String(n).padStart(12, "0")}`;
@@ -351,7 +352,49 @@ test("a still picture gets a signed link only for members of its own project", a
   }
 });
 
-test("extracted speech is signed only on request, for members, from the current source", async () => {
+const PROOF = {
+  version: 1,
+  derivation: "us128-v1",
+  originUs: "500000",
+  endUs: "64500000",
+} as const;
+/** The same asset after an inspection that measured its picture. */
+function proven(asset: MediaAsset, change: Record<string, unknown> = {}) {
+  const streams = asset.streams!.map((stream) => ({
+    ...stream,
+    pictureTiming: { ...PROOF, sourceSha256: asset.contentSha256, ...change },
+  }));
+  return MediaAsset.restore({ ...asset.toSnapshot(), streams: streams as never });
+}
+/** The settings of a derivative that the proof is about. */
+const presetOf = (asset: MediaAsset, change: Record<string, unknown> = {}) => ({
+  version: "us128-v1",
+  sourceSha256: asset.contentSha256,
+  sourceDurationUs: String(asset.duration),
+  ...change,
+});
+function speechRow(
+  of: MediaAsset,
+  n: number,
+  variant: "asr" | "mix",
+  at: bigint,
+  parameters: Record<string, unknown> = presetOf(of),
+  project = of.projectId,
+  byteSize = 114 + 65 * 32_000,
+) {
+  const signature = n.toString(16).padStart(64, "0");
+  return new DerivedAsset(id(n), of.id, "extracted-audio", at, at, {
+    projectId: project,
+    storageKey: `projects/${project}/derived/${of.id}/extracted-audio/${signature}/${variant}.wav`,
+    parameterSignature: signature,
+    mimeType: "audio/wav",
+    byteSize: String(byteSize),
+    sha256: "ef".repeat(32),
+    metadata: { variant, parameters, internal: "/private/worker/path" },
+  });
+}
+
+async function speechApi(assets: readonly MediaAsset[]) {
   const projects = new InMemoryProjectRepository(),
     media = new InMemoryMediaAssetRepository();
   await projects.save(
@@ -359,75 +402,48 @@ test("extracted speech is signed only on request, for members, from the current 
     null,
   );
   await projects.save(Project.create(OTHER, "Other", STRANGER, NOW), null);
-  const ready = validated(source(40)),
-    silent = validated(source(41)),
-    other = validated(source(42, OTHER)),
-    rejected = source(43).recordValidation("cd".repeat(32), "invalid_signature", NOW);
-  for (const asset of [ready, silent, other, rejected]) await media.save(asset);
-  const audio = (
-    of: MediaAsset,
-    n: number,
-    variant: "asr" | "mix",
-    at: bigint,
-    sourceSha256: unknown = of.contentSha256,
-    project = of.projectId,
-  ) => {
-    const signature = n.toString(16).padStart(64, "0");
-    return new DerivedAsset(id(n), of.id, "extracted-audio", at, at, {
-      projectId: project,
-      storageKey: `projects/${project}/derived/${of.id}/extracted-audio/${signature}/${variant}.wav`,
-      parameterSignature: signature,
-      mimeType: "audio/wav",
-      byteSize: "4",
-      sha256: "ef".repeat(32),
-      metadata: { variant, parameters: { sourceSha256 }, internal: "/private/worker/path" },
-    });
-  };
-  const older = audio(ready, 200, "asr", 101n),
-    current = audio(ready, 201, "asr", 102n);
-  let rows = [
-    derivative(ready, 100, "proxy", 101n),
-    older,
-    current,
-    audio(ready, 202, "mix", 103n),
-    audio(ready, 203, "asr", 104n, "ab".repeat(32)),
-    audio(ready, 204, "asr", 105n, null),
-    audio(ready, 205, "asr", 106n, ready.contentSha256, OTHER),
-    audio(other, 206, "asr", 107n),
-  ];
+  for (const asset of assets) await media.save(asset);
   const objects = new MemoryObjectStorage();
-  for (const row of rows)
-    await objects.put(row.artifact!.storageKey, new Uint8Array(4), row.artifact!.mimeType, "");
-  const signed: { key: string; ttl: number }[] = [];
-  let failure: "stat" | "sign" | null = null;
-  objects.presignGet = async (key: string, ttl?: number) => {
-    if (failure === "sign") throw new Error(`cannot sign ${key}`);
-    signed.push({ key, ttl: ttl ?? 0 });
+  const state = {
+    rows: [] as DerivedAsset[],
+    failure: null as "stat" | "sign" | "read" | null,
+    signed: [] as string[],
+    checked: [] as string[],
+    read: [] as string[],
+    lines: [] as string[],
+  };
+  objects.presignGet = async (key: string) => {
+    if (state.failure === "sign") throw new Error(`cannot sign ${key}`);
+    state.signed.push(key);
     return { url: `https://private.test/${key}?X-Amz-Signature=temporary` };
   };
   const isStored = objects.isStored.bind(objects);
-  const checked: string[] = [];
   objects.isStored = async (key, byteSize) => {
-    checked.push(key);
-    if (failure === "stat") throw new Error(`cannot reach ${key}`);
+    state.checked.push(key);
+    if (state.failure === "stat") throw new Error(`cannot reach ${key}`);
     return isStored(key, byteSize);
   };
-  const lines: string[] = [];
+  const readRange = objects.readRange.bind(objects);
+  objects.readRange = async (range, signal) => {
+    state.read.push(`${range.key} ${range.start}-${range.end}`);
+    if (state.failure === "read") throw new Error(`cannot read ${range.key}`);
+    return readRange(range, signal);
+  };
   const app = await createApiApplication(
     {
       projects,
       media,
-      derivedAssets: { listByMediaAsset: async () => rows },
+      derivedAssets: { listByMediaAsset: async () => state.rows },
       objects,
       clock: { now: () => NOW },
       ids: { next: () => PROJECT },
-      mediaIds: { next: () => ready.id },
+      mediaIds: { next: () => assets[0]!.id },
       presignTtlSeconds: 900,
       logger: createServiceLogger(
         "api",
         new Writable({
           write(chunk, _encoding, done) {
-            lines.push(String(chunk));
+            state.lines.push(String(chunk));
             done();
           },
         }),
@@ -442,73 +458,254 @@ test("extracted speech is signed only on request, for members, from the current 
   );
   await app.listen(0, "127.0.0.1");
   const base = await app.getUrl();
-  const get = (project: string, asset: MediaAsset, actor?: string, query = "?speechAudio=true") =>
-    fetch(
-      `${base}/projects/${project}/media/${asset.id}/preview${query}`,
-      actor ? { headers: { "x-test-actor": actor } } : {},
-    );
+  return {
+    state,
+    objects,
+    close: () => app.close(),
+    get: (project: string, asset: MediaAsset, resource: string, actor?: string) =>
+      fetch(
+        `${base}/projects/${project}/media/${asset.id}/${resource}`,
+        actor ? { headers: { "x-test-actor": actor } } : {},
+      ),
+  };
+}
+
+test("a caller learns on request only whether a source can be heard, and gets no link to it", async () => {
+  const ready = proven(validated(source(40))),
+    silent = validated(source(41)),
+    other = validated(source(42, OTHER)),
+    rejected = source(43).recordValidation("cd".repeat(32), "invalid_signature", NOW);
+  const { state, objects, get, close } = await speechApi([ready, silent, other, rejected]);
+  const older = speechRow(ready, 200, "asr", 101n),
+    current = speechRow(ready, 201, "asr", 102n);
+  state.rows = [
+    derivative(ready, 100, "proxy", 101n, presetOf(ready)),
+    older,
+    current,
+    speechRow(ready, 202, "mix", 103n),
+    speechRow(ready, 203, "asr", 104n, { sourceSha256: "ab".repeat(32) }),
+    speechRow(ready, 204, "asr", 105n, { sourceSha256: null }),
+    speechRow(ready, 205, "asr", 106n, presetOf(ready), OTHER),
+    speechRow(other, 206, "asr", 107n),
+  ];
+  for (const row of state.rows)
+    await objects.put(row.artifact!.storageKey, ffmpegWav(65 * 16_000), row.artifact!.mimeType, "");
+  const preview = (
+    project: string,
+    asset: MediaAsset,
+    actor?: string,
+    query = "?speechAudio=true",
+  ) => get(project, asset, `preview${query}`, actor);
   const body = async (response: Response) => (await response.json()) as MediaPreviewResponseDto;
-  const speechKeys = () => signed.filter(({ key }) => key.includes("/extracted-audio/"));
+  const key = current.artifact!.storageKey;
   try {
-    assert.equal((await get(PROJECT, ready)).status, 401);
-    assert.equal((await get(PROJECT, ready, STRANGER)).status, 404);
-    assert.equal((await get(PROJECT, other, OWNER)).status, 404);
-    assert.equal((await get(OTHER, ready, STRANGER)).status, 404);
+    assert.equal((await preview(PROJECT, ready)).status, 401);
+    assert.equal((await preview(PROJECT, ready, STRANGER)).status, 404);
+    assert.equal((await preview(PROJECT, other, OWNER)).status, 404);
+    assert.equal((await preview(OTHER, ready, STRANGER)).status, 404);
     for (const query of [
       "?speechAudio=false",
       "?speechAudio=",
       "?speechAudio=true&speechAudio=true",
-      `?speechAudio=${encodeURIComponent(current.artifact!.storageKey)}`,
+      `?speechAudio=${encodeURIComponent(key)}`,
     ])
-      assert.equal((await get(PROJECT, ready, OWNER, query)).status, 400, query);
-    assert.deepEqual([signed, checked], [[], []], "nothing is looked up before authorization");
+      assert.equal((await preview(PROJECT, ready, OWNER, query)).status, 400, query);
+    assert.deepEqual([state.signed, state.checked], [[], []], "nothing before authorization");
 
-    const plain = await body(await get(PROJECT, ready, OWNER, ""));
+    const plain = await body(await preview(PROJECT, ready, OWNER, ""));
     assert.equal("speechAudio" in plain, false);
     assert.equal(plain.proxy.available, true);
-    assert.deepEqual([speechKeys(), checked], [[], []]);
+    assert.deepEqual(state.checked, []);
 
     for (const actor of [OWNER, VIEWER]) {
-      const response = await get(PROJECT, ready, actor);
+      const response = await preview(PROJECT, ready, actor);
       assert.equal(response.status, 200);
       assert.equal(response.headers.get("cache-control"), "private, no-store");
       const answer = await body(response);
-      const key = current.artifact!.storageKey;
       assert.deepEqual(answer.speechAudio, {
         available: true,
-        url: `https://private.test/${key}?X-Amz-Signature=temporary`,
+        picture: { originUs: "500000", endUs: "64500000" },
       });
       assert.equal(answer.expiresInSeconds, 900);
-      assert.doesNotMatch(JSON.stringify(answer), /storageKey|sha256|internal|\/private\//i);
-      assert.deepEqual(speechKeys().at(-1), { key, ttl: 900 });
+      assert.doesNotMatch(
+        JSON.stringify(answer),
+        /storageKey|sha256|internal|\/private\/|extracted-audio|derivation/i,
+      );
+      assert.equal(state.checked.at(-1), key);
     }
-    assert.ok(speechKeys().every(({ key }) => key === current.artifact!.storageKey));
 
-    const before = speechKeys().length;
-    const unavailable = { available: false, url: null };
+    const unavailable = { available: false, picture: null };
     // No derivative of its own, although the repository answers with those of another asset.
     for (const asset of [silent, rejected])
-      assert.deepEqual((await body(await get(PROJECT, asset, OWNER))).speechAudio, unavailable);
+      assert.deepEqual((await body(await preview(PROJECT, asset, OWNER))).speechAudio, unavailable);
     // The newest row lost its object, or the object has another size.
-    objects.objects.delete(current.artifact!.storageKey);
-    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
-    await objects.put(current.artifact!.storageKey, new Uint8Array(3), "audio/wav", "");
-    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
-    rows = rows.filter((row) => row.artifact!.metadata["variant"] === "mix");
-    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
-    assert.equal(speechKeys().length, before);
+    objects.objects.delete(key);
+    assert.equal((await body(await preview(PROJECT, ready, OWNER))).speechAudio?.available, false);
+    await objects.put(key, new Uint8Array(3), "audio/wav", "");
+    assert.equal((await body(await preview(PROJECT, ready, OWNER))).speechAudio?.available, false);
+    state.rows = state.rows.filter((row) => row.artifact!.metadata["variant"] === "mix");
+    assert.deepEqual((await body(await preview(PROJECT, ready, OWNER))).speechAudio, unavailable);
 
-    rows = [older];
-    for (const kind of ["stat", "sign"] as const) {
-      failure = kind;
-      const response = await get(PROJECT, ready, OWNER);
-      assert.equal(response.status, 502);
-      assert.doesNotMatch(await response.text(), /extracted-audio|cannot|private\.test/);
-    }
-    assert.ok(lines.length > 0, "the log is captured");
-    assert.doesNotMatch(lines.join("\n"), /X-Amz|private\.test|extracted-audio/);
+    state.rows = [older];
+    state.failure = "stat";
+    const response = await preview(PROJECT, ready, OWNER);
+    assert.equal(response.status, 502);
+    assert.doesNotMatch(await response.text(), /extracted-audio|cannot|private\.test/);
+    assert.ok(state.signed.every((signedKey) => !signedKey.includes("/extracted-audio/")));
+    assert.ok(state.lines.length > 0, "the log is captured");
+    assert.doesNotMatch(state.lines.join("\n"), /X-Amz|private\.test|extracted-audio/);
   } finally {
-    await app.close();
+    await close();
+  }
+});
+
+test("the picture's timing is told only for files that the proof is about", async () => {
+  const ready = proven(validated(source(50)));
+  const unproven = [
+    validated(source(51)),
+    proven(validated(source(52)), { sourceSha256: "ab".repeat(32) }),
+    proven(validated(source(53)), { version: 2 }),
+    proven(validated(source(54)), { derivation: "us128-v2" }),
+  ];
+  const { state, objects, get, close } = await speechApi([ready, ...unproven]);
+  const timing = async (
+    proxy: Record<string, unknown>,
+    asr: Record<string, unknown>,
+    asset = ready,
+  ) => {
+    state.rows = [
+      derivative(asset, 100, "proxy", 101n, presetOf(asset, proxy)),
+      speechRow(asset, 200, "asr", 101n, presetOf(asset, asr)),
+    ];
+    for (const row of state.rows)
+      await objects.put(row.artifact!.storageKey, ffmpegWav(65 * 16_000), "audio/wav", "");
+    const response = await get(PROJECT, asset, "preview?speechAudio=true", OWNER);
+    return ((await response.json()) as MediaPreviewResponseDto).speechAudio;
+  };
+  const picture = { originUs: "500000", endUs: "64500000" };
+  try {
+    assert.deepEqual(await timing({}, {}), { available: true, picture });
+    // The speech is there, but nothing says how the picture lies next to it.
+    for (const [proxy, asr] of [
+      [{ version: "us128-v0" }, {}],
+      [{}, { version: "us128-v2" }],
+      [{ version: undefined }, {}],
+      [{ sourceSha256: "ab".repeat(32) }, {}],
+      [{ sourceDurationUs: "64999999" }, {}],
+      [{}, { sourceDurationUs: 65_000_000 }],
+    ] as const)
+      assert.deepEqual(await timing(proxy, asr), { available: true, picture: null });
+    // The speech without a proxy.
+    state.rows = state.rows.slice(1);
+    const alone = await get(PROJECT, ready, "preview?speechAudio=true", OWNER);
+    assert.equal(((await alone.json()) as MediaPreviewResponseDto).speechAudio?.picture, null);
+    // Historical, stale and unknown proof. The derivatives are the same.
+    for (const asset of unproven)
+      assert.deepEqual(await timing({}, {}, asset), { available: true, picture: null });
+  } finally {
+    await close();
+  }
+});
+
+test("a speech range holds exactly its samples, for members of the Project", async () => {
+  const ready = proven(validated(source(60))),
+    silent = validated(source(61)),
+    other = validated(source(62, OTHER)),
+    rejected = source(63).recordValidation("cd".repeat(32), "invalid_signature", NOW);
+  const { state, objects, get, close } = await speechApi([ready, silent, other, rejected]);
+  const row = speechRow(ready, 200, "asr", 101n),
+    key = row.artifact!.storageKey;
+  state.rows = [
+    row,
+    speechRow(ready, 203, "asr", 104n, { sourceSha256: "ab".repeat(32) }),
+    speechRow(ready, 205, "asr", 106n, presetOf(ready), OTHER),
+    speechRow(other, 206, "asr", 107n),
+  ];
+  for (const { artifact } of state.rows)
+    await objects.put(artifact!.storageKey, ffmpegWav(65 * 16_000), "audio/wav", "");
+  const speech = (
+    query: string,
+    actor: string | undefined = OWNER,
+    asset = ready,
+    project = PROJECT,
+  ) => get(project, asset, `speech${query}`, actor);
+  const range = (startUs: string, endUs: string) => `?startUs=${startUs}&endUs=${endUs}`;
+  const whole = range("1000000", "2000000");
+  try {
+    assert.equal((await get(PROJECT, ready, `speech${whole}`)).status, 401);
+    assert.equal((await speech(whole, STRANGER)).status, 404);
+    assert.equal((await speech(whole, OWNER, other)).status, 404);
+    assert.equal((await speech(whole, STRANGER, ready, OTHER)).status, 404);
+    for (const query of [
+      "",
+      "?startUs=0",
+      range("0", "0"),
+      range("2000000", "1000000"),
+      range("-1", "1000000"),
+      range("0", "01000000"),
+      range("0", "1000000.5"),
+      range("0", "1e6"),
+      range("0", " 1000000"),
+      range("0", "9".repeat(13)),
+      range("0", "300000001"),
+      "?startUs=0&startUs=0&endUs=1000000",
+      `?startUs=0&endUs=${encodeURIComponent(key)}`,
+    ])
+      assert.equal((await speech(query)).status, 400, query);
+    assert.deepEqual([state.read, state.signed, state.checked], [[], [], []]);
+    // Another asset of the Project has none, whatever the repository answers.
+    for (const asset of [silent, rejected])
+      assert.equal((await speech(whole, OWNER, asset)).status, 404);
+    // Past the end of the source.
+    assert.equal((await speech(range("64000000", "65000001"))).status, 404);
+    assert.deepEqual(state.read, []);
+
+    for (const [startUs, endUs, first, end] of [
+      ["1000000", "2000000", 16_000, 32_000],
+      ["0", "1", 0, 1],
+      // Both bounds round up: a sample belongs to the range when it starts inside it.
+      ["62", "63", 1, 2],
+      ["1033367", "2002001", 16_534, 32_033],
+      ["64999937", "65000000", 1_040_000 - 1, 1_040_000],
+    ] as const) {
+      state.read.length = 0;
+      const response = await speech(range(startUs, endUs), VIEWER);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "audio/wav");
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      const wav = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.headers.get("content-length"), String(wav.length));
+      assert.equal(wav.length, 44 + 2 * (end - first));
+      assert.equal(wav.toString("latin1", 0, 4) + wav.toString("latin1", 8, 16), "RIFFWAVEfmt ");
+      assert.equal(wav.readUInt32LE(4), wav.length - 8);
+      assert.deepEqual(
+        [wav.readUInt16LE(20), wav.readUInt16LE(22), wav.readUInt32LE(24), wav.readUInt16LE(34)],
+        [1, 1, 16_000, 16],
+      );
+      assert.equal(wav.readUInt32LE(40), wav.length - 44);
+      assert.equal(wav.readInt16LE(44), first % 32_000);
+      assert.equal(wav.readInt16LE(wav.length - 2), (end - 1) % 32_000);
+      // Two reads: the start of the file, and the samples.
+      assert.deepEqual(state.read, [`${key} 0-4096`, `${key} ${114 + 2 * first}-${114 + 2 * end}`]);
+    }
+    assert.deepEqual(state.signed, []);
+
+    state.failure = "read";
+    const failed = await speech(whole);
+    assert.equal(failed.status, 502);
+    assert.doesNotMatch(await failed.text(), /extracted-audio|cannot/);
+    state.failure = null;
+    objects.objects.delete(key);
+    const missing = await speech(whole);
+    assert.equal(missing.status, 404);
+    assert.doesNotMatch(await missing.text(), /extracted-audio/);
+    // An object that is not what its row says.
+    await objects.put(key, ffmpegWav(64 * 16_000), "audio/wav", "");
+    assert.equal((await speech(whole)).status, 502);
+    assert.doesNotMatch(state.lines.join("\n"), /extracted-audio/);
+  } finally {
+    await close();
   }
 });
 

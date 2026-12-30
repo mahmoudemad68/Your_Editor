@@ -8,6 +8,7 @@ import {
 } from "@editagent/domain";
 import type { FontObjectStorage } from "./fonts.js";
 import type { PreviewObjectStorage } from "./media-library.js";
+import type { ObjectRange } from "./speech-slice.js";
 import { UploadObjectMismatch } from "./upload-errors.js";
 
 interface StoredObject {
@@ -85,6 +86,17 @@ export class MemoryObjectStorage implements FontObjectStorage, PreviewObjectStor
 
   async isStored(key: string, byteSize: bigint): Promise<boolean> {
     return this.objects.get(key)?.body.byteLength === Number(byteSize);
+  }
+
+  async readRange(
+    { key, start, end, size }: ObjectRange,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null> {
+    signal.throwIfAborted();
+    const body = this.objects.get(key)?.body;
+    if (body === undefined) return null;
+    if (body.byteLength !== size || end > size) throw new UploadObjectMismatch();
+    return body.slice(start, end);
   }
 
   readonly multipart = new Map<

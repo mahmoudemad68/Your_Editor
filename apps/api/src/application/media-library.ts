@@ -12,12 +12,18 @@ import {
 } from "@editagent/domain";
 import { GetMediaDetails } from "./media-details.js";
 import { ProjectNotFoundError } from "./project-access.js";
+import {
+  MAX_SPEECH_SLICE_US,
+  type RangeObjectStorage,
+  readSpeechSlice,
+  type SpeechRange,
+} from "./speech-slice.js";
 import { ObjectStorageUnavailable } from "./upload-errors.js";
 
 /** Read-only port: the API never generates or schedules derivatives. */
 export type DerivedAssetReader = Pick<DerivedAssetRepository, "listByMediaAsset">;
 /** The storage that previews need. `stat` hashes a whole object, which is too slow for a preview. */
-export interface PreviewObjectStorage extends IObjectStorage {
+export interface PreviewObjectStorage extends IObjectStorage, RangeObjectStorage {
   /** Whether an object of exactly this size exists. Reads no content. */
   isStored(key: string, byteSize: bigint): Promise<boolean>;
 }
@@ -35,6 +41,14 @@ export interface PreviewSelection {
   /** 16 kHz mono speech extracted from the current source (US-128 `asr`). */
   speech: DerivedAsset | null;
 }
+
+/** The caller may see the source, but it has no speech for the range. */
+export class SpeechNotAvailable extends Error {
+  constructor() {
+    super("Speech is not available for this range of the media.");
+  }
+}
+const SPEECH_TIMEOUT_MS = 15_000;
 
 /** Newest usable persisted candidate per variant; createdAt DESC, UUID DESC.
  * Historical policies remain valid. No parameter signatures are hardcoded.
@@ -65,7 +79,7 @@ export class MediaLibrary {
     );
   }
 
-  /** `speech` also asks for the extracted speech, for a caller that is about to play it. */
+  /** `speech` also asks whether the source can be heard, for a caller that is about to play it. */
   async preview(
     actor: UserId,
     projectId: ProjectId,
@@ -88,7 +102,7 @@ export class MediaLibrary {
       sign(selection.proxy?.artifact?.storageKey),
       sign(selection.poster?.artifact?.storageKey),
       sign(selection.sprite?.asset.artifact?.storageKey),
-      speech ? this.storedKey(selection.speech).then(sign) : undefined,
+      speech ? this.speechAvailable(selection.speech) : undefined,
     ]);
     return {
       expiresInSeconds: this.ttl,
@@ -97,16 +111,56 @@ export class MediaLibrary {
       proxy,
       poster,
       sprite: { ...sprite, layout: selection.sprite?.layout ?? null },
-      ...(speechAudio ? { speechAudio } : {}),
+      ...(speechAudio === undefined
+        ? {}
+        : {
+            speechAudio: { available: speechAudio, picture: provenPicture(asset, selection) },
+          }),
     };
   }
 
-  /** A row can outlive its object. A link to a missing object would play as unexplained silence. */
-  private async storedKey(asset: DerivedAsset | null): Promise<string | null> {
-    if (!asset?.artifact) return null;
+  /** The extracted speech in the range as a complete WAV file. No URL to the whole file leaves. */
+  async speech(
+    actor: UserId,
+    projectId: ProjectId,
+    id: MediaAssetId,
+    range: SpeechRange,
+    signal: AbortSignal,
+  ): Promise<Uint8Array> {
+    const asset = await this.details.execute(actor, projectId, id);
+    const artifact = (await this.select(asset)).speech?.artifact;
+    if (
+      !artifact ||
+      asset.duration === null ||
+      range.endUs > asset.duration ||
+      range.endUs - range.startUs > MAX_SPEECH_SLICE_US
+    )
+      throw new SpeechNotAvailable();
+    let wav: Uint8Array | null;
+    try {
+      wav = await readSpeechSlice(
+        this.objects,
+        {
+          key: artifact.storageKey,
+          byteSize: Number(artifact.byteSize),
+          sourceDurationUs: asset.duration,
+        },
+        range,
+        AbortSignal.any([signal, AbortSignal.timeout(SPEECH_TIMEOUT_MS)]),
+      );
+    } catch {
+      throw new ObjectStorageUnavailable();
+    }
+    if (wav === null) throw new SpeechNotAvailable();
+    return wav;
+  }
+
+  /** A row can outlive its object, and the player would then have nothing to play. */
+  private async speechAvailable(asset: DerivedAsset | null): Promise<boolean> {
+    if (!asset?.artifact) return false;
     const { storageKey, byteSize } = asset.artifact;
     try {
-      return (await this.objects.isStored(storageKey, BigInt(byteSize))) ? storageKey : null;
+      return await this.objects.isStored(storageKey, BigInt(byteSize));
     } catch {
       throw new ObjectStorageUnavailable();
     }
@@ -145,7 +199,7 @@ export class MediaLibrary {
         variant === "asr" &&
         asset.kind === "extracted-audio" &&
         selected.speech === null &&
-        derivedFrom(artifact.metadata["parameters"]) === source.contentSha256
+        parameter(asset, "sourceSha256") === source.contentSha256
       )
         selected.speech = asset;
     }
@@ -153,11 +207,31 @@ export class MediaLibrary {
   }
 }
 
-/** SHA-256 of the source bytes that a derivative was made from, as its parameters record it. */
-function derivedFrom(parameters: unknown): unknown {
-  return typeof parameters === "object" && parameters !== null && "sourceSha256" in parameters
-    ? parameters.sourceSha256
-    : null;
+/** A setting that a derivative was made with, as its row records it. */
+function parameter(asset: DerivedAsset, name: string): unknown {
+  const parameters = asset.artifact?.metadata["parameters"];
+  return typeof parameters === "object" && parameters !== null
+    ? (parameters as Record<string, unknown>)[name]
+    : undefined;
+}
+
+/**
+ * Where the proxy's picture lies on the timeline of the speech. Null unless the inspection proved
+ * it, and unless both files come from the same current bytes with the presets the proof is about.
+ */
+function provenPicture(
+  source: MediaAsset,
+  { proxy, speech }: PreviewSelection,
+): { originUs: string; endUs: string } | null {
+  const proof = source.pictureTiming;
+  if (proof === null || proxy === null || speech === null || source.duration === null) return null;
+  const matches = [proxy, speech].every(
+    (asset) =>
+      parameter(asset, "version") === proof.derivation &&
+      parameter(asset, "sourceSha256") === proof.sourceSha256 &&
+      parameter(asset, "sourceDurationUs") === String(source.duration),
+  );
+  return matches ? { originUs: proof.originUs, endUs: proof.endUs } : null;
 }
 
 /** A still picture has no derivative: the browser draws the validated original, like a render. The
