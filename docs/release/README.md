@@ -73,7 +73,7 @@ A short-form run from before this release has no target. It is not converted, an
    WHERE target_platform IS NOT NULL AND state NOT IN ('Completed', 'Failed', 'Cancelled');
    ```
 
-   An older worker that claims one of them anyway cannot read its configuration. It fails the run with `INTERNAL`, without a new model call or edit, and edits that were already saved stay in the timeline with their undo.
+   The query matters: an older release that opens a waiting run as a short-form run does not look at the two columns, and its worker would read the length in the text. For a run that this release has opened, the target is in the configuration too. An older worker cannot read that one. It fails the run with `INTERNAL`, without a new model call or edit, and edits that were already saved stay in the timeline with their undo.
 
 3. Roll back the workers and the web app, then the API. The columns, their check and their trigger can stay. Do not drop them: they are the record of what the creator set. An older API shows a finished run with a target like any other. It cannot show the reason of a `target_required` refusal correctly.
 
