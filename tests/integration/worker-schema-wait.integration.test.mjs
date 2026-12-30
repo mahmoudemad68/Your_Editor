@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -245,22 +245,40 @@ const runState = async ({ pool }, id) =>
   ).rows[0];
 const waiting = { state: "Pending", generation: 0, job: null };
 
-test(
-  "the agent worker takes no run before the database has the credits",
-  { timeout: 90_000 },
-  async (t) => {
-    const database = await outdatedDatabase(t),
-      id = await admitRun(database),
-      worker = await start(t, "agent-worker", { DATABASE_URL: database.url });
-    await waitsForTheMigration(t, {
-      database,
-      worker,
-      untouched: async () => assert.deepEqual(await runState(database, id), waiting),
-      // Production has no planner, so this is the end of every run.
-      taken: async () => (await runState(database, id)).state === "Failed",
-    });
-  },
-);
+for (const planner of [false, true])
+  test(
+    `the agent worker ${planner ? "with" : "without"} a planner takes no run before the database has the credits`,
+    { timeout: 90_000 },
+    async (t) => {
+      const database = await outdatedDatabase(t),
+        id = await admitRun(database),
+        directory = await mkdtemp(path.join(tmpdir(), "schema-wait-")),
+        key = path.join(directory, "key");
+      t.after(() => rm(directory, { recursive: true, force: true }));
+      await writeFile(key, `${randomBytes(32).toString("hex")}\n`, { mode: 0o400 });
+      const worker = await start(t, "agent-worker", {
+        DATABASE_URL: database.url,
+        ...(planner
+          ? {
+              EDITAGENT_PLANNER_PROVIDER: "anthropic",
+              EDITAGENT_ANTHROPIC_API_KEY_FILE: key,
+              EDITAGENT_RENDER_VERSION: "d".repeat(64),
+            }
+          : {}),
+      });
+      await waitsForTheMigration(t, {
+        database,
+        worker,
+        untouched: async () => assert.deepEqual(await runState(database, id), waiting),
+        // The run asks for nothing that a planner could do, so both workers end it without a request.
+        taken: async () => (await runState(database, id)).state === "Failed",
+      });
+      assert.equal(
+        worker.logged("service.started")[0].component,
+        planner ? "anthropic:claude-sonnet-5-5" : "planner:not_configured",
+      );
+    },
+  );
 
 test(
   "the controlled agent worker waits too, and a shutdown ends its wait",

@@ -63,7 +63,7 @@ The first saved timeline with the track adds its [credit row](#library-music-in-
 
 A [revision](agent-planning.md) can change the level of the music, but it cannot add or replace a track. Its model reads a free text, and a mood in it would need a new intent, a new prompt version and an answer for a text that asks for a song by name. A new short-form run with another mood does the same without a text.
 
-The worker that executes these runs is the controlled worker. Production has no planner, so it finishes no agent run yet, with or without music.
+The worker that executes these runs is the controlled one. By default production has no planner and finishes no agent run, with or without music. With the [configured planner](agent-planning.md#the-configured-planner) the mood grants the same capability and the same stage.
 
 ### Choice
 

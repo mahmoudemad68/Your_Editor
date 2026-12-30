@@ -1,7 +1,6 @@
 import type { Pool } from "pg";
 import {
   createUuidV7,
-  editorPresentation,
   isRenderProfile,
   jobId,
   type LoudnessTarget,
@@ -13,6 +12,7 @@ import {
   cancelJob,
   enqueueJob,
   IdempotencyConflictError,
+  timelineRenderJob,
   type RunJobDeps,
 } from "@editagent/job-queue";
 import { contentHash } from "@editagent/tool-sdk";
@@ -26,9 +26,6 @@ import {
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { ProjectNotFoundError } from "../application/project-access.js";
 import { RenderValidationV1Schema } from "@editagent/schemas";
-
-/** A captioned 45-second 1080p final measured 327 s; see docs/contracts/rendering-validation.md. */
-const TIMEOUT_MS: Readonly<Record<RenderProfile, number>> = { preview: 300_000, final: 600_000 };
 
 /** Fixed producer for existing render.remotion/SelectingRenderStrategy; no paths or filters from HTTP. */
 export class PostgresTimelineRenders implements TimelineRenderJobs {
@@ -54,19 +51,15 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
     if (!this.renderVersion) throw new RenderUnavailable();
     if (requestId.length !== 36 || !/^req_[a-f0-9]{32}$/.test(requestId))
       throw new TimelineConflict();
-    const snapshot = timeline.toSnapshot();
-    const input = {
-      schemaVersion: 1,
-      compositionId: "TimelineV1",
+    const job = timelineRenderJob({
+      id: createUuidV7(Date.now(), randomBytes(10)),
+      actor,
+      timeline,
+      requestId,
       profile,
-      ...(loudness ? { loudness } : {}),
       renderVersion: this.renderVersion,
-      correlationId: requestId,
-      props: {
-        timeline: snapshot,
-        ...editorPresentation(),
-      },
-    };
+      ...(loudness ? { loudness } : {}),
+    });
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -78,20 +71,10 @@ export class PostgresTimelineRenders implements TimelineRenderJobs {
          JOIN project_memberships m ON m.project_id=p.id
          WHERE t.id=$1 AND p.id=$2 AND p.deleted_at IS NULL AND m.user_id=$3
            AND m.role IN ('owner','editor') AND t.state_sha256=$4 FOR SHARE OF t,p,m`,
-        [timeline.id, timeline.projectId, actor, contentHash(snapshot)],
+        [timeline.id, timeline.projectId, actor, contentHash(timeline.toSnapshot())],
       );
       if (permission.rowCount !== 1) throw new TimelineConflict();
-      const result = await enqueueJob(this.deps, {
-        id: createUuidV7(Date.now(), randomBytes(10)),
-        queueName: "render-remotion-v1",
-        jobType: "render.remotion",
-        idempotencyKey: `render:${timeline.projectId}:${actor}:${requestId}`,
-        payload: input,
-        subject: { kind: "project", projectId: timeline.projectId },
-        timeoutMs: TIMEOUT_MS[profile],
-        maxAttempts: 3,
-        backoffBaseMs: 1000,
-      });
+      const result = await enqueueJob(this.deps, job);
       await client.query("COMMIT");
       const saved = await this.read(timeline.projectId, result.jobId);
       if (!saved) throw new ProjectNotFoundError();

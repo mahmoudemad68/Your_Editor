@@ -21,14 +21,27 @@ export {
 } from "./application/publish-media-inspect.js";
 export {
   cancelJob,
+  dropCancelled,
   enqueueJob,
   inStoredTrace,
+  publishStoredJob,
   runNextJob,
+  storeCancellation,
+  storeJob,
   type JobLifecycleEvent,
+  type JobRequest,
   type RunJobDeps,
 } from "./application/run-job.js";
+export {
+  TIMELINE_RENDER_BACKOFF_MS,
+  timelineRenderJob,
+} from "./application/timeline-render-job.js";
 export { BullMqJobQueue, type BullMqJobQueueOptions } from "./infrastructure/bullmq-job-queue.js";
-export { PostgresJobRepository } from "./infrastructure/postgres-job-repository.js";
+export {
+  PostgresJobRepository,
+  jobsWithin,
+  type TransactionSql,
+} from "./infrastructure/postgres-job-repository.js";
 export {
   READINESS_DEADLINE_MS,
   observePostgresPool,

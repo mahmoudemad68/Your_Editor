@@ -43,7 +43,7 @@ With the opt-in `observability` profile (US-608), Prometheus and Tempo join the 
 
 The ASR and voice-activity models are downloaded and verified when the `ai-worker` image is built. The running worker loads them from the image and needs no download.
 
-The agent worker keeps internet access because a planner calls its LLM provider ([SRS section 10](../requirements/srs.md)). No planner is configured today.
+The agent worker keeps internet access because a planner calls its LLM provider ([SRS section 10](../requirements/srs.md)). None is configured by default. A [configured planner](../contracts/agent-planning.md#the-configured-planner) connects to `api.anthropic.com` only, which its adapter enforces and the network does not.
 
 ## Limits per job in the media worker
 

@@ -1,8 +1,11 @@
 # AgentRun and AgentStep v1.0.0
 
-US-303 and US-306 implement durable execution infrastructure. The production
+US-303 and US-306 implement durable execution infrastructure. The default production
 driver is `infrastructure-v1`; it reaches Planning and fails with
 `PLANNER_NOT_CONFIGURED`. It neither runs an LLM nor reports a successful AI edit.
+When the operator has turned on [the configured planner](agent-planning.md#the-configured-planner),
+a run with a target and a revision get the driver `controlled-loop-v1` with
+`"planner": "configured"`. Every other run ends as before.
 US-301/302/304/305 and CP1 remain separate dependencies. CP2 remains NOT_MET.
 
 ## Admission and state
@@ -27,13 +30,13 @@ The server sets every other part of the configuration. A request without
 [visible text](creative-memory.md#hidden-characters) is 400, and any other is stored as it was written.
 
 - A server without a planner answers 503 with the code `PLANNER_NOT_CONFIGURED` and stores
-  nothing. Production has no planner, so this is its answer today. Membership is checked first, so
-  a person outside the project still gets 404.
+  nothing. That is the default. Membership is checked first, so a person outside the project still
+  gets 404.
 - A `stateSha256` that is not the current state of the timeline is 409. A timeline that changes
   after admission ends the run with `STALE_SOURCE` or a failed step, and the change of the other
   person stays.
 - An idempotency key stands for its request text and level too. The same key with another
-  request is 409.
+  request is 409. A change of the planner or of its limits is no other request.
 
 A target is `targetPlatform` and `targetDurationUs`: what the finished short-form video has to be. The
 creator sets it in fields. Every short-form run needs both, and they alone set its platform and its
@@ -70,7 +73,7 @@ sends a request without the two values by accident. A run that was refused for i
 stages out, was short-form, and its form does not have that choice. A failed or cancelled run of a timeline
 shows the form beside "Run again", with the values that its refusal states. The composer of the demo
 assistant has it too, and starts with the platform and the length that its sample instruction names. It has no music field, because it changes no real video. The
-live assistant has no composer until a planner is configured.
+live assistant has no composer yet, also when a planner is configured.
 
 A run that is not short-form has no target and is stored, hashed and answered as before. The run view does not repeat the
 target, because its schema is closed and older clients would refuse a new field.
@@ -114,7 +117,8 @@ One worker process publishes the pending runs and handles up to four of them at 
 until it ends, including the time that it waits for its render. The value is a constant, not
 an environment setting. `checkedRunConcurrency` refuses to start a consumer whose PostgreSQL
 pool is smaller than twice the concurrency plus two, because a run that asks for its render
-can hold two connections. The isolated qualification runner handles one run at a time.
+can hold two connections. The cleanup of abandoned renders needs one more. The isolated
+qualification runner handles one run at a time.
 
 Runs of one timeline are handled one after the other, oldest first. A later one is published
 only when every earlier one has ended, because its edit would make the earlier render fail
@@ -130,7 +134,7 @@ creation with cancellation/revocation. The guarded primitive admits only
 `editing.trim-video@1.0.0`, `editing.split-video@1.0.0` and, in the controlled loop,
 the tools that the [security model](../security/agent-security-model.md) lists by capability. Records of the `infrastructure-v1` driver stay at 1.0.0
 and refuse range removal; 1.1.0 step, event and export records can name it.
-Production does not select or execute any of them without a future qualified planner.
+Production does not select or execute any of them unless the operator turned a planner on.
 
 A tool intent and stable execution identity are persisted before invocation. The
 Tool SDK audit primary key admits that identity once; duplicate identity requests

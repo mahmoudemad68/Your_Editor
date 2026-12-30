@@ -495,7 +495,7 @@ export async function runAgentLoopProof({
     }
     phase = "unacknowledged-render-cancellation";
     // Separate adversarial lifecycle probe, not a second model/planning claim:
-    // simulate a crash after real API admission but before attachRender commits.
+    // simulate a crash after real API admission but before the binding of the job commits.
     // Pause only this test's owned renderer, ensuring a queued admission rather
     // than racing an eight-second fixture that can finish before cancellation.
     execFileSync("docker", ["pause", renderContainer], { stdio: "ignore" });
@@ -567,51 +567,43 @@ export async function runAgentLoopProof({
           await barrier;
           await originalRequest(id);
         };
-        const claimName = "qa88-terminal-claim-" + randomBytes(6).toString("hex"),
-          claimPool = new Pool({
-            connectionString: hostEnv.DATABASE_URL,
-            application_name: claimName,
-            max: 1,
-          });
-        const cancelling = port
-          .cancel(cancelRun.id, result.projectId, null, cancelledRun.generation)
-          .then(
-            () => true,
-            () => false,
-          );
-        let takingOver;
+        const claimPool = new Pool({
+          connectionString: hostEnv.DATABASE_URL,
+          max: 1,
+          query_timeout: 2000,
+        });
+        const cancel = () =>
+          port.cancel(cancelRun.id, result.projectId, null, cancelledRun.generation);
+        const cancelling = cancel().then(
+          () => true,
+          () => false,
+        );
         const until = async (check) => {
           const end = Date.now() + 5000;
           while (Date.now() < end) {
             if (await check()) return;
             await new Promise((resolve) => globalThis.setTimeout(resolve, 20));
           }
-          throw new Error("terminal_cancel_lock_not_observed");
+          throw new Error("terminal_cancel_not_entered");
         };
         try {
-          phase = "terminal-cancel-claim-linearization";
+          // The queue request is held. The ended run cannot be claimed and its row is not locked, and
+          // a second cancellation leaves the render to the first one.
+          phase = "terminal-cancel-holds-no-run";
           await until(async () => entered);
-          takingOver = new core.PostgresAgentRuns(claimPool, permit).claim(cancelRun.id);
-          await until(
-            async () =>
-              Number(
-                (
-                  await pool.query(
-                    "SELECT count(*) FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0",
-                    [claimName],
-                  )
-                ).rows[0].count,
-              ) === 1,
+          assert.equal(
+            await new core.PostgresAgentRuns(claimPool, permit).claim(cancelRun.id),
+            null,
           );
+          await cancel();
+          assert.equal(cancelRequests, 1);
           release();
           assert.equal(await cancelling, true);
-          assert.equal(await takingOver, null);
-          await port.cancel(cancelRun.id, result.projectId, null, cancelledRun.generation);
+          await cancel();
           assert.equal(cancelRequests, 1);
         } finally {
           release();
           await cancelling;
-          await takingOver?.catch(() => undefined);
           await claimPool.end();
         }
       } finally {
@@ -652,7 +644,7 @@ export async function runAgentLoopProof({
           actualDownload: true,
           actualUnacknowledgedQueuedRenderCancellation: true,
           leaseRecovery,
-          terminalCancellationSerializedWithClaim: true,
+          terminalCancellationRefusesClaim: true,
           providerMeasuredUsage: null,
           syntheticUsage: {
             unit: "synthetic_model_tokens",

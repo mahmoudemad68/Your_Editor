@@ -44,6 +44,9 @@ export interface ProviderCapabilities {
     readonly provenance: "operator_declared" | "synthetic_fixture";
     readonly inputMicrosPerMillionTokens: number;
     readonly outputMicrosPerMillionTokens: number;
+    /** Without a rate of their own, cached tokens cost what other input tokens cost. */
+    readonly cacheReadMicrosPerMillionTokens?: number;
+    readonly cacheWriteMicrosPerMillionTokens?: number;
   };
 }
 export interface ModelMessage {
@@ -75,6 +78,9 @@ export interface ModelUsage {
     "provider_reported" | "offline_http_fixture" | "synthetic_replay" | "unavailable";
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
+  /** Parts of `inputTokens`. Missing when the provider reports none. */
+  readonly cacheReadInputTokens?: number | undefined;
+  readonly cacheWriteInputTokens?: number | undefined;
   // Neither protocol provides a trustworthy billed-cost field in this contract.
   readonly actualCostMicros: null;
   readonly tokenAccounting:
@@ -157,10 +163,12 @@ export function checkedCapabilities(value: ProviderCapabilities): ProviderCapabi
       (c.pricing !== null &&
         (!label(c.pricing.version) ||
           !["operator_declared", "synthetic_fixture"].includes(c.pricing.provenance) ||
-          !natural(c.pricing.inputMicrosPerMillionTokens) ||
-          c.pricing.inputMicrosPerMillionTokens > 1e9 ||
-          !natural(c.pricing.outputMicrosPerMillionTokens) ||
-          c.pricing.outputMicrosPerMillionTokens > 1e9))
+          [
+            c.pricing.inputMicrosPerMillionTokens,
+            c.pricing.outputMicrosPerMillionTokens,
+            c.pricing.cacheReadMicrosPerMillionTokens ?? 0,
+            c.pricing.cacheWriteMicrosPerMillionTokens ?? 0,
+          ].some((rate) => !natural(rate) || rate > 1e9)))
     )
       throw new ProviderError("invalid_request");
     return deepFreeze(c);
@@ -232,16 +240,33 @@ export function checkedRequest(
 }
 export const estimateRequest = (r: ModelRequest): number =>
   Buffer.byteLength(JSON.stringify(r)) + 512;
-export function estimatePrice(
+export const estimatePrice = (
   c: ProviderCapabilities,
   input: number,
   output: number,
+): number | null => usagePrice(c, { inputTokens: input, outputTokens: output });
+/** The price of the usage that a reply reports, rounded up. Usage that is not reported counts as
+ * zero, so this is no bill. */
+export function usagePrice(
+  { pricing }: ProviderCapabilities,
+  usage: Pick<
+    ModelUsage,
+    "inputTokens" | "outputTokens" | "cacheReadInputTokens" | "cacheWriteInputTokens"
+  >,
 ): number | null {
-  if (!c.pricing) return null;
-  const sum =
-    BigInt(input) * BigInt(c.pricing.inputMicrosPerMillionTokens) +
-    BigInt(output) * BigInt(c.pricing.outputMicrosPerMillionTokens);
-  const value = Number((sum + 999_999n) / 1_000_000n);
+  if (!pricing) return null;
+  const read = usage.cacheReadInputTokens ?? 0,
+    write = usage.cacheWriteInputTokens ?? 0,
+    price = (tokens: number, rate: number) => BigInt(tokens) * BigInt(rate),
+    sum =
+      price((usage.inputTokens ?? 0) - read - write, pricing.inputMicrosPerMillionTokens) +
+      price(read, pricing.cacheReadMicrosPerMillionTokens ?? pricing.inputMicrosPerMillionTokens) +
+      price(
+        write,
+        pricing.cacheWriteMicrosPerMillionTokens ?? pricing.inputMicrosPerMillionTokens,
+      ) +
+      price(usage.outputTokens ?? 0, pricing.outputMicrosPerMillionTokens),
+    value = Number((sum + 999_999n) / 1_000_000n);
   if (!natural(value)) throw new ProviderError("budget_exceeded");
   return value;
 }

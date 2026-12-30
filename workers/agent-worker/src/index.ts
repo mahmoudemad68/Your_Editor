@@ -1,4 +1,10 @@
-import { PostgresAgentRuns, consumeAgentRuns } from "@editagent/agent-core";
+import {
+  PostgresAgentRuns,
+  configuredPlanner,
+  consumeAgentRuns,
+  plannerModel,
+  readPlannerKey,
+} from "@editagent/agent-core";
 import {
   BullMqJobQueue,
   observePostgresPool,
@@ -15,28 +21,44 @@ import {
   WORKER_HEALTH_PORT,
 } from "@editagent/shared";
 import { Pool } from "pg";
+import { consumeControlledWorker } from "./controlled.js";
 import {
   agentStartupMessage,
   loadAgentWorkerConfig,
   loadTelemetryConfig,
 } from "./infrastructure/config.js";
 import { REQUIRED_SCHEMA } from "./infrastructure/required-schema.js";
+import { LedgerRenderPort } from "./render-port.js";
+import { QueueTimelineRenderPort } from "./render-queue-port.js";
 
 export async function main(): Promise<void> {
   const config = loadAgentWorkerConfig();
+  // Before anything connects or consumes: with an unreadable key the worker does not start. The key
+  // stays in this closure and goes nowhere but into the header of a request to the provider.
+  const enabled = config.planner && {
+    planner: configuredPlanner(config.planner),
+    key: readPlannerKey(config.planner.apiKeyFile),
+    renderVersion: config.planner.renderVersion,
+    component: `${config.planner.provider}:${config.planner.model}`,
+  };
   await startTelemetry(loadTelemetryConfig());
   const logger = createServiceLogger("agent-worker");
   const pool = new Pool({
     connectionString: config.databaseUrl,
-    // The least that AGENT_RUN_CONCURRENCY needs; see checkedRunConcurrency.
-    max: 10,
+    // The least that AGENT_RUN_CONCURRENCY and the render cleanup need; see checkedRunConcurrency.
+    max: 11,
     connectionTimeoutMillis: 1000,
-    query_timeout: 2000,
+    // A planner reads whole transcripts and timelines.
+    query_timeout: enabled ? 5000 : 2000,
   });
   observePostgresPool(pool, () =>
     logger.error({ errorCode: "postgres_connection_lost" }, "postgres.pool.disconnected"),
   );
   const queue = new BullMqJobQueue(config.redisUrl),
+    // Renders are offered and cancelled again until that is done, so a command of this client fails when
+    // Redis has not answered it after a second. That is no limit for a whole call: the first publication
+    // still waits until BullMQ is connected. A cancellation has a limit of its own, in the render port.
+    renders = new BullMqJobQueue(config.redisUrl, { commandTimeoutMs: 1000 }),
     stop = new AbortController();
   let schemaReady = false;
   const health = startHealthServer(WORKER_HEALTH_PORT, {
@@ -50,16 +72,39 @@ export async function main(): Promise<void> {
       }
     },
   });
+  const onError = () => {
+    recordError("agent.consumer", { code: "agent_consumer_failed" });
+    logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed");
+  };
   const consuming = (async () => {
+    // Before either consumer, so nothing takes a run or cleans up a render on an older schema.
     schemaReady = await waitForSchema(pool, REQUIRED_SCHEMA, stop.signal, {
       onWaiting: (missing) =>
         logger.warn({ errorCode: "schema_outdated", component: missing.join() }, "schema.waiting"),
     });
-    if (schemaReady)
-      await consumeAgentRuns(new PostgresAgentRuns(pool), queue, stop.signal, () => {
-        recordError("agent.consumer", { code: "agent_consumer_failed" });
-        logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed");
-      });
+    if (!schemaReady) return;
+    if (enabled)
+      await consumeControlledWorker(
+        {
+          pool,
+          queue,
+          modelForRun: async () => plannerModel(enabled.planner, () => enabled.key),
+          render: new QueueTimelineRenderPort(pool, renders, enabled.renderVersion),
+          permit: enabled.planner.permit,
+          logger,
+        },
+        stop.signal,
+        onError,
+      );
+    else
+      await consumeAgentRuns(
+        new PostgresAgentRuns(pool),
+        queue,
+        stop.signal,
+        onError,
+        // It starts no render. It cancels those of runs that an earlier planner left behind.
+        new LedgerRenderPort(pool, renders),
+      );
   })();
   let closing = false;
   const close = async () => {
@@ -67,7 +112,7 @@ export async function main(): Promise<void> {
     closing = true;
     stop.abort();
     health.close();
-    await queue.close(true);
+    await Promise.all([queue.close(true), renders.close(true)]);
     await consuming.catch(() => undefined);
     await pool.end();
     await stopTelemetry();
@@ -87,7 +132,7 @@ export async function main(): Promise<void> {
   process.once("SIGINT", () => {
     void close();
   });
-  logger.info({ driver: "infrastructure-v1", planner: "not_configured" }, "service.started");
+  logger.info({ component: enabled?.component ?? "planner:not_configured" }, "service.started");
 }
 if (require.main === module)
   void main().catch((error: unknown) => {

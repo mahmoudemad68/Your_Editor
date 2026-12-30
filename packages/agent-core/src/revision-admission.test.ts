@@ -5,9 +5,11 @@ import { test } from "node:test";
 import type { Pool } from "pg";
 import { contentHash } from "@editagent/tool-sdk";
 import type { LoopConfiguration, RunTarget } from "@editagent/schemas";
+import { configuredPlanner, type ConfiguredPlanner } from "./planner.js";
 import { PostgresAgentRuns } from "./postgres.js";
 import { createControlledReplayPermit } from "./qualification.js";
 import { revisionConfiguration } from "./revision.js";
+import { targetedConfiguration } from "./short-form.js";
 import { id, owner, persisted, project, timelineId, world } from "./fixtures/loop-world.test.js";
 
 const { snapshot } = world({}, persisted()),
@@ -22,6 +24,7 @@ function admission({
   role = "editor" as string | null,
   existing = undefined as LoopConfiguration | null | undefined,
   target = null as RunTarget | null,
+  configured = undefined as ConfiguredPlanner | undefined,
 } = {}) {
   const queries: { text: string; values: readonly unknown[] }[] = [];
   const row = {
@@ -75,10 +78,11 @@ function admission({
   });
   const runs = new PostgresAgentRuns(
     { connect: async () => db } as unknown as Pool,
-    permitted ? permit : undefined,
-    planner ? { profileSha256: "c".repeat(64) } : undefined,
+    configured?.permit ?? (permitted ? permit : undefined),
+    configured ?? (planner ? { profileSha256: "c".repeat(64) } : undefined),
   );
   return {
+    runs,
     start: (input: unknown = body, target = project) => runs.start(owner, target, input, "trace"),
     writes: () => queries.filter((q) => /^\s*(INSERT|UPDATE|DELETE)/.test(q.text)),
     run: () => queries.find((q) => q.text.includes("INSERT INTO agent_runs")),
@@ -309,4 +313,98 @@ test("QA-PRELLM-R3-2: an idempotency key stands for its target too", async () =>
     await assert.rejects(admission({ existing: null, target: stored }).start(input), {
       code: "conflict",
     });
+});
+
+const settings = {
+    provider: "anthropic",
+    model: "claude-sonnet-5-5",
+    maxTokensPerRun: 300_000,
+    maxCostMicrosPerRun: 500_000,
+  } as const,
+  configured = configuredPlanner(settings);
+
+test("a configured planner takes revisions and runs with a target, with the limits of the operator", async () => {
+  for (const [input, expected, stored] of [
+    [body, revisionConfiguration(revision, configured.limits), null],
+    [asked, targetedConfiguration(target, configured.limits), target],
+  ] as const) {
+    const a = admission({ configured, target: stored }),
+      run = await a.start(input);
+    const [, configuration, profile] = a.session()!.values;
+    assert.deepEqual(JSON.parse(configuration as string), expected);
+    assert.equal(profile, configured.profileSha256);
+    assert.deepEqual(run.runtime, { driver: "controlled-loop-v1", planner: "configured" });
+    assert.equal(a.committed(), true);
+  }
+  // Without a target there is nothing to make, so the run ends as it does without a planner. Half of
+  // a target is still refused.
+  const plain = admission({ configured });
+  assert.deepEqual((await plain.start(editing)).runtime, {
+    driver: "infrastructure-v1",
+    planner: "not_configured",
+  });
+  assert.equal(plain.session(), undefined);
+  const { targetPlatform: _platform, ...half } = asked;
+  await assert.rejects(admission({ configured }).start(half), { code: "target_required" });
+  // A qualification without limits opens no run by itself.
+  const replayed = admission({ target });
+  await replayed.start(asked);
+  assert.equal(replayed.session(), undefined);
+});
+
+test("a repeated request is the same one after the operator changed the planner or its limits", async () => {
+  const other = configuredPlanner({ ...settings, maxCostMicrosPerRun: 1 });
+  for (const existing of [
+    revisionConfiguration(revision),
+    revisionConfiguration(revision, other.limits),
+  ]) {
+    const a = admission({ configured, existing });
+    assert.equal((await a.start()).id, id(90));
+    assert.deepEqual(a.writes(), []);
+    await assert.rejects(
+      admission({ configured, existing }).start({
+        ...body,
+        revision: { ...revision, request: "Remove everything" },
+      }),
+      { code: "conflict" },
+    );
+  }
+});
+
+test("a permit, a profile and limits belong together", async () => {
+  const db = {} as Pool,
+    other = configuredPlanner(settings);
+  assert.doesNotThrow(() => new PostgresAgentRuns(db, configured.permit, other));
+  for (const planner of [
+    { profileSha256: "c".repeat(64), limits: configured.limits },
+    { profileSha256: configured.profileSha256 },
+  ])
+    assert.throws(() => new PostgresAgentRuns(db, configured.permit, planner), {
+      code: "forbidden",
+    });
+  // Nobody can write the marker of a configured planner into a qualification.
+  const { runs, writes } = admission();
+  await assert.rejects(
+    runs.enableControlledReplay(
+      owner,
+      project,
+      id(90),
+      targetedConfiguration(target, configured.limits),
+      "c".repeat(64),
+    ),
+    { code: "forbidden" },
+  );
+  // And the permit of a planner enables no replay.
+  const live = admission({ configured });
+  await assert.rejects(
+    live.runs.enableControlledReplay(
+      owner,
+      project,
+      id(90),
+      revisionConfiguration(revision),
+      configured.profileSha256,
+    ),
+    { code: "forbidden" },
+  );
+  assert.deepEqual([writes(), live.writes()], [[], []]);
 });

@@ -135,7 +135,8 @@ test(
       url = new URL(adminUrl);
     url.pathname = `/${name}`;
     const admin = new Pool({ connectionString: adminUrl }),
-      pool = new Pool({ connectionString: url.href });
+      // As in agent-worker, for four runs and the cleanup of abandoned renders.
+      pool = new Pool({ connectionString: url.href, max: 11 });
     const redis = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379/0");
     redis.pathname = "/12";
     const queue = new BullMqJobQueue(redis.href, { lockDurationMs: 2000 }),
@@ -1101,9 +1102,9 @@ test(
                 assert.deepEqual(await read(), []);
                 const render: AgentRenderPort = {
                   ...deps.render,
-                  async start(input, signal) {
+                  async start(input, signal, db) {
                     seen.push(await read(), await read(viewer), await read(owner, newAgentId()));
-                    return deps.render.start(input, signal);
+                    return deps.render.start(input, signal, db);
                   },
                   async inspect(project, id, signal) {
                     seen.push(await read());

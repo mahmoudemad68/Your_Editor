@@ -43,6 +43,7 @@ import {
   type SuccessfulContext,
 } from "./planning.js";
 import { isolatedJson } from "./prompts.js";
+import type { PlannerLimits } from "./planner.js";
 import type { ModelRequest } from "./provider.js";
 import {
   normalizeSearchText,
@@ -58,13 +59,15 @@ import {
 export const REVISION_PROMPT = Object.freeze({ id: "revise-timeline", version: "1.0.0" });
 export const isRevisionRun = (c: LoopConfiguration): c is LoopConfigurationV1_4 =>
   c.schemaVersion === "1.4.0";
-/** What every revision may do and spend. The creator supplies the text and the level only. */
-export const revisionConfiguration = ({
-  request,
-  creativity,
-}: RevisionRequest): LoopConfigurationV1_4 =>
+/** What every revision may do and spend. The creator supplies the text and the level only, and the
+ * operator of a configured planner the two sums that its price needs. */
+export const revisionConfiguration = (
+  { request, creativity }: RevisionRequest,
+  limits?: PlannerLimits,
+): LoopConfigurationV1_4 =>
   LoopConfigurationV1_4Schema.parse({
     schemaVersion: "1.4.0",
+    ...(limits ? { planner: "configured" } : {}),
     creator: { request, preferences: "", creativity },
     requiredCapabilities: ["remove_ranges", "split", "caption_style", "audio_mix", "render"],
     analysisRequirement: "none",
@@ -74,6 +77,7 @@ export const revisionConfiguration = ({
       reservedTokens: 400_000,
       reservedCostMicros: 0,
       maxOutputTokens: 512,
+      ...limits,
     },
   } satisfies LoopConfigurationV1_4);
 

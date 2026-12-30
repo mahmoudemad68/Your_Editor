@@ -15,10 +15,17 @@ import {
   AGENT_RUN_CONCURRENCY,
   checkedRunConcurrency,
 } from "./contracts.js";
-import { PostgresAgentRuns, newAgentId, type RunLease } from "./postgres.js";
+import type { AgentRenderPort } from "./planning.js";
+import {
+  ABANDONED_RENDERS,
+  PostgresAgentRuns,
+  newAgentId,
+  type AbandonedRender,
+  type RunLease,
+} from "./postgres.js";
 
-/** No model, prompt, scripted plan, tool input or executable module is accepted
- * by the production admission API. Later planning stories supply their own driver. */
+/** Drives every run of a worker without a planner, and the runs that ask for none. No model, prompt,
+ * scripted plan, tool input or executable module is accepted by the production admission API. */
 export async function runInfrastructure(
   runs: PostgresAgentRuns,
   id: string,
@@ -127,6 +134,12 @@ export async function recordStyleDecision(
   }
 }
 
+/** Cancels the render of an ended run. It checks the generation and the state of the run itself, ends
+ * within a limit of its own, and returns at once when another worker is at the same render. Both
+ * compositions of the agent worker pass one; a consumer without it leaves such renders alone. */
+export type RenderCleanup = Pick<AgentRenderPort, "cancel">;
+const RENDER_CLEANUP_MS = 1000;
+
 /** Reuses US-129 job admission/retry/lease handling. PG pending rows are the
  * durable outbox: Redis unavailability never loses an accepted AgentRun. */
 export async function publishAgentRun(
@@ -181,11 +194,12 @@ export async function consumeAgentRuns(
   queue: JobQueue,
   signal: AbortSignal,
   onError: () => void,
+  render?: RenderCleanup,
 ): Promise<void> {
-  return consumeRuns(runs, queue, signal, onError, runInfrastructure);
+  return consumeRuns(runs, queue, signal, onError, runInfrastructure, undefined, render);
 }
-/** Separate trusted qualification composition. Production main never selects
- * this consumer and no admission payload chooses a driver. */
+/** The composition with a permit: an isolated qualification, or a worker whose operator turned a
+ * planner on. No admission payload chooses a driver. */
 export async function consumeControlledAgentRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
@@ -193,9 +207,10 @@ export async function consumeControlledAgentRuns(
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
   concurrency?: number,
+  render?: RenderCleanup,
 ): Promise<void> {
-  runs.requireControlledReplay();
-  return consumeRuns(runs, queue, signal, onError, driver, concurrency);
+  runs.loopProfile();
+  return consumeRuns(runs, queue, signal, onError, driver, concurrency, render);
 }
 /** Observational: a failed read costs one sample and never the run. */
 async function recordFinishedRun(runs: PostgresAgentRuns, id: string): Promise<void> {
@@ -206,8 +221,9 @@ async function recordFinishedRun(runs: PostgresAgentRuns, id: string): Promise<v
     /* The ledger still has the receipts. */
   }
 }
-/** One publisher and `concurrency` deliveries side by side. A run can wait 15 minutes for its
- * render, and the 120-second deadline of a queued run passes meanwhile. */
+/** One publisher, one cleanup and `concurrency` deliveries side by side. A run can wait 15 minutes for
+ * its render, and the 120-second deadline of a queued run passes meanwhile. The cleanup waits for the
+ * queue, so the publisher, which settles expired runs, must not wait for the cleanup. */
 async function consumeRuns(
   runs: PostgresAgentRuns,
   queue: JobQueue,
@@ -215,8 +231,9 @@ async function consumeRuns(
   onError: () => void,
   driver: (runs: PostgresAgentRuns, id: string, signal: AbortSignal) => Promise<void>,
   concurrency = AGENT_RUN_CONCURRENCY,
+  render?: RenderCleanup,
 ): Promise<void> {
-  checkedRunConcurrency(concurrency, runs.pool.options.max);
+  checkedRunConcurrency(concurrency, runs.pool.options.max, render !== undefined);
   const jobs = new PostgresJobRepository(runs.pool);
   const publish = async () => {
     for (const id of await runs.unheldIds()) {
@@ -227,6 +244,19 @@ async function consumeRuns(
       if (signal.aborted) return;
       await publishAgentRun(runs, queue, id);
     }
+  };
+  // A run that was cancelled or expired after its worker was lost has nobody else for this. A render
+  // that fails here does not hold up the ones behind it: the next pass goes on after it, and it has its
+  // turn again when the end of the list is reached.
+  let last: AbandonedRender | null = null;
+  const clean = async (port: RenderCleanup) => {
+    const abandoned = await runs.abandonedRenders(last);
+    for (const next of abandoned) {
+      if (signal.aborted) return;
+      last = next;
+      await port.cancel(next.runId, next.projectId, null, next.generation);
+    }
+    if (abandoned.length < ABANDONED_RENDERS) last = null;
   };
   const deliver = () =>
     runNextJob(
@@ -256,10 +286,10 @@ async function consumeRuns(
       AGENT_QUEUE,
       { modulePath: "infrastructure-only", exportName: "runInfrastructure" },
     );
-  const repeat = async (work: () => Promise<"idle" | "done" | void>) => {
+  const repeat = async (work: () => Promise<"idle" | "done" | void>, idleMs = 200) => {
     while (!signal.aborted) {
       try {
-        if ((await work()) !== "done") await pause(signal, 200);
+        if ((await work()) !== "done") await pause(signal, idleMs);
       } catch {
         if (!signal.aborted) {
           onError();
@@ -270,6 +300,7 @@ async function consumeRuns(
   };
   await Promise.all([
     repeat(publish),
+    ...(render ? [repeat(() => clean(render), RENDER_CLEANUP_MS)] : []),
     ...Array.from({ length: concurrency }, () => repeat(deliver)),
   ]);
 }

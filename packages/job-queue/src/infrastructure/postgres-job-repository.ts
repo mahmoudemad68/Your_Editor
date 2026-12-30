@@ -12,11 +12,16 @@ import {
   type JobRepository,
 } from "@editagent/domain";
 import { currentTraceContext } from "@editagent/shared";
-import { type Pool, type PoolClient } from "pg";
+import { type Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { JobWriteFencedError } from "../application/job-errors.js";
 
 interface Sql {
-  query(text: string, values?: readonly unknown[]): Promise<unknown>;
+  query(text: string, values?: unknown[]): Promise<unknown>;
+}
+
+/** Statements of one open transaction. Its owner decides whether they are committed. */
+export interface TransactionSql {
+  query<R extends QueryResultRow>(text: string, values?: unknown[]): Promise<QueryResult<R>>;
 }
 
 interface JobRow {
@@ -50,17 +55,11 @@ export class PostgresJobRepository implements JobRepository {
   constructor(private readonly pool: Pool) {}
 
   async findById(id: JobId): Promise<Job | null> {
-    const result = await this.pool.query<JobRow>(JOB_SELECT + " WHERE id = $1", [id]);
-    const row = result.rows[0];
-    return row === undefined ? null : restoreJob(row);
+    return jobById(this.pool, id);
   }
 
   async findByIdempotencyKey(idempotencyKey: string): Promise<Job | null> {
-    const result = await this.pool.query<JobRow>(JOB_SELECT + " WHERE idempotency_key = $1", [
-      idempotencyKey,
-    ]);
-    const row = result.rows[0];
-    return row === undefined ? null : restoreJob(row);
+    return jobByKey(this.pool, idempotencyKey);
   }
 
   async findTraceParent(id: JobId): Promise<string | null> {
@@ -155,6 +154,33 @@ export class PostgresJobRepository implements JobRepository {
       createdAt: BigInt(row.created_at),
     };
   }
+}
+
+/** The rows of the repository on the connection, and in the transaction if one is open, of the caller. */
+export function jobsWithin(
+  sql: TransactionSql,
+): Pick<JobRepository, "findById" | "findByIdempotencyKey" | "save"> {
+  return {
+    findById: (id) => jobById(sql, id),
+    findByIdempotencyKey: (key) => jobByKey(sql, key),
+    async save(job) {
+      if (!(await writeJob(sql, job))) throw new JobWriteFencedError();
+    },
+  };
+}
+
+async function jobById(sql: TransactionSql, id: JobId): Promise<Job | null> {
+  const result = await sql.query<JobRow>(JOB_SELECT + " WHERE id = $1", [id]);
+  const row = result.rows[0];
+  return row === undefined ? null : restoreJob(row);
+}
+
+async function jobByKey(sql: TransactionSql, idempotencyKey: string): Promise<Job | null> {
+  const result = await sql.query<JobRow>(JOB_SELECT + " WHERE idempotency_key = $1", [
+    idempotencyKey,
+  ]);
+  const row = result.rows[0];
+  return row === undefined ? null : restoreJob(row);
 }
 
 /** The trace context is stored once, with the new row. A later status change does not move it. */

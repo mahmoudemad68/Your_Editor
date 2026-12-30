@@ -42,10 +42,11 @@ export function checkedRenderBudget(ms: number): number {
  * so a further run starts late only when this many are at work. */
 export const AGENT_RUN_CONCURRENCY = 4;
 /** Each run can hold two connections while it asks for its render: the transaction, and a heartbeat
- * that waits for its row. The publisher needs one, and one must stay free for the queries inside
- * those transactions. A smaller pool could stop every run. */
-export function checkedRunConcurrency(runs: number, poolSize: number): number {
-  if (!Number.isSafeInteger(runs) || runs < 1 || 2 * runs + 2 > poolSize)
+ * that waits for its row. The publisher needs one, the cleanup of abandoned renders holds one while
+ * it waits for the queue, and one must stay free for the queries inside those transactions. A smaller
+ * pool could stop every run. */
+export function checkedRunConcurrency(runs: number, poolSize: number, cleanup = false): number {
+  if (!Number.isSafeInteger(runs) || runs < 1 || 2 * runs + (cleanup ? 3 : 2) > poolSize)
     throw new AgentError("invalid_input");
   return runs;
 }
@@ -82,7 +83,7 @@ export interface AgentRunView {
   source: { timelineId: string; stateSha256: string } | null;
   runtime:
     | { driver: "infrastructure-v1"; planner: "not_configured" }
-    | { driver: "controlled-loop-v1"; planner: "replay_only" };
+    | { driver: "controlled-loop-v1"; planner: "replay_only" | "configured" };
   planning?: {
     schemaVersion: "1.0.0";
     stopReason: PlanningStop | null;

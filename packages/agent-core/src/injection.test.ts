@@ -213,7 +213,7 @@ function world(
   const deadline = Date.now() + 60_000;
   // Only what the loop calls. A missing method is a TypeError, which fails the test.
   const runs = {
-    requireControlledReplay() {},
+    loopProfile: () => null,
     claim: async () => ({ id: run }),
     renew: async () => undefined,
     phaseDeadline: async () => deadline,
@@ -277,12 +277,17 @@ function world(
       renderOutcome = "running";
       return { receiptId: renderReceipt, resumed, deadlineAtMs: deadline };
     },
-    renderAdmission: async <T>(
+    renderAdmission: async (
       _lease: unknown,
-      work: (receipt: string, actor: string, current: Timeline) => Promise<T>,
-    ) => work(renderReceipt!, owner, timeline),
-    attachRender: async (_lease: unknown, job: string) => {
-      attached = job;
+      work: (
+        receipt: string,
+        actor: string,
+        current: Timeline,
+      ) => Promise<{ jobId: string } | null>,
+    ) => {
+      const admitted = await work(renderReceipt!, owner, timeline);
+      attached = admitted?.jobId ?? attached;
+      return admitted;
     },
     finishRender: async (_lease: unknown, proof: unknown) => {
       renderOutcome = "succeeded";

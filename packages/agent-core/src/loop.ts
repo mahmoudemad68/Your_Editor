@@ -153,15 +153,19 @@ export interface ControlledLoopDependencies {
   /** How long the run waits for its render, apart from the deadline of the other phases. */
   renderBudgetMs?: number;
 }
-/** Only the separate non-production composition may call this driver. The
- * production consumer still invokes runInfrastructure with no escape hatch. */
+/** Only a composition with a permit may call this driver. A controlled replay takes offline models and
+ * nothing else, and a configured planner only the one profile that its permit names. */
 export async function runControlledAgentLoop(
   deps: ControlledLoopDependencies,
   id: string,
   outer: AbortSignal,
 ): Promise<void> {
-  deps.runs.requireControlledReplay();
-  if (!["synthetic_replay", "offline_http_fixture"].includes(deps.model.capabilities.evidence))
+  const configured = deps.runs.loopProfile();
+  if (
+    configured === null
+      ? !["synthetic_replay", "offline_http_fixture"].includes(deps.model.capabilities.evidence)
+      : configured !== contentHash(deps.model.capabilities)
+  )
     throw new AgentError("forbidden");
   const { runs } = deps,
     lease = await runs.claim(id);
@@ -973,19 +977,21 @@ export async function runControlledAgentLoop(
       session = await runs.loopSession(lease);
       renderJob = session.render_job_id;
       if (!renderJob) {
-        const admitted = await runs.renderAdmission(lease, async (receiptId, actorId, timeline) => {
-          const input = { runId: id, receiptId, actorId, projectId: run.projectId, timeline };
-          return boundedOperation(
-            () =>
-              admission.resumed
-                ? deps.render.reconcile(input, signal)
-                : deps.render.start(input, signal),
-            signal,
-          );
-        });
+        const admitted = await runs.renderAdmission(
+          lease,
+          async (receiptId, actorId, timeline, db) => {
+            const input = { runId: id, receiptId, actorId, projectId: run.projectId, timeline };
+            return boundedOperation(
+              () =>
+                admission.resumed
+                  ? deps.render.reconcile(input, signal)
+                  : deps.render.start(input, signal, db),
+              signal,
+            );
+          },
+        );
         if (!admitted) throw new PlanningError("RENDER_UNCONFIRMED");
         renderJob = admitted.jobId;
-        await runs.attachRender(lease, renderJob);
       }
       if (session.render_outcome === "succeeded") {
         const current = await deps.authority.timeline(run.projectId, run.source!.timelineId);
@@ -998,9 +1004,11 @@ export async function runControlledAgentLoop(
         // A render takes minutes, so the polls slow down. The heartbeat still sees a cancellation
         // within its own interval.
         let pause = 100;
+        const publish = renderPublication(deps.render, renderJob);
         for (;;) {
           signal.throwIfAborted();
           await runs.renew(lease);
+          publish();
           const status = await boundedOperation(
             () => deps.render.inspect(run.projectId, renderJob!, signal),
             signal,
@@ -1049,6 +1057,25 @@ export async function runControlledAgentLoop(
       }, cleanup);
     }
   }
+}
+/** How often a waiting run offers its stored render to the queue again. */
+const RENDER_PUBLICATION_MS = 5000;
+/** Publishes the committed render of a run, also one that a lost worker had stored. It never holds up
+ * the wait: a queue that is away gets the render when it is back, or the render budget ends the run. */
+function renderPublication(render: AgentRenderPort, jobId: string): () => void {
+  let pending = false,
+    next = 0;
+  return () => {
+    if (!render.publish || pending || Date.now() < next) return;
+    pending = true;
+    void render
+      .publish(jobId)
+      .catch(() => undefined)
+      .finally(() => {
+        pending = false;
+        next = Date.now() + RENDER_PUBLICATION_MS;
+      });
+  };
 }
 /** Ends a run again that one of its recorded calls has ended, also when the worker was lost before it
  * could say so: first a call above its reservation, then a failure that allows no repair. The profile

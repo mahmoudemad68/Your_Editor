@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EnqueueJobCommand, JobEnvelope, JobQueue } from "@editagent/domain";
+import type { Pool } from "pg";
 import { world, project, run as renderingRun, id } from "./fixtures/loop-world.test.js";
 import { AGENT_RUN_CONCURRENCY, checkedRunConcurrency } from "./contracts.js";
-import type { PostgresAgentRuns } from "./postgres.js";
-import { consumeControlledAgentRuns } from "./runtime.js";
+import { ABANDONED_RENDERS, PostgresAgentRuns, type AbandonedRender } from "./postgres.js";
+import { consumeAgentRuns, consumeControlledAgentRuns } from "./runtime.js";
 
 interface Admitted {
   deadline: number;
@@ -42,7 +43,7 @@ function ledger(max = 10) {
   const pendingIds = async () => [...admitted.keys()].filter(open);
   const runs = {
     pool,
-    requireControlledReplay() {},
+    loopProfile: () => null,
     unheldIds: async () =>
       (await pendingIds()).filter((key) => jobs.get(key)?.status !== "Running"),
     deliverableIds: async () =>
@@ -91,6 +92,14 @@ function ledger(max = 10) {
     });
   return { admitted, runs, queue, admit, open, finish, published: () => known };
 }
+const abandoned = (count: number): AbandonedRender[] =>
+  Array.from({ length: count }, (_, n) => ({
+    runId: id(200 + n),
+    projectId: project,
+    generation: 1,
+    jobId: id(400 + n),
+    createdAt: String(n),
+  }));
 async function until(check: () => boolean, ms = 10_000): Promise<void> {
   const end = Date.now() + ms;
   while (!check()) {
@@ -98,6 +107,26 @@ async function until(check: () => boolean, ms = 10_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+test("a connection that could not roll back never returns to the pool", async () => {
+  for (const [answers, broken] of [
+    [true, false],
+    [false, true],
+  ]) {
+    const released: unknown[] = [];
+    const client = {
+      async query(sql: string) {
+        if (sql === "BEGIN" || (sql === "ROLLBACK" && answers)) return { rows: [], rowCount: 0 };
+        throw new Error(sql === "ROLLBACK" ? "no answer to the rollback" : "the statement failed");
+      },
+      release: (destroy: unknown) => released.push(destroy),
+    };
+    const runs = new PostgresAgentRuns({ connect: async () => client } as unknown as Pool);
+    // The caller sees why the work failed, and not that the rollback failed too.
+    await assert.rejects(runs.get(id(1), project, id(2)), /the statement failed/);
+    assert.deepEqual(released, [broken]);
+  }
+});
 
 test("a run that waits for a long render does not make a queued run miss its deadline", async () => {
   const l = ledger(),
@@ -225,6 +254,76 @@ test("a run on the timeline of an unfinished run is not delivered, and takes no 
   assert.deepEqual(started, [first, other, second]);
 });
 
+test("a render cancellation that does not end holds up no expired run and no new one", async () => {
+  const l = ledger(11),
+    [expired, waiting] = [81, 82].map(id) as [string, string],
+    stop = new AbortController();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve)),
+    cancelled: string[] = [];
+  l.runs.abandonedRenders = async () => abandoned(1);
+  const consuming = consumeControlledAgentRuns(
+    l.runs,
+    l.queue,
+    stop.signal,
+    () => assert.fail("consumer error"),
+    async (_runs, key) => void l.finish(key, "Completed"),
+    undefined,
+    {
+      cancel: async (run) => {
+        cancelled.push(run);
+        await held;
+      },
+    },
+  );
+  try {
+    await until(() => cancelled.length === 1);
+    l.admit(waiting);
+    // It waits for the first one, so only the publisher can end it.
+    l.admit(expired, 0, waiting);
+    await until(() => !l.open(waiting) && !l.open(expired), 2000);
+    assert.equal(cancelled.length, 1);
+  } finally {
+    release();
+    stop.abort();
+    await consuming;
+  }
+});
+
+test("a render that cannot be cancelled does not keep the cleanup from the ones behind it", async () => {
+  const l = ledger(11),
+    all = abandoned(ABANDONED_RENDERS + 2),
+    open = new Set(all.map(({ runId }) => runId)),
+    stuck = all[0]!.runId,
+    stop = new AbortController(),
+    after: (string | undefined)[] = [];
+  let failures = 0,
+    errors = 0;
+  l.runs.abandonedRenders = async (last) => {
+    after.push(last?.jobId);
+    return all
+      .filter(({ runId, jobId }) => open.has(runId) && (!last || jobId > last.jobId))
+      .slice(0, ABANDONED_RENDERS);
+  };
+  const consuming = consumeAgentRuns(l.runs, l.queue, stop.signal, () => errors++, {
+    async cancel(run) {
+      if (run === stuck && ++failures < 3) throw new Error("no answer");
+      open.delete(run);
+    },
+  });
+  try {
+    await until(() => failures === 2);
+    assert.deepEqual([...open], [stuck]);
+    // It has its turn again when the list is at its end, and then succeeds.
+    await until(() => open.size === 0);
+  } finally {
+    stop.abort();
+    await consuming;
+  }
+  assert.equal(errors, 2);
+  assert.deepEqual(after.slice(0, 2), [undefined, all[0]!.jobId]);
+});
+
 test("a concurrency that the connection pool cannot serve is refused", async () => {
   assert.deepEqual([checkedRunConcurrency(4, 10), checkedRunConcurrency(1, 4)], [4, 1]);
   for (const [runs, pool] of [
@@ -235,6 +334,9 @@ test("a concurrency that the connection pool cannot serve is refused", async () 
     [1, 3],
   ] as const)
     assert.throws(() => checkedRunConcurrency(runs, pool), { code: "invalid_input" });
+  // The cleanup of abandoned renders holds one more.
+  assert.equal(checkedRunConcurrency(4, 11, true), 4);
+  assert.throws(() => checkedRunConcurrency(4, 10, true), { code: "invalid_input" });
   const l = ledger(6);
   await assert.rejects(
     consumeControlledAgentRuns(

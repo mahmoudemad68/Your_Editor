@@ -6,12 +6,15 @@ qualification and exact-head receipts must establish implementation claims.
 
 ## Scope and dependency boundary
 
-Production API admission and the normal agent-worker remain infrastructure-only:
-`PLANNER_NOT_CONFIGURED`. No request body, environment provider URL, replay flag or
-tool payload enables planning through production composition. A separately invoked
-controlled replay worker exercises the same queue, PostgreSQL, context and tool
-execution path in isolated non-production qualification. No hosted call, key request,
-paid inference or production enablement is authorized.
+By default production API admission and the agent worker are infrastructure-only:
+`PLANNER_NOT_CONFIGURED`, without a request to any provider. An operator can turn on one
+planner, Claude, with typed settings that the API and the agent worker check when they start.
+See [The configured planner](#the-configured-planner). No request body, provider URL in the
+environment, replay flag or tool payload enables planning or chooses its endpoint. A separately
+invoked controlled replay worker exercises the same queue, PostgreSQL, context and tool
+execution path in isolated non-production qualification. This contract authorizes no
+deployment: the [release hold](../release/README.md) still governs it, and turning the planner on
+is a decision of the Owner.
 
 The executable scope is original-source observation, validated trim, split and
 range-removal plans (US-309, see "Range removal" below), highlight plans (US-307, see
@@ -44,7 +47,7 @@ provider receipts and render integration are new in this batch.
 | Contract evolution   | Additive migration and versioned controlled-loop views/events; historical v1 receipts remain unchanged, including factual no-LLM decisions | v1/vNext parsing, authorized audit/SSE/export replay and API compatibility                         |
 | Bounded loop         | Observe, plan, execute, render, validate actual output; bounded safe feedback and typed stop reasons                                       | Real PG/Redis/Tool SDK, retry/iteration/tool/token/cost/deadline controls                          |
 | Render               | Trusted worker orchestration invokes existing rendering boundary; model has no render/storage/shell authority                              | Actual H.264/AAC file, frame/duration/audio checks and browser/API roundtrip                       |
-| Production isolation | Normal worker and API never compose an executable planner                                                                                  | Packaged-image and production-denial regressions                                                   |
+| Production isolation | Normal worker and API compose no planner unless the operator configured one                                                                | Packaged-image and production-denial regressions                                                   |
 | Evidence             | Offline protocol/replay tests are not live model qualification; current prompts/outputs never logged or exported                           | Sanitized exact-head CI, Walking Skeleton and Supply Chain, file/hash inventory                    |
 
 Owner and Security Reviewer were one person for the prior six-fingerprint exception;
@@ -228,6 +231,12 @@ a completed accessible job. Evaluating verifies duration, frames, dimensions,
 codecs and frame rate before completion. Cancellation cleans up the bound render,
 including admission whose acknowledgement was not saved: cleanup matches only the
 exact durable receipt, actor, project and render job type, without resubmitting.
+Every second the agent worker also looks for cancelled and failed runs whose render
+has not ended, because the worker of such a run may be lost, and cancels them through the
+same port. A worker without a planner does that too. No render can be admitted for an ended run.
+This cleanup has a loop of its own, so the publisher, which settles expired runs and publishes
+waiting ones, never waits for it. A cancellation that fails does not hold up the ones behind it, and
+its turn comes again until the render has ended.
 
 ### QA88 repair: render cleanup authority and linearization
 
@@ -238,15 +247,41 @@ advances the holder's generation once and authorizes cleanup of that Cancelled
 run. Active, completed and superseded generations do not acquire this authority.
 This lookup and cleanup share the existing five-second cleanup budget.
 
-The internal render cancellation port requires that generation. In a PostgreSQL
-transaction it independently matches the exact run/project, original actor's
-render idempotency receipt, job type/subject and persisted attachment (if already
-acknowledged), and requires Failed/Cancelled state at the same generation.
-Its `SELECT ... FOR UPDATE OF r` is the authorization linearization point. The
-run-row lock is retained through `cancelJob`'s Redis request and queued-job
-transition, so a claim cannot interleave between the check and side effect.
-Terminal runs cannot be reclaimed. Already terminal jobs are no-ops. A missing
-acknowledgement can only reconcile to the exact existing durable receipt; missing
+The internal render cancellation port requires that generation. It independently
+matches the exact run/project, original actor's render idempotency receipt, job
+type/subject and persisted attachment (if already acknowledged), and requires Failed/Cancelled state at the same generation.
+The read of that committed state is the authorization. It stays true during the side
+effect and after it, because a terminal run is never claimed, moved or given a render
+again, so no run or job row is locked while the port waits for Redis. Already terminal jobs are
+no-ops.
+
+One attempt has three seconds, from the wait for a connection to the end. It is one transaction on
+one connection:
+
+- A transaction-level PostgreSQL advisory lock on the run lets one worker at a time ask for the
+  cancellation, and the others skip it. A skip, a refusal and an error are rolled back before the port
+  returns, so the lock is free then.
+- PostgreSQL has a `statement_timeout` and a shorter `lock_timeout` for each statement, also for the
+  `COMMIT`. Both are set again from the time that is left, less 250 ms for the rollback, and stay below
+  the query timeout of the client. So PostgreSQL ends a statement that waits for a row before the
+  attempt ends, and does not finish it later. Without enough time the statement is not sent.
+- The cancel flag in Redis comes first, and the ledger after it. If Redis fails or does not answer in
+  time, nothing is written. If the ledger fails, the flag stays, and the next pass checks the run again
+  and repeats both. The port locks the row of the job only after the flag, and reads its state again
+  then, so a render that has ended meanwhile keeps its result.
+- If PostgreSQL does not confirm the end of the transaction in time, the connection is closed once and
+  not used again. Only the outcome of a `COMMIT` that was already sent is unknown then, and the next
+  pass reads it from the ledger.
+
+The message of the cancelled job is removed from the queue after the commit. If that fails, the attempt
+counts as failed, but the job stays cancelled and a worker drops the message.
+
+The agent worker has a Redis client of its own for renders. A command of it fails when Redis has not
+answered after one second. That is separate from the three seconds above, and it is no limit for a
+publication: the first one waits until BullMQ is connected. The run does not wait for it, and offers its
+render again.
+
+A missing acknowledgement can only reconcile to the exact existing durable receipt; missing
 intent/association never permits enumeration, resubmission or unrelated cleanup.
 No public API/event schema or migration is changed by this repair.
 
@@ -255,9 +290,10 @@ the same render, and asserts A is fenced without calling cleanup. The Linux medi
 proof additionally SIGSTOPs A for over five seconds outside all DB transactions,
 starts B on the same single queued render, resumes A and checks no cancel flag.
 It repeats twice and requires B to complete exactly two effects, valid FFprobe
-output and a matching downloadable export. Separate user-cancel and lock-barrier
-tests retain K07 behavior, unrelated-render isolation and serialization against
-a concurrent terminal claim. These are Coding Agent regressions, not Re-QA.
+output and a matching downloadable export. Separate user-cancel and held-cancellation
+tests retain K07 behavior and unrelated-render isolation, and check that a terminal run
+is refused to a claim, without a wait, while its cancellation is held. These are Coding
+Agent regressions, not Re-QA.
 
 ### QA88 repair: canonical IP admission
 
@@ -271,11 +307,15 @@ The shared host/image conformance suite covers upper-case/expanded/mapped forms,
 subnet boundaries, literal and DNS paths, and approved loopback/non-link-local
 controls. No live provider qualification or production enablement is implied.
 
+An approved entry can also be a subnet that the owner of the endpoint publishes, such as
+`160.79.104.0/23`. The widest are /16 for IPv4 and /32 for IPv6. Every address of the DNS answer has
+to be approved, and the link-local rule above still comes first.
+
 The separate `qualification-entry.js` is invoked explicitly in an isolated test
 container with `NODE_ENV=test`, `EDITAGENT_RUNTIME=development` and
 `EDITAGENT_REPLAY_QUALIFICATION=isolated-v1`. It accepts bounded ephemeral stdin,
 not API planning input or a production enablement flag. Production `index.js` and
-its Docker CMD continue to run only infrastructure admission. The 120-second
+its Docker CMD never select it. The 120-second
 AgentRun deadline of the model and tool phase, the 600-second ASR deadline and the CI budgets
 remain unchanged. The render wait has its own [budget](#render-budget).
 
@@ -284,6 +324,82 @@ in-process replay permit. Core services and worker ports receive that permit;
 they never read environment variables. Default API/production repositories have
 no permit and refuse controlled activation. A serialized copy cannot grant
 authority. The architecture rule and its allowlist remain unchanged.
+
+### The configured planner
+
+Code: `packages/agent-core/src/planner.ts` and `planner-key.ts`. The settings are read by
+`packages/shared/src/config.ts`; the [release guide](../release/README.md#turn-on-the-claude-planner)
+lists them and says how to turn the planner on and off. The API and the agent worker both refuse to
+start when the provider is named without the render catalog hash or with any other invalid value. Where
+the key is, only the worker reads and checks.
+
+- **Provider.** `anthropic` only, with a model from a closed list. The list has one entry,
+  `claude-sonnet-5-5`. Another model needs a reviewed price, request shape and size in
+  `planner.ts`, so it is a code change and not a setting. The endpoint is the constant
+  `https://api.anthropic.com/v1`, and DNS answers outside the
+  [addresses that Anthropic publishes](https://platform.claude.com/docs/en/api/ip-addresses) are refused.
+- **Permit.** The settings give a second kind of in-process permit. It names the hash of one provider
+  profile: model, price, sizes and evidence. A run is bound to that hash when it is admitted. The
+  worker drives it only with the same profile. After a change of model or price an open run stops with
+  `INTERNAL` before any further call. The permit cannot enable a replay, and the replay permit
+  cannot drive the profile of the provider.
+- **Runs.** With a planner, a run with a [target](#the-required-target) is opened as a short-form run
+  (`1.3.0`), and a revision as `1.4.0`. A run with neither ends with `PLANNER_NOT_CONFIGURED`, because
+  it asks for nothing that a planner could do. The prompts, their versions and the frozen context are
+  those of the qualification. An admission has no field for instructions, so the request text of a
+  targeted run is a fixed sentence of the server, with the level `balanced`. Such a run
+  records no remembered style. With `targetMusicMood` it gets the capability `music` and the
+  [music stage](#music) like any other short-form run, and without it neither. No call to the model has
+  the mood or can ask for music. The configuration has `"planner": "configured"`, and the run view says
+  the same in `runtime.planner`.
+- **Limits.** The operator sets the most that one run may reserve in tokens and in micro-dollars. They
+  replace the sums of the configuration, and everything else about
+  [reservation and budget stops](#implemented-contracts-and-execution) is unchanged. A call reserves its
+  request bytes as tokens and its whole output limit, three times, so a run costs much less than it
+  reserves. The defaults, 400,000 tokens and 0.75 USD, admit a short-form run over roughly 45 KB of
+  transcript text, or 30 KB when a call has to be repaired. A longer one stops with `COST_BUDGET`
+  before the call that would not fit. An idempotency key stands for the request of the creator, not for
+  the planner or its limits, so a repeated request finds its run after the operator changed them.
+- **Price.** `plannerPricing` holds input, output, cache-read and cache-write rates with a version, the
+  source and the date. Receipts keep cache tokens in fields of their own when the provider reports
+  them. No request asks for a cache. A cost is always the reported usage at the recorded price, and
+  never a billed amount.
+- **Request shape.** Current Claude models refuse a forced tool, sampling parameters and
+  `thinking: disabled`. The adapter therefore uses `output_config.format` for structured replies and
+  `tool_choice: auto` with one call for tools, and the planner sends `thinking: between_tools` with
+  effort `medium`, so no output token goes to reasoning before a structured reply. The API enforces
+  only a subset of JSON Schema: limits move into descriptions there, and every reply is still checked with the full
+  schema. A thinking block in a reply is neither read nor stored.
+- **Render.** A run outlives the session of its creator, so the worker does not call the API for the
+  render. It writes the same job as the API does (`timelineRenderJob`) in the admission transaction,
+  which holds the run, the membership and the state of the timeline and binds the job to the run. The
+  job exists if and only if that transaction commits, and an aborted admission can write nothing later.
+  The job goes on the queue after the commit. The run offers it again every five seconds while it
+  waits, and a restarted worker does the same for a job that a lost one had stored.
+- **Key.** Only the agent worker reads it, once, from a file. The file must be regular, at most 1 KiB,
+  closed to other users, and hold one line. The key is in one closure and in the header of a request.
+  It is in no setting, log, span, metric, receipt, table or queue. An error says what is wrong with
+  the file, without its path.
+
+#### Data sent to Anthropic
+
+Each request has the model id, the output limit, the prompt of the repository, the JSON Schema of the
+reply and one message. The message has only the following.
+
+| Run        | Call                | Content                                                                                                                                                                                                                                                        |
+| ---------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Short-form | Reading             | The fixed request sentence, the platform and length that the creator chose, the list of platforms and their names. After an unusable reply: safe validation codes. When the plan leaves the remembered style: the field, its remembered and its proposed value |
+| Short-form | Scoring, up to four | The fixed request sentence, the target length, and **the text of every transcript unit of the clip** with its number and length in milliseconds                                                                                                                |
+| Revision   | Reading             | **The text that the creator wrote**, and after an unusable reply safe validation codes                                                                                                                                                                         |
+
+No request has video, audio, images, file names, storage keys, the project name, account data, the mood
+of the music, ids of users, projects or runs, or the key in its body. The transcript is what people said in the video, so it can hold
+personal data. Anthropic also sees the network address of the server. What Anthropic keeps, and for how long, follows from the agreement of
+the Owner with Anthropic, not from this repository.
+
+Known limits: a live reply is not part of any test here. `tools/agent/claude-smoke.mjs` makes exactly
+one real request when a person runs it, without a retry. The quality of a plan by a live model is not measured, and the red-team with
+real models (US-602) has not been done.
 
 ## Highlight runs (US-307)
 
@@ -713,5 +829,5 @@ because a revision has one tool attempt.
 
 Recorded test results and exact-head workflow URLs belong in the frozen handoff.
 The presence of a test or this contract is not evidence it passed. Full autonomous
-editor acceptance, live model quality, CP1, caption/silence tooling and production
-planner enablement remain separate gates.
+editor acceptance, live model quality, CP1, caption/silence tooling and the decision to turn
+the planner on in production remain separate gates.

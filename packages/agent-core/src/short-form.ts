@@ -12,6 +12,7 @@ import {
 } from "@editagent/domain";
 import {
   EditPlanV1_3Schema,
+  LoopConfigurationV1_3Schema,
   shortFormReadingJsonSchema,
   shortFormReadingSchema,
   type EditPlanV1_3,
@@ -37,7 +38,9 @@ import { creatorText } from "./context.js";
 import { pinnedAnalysis, type HighlightRequest } from "./highlights.js";
 import { PlanningError, type ContextFacts, type SuccessfulContext } from "./planning.js";
 import { isolatedJson } from "./prompts.js";
+import type { PlannerLimits } from "./planner.js";
 import type { ModelRequest } from "./provider.js";
+import { withRunTarget } from "./run-target.js";
 
 export const SHORT_FORM_PROMPT = Object.freeze({ id: "short-form", version: "1.2.0" });
 export const isShortFormRun = (c: LoopConfiguration): c is LoopConfigurationV1_3 =>
@@ -49,6 +52,41 @@ export type TargetedShortForm = LoopConfigurationV1_3 & {
 };
 export const hasShortFormTarget = (c: LoopConfigurationV1_3): c is TargetedShortForm =>
   c.shortForm.target !== undefined;
+
+/** What a targeted run of a configured planner is asked and may spend. An admission has no field for
+ * instructions, so this text is ours and says nothing about style that the creator did not. The target
+ * is bound as in every other session, so its mood, and nothing here, grants music. */
+export const targetedConfiguration = (
+  target: RunTarget,
+  limits: PlannerLimits,
+): LoopConfigurationV1_3 =>
+  LoopConfigurationV1_3Schema.parse(
+    withRunTarget(
+      {
+        schemaVersion: "1.3.0",
+        planner: "configured",
+        creator: {
+          request: "Make a short-form video from the best moments of this video.",
+          preferences: "",
+          creativity: "balanced",
+        },
+        // Not `creative_memory`: the creator chose no style here that later runs should follow.
+        requiredCapabilities: [
+          "highlights",
+          "remove_ranges",
+          "reframe",
+          "timed_captions",
+          "render",
+        ],
+        analysisRequirement: "transcript",
+        shortForm: { audience: "" },
+        // One reading, up to four batches of units and one repair. A shorter reply limit makes smaller
+        // batches and a smaller reservation for each call.
+        limits: { maxIterations: 6, maxTools: 8, maxOutputTokens: 2048, ...limits },
+      } satisfies LoopConfigurationV1_3,
+      target,
+    ),
+  );
 
 type Step = EditPlanV1_3["steps"][number];
 type Skipped = EditPlanV1_3["skipped"][number];

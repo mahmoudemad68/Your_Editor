@@ -95,15 +95,15 @@ const usageOf = (vendor: Vendor, { input, output }: Usage) =>
     ? { input_tokens: input, output_tokens: output }
     : { prompt_tokens: input, completion_tokens: output };
 /** A correct answer of the vendor to a structured request. */
-const valid = (vendor: Vendor, request: ModelRequest, value: unknown, usage: Usage): Json =>
+const valid = (vendor: Vendor, value: unknown, usage: Usage): Json =>
   vendor === "anthropic"
     ? {
         id: "offline-response",
         type: "message",
         role: "assistant",
         model: "qualification-model",
-        stop_reason: "tool_use",
-        content: [{ type: "tool_use", id: "call-1", name: request.format!.name, input: value }],
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify(value) }],
         usage: usageOf(vendor, usage),
       }
     : {
@@ -116,6 +116,7 @@ const valid = (vendor: Vendor, request: ModelRequest, value: unknown, usage: Usa
 const choice = (finish_reason: string, message: Json) => ({
   choices: [{ finish_reason, message }],
 });
+const answer = (text: string) => ({ content: [{ type: "text", text }] });
 const calling = (name: string) => ({
   tool_calls: [{ id: "call-1", type: "function", function: { name, arguments: "{}" } }],
 });
@@ -135,7 +136,10 @@ const useless: Record<string, { failure: string; body: Record<Vendor, Json> }> =
   "wrong tool": {
     failure: "invalid_response",
     body: {
-      anthropic: { content: [{ type: "tool_use", id: "call-1", name: "other", input: reel }] },
+      anthropic: {
+        stop_reason: "tool_use",
+        content: [{ type: "tool_use", id: "call-1", name: "other", input: reel }],
+      },
       "openai-compatible": choice("tool_calls", { content: null, ...calling("other") }),
     },
   },
@@ -156,11 +160,7 @@ const useless: Record<string, { failure: string; body: Record<Vendor, Json> }> =
   "rejected by the planner": {
     failure: "invalid_response",
     body: {
-      anthropic: {
-        content: [
-          { type: "tool_use", id: "call-1", name: "short_form_reading_v1", input: { a: 1 } },
-        ],
-      },
+      anthropic: answer('{"a":1}'),
       "openai-compatible": choice("stop", { content: '{"a":1}' }),
     },
   },
@@ -194,7 +194,7 @@ const runOf = (
       provider: {
         capabilities: model.capabilities,
         structured: (request, scripted, signal) => {
-          const body = valid(vendor, request, scripted, small);
+          const body = valid(vendor, scripted, small);
           next = saved.calls.length === 1 ? first(body, request) : body;
           return model.structured(request, signal);
         },
@@ -416,7 +416,7 @@ for (const vendor of vendors)
       fails = async (mode: "structured" | "tools", change: Json, signal?: AbortSignal) => {
         const r = request(mode);
         next = {
-          ...valid(vendor, request("structured"), {}, { input: 7, output: 9 }),
+          ...valid(vendor, {}, { input: 7, output: 9 }),
           ...change,
         };
         try {
@@ -430,6 +430,7 @@ for (const vendor of vendors)
     const tool = (names: readonly string[], input: unknown = {}, args = "{}") =>
       vendor === "anthropic"
         ? {
+            stop_reason: "tool_use",
             content: names.map((name, i) => ({ type: "tool_use", id: `call-${i}`, name, input })),
           }
         : choice("tool_calls", {
@@ -486,13 +487,9 @@ for (const vendor of vendors)
           body: Json = {
             ...honest,
             usage: usageOf(vendor, usage),
-            ...(vendor === "anthropic"
-              ? { content: [{ ...(honest.content as Json[])[0], input: mark }] }
-              : choice("stop", { content: mark })),
+            ...(vendor === "anthropic" ? answer(mark) : choice("stop", { content: mark })),
           };
-        return JSON.stringify(body).replace(JSON.stringify(mark), () =>
-          vendor === "anthropic" ? json : JSON.stringify(json),
-        );
+        return JSON.stringify(body).replace(JSON.stringify(mark), () => JSON.stringify(json));
       },
       reading = (duration: string, more = "") =>
         `{"platform":"reels","durationSeconds":${duration},"captions":true,"framing":"fill"${more}}`,
