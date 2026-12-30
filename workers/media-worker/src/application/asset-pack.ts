@@ -5,6 +5,7 @@ import {
   assetDetails,
   type AssetTrustLevel,
   DomainError,
+  type MusicTraits,
 } from "@editagent/domain";
 import { assetPackV1Schema } from "@editagent/schemas";
 
@@ -28,7 +29,11 @@ interface ManifestAsset {
   readonly name: string;
   readonly description?: string;
   readonly tags: readonly string[];
-  readonly music?: { readonly bpm: number; readonly moods: readonly string[] };
+  readonly music?: {
+    readonly bpm: number;
+    readonly moods: readonly string[];
+    readonly loop?: { readonly startUs: number; readonly endUs: number };
+  };
   readonly license: {
     readonly kind: string;
     readonly id: string;
@@ -41,6 +46,11 @@ interface ManifestAsset {
 const validate = new Ajv2020({ strict: true }).compile<{
   readonly assets: readonly ManifestAsset[];
 }>(assetPackV1Schema);
+
+const musicTraits = ({ loop, ...traits }: NonNullable<ManifestAsset["music"]>): MusicTraits => ({
+  ...traits,
+  ...(loop ? { loop: { startUs: BigInt(loop.startUs), endUs: BigInt(loop.endUs) } } : {}),
+});
 
 /** The trust level is the operator's judgement. A manifest cannot state one. */
 export function parseAssetPack(document: unknown, trustLevel: AssetTrustLevel): AssetPackEntry[] {
@@ -57,7 +67,7 @@ export function parseAssetPack(document: unknown, trustLevel: AssetTrustLevel): 
           name: asset.name,
           description: asset.description ?? null,
           tags: asset.tags,
-          music: asset.music ?? null,
+          music: asset.music ? musicTraits(asset.music) : null,
           license: {
             kind: asset.license.kind,
             id: asset.license.id,

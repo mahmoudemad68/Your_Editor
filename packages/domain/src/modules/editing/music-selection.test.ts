@@ -19,6 +19,7 @@ const track = (n: number, change: Partial<MusicTrack> = {}): MusicTrack => ({
   durationUs: 24n * SECOND,
   bpm: 120,
   moods: ["calm"],
+  loop: { startUs: 0n, endUs: ((change.durationUs ?? 24n * SECOND) * 2n) / 3n },
   ...change,
 });
 const request = (change: Partial<MusicRequest> = {}): MusicRequest => ({
@@ -57,22 +58,33 @@ test("a track outside the request is never a substitute", () => {
 });
 
 test("a track that cannot fill the video is left out", () => {
-  // Less than one bar, and nothing at all.
-  assert.equal(chosen([track(1, { durationUs: 2n * SECOND })]), null);
+  // It ends with its loop, or a microsecond before the frame does that a repetition can come late.
+  const loop = { startUs: 0n, endUs: 2n * SECOND };
+  assert.equal(chosen([track(1, { durationUs: 2n * SECOND, loop })]), null);
+  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 33_335n, loop })]), null);
+  assert.equal(chosen([track(1, { durationUs: 2n * SECOND + 33_336n, loop })]), id(1));
   assert.equal(chosen([track(1, { durationUs: 1n })]), null);
-  // One bar of two seconds repeats at most 128 times.
-  const bar = track(1, { durationUs: 3n * SECOND });
+  // Two seconds repeat at most 128 times.
+  const bar = track(1, { durationUs: 3n * SECOND, loop });
   assert.equal(chosen([bar], 256), id(1));
   assert.equal(chosen([bar], 256.1), null);
   assert.equal(chosen([bar, track(2)], 256.1), id(2));
 });
 
-test("a longer track is trimmed, and a shorter one repeats whole phrases", () => {
+test("a track without a checked loop plays once or not at all", () => {
+  const once = ({ loop: _, ...rest }: MusicTrack): MusicTrack => rest;
+  assert.equal(chosen([once(track(1))], 24), id(1));
+  assert.equal(chosen([once(track(1))], 24.000001), null);
+  assert.equal(chosen([once(track(1)), track(2)], 48), id(2));
+  // More moods do not make up for it.
+  assert.equal(chosen([once(track(1, { moods: ["calm", "warm"] })), track(2)], 48), id(2));
+});
+
+test("a longer track is trimmed, and a shorter one repeats its loop", () => {
   const trimmed = chooseMusic([track(1, { durationUs: 60n * SECOND })], request(), target(20.5))!;
   assert.deepEqual(trimmed.clips, [
     { clipId: id(0), inPoint: "0", outPoint: "20500000", timelineStartUs: "0" },
   ]);
-  // 24 s at 120 BPM are three phrases of 8 s. The third is what the last repetition runs into.
   const looped = chooseMusic([track(1)], request(), target(40))!;
   assert.deepEqual(
     looped.clips.map((c) => [c.timelineStartUs, c.inPoint, c.outPoint]),
@@ -80,6 +92,21 @@ test("a longer track is trimmed, and a shorter one repeats whole phrases", () =>
       ["0", "0", "16000000"],
       ["16000000", "0", "16000000"],
       ["32000000", "0", "8000000"],
+    ],
+  );
+  // The intro is heard once. No loop ends on a frame of 30000/1001, so a repetition starts late, by
+  // less than one, and as far into the loop.
+  const intro = chooseMusic(
+    [track(1, { loop: { startUs: 4n * SECOND, endUs: 20n * SECOND } })],
+    request(),
+    target(40, { frameRate: frameRate(30000n, 1001n) }),
+  )!;
+  assert.deepEqual(
+    intro.clips.map((c) => [c.timelineStartUs, c.inPoint, c.outPoint]),
+    [
+      ["0", "0", "20020000"],
+      ["20020000", "4020000", "20002633"],
+      ["36002633", "4002633", "8000000"],
     ],
   );
 });
@@ -101,12 +128,16 @@ test("fades last whole beats, end with the video and fit a short one", () => {
   assert.deepEqual(fades(120, 20), [6000000, 24000000]);
 });
 
-test("every bed covers the whole video, stays inside its track and keeps the beat", () => {
+test("every bed covers the whole video, stays inside its track and repeats exactly", () => {
   fc.assert(
     fc.property(
       fc.record({
         bpm: fc.integer({ min: 20, max: 300 }),
         durationUs: fc.bigInt({ min: 1n, max: 200n * SECOND }),
+        loop: fc.record({
+          startUs: fc.bigInt({ min: 0n, max: 100n * SECOND }),
+          endUs: fc.bigInt({ min: 0n, max: 200n * SECOND }),
+        }),
         end: fc.bigInt({ min: 1n, max: 1800n * SECOND }),
         rate: fc.constantFrom(
           frameRate(24n, 1n),
@@ -115,9 +146,9 @@ test("every bed covers the whole video, stays inside its track and keeps the bea
           frameRate(60n, 1n),
         ),
       }),
-      ({ bpm, durationUs, end, rate }) => {
+      ({ bpm, durationUs, loop, end, rate }) => {
         const choice = chooseMusic(
-          [track(1, { bpm, durationUs })],
+          [track(1, { bpm, durationUs, loop })],
           request({ minBpm: 20, maxBpm: 300 }),
           target(0, { durationUs: end, frameRate: rate }),
         );
@@ -133,10 +164,9 @@ test("every bed covers the whole video, stays inside its track and keeps the bea
           // On a frame, and less than one frame late.
           const frame = (start * rate.numerator + 500000n) / (1000000n * rate.denominator);
           assert.ok([frame, frame + 1n].some((f) => frameTime(f, rate) === start));
-          assert.ok(from <= frameTime(1n, rate) + 2n);
-          // The music is a whole number of bars back, to the microsecond.
-          const beats = Number(start - from) / (60e6 / bpm);
-          assert.ok(Math.abs(beats - 4 * Math.round(beats / 4)) * (60e6 / bpm) < 1.01, `${n}`);
+          assert.ok(from - (n ? loop.startUs : 0n) <= frameTime(1n, rate) + 2n);
+          // The music is whole loops back, to the microsecond.
+          assert.equal(start - from, BigInt(n) * (loop.endUs - loop.startUs));
           at += to - from;
         }
         assert.equal(at, end);

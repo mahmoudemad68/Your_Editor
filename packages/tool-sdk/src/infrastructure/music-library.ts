@@ -14,9 +14,17 @@ export class PostgresMusicLibrary implements MusicLibrary {
   async tracks(request: MusicRequest, signal: AbortSignal): Promise<readonly MusicTrack[]> {
     signal.throwIfAborted();
     const { rows } = await this.pool.query<
-      LicenseRow & { id: string; duration_us: string; bpm: number; moods: string[] }
+      LicenseRow & {
+        id: string;
+        duration_us: string;
+        bpm: number;
+        moods: string[];
+        loop_start_us: string | null;
+        loop_end_us: string | null;
+      }
     >(
-      `SELECT id::text, duration_us::text, bpm, moods, license_kind, license_id, license_url, attribution
+      `SELECT id::text, duration_us::text, bpm, moods, loop_start_us::text,
+         loop_end_us::text, license_kind, license_id, license_url, attribution
        FROM assets WHERE category = 'music' AND trust_level = ANY ($1::text[])
          AND moods && $2::text[] AND bpm BETWEEN $3 AND $4 ORDER BY id`,
       [MUSIC_TRUST_LEVELS, request.moods, request.minBpm, request.maxBpm],
@@ -28,6 +36,9 @@ export class PostgresMusicLibrary implements MusicLibrary {
       durationUs: BigInt(row.duration_us),
       bpm: row.bpm,
       moods: row.moods,
+      ...(row.loop_start_us === null || row.loop_end_us === null
+        ? {}
+        : { loop: { startUs: BigInt(row.loop_start_us), endUs: BigInt(row.loop_end_us) } }),
     }));
   }
 }

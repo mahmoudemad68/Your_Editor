@@ -64,7 +64,13 @@ const fixture = (durationUs = END) =>
     ],
   });
 const TRACKS: readonly MusicTrack[] = [
-  { assetId: calm, durationUs: 24_000_000n, bpm: 120, moods: ["calm", "warm"] },
+  {
+    assetId: calm,
+    durationUs: 24_000_000n,
+    bpm: 120,
+    moods: ["calm", "warm"],
+    loop: { startUs: 0n, endUs: 16_000_000n },
+  },
   { assetId: tense, durationUs: 90_000_000n, bpm: 90, moods: ["tense"] },
 ];
 function setup(options: { timeline?: Timeline; tracks?: readonly MusicTrack[] } = {}) {
@@ -201,6 +207,10 @@ test("refuses a request that no track fits, and a video without a length", async
   await assert.rejects(run(setup(), select({ moods: ["epic"] })), refused("music_no_match"));
   await assert.rejects(run(setup(), select({ minBpm: 121 })), refused("music_no_match"));
   await assert.rejects(run(setup({ tracks: [] })), refused("music_no_match"));
+  // 24 s of music for 40 s of video, and nobody has checked that it can repeat.
+  const { loop, ...once } = TRACKS[0]!;
+  assert.ok(loop);
+  await assert.rejects(run(setup({ tracks: [once] })), refused("music_no_match"));
   await assert.rejects(run(setup(), select({ minBpm: 100, maxBpm: 99 })), refused("invalid_input"));
   await assert.rejects(run(setup({ timeline: fixture(0) })), refused("invalid_subject"));
 });
@@ -281,6 +291,8 @@ test("the library gives only reviewed music whose license is accepted today", as
     duration_us: "24000000",
     bpm: 120,
     moods: ["calm"],
+    loop_start_us: null as string | null,
+    loop_end_us: null as string | null,
     license_kind: "spdx",
     license_id: "CC-BY-4.0",
     license_url: null,
@@ -293,6 +305,7 @@ test("the library gives only reviewed music whose license is accepted today", as
       return {
         rows: [
           row,
+          { ...row, id: id(32), loop_start_us: "0", loop_end_us: "16000000" },
           { ...row, id: id(30), license_kind: "named", license_id: "CC-BY-NC-4.0" },
           // The database cannot read an encoded URL.
           { ...row, id: id(31), license_url: "https://creativecommons.org/licenses/by%2Dnc/4.0/" },
@@ -303,6 +316,13 @@ test("the library gives only reviewed music whose license is accepted today", as
   const request = { moods: ["calm"] as const, minBpm: 60, maxBpm: 140 };
   assert.deepEqual(await library.tracks(request, new AbortController().signal), [
     { assetId: calm, durationUs: 24_000_000n, bpm: 120, moods: ["calm"] },
+    {
+      assetId: id(32),
+      durationUs: 24_000_000n,
+      bpm: 120,
+      moods: ["calm"],
+      loop: { startUs: 0n, endUs: 16_000_000n },
+    },
   ]);
   assert.deepEqual(seen[0]!.values, [["first_party", "curated"], ["calm"], 60, 140]);
   await assert.rejects(library.tracks(request, AbortSignal.abort()));

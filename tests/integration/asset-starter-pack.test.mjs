@@ -11,7 +11,7 @@ import {
   writeClip,
 } from "../../tools/assets/generate-starter-pack.mjs";
 import { BROLL, MUSIC, SOUND_EFFECTS } from "../../tools/assets/starter-pack.mjs";
-import { musicBed, soundEffect } from "../../tools/assets/synth.mjs";
+import { bedLoop, musicBed, SAMPLE_RATE, soundEffect } from "../../tools/assets/synth.mjs";
 
 const worker = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -20,6 +20,7 @@ const worker = path.resolve(
 const require = createRequire(path.join(worker, "package.json"));
 const { parseAssetPack } = require("./dist/application/asset-pack.js");
 const { inspectIcon } = require("./dist/application/icon-svg.js");
+const { loopIsContinuous, MUSIC_LOOP_RATE } = require("./dist/application/music-loop.js");
 const { SandboxedAssetValidator } = require("./dist/infrastructure/asset-file-validator.js");
 const { parseValidationPolicy } = require("./dist/application/validation-policy.js");
 
@@ -48,6 +49,7 @@ test("US-411 the starter pack is licensed, complete and accepted by the importer
   const of = (category) => entries.filter(({ details }) => details.category === category);
   assert.ok(of("music").length >= 15);
   assert.ok(of("music").every(({ details }) => details.music.bpm && details.music.moods.length));
+  assert.ok(of("music").every(({ details }) => details.music.loop));
   assert.ok(of("sound_effect").length >= 20);
   assert.ok(of("broll").length >= 50);
   assert.ok(of("icon").length >= 20);
@@ -73,6 +75,21 @@ test("US-411 the starter sounds are deterministic", () => {
   const effect = { seed: 1, ...SOUND_EFFECTS[0].sound };
   assert.ok(soundEffect(effect).equals(soundEffect(effect)));
   assert.ok(!soundEffect(effect).equals(soundEffect({ ...effect, seed: 2 })));
+});
+
+test("US-414 the loop of every bed is in its music and has no hole", () => {
+  for (const [index, { bpm, moods: _, ...bed }] of MUSIC.entries()) {
+    const pcm = musicBed({ bpm, seed: 1000 + index, ...bed }),
+      { startUs, endUs } = bedLoop({ bpm, ...bed }),
+      part = (from, seconds) =>
+        Int16Array.from({ length: seconds * MUSIC_LOOP_RATE }, (_, n) =>
+          pcm.readInt16LE(4 * (Math.round((from / 1e6) * SAMPLE_RATE) + n * 3)),
+        );
+    assert.ok(loopIsContinuous(part(endUs - 1e6, 1.25), part(startUs, 1)), MUSIC[index].name);
+    // Whole bars, to the microsecond.
+    const bars = (endUs - startUs) / (240e6 / bpm);
+    assert.ok(Math.abs(bars - Math.round(bars)) < 1e-6 && Math.round(bars) >= 4);
+  }
 });
 
 test("US-411 encoded starter media passes hostile-file validation", async (t) => {

@@ -16,19 +16,19 @@ insertion tool for B-roll (US-413) does not exist yet.
 license, source, category, digest and key. A registered asset
 is immutable, so a license cannot drift from the bytes it covers. A takedown deletes the row.
 
-| Field           | Meaning                                                                                |
-| --------------- | -------------------------------------------------------------------------------------- |
-| `category`      | See the table below                                                                    |
-| `name`          | 1 to 120 printable characters                                                          |
-| `description`   | Optional, at most 500 characters                                                       |
-| `tags`          | At most 20 lowercase words such as `slow-motion`                                       |
-| `music`         | `bpm` (20 to 300, whole) and 1 to 5 `moods`. Required for music and refused elsewhere  |
-| `license`       | See [Licenses](#licenses)                                                              |
-| `source`        | Who published the asset, and an optional HTTPS link                                    |
-| `trustLevel`    | `first_party`, `curated` or `untrusted`. The operator states it, never the pack        |
-| `contentSha256` | Digest of the stored bytes. Unique in the registry                                     |
-| `technical`     | Type, duration in integer microseconds, display size, codecs. Measured, never declared |
-| `validator`     | What accepted the bytes, with the digest of its policy                                 |
+| Field           | Meaning                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `category`      | See the table below                                                                                                                  |
+| `name`          | 1 to 120 printable characters                                                                                                        |
+| `description`   | Optional, at most 500 characters                                                                                                     |
+| `tags`          | At most 20 lowercase words such as `slow-motion`                                                                                     |
+| `music`         | `bpm` (20 to 300, whole) and 1 to 5 `moods`. Required for music and refused elsewhere. A [loop](#loop-of-a-track-us-414) is optional |
+| `license`       | See [Licenses](#licenses)                                                                                                            |
+| `source`        | Who published the asset, and an optional HTTPS link                                                                                  |
+| `trustLevel`    | `first_party`, `curated` or `untrusted`. The operator states it, never the pack                                                      |
+| `contentSha256` | Digest of the stored bytes. Unique in the registry                                                                                   |
+| `technical`     | Type, duration in integer microseconds, display size, codecs. Measured, never declared                                               |
+| `validator`     | What accepted the bytes, with the digest of its policy                                                                               |
 
 The object key is `assets/sha256/<contentSha256>.<extension>`.
 
@@ -268,6 +268,8 @@ The command runs in the media worker, which has the sandboxed validator. The def
 }
 ```
 
+Music that can repeat also has a `loop`, for example `"loop": { "startUs": 0, "endUs": 16000000 }`.
+
 1. The whole manifest is checked first: at most 1 MiB, 1,000 assets and no unknown field. One asset
    without a license or a source refuses the pack, and nothing is imported.
 2. `file` is a relative path of lowercase names without dot segments. No part of it may be a
@@ -284,24 +286,45 @@ The command runs in the media worker, which has the sandboxed validator. The def
    and nested transforms that enlarge more than 1,000 times.
 6. The same sandbox takes one frame from the middle of a B-roll clip, as 224x224 pixels without a
    container. The search compares it. A clip that gives no frame is refused.
-7. The object is stored with its digest, then the row, then the frame. Two imports of the same file at
+7. The same sandbox decodes the sound around the [loop](#loop-of-a-track-us-414) of a track. If it
+   does not go on evenly, the file is refused with `loop_not_continuous`.
+8. The object is stored with its digest, then the row, then the frame. Two imports of the same file at
    the same time store the same object, and the unique digest lets one row win. The other reports a
    duplicate. A registered clip without a frame, such as one from before US-412, gets its frame when
    its pack is imported again.
 
 The command prints these lines, and then the counts:
 
-| Line                                                     | Meaning                                                      | Exit code |
-| -------------------------------------------------------- | ------------------------------------------------------------ | --------- |
-| `rejected <file> <code>`                                 | The file was refused                                         | 1         |
-| `rights-differ <file> kept <id>`                         | A duplicate whose pack claims another license or source      | 1         |
-| `trust-differs <file> kept <id> as <kept>, not <new>`    | A duplicate that was imported with another trust level       | 0         |
-| `category-differs <file> kept <id> as <kept>, not <new>` | A duplicate that is registered in another category           | 0         |
-| `review-license "<name>" <url> assets=<count>`           | A named license of the imported and duplicate assets to read | 0         |
+| Line                                                     | Meaning                                                        | Exit code |
+| -------------------------------------------------------- | -------------------------------------------------------------- | --------- |
+| `rejected <file> <code>`                                 | The file was refused                                           | 1         |
+| `rights-differ <file> kept <id>`                         | A duplicate whose pack claims another license or source        | 1         |
+| `trust-differs <file> kept <id> as <kept>, not <new>`    | A duplicate that was imported with another trust level         | 0         |
+| `category-differs <file> kept <id> as <kept>, not <new>` | A duplicate that is registered in another category             | 0         |
+| `loop-differs <file> kept <id> as <kept>, not <new>`     | A duplicate that is registered with another loop, or with none | 0         |
+| `review-license "<name>" <url> assets=<count>`           | A named license of the imported and duplicate assets to read   | 0         |
 
-A new trust level or category is never applied to a registered asset. To change one, delete the row
+A new trust level, category or loop is never applied to a registered asset. To change one, delete the row
 and import the pack again. The other files of the pack are imported in every case. A storage or
 database failure stops the command, and the same command can be run again.
+
+## Loop of a track (US-414)
+
+`music.loop` is the part of a track that can repeat, `[startUs, endUs)` in microseconds of the file.
+The person who reviews the pack chooses it by ear. A track without one is never repeated.
+
+- It lasts at least 2 s, and the music goes on for at least 250 ms behind it. A repetition starts on a
+  frame of the video, so that music is heard for up to one frame.
+- The import measures the jump, because a wrong range is heard at every repetition: the second before
+  the end and the second after the start differ by at most 6 dB, no 50 ms of the first 250 ms on either
+  side is more than 12 dB below the second before the jump, and that second is above -60 dBFS. Music
+  with real rests can fail this. Move the loop, or leave it out.
+- The measured ranges are not the melody and the harmony. No measurement here replaces listening.
+
+`0045_music_loop.sql` adds the columns. Tracks that were registered before it have no loop, so they are
+chosen only for videos that they cover. To give them one, delete the rows and import the pack again.
+For the starter pack that means `pnpm assets:seed` after the deletion. A project that uses such a track
+keeps its credit, but it cannot render the old track any more: its bed has to be chosen again.
 
 ## Starter pack
 
@@ -310,7 +333,7 @@ database failure stops the command, and the same command can be run again.
 source, which the media worker image does not have. `pnpm assets:generate <directory>`
 only writes the pack, so it can be imported where the image runs.
 
-The pack has 16 music beds (60 to 140 BPM, with moods), 20 sound effects, 50 four-second B-roll clips
+The pack has 16 music beds (60 to 140 BPM, with moods and a loop), 20 sound effects, 50 four-second B-roll clips
 (25 landscape and 25 portrait) and 24 icons. `tools/assets` computes all of them. Nothing is
 downloaded and no generated media is committed. The license is `CC0-1.0` and the source is
 `project-generated`.

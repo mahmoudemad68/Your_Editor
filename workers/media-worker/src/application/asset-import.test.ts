@@ -16,6 +16,7 @@ import {
   AssetRejected,
   importAssetPack,
 } from "./import-asset-pack.js";
+import { loopIsContinuous, MUSIC_LOOP_RATE } from "./music-loop.js";
 import { MediaRejected } from "./validate-media.js";
 
 const LICENSE = { kind: "spdx", id: "CC-BY-4.0", attribution: "Song by A" };
@@ -157,6 +158,8 @@ function world(options: { hideFirstLookups?: number } = {}) {
       validate: async (category, filePath) => {
         if (filePath.includes("corrupt")) throw new MediaRejected("corrupt_media");
         if (category === "broll") return { technical: PICTURE, validator: "test" };
+        if (filePath.includes("long"))
+          return { technical: { ...SOUND, durationUs: 24_000_000n }, validator: "test" };
         return {
           technical: filePath.includes("silent") ? { ...SOUND, audioCodec: null } : SOUND,
           validator: "test",
@@ -176,6 +179,13 @@ function world(options: { hideFirstLookups?: number } = {}) {
       save: async (id, pixels) => {
         assert.ok(rows.some((row) => row.id === id));
         if (!frames.has(id)) frames.set(id, pixels);
+      },
+    },
+    music: {
+      sample: async (filePath, { startUs, lengthUs }) => {
+        log.push(`sample ${filePath} ${startUs}+${lengthUs}`);
+        const count = (Number(lengthUs) * MUSIC_LOOP_RATE) / 1e6;
+        return new Int16Array(count).fill(filePath.includes("intro") && !startUs ? 0 : 5000);
       },
     },
     now: () => instant(5n),
@@ -245,6 +255,80 @@ test("FU-209R1 a duplicate reports another trust level and category", async () =
   assert.equal(rows.length, 1);
   const [same] = await importAssetPack(entries("x-3.m4a"), signal(), deps);
   assert.ok(same!.status === "duplicate" && same!.differences.length === 0);
+});
+
+const looped = (file: string, startUs: number, endUs: number) =>
+  parseAssetPack(
+    pack({ ...ASSET, file, music: { ...ASSET.music, loop: { startUs, endUs } } }),
+    "curated",
+  );
+
+test("US-414 a loop is stored only when its sound goes on without a hole", async () => {
+  const { deps, rows, log } = world();
+  const act = async (...of: Parameters<typeof looped>) =>
+    (await importAssetPack(looped(...of), signal(), deps))[0]!;
+  const refused = await act("longintro-1.m4a", 0, 19_200_000);
+  assert.ok(refused.status === "rejected" && refused.code === "loop_not_continuous");
+  assert.equal(rows.length, 0);
+  assert.ok(!log.some((line) => line.startsWith("put")));
+  assert.equal((await act("longintro-1.m4a", 1_000_000, 19_200_000)).status, "imported");
+  assert.deepEqual(rows[0]!.details.music?.loop, { startUs: 1_000_000n, endUs: 19_200_000n });
+  assert.deepEqual(log.filter((line) => line.startsWith("sample")).slice(-2), [
+    "sample /staged/longintro-1.m4a 18200000+1250000",
+    "sample /staged/longintro-1.m4a 1000000+1000000",
+  ]);
+  // A registered loop does not change, so the operator has to know.
+  const again = await act("longintro-2.m4a", 0, 19_200_000);
+  assert.ok(again.status === "duplicate");
+  assert.deepEqual(again.differences, [
+    { field: "loop", kept: "1000000-19200000", claimed: "0-19200000" },
+  ]);
+  // The file ends too soon after the loop. Only its measured length can tell.
+  const short = await act("long-1.m4a", 0, 23_800_000);
+  assert.ok(short.status === "rejected" && short.code === "invalid_metadata");
+});
+
+test("US-414 a manifest gives a loop as whole microseconds of a possible range", () => {
+  const loop = (value: unknown) =>
+    invalid({ music: { ...ASSET.music, loop: value } }, /\/assets\/0/);
+  for (const value of [
+    null,
+    {},
+    { startUs: 0 },
+    { startUs: -1, endUs: 5_000_000 },
+    { startUs: 0, endUs: 5_000_000.5 },
+    { startUs: 0, endUs: "5000000" },
+    { startUs: 0, endUs: 1_999_999 },
+    { startUs: 5_000_000, endUs: 0 },
+    { startUs: 0, endUs: 3_600_000_001 },
+    { startUs: 0, endUs: 5_000_000, checked: true },
+  ])
+    loop(value);
+});
+
+test("US-414 the check of a loop hears silence, a jump in level and a short hole", () => {
+  const second = MUSIC_LOOP_RATE,
+    tone = (length: number, height = 5000) =>
+      Int16Array.from({ length }, (_, n) => height * Math.sin(n / 5)),
+    end = tone(1.25 * second),
+    start = tone(second),
+    hole = (sound: Int16Array, from: number) =>
+      Int16Array.from(sound).fill(0, from * second, (from + 0.05) * second);
+  assert.ok(loopIsContinuous(end, start));
+  // AAC decoders may give one sample less.
+  assert.ok(loopIsContinuous(end.subarray(1), start.subarray(1)));
+  assert.ok(loopIsContinuous(end, tone(second, 3000)));
+  for (const [name, a, b] of [
+    ["silence before the jump", tone(1.25 * second, 0), start],
+    ["silence after it", end, tone(second, 0)],
+    ["silence on both sides", tone(1.25 * second, 0), tone(second, 0)],
+    ["half as loud", end, tone(second, 2000)],
+    ["twice as loud", end, tone(second, 12000)],
+    ["a hole after the start", end, hole(start, 0.1)],
+    ["a hole behind the end", hole(end, 1.2), start],
+    ["a file that ends", end.subarray(0, 1.1 * second), start],
+  ] as const)
+    assert.ok(!loopIsContinuous(a, b), name);
 });
 
 test("US-411 a refused file leaves nothing and does not stop the others", async () => {

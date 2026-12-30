@@ -106,7 +106,10 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
   const pool = await emptyDatabase(t, "us411");
   await migrate(pool, () => true);
   const assets = new PostgresAssetRepository(pool);
-  const bed = music();
+  const bed = music({
+    // The loop ends as late as the length of the file allows.
+    music: { bpm: 90, moods: ["calm"], loop: { startUs: 1_000_000n, endUs: 23_750_001n } },
+  });
   const stock = clip();
   const named = clip({
     license: {
@@ -283,6 +286,38 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
     );
   });
 
+  await t.test("US-414 the database refuses a loop that the domain refuses", async () => {
+    const insert = (start: string | null, end: string | null, from = bed) =>
+      pool.query(
+        `INSERT INTO assets(id,category,name,tags,bpm,moods,license_kind,license_id,license_url,
+           attribution,source_name,source_url,trust_level,content_sha256,storage_key,mime_type,
+           byte_size,duration_us,audio_codec,sample_rate,audio_channels,video_codec,width,height,
+           validator,created_at,loop_start_us,loop_end_us)
+         SELECT $1,category,'Loop',tags,bpm,moods,license_kind,license_id,license_url,attribution,
+           source_name,source_url,trust_level,$2,'assets/sha256/'||$2||right(storage_key,4),
+           mime_type,byte_size,duration_us,audio_codec,sample_rate,audio_channels,video_codec,width,
+           height,validator,created_at,$3,$4
+         FROM assets WHERE id=$5`,
+        [newId(), randomBytes(32).toString("hex"), start, end, from.id],
+      );
+    for (const [start, end, from] of [
+      ["0", null],
+      [null, "5000000"],
+      ["-1", "5000000"],
+      ["0", "1999999"],
+      ["5000000", "0"],
+      ["0", "23750002"],
+      ["0", "3000000", stock],
+    ] as const)
+      await assert.rejects(insert(start, end, from), /assets_music_loop/, `${start}-${end}`);
+    await insert(null, null);
+    await insert("0", "2000000");
+    await insert(null, null, stock);
+    await pool.query("ALTER TABLE assets DISABLE TRIGGER USER");
+    await pool.query("DELETE FROM assets WHERE name='Loop'");
+    await pool.query("ALTER TABLE assets ENABLE TRIGGER USER");
+  });
+
   await t.test("US-412 keeps the first frame of an asset and refuses other sizes", async () => {
     const frames = new PostgresAssetFrames(pool);
     const pixels = randomBytes(224 * 224 * 3);
@@ -306,7 +341,9 @@ test("US-411 the assets table", { timeout: 120_000 }, async (t) => {
 
 test("FU-209R1 a row from before 0039 stays readable", { timeout: 120_000 }, async (t) => {
   const pool = await emptyDatabase(t, "fu209r1");
-  await migrate(pool, (name) => name < "0039");
+  // The repository of today writes the columns of 0045, which do not matter here.
+  const early = (name: string) => name < "0039" || name === "0045_music_loop.sql";
+  await migrate(pool, early);
   const assets = new PostgresAssetRepository(pool);
   const old = clip({
     license: {
@@ -317,7 +354,7 @@ test("FU-209R1 a row from before 0039 stays readable", { timeout: 120_000 }, asy
     },
   });
   await assets.save(old);
-  await migrate(pool, (name) => name >= "0039");
+  await migrate(pool, (name) => !early(name));
   const bed = music({ createdAt: instant(3n) });
   await assets.save(bed);
   assert.deepEqual(await assets.search({}), [old, bed]);

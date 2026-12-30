@@ -19,6 +19,7 @@ import { SandboxedAssetValidator } from "./infrastructure/asset-file-validator.j
 import { AssetPackDirectory } from "./infrastructure/asset-pack-directory.js";
 import { loadMediaWorkerConfig } from "./infrastructure/config.js";
 import { assertValidationSandbox } from "./infrastructure/media-validator.js";
+import { SandboxedMusicSampler } from "./infrastructure/music-sampler.js";
 import { PostgresAssetFrames } from "./infrastructure/postgres-asset-frames.js";
 import { PostgresAssetRepository } from "./infrastructure/postgres-asset-repository.js";
 import { S3AssetObjects } from "./infrastructure/s3-asset-objects.js";
@@ -47,6 +48,7 @@ export async function importAssets(
       assets: new PostgresAssetRepository(pool),
       capture: new SandboxedFrameCapture(config.validationPolicy, config.ffmpegPath),
       frames: new PostgresAssetFrames(pool),
+      music: new SandboxedMusicSampler(config.validationPolicy, config.ffmpegPath),
       now: () => instant(BigInt(Date.now())),
       newId: (at) => assetId(createUuidV7(Number(at), randomBytes(10))),
     });

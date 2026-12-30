@@ -112,14 +112,16 @@ async function register(change = {}) {
     trust_level: "first_party",
     content_sha256: sha(randomUUID()),
     duration_us: "24000000",
+    loop_start_us: "0",
+    loop_end_us: "19200000",
     ...change,
   };
   await pool.query(
     `INSERT INTO assets(id,category,name,tags,bpm,moods,license_kind,license_id,license_url,attribution,
        source_name,source_url,trust_level,content_sha256,storage_key,mime_type,byte_size,duration_us,
-       audio_codec,sample_rate,audio_channels,validator,created_at)
+       loop_start_us,loop_end_us,audio_codec,sample_rate,audio_channels,validator,created_at)
      VALUES ($1,'music',$2,'{}',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'assets/sha256/'||$12||'.m4a',
-       'audio/mp4',1000,$13,'aac',48000,2,'test',0)`,
+       'audio/mp4',1000,$13,$14,$15,'aac',48000,2,'test',0)`,
     Object.values(row),
   );
   return row;
@@ -291,6 +293,23 @@ test("only a reviewed track with an accepted license can be chosen", async () =>
   assert.equal((await choose(target, mood("epic"))).payload.source.id, good.id);
   for (const change of [{ minBpm: 101 }, { maxBpm: 99 }, mood("tense")])
     await assert.rejects(choose(target, { ...mood("epic"), ...change }), refused("music_no_match"));
+});
+
+test("QA-414-2: a track without a checked loop is left out unless it covers the video", async () => {
+  const target = await project(),
+    once = { ...mood("dark"), loop_start_us: null, loop_end_us: null };
+  await register({ ...once, duration_us: "59999999" });
+  await assert.rejects(choose(target, mood("dark")), refused("music_no_match"));
+  const looped = await register({ ...mood("dark"), loop_start_us: "4800000" });
+  const { source, clips } = (await choose(target, mood("dark"))).payload;
+  assert.equal(source.id, looped.id);
+  // The first 4.8 s are heard once.
+  assert.equal(clips[0].inPoint, "0");
+  assert.ok(clips.length > 1 && clips.slice(1).every((c) => Number(c.inPoint) >= 4_800_000));
+  const whole = await register({ ...once, duration_us: "60000000" });
+  const chosen = (await choose(target, mood("dark"))).payload;
+  assert.equal(chosen.source.id, whole.id);
+  assert.equal(chosen.clips.length, 1);
 });
 
 test("the same request gets the same track, whatever order the registry has", async () => {

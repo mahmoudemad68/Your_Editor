@@ -34,6 +34,8 @@ export interface MusicTrack {
   readonly durationUs: bigint;
   readonly bpm: number;
   readonly moods: readonly string[];
+  /** The checked loop of the registry. Without it the track never repeats. */
+  readonly loop?: { readonly startUs: bigint; readonly endUs: bigint };
 }
 export interface MusicRequest {
   /** A track has at least one of them. */
@@ -58,8 +60,6 @@ export interface MusicChoice {
 const MINUTE_US = 60_000_000n;
 /** The registry has no time signature, so four beats are assumed. */
 const BEATS_PER_BAR = 4n;
-/** Chords commonly return after four bars. */
-const BARS_PER_PHRASE = 4n;
 /** From the start of the music, never added up, so rounding does not grow. */
 const beatTime = (beats: bigint, bpm: number) => (beats * MINUTE_US) / BigInt(bpm);
 
@@ -70,21 +70,15 @@ function frameFrom(time: bigint, rate: FrameRate): bigint {
   // The frame clock rounds, so this frame can start a microsecond early.
   return frameTime(frame, rate) < time ? frame + 1n : frame;
 }
-/** Beats of one repetition: whole phrases, or whole bars of a track that is shorter than one. */
-function loopBeats({ durationUs, bpm }: MusicTrack, rate: FrameRate): bigint | null {
-  // A repetition starts on the next frame, and the one before it plays until then.
-  const spare = frameTime(1n, rate) + 3n,
-    bars = ((durationUs - spare) * BigInt(bpm)) / (BEATS_PER_BAR * MINUTE_US);
-  if (durationUs <= spare || bars < 1n) return null;
-  return BEATS_PER_BAR * (bars < BARS_PER_PHRASE ? bars : bars - (bars % BARS_PER_PHRASE));
-}
 /**
- * The track from its start until the end of the video. Clips start on frames and beats do not, so a
- * repetition skips the part of a frame that it comes late: the beat goes on exactly. Null if the
- * track cannot fill the video.
+ * The track from its start until the end of the video. Only a track with a loop repeats: it plays to
+ * the end of the loop and goes on at its start, again and again. Clips start on frames and a loop
+ * seldom ends on one, so a repetition starts on the next frame and skips the part of a frame that it
+ * comes late: the beat goes on exactly. Null if the track cannot fill the video.
  */
 function placeMusic(track: MusicTrack, target: MusicTarget): MusicClip[] | null {
   const { durationUs: end, frameRate: rate, identify } = target,
+    { loop } = track,
     clip = (index: number, start: bigint, inPoint: bigint, length: bigint): MusicClip => ({
       clipId: identify(index),
       inPoint: String(inPoint),
@@ -92,18 +86,22 @@ function placeMusic(track: MusicTrack, target: MusicTarget): MusicClip[] | null 
       timelineStartUs: String(start),
     });
   if (track.durationUs >= end) return [clip(0, 0n, 0n, end)];
-  const beats = loopBeats(track, rate);
-  if (beats === null) return null;
-  const clips: MusicClip[] = [];
+  // Until the next frame the track plays on behind the end of the loop. The frame clock rounds.
+  const late = frameTime(1n, rate) + 3n;
+  if (!loop || loop.endUs - loop.startUs <= late || loop.endUs + late > track.durationUs)
+    return null;
+  const clips: MusicClip[] = [],
+    // From the start of the music, never added up, so rounding does not grow.
+    turn = (n: bigint) => loop.endUs + (n - 1n) * (loop.endUs - loop.startUs);
   let start = 0n;
   for (let n = 0; start < end; n++) {
     if (n === AUDIO_MIX_LIMITS.maxMusicClips) return null;
-    const next = frameTime(frameFrom(beatTime(BigInt(n + 1) * beats, track.bpm), rate), rate);
+    const next = frameTime(frameFrom(turn(BigInt(n + 1)), rate), rate);
     clips.push(
       clip(
         n,
         start,
-        start - beatTime(BigInt(n) * beats, track.bpm),
+        n === 0 ? 0n : loop.startUs + start - turn(BigInt(n)),
         (next < end ? next : end) - start,
       ),
     );

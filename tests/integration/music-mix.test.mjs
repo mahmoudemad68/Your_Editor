@@ -26,7 +26,7 @@ import {
 import { MemoryAudit } from "../../packages/tool-sdk/dist/test-support.js";
 import { writeAudio } from "../../tools/assets/generate-starter-pack.mjs";
 import { MUSIC } from "../../tools/assets/starter-pack.mjs";
-import { musicBed } from "../../tools/assets/synth.mjs";
+import { bedLoop, musicBed } from "../../tools/assets/synth.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const render = createRequire(path.join(root, "workers/render-worker/package.json"));
@@ -35,6 +35,8 @@ const { mapTimeline } = render("@editagent/composition");
 const { renderAudioMix } = render("./dist/infrastructure/audio-mix.js");
 const { parseRenderInput } = render("./dist/infrastructure/contract.js");
 const { verifyStaged } = render("./dist/infrastructure/verified-assets.js");
+const { repeatsCleanly } = media("./dist/application/music-loop.js");
+const { SandboxedMusicSampler } = media("./dist/infrastructure/music-sampler.js");
 const { SandboxedAssetValidator } = media("./dist/infrastructure/asset-file-validator.js");
 const { parseValidationPolicy } = media("./dist/application/validation-policy.js");
 
@@ -94,7 +96,7 @@ function staged(sourceId, kind, durationUs, name) {
   return asset;
 }
 /** What the tool proposes for a video with three takes, when the registry holds this one track. */
-async function select(speech) {
+async function select(speech, { rate = frameRate(25n, 1n), only = track } = {}) {
   const video = new Track(
     picture,
     timelineId,
@@ -108,7 +110,7 @@ async function select(speech) {
     composition: {
       width: 1920,
       height: 1080,
-      frameRate: frameRate(25n, 1n),
+      frameRate: rate,
       durationUs: BigInt(us(END)),
     },
     sources: [{ id: speaker, kind: "video", durationUs: us(TAKE) }],
@@ -128,7 +130,7 @@ async function select(speech) {
     }),
   };
   const registry = registerMusicSelectionTool(new ToolRegistry(), authority, evidence, {
-    tracks: async () => [track],
+    tracks: async () => [only],
   });
   const { commands } = await new ToolExecutor(
     registry,
@@ -173,15 +175,26 @@ const input = (snapshot) =>
     },
     correlationId: "us-414",
   });
-const hear = async (snapshot, loudness) =>
+const hear = async (snapshot, loudness, files = assets) =>
   at(
     await renderAudioMix(
       mapTimeline(input(snapshot)),
-      assets,
+      files,
       new Set([speaker, library]),
       work,
       signal,
       loudness,
+    ),
+  );
+
+/** The check that the import makes before it stores a loop. */
+const sampler = new SandboxedMusicSampler(parseValidationPolicy({}), FFMPEG);
+const clean = (loop, file) => repeatsCleanly(loop, file, signal, sampler);
+/** The quietest 100 ms between two moments. */
+const quietest = (sound, from, to) =>
+  Math.min(
+    ...Array.from({ length: Math.round((to - from) * 10) - 1 }, (_, i) =>
+      level(sound, from + i / 10, from + i / 10 + 0.1),
     ),
   );
 
@@ -204,7 +217,12 @@ before(
       process.env.FFPROBE_PATH || "ffprobe",
     ).validate("music", at("right.m4a"), signal);
     assert.equal(technical.mimeType, "audio/mp4");
-    track = { assetId: library, durationUs: technical.durationUs, bpm, moods };
+    const loop = bedLoop({ bpm, ...bed });
+    track = {
+      ...{ assetId: library, durationUs: technical.durationUs, bpm, moods },
+      loop: { startUs: BigInt(loop.startUs), endUs: BigInt(loop.endUs) },
+    };
+    assert.ok(await clean(track.loop, at("right.m4a")), "the import accepts the loop");
     source = samples(at("right.m4a"), "c1");
     assets = [
       staged(speaker, "video", us(TAKE), "voice.wav"),
@@ -229,11 +247,9 @@ test("AC1: the bed is exactly as long as the video, and loops without a gap or a
     const end = Number(clip.timelineStartUs) + Number(clip.outPoint) - Number(clip.inPoint);
     assert.equal(String(end), clips[n + 1]?.timelineStartUs ?? us(END));
   }
-  const quietest = Math.min(
-    ...Array.from({ length: (END - 8) * 10 }, (_, i) => level(music, 2 + i / 10, 2.1 + i / 10)),
-  );
-  t.diagnostic(`the quietest 100 ms between the fades has ${quietest.toFixed(1)} dBFS`);
-  assert.ok(quietest > -50);
+  const least = quietest(music, 2, 42);
+  t.diagnostic(`the quietest 100 ms between the fades has ${least.toFixed(1)} dBFS`);
+  assert.ok(least > -50);
   // Eight bars are one repetition. In each of them the music is at the place in the track that a
   // player without any seam would be at, also in the first second after the repetition.
   for (const [from, to] of [
@@ -258,6 +274,73 @@ test("AC1: the bed is exactly as long as the video, and loops without a gap or a
     t.diagnostic(`seam ${n}: ${seam.toFixed(1)} dBFS, ${expected.toFixed(1)} without one`);
     assert.ok(Math.abs(seam - expected) < 3);
   }
+});
+
+test("QA-414-2: a loop is as clean at a fractional frame rate", async (t) => {
+  const rate = frameRate(30000n, 1001n),
+    snapshot = await select(false, { rate }),
+    clips = snapshot.tracks.find(
+      ({ id: trackId }) => trackId === snapshot.audioMixV1.music.trackId,
+    ).clips,
+    sound = samples(await hear(snapshot), "c1"),
+    loop = Number(track.loop.endUs - track.loop.startUs) / 1e6;
+  // The sound lasts whole frames, and the last of the 1439 ends after the video.
+  assert.ok(Math.abs(sound.length - (1439 * 1001 * RATE) / 30000) < 1);
+  assert.equal(clips.length, 3);
+  for (const [n, clip] of clips.entries()) {
+    const start = Number(clip.timelineStartUs) / 1e6,
+      frames = (start * 30000) / 1001;
+    assert.ok(Math.abs(frames - Math.round(frames)) < 1e-4, "a repetition starts on a frame");
+    if (n === 0) continue;
+    // No loop of this track ends on a frame, so the repetition skips the part that it is late.
+    const late = start - n * loop;
+    assert.ok(late > 0 && late < 1001 / 30000);
+    assert.ok(Math.abs(Number(clip.inPoint) / 1e6 - late) < 2e-6);
+    const around = [start - 1, start + 1],
+      shift = (n - 1) * loop,
+      before = likeness(part(sound, start - 1, n * loop), part(source, start - 1 - shift, loop)),
+      after = likeness(part(sound, start, start + 1), part(source, late, late + 1)),
+      deepest = quietest(sound, ...around);
+    t.diagnostic(
+      `repetition ${n} ${(late * 1000).toFixed(1)} ms late: ${before.toFixed(4)} before it, ` +
+        `${after.toFixed(4)} after it, quietest 100 ms ${deepest.toFixed(1)} dBFS`,
+    );
+    assert.ok(before > 0.99 && after > 0.99);
+    assert.ok(deepest > level(sound, ...around) - 12, "no hole");
+  }
+});
+
+test("QA-414-2: a track with a silent intro never drops to silence", async (t) => {
+  // The probe of the review: 24 s of music, of which the first second is silent, under 48 s.
+  ffmpeg(
+    ...["-f", "lavfi", "-i", "aevalsrc=0|0.2*sin(2*PI*330*t)*(1+0.2*sin(2*PI*2*t)):s=48000:d=24"],
+    ...["-af", "volume=0:enable='lt(t,1)'"],
+    ...["-c:a", "aac", "-b:a", "160k", "-f", "ipod", at("intro.m4a")],
+  );
+  const file = at("intro.m4a"),
+    loop = (startUs, endUs) => ({ startUs, endUs }),
+    intro = { assetId: library, durationUs: 24_000_000n, bpm: 100, moods: ["uplifting"] };
+  // Nobody checked a loop, so the track is not chosen.
+  await assert.rejects(
+    select(false, { only: intro }),
+    (error) => error instanceof ToolError && error.code === "music_no_match",
+  );
+  // The import refuses the loop that the old rule used, eight bars from the start of the file.
+  const [wrong, right] = [loop(0n, 19_200_000n), loop(2_400_000n, 21_600_000n)];
+  assert.equal(await clean(wrong, file), false);
+  assert.equal(await clean(right, file), true);
+  const stagedIntro = [assets[0], staged(library, "audio", us(24), "intro.m4a")];
+  const drop = async (cue) => {
+    const snapshot = await select(false, { only: { ...intro, loop: cue } }),
+      sound = samples(await hear(snapshot, undefined, stagedIntro), "c1");
+    assert.equal(sound.length, END * RATE);
+    // From the end of the fade-in to the start of the fade-out.
+    return quietest(sound, 2, 42);
+  };
+  const [dropped, kept] = [await drop(wrong), await drop(right)];
+  t.diagnostic(`quietest 100 ms: ${dropped.toFixed(1)} dBFS before, ${kept.toFixed(1)} dBFS now`);
+  assert.ok(dropped < -60, "control: this measurement hears the drop");
+  assert.ok(kept > -40);
 });
 
 test("AC1: the bed fades in from silence and out to silence, on musical lengths", (t) => {

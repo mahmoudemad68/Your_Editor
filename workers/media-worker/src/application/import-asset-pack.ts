@@ -11,12 +11,19 @@ import {
   type Instant,
   maxAssetBytes,
   type MediaRejectionCode,
+  type MusicTraits,
 } from "@editagent/domain";
 import { type AssetPackEntry } from "./asset-pack.js";
+import { type MusicSampler, repeatsCleanly } from "./music-loop.js";
 import { MediaRejected } from "./validate-media.js";
 
 export type AssetRejectionCode =
-  MediaRejectionCode | "file_missing" | "unsafe_path" | "unsafe_icon" | "unsupported_category";
+  | MediaRejectionCode
+  | "file_missing"
+  | "unsafe_path"
+  | "unsafe_icon"
+  | "unsupported_category"
+  | "loop_not_continuous";
 
 export class AssetRejected extends Error {
   constructor(readonly code: AssetRejectionCode) {
@@ -66,13 +73,14 @@ export interface AssetImportDependencies {
   readonly assets: AssetRepository;
   readonly capture: AssetFrameCapture;
   readonly frames: AssetFrames;
+  readonly music: MusicSampler;
   readonly now: () => Instant;
   readonly newId: (at: Instant) => AssetId;
 }
 
 /** A pack describes known bytes in another way that does not change the right to use them. */
 export interface AssetDifference {
-  readonly field: "trust" | "category";
+  readonly field: "trust" | "category" | "loop";
   readonly kept: string;
   readonly claimed: string;
 }
@@ -141,6 +149,9 @@ async function importAsset(
       validator: checked.validator,
       createdAt: at,
     });
+    const loop = asset.details.music?.loop;
+    if (loop && !(await repeatsCleanly(loop, staged.filePath, signal, deps.music)))
+      throw new AssetRejected("loop_not_continuous");
     const frame = hasFrame(asset) ? await frameOf(asset, staged.filePath, signal, deps) : null;
     // The object is first, so a row never names a missing file. The key names the content, so a
     // concurrent import writes the same bytes and a leftover object is reused by the next import.
@@ -182,12 +193,18 @@ function measured(snapshot: AssetSnapshot): Asset {
   }
 }
 
+const loopText = ({ loop }: MusicTraits) => (loop ? `${loop.startUs}-${loop.endUs}` : "none");
+
 function duplicate(entry: AssetPackEntry, asset: Asset): AssetImportResult {
-  const { license, source, trustLevel, category } = entry.details;
+  const { license, source, trustLevel, category, music } = entry.details;
   const known = asset.details;
   const compared: AssetDifference[] = [
     { field: "trust", kept: known.trustLevel, claimed: trustLevel },
     { field: "category", kept: known.category, claimed: category },
+    // Only for music in both: another category already is a difference of its own.
+    ...(known.music && music
+      ? [{ field: "loop" as const, kept: loopText(known.music), claimed: loopText(music) }]
+      : []),
   ];
   return {
     status: "duplicate",

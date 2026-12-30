@@ -29,6 +29,7 @@ const REVIEWED = new Set([
   "buildDerivativePreset",
   "buildSandboxDecodeArgs",
   "buildSandboxFrameArgs",
+  "buildSandboxSampleArgs",
   "mapFfprobeDocument",
   "mediaCorePackageName",
 ]);
