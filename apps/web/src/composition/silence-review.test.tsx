@@ -280,15 +280,29 @@ interface Playback {
   blocked: boolean;
   /** The files that a player can still open. */
   files: Map<string, Blob>;
+  /** Cleared for a browser that does not say which frames it shows. */
+  reports: boolean;
 }
+/** Who asked for the next frame of the picture. */
+const frames = new Map<number, VideoFrameRequestCallback>();
+let presented = 0;
+/** The time that the player sees. It goes on only when the media do, however slow the test is. */
+let now = 0;
 
 /** Replaces the media playback that the test DOM does not have. Nothing is loaded until `load`. */
 async function withPlayback(run: (playback: Playback) => Promise<void>) {
   const prototype = window.HTMLMediaElement.prototype as unknown as HTMLMediaElement;
-  const names = ["play", "pause", "paused", "readyState", "duration", "seeking", "ended"] as const;
+  const names = [
+    ...(["play", "pause", "paused", "readyState", "duration", "seeking", "ended"] as const),
+    ...(["requestVideoFrameCallback", "cancelVideoFrameCallback"] as const),
+  ];
   const original = names.map((name) => Object.getOwnPropertyDescriptor(prototype, name));
-  const playback: Playback = { log: [], blocked: false, files: new Map() };
+  const playback: Playback = { log: [], blocked: false, files: new Map(), reports: true };
+  frames.clear();
+  let asked = 0;
   const { createObjectURL, revokeObjectURL } = URL;
+  const clock = Object.getOwnPropertyDescriptor(performance, "now");
+  Object.defineProperty(performance, "now", { configurable: true, value: () => now });
   let created = 0;
   URL.createObjectURL = (file) => {
     const url = `blob:test/${++created}`;
@@ -327,6 +341,12 @@ async function withPlayback(run: (playback: Playback) => Promise<void>) {
     ended: value(function () {
       return this.dataset["ended"] === this.src;
     }),
+    requestVideoFrameCallback: value(() =>
+      playback.reports
+        ? (callback: VideoFrameRequestCallback) => (frames.set(++asked, callback), asked)
+        : undefined,
+    ),
+    cancelVideoFrameCallback: value(() => (handle: number) => void frames.delete(handle)),
   });
   try {
     await run(playback);
@@ -334,6 +354,8 @@ async function withPlayback(run: (playback: Playback) => Promise<void>) {
     cleanup();
     assert.equal(playback.files.size, 0, "every file is given back");
     Object.assign(URL, { createObjectURL, revokeObjectURL });
+    if (clock) Object.defineProperty(performance, "now", clock);
+    else Reflect.deleteProperty(performance, "now");
     names.forEach((name, index) => {
       if (original[index]) Object.defineProperty(prototype, name, original[index]);
       else Reflect.deleteProperty(prototype, name);
@@ -363,19 +385,46 @@ async function load(...elements: HTMLMediaElement[]) {
       element.dispatchEvent(new window.Event("loadedmetadata") as unknown as Event);
     }
   });
+  const video = document.querySelector("video");
+  // The frame on which the picture was placed.
+  if (video?.paused && video.readyState) await act(async () => showsFrame(video));
   await pictureMoves();
 }
-/** The sound of a cut waits for this. */
-const pictureMoves = () =>
-  act(async () => {
-    const video = document.querySelector("video");
-    if (!video || video.paused || !sound()?.src) return;
-    video.currentTime += 0.01;
+/** The sound of a cut waits for this: the picture shows a new frame, and then one more. */
+const pictureMoves = async () => {
+  const video = document.querySelector("video");
+  if (!video || video.paused || !sound()?.src) return;
+  await act(async () => {
+    showsFrame(video);
+    now += 45;
+    video.currentTime += 0.045;
+    showsFrame(video);
+  });
+  // The picture waits in turn until the sound is really heard.
+  if (sound().paused) return;
+  await act(async () => {
+    // It starts behind the picture, and then they go on together.
+    const step = sound().currentTime ? 0.045 : 0.02;
+    now += 20;
+    sound().currentTime += step;
     sound().dispatchEvent(new window.Event("timeupdate") as unknown as Event);
   });
+};
+function showsFrame({ currentTime }: HTMLVideoElement) {
+  const callbacks = [...frames.values()];
+  frames.clear();
+  for (const callback of callbacks)
+    callback(0, {
+      mediaTime: Math.floor(currentTime * 30 + 0.001) / 30,
+      presentedFrames: ++presented,
+    } as VideoFrameCallbackMetadata);
+}
 /** Where the picture is, without that first move. */
 const place = async () => Math.floor((await picture()).currentTime * 10) / 10;
 const time = () => document.querySelector("[data-current-time]")?.textContent;
+const playheadAt = () =>
+  document.querySelector<HTMLElement>(".will-change-transform:has(> .bg-timeline-playhead)")!.style
+    .transform;
 const playing = (log: readonly string[]) =>
   ["AUDIO", "VIDEO"].filter(
     (tag) => log.filter((entry) => entry.endsWith(tag)).at(-1) === `play ${tag}`,
@@ -760,6 +809,7 @@ const WORDS = {
     unavailable: /source speech of this video is not available/,
     unverified: /timing of this video's preview is not checked yet/,
     uncovered: /picture of this video does not cover this whole cut/,
+    noFrames: /does not report when it shows a picture.*then Retry/,
   },
   ar: {
     preview: "معاينة الجزء 2",
@@ -773,6 +823,7 @@ const WORDS = {
     unavailable: /كلام المصدر لهذا الفيديو غير متاح/,
     unverified: /لم يُتحقَّق بعد من توقيت معاينة هذا الفيديو/,
     uncovered: /لا تغطي صورة هذا الفيديو هذا الجزء كاملًا/,
+    noFrames: /لا يبلّغ هذا المتصفح عن وقت عرض الصورة.*إعادة المحاولة/,
   },
 } as const;
 const stageLabel = () => document.querySelector("[data-preview-label]")?.textContent;
@@ -806,18 +857,25 @@ for (const language of ["en", "ar"] as const) {
       await load(video);
       assert.deepEqual(log, [], "the picture waits for the sound");
       await load(sound());
-      assert.deepEqual([video.currentTime, sound().currentTime], [5.01, 0]);
-      assert.deepEqual(log, ["play VIDEO", "play AUDIO"], "the sound waits for the picture");
+      assert.deepEqual([video.currentTime, sound().currentTime], [5.045, 0.02]);
+      assert.deepEqual(
+        log,
+        ["play VIDEO", "play AUDIO", "pause VIDEO", "play VIDEO"],
+        "the sound waits for the picture, and the picture for the device of the sound",
+      );
       assert.deepEqual([video.muted, sound().muted], [true, false]);
       assert.equal(stageLabel(), words.label);
       assert.ok(panel.getByText(words.label));
       assert.ok(screen.getByRole("button", { name: words.pause }));
       assert.ok(document.activeElement === row);
 
-      sound().currentTime = 0.4;
-      video.currentTime = 5.4;
-      await waitFor(() => assert.equal(time(), "00:00:05:12"));
+      const [playhead, written] = [playheadAt(), time()];
+      await pictureMoves();
+      assert.notEqual(playheadAt(), playhead, "the playhead goes on with the sound");
+      assert.equal(time(), written, "the written time is drawn when the cut is over");
       await finishSound();
+      // The end of the sound put the picture on its last frame.
+      await act(async () => showsFrame(video));
       await panel.findByRole("button", { name: words.preview });
       assert.equal(time(), "00:00:05:15");
       assert.deepEqual(playing(log), []);
@@ -847,12 +905,40 @@ for (const language of ["en", "ar"] as const) {
       playback.log.length = 0;
       const requests = calls.previews.length;
       fireEvent.click(row);
-      assert.deepEqual(playback.log.slice(0, 2), ["play AUDIO", "play VIDEO"], "inside the action");
+      assert.deepEqual(
+        playback.log.slice(0, 3),
+        ["play AUDIO", "pause AUDIO", "play VIDEO"],
+        "both are asked inside the action, and the sound then waits for the picture",
+      );
       await pictureMoves();
       assert.deepEqual(playing(playback.log), ["AUDIO", "VIDEO"]);
       await waitFor(() => assert.equal(row.getAttribute("aria-label"), words.stop));
       assert.equal(panel.queryByRole("alert"), null);
       assert.equal(calls.previews.length, requests);
+      assert.ok(document.activeElement === row);
+    }));
+
+  test(`a browser that does not report frames is told so, and can retry (${language})`, () =>
+    withPlayback(async (playback) => {
+      playback.reports = false;
+      const { panel } = await review({ language });
+      const row = await panel.findByRole("button", { name: words.preview });
+      row.focus();
+      fireEvent.click(row);
+      await load(await picture(words.video));
+      assert.match((await panel.findByRole("alert")).textContent!, words.noFrames);
+      assert.match(document.querySelector("[data-audition-status]")!.textContent!, words.noFrames);
+      assert.deepEqual(playback.log, [], "never heard without the picture");
+      assert.equal(playback.files.size, 0, "its sound is given back");
+      assert.equal(row.getAttribute("aria-label"), words.retry);
+      assert.ok(document.activeElement === row);
+
+      // Another browser would report them. Here the same one does.
+      playback.reports = true;
+      fireEvent.click(row);
+      await load(await picture(words.video), await speech());
+      assert.deepEqual(playing(playback.log), ["AUDIO", "VIDEO"]);
+      assert.equal(panel.queryByRole("alert"), null);
       assert.ok(document.activeElement === row);
     }));
 
@@ -926,7 +1012,7 @@ test("a source whose picture starts later is shown at the source time of its spe
     arrive();
     await load(await speech());
     assert.deepEqual(calls.speech, [{ startUs: "5000000", endUs: "5500000" }]);
-    assert.deepEqual([await place(), sound().currentTime], [4.5, 0]);
+    assert.deepEqual([await place(), sound().currentTime], [4.5, 0.02]);
     // The event for the metadata can come after the cut has used them.
     await load(await picture());
     assert.equal(await place(), 4.5);
@@ -1095,7 +1181,7 @@ test("rapid presses on two cuts play only the last one", () =>
     await load(await picture(), await speech());
     assert.equal(await place(), 8);
     assert.deepEqual(calls.speech, [{ startUs: "8000000", endUs: "8250000" }]);
-    assert.deepEqual(log, ["play VIDEO", "play AUDIO"]);
+    assert.deepEqual(log.slice(0, 2), ["play VIDEO", "play AUDIO"]);
     assert.ok(panel.getByRole("button", { name: "Stop the preview of cut 3" }));
   }));
 

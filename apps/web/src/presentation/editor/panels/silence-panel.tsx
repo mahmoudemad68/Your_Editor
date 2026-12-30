@@ -93,6 +93,10 @@ function auditionText(status: AuditionStatus, copyText: EditorCopy): string {
       return copyText(
         "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.",
       );
+    case "no-frames":
+      return copyText(
+        "This browser does not report when it shows a picture, so this cut cannot be heard here. Use an up-to-date browser, then Retry.",
+      );
     case "uncovered":
       return copyText(
         "The picture of this video does not cover this whole cut, so it cannot be heard here.",
@@ -138,6 +142,7 @@ function CutRow({
     audition === "blocked" ||
     audition === "failed" ||
     audition === "unavailable" ||
+    audition === "no-frames" ||
     audition === "unverified";
   const text = (
     <span className="grid gap-ui-2">

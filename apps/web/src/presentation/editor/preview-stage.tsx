@@ -55,6 +55,8 @@ const AUDITION_TEXT: Partial<Record<AuditionStatus, EditorCopyKey>> = {
     "The source speech of this video is not available, so this cut cannot be heard here.",
   unverified:
     "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.",
+  "no-frames":
+    "This browser does not report when it shows a picture, so this cut cannot be heard here. Use an up-to-date browser, then Retry.",
   uncovered: "The picture of this video does not cover this whole cut, so it cannot be heard here.",
   "too-long": "This cut is longer than 5 minutes, so it cannot be heard here.",
   unsupported: "This cut does not match one part of its source, so it cannot be heard here.",
@@ -296,9 +298,10 @@ export function PreviewStage({
       picture: video.current,
       sound: audio,
       ...cue,
-      onTime: (sourceUs) => clock.publish(cue.timelineFromUs + (sourceUs - cue.fromUs)),
+      onTime: (sourceUs) => clock.glide(cue.timelineFromUs + (sourceUs - cue.fromUs)),
       onStatus(status) {
         if (status === "ended") return stopCut();
+        if (status === "no-frames") setCue(null);
         if (status === "failed") {
           // The links may be the reason, so Retry asks for new ones.
           setCue(null);
@@ -312,6 +315,7 @@ export function PreviewStage({
     cuePlayback.current = current;
     return () => {
       current.stop();
+      clock.settle();
       if (cuePlayback.current === current) cuePlayback.current = null;
       // Also drops what the element has decoded.
       audio.removeAttribute("src");

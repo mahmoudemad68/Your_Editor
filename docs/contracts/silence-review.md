@@ -160,27 +160,28 @@ changed timeline.
 The proxy of a video has no sound, so the web app plays it next to the speech that US-128 extracted
 from the same source (`asr`, 16 kHz mono). Two requests serve one audition.
 
-`GET /projects/{projectId}/media/{mediaAssetId}/preview?speechAudio=true` tells whether the source can
-be heard:
+`GET /projects/{projectId}/media/{mediaAssetId}/preview?speechAudio=true` tells whether the source
+can be heard:
 
-- The answer then has `speechAudio: { available, picture }`. Without the parameter the field is absent.
-  Any other value is 400.
-- `available` is true when a usable `asr` file is stored with its recorded size. Usable means that its
-  row names the current bytes and the current duration of the source, and a derivation version that the
-  API knows (`us128-v1`), because the file is cut by time. The newest usable file counts.
+- The answer then has `speechAudio: { available, picture }`. Without the parameter the field is
+  absent. Any other value is 400.
+- `available` is true when a usable `asr` file is stored with its recorded size. Usable means that
+  its row names the current bytes and the current duration of the source, and a derivation version
+  that the API knows (`us128-v1`), because the file is cut by time. The newest usable file counts.
 - `picture: { originUs, endUs }` is where the proxy's picture lies on the timeline of the speech, in
-  source time. It is null unless the [inspection proved it](media-inspection-jobs.md#picture-timing) for
-  the current bytes and for the presets that made both files.
+  source time. It is null unless the [inspection proved it](media-inspection-jobs.md#picture-timing)
+  for the current bytes and for the presets that made both files.
 
 `GET /projects/{projectId}/media/{mediaAssetId}/speech?startUs=…&endUs=…` answers with the sound:
 
 - The answer is a complete WAV file that holds the samples in `[startUs, endUs)` and no others. A
-  sample belongs to the range when its time is not before `startUs` and is before `endUs`. If the range
-  ends with the source, its last sample can be missing, because the extraction rounds the length.
+  sample belongs to the range when its time is not before `startUs` and is before `endUs`. If the
+  range ends with the source, its last sample can be missing, because the extraction rounds the
+  length.
 - Times are canonical decimal microseconds. An empty range, or one longer than 300 seconds, is 400.
 - A range outside the source, or a source without usable speech, is 404. The same rule as for
-  `available` decides which file is usable, and no other file is looked up or read. A storage failure, or an
-  answer of the storage that is not exactly the range that was asked for, is 502.
+  `available` decides which file is usable, and no other file is looked up or read. A storage
+  failure, or an answer of the storage that is not exactly the range that was asked for, is 502.
 - The answer is `private, no-store`. No link to the speech file leaves the server.
 - A user may ask for 60 ranges a minute and have 3 requests open; 8 may be open for all users
   together. Above that the answer is 429 with `Retry-After` in seconds, after the membership check
@@ -202,16 +203,29 @@ and only if `picture` is present and covers the whole cut. It then subtracts `or
 time to place the proxy. The sound ends by itself at `endUs`, because the file has nothing more. The
 picture stops on the last proxy frame that starts before `endUs`.
 
-The sound is the clock, and the one that is ahead waits for the other:
+The sound is the clock, but it never passes the picture on the screen:
 
-- The sound begins when the picture has shown that it moves. When the picture runs out of data, or
-  falls more than two frames behind, the sound stops until the picture is there again.
-- The picture is never moved ahead to catch up with the sound. If the browser itself leaves out a part
-  after a stall, the picture is moved back to where the sound is.
+- The proof is a frame that the browser reports as shown (`requestVideoFrameCallback`), with a higher
+  count and a later time than the one before it. The clock of the picture proves nothing: it can run
+  on while the screen stands still. After every start, seek and stall the proof begins again.
+- The sound begins about one frame behind the picture, and stops shortly before the end of the last
+  frame that was shown. No event and no further report is needed for that. So what starts together
+  in the source is on both sides of a stall, or on neither.
+- A picture that gets too far ahead waits for the sound, also while the browser opens the sound
+  device. A picture that runs out of data stops before it is empty, and goes on with a second of
+  data.
+- Neither is ever moved ahead to catch up with the other. If the browser leaves out frames, or shows
+  no new one for 250 ms, the picture is moved back to where the sound is.
 - A wait of more than 250 ms is shown as loading, and one of 20 seconds as a failure with a retry.
+- The cut is over when the sound has ended and the last frame was shown too.
+- A browser that does not report frames plays no cut. The row says so and offers a retry.
+- A hidden page and a page that is left stop the cut. It plays again only on request.
+- While a cut plays, the playhead moves and the written times stay. They are drawn when the cut is
+  over, because drawing text for every frame costs a slow computer frames of the picture.
 
 A cut that loads, is blocked by the browser, fails, has no speech, has no proven or no complete
-picture, or is longer than one answer says so in its row. It is never played as silence.
+picture, cannot prove what it shows, or is longer than one answer says so in its row. It is never
+played as silence.
 
 Known limits:
 
@@ -219,10 +233,16 @@ Known limits:
   content can cancel in the mix to mono. The composition preview stays silent.
 - A source that was inspected before this evidence existed cannot be heard until its inspection runs
   again. See [Picture timing](media-inspection-jobs.md#picture-timing).
-- While the page itself is blocked, nothing can stop the picture. It can run past `endUs` until the
-  page responds, and then returns to the last frame of the cut. The sound is not affected.
-- A browser can drop single frames when the computer is too slow to draw them, also while the picture
-  and the sound are together.
+- While the page itself is blocked, nothing can stop the picture or the sound. The picture can run past
+  `endUs` until the page responds, and then returns to the last frame of the cut. The sound cannot run
+  past `endUs`.
+- Chrome goes on with about 70 ms of sound after it was told to pause, and is heard about as much later
+  than it was told to play. A tone that starts in that time is heard before a stall, and its picture
+  after it. The first sound after a start or a stall can be that much late.
+- What a browser shows and does not report counts as not shown. The sound waits, and the picture shows
+  that part again together with the sound.
+- A browser can leave out single frames when the computer is too slow to draw them, also while the
+  picture and the sound are together.
 - The ordinary source preview does not use `originUs`.
 
 ### Version history

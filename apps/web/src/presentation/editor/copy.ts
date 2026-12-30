@@ -589,6 +589,8 @@ export const editorArabicCopy = {
     "كلام المصدر لهذا الفيديو غير متاح، لذلك لا يمكن سماع هذا الجزء هنا.",
   "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.":
     "لم يُتحقَّق بعد من توقيت معاينة هذا الفيديو، لذلك لا يمكن سماع أجزائه هنا.",
+  "This browser does not report when it shows a picture, so this cut cannot be heard here. Use an up-to-date browser, then Retry.":
+    "لا يبلّغ هذا المتصفح عن وقت عرض الصورة، لذلك لا يمكن سماع هذا الجزء هنا. استخدم متصفحًا محدّثًا، ثم اضغط «إعادة المحاولة».",
   "The picture of this video does not cover this whole cut, so it cannot be heard here.":
     "لا تغطي صورة هذا الفيديو هذا الجزء كاملًا، لذلك لا يمكن سماعه هنا.",
   "This cut is longer than 5 minutes, so it cannot be heard here.":
