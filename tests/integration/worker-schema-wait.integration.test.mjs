@@ -92,6 +92,8 @@ async function outdatedDatabase(t) {
   url.pathname = `/${name}`;
   await admin.query(`CREATE DATABASE ${name}`);
   const pool = new Pool({ connectionString: url.href });
+  // The forced drop can end a connection that is still closing.
+  pool.on("error", () => undefined);
   t.after(async () => {
     await pool.end();
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);

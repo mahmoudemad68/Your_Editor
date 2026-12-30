@@ -67,6 +67,8 @@ before(
     const databaseUrl = new URL(base);
     databaseUrl.pathname = `/${name}`;
     pool = new Pool({ connectionString: databaseUrl.href });
+    // The forced drop can end a connection that is still closing.
+    pool.on("error", () => undefined);
     cleanup.push(() => pool.end());
     const migrations = path.join(root, "apps/api/migrations");
     for (const file of (await readdir(migrations)).filter((f) => f.endsWith(".sql")).sort())
