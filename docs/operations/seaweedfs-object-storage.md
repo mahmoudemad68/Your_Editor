@@ -144,7 +144,9 @@ against a local gateway, start storage with the same list
 
 For these origins the gateway supports
 OPTIONS, PUT and GET, and exposes ETag. A CORS rule set on the bucket replaces
-this list for that bucket. Do not broaden bucket access. Presigned requests and
+this list for that bucket. `Content-Range` is not exposed, so a browser cannot check a partial
+answer. The API reads ranges of the extracted speech itself (US-303) and needs no more than GET
+on the private bucket. Do not broaden bucket access. Presigned requests and
 CORS do not grant anonymous GET. Operational/integration tests retain anonymous
 403, verify exposed ETag and exercise expired part URLs and size-bound signatures.
 

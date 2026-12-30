@@ -82,6 +82,7 @@ export {
   assertInspectionTimeoutBudget,
   MEDIA_INSPECT_TIMEOUT_MS,
   MEDIA_INSPECT_OPERATIONAL_HEADROOM_MS,
+  PICTURE_TIMING_TIMEOUT_MS,
   MAX_VALIDATION_SUBPROCESS_TIMEOUT_MS,
   type ValidationPolicy,
 } from "./media-validation-policy.js";

@@ -5,8 +5,10 @@ import {
   type MediaRejectionCode,
   type ProbeResult,
   type JobProgressStage,
+  withPictureTiming,
 } from "@editagent/domain";
 import { type MediaInspectionRepository, type MediaObjectStaging } from "./inspect-media.js";
+import { DERIVATION_VERSION } from "./derivative-plan.js";
 import { PermanentJobError } from "./job-errors.js";
 
 export class MediaRejected extends Error {
@@ -22,6 +24,14 @@ export interface MediaValidator {
     signal: AbortSignal,
     onStage?: (stage: JobProgressStage, percentage: number) => Promise<void>,
   ): Promise<ProbeResult>;
+  /**
+   * The time of the first picture that the derivatives show, and the end of the last one, on the
+   * timeline of their audio. Null when the file does not prove them.
+   */
+  measurePicture(
+    filePath: string,
+    signal: AbortSignal,
+  ): Promise<{ readonly originUs: bigint; readonly endUs: bigint } | null>;
 }
 /** Transient staging/process setup/DB failures propagate for US-129 retry. Only
  * typed media rejection is durable; cancellation never records a false verdict. */
@@ -52,9 +62,21 @@ export async function validateMediaAsset(
         throw new MediaRejected("source_identity_mismatch");
       await deps.onStage?.("validating", 10);
       const probe = await deps.validator.validate(staged.filePath, signal, deps.onStage);
+      const picture = await deps.validator.measurePicture(staged.filePath, signal);
       const at = deps.now();
       result = asset
-        .recordInspection(probe, at)
+        .recordInspection(
+          picture === null
+            ? probe
+            : withPictureTiming(probe, {
+                version: 1,
+                sourceSha256: staged.contentSha256,
+                derivation: DERIVATION_VERSION,
+                originUs: picture.originUs.toString(),
+                endUs: picture.endUs.toString(),
+              }),
+          at,
+        )
         .recordValidation(deps.validator.policySignature, null, at);
     } finally {
       await staged.release();

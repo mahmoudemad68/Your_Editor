@@ -24,6 +24,19 @@ export type InspectionFailureCode = (typeof INSPECTION_FAILURE_CODES)[number];
 export type InspectionStatus = "pending" | "completed" | "failed";
 export type FrameRateMode = "constant" | "variable" | "unknown";
 
+/**
+ * Proof of where the picture lies on the ASR timeline (US-303 audition). Proxy time zero is
+ * `originUs` there, and the last real frame ends at `endUs`. It holds only for the source bytes
+ * and the derivation it names. Times are canonical decimal microseconds (ADR-008).
+ */
+export interface PictureTimingEvidence {
+  readonly version: 1;
+  readonly sourceSha256: string;
+  readonly derivation: string;
+  readonly originUs: string;
+  readonly endUs: string;
+}
+
 export interface MediaStreamMetadata {
   readonly codecType: "video" | "audio";
   readonly codecName: string | null;
@@ -31,6 +44,8 @@ export interface MediaStreamMetadata {
   readonly height: number | null;
   readonly sampleRate: number | null;
   readonly channels: number | null;
+  /** On the first video stream only, and only when the inspection could prove it. */
+  readonly pictureTiming?: PictureTimingEvidence;
 }
 
 /** Technical metadata. This is not FFprobe's JSON document. */
@@ -403,10 +418,12 @@ function normalizeStreams(streams: readonly MediaStreamMetadata[]): MediaStreamM
   if (streams.length > 64) {
     throw new DomainError("Inspection stream list is too long.");
   }
-  return streams.map((stream) => {
+  const firstVideo = streams.findIndex(({ codecType }) => codecType === "video");
+  return streams.map((stream, index) => {
     if (stream.codecType !== "video" && stream.codecType !== "audio") {
       throw new DomainError("Inspection streams must be video or audio.");
     }
+    const timing = index === firstVideo ? pictureTimingEvidence(stream.pictureTiming) : null;
     return {
       codecType: stream.codecType,
       codecName: optionalToken(stream.codecName, "Stream codec"),
@@ -419,6 +436,47 @@ function normalizeStreams(streams: readonly MediaStreamMetadata[]): MediaStreamM
           : null,
       channels:
         stream.codecType === "audio" ? optionalCount(stream.channels, "Stream channels", 64) : null,
+      ...(timing === null ? {} : { pictureTiming: timing }),
     };
   });
+}
+
+const DECIMAL = /^(0|[1-9][0-9]{0,11})$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+
+/**
+ * Evidence that is absent, malformed or of another version proves nothing, so it is left out
+ * instead of failing: the inspection stays usable without it.
+ */
+export function pictureTimingEvidence(value: unknown): PictureTimingEvidence | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { version, sourceSha256, derivation, originUs, endUs } = value as Record<string, unknown>;
+  if (
+    version !== 1 ||
+    typeof sourceSha256 !== "string" ||
+    !DIGEST.test(sourceSha256) ||
+    typeof derivation !== "string" ||
+    !TOKEN.test(derivation) ||
+    typeof originUs !== "string" ||
+    !DECIMAL.test(originUs) ||
+    typeof endUs !== "string" ||
+    !DECIMAL.test(endUs) ||
+    BigInt(endUs) <= BigInt(originUs)
+  )
+    return null;
+  return Object.freeze({ version, sourceSha256, derivation, originUs, endUs });
+}
+
+/** Records the evidence on the first video stream. The other streams stay as they are. */
+export function withPictureTiming(
+  result: ProbeResult,
+  evidence: PictureTimingEvidence,
+): ProbeResult {
+  const first = result.streams.findIndex(({ codecType }) => codecType === "video");
+  return {
+    ...result,
+    streams: result.streams.map((stream, index) =>
+      index === first ? { ...stream, pictureTiming: evidence } : stream,
+    ),
+  };
 }

@@ -23,9 +23,15 @@ export * from "./ffmpeg-builder.js";
 export * from "./ffmpeg-executor.js";
 export * from "./ffmpeg-presets.js";
 export * from "./ffmpeg-sandbox.js";
+export * from "./picture-timing.js";
 export * from "./ffmpeg-cuts.js";
 export * from "./contact-sheet.js";
-export { planFrameDecodes, type FrameDecode, type IndexedFrame } from "./frame-decodes.js";
+export {
+  MAX_PACKET_LIST_BYTES,
+  planFrameDecodes,
+  type FrameDecode,
+  type IndexedFrame,
+} from "./frame-decodes.js";
 export * from "./audio-mix.js";
 export * from "./loudness-normalizer.js";
 export * from "./soundtrack.js";

@@ -17,7 +17,9 @@ export interface ProjectApiOptions {
  * It does not add an actor header, a user id, or a development token.
  * The composition root forwards the incoming cookie and explicit CSRF header.
  */
-export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & MediaLibraryApi {
+export function createHttpProjectApi(
+  options: ProjectApiOptions,
+): ProjectApi & Omit<MediaLibraryApi, "getSpeechSlice"> {
   const baseFetch = options.fetchImpl ?? fetch;
   const fetchImpl: typeof fetch = (input, init) => {
     const headers = new Headers(input instanceof Request ? input.headers : undefined);
@@ -47,7 +49,10 @@ export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & M
     async getMediaPreview(projectId, mediaAssetId, options) {
       try {
         const result = await client.GET("/projects/{projectId}/media/{mediaAssetId}/preview", {
-          params: { path: { projectId, mediaAssetId } },
+          params: {
+            path: { projectId, mediaAssetId },
+            ...(options?.speechAudio ? { query: { speechAudio: "true" } } : {}),
+          },
           signal: options?.signal,
         });
         if (result.response.ok && result.data !== undefined) return { ok: true, data: result.data };

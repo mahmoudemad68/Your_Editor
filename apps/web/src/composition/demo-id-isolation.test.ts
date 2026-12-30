@@ -65,6 +65,15 @@ test("project routes never forward a demo identifier to the production API", asy
   await listMedia(LIVE, request());
   await beginUpload(LIVE, declaration, request());
   assert.equal(requested.length, 2);
+  // Of the browser's query, only the known speech flag reaches the API.
+  const preview = (query: string) =>
+    getMediaPreview(LIVE, LIVE, new Request(`http://web.test/preview${query}`));
+  await preview("?speechAudio=true&key=projects/other/asr.wav");
+  await preview("?speechAudio=1");
+  assert.deepEqual(requested.splice(2), [
+    `http://api.test/projects/${LIVE}/media/${LIVE}/preview?speechAudio=true`,
+    `http://api.test/projects/${LIVE}/media/${LIVE}/preview`,
+  ]);
   assert.ok(
     requested.every((url) => url.startsWith(`http://api.test/projects/${LIVE}/`)),
     String(requested),

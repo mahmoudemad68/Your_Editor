@@ -13,6 +13,9 @@ import type {
   SilenceReviewApi,
 } from "../silence-contract";
 import type { SilenceConflictCode } from "../silence-conflict";
+import type { MediaPreview, MediaPreviewOptions } from "../media-library-contract";
+import { readSpeechSlice, type SpeechRange, type SpeechSlice } from "../speech-slice";
+import { speechFile, speechResponse } from "../speech-slice-test-fixture";
 import { ManualEditor } from "../presentation/manual-editor";
 import { PreferencesProvider } from "../presentation/preferences-provider";
 import { browserSilenceApi } from "../presentation/silence-api";
@@ -94,6 +97,29 @@ const receipt = (change: Partial<SilenceReceipt> = {}): SilenceReceipt => ({
   ...change,
 });
 
+type Preview = ApiResult<MediaPreview>;
+const PICTURE = { originUs: "0", endUs: "10000000" };
+/** The API's answer: whether the source can be heard only when that was asked for. */
+const links = (
+  call: number,
+  options: MediaPreviewOptions | undefined,
+  change: Partial<MediaPreview> = {},
+): Preview => {
+  const none = { available: false, url: null };
+  return ok({
+    expiresInSeconds: 900,
+    frameRate: null,
+    image: none,
+    proxy: { available: true, url: `https://media.test/proxy-${call}.mp4` },
+    poster: none,
+    sprite: { ...none, layout: null },
+    ...(options?.speechAudio ? { speechAudio: { available: true, picture: PICTURE } } : {}),
+    ...change,
+  });
+};
+
+const sliceOf = (range: SpeechRange) => readSpeechSlice(speechResponse(speechFile(range)), range);
+
 interface Script {
   propose?: (
     clip: string,
@@ -107,6 +133,12 @@ interface Script {
   ) => ApiResult<ConfirmedSilence> | Promise<ApiResult<ConfirmedSilence>>;
   undo?: (command: string, sha: string) => ApiResult<EditorTimeline>;
   read?: EditorApi["read"];
+  preview?: (call: number, options: MediaPreviewOptions | undefined) => Preview | Promise<Preview>;
+  speech?: (
+    range: SpeechRange,
+    call: number,
+    signal: AbortSignal | undefined,
+  ) => ApiResult<SpeechSlice> | Promise<ApiResult<SpeechSlice>>;
   role?: "owner" | "editor" | "viewer";
   language?: "en" | "ar";
 }
@@ -119,6 +151,8 @@ async function review(script: Script = {}) {
     apply: [] as SilenceConfirmation[],
     undo: [] as { command: string; sha: string }[],
     edits: 0,
+    previews: [] as { media: string; speech: boolean }[],
+    speech: [] as SpeechRange[],
   };
   let current = saved();
   const silence: SilenceReviewApi = {
@@ -171,6 +205,23 @@ async function review(script: Script = {}) {
         },
       },
       silence,
+      media: {
+        ...base.media,
+        getMediaPreview: async (_project, media, options) => {
+          calls.previews.push({ media, speech: options?.speechAudio === true });
+          return (
+            (await script.preview?.(calls.previews.length, options)) ??
+            links(calls.previews.length, options)
+          );
+        },
+        getSpeechSlice: async (_project, _media, range, options) => {
+          calls.speech.push(range);
+          return (
+            script.speech?.(range, calls.speech.length, options?.signal) ??
+            ok((await sliceOf(range))!)
+          );
+        },
+      },
     }),
   );
   const language = script.language ?? "en";
@@ -222,22 +273,162 @@ function announcements(panel: Panel) {
 const setPadding = (panel: Panel, value: string) =>
   fireEvent.change(panel.getByLabelText("Sound kept around speech"), { target: { value } });
 
-/** Replaces the media playback that the test DOM does not have. */
-async function withPlayback(run: (count: { plays: number; pauses: number }) => Promise<void>) {
-  const prototype = window.HTMLMediaElement.prototype as HTMLMediaElement;
-  const original = { play: prototype.play, pause: prototype.pause };
-  const count = { plays: 0, pauses: 0 };
-  prototype.play = async () => void count.plays++;
-  prototype.pause = () => void count.pauses++;
+interface Playback {
+  /** Every play and pause of a media element, in order: "play AUDIO", "pause VIDEO". */
+  log: string[];
+  /** Set to make the browser refuse sound until the user acts. */
+  blocked: boolean;
+  /** The files that a player can still open. */
+  files: Map<string, Blob>;
+  /** Cleared for a browser that does not say which frames it shows. */
+  reports: boolean;
+}
+/** Who asked for the next frame of the picture. */
+const frames = new Map<number, VideoFrameRequestCallback>();
+let presented = 0;
+/** The time that the player sees. It goes on only when the media do, however slow the test is. */
+let now = 0;
+
+/** Replaces the media playback that the test DOM does not have. Nothing is loaded until `load`. */
+async function withPlayback(run: (playback: Playback) => Promise<void>) {
+  const prototype = window.HTMLMediaElement.prototype as unknown as HTMLMediaElement;
+  const names = [
+    ...(["play", "pause", "paused", "readyState", "duration", "seeking", "ended"] as const),
+    ...(["requestVideoFrameCallback", "cancelVideoFrameCallback"] as const),
+  ];
+  const original = names.map((name) => Object.getOwnPropertyDescriptor(prototype, name));
+  const playback: Playback = { log: [], blocked: false, files: new Map(), reports: true };
+  frames.clear();
+  let asked = 0;
+  const { createObjectURL, revokeObjectURL } = URL;
+  const clock = Object.getOwnPropertyDescriptor(performance, "now");
+  Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+  let created = 0;
+  URL.createObjectURL = (file) => {
+    const url = `blob:test/${++created}`;
+    playback.files.set(url, file as Blob);
+    return url;
+  };
+  URL.revokeObjectURL = (url) => void playback.files.delete(url);
+  const playing = new WeakSet<object>();
+  const value = (get: (this: HTMLMediaElement) => unknown) => ({ get, configurable: true });
+  Object.defineProperties(prototype, {
+    play: {
+      configurable: true,
+      async value(this: HTMLMediaElement) {
+        playback.log.push(`play ${this.tagName}`);
+        if (playback.blocked && this.tagName === "AUDIO")
+          throw Object.assign(new Error("blocked"), { name: "NotAllowedError" });
+        playing.add(this);
+      },
+    },
+    pause: {
+      configurable: true,
+      value(this: HTMLMediaElement) {
+        if (playing.delete(this)) playback.log.push(`pause ${this.tagName}`);
+      },
+    },
+    paused: value(function () {
+      return !playing.has(this);
+    }),
+    readyState: value(function () {
+      return this.dataset["loaded"] === this.src ? 4 : 0;
+    }),
+    duration: value(function () {
+      return this.tagName === "AUDIO" ? (playback.files.get(this.src)!.size - 44) / 32_000 : 10;
+    }),
+    seeking: value(() => false),
+    ended: value(function () {
+      return this.dataset["ended"] === this.src;
+    }),
+    requestVideoFrameCallback: value(() =>
+      playback.reports
+        ? (callback: VideoFrameRequestCallback) => (frames.set(++asked, callback), asked)
+        : undefined,
+    ),
+    cancelVideoFrameCallback: value(() => (handle: number) => void frames.delete(handle)),
+  });
   try {
-    await run(count);
+    await run(playback);
   } finally {
     cleanup();
-    Object.assign(prototype, original);
+    assert.equal(playback.files.size, 0, "every file is given back");
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    if (clock) Object.defineProperty(performance, "now", clock);
+    else Reflect.deleteProperty(performance, "now");
+    names.forEach((name, index) => {
+      if (original[index]) Object.defineProperty(prototype, name, original[index]);
+      else Reflect.deleteProperty(prototype, name);
+    });
   }
 }
-const loaded = (video: HTMLElement) =>
-  fireEvent(video, new window.Event("loadedmetadata") as unknown as Event);
+const picture = (name = "Source preview") =>
+  screen.findByLabelText(name) as unknown as Promise<HTMLVideoElement>;
+const sound = () => document.querySelector("audio")!;
+/** Waits for the file of a cut. */
+const speech = async () => {
+  await waitFor(() => assert.match(sound()?.src ?? "", /^blob:/));
+  return sound();
+};
+/** The sound reaches its own end. */
+const finishSound = () =>
+  act(async () => {
+    sound().currentTime = sound().duration;
+    sound().dataset["ended"] = sound().src;
+    sound().dispatchEvent(new window.Event("ended") as unknown as Event);
+  });
+/** Lets one element, or both, finish loading its current link, and the picture move if it plays. */
+async function load(...elements: HTMLMediaElement[]) {
+  await act(async () => {
+    for (const element of elements) {
+      element.dataset["loaded"] = element.src;
+      element.dispatchEvent(new window.Event("loadedmetadata") as unknown as Event);
+    }
+  });
+  const video = document.querySelector("video");
+  // The frame on which the picture was placed.
+  if (video?.paused && video.readyState) await act(async () => showsFrame(video));
+  await pictureMoves();
+}
+/** The sound of a cut waits for this: the picture shows a new frame, and then one more. */
+const pictureMoves = async () => {
+  const video = document.querySelector("video");
+  if (!video || video.paused || !sound()?.src) return;
+  await act(async () => {
+    showsFrame(video);
+    now += 45;
+    video.currentTime += 0.045;
+    showsFrame(video);
+  });
+  // The picture waits in turn until the sound is really heard.
+  if (sound().paused) return;
+  await act(async () => {
+    // It starts behind the picture, and then they go on together.
+    const step = sound().currentTime ? 0.045 : 0.02;
+    now += 20;
+    sound().currentTime += step;
+    sound().dispatchEvent(new window.Event("timeupdate") as unknown as Event);
+  });
+};
+function showsFrame({ currentTime }: HTMLVideoElement) {
+  const callbacks = [...frames.values()];
+  frames.clear();
+  for (const callback of callbacks)
+    callback(0, {
+      mediaTime: Math.floor(currentTime * 30 + 0.001) / 30,
+      presentedFrames: ++presented,
+    } as VideoFrameCallbackMetadata);
+}
+/** Where the picture is, without that first move. */
+const place = async () => Math.floor((await picture()).currentTime * 10) / 10;
+const time = () => document.querySelector("[data-current-time]")?.textContent;
+const playheadAt = () =>
+  document.querySelector<HTMLElement>(".will-change-transform:has(> .bg-timeline-playhead)")!.style
+    .transform;
+const playing = (log: readonly string[]) =>
+  ["AUDIO", "VIDEO"].filter(
+    (tag) => log.filter((entry) => entry.endsWith(tag)).at(-1) === `play ${tag}`,
+  );
 
 test("a proposal lists every cut, and nothing is saved by opening, choosing or cancelling", async () => {
   const { calls, panel } = await review();
@@ -605,82 +796,532 @@ test("lost access clears the project content", async () => {
   assert.equal(document.querySelector("[data-timeline-sha256]"), null);
 });
 
-test("preview loads the source, plays exactly the cut and stops at its end", () =>
-  withPlayback(async (count) => {
-    const { panel } = await review();
+const WORDS = {
+  en: {
+    preview: "Preview cut 2",
+    stop: "Stop the preview of cut 2",
+    retry: "Retry cut 2",
+    video: "Source preview",
+    pause: "Pause",
+    label: "Source speech · mono · before edits",
+    loading: "Loading the source speech…",
+    blocked: /browser blocked the sound/,
+    unavailable: /source speech of this video is not available/,
+    unverified: /timing of this video's preview is not checked yet/,
+    uncovered: /picture of this video does not cover this whole cut/,
+    noFrames: /does not report when it shows a picture.*then Retry/,
+  },
+  ar: {
+    preview: "معاينة الجزء 2",
+    stop: "إيقاف معاينة الجزء 2",
+    retry: "إعادة المحاولة للجزء 2",
+    video: "معاينة المصدر",
+    pause: "إيقاف مؤقت",
+    label: "كلام المصدر · أحادي · قبل التعديل",
+    loading: "جارٍ تحميل كلام المصدر…",
+    blocked: /منع المتصفح الصوت/,
+    unavailable: /كلام المصدر لهذا الفيديو غير متاح/,
+    unverified: /لم يُتحقَّق بعد من توقيت معاينة هذا الفيديو/,
+    uncovered: /لا تغطي صورة هذا الفيديو هذا الجزء كاملًا/,
+    noFrames: /لا يبلّغ هذا المتصفح عن وقت عرض الصورة.*إعادة المحاولة/,
+  },
+} as const;
+const stageLabel = () => document.querySelector("[data-preview-label]")?.textContent;
+
+for (const language of ["en", "ar"] as const) {
+  const words = WORDS[language];
+
+  test(`a cut plays the source picture with its speech and stops at its end (${language})`, () =>
+    withPlayback(async ({ log, files }) => {
+      const { calls, panel } = await review({ language });
+      const row = await panel.findByRole("button", { name: words.preview });
+      assert.deepEqual(
+        calls.previews.filter(({ speech }) => speech),
+        [],
+        "asked on review only",
+      );
+      assert.deepEqual(calls.speech, []);
+      assert.ok(!sound());
+      row.focus();
+      fireEvent.click(row);
+      assert.equal(row.getAttribute("aria-label"), words.stop);
+      assert.equal(
+        document.getElementById(row.getAttribute("aria-describedby")!)!.textContent,
+        words.loading,
+      );
+      const video = await picture(words.video);
+      assert.deepEqual(calls.previews.at(-1), { media: LIVE_MEDIA, speech: true });
+      const { size, type } = files.get((await speech()).src)!;
+      assert.deepEqual([size, type], [44 + 16_000, "audio/wav"], "half a second and no more");
+      assert.deepEqual(calls.speech, [{ startUs: "5000000", endUs: "5500000" }]);
+      await load(video);
+      assert.deepEqual(log, [], "the picture waits for the sound");
+      await load(sound());
+      assert.deepEqual([video.currentTime, sound().currentTime], [5.045, 0.02]);
+      assert.deepEqual(
+        log,
+        ["play VIDEO", "play AUDIO", "pause VIDEO", "play VIDEO"],
+        "the sound waits for the picture, and the picture for the device of the sound",
+      );
+      assert.deepEqual([video.muted, sound().muted], [true, false]);
+      assert.equal(stageLabel(), words.label);
+      assert.ok(panel.getByText(words.label));
+      assert.ok(screen.getByRole("button", { name: words.pause }));
+      assert.ok(document.activeElement === row);
+
+      const [playhead, written] = [playheadAt(), time()];
+      await pictureMoves();
+      assert.notEqual(playheadAt(), playhead, "the playhead goes on with the sound");
+      assert.equal(time(), written, "the written time is drawn when the cut is over");
+      await finishSound();
+      // The end of the sound put the picture on its last frame.
+      await act(async () => showsFrame(video));
+      await panel.findByRole("button", { name: words.preview });
+      assert.equal(time(), "00:00:05:15");
+      assert.deepEqual(playing(log), []);
+      assert.ok(document.activeElement === row, "focus stays on the control");
+      // A browser that is late with its own state starts the picture again.
+      await video.play();
+      fireEvent.play(video);
+      assert.deepEqual(playing(log), []);
+      assert.equal(panel.queryByRole("alert"), null);
+      assert.equal(row.closest("[dir]")!.getAttribute("dir"), language === "ar" ? "rtl" : "ltr");
+    }));
+
+  test(`blocked sound is said and played by the same control (${language})`, () =>
+    withPlayback(async (playback) => {
+      const { calls, panel } = await review({ language });
+      const row = await panel.findByRole("button", { name: words.preview });
+      row.focus();
+      playback.blocked = true;
+      fireEvent.click(row);
+      await load(await picture(words.video), await speech());
+      assert.match((await panel.findByRole("alert")).textContent!, words.blocked);
+      assert.equal(playback.log.at(-1), "pause VIDEO", "the picture does not go on alone");
+      assert.equal(row.getAttribute("aria-label"), words.retry);
+      assert.ok(document.activeElement === row);
+
+      playback.blocked = false;
+      playback.log.length = 0;
+      const requests = calls.previews.length;
+      fireEvent.click(row);
+      assert.deepEqual(
+        playback.log.slice(0, 3),
+        ["play AUDIO", "pause AUDIO", "play VIDEO"],
+        "both are asked inside the action, and the sound then waits for the picture",
+      );
+      await pictureMoves();
+      assert.deepEqual(playing(playback.log), ["AUDIO", "VIDEO"]);
+      await waitFor(() => assert.equal(row.getAttribute("aria-label"), words.stop));
+      assert.equal(panel.queryByRole("alert"), null);
+      assert.equal(calls.previews.length, requests);
+      assert.ok(document.activeElement === row);
+    }));
+
+  test(`a browser that does not report frames is told so, and can retry (${language})`, () =>
+    withPlayback(async (playback) => {
+      playback.reports = false;
+      const { panel } = await review({ language });
+      const row = await panel.findByRole("button", { name: words.preview });
+      row.focus();
+      fireEvent.click(row);
+      await load(await picture(words.video));
+      assert.match((await panel.findByRole("alert")).textContent!, words.noFrames);
+      assert.match(document.querySelector("[data-audition-status]")!.textContent!, words.noFrames);
+      assert.deepEqual(playback.log, [], "never heard without the picture");
+      assert.equal(playback.files.size, 0, "its sound is given back");
+      assert.equal(row.getAttribute("aria-label"), words.retry);
+      assert.ok(document.activeElement === row);
+
+      // Another browser would report them. Here the same one does.
+      playback.reports = true;
+      fireEvent.click(row);
+      await load(await picture(words.video), await speech());
+      assert.deepEqual(playing(playback.log), ["AUDIO", "VIDEO"]);
+      assert.equal(panel.queryByRole("alert"), null);
+      assert.ok(document.activeElement === row);
+    }));
+
+  for (const [state, answer, text, again] of [
+    ["missing", { available: false, picture: null }, words.unavailable, true],
+    ["not proven to fit its picture", { available: true, picture: null }, words.unverified, true],
+    [
+      "longer than its picture",
+      { available: true, picture: { ...PICTURE, endUs: "5499999" } },
+      words.uncovered,
+      false,
+    ],
+    [
+      "earlier than its picture",
+      { available: true, picture: { ...PICTURE, originUs: "5000001" } },
+      words.uncovered,
+      false,
+    ],
+  ] as const)
+    test(`source speech that is ${state} is said, never played as silence (${language})`, () =>
+      withPlayback(async ({ log }) => {
+        let refused = true;
+        const { calls, panel } = await review({
+          language,
+          preview: (call, options) =>
+            links(call, options, refused && options?.speechAudio ? { speechAudio: answer } : {}),
+        });
+        const row = await panel.findByRole("button", { name: words.preview });
+        row.focus();
+        fireEvent.click(row);
+        assert.match((await panel.findByRole("alert")).textContent!, text);
+        await load(await picture(words.video));
+        assert.deepEqual([log, calls.speech], [[], []]);
+        assert.equal(row.getAttribute("aria-label"), again ? words.retry : words.preview);
+        assert.match(document.querySelector("[data-audition-status]")!.textContent!, text);
+        assert.ok(document.activeElement === row);
+        if (!again) return;
+
+        // Another inspection can prove it later. The links of the first answer are not old yet.
+        refused = false;
+        fireEvent.click(row);
+        await load(await picture(words.video), await speech());
+        assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+        assert.ok(document.activeElement === row);
+      }));
+}
+
+test("a source whose picture starts later is shown at the source time of its speech", () =>
+  withPlayback(async ({ log }) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const { calls, panel } = await review({
+      preview: (call, options) =>
+        links(
+          call,
+          options,
+          options?.speechAudio
+            ? { speechAudio: { available: true, picture: { ...PICTURE, originUs: "500000" } } }
+            : {},
+        ),
+      speech: async (range) => {
+        await arrived;
+        const data = await sliceOf(range);
+        assert.ok(data);
+        return { ok: true, data };
+      },
+    });
     fireEvent.click(await panel.findByRole("button", { name: "Preview cut 2" }));
-    const video = (await screen.findByLabelText("Source preview")) as HTMLVideoElement;
-    assert.equal(count.plays, 0, "playback waits for the source");
-    loaded(video);
-    assert.equal(video.currentTime, 5);
-    await waitFor(() => assert.equal(count.plays, 1));
-    video.currentTime = 5.4;
-    await waitFor(() =>
-      assert.equal(document.querySelector("[data-current-time]")?.textContent, "00:00:05:12"),
-    );
-    assert.ok(screen.getByRole("button", { name: "Pause" }));
-    assert.ok(panel.getByRole("button", { name: "Stop the preview of cut 2" }));
-    assert.equal(panel.getAllByRole("button", { name: /^Preview cut/ }).length, 2);
-    video.currentTime = 5.52;
-    await screen.findByRole("button", { name: "Play" });
-    assert.ok(count.pauses > 0);
-    assert.equal(document.querySelector("[data-current-time]")?.textContent, "00:00:05:15");
-    await panel.findByRole("button", { name: "Preview cut 2" });
-    assert.equal(panel.queryByRole("button", { name: /^Stop/ }), null);
+    await load(await picture());
+    assert.equal(await place(), 4.5, "also while the sound is loading");
+    arrive();
+    await load(await speech());
+    assert.deepEqual(calls.speech, [{ startUs: "5000000", endUs: "5500000" }]);
+    assert.deepEqual([await place(), sound().currentTime], [4.5, 0.02]);
+    // The event for the metadata can come after the cut has used them.
+    await load(await picture());
+    assert.equal(await place(), 4.5);
+    assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+    assert.equal(time(), "00:00:05:00");
   }));
 
-test("a playing cut is stopped from its own row, and only one row plays", () =>
-  withPlayback(async (count) => {
-    const { panel } = await review();
+test("a cut that is longer than one answer is refused without a request", () =>
+  withPlayback(async () => {
+    const long = { startUs: "0", endUs: "300000001" };
+    const { calls, panel } = await review({
+      read: async () => ok(saved("a", [{ ...whole, outPoint: "400000000" }])),
+      propose: (clip, paddingUs) =>
+        ok(
+          proposalFor(clip, paddingUs, {
+            cuts: [{ ...CUTS[0]!, timeline: long, source: long, silence: long }],
+          }),
+        ),
+    });
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    const requests = calls.previews.length;
+    fireEvent.click(row);
+    assert.match((await panel.findByRole("alert")).textContent!, /longer than 5 minutes/);
+    assert.deepEqual([calls.previews.length, calls.speech], [requests, []]);
+  }));
+
+for (const [state, leave] of [
+  [
+    "is hidden",
+    () => {
+      const before = document.visibilityState;
+      Object.assign(document, { visibilityState: "hidden" });
+      document.dispatchEvent(new window.Event("visibilitychange") as unknown as Event);
+      Object.assign(document, { visibilityState: before });
+    },
+  ],
+  ["is left", () => void window.dispatchEvent(new window.Event("pagehide") as unknown as Event)],
+] as const)
+  test(`a cut stops when the page ${state}, and plays again only on request`, () =>
+    withPlayback(async ({ log, files }) => {
+      const signals: (AbortSignal | undefined)[] = [];
+      let answer!: () => void;
+      const { panel } = await review({
+        speech: (range, call, signal) => {
+          signals.push(signal);
+          return call === 1
+            ? new Promise((resolve) => {
+                answer = () => void sliceOf(range).then((slice) => resolve(ok(slice!)));
+              })
+            : sliceOf(range).then((slice) => ok(slice!));
+        },
+      });
+      const row = await panel.findByRole("button", { name: "Preview cut 1" });
+      // While its sound is on the way.
+      fireEvent.click(row);
+      await waitFor(() => assert.equal(signals.length, 1));
+      act(leave);
+      assert.equal(signals[0]?.aborted, true);
+      assert.equal(row.textContent, "Preview");
+      await act(async () => answer());
+      assert.deepEqual([files.size, log], [0, []]);
+      // While it plays.
+      fireEvent.click(row);
+      await load(await picture(), await speech());
+      assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+      act(leave);
+      assert.deepEqual(playing(log), []);
+      assert.equal(files.size, 0);
+      assert.equal(row.textContent, "Preview");
+      log.length = 0;
+      await act(async () => undefined);
+      assert.deepEqual(log, []);
+      fireEvent.click(row);
+      await load(await picture(), await speech());
+      assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+    }));
+
+test("a playing cut is stopped from its own row, and only one cut plays", () =>
+  withPlayback(async ({ log }) => {
+    const { calls, panel } = await review();
     const row = await panel.findByRole("button", { name: "Preview cut 1" });
     row.focus();
     fireEvent.click(row);
-    // Stopping while the source still loads must not start it later.
-    fireEvent.click(await panel.findByRole("button", { name: "Stop the preview of cut 1" }));
-    const video = (await screen.findByLabelText("Source preview")) as HTMLVideoElement;
-    loaded(video);
-    assert.equal(row.textContent, "Preview");
-    assert.equal(count.plays, 0);
-
-    Object.defineProperty(video, "readyState", { value: 4 });
+    // Stopping while the links or the media still load must not start it later.
+    fireEvent.click(panel.getByRole("button", { name: "Stop the preview of cut 1" }));
+    await act(async () => undefined);
+    assert.ok(!sound());
     fireEvent.click(row);
-    await waitFor(() => assert.equal(count.plays, 1));
+    const video = await picture();
+    fireEvent.click(row);
+    await load(video);
+    assert.equal(sound().getAttribute("src"), null);
+    assert.equal(row.textContent, "Preview");
+    assert.deepEqual(log, []);
+
+    const requests = calls.previews.length;
+    const start = async () => {
+      fireEvent.click(row);
+      await load(await picture(), await speech());
+      assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+    };
+    await start();
+    const element = sound(),
+      first = element.src;
     assert.equal(row.textContent, "Stop");
     fireEvent.click(panel.getByRole("button", { name: "Preview cut 2" }));
+    assert.deepEqual(playing(log), [], "the first cut is over at once");
     assert.ok(await panel.findByRole("button", { name: "Stop the preview of cut 2" }));
     assert.equal(row.textContent, "Preview");
-    fireEvent.click(row);
+    await load(await picture(), await speech());
+    assert.equal(await place(), 5);
+    assert.ok(sound() === element && sound().src !== first, "one element, a file for each cut");
+    assert.equal(calls.previews.length, requests, "the links are used until they are old");
+    assert.equal(calls.speech.at(-1)?.startUs, "5000000", "the speech is authorized each time");
 
-    const paused = count.pauses;
+    await start();
     fireEvent.click(row);
-    await screen.findByRole("button", { name: "Play" });
-    assert.ok(count.pauses > paused);
+    assert.deepEqual(playing(log), [], "stopped at once");
     assert.equal(row.textContent, "Preview");
-    assert.equal(document.activeElement, row, "focus stays on the control");
+    assert.ok(document.activeElement === row, "focus stays on the control");
 
     // The player's own controls end the preview too.
-    fireEvent.click(row);
-    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
-    await waitFor(() => assert.equal(row.textContent, "Preview"));
+    for (const [control, expected] of [
+      ["Pause", "00:00:02:00"],
+      ["Next frame", "00:00:02:01"],
+    ] as const) {
+      await start();
+      await screen.findByRole("button", { name: "Pause" });
+      fireEvent.click(screen.getByRole("button", { name: control }));
+      assert.deepEqual(playing(log), []);
+      assert.equal(row.textContent, "Preview");
+      assert.equal(time(), expected);
+    }
 
     // Another proposal takes the row away, and with it the only stop control in the panel.
-    fireEvent.click(row);
+    await start();
     await screen.findByRole("button", { name: "Pause" });
     setPadding(panel, "250000");
     await screen.findByRole("button", { name: "Play" });
+    assert.deepEqual(playing(log), []);
     await panel.findByRole("button", { name: "Preview cut 1" });
   }));
 
+test("rapid presses on two cuts play only the last one", () =>
+  withPlayback(async ({ log }) => {
+    const answers: ((preview: Preview) => void)[] = [];
+    const signals: (AbortSignal | undefined)[] = [];
+    const { calls, panel } = await review({
+      preview: (call, options) =>
+        options?.speechAudio
+          ? new Promise((resolve) => {
+              signals.push(options.signal);
+              answers.push(() => resolve(links(call, options)));
+            })
+          : links(call, options),
+    });
+    fireEvent.click(await panel.findByRole("button", { name: "Preview cut 1" }));
+    fireEvent.click(panel.getByRole("button", { name: "Preview cut 3" }));
+    assert.deepEqual(
+      signals.map((signal) => signal?.aborted),
+      [true, false],
+    );
+    // The older answer comes last.
+    await act(async () => answers[1]!(undefined as never));
+    await act(async () => answers[0]!(undefined as never));
+    await load(await picture(), await speech());
+    assert.equal(await place(), 8);
+    assert.deepEqual(calls.speech, [{ startUs: "8000000", endUs: "8250000" }]);
+    assert.deepEqual(log.slice(0, 2), ["play VIDEO", "play AUDIO"]);
+    assert.ok(panel.getByRole("button", { name: "Stop the preview of cut 3" }));
+  }));
+
+test("a cut that does not match its source is refused without a request", () =>
+  withPlayback(async ({ log }) => {
+    const { calls, panel } = await review({
+      propose: (clip, paddingUs) =>
+        ok(
+          proposalFor(clip, paddingUs, {
+            cuts: [{ ...CUTS[0]!, source: { startUs: "2000000", endUs: "5000000" } }],
+          }),
+        ),
+    });
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    const requests = calls.previews.length;
+    fireEvent.click(row);
+    assert.match(
+      (await panel.findByRole("alert")).textContent!,
+      /does not match one part of its source/,
+    );
+    assert.equal(calls.previews.length, requests);
+    assert.ok(!sound());
+    assert.deepEqual(log, []);
+  }));
+
+test("a link that fails while it plays is reported, and Retry asks for new links", () =>
+  withPlayback(async ({ log }) => {
+    const { calls, panel } = await review();
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    fireEvent.click(row);
+    await load(await picture(), await speech());
+    assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+    const requests = calls.previews.length;
+    act(() => void sound().dispatchEvent(new window.Event("error") as unknown as Event));
+    assert.deepEqual(playing(log), []);
+    assert.match((await panel.findByRole("alert")).textContent!, /preview could not be loaded/);
+    assert.ok(screen.getByText("The preview link expired or failed. Load it again."));
+    assert.equal(row.textContent, "Retry");
+    fireEvent.click(row);
+    await load(await picture(), await speech());
+    assert.equal(calls.previews.length, requests + 1);
+    assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+  }));
+
+test("links that are about to expire are authorized again before the next cut", (t) =>
+  withPlayback(async () => {
+    const { calls, panel } = await review();
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    fireEvent.click(row);
+    await load(await picture(), await speech());
+    fireEvent.click(row);
+    const requests = calls.previews.length;
+    const before = (await picture()).src;
+    const now = Date.now();
+    t.mock.method(Date, "now", () => now + 800_000);
+    fireEvent.click(row);
+    await speech();
+    assert.notEqual((await picture()).src, before);
+    assert.equal(calls.previews.length, requests + 1);
+  }));
+
+test("mute silences the source speech and says so", () =>
+  withPlayback(async () => {
+    const { panel } = await review();
+    fireEvent.click(await panel.findByRole("button", { name: "Preview cut 1" }));
+    await load(await picture(), await speech());
+    fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+    assert.equal(sound().muted, true);
+    assert.ok(screen.getByText("The preview is muted, so this cut makes no sound."));
+    fireEvent.click(screen.getByRole("button", { name: "Unmute" }));
+    assert.equal(sound().muted, false);
+    fireEvent.change(screen.getByLabelText("Volume"), { target: { value: "30" } });
+    assert.equal(sound().volume, 0.3);
+  }));
+
+test("leaving the editor stops the sound", () =>
+  withPlayback(async ({ log }) => {
+    const { panel } = await review();
+    fireEvent.click(await panel.findByRole("button", { name: "Preview cut 1" }));
+    await load(await picture(), await speech());
+    assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+    cleanup();
+    assert.deepEqual(playing(log), []);
+  }));
+
+test("the ordinary source preview loads and plays without asking for the speech", () =>
+  withPlayback(async ({ log }) => {
+    const { calls } = await review();
+    fireEvent.click(screen.getByRole("radio", { name: "Source" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load source preview" }));
+    const video = await picture();
+    await load(video);
+    assert.equal(stageLabel(), "Source");
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => assert.deepEqual(log, ["play VIDEO"]));
+    assert.equal(video.muted, false);
+    assert.equal(sound().getAttribute("src"), null);
+    assert.deepEqual(calls.speech, []);
+    video.currentTime = 1;
+    await waitFor(() => assert.equal(time(), "00:00:01:00"));
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    await waitFor(() => assert.deepEqual(playing(log), []));
+    assert.ok(calls.previews.every(({ speech }) => !speech));
+  }));
+
 test("a source that cannot be loaded is reported in the panel", async () => {
-  const { panel, workspace } = await review();
-  workspace.media.getMediaPreview = (async () => ({
-    ok: false,
-    status: 500,
-    message: "",
-  })) as never;
+  const { panel } = await review({
+    preview: () => ({ ok: false, status: 500, message: "" }),
+  });
   fireEvent.click(await panel.findByRole("button", { name: "Preview cut 1" }));
   assert.match((await panel.findByRole("alert")).textContent!, /preview could not be loaded/);
+  assert.ok(panel.getByRole("button", { name: "Retry cut 1" }));
 });
+
+test("speech that cannot be loaded is reported, and Retry asks for everything again", () =>
+  withPlayback(async ({ log }) => {
+    const statuses = [500, 404];
+    const { calls, panel } = await review({
+      speech: async (range) => {
+        const status = statuses.shift();
+        return status === undefined
+          ? ok((await sliceOf(range))!)
+          : { ok: false, status, message: "PROJECT_SERVICE_UNAVAILABLE" };
+      },
+    });
+    const row = await panel.findByRole("button", { name: "Preview cut 1" });
+    fireEvent.click(row);
+    assert.match((await panel.findByRole("alert")).textContent!, /preview could not be loaded/);
+    assert.ok(screen.getByText("The Project service is unavailable."));
+    const requests = calls.previews.length;
+    fireEvent.click(row);
+    await waitFor(() =>
+      assert.match(panel.getByRole("alert").textContent!, /source speech of this video is not/),
+    );
+    assert.equal(calls.previews.length, requests + 1);
+    assert.deepEqual(log, []);
+    fireEvent.click(row);
+    await load(await picture(), await speech());
+    assert.deepEqual(playing(log), ["AUDIO", "VIDEO"]);
+  }));
 
 test("focus stays in the panel when a save removes the button that started it", async () => {
   const { panel } = await review();

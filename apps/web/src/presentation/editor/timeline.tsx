@@ -162,7 +162,7 @@ function Playhead({ clock, span }: { clock: PreviewClock; span: bigint }) {
       if (ref.current) ref.current.style.transform = `translateX(${percent(clock.get(), span)}%)`;
     };
     update();
-    return clock.subscribe(update);
+    return clock.onMove(update);
   }, [clock, span]);
   return (
     <div
@@ -584,7 +584,7 @@ export function Timeline({
   // Keep the playhead in view while playing or stepping, without re-rendering the timeline.
   useEffect(
     () =>
-      clock.subscribe(() => {
+      clock.onMove(() => {
         const node = viewport.current;
         if (!node || zoom === 1) return;
         const inner = node.scrollWidth;

@@ -140,6 +140,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/projects/{projectId}/media/{mediaAssetId}/speech": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read the extracted speech of one source time range, after Project authorization.
+     * @description A complete 16 kHz mono 16-bit WAV file with the samples in [startUs, endUs) and no others.
+     */
+    get: operations["MediaController_speech"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/projects/{projectId}/media/{mediaAssetId}": {
     parameters: {
       query?: never;
@@ -1209,7 +1229,20 @@ export interface components {
       url: string | null;
       layout: components["schemas"]["SpriteLayoutDto"] | null;
     };
+    PictureTimingDto: {
+      /** @description Source time of the proxy's time zero. Integer microseconds, decimal string. */
+      originUs: string;
+      /** @description Source time where the last picture ends. Integer microseconds, decimal string. */
+      endUs: string;
+    };
+    SpeechAudioDto: {
+      /** @description False when the source has no speech file or it is missing. */
+      available: boolean;
+      /** @description Where the proxy's picture lies on the timeline of the speech. Null when no inspection proved it for these files, so the two must not be played together. */
+      picture: components["schemas"]["PictureTimingDto"] | null;
+    };
     MediaPreviewResponseDto: {
+      /** @description Lifetime of every URL in this answer. */
       expiresInSeconds: number;
       /** @description Frame rate of the original. Null when it is variable or unknown. */
       frameRate: components["schemas"]["SourceFrameRateDto"] | null;
@@ -1218,6 +1251,8 @@ export interface components {
       proxy: components["schemas"]["PreviewAssetDto"];
       poster: components["schemas"]["PreviewAssetDto"];
       sprite: components["schemas"]["SpritePreviewDto"];
+      /** @description Whether the unedited source can be heard next to its proxy. Present only with speechAudio=true. The speech resource has the sound itself. */
+      speechAudio?: components["schemas"]["SpeechAudioDto"];
     };
     MediaStreamDto: {
       /** @enum {string} */
@@ -2247,7 +2282,10 @@ export interface operations {
   };
   MediaController_preview: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Also tell whether the extracted speech of the source can be heard. */
+        speechAudio?: "true";
+      };
       header?: never;
       path: {
         projectId: string;
@@ -2265,7 +2303,7 @@ export interface operations {
           "application/json": components["schemas"]["MediaPreviewResponseDto"];
         };
       };
-      /** @description The Project id or MediaAsset id is not a UUIDv7. */
+      /** @description The Project id or MediaAsset id is not a UUIDv7, or speechAudio is not true. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -2281,6 +2319,68 @@ export interface operations {
       };
       /** @description The MediaAsset is not visible to the caller. */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  MediaController_speech: {
+    parameters: {
+      query: {
+        /** @description Source time in integer microseconds, at most 300000000 after startUs. */
+        endUs: unknown;
+        /** @description Source time in integer microseconds. */
+        startUs: unknown;
+      };
+      header?: never;
+      path: {
+        projectId: string;
+        mediaAssetId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "audio/wav": string;
+        };
+      };
+      /** @description The Project id or MediaAsset id is not a UUIDv7, or the range is not valid. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Sign in is required. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The MediaAsset is not visible to the caller, or has no speech for the range. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description More than 60 ranges in a minute or 3 at once by the user, or 8 at once by everybody. Retry-After has the seconds. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Object storage is unavailable. */
+      502: {
         headers: {
           [name: string]: unknown;
         };

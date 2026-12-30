@@ -25,12 +25,16 @@ const REVIEWED = new Set([
   "FFPROBE_SHOW_ENTRIES",
   "FfmpegError",
   "ASSET_FRAME_BYTES",
+  "MAX_PACKET_LIST_BYTES",
   "DEFAULT_AUDIO_ANALYSIS_CONFIG",
   "buildDerivativePreset",
   "buildSandboxDecodeArgs",
+  "buildSandboxFirstFrameArgs",
   "buildSandboxFrameArgs",
+  "buildSandboxPacketTimesArgs",
   "mapFfprobeDocument",
   "mediaCorePackageName",
+  "readPictureTiming",
 ]);
 /** The worker process itself asks for the version here, outside any job, so no job group exists. */
 const OUTSIDE_JOBS = { "workers/media-worker/src/consume-analysis.ts": "ffmpegVersion" };

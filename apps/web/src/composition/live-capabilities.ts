@@ -115,7 +115,11 @@ const PROJECT_IDS: IdentifierPositions<ProjectApi> = {
   completeUpload: [0],
   getMediaDetails: [0, 1],
 };
-const MEDIA_IDS: IdentifierPositions<MediaLibraryApi> = { listMedia: [0], getMediaPreview: [0, 1] };
+const MEDIA_IDS: IdentifierPositions<MediaLibraryApi> = {
+  listMedia: [0],
+  getMediaPreview: [0, 1],
+  getSpeechSlice: [0, 1],
+};
 const EDITOR_IDS: IdentifierPositions<EditorApi> = {
   create: [0, 1],
   read: [0, 1],

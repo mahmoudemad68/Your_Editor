@@ -106,7 +106,11 @@ function liveWorkspace(
     listProjects:
       options.listProjects ?? ok([{ id: PROJECT, name: "Launch interview", role: "owner" }]),
   } as unknown as ProjectApi;
-  const media: MediaLibraryApi = { listMedia: ok([]), getMediaPreview: ok({}) };
+  const media: MediaLibraryApi = {
+    listMedia: ok([]),
+    getMediaPreview: ok({}),
+    getSpeechSlice: ok({}),
+  };
   const jobs: MediaJobApi = {
     snapshot: async () => null,
     retry: async () => {

@@ -53,6 +53,7 @@ function recordingTransports() {
   const media: MediaLibraryApi = {
     listMedia: ok("listMedia", []),
     getMediaPreview: ok("getMediaPreview", {}),
+    getSpeechSlice: ok("getSpeechSlice", {}),
   };
   const editor: EditorApi = {
     create: ok("editor.create", timeline),
@@ -241,6 +242,10 @@ test("demo identifiers are refused by every live port without a request", async 
   );
   assert.deepEqual(await live.media.listMedia(demoProject), refused);
   assert.deepEqual(await live.media.getMediaPreview(PROJECT, "DEMO_media_1"), refused);
+  assert.deepEqual(
+    await live.media.getSpeechSlice(PROJECT, "DEMO_media_1", { startUs: "0", endUs: "1000" }),
+    refused,
+  );
   assert.deepEqual(await live.editor.create(PROJECT, "demo_media_x_1", signal()), refused);
   assert.deepEqual(await live.editor.read(demoProject, demoTimeline, signal()), refused);
   assert.deepEqual(

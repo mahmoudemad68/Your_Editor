@@ -8,7 +8,8 @@ test("library BFF adapter uses generated read operations, cookies, no-store and 
   const seen: string[] = [];
   const fetchImpl: typeof fetch = async (input, init) => {
     const request = input as Request;
-    seen.push(new URL(request.url).pathname);
+    const { pathname, search } = new URL(request.url);
+    seen.push(pathname + search);
     const headers = new Headers(init?.headers);
     assert.equal(headers.get("cookie"), "session=test-cookie");
     assert.equal(headers.has("x-user-id"), false);
@@ -16,7 +17,7 @@ test("library BFF adapter uses generated read operations, cookies, no-store and 
     assert.equal(init?.cache, "no-store");
     assert.equal(request.method, "GET");
     return Response.json(
-      request.url.endsWith("/preview")
+      pathname.endsWith("/preview")
         ? {
             expiresInSeconds: 900,
             proxy: { available: false, url: null },
@@ -33,7 +34,13 @@ test("library BFF adapter uses generated read operations, cookies, no-store and 
   });
   assert.deepEqual(await api.listMedia("project"), { ok: true, data: [] });
   assert.equal((await api.getMediaPreview("project", "media")).ok, true);
-  assert.deepEqual(seen, ["/projects/project/media", "/projects/project/media/media/preview"]);
+  const speech = await api.getMediaPreview("project", "media", { speechAudio: true });
+  assert.equal(speech.ok, true);
+  assert.deepEqual(seen, [
+    "/projects/project/media",
+    "/projects/project/media/media/preview",
+    "/projects/project/media/media/preview?speechAudio=true",
+  ]);
 });
 
 test("production web source does not bind a test actor", () => {

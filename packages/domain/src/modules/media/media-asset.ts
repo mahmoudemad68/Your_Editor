@@ -24,6 +24,7 @@ import {
   inspectionFailureCode,
   inspectionFromSnapshot,
   type MediaStreamMetadata,
+  type PictureTimingEvidence,
   pendingInspection,
   probeDuration,
   type ProbeResult,
@@ -268,6 +269,13 @@ export class MediaAsset {
       inspection,
       snapshot.validation,
     );
+  }
+
+  /** The proof of the picture's timing, unless it was measured on other bytes. */
+  get pictureTiming(): PictureTimingEvidence | null {
+    const evidence =
+      this.streams?.find(({ codecType }) => codecType === "video")?.pictureTiming ?? null;
+    return evidence !== null && evidence.sourceSha256 === this.contentSha256 ? evidence : null;
   }
 
   /** Successful technical inspection. Duration changes only when the probe has one. */

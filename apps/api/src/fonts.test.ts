@@ -611,6 +611,37 @@ test("the signed upload accepts only the declared number of bytes", async () => 
   }
 });
 
+test("a stored object is checked by its size only, without reading its content", async () => {
+  const methods: string[] = [];
+  let status = 200;
+  const server = createServer((request, response) => {
+    methods.push(request.method!);
+    response.writeHead(status, { "content-length": 32_000 }).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const s3 = new S3ObjectStorage({
+    endpoint,
+    publicEndpoint: endpoint,
+    bucket: "media",
+    accessKeyId: "test",
+    secretAccessKey: "test-secret",
+    region: "us-east-1",
+  });
+  try {
+    assert.equal(await s3.isStored("asr.wav", 32_000n), true);
+    assert.equal(await s3.isStored("asr.wav", 32_001n), false);
+    status = 404;
+    assert.equal(await s3.isStored("asr.wav", 32_000n), false);
+    status = 403;
+    await assert.rejects(s3.isStored("asr.wav", 32_000n));
+    assert.deepEqual(methods, ["HEAD", "HEAD", "HEAD", "HEAD"]);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("an upload is read once, never past its declared size, and the read can be aborted", async () => {
   const body = Buffer.from("twelve bytes");
   let requests = 0;

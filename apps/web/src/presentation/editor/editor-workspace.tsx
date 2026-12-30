@@ -46,7 +46,8 @@ import type { ClipMenuAction } from "./clip-menu";
 import { Inspector } from "./inspector";
 import { PanelDraftContext } from "./panel-draft";
 import { createPreviewClock } from "./preview-clock";
-import { PreviewStage, type PlaybackHandle, type PlaybackRange } from "./preview-stage";
+import type { CutAudition } from "./cut-audition";
+import { PreviewStage, type PlaybackHandle } from "./preview-stage";
 import { ProjectBar } from "./project-bar";
 import { ResourcePanel, ToolRail, type ResourceKind } from "./resource-panel";
 import { AssetsPanel } from "./panels/assets-panel";
@@ -295,7 +296,7 @@ export function EditorWorkspace({
   useViewportOffset(rootRef);
   const clock = useMemo(() => createPreviewClock(), []);
   const playback = useRef<PlaybackHandle>(null);
-  const [previewRange, setPreviewRange] = useState<PlaybackRange | null>(null);
+  const [audition, setAudition] = useState<CutAudition | null>(null);
   const renderButton = useRef<HTMLButtonElement>(null);
   const previewRegion = useRef<HTMLDivElement>(null);
   const [leftOpen, setLeftOpen] = useState(true);
@@ -909,11 +910,9 @@ export function EditorWorkspace({
             canEdit={!readOnly && !(projects && !currentProjectLookup)}
             blocked={guard("silence")}
             reloadBlocked={guard("reload")}
-            onPreview={async (startUs, endUs) =>
-              (await playback.current?.playRange(startUs, endUs)) ?? false
-            }
-            previewing={previewRange}
-            onStopPreview={() => playback.current?.stopRange()}
+            onPreview={(cut) => playback.current?.playCut(cut)}
+            audition={audition}
+            onStopPreview={() => playback.current?.stopCut()}
             onSelectClip={controller.setSelected}
           />
         );
@@ -1045,7 +1044,7 @@ export function EditorWorkspace({
       media={workspace?.media ?? null}
       saved={previewed}
       handle={playback}
-      onRangeChange={setPreviewRange}
+      onAuditionChange={setAudition}
     />
   ) : timelineLoading ? (
     <div aria-hidden="true" className="grid h-full place-items-center p-ui-16">

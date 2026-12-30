@@ -4,7 +4,7 @@ import { instant } from "../../kernel/clock.js";
 import { DomainError } from "../../kernel/error.js";
 import { mediaAssetId, projectId } from "../../kernel/id.js";
 import { Audio, Image, MediaAsset, Video } from "./media-asset.js";
-import { type ProbeResult } from "./media-probe.js";
+import { type ProbeResult, withPictureTiming } from "./media-probe.js";
 
 const NOW = instant(1_700_000_000_000n);
 const LATER = instant(1_700_000_000_050n);
@@ -242,4 +242,78 @@ test("audio and image inspections keep their subtype", () => {
   assert.equal(image instanceof Image, true);
   assert.equal(audio.audioCodec, "pcm_s16le");
   assert.equal(image.displayWidth, 64);
+});
+
+const EVIDENCE = {
+  version: 1,
+  sourceSha256: "ab".repeat(32),
+  derivation: "us128-v1",
+  originUs: "500000",
+  endUs: "4500000",
+} as const;
+
+function uploadedVideo() {
+  return MediaAsset.createUploaded({
+    id: ASSET,
+    projectId: PROJECT,
+    createdAt: NOW,
+    displayFilename: "take.mp4",
+    mimeType: "video/mp4",
+    byteSize: 32,
+    contentSha256: "ab".repeat(32),
+  });
+}
+
+test("the picture's timing is kept on the first video stream and survives storage", () => {
+  const probe = rotatedProbe();
+  const twoVideos = {
+    ...probe,
+    streams: [probe.streams[1]!, probe.streams[0]!, probe.streams[0]!],
+  };
+  const inspected = uploadedVideo().recordInspection(withPictureTiming(twoVideos, EVIDENCE), LATER);
+  assert.deepEqual(inspected.pictureTiming, EVIDENCE);
+  assert.deepEqual(
+    inspected.streams!.map((stream) => "pictureTiming" in stream),
+    [false, true, false],
+  );
+  const stored = JSON.parse(JSON.stringify(inspected.streams));
+  const restored = MediaAsset.restore({ ...inspected.toSnapshot(), streams: stored });
+  assert.deepEqual(restored.pictureTiming, EVIDENCE);
+  assert.deepEqual(restored.streams, inspected.streams);
+
+  // Evidence on any other stream is dropped.
+  const misplaced = stored.map((stream: object) => ({ ...stream, pictureTiming: EVIDENCE }));
+  assert.deepEqual(
+    MediaAsset.restore({ ...inspected.toSnapshot(), streams: misplaced }).streams,
+    inspected.streams,
+  );
+});
+
+test("an inspection without the picture's timing stays as it was", () => {
+  const inspected = uploadedVideo().recordInspection(rotatedProbe(), LATER);
+  assert.equal(inspected.pictureTiming, null);
+  assert.deepEqual(inspected.streams, rotatedProbe().streams);
+  assert.equal(uploadedVideo().pictureTiming, null);
+});
+
+test("malformed, unknown or foreign timing evidence proves nothing and breaks nothing", () => {
+  const inspected = uploadedVideo().recordInspection(rotatedProbe(), LATER);
+  for (const evidence of [
+    null,
+    "500000",
+    { ...EVIDENCE, version: 2 },
+    { ...EVIDENCE, sourceSha256: "cd".repeat(32) },
+    { ...EVIDENCE, sourceSha256: "nothex" },
+    { ...EVIDENCE, derivation: "../x" },
+    { ...EVIDENCE, originUs: 500000 },
+    { ...EVIDENCE, originUs: "-1" },
+    { ...EVIDENCE, originUs: "0500000" },
+    { ...EVIDENCE, originUs: "4500000" },
+    { ...EVIDENCE, endUs: "1e9" },
+  ]) {
+    const streams = inspected.streams!.map((stream) => ({ ...stream, pictureTiming: evidence }));
+    const restored = MediaAsset.restore({ ...inspected.toSnapshot(), streams: streams as never });
+    assert.equal(restored.pictureTiming, null);
+    assert.equal(restored.inspectionStatus, "completed");
+  }
 });

@@ -580,6 +580,25 @@ export const editorArabicCopy = {
   "Preview cut {number}": "معاينة الجزء {number}",
   Stop: "إيقاف",
   "Stop the preview of cut {number}": "إيقاف معاينة الجزء {number}",
+  "Retry cut {number}": "إعادة المحاولة للجزء {number}",
+  "Source speech · mono · before edits": "كلام المصدر · أحادي · قبل التعديل",
+  "Loading the source speech…": "جارٍ تحميل كلام المصدر…",
+  "The browser blocked the sound. Use Retry on the cut to hear it.":
+    "منع المتصفح الصوت. اضغط «إعادة المحاولة» بجوار الجزء لسماعه.",
+  "The source speech of this video is not available, so this cut cannot be heard here.":
+    "كلام المصدر لهذا الفيديو غير متاح، لذلك لا يمكن سماع هذا الجزء هنا.",
+  "The timing of this video's preview is not checked yet, so its cuts cannot be heard here.":
+    "لم يُتحقَّق بعد من توقيت معاينة هذا الفيديو، لذلك لا يمكن سماع أجزائه هنا.",
+  "This browser does not report when it shows a picture, so this cut cannot be heard here. Use an up-to-date browser, then Retry.":
+    "لا يبلّغ هذا المتصفح عن وقت عرض الصورة، لذلك لا يمكن سماع هذا الجزء هنا. استخدم متصفحًا محدّثًا، ثم اضغط «إعادة المحاولة».",
+  "The picture of this video does not cover this whole cut, so it cannot be heard here.":
+    "لا تغطي صورة هذا الفيديو هذا الجزء كاملًا، لذلك لا يمكن سماعه هنا.",
+  "This cut is longer than 5 minutes, so it cannot be heard here.":
+    "هذا الجزء أطول من 5 دقائق، لذلك لا يمكن سماعه هنا.",
+  "This cut does not match one part of its source, so it cannot be heard here.":
+    "لا يطابق هذا الجزء موضعًا واحدًا متصلًا في مصدره، لذلك لا يمكن سماعه هنا.",
+  "The preview is muted, so this cut makes no sound.":
+    "صوت المعاينة مكتوم، لذلك لن تسمع هذا الجزء.",
   "Loudest point: {level} dBFS": "أعلى مستوى: \u2066{level} dBFS\u2069",
   "Silences later in this clip, for the next review: {count}":
     "فترات صمت لاحقة في هذا المقطع للمراجعة التالية: {count}",

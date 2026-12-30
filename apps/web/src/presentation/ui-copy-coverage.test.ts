@@ -713,7 +713,7 @@ const exceptionGroups: readonly (readonly [
   [
     "src/presentation/media-library-api.ts",
     "message",
-    ["The request was not completed."],
+    ["The Project service could not be reached.", "The request was not completed."],
     "Transport failure handled by localizeWorkspaceMessage",
   ],
   ["src/presentation/editor/panels/caption-model.ts", "content", ["WEBVTT"], "Caption file header"],
@@ -1597,6 +1597,8 @@ test("shared project failures and unknown failures render safe copy in either lo
     "The project could not be loaded.": "تعذّر تحميل المشروع.",
     "The request was not completed.": "لم يكتمل الطلب.",
     "Object storage is unavailable.": "خدمة تخزين الملفات غير متاحة.",
+    "There are too many requests for sound right now. Wait a moment, then try again.":
+      "طلبات الصوت كثيرة جدًا الآن. انتظر لحظة ثم أعد المحاولة.",
     "Sign in is required.": "يجب تسجيل الدخول.",
     "The media service is unavailable.": "خدمة الوسائط غير متاحة.",
     "You cannot rename this.": "لا يمكنك إعادة تسمية هذا المشروع.",

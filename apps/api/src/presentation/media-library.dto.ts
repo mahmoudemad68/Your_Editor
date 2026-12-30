@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { MediaAsset } from "@editagent/domain";
 import type { PreviewSelection } from "../application/media-library.js";
 import { MediaDetailsResponseDto, toMediaDetailsResponse } from "./media.dto.js";
@@ -53,8 +53,29 @@ export class SourceFrameRateDto {
   @ApiProperty() numerator!: string;
   @ApiProperty() denominator!: string;
 }
+export class PictureTimingDto {
+  @ApiProperty({
+    description: "Source time of the proxy's time zero. Integer microseconds, decimal string.",
+  })
+  originUs!: string;
+  @ApiProperty({
+    description: "Source time where the last picture ends. Integer microseconds, decimal string.",
+  })
+  endUs!: string;
+}
+export class SpeechAudioDto {
+  @ApiProperty({ description: "False when the source has no speech file or it is missing." })
+  available!: boolean;
+  @ApiProperty({
+    nullable: true,
+    type: PictureTimingDto,
+    description:
+      "Where the proxy's picture lies on the timeline of the speech. Null when no inspection proved it for these files, so the two must not be played together.",
+  })
+  picture!: PictureTimingDto | null;
+}
 export class MediaPreviewResponseDto {
-  @ApiProperty() expiresInSeconds!: number;
+  @ApiProperty({ description: "Lifetime of every URL in this answer." }) expiresInSeconds!: number;
   @ApiProperty({
     nullable: true,
     type: SourceFrameRateDto,
@@ -69,6 +90,12 @@ export class MediaPreviewResponseDto {
   @ApiProperty({ type: PreviewAssetDto }) proxy!: PreviewAssetDto;
   @ApiProperty({ type: PreviewAssetDto }) poster!: PreviewAssetDto;
   @ApiProperty({ type: SpritePreviewDto }) sprite!: SpritePreviewDto;
+  @ApiPropertyOptional({
+    type: SpeechAudioDto,
+    description:
+      "Whether the unedited source can be heard next to its proxy. Present only with speechAudio=true. The speech resource has the sound itself.",
+  })
+  speechAudio?: SpeechAudioDto;
 }
 
 export function toLibraryItem(asset: MediaAsset, previews: PreviewSelection): MediaLibraryItemDto {

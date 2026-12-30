@@ -36,6 +36,7 @@ export const projectErrorMessages = {
   PROJECT_CONFLICT: "The Project changed since it was loaded.",
   UPLOAD_OBJECT_MISMATCH: "The uploaded object does not match the declared upload.",
   OBJECT_STORAGE_UNAVAILABLE: "Object storage is unavailable.",
+  SPEECH_LIMITED: "There are too many requests for sound right now. Wait a moment, then try again.",
   PROJECT_SERVICE_UNAVAILABLE: "The Project service is unavailable.",
   PROJECT_SERVICE_UNREACHABLE: "The Project service could not be reached.",
   PROJECT_REQUEST_FAILED: "The request was not completed.",

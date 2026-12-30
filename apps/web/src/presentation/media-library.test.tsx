@@ -78,6 +78,7 @@ function api(items: readonly LibraryItem[] = [ITEM], preview = PREVIEW): MediaLi
   return {
     listMedia: async () => ({ ok: true, data: items }),
     getMediaPreview: async () => ({ ok: true, data: preview }),
+    getSpeechSlice: async () => assert.fail("the library plays no speech"),
   };
 }
 /** Runs every read and render that follows without a timer, however slow the machine is. */

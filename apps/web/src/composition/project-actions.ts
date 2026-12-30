@@ -101,9 +101,11 @@ export async function listMedia(projectId: string, request: Request) {
   return demoIdentityRefused(projectId) ?? api(request).listMedia(projectId);
 }
 
+/** Forwards one known query value. Any other query of the browser stops here. */
 export async function getMediaPreview(projectId: string, mediaAssetId: string, request: Request) {
+  const speechAudio = new URL(request.url).searchParams.get("speechAudio") === "true";
   return (
     demoIdentityRefused(projectId, mediaAssetId) ??
-    api(request).getMediaPreview(projectId, mediaAssetId)
+    api(request).getMediaPreview(projectId, mediaAssetId, { speechAudio })
   );
 }

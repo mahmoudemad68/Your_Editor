@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type DerivedAssetKind, type MediaAsset } from "@editagent/domain";
 import { PermanentJobError } from "./job-errors.js";
 
+/** The API plays the speech of the versions it knows only: `SPEECH_DERIVATION` in its speech-slice.ts. */
 export const DERIVATION_VERSION = "us128-v1";
 export const PROXY_FPS = 30;
 export const PROXY_GOP = 30;

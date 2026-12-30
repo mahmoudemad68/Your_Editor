@@ -111,6 +111,7 @@ export {
   MediaProbeError,
   Video,
   videoMimeType,
+  withPictureTiming,
 } from "./modules/media/index.js";
 export type {
   DerivedArtifact,
@@ -128,6 +129,7 @@ export type {
   MediaKind,
   MediaStreamMetadata,
   MediaUploadMetadata,
+  PictureTimingEvidence,
   ProbeInput,
   ProbeResult,
   ObjectStat,

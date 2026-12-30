@@ -120,6 +120,7 @@ function open(previews: (call: number) => Preview, first = saved("a")) {
         asked.push([project, source]);
         return previews(asked.length);
       },
+      getSpeechSlice: async () => assert.fail("the composition is silent"),
     },
     editor,
     loadAnalysis: async () => ({ ok: false, status: 404, message: "Analysis is not available." }),

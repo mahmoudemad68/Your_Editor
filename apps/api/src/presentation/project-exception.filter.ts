@@ -3,6 +3,8 @@ import { AgentError } from "@editagent/agent-core";
 import { FontInspectionBusy, FontRateLimited } from "../application/fonts.js";
 import { TimelineConflict } from "../application/timeline-editor.js";
 import { SilenceReviewConflict } from "../application/silence-review.js";
+import { SpeechAbandoned } from "../application/media-library.js";
+import { SpeechLimited } from "../application/speech-budget.js";
 import {
   TimelineHistoryConflict,
   TimelineMovesLimited,
@@ -47,6 +49,8 @@ export class ProjectExceptionFilter implements ExceptionFilter {
     return traceId;
   }
   catch(exception: unknown, host: ArgumentsHost): void {
+    // Its connection is closed, so there is nobody to answer and nothing has failed.
+    if (exception instanceof SpeechAbandoned) return;
     const response = host.switchToHttp().getResponse<HttpReply>();
     if (exception instanceof AgentError) {
       const code = exception.code;
@@ -157,7 +161,11 @@ export class ProjectExceptionFilter implements ExceptionFilter {
       response.status(410).json({ statusCode: 410, code, message });
       return;
     }
-    if (exception instanceof FontRateLimited || exception instanceof TimelineMovesLimited) {
+    if (
+      exception instanceof FontRateLimited ||
+      exception instanceof SpeechLimited ||
+      exception instanceof TimelineMovesLimited
+    ) {
       response.setHeader?.("Retry-After", String(exception.retryAfterSeconds));
       response.status(429).json({ statusCode: 429, message: exception.message });
       return;

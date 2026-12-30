@@ -24,6 +24,8 @@ import {
   type PresignPutRequest,
 } from "@editagent/domain";
 import type { FontObjectStorage } from "../application/fonts.js";
+import type { PreviewObjectStorage } from "../application/media-library.js";
+import type { ObjectRange } from "../application/speech-slice.js";
 import { UploadObjectMismatch } from "../application/upload-errors.js";
 
 export interface S3ObjectStorageConfig {
@@ -39,7 +41,7 @@ export interface S3ObjectStorageConfig {
  * S3-compatible adapter. API calls use the internal endpoint.
  * Presigned browser URLs use the public endpoint. The bucket stays private.
  */
-export class S3ObjectStorage implements FontObjectStorage {
+export class S3ObjectStorage implements FontObjectStorage, PreviewObjectStorage {
   private readonly bucket: string;
   private readonly internal: S3Client;
   private readonly publicClient: S3Client;
@@ -103,15 +105,7 @@ export class S3ObjectStorage implements FontObjectStorage {
       try {
         if (response.ContentLength !== byteSize || response.ContentType !== mimeType)
           throw new UploadObjectMismatch();
-        const bytes = new Uint8Array(byteSize);
-        let offset = 0;
-        for await (const chunk of addAbortSignal(signal, stream) as AsyncIterable<Uint8Array>) {
-          if (chunk.byteLength > byteSize - offset) throw new UploadObjectMismatch();
-          bytes.set(chunk, offset);
-          offset += chunk.byteLength;
-        }
-        if (offset !== byteSize) throw new UploadObjectMismatch();
-        return bytes;
+        return await readExactly(stream, byteSize, signal);
       } finally {
         stream.destroy();
       }
@@ -185,6 +179,52 @@ export class S3ObjectStorage implements FontObjectStorage {
       if (isMissingObject(error)) {
         return null;
       }
+      throw error;
+    }
+  }
+
+  async isStored(key: string, byteSize: bigint): Promise<boolean> {
+    try {
+      const response = await this.internal.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      return response.ContentLength !== undefined && BigInt(response.ContentLength) === byteSize;
+    } catch (error) {
+      if (isMissingObject(error)) return false;
+      throw error;
+    }
+  }
+
+  /** The object must be the size that its row says, and the store must send the range alone. */
+  async readRange(
+    { key, start, end, size }: ObjectRange,
+    signal: AbortSignal,
+  ): Promise<Uint8Array | null> {
+    const range = `bytes ${start}-${end - 1}`;
+    try {
+      const response = await this.internal.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Range: range.replace(" ", "="),
+        }),
+        { abortSignal: signal },
+      );
+      const stream = response.Body;
+      if (!(stream instanceof Readable)) throw new Error("Object body is missing.");
+      try {
+        // A store that ignores the range answers 200 with the whole object, which is not read.
+        if (
+          response.$metadata.httpStatusCode !== 206 ||
+          response.ContentRange !== `${range}/${size}`
+        )
+          throw new UploadObjectMismatch();
+        return await readExactly(stream, end - start, signal);
+      } finally {
+        stream.destroy();
+      }
+    } catch (error) {
+      if (isMissingObject(error)) return null;
       throw error;
     }
   }
@@ -323,6 +363,22 @@ export class S3ObjectStorage implements FontObjectStorage {
   async delete(key: string): Promise<void> {
     await this.internal.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
+}
+
+async function readExactly(
+  stream: Readable,
+  byteSize: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const bytes = new Uint8Array(byteSize);
+  let offset = 0;
+  for await (const chunk of addAbortSignal(signal, stream) as AsyncIterable<Uint8Array>) {
+    if (chunk.byteLength > byteSize - offset) throw new UploadObjectMismatch();
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  if (offset !== byteSize) throw new UploadObjectMismatch();
+  return bytes;
 }
 
 function clientFor(config: S3ObjectStorageConfig, endpoint: string): S3Client {
