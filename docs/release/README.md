@@ -45,6 +45,16 @@ Smoke checks all 12 required Compose containers are running/healthy, every conta
 
 The first release that contains migration `0025_tool_budget_settlement.sql` cannot be rolled out next to older coordinators or workers. Follow the [0025 cutover](../tool-sdk/adding-a-tool.md#deploying-migration-0025) instead of a rolling update.
 
+The first release that contains migration `0042_trace_context.sql` needs this order, because every writer of `jobs` names the new column even while tracing is off:
+
+1. **Schema.** Start the new API first. It applies the migration before it serves; wait for its `/ready`. Older writers keep working against the new schema.
+2. **Consumers.** Upgrade every worker, with `OTEL_EXPORTER_OTLP_ENDPOINT` unset everywhere. An older consumer rejects an envelope with a trace context, which fails the job for good.
+3. **Producers of trace context.** Set `OTEL_EXPORTER_OTLP_ENDPOINT` only when no older worker runs any more.
+
+Compose starts the workers without waiting for the API. A new worker that is up before the migration logs database errors (`42703`), repeats its loop every half second or less and recovers when the API is ready, so a single-host `up` needs no other step. A job that it reserved meanwhile is delivered again. To avoid the errors, run `docker compose up -d --wait api` before the rest.
+
+**Rollback** runs the other way: unset the endpoint on every service and let the queues drain before an older worker starts, because queued envelopes keep their trace context. The column can stay.
+
 ## Rollback
 
 After explicit Owner authorization, use the prior retained bundle and recorded digests, not an old source rebuild:
