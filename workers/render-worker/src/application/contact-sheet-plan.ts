@@ -5,8 +5,8 @@ import {
   MAX_CONTACT_SHEET_FRAMES,
   type ContactSheetReason,
 } from "@editagent/schemas";
+import { mapTimeline } from "@editagent/composition";
 import type { TimelineInput } from "./ports.js";
-import { mapTimeline } from "./timeline-mapping.js";
 
 /** Regular samples are this far apart, and further apart in a long video. */
 const INTERVAL_US = 5000000n;

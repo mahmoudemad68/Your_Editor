@@ -165,13 +165,17 @@ test("every case has a reference that holds one frame for each time, and nothing
 });
 
 test("every component of the compositions has a case", async () => {
-  const directory = root + "workers/render-worker/src/composition/",
-    found = new Set();
-  for (const file of await readdir(directory))
-    for (const [, name] of (await readFile(directory + file, "utf8")).matchAll(
-      /\b(?:const|function|class) (\w+)(?:: React\.FC\b| extends React\.\w*Component\b)/g,
-    ))
-      found.add(name);
+  const found = new Set();
+  for (const directory of ["workers/render-worker", "packages/composition"])
+    for (const file of await readdir(`${root}${directory}/src/composition`))
+      for (const [, name] of (
+        await readFile(`${root}${directory}/src/composition/${file}`, "utf8")
+      ).matchAll(
+        /\b(?:const|function|class) (\w+)(?:: React\.FC\b| extends React\.\w*Component\b)/g,
+      ))
+        found.add(name);
+  // Only the in-browser preview uses it, and tools/render/preview-frames.mjs compares that.
+  assert.ok(found.delete("MediaSourceProvider"));
   assert.ok(found.has("WordCaption") && found.has("TimelineComposition"));
   // The types that a stored timeline can name, which the render contract and the catalog list.
   const contract = await readFile(root + "packages/schemas/src/render-job.schema.json", "utf8");

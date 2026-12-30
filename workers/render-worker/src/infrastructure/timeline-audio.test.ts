@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mapTimeline } from "../application/timeline-mapping.js";
+import { mapTimeline } from "@editagent/composition";
 import { timelineAudio } from "../application/timeline-audio.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
 

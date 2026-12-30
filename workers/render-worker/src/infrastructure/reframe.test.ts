@@ -9,19 +9,19 @@ import {
   planReframe,
   type ReframeAspect,
 } from "@editagent/domain";
+import {
+  compositionTiming,
+  mapTimeline,
+  pictureLayout,
+  type TimelinePlan,
+} from "@editagent/composition";
 import type { RenderArtifact, TimelineInput } from "../application/ports.js";
-import { pictureLayout } from "../application/picture-layout.js";
 import { outputTiming } from "../application/render-profile.js";
 import {
   SelectingRenderStrategy,
   UnsupportedRenderFeatureError,
   renderEngine,
 } from "../application/strategy-selection.js";
-import {
-  compositionTiming,
-  mapTimeline,
-  type TimelinePlan,
-} from "../application/timeline-mapping.js";
 import { parseRenderInput, TimelineRenderContractError } from "./contract.js";
 import { renderFfmpegCut } from "./ffmpeg-render.js";
 import { timelineFixture } from "./timeline-mapping.test.js";

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TimelineComposition, type TimelineCompositionProps } from "../composition/timeline.js";
+import type { TimelineCompositionProps } from "@editagent/composition";
+import { TimelineComposition } from "@editagent/composition/react";
 
 const props: Omit<TimelineCompositionProps, "audioMix"> = {
   width: 320,

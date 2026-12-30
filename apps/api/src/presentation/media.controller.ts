@@ -50,7 +50,7 @@ export class MediaController {
   @Get(":mediaAssetId/preview")
   @Header("Cache-Control", "private, no-store")
   @ApiOperation({
-    summary: "Issue temporary private derivative GET URLs after Project authorization.",
+    summary: "Issue temporary private preview GET URLs after Project authorization.",
   })
   @ApiOkResponse({ type: MediaPreviewResponseDto })
   @ApiBadRequestResponse({ description: "The Project id or MediaAsset id is not a UUIDv7." })

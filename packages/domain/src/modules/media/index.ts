@@ -38,6 +38,7 @@ export type {
 export {
   assertMediaStorageKey,
   contentSha256,
+  IMAGE_MIME_TYPES,
   displayFilename,
   MAX_MEDIA_BYTES,
   mediaByteSize,

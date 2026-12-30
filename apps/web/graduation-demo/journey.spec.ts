@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { capturePreviewFrames, previewTimes } from "./preview-frames.mjs";
 
 /** Real services only. No page.route, fixture server, DB insertion or mocked job completion. */
 test("graduation upload → inspection → analysis → edit → render → download", async ({ page }) => {
@@ -141,6 +142,51 @@ test("graduation upload → inspection → analysis → edit → render → down
     const download = await event;
     await download.saveAs(path.join(privateDir, "export.mp4"));
     expect(await download.failure()).toBeNull();
+
+    // US-418: the driver compares these pictures with the export of the same saved version.
+    phase = "player-preview-capture";
+    await page.reload();
+    const preview = page.locator("[data-preview-state-sha256]");
+    await expect(preview).toHaveAttribute("data-preview-state-sha256", editedHash!, {
+      timeout: 30_000,
+    });
+    // The start before the trimmed clip, both sides of the split, and both faces of the speaker.
+    const previewFrames = [0, 10, 30, 50, 80, 100, 130, 160, 180];
+    const read = async (route: string) => {
+      const response = await page.request.get(`/api/projects/${projectId}/${route}`);
+      expect(response.ok()).toBe(true);
+      return (await response.json()).data;
+    };
+    const saved = await read(`editor/${timelineId}`);
+    expect(saved.stateSha256).toBe(editedHash);
+    const { frameRate } = await read(`media/${mediaAssetId}/preview`);
+    expect(frameRate).toEqual({ numerator: "25", denominator: "1" });
+    const videoTime = previewTimes(saved.timeline, frameRate);
+    // Checks the shared mapping against the edit itself. Trim and split keep the source in place, and
+    // the middle of the 30 fps proxy frame is less than one such frame after the original's time.
+    for (const frame of previewFrames) {
+      const time = videoTime(frame);
+      if (frame < 5) expect(time).toBeNull();
+      else expect(Math.abs(time! - frame / 25 - 1 / 60)).toBeLessThan(1 / 60);
+    }
+    await capturePreviewFrames(page, previewFrames, videoTime, (frame) =>
+      path.join(privateDir, `preview-${frame}.png`),
+    );
+
+    phase = "player-preview-version";
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.getByLabel("Trim end (timeline seconds)").first().fill("3");
+    const accepted = other.waitForResponse(
+      (response) => response.request().method() === "POST" && response.url().endsWith("/trim"),
+    );
+    await other.getByRole("button", { name: "Apply trim", exact: true }).click();
+    const newHash = (await (await accepted).json()).data.stateSha256 as string;
+    const savedAt = Date.now();
+    expect(newHash).not.toBe(editedHash);
+    await expect(preview).toHaveAttribute("data-preview-state-sha256", newHash, { timeout: 2000 });
+    const previewVersionMs = Date.now() - savedAt;
+    await other.close();
     await writeFile(
       path.join(privateDir, "browser-result.json"),
       JSON.stringify(
@@ -159,6 +205,8 @@ test("graduation upload → inspection → analysis → edit → render → down
           actualRender: true,
           playbackAdvanced: true,
           actualDownload: true,
+          previewFrames,
+          previewVersionMs,
           mockData: false,
           asrModel: { name: model.name, version: model.version, sha256: model.sha256 },
           analysisSourceSha256: document.source.sha256,
