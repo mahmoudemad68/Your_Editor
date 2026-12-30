@@ -17,7 +17,7 @@ import {
 } from "@editagent/domain";
 import { jobEnvelopeSchema } from "@editagent/schemas";
 import { Queue, UnrecoverableError, Worker, type Job as BullJob } from "bullmq";
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
 import Ajv2020 from "ajv/dist/2020.js";
 
 import { jobEnvelope, receivedEnvelope, traceEnqueue } from "../application/job-envelope.js";
@@ -29,10 +29,17 @@ export interface BullMqJobQueueOptions {
   readonly events?: JobEventPublisher;
   readonly lockDurationMs?: number;
   readonly stalledIntervalMs?: number;
+  /** Fails a command that Redis has not answered after this time, and does not send it again without
+   * end. Without it a command waits until Redis is back. Not for an instance that reserves jobs. */
+  readonly commandTimeoutMs?: number;
 }
 
 export class BullMqJobQueue implements JobQueue {
   private readonly redisUrl: string;
+  private readonly commandLimits: Pick<
+    RedisOptions,
+    "maxRetriesPerRequest" | "commandTimeout" | "socketTimeout"
+  >;
   private readonly connection: Redis;
   private readonly queues = new Map<string, Queue>();
   private readonly workers = new Map<string, Worker>();
@@ -51,7 +58,13 @@ export class BullMqJobQueue implements JobQueue {
     this.events = options.events;
     this.lockDurationMs = options.lockDurationMs ?? 30_000;
     this.stalledIntervalMs = options.stalledIntervalMs ?? 200;
-    this.connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+    const limit = options.commandTimeoutMs;
+    // The socket limit closes a connection that does not answer, and that drops its waiting commands.
+    this.commandLimits =
+      limit === undefined
+        ? { maxRetriesPerRequest: null }
+        : { maxRetriesPerRequest: 1, commandTimeout: limit, socketTimeout: limit };
+    this.connection = new Redis(redisUrl, this.commandLimits);
     this.connection.on("error", () => undefined);
     const ajv = new Ajv2020({ allErrors: true, strict: false });
     this.validateEnvelope = ajv.compile(jobEnvelopeSchema);
@@ -259,7 +272,7 @@ export class BullMqJobQueue implements JobQueue {
       return existing;
     }
     const queue = new Queue(queueName, {
-      connection: { url: this.redisUrl, maxRetriesPerRequest: null },
+      connection: { url: this.redisUrl, ...this.commandLimits },
       prefix: PREFIX,
     });
     queue.on("error", () => undefined);

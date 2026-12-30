@@ -55,9 +55,7 @@ export class PostgresJobRepository implements JobRepository {
   constructor(private readonly pool: Pool) {}
 
   async findById(id: JobId): Promise<Job | null> {
-    const result = await this.pool.query<JobRow>(JOB_SELECT + " WHERE id = $1", [id]);
-    const row = result.rows[0];
-    return row === undefined ? null : restoreJob(row);
+    return jobById(this.pool, id);
   }
 
   async findByIdempotencyKey(idempotencyKey: string): Promise<Job | null> {
@@ -158,16 +156,23 @@ export class PostgresJobRepository implements JobRepository {
   }
 }
 
-/** The rows of the repository inside a transaction that the caller has open. */
+/** The rows of the repository on the connection, and in the transaction if one is open, of the caller. */
 export function jobsWithin(
   sql: TransactionSql,
-): Pick<JobRepository, "findByIdempotencyKey" | "save"> {
+): Pick<JobRepository, "findById" | "findByIdempotencyKey" | "save"> {
   return {
+    findById: (id) => jobById(sql, id),
     findByIdempotencyKey: (key) => jobByKey(sql, key),
     async save(job) {
       if (!(await writeJob(sql, job))) throw new JobWriteFencedError();
     },
   };
+}
+
+async function jobById(sql: TransactionSql, id: JobId): Promise<Job | null> {
+  const result = await sql.query<JobRow>(JOB_SELECT + " WHERE id = $1", [id]);
+  const row = result.rows[0];
+  return row === undefined ? null : restoreJob(row);
 }
 
 async function jobByKey(sql: TransactionSql, idempotencyKey: string): Promise<Job | null> {

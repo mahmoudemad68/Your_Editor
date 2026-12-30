@@ -154,9 +154,19 @@ export async function enqueueJob(
   return { jobId: job.id, duplicate: false };
 }
 
-export async function cancelJob(deps: RunJobDeps, id: string): Promise<void> {
+/** After `signal` aborts, no further statement reaches `jobs`. A caller that stopped waiting repeats the
+ * call later: it changes nothing that is done, and a worker drops the message of a cancelled job. */
+export async function cancelJob(
+  deps: Pick<RunJobDeps, "queue" | "now"> & {
+    readonly jobs: Pick<JobRepository, "findById" | "save">;
+  },
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
   await deps.queue.requestCancel(id);
+  signal?.throwIfAborted();
   const job = await deps.jobs.findById(jobId(id));
+  signal?.throwIfAborted();
   if (!job) {
     return;
   }
@@ -713,7 +723,7 @@ async function flushProgress(deps: RunJobDeps, id: string): Promise<void> {
   }
 }
 
-async function publishState(deps: RunJobDeps, id: string): Promise<void> {
+async function publishState(deps: Pick<RunJobDeps, "queue">, id: string): Promise<void> {
   try {
     await deps.queue.publishState?.(id);
   } catch {

@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { instant, projectId, type EnqueueJobCommand, type Job } from "@editagent/domain";
 import { IdempotencyConflictError } from "./job-errors.js";
-import { publishStoredJob, storeJob, type JobRequest, type RunJobDeps } from "./run-job.js";
+import {
+  cancelJob,
+  publishStoredJob,
+  storeJob,
+  type JobRequest,
+  type RunJobDeps,
+} from "./run-job.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 const request = (change: Partial<JobRequest> = {}): JobRequest => ({
@@ -64,4 +70,27 @@ test("the same request finds its stored job, and other work under its key is ref
     IdempotencyConflictError,
   );
   assert.equal(rows.size, 1);
+});
+
+test("a cancellation whose caller stopped waiting writes nothing later, and a repeated one ends it", async () => {
+  const { rows, deps } = world();
+  await storeJob(deps, request());
+  const discarded: string[] = [];
+  let answer = () => {};
+  const queue = {
+    requestCancel: () => new Promise<void>((resolve) => (answer = resolve)),
+    discardQueued: async (job: string) => void discarded.push(job),
+  } as unknown as RunJobDeps["queue"];
+  const stop = new AbortController();
+  const late = cancelJob({ ...deps, queue }, id(1), stop.signal);
+  stop.abort(new Error("no answer in time"));
+  answer();
+  await assert.rejects(late, /no answer in time/);
+  assert.equal(rows.get(id(1))?.status, "Queued");
+
+  const again = cancelJob({ ...deps, queue }, id(1), new AbortController().signal);
+  answer();
+  await again;
+  assert.equal(rows.get(id(1))?.status, "Cancelled");
+  assert.deepEqual(discarded, [id(1)]);
 });
