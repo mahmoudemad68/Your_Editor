@@ -56,6 +56,11 @@ text of the request.
   another kind, or one that states another pair, is a conflict. See
   [what the request states](agent-planning.md#what-the-request-states).
 
+In the web app both values are optional fields of one form (`target-fields.tsx`), with the limit of the
+platform, in English and Arabic. A failed or cancelled run of a timeline shows them beside "Run again" and
+starts with the values that its refusal states. The composer of the demo assistant has them too. The live
+assistant has no composer until a planner is configured.
+
 A run without a target is stored, hashed and answered as before. The run view does not repeat the
 target, because its schema is closed and older clients would refuse a new field.
 

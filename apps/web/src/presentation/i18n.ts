@@ -526,6 +526,21 @@ const en = {
     },
     platformUnsupported:
       "The request does not name a supported platform. Name one, for example TikTok or Instagram Reels, and start again.",
+    target: {
+      legend: "Platform and length (optional)",
+      platform: "Platform",
+      fromText: "As the text of the request says",
+      seconds: "Length in seconds",
+      limitOfPlatform: "Each platform has its own limit.",
+      limit: (platform: string, maximum: number) =>
+        `The limit for ${platform} is ${maximum} seconds.`,
+      platformMissing: "Choose a platform for this length, or clear the length.",
+      secondsMissing: "Enter a length for this platform, or clear the platform.",
+      secondsInvalid: "Enter whole seconds, for example 45.",
+      aboveLimit: (platform: string, maximum: number) =>
+        `This is above the limit for ${platform}. Enter ${maximum} seconds or less.`,
+      help: "These fields come before what the text of the request says. Sentences are kept whole and hesitations are cut out, so the finished video can be up to 10% shorter or longer than this length. It is never above the limit of the platform.",
+    },
     targetRequired:
       "The request does not say clearly which platform and length the video should have. Set the platform and the length in their fields and start again.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>
@@ -1157,6 +1172,21 @@ const ar: Messages = {
     },
     platformUnsupported:
       "لا يذكر الطلب منصة مدعومة. اذكر منصة، مثل تيك توك أو ريلز، ثم ابدأ مجددًا.",
+    target: {
+      legend: "المنصة والمدة (اختياري)",
+      platform: "المنصة",
+      fromText: "حسب نص الطلب",
+      seconds: "المدة بالثواني",
+      limitOfPlatform: "لكل منصة حدّها الأقصى.",
+      limit: (platform: string, maximum: number) =>
+        `الحد الأقصى على ${platform} بالثواني هو ${maximum}.`,
+      platformMissing: "اختر منصة لهذه المدة، أو امسح المدة.",
+      secondsMissing: "أدخل مدة لهذه المنصة، أو ألغِ اختيار المنصة.",
+      secondsInvalid: "أدخل عددًا صحيحًا من الثواني، مثل 45.",
+      aboveLimit: (platform: string, maximum: number) =>
+        `هذه المدة أعلى من الحد الأقصى على ${platform}. أدخل ${maximum} أو أقل.`,
+      help: "لهذين الحقلين الأولوية على ما يذكره نص الطلب. تبقى الجمل كاملة وتُحذف أصوات التردد، لذلك قد يكون الفيديو النهائي أقصر من هذه المدة أو أطول منها بنسبة تصل إلى 10%، لكنه لا يتجاوز أبدًا الحد الأقصى للمنصة.",
+    },
     targetRequired:
       "لا يوضح الطلب المنصة والمدة المطلوبتين للفيديو. حدّد المنصة والمدة في حقليهما ثم ابدأ مجددًا.",
     durationAboveCap: (platform: string, requested: number, maximum: number) =>

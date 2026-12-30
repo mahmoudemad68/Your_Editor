@@ -17,7 +17,15 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { AgentPort, AgentRunView, AgentStageStatus } from "../../contracts/agent-port";
+import type {
+  AgentPort,
+  AgentRunBrief,
+  AgentRunView,
+  AgentStageStatus,
+} from "../../contracts/agent-port";
+import type { AgentRunTarget } from "../../agent-run-contract";
+import { platformPreset } from "../../contracts/platform-presets";
+import { TargetFields, useTargetFields } from "../runs/target-fields";
 import { cn } from "../cn";
 import { displayText, isolateText } from "../text/display-text";
 import { Badge } from "../ui/badge";
@@ -224,6 +232,18 @@ export function AiAssistant({
   );
 }
 
+/** The format of a run that has a target. The frame follows from the platform. */
+function briefOf(target: AgentRunTarget | undefined): AgentRunBrief | undefined {
+  const preset = target && platformPreset(target.platform);
+  return preset
+    ? {
+        platform: preset.id,
+        aspectRatio: preset.aspect,
+        durationSeconds: Number(target.durationUs) / 1_000_000,
+      }
+    : undefined;
+}
+
 interface Turn {
   id: number;
   prompt: string;
@@ -243,6 +263,7 @@ function DemoAssistant({
   const copyText = useEditorCopy();
   const { language } = usePreferences();
   const [prompt, setPrompt] = useState("Make a 45-second Reel");
+  const targetFields = useTargetFields();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [run, setRun] = useState<AgentRunView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -291,7 +312,7 @@ function DemoAssistant({
     if (changed) void controller.adoptExternalChange("ai");
   }, [run, controller]);
 
-  async function start(text: string) {
+  async function start(text: string, brief: AgentRunBrief | undefined) {
     if (!stored || working) return;
     controllerRef.current?.abort();
     const abort = new AbortController();
@@ -305,6 +326,7 @@ function DemoAssistant({
       projectId,
       {
         prompt: text,
+        ...(brief ? { brief } : {}),
         timelineId: stored.timeline.id,
         stateSha256: stored.stateSha256,
         requireApproval: true,
@@ -491,7 +513,9 @@ function DemoAssistant({
           onSubmit={(event) => {
             event.preventDefault();
             const text = prompt.trim();
-            if (text) void start(text);
+            if (!text || !stored || working) return;
+            const read = targetFields.read();
+            if (read) void start(text, briefOf(read.target));
           }}
         >
           <Textarea
@@ -503,6 +527,7 @@ function DemoAssistant({
             maxLength={2000}
             onChange={(event) => setPrompt(event.target.value)}
           />
+          <TargetFields state={targetFields} />
           <Button
             type="submit"
             variant="primary"

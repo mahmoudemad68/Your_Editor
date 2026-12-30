@@ -154,6 +154,13 @@ test("a run without a planner explains why it stopped and can be run again", asy
     stateSha256: "b".repeat(64),
   });
   assert.equal(admissions[1]!.idempotencyKey, admissions[0]!.idempotencyKey);
+  assert.ok(!("target" in admissions[0]!.source!));
+});
+
+test("a run without a timeline has no fields for a platform and a length", async () => {
+  await openRun(agentRun({ state: "Failed", stopReason: "PLANNER_NOT_CONFIGURED", source: null }));
+  assert.ok(await screen.findByRole("button", { name: en.retry }));
+  assert.equal(screen.queryByRole("group", { name: en.target.legend }), null);
 });
 
 test("cancel reports a refusal, then shows the cancelled run", async () => {
@@ -369,6 +376,106 @@ for (const [language, copy, platform] of [
     );
     await screen.findByText(copy.targetRequired);
     assert.equal(screen.queryByText("English server text"), null);
+  });
+
+  test(`${language}: the next run gets the platform and the length of the two fields`, async () => {
+    const { target } = copy,
+      admissions: AgentRunAdmission[] = [],
+      run = await openRun(
+        shortFormRun({
+          state: "Failed",
+          stopReason: "TOOL_FAILED",
+          source: { timelineId: RUN_TIMELINE, stateSha256: "a".repeat(64) },
+          planning: {
+            stopReason: "CAPABILITY_UNAVAILABLE",
+            refusal: {
+              type: "urn:editagent:problem:target-required",
+              title: "Platform and length needed",
+              status: 422,
+              detail: "English server text",
+              code: "target_required",
+              platform: "tiktok",
+              requestedDurationUs: null,
+              maximumDurationUs: null,
+            },
+          },
+        }),
+        {
+          agentRuns: {
+            start: async (_project, admission) => {
+              admissions.push(admission);
+              return admissions.length < 3
+                ? refused(502, "AGENT_RUN_REQUEST_FAILED")
+                : ok(agentRun({ id: NEXT }));
+            },
+          },
+        },
+        language,
+      ),
+      group = await screen.findByRole("group", { name: target.legend }),
+      select = within(group).getByRole<HTMLSelectElement>("combobox", { name: target.platform }),
+      seconds = within(group).getByRole<HTMLInputElement>("textbox", { name: target.seconds }),
+      described = (field: HTMLElement) =>
+        (field.getAttribute("aria-describedby") ?? "")
+          .split(" ")
+          .map((id) => document.getElementById(id)?.textContent ?? "")
+          .join(" "),
+      send = () => fireEvent.click(screen.getByRole("button", { name: copy.retry })),
+      problem = (field: HTMLElement, text: string) => {
+        assert.equal(within(group).getByRole("alert").textContent, text);
+        assert.equal(field.getAttribute("aria-invalid"), "true");
+        assert.ok(described(field).includes(text));
+      };
+    // The form starts with what the request did state, and says how the fields work.
+    assert.deepEqual([select.value, seconds.value], ["tiktok", ""]);
+    assert.ok(described(group).includes(target.help));
+    assert.ok(described(seconds).includes(target.limit(platform, 60)));
+    assert.equal(seconds.getAttribute("inputmode"), "numeric");
+    assert.equal(within(group).queryByRole("alert"), null);
+
+    // One field without the other is not sent, and focus goes to the one that is missing.
+    send();
+    problem(seconds, target.secondsMissing);
+    assert.equal(document.activeElement, seconds);
+    for (const [text, expected] of [
+      ["61", target.aboveLimit(platform, 60)],
+      ["٦١", target.aboveLimit(platform, 60)],
+      ["45.5", target.secondsInvalid],
+      ["1:00", target.secondsInvalid],
+      ["0", target.secondsInvalid],
+    ] as const) {
+      fireEvent.change(seconds, { target: { value: text } });
+      // Not while somebody types, and not under the click that leaves the field.
+      fireEvent.blur(seconds);
+      assert.equal(within(group).queryByRole("alert"), null);
+      send();
+      problem(seconds, expected);
+      assert.equal(document.activeElement, seconds);
+    }
+    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.change(seconds, { target: { value: "45" } });
+    send();
+    problem(select, target.platformMissing);
+    assert.equal(document.activeElement, select);
+    assert.equal(admissions.length, 0);
+
+    // Arabic digits are digits. The key stands for the target too.
+    fireEvent.change(select, { target: { value: "tiktok" } });
+    for (const [text, durationUs] of [
+      ["٤٥", "45000000"],
+      ["۴۵", "45000000"],
+      [" 60 ", "60000000"],
+    ] as const) {
+      fireEvent.change(seconds, { target: { value: text } });
+      const before: number = admissions.length;
+      // The button has its name again when the last request has ended.
+      fireEvent.click(await screen.findByRole("button", { name: copy.retry }));
+      await waitFor(() => assert.equal(admissions.length, before + 1));
+      assert.deepEqual(admissions[before]!.source?.target, { platform: "tiktok", durationUs });
+    }
+    assert.equal(admissions[1]!.idempotencyKey, admissions[0]!.idempotencyKey);
+    assert.notEqual(admissions[2]!.idempotencyKey, admissions[0]!.idempotencyKey);
+    await waitFor(() => assert.equal(run.paths.length, 1));
   });
 
   test(`${language}: a finished run says that its captions are missing`, async () => {
