@@ -26,7 +26,7 @@ export class PostgresDerivedAssetReader implements DerivedAssetReader {
       `SELECT id::text, media_asset_id::text, project_id::text, kind, storage_key,
         parameter_signature, mime_type, byte_size::text, content_sha256, metadata,
         created_at::text, updated_at::text
-       FROM derived_assets WHERE media_asset_id = $1 AND kind IN ('proxy', 'thumbnail')
+       FROM derived_assets WHERE media_asset_id = $1 AND kind IN ('proxy', 'thumbnail', 'extracted-audio')
        ORDER BY created_at DESC, id DESC`,
       [id],
     );

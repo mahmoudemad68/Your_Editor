@@ -23,11 +23,7 @@ import { MultipartController } from "./presentation/multipart.controller.js";
 import type { UploadSessionRepository } from "@editagent/domain";
 import { GetCurrentUser } from "./application/current-user.js";
 import { type DynamicModule, Module } from "@nestjs/common";
-import {
-  type IObjectStorage,
-  type MediaAssetRepository,
-  type ProjectRepository,
-} from "@editagent/domain";
+import { type MediaAssetRepository, type ProjectRepository } from "@editagent/domain";
 import {
   type Clock,
   type MediaAssetIdGenerator,
@@ -44,7 +40,11 @@ import { ProjectCreativeMemory } from "./application/creative-memory.js";
 import { CreativeMemoryController } from "./presentation/creative-memory.controller.js";
 import { FontsController } from "./presentation/fonts.controller.js";
 import { GetMediaDetails } from "./application/media-details.js";
-import { MediaLibrary, type DerivedAssetReader } from "./application/media-library.js";
+import {
+  MediaLibrary,
+  type DerivedAssetReader,
+  type PreviewObjectStorage,
+} from "./application/media-library.js";
 import { type ReadinessProbe } from "./application/health.js";
 import {
   BeginMediaUpload,
@@ -94,7 +94,7 @@ export interface ApiComposition {
   readonly ids: ProjectIdGenerator;
   readonly media: MediaAssetRepository;
   readonly derivedAssets?: DerivedAssetReader;
-  readonly objects: IObjectStorage;
+  readonly objects: PreviewObjectStorage;
   readonly mediaIds: MediaAssetIdGenerator;
   readonly presignTtlSeconds: number;
   readonly uploadSessions?: UploadSessionRepository;

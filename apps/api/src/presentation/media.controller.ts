@@ -1,9 +1,10 @@
-import { BadRequestException, Controller, Get, Header, Param, Req } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Header, Param, Query, Req } from "@nestjs/common";
 import {
   ApiBadRequestResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
   ApiUnauthorizedResponse,
 } from "@nestjs/swagger";
@@ -52,19 +53,32 @@ export class MediaController {
   @ApiOperation({
     summary: "Issue temporary private preview GET URLs after Project authorization.",
   })
+  @ApiQuery({
+    name: "speechAudio",
+    required: false,
+    enum: ["true"],
+    description: "Also issue a URL for the extracted speech of the source.",
+  })
   @ApiOkResponse({ type: MediaPreviewResponseDto })
-  @ApiBadRequestResponse({ description: "The Project id or MediaAsset id is not a UUIDv7." })
+  @ApiBadRequestResponse({
+    description: "The Project id or MediaAsset id is not a UUIDv7, or speechAudio is not true.",
+  })
   @ApiUnauthorizedResponse({ description: "Sign in is required." })
   @ApiNotFoundResponse({ description: "The MediaAsset is not visible to the caller." })
   async preview(
     @Param("projectId") rawProjectId: string,
     @Param("mediaAssetId") rawMediaAssetId: string,
     @Req() request: object,
+    @Query("speechAudio") rawSpeechAudio?: unknown,
   ): Promise<MediaPreviewResponseDto> {
+    const actor = requireActor(request);
+    if (rawSpeechAudio !== undefined && rawSpeechAudio !== "true")
+      throw new BadRequestException("speechAudio must be true or absent.");
     return this.library.preview(
-      requireActor(request),
+      actor,
       parseProjectRouteId(rawProjectId),
       parseMediaAssetId(rawMediaAssetId),
+      { speech: rawSpeechAudio === "true" },
     );
   }
 

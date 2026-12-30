@@ -436,6 +436,17 @@ async function recoveryAdmissionProbe(root) {
             arrayBuffer: async () => saved.Body,
           };
         }
+        const range = /^bytes=(\d+)-(\d+)$/.exec(o?.headers?.Range ?? "");
+        if (range) {
+          const [start, end] = [Number(range[1]), Number(range[2])];
+          return {
+            status: 206,
+            headers: new Headers({
+              "content-range": `bytes ${start}-${end}/${saved.Body.length}`,
+            }),
+            arrayBuffer: async () => saved.Body.subarray(start, end + 1),
+          };
+        }
         return { status: o?.method === "PUT" ? (++puts === 1 ? 412 : 200) : 403 };
       },
     });

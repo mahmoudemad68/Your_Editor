@@ -7,6 +7,7 @@ import {
   type PresignPutRequest,
 } from "@editagent/domain";
 import type { FontObjectStorage } from "./fonts.js";
+import type { PreviewObjectStorage } from "./media-library.js";
 import { UploadObjectMismatch } from "./upload-errors.js";
 
 interface StoredObject {
@@ -16,7 +17,7 @@ interface StoredObject {
 }
 
 /** In-memory object store for use-case tests. It does not speak S3. */
-export class MemoryObjectStorage implements FontObjectStorage {
+export class MemoryObjectStorage implements FontObjectStorage, PreviewObjectStorage {
   readonly objects = new Map<string, StoredObject>();
   readonly publicEndpoint: string;
 
@@ -80,6 +81,10 @@ export class MemoryObjectStorage implements FontObjectStorage {
       contentType: stored.contentType,
       checksumSha256Hex: stored.checksumSha256Hex,
     };
+  }
+
+  async isStored(key: string, byteSize: bigint): Promise<boolean> {
+    return this.objects.get(key)?.body.byteLength === Number(byteSize);
   }
 
   readonly multipart = new Map<

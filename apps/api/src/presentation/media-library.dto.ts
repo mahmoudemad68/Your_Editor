@@ -1,4 +1,4 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import type { MediaAsset } from "@editagent/domain";
 import type { PreviewSelection } from "../application/media-library.js";
 import { MediaDetailsResponseDto, toMediaDetailsResponse } from "./media.dto.js";
@@ -54,7 +54,7 @@ export class SourceFrameRateDto {
   @ApiProperty() denominator!: string;
 }
 export class MediaPreviewResponseDto {
-  @ApiProperty() expiresInSeconds!: number;
+  @ApiProperty({ description: "Lifetime of every URL in this answer." }) expiresInSeconds!: number;
   @ApiProperty({
     nullable: true,
     type: SourceFrameRateDto,
@@ -69,6 +69,12 @@ export class MediaPreviewResponseDto {
   @ApiProperty({ type: PreviewAssetDto }) proxy!: PreviewAssetDto;
   @ApiProperty({ type: PreviewAssetDto }) poster!: PreviewAssetDto;
   @ApiProperty({ type: SpritePreviewDto }) sprite!: SpritePreviewDto;
+  @ApiPropertyOptional({
+    type: PreviewAssetDto,
+    description:
+      "Speech of the unedited source as 16 kHz mono WAV, on source time. Present only with speechAudio=true; unavailable when the source has none or its file is missing.",
+  })
+  speechAudio?: PreviewAssetDto;
 }
 
 export function toLibraryItem(asset: MediaAsset, previews: PreviewSelection): MediaLibraryItemDto {

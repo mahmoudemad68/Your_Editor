@@ -24,6 +24,7 @@ import {
   type PresignPutRequest,
 } from "@editagent/domain";
 import type { FontObjectStorage } from "../application/fonts.js";
+import type { PreviewObjectStorage } from "../application/media-library.js";
 import { UploadObjectMismatch } from "../application/upload-errors.js";
 
 export interface S3ObjectStorageConfig {
@@ -39,7 +40,7 @@ export interface S3ObjectStorageConfig {
  * S3-compatible adapter. API calls use the internal endpoint.
  * Presigned browser URLs use the public endpoint. The bucket stays private.
  */
-export class S3ObjectStorage implements FontObjectStorage {
+export class S3ObjectStorage implements FontObjectStorage, PreviewObjectStorage {
   private readonly bucket: string;
   private readonly internal: S3Client;
   private readonly publicClient: S3Client;
@@ -185,6 +186,18 @@ export class S3ObjectStorage implements FontObjectStorage {
       if (isMissingObject(error)) {
         return null;
       }
+      throw error;
+    }
+  }
+
+  async isStored(key: string, byteSize: bigint): Promise<boolean> {
+    try {
+      const response = await this.internal.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+      );
+      return response.ContentLength !== undefined && BigInt(response.ContentLength) === byteSize;
+    } catch (error) {
+      if (isMissingObject(error)) return false;
       throw error;
     }
   }

@@ -16,6 +16,11 @@ import { ObjectStorageUnavailable } from "./upload-errors.js";
 
 /** Read-only port: the API never generates or schedules derivatives. */
 export type DerivedAssetReader = Pick<DerivedAssetRepository, "listByMediaAsset">;
+/** The storage that previews need. `stat` hashes a whole object, which is too slow for a preview. */
+export interface PreviewObjectStorage extends IObjectStorage {
+  /** Whether an object of exactly this size exists. Reads no content. */
+  isStored(key: string, byteSize: bigint): Promise<boolean>;
+}
 export interface SpriteLayout {
   tileWidth: number;
   tileHeight: number;
@@ -27,6 +32,8 @@ export interface PreviewSelection {
   proxy: DerivedAsset | null;
   poster: DerivedAsset | null;
   sprite: { asset: DerivedAsset; layout: SpriteLayout } | null;
+  /** 16 kHz mono speech extracted from the current source (US-128 `asr`). */
+  speech: DerivedAsset | null;
 }
 
 /** Newest usable persisted candidate per variant; createdAt DESC, UUID DESC.
@@ -39,7 +46,7 @@ export class MediaLibrary {
     private readonly projects: ProjectRepository,
     private readonly media: MediaAssetRepository,
     private readonly derived: DerivedAssetReader,
-    private readonly objects: IObjectStorage,
+    private readonly objects: PreviewObjectStorage,
     private readonly ttl: number,
   ) {
     this.details = new GetMediaDetails(projects, media);
@@ -58,7 +65,13 @@ export class MediaLibrary {
     );
   }
 
-  async preview(actor: UserId, projectId: ProjectId, id: MediaAssetId) {
+  /** `speech` also asks for the extracted speech, for a caller that is about to play it. */
+  async preview(
+    actor: UserId,
+    projectId: ProjectId,
+    id: MediaAssetId,
+    { speech = false }: { speech?: boolean } = {},
+  ) {
     const asset = await this.details.execute(actor, projectId, id);
     const selection = await this.select(asset);
     const sign = async (key: string | null | undefined) => {
@@ -70,11 +83,12 @@ export class MediaLibrary {
         throw new ObjectStorageUnavailable();
       }
     };
-    const [image, proxy, poster, sprite] = await Promise.all([
+    const [image, proxy, poster, sprite, speechAudio] = await Promise.all([
       sign(imageKey(asset)),
       sign(selection.proxy?.artifact?.storageKey),
       sign(selection.poster?.artifact?.storageKey),
       sign(selection.sprite?.asset.artifact?.storageKey),
+      speech ? this.storedKey(selection.speech).then(sign) : undefined,
     ]);
     return {
       expiresInSeconds: this.ttl,
@@ -83,11 +97,28 @@ export class MediaLibrary {
       proxy,
       poster,
       sprite: { ...sprite, layout: selection.sprite?.layout ?? null },
+      ...(speechAudio ? { speechAudio } : {}),
     };
   }
 
+  /** A row can outlive its object. A link to a missing object would play as unexplained silence. */
+  private async storedKey(asset: DerivedAsset | null): Promise<string | null> {
+    if (!asset?.artifact) return null;
+    const { storageKey, byteSize } = asset.artifact;
+    try {
+      return (await this.objects.isStored(storageKey, BigInt(byteSize))) ? storageKey : null;
+    } catch {
+      throw new ObjectStorageUnavailable();
+    }
+  }
+
   private async select(source: MediaAsset): Promise<PreviewSelection> {
-    const selected: PreviewSelection = { proxy: null, poster: null, sprite: null };
+    const selected: PreviewSelection = {
+      proxy: null,
+      poster: null,
+      sprite: null,
+      speech: null,
+    };
     if (
       source.kind !== "video" ||
       source.inspectionStatus !== "completed" ||
@@ -110,9 +141,23 @@ export class MediaLibrary {
         const layout = spriteLayout(artifact.metadata["parameters"], source.duration);
         if (layout) selected.sprite = { asset, layout };
       }
+      if (
+        variant === "asr" &&
+        asset.kind === "extracted-audio" &&
+        selected.speech === null &&
+        derivedFrom(artifact.metadata["parameters"]) === source.contentSha256
+      )
+        selected.speech = asset;
     }
     return selected;
   }
+}
+
+/** SHA-256 of the source bytes that a derivative was made from, as its parameters record it. */
+function derivedFrom(parameters: unknown): unknown {
+  return typeof parameters === "object" && parameters !== null && "sourceSha256" in parameters
+    ? parameters.sourceSha256
+    : null;
 }
 
 /** A still picture has no derivative: the browser draws the validated original, like a render. The

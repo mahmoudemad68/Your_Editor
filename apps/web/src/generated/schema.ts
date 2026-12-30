@@ -1210,6 +1210,7 @@ export interface components {
       layout: components["schemas"]["SpriteLayoutDto"] | null;
     };
     MediaPreviewResponseDto: {
+      /** @description Lifetime of every URL in this answer. */
       expiresInSeconds: number;
       /** @description Frame rate of the original. Null when it is variable or unknown. */
       frameRate: components["schemas"]["SourceFrameRateDto"] | null;
@@ -1218,6 +1219,8 @@ export interface components {
       proxy: components["schemas"]["PreviewAssetDto"];
       poster: components["schemas"]["PreviewAssetDto"];
       sprite: components["schemas"]["SpritePreviewDto"];
+      /** @description Speech of the unedited source as 16 kHz mono WAV, on source time. Present only with speechAudio=true; unavailable when the source has none or its file is missing. */
+      speechAudio?: components["schemas"]["PreviewAssetDto"];
     };
     MediaStreamDto: {
       /** @enum {string} */
@@ -2237,7 +2240,10 @@ export interface operations {
   };
   MediaController_preview: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Also issue a URL for the extracted speech of the source. */
+        speechAudio?: "true";
+      };
       header?: never;
       path: {
         projectId: string;
@@ -2255,7 +2261,7 @@ export interface operations {
           "application/json": components["schemas"]["MediaPreviewResponseDto"];
         };
       };
-      /** @description The Project id or MediaAsset id is not a UUIDv7. */
+      /** @description The Project id or MediaAsset id is not a UUIDv7, or speechAudio is not true. */
       400: {
         headers: {
           [name: string]: unknown;

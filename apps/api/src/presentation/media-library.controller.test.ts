@@ -1,5 +1,6 @@
 import "reflect-metadata";
 import assert from "node:assert/strict";
+import { Writable } from "node:stream";
 import { test } from "node:test";
 import {
   DerivedAsset,
@@ -10,6 +11,7 @@ import {
   projectId,
   userId,
 } from "@editagent/domain";
+import { createServiceLogger } from "@editagent/shared";
 import { InMemoryMediaAssetRepository } from "../application/in-memory-media-repository.js";
 import { InMemoryProjectRepository } from "../application/in-memory-project-repository.js";
 import { MemoryObjectStorage } from "../application/memory-object-storage.js";
@@ -344,6 +346,167 @@ test("a still picture gets a signed link only for members of its own project", a
     const failed = await get(PROJECT, ready, OWNER);
     assert.equal(failed.status, 502);
     assert.doesNotMatch(await failed.text(), /sha256|private\.test/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("extracted speech is signed only on request, for members, from the current source", async () => {
+  const projects = new InMemoryProjectRepository(),
+    media = new InMemoryMediaAssetRepository();
+  await projects.save(
+    Project.create(PROJECT, "Speech", OWNER, NOW).grantMembership(OWNER, VIEWER, "viewer", NOW),
+    null,
+  );
+  await projects.save(Project.create(OTHER, "Other", STRANGER, NOW), null);
+  const ready = validated(source(40)),
+    silent = validated(source(41)),
+    other = validated(source(42, OTHER)),
+    rejected = source(43).recordValidation("cd".repeat(32), "invalid_signature", NOW);
+  for (const asset of [ready, silent, other, rejected]) await media.save(asset);
+  const audio = (
+    of: MediaAsset,
+    n: number,
+    variant: "asr" | "mix",
+    at: bigint,
+    sourceSha256: unknown = of.contentSha256,
+    project = of.projectId,
+  ) => {
+    const signature = n.toString(16).padStart(64, "0");
+    return new DerivedAsset(id(n), of.id, "extracted-audio", at, at, {
+      projectId: project,
+      storageKey: `projects/${project}/derived/${of.id}/extracted-audio/${signature}/${variant}.wav`,
+      parameterSignature: signature,
+      mimeType: "audio/wav",
+      byteSize: "4",
+      sha256: "ef".repeat(32),
+      metadata: { variant, parameters: { sourceSha256 }, internal: "/private/worker/path" },
+    });
+  };
+  const older = audio(ready, 200, "asr", 101n),
+    current = audio(ready, 201, "asr", 102n);
+  let rows = [
+    derivative(ready, 100, "proxy", 101n),
+    older,
+    current,
+    audio(ready, 202, "mix", 103n),
+    audio(ready, 203, "asr", 104n, "ab".repeat(32)),
+    audio(ready, 204, "asr", 105n, null),
+    audio(ready, 205, "asr", 106n, ready.contentSha256, OTHER),
+    audio(other, 206, "asr", 107n),
+  ];
+  const objects = new MemoryObjectStorage();
+  for (const row of rows)
+    await objects.put(row.artifact!.storageKey, new Uint8Array(4), row.artifact!.mimeType, "");
+  const signed: { key: string; ttl: number }[] = [];
+  let failure: "stat" | "sign" | null = null;
+  objects.presignGet = async (key: string, ttl?: number) => {
+    if (failure === "sign") throw new Error(`cannot sign ${key}`);
+    signed.push({ key, ttl: ttl ?? 0 });
+    return { url: `https://private.test/${key}?X-Amz-Signature=temporary` };
+  };
+  const isStored = objects.isStored.bind(objects);
+  const checked: string[] = [];
+  objects.isStored = async (key, byteSize) => {
+    checked.push(key);
+    if (failure === "stat") throw new Error(`cannot reach ${key}`);
+    return isStored(key, byteSize);
+  };
+  const lines: string[] = [];
+  const app = await createApiApplication(
+    {
+      projects,
+      media,
+      derivedAssets: { listByMediaAsset: async () => rows },
+      objects,
+      clock: { now: () => NOW },
+      ids: { next: () => PROJECT },
+      mediaIds: { next: () => ready.id },
+      presignTtlSeconds: 900,
+      logger: createServiceLogger(
+        "api",
+        new Writable({
+          write(chunk, _encoding, done) {
+            lines.push(String(chunk));
+            done();
+          },
+        }),
+      ),
+    },
+    (use) =>
+      use((request, _response, next) => {
+        const actor = (request as { headers: Record<string, string> }).headers["x-test-actor"];
+        if (actor) bindActor(request, userId(actor));
+        next();
+      }),
+  );
+  await app.listen(0, "127.0.0.1");
+  const base = await app.getUrl();
+  const get = (project: string, asset: MediaAsset, actor?: string, query = "?speechAudio=true") =>
+    fetch(
+      `${base}/projects/${project}/media/${asset.id}/preview${query}`,
+      actor ? { headers: { "x-test-actor": actor } } : {},
+    );
+  const body = async (response: Response) => (await response.json()) as MediaPreviewResponseDto;
+  const speechKeys = () => signed.filter(({ key }) => key.includes("/extracted-audio/"));
+  try {
+    assert.equal((await get(PROJECT, ready)).status, 401);
+    assert.equal((await get(PROJECT, ready, STRANGER)).status, 404);
+    assert.equal((await get(PROJECT, other, OWNER)).status, 404);
+    assert.equal((await get(OTHER, ready, STRANGER)).status, 404);
+    for (const query of [
+      "?speechAudio=false",
+      "?speechAudio=",
+      "?speechAudio=true&speechAudio=true",
+      `?speechAudio=${encodeURIComponent(current.artifact!.storageKey)}`,
+    ])
+      assert.equal((await get(PROJECT, ready, OWNER, query)).status, 400, query);
+    assert.deepEqual([signed, checked], [[], []], "nothing is looked up before authorization");
+
+    const plain = await body(await get(PROJECT, ready, OWNER, ""));
+    assert.equal("speechAudio" in plain, false);
+    assert.equal(plain.proxy.available, true);
+    assert.deepEqual([speechKeys(), checked], [[], []]);
+
+    for (const actor of [OWNER, VIEWER]) {
+      const response = await get(PROJECT, ready, actor);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      const answer = await body(response);
+      const key = current.artifact!.storageKey;
+      assert.deepEqual(answer.speechAudio, {
+        available: true,
+        url: `https://private.test/${key}?X-Amz-Signature=temporary`,
+      });
+      assert.equal(answer.expiresInSeconds, 900);
+      assert.doesNotMatch(JSON.stringify(answer), /storageKey|sha256|internal|\/private\//i);
+      assert.deepEqual(speechKeys().at(-1), { key, ttl: 900 });
+    }
+    assert.ok(speechKeys().every(({ key }) => key === current.artifact!.storageKey));
+
+    const before = speechKeys().length;
+    const unavailable = { available: false, url: null };
+    // No derivative of its own, although the repository answers with those of another asset.
+    for (const asset of [silent, rejected])
+      assert.deepEqual((await body(await get(PROJECT, asset, OWNER))).speechAudio, unavailable);
+    // The newest row lost its object, or the object has another size.
+    objects.objects.delete(current.artifact!.storageKey);
+    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
+    await objects.put(current.artifact!.storageKey, new Uint8Array(3), "audio/wav", "");
+    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
+    rows = rows.filter((row) => row.artifact!.metadata["variant"] === "mix");
+    assert.deepEqual((await body(await get(PROJECT, ready, OWNER))).speechAudio, unavailable);
+    assert.equal(speechKeys().length, before);
+
+    rows = [older];
+    for (const kind of ["stat", "sign"] as const) {
+      failure = kind;
+      const response = await get(PROJECT, ready, OWNER);
+      assert.equal(response.status, 502);
+      assert.doesNotMatch(await response.text(), /extracted-audio|cannot|private\.test/);
+    }
+    assert.ok(lines.length > 0, "the log is captured");
+    assert.doesNotMatch(lines.join("\n"), /X-Amz|private\.test|extracted-audio/);
   } finally {
     await app.close();
   }

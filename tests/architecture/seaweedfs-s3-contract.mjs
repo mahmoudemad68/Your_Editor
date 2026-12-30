@@ -323,6 +323,22 @@ for (const webOrigin of webOrigins) {
     fail(`${webOrigin} is not allowed to upload: ${preflight.status} ${writable}`);
   }
 }
+// A browser seeks in a proxy or in the extracted speech with ranges of the same signed GET.
+for (const [start, end] of [
+  [0, 1],
+  [body.length - 3, body.length - 1],
+]) {
+  const part = await fetch(readUrl, { headers: { Range: `bytes=${start}-${end}` } });
+  const bytes = Buffer.from(await part.arrayBuffer());
+  const contentRange = part.headers.get("content-range");
+  if (
+    part.status !== 206 ||
+    contentRange !== `bytes ${start}-${end}/${body.length}` ||
+    !bytes.equals(body.subarray(start, end + 1))
+  ) {
+    fail(`signed range ${start}-${end} returned ${part.status} ${contentRange}`);
+  }
+}
 const refused = await uploadPreflight(foreignOrigin);
 if (refused.status !== 403 || refused.headers.has("access-control-allow-origin")) {
   fail(`the upload preflight of another origin returned ${refused.status}`);
