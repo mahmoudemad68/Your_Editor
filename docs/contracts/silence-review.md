@@ -165,8 +165,9 @@ be heard:
 
 - The answer then has `speechAudio: { available, picture }`. Without the parameter the field is absent.
   Any other value is 400.
-- `available` is true when the newest `asr` file made from the current bytes of this source is stored
-  with its recorded size.
+- `available` is true when a usable `asr` file is stored with its recorded size. Usable means that its
+  row names the current bytes and the current duration of the source, and a derivation version that the
+  API knows (`us128-v1`), because the file is cut by time. The newest usable file counts.
 - `picture: { originUs, endUs }` is where the proxy's picture lies on the timeline of the speech, in
   source time. It is null unless the [inspection proved it](media-inspection-jobs.md#picture-timing) for
   the current bytes and for the presets that made both files.
@@ -177,7 +178,8 @@ be heard:
   sample belongs to the range when its time is not before `startUs` and is before `endUs`. If the range
   ends with the source, its last sample can be missing, because the extraction rounds the length.
 - Times are canonical decimal microseconds. An empty range, or one longer than 300 seconds, is 400.
-- A range outside the source, or a source without usable speech, is 404. A storage failure, or an
+- A range outside the source, or a source without usable speech, is 404. The same rule as for
+  `available` decides which file is usable, and no other file is looked up or read. A storage failure, or an
   answer of the storage that is not exactly the range that was asked for, is 502.
 - The answer is `private, no-store`. No link to the speech file leaves the server.
 - A user may ask for 60 ranges a minute and have 3 requests open; 8 may be open for all users

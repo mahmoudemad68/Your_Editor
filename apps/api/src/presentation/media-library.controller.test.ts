@@ -608,16 +608,15 @@ test("the picture's timing is told only for files that the proof is about", asyn
   try {
     assert.deepEqual(await timing({}, {}), { available: true, picture });
     // The speech is there, but nothing says how the picture lies next to it.
-    for (const [proxy, asr] of [
-      [{ version: "us128-v0" }, {}],
-      [{}, { version: "us128-v2" }],
-      [{ version: undefined }, {}],
-      [{ sourceSha256: "ab".repeat(32) }, {}],
-      [{ sourceDurationUs: "64999999" }, {}],
-      [{}, { sourceDurationUs: 65_000_000 }],
-    ] as const)
-      assert.deepEqual(await timing(proxy, asr), { available: true, picture: null });
+    for (const proxy of [
+      { version: "us128-v0" },
+      { version: undefined },
+      { sourceSha256: "ab".repeat(32) },
+      { sourceDurationUs: "64999999" },
+    ])
+      assert.deepEqual(await timing(proxy, {}), { available: true, picture: null });
     // The speech without a proxy.
+    await timing({}, {});
     state.rows = state.rows.slice(1);
     const alone = await get(PROJECT, ready, "preview?speechAudio=true", OWNER);
     assert.equal(((await alone.json()) as MediaPreviewResponseDto).speechAudio?.picture, null);
@@ -726,6 +725,60 @@ test("a speech range holds exactly its samples, for members of the Project", asy
     await objects.put(key, ffmpegWav(64 * 16_000), "audio/wav", "");
     assert.equal((await speech(whole)).status, 502);
     assert.doesNotMatch(state.lines.join("\n"), /extracted-audio/);
+  } finally {
+    await close();
+  }
+});
+
+test("the preview and the sound accept the same speech files, and read no other", async () => {
+  const ready = proven(validated(source(70)));
+  const { state, objects, get, close } = await speechApi([ready]);
+  const speech = () => get(PROJECT, ready, "speech?startUs=1000000&endUs=2000000", OWNER);
+  const available = async () => {
+    const response = await get(PROJECT, ready, "preview?speechAudio=true", OWNER);
+    return ((await response.json()) as MediaPreviewResponseDto).speechAudio;
+  };
+  const row = (n: number, change: Record<string, unknown>) =>
+    speechRow(ready, n, "asr", BigInt(n), presetOf(ready, change));
+  const proxy = derivative(ready, 100, "proxy", 101n, presetOf(ready));
+  const put = async (rows: DerivedAsset[]) => {
+    state.rows = [proxy, ...rows];
+    // Every file is a good one: only its row says what it was made from.
+    for (const { artifact } of rows)
+      await objects.put(artifact!.storageKey, ffmpegWav(65 * 16_000), "audio/wav", "");
+  };
+  const historical: Record<string, unknown>[] = [
+    { version: "us128-v0" },
+    { version: "us128-v2" },
+    { version: undefined },
+    { version: 1 },
+    { sourceDurationUs: "64999999" },
+    { sourceDurationUs: 65_000_000 },
+    { sourceDurationUs: undefined },
+    { sourceSha256: "ab".repeat(32) },
+  ];
+  try {
+    for (const change of historical) {
+      await put([row(200, change)]);
+      const name = JSON.stringify(change);
+      assert.deepEqual(await available(), { available: false, picture: null }, name);
+      const response = await speech();
+      assert.equal(response.status, 404, name);
+      assert.deepEqual(await response.json(), {
+        message: "Speech is not available for this range of the media.",
+        error: "Not Found",
+        statusCode: 404,
+      });
+    }
+    assert.deepEqual([state.read, state.checked], [[], []], "the storage is not asked");
+    // Newer rows that cannot be used do not hide the one that can.
+    const good = row(201, {});
+    await put([good, ...historical.map((change, n) => row(300 + n, change))]);
+    assert.equal((await available())?.available, true);
+    assert.equal((await speech()).status, 200);
+    const key = good.artifact!.storageKey;
+    assert.deepEqual(state.checked, [key]);
+    assert.ok(state.read.length === 2 && state.read.every((read) => read.startsWith(`${key} `)));
   } finally {
     await close();
   }

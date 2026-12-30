@@ -17,6 +17,7 @@ import {
   MAX_SPEECH_SLICE_US,
   type RangeObjectStorage,
   readSpeechSlice,
+  SPEECH_DERIVATION,
   type SpeechRange,
 } from "./speech-slice.js";
 import { ObjectStorageUnavailable } from "./upload-errors.js";
@@ -39,7 +40,10 @@ export interface PreviewSelection {
   proxy: DerivedAsset | null;
   poster: DerivedAsset | null;
   sprite: { asset: DerivedAsset; layout: SpriteLayout } | null;
-  /** 16 kHz mono speech extracted from the current source (US-128 `asr`). */
+  /**
+   * 16 kHz mono speech extracted from the current source (US-128 `asr`). Only a file whose times
+   * are known to be those of the source is ever here, for the preview and for the sound alike.
+   */
   speech: DerivedAsset | null;
 }
 
@@ -52,7 +56,8 @@ export class SpeechNotAvailable extends Error {
 const SPEECH_TIMEOUT_MS = 15_000;
 
 /** Newest usable persisted candidate per variant; createdAt DESC, UUID DESC.
- * Historical policies remain valid. No parameter signatures are hardcoded.
+ * Historical policies remain valid. No parameter signatures are hardcoded. The speech is the
+ * exception: it is cut by time, so only a derivation whose times are known is usable.
  * Membership and source ownership are checked before reading or signing objects.
  */
 export class MediaLibrary {
@@ -223,12 +228,22 @@ export class MediaLibrary {
         variant === "asr" &&
         asset.kind === "extracted-audio" &&
         selected.speech === null &&
-        parameter(asset, "sourceSha256") === source.contentSha256
+        madeFrom(asset, source, SPEECH_DERIVATION)
       )
         selected.speech = asset;
     }
     return selected;
   }
+}
+
+/** Whether a derivative was made from the current bytes and duration, by this derivation version. */
+function madeFrom(asset: DerivedAsset, source: MediaAsset, version: string): boolean {
+  return (
+    source.duration !== null &&
+    parameter(asset, "version") === version &&
+    parameter(asset, "sourceSha256") === source.contentSha256 &&
+    parameter(asset, "sourceDurationUs") === String(source.duration)
+  );
 }
 
 /** A setting that a derivative was made with, as its row records it. */
@@ -248,14 +263,10 @@ function provenPicture(
   { proxy, speech }: PreviewSelection,
 ): { originUs: string; endUs: string } | null {
   const proof = source.pictureTiming;
-  if (proof === null || proxy === null || speech === null || source.duration === null) return null;
-  const matches = [proxy, speech].every(
-    (asset) =>
-      parameter(asset, "version") === proof.derivation &&
-      parameter(asset, "sourceSha256") === proof.sourceSha256 &&
-      parameter(asset, "sourceDurationUs") === String(source.duration),
-  );
-  return matches ? { originUs: proof.originUs, endUs: proof.endUs } : null;
+  if (proof === null || proxy === null || speech === null) return null;
+  return [proxy, speech].every((asset) => madeFrom(asset, source, proof.derivation))
+    ? { originUs: proof.originUs, endUs: proof.endUs }
+    : null;
 }
 
 /** A still picture has no derivative: the browser draws the validated original, like a render. The

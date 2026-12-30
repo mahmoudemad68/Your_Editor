@@ -3,7 +3,11 @@
  * the exact samples of the range leave the server, so no player can sound what comes after it.
  */
 
-/** Of the US-128 `asr` derivative. Its sample zero is time zero of the source. */
+/**
+ * The derivation (US-128) whose `asr` file this module reads: its sample zero is time zero of the
+ * source. Files of any other version are not used, until somebody has checked that they fit.
+ */
+export const SPEECH_DERIVATION = "us128-v1";
 const SAMPLE_RATE = 16_000n;
 const BYTES_PER_SAMPLE = 2;
 const WAV_HEADER_BYTES = 44;

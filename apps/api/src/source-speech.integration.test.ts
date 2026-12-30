@@ -326,13 +326,17 @@ describe("source speech on PostgreSQL and SeaweedFS", { concurrency: 1 }, () => 
       ["the proxy of other bytes", { sourceSha256: other }, {}, true],
       ["the proxy of other presets", { version: "us128-v0" }, {}, true],
       ["the speech of other bytes", {}, { sourceSha256: other }, false],
-      ["the speech of another length", {}, { sourceDurationUs: "3999999" }, true],
+      ["the speech of other presets", {}, { version: "us128-v0" }, false],
+      ["the speech of another length", {}, { sourceDurationUs: "3999999" }, false],
     ] as const) {
       const asset = await video();
       await derive(asset, "proxy", { parameters: proxy });
       await derive(asset, "asr", { parameters: asr });
+      objects.read.length = 0;
       assert.deepEqual((await preview(asset)).speechAudio, { available, picture: null }, name);
-      if (!available) assert.equal((await get(asset, range("0", "1000000"))).status, 404, name);
+      if (available) continue;
+      assert.equal((await get(asset, range("0", "1000000"))).status, 404, name);
+      assert.deepEqual(objects.read, [], `${name} is not looked up in the storage`);
     }
   });
 
