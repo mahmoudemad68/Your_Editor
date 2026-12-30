@@ -155,6 +155,30 @@ closed view of each answer. It drops `confirmedIds` from the history. Of an erro
 only a known closed `code`; a 409 without one reaches the browser without a code and is shown as a
 changed timeline.
 
+#### Listening to a cut
+
+The proxy of a video has no sound, so the web app plays it next to the speech that US-128 extracted
+from the same source (`asr`, 16 kHz mono). It asks for that link only when the creator previews a cut:
+
+`GET /projects/{projectId}/media/{mediaAssetId}/preview?speechAudio=true`
+
+- Any member may ask. Membership and the asset are checked before anything is looked up or signed.
+- The answer then has `speechAudio: { available, url }`. The URL is a signed GET that lives for
+  `expiresInSeconds`. Without the parameter the field is absent. Any other value is 400.
+- Only the newest `asr` file made from the current bytes of this source counts. If there is none, or
+  its object is missing or has another size, the answer is `{ "available": false, "url": null }`.
+
+The player maps `timeline` of the cut into the clip and plays it only if the result equals `source`.
+The sound is the clock, the picture follows it, and both stop at `endUs`. A cut that loads, is blocked
+by the browser, fails, or has no speech says so in its row and is never played as silence.
+
+What is heard is a reference for speech: one channel, nothing above 8 kHz, before any edit. Stereo
+content can cancel in the mix to mono. The composition preview stays silent.
+
+The proxy starts at the first picture of the source and the speech at the start of the file. When the
+picture of a file starts later than its sound, the picture is early by that difference. The sound is on
+source time either way.
+
 ### Version history
 
 [Undo, redo and restore](timeline-versions.md#undo-redo-and-restore) of the timeline reach a confirmed

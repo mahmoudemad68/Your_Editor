@@ -9,6 +9,7 @@ import {
   type SilenceReceipt,
 } from "../../../silence-contract";
 import { useAnnouncement } from "../../caption-controls";
+import { cn } from "../../cn";
 import { usePreferences } from "../../preferences-provider";
 import { contentLanguage } from "../../text/content-language";
 import { Badge } from "../../ui/badge";
@@ -19,8 +20,8 @@ import { Dialog } from "../../ui/dialog";
 import { Select } from "../../ui/fields";
 import { localizeEditorError } from "../capability-copy";
 import { useEditorCopy, type EditorCopy } from "../copy";
+import type { AuditionCut, AuditionStatus, CutAudition } from "../cut-audition";
 import { usePanelDraft } from "../panel-draft";
-import type { PlaybackRange } from "../preview-stage";
 import { seconds, timecode, type FrameRate } from "../time";
 import type { SilenceOutcome, SilenceReview, SilenceReviewState } from "../use-silence-review";
 import { panelCard, panelNote } from "./panel-ui";
@@ -73,13 +74,37 @@ function useNewestEvent({ outcome, state, proposalKey }: SilenceReview) {
   return state.kind === "ready" || state.kind === "missing" ? state : null;
 }
 
+/** What a creator has to know about the sound of a cut. A cut that fails is never just silent. */
+function auditionText(status: AuditionStatus, copyText: EditorCopy): string {
+  switch (status) {
+    case "loading":
+      return copyText("Loading the source speech…");
+    case "playing":
+      return copyText("Source speech · mono · before edits");
+    case "blocked":
+      return copyText("The browser blocked the sound. Use Retry on the cut to hear it.");
+    case "failed":
+      return copyText("The preview could not be loaded. The preview area shows the reason.");
+    case "unavailable":
+      return copyText(
+        "The source speech of this video is not available, so this cut cannot be heard here.",
+      );
+    case "unsupported":
+      return copyText(
+        "This cut does not match one part of its source, so it cannot be heard here.",
+      );
+  }
+}
+
+const runs = (status: AuditionStatus | null) => status === "loading" || status === "playing";
+
 function CutRow({
   cut,
   number,
   rate,
   selected,
   disabled,
-  previewing,
+  audition,
   onSelect,
   onPreview,
   onStop,
@@ -89,14 +114,17 @@ function CutRow({
   rate: FrameRate;
   selected: boolean;
   disabled: boolean;
-  /** This cut plays now, or waits for its source. */
-  previewing: boolean;
+  /** The state of this cut's preview, or null when another cut or none is on review. */
+  audition: AuditionStatus | null;
   /** Absent for a viewer, who can read and listen but not choose. */
   onSelect: ((chosen: boolean) => void) | null;
   onPreview: () => void;
   onStop: () => void;
 }) {
   const copyText = useEditorCopy();
+  const noteId = useId();
+  const running = runs(audition);
+  const retry = audition === "blocked" || audition === "failed" || audition === "unavailable";
   const text = (
     <span className="grid gap-ui-2">
       <span className="ui-label">
@@ -117,7 +145,7 @@ function CutRow({
     </span>
   );
   return (
-    <li className="flex items-center justify-between gap-ui-4 border-t border-border-default py-ui-4 first:border-t-0">
+    <li className="flex flex-wrap items-center justify-between gap-ui-4 border-t border-border-default py-ui-4 first:border-t-0">
       {onSelect ? (
         <Checkbox
           label={text}
@@ -131,16 +159,30 @@ function CutRow({
       )}
       <Button
         size="sm"
-        icon={previewing ? <Square size={14} /> : <Play size={14} />}
+        icon={running ? <Square size={14} /> : <Play size={14} />}
         aria-label={
-          previewing
+          running
             ? copyText("Stop the preview of cut {number}", { number })
-            : copyText("Preview cut {number}", { number })
+            : retry
+              ? copyText("Retry cut {number}", { number })
+              : copyText("Preview cut {number}", { number })
         }
-        onClick={previewing ? onStop : onPreview}
+        aria-describedby={audition ? noteId : undefined}
+        onClick={running ? onStop : onPreview}
       >
-        {previewing ? copyText("Stop") : copyText("Preview")}
+        {running ? copyText("Stop") : retry ? copyText("Retry") : copyText("Preview")}
       </Button>
+      {audition ? (
+        <p
+          id={noteId}
+          className={cn(
+            "ui-caption basis-full",
+            running ? "text-text-secondary" : "text-status-danger-text",
+          )}
+        >
+          {auditionText(audition, copyText)}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -205,7 +247,7 @@ export function SilencePanel({
   canEdit,
   blocked,
   reloadBlocked,
-  previewing,
+  audition,
   onPreview,
   onStopPreview,
   onSelectClip,
@@ -219,16 +261,16 @@ export function SilencePanel({
   /** Why no edit can be saved now, or null. */
   blocked: string | null;
   reloadBlocked: string | null;
-  /** The range that the preview plays now. The player can be off screen on a phone. */
-  previewing: PlaybackRange | null;
-  onPreview: (startUs: bigint, endUs: bigint) => Promise<boolean>;
+  /** The cut on review in the player, which can be off screen on a phone. */
+  audition: CutAudition | null;
+  /** Called directly from the press, so the browser accepts it as permission to play sound. */
+  onPreview: (cut: AuditionCut) => void;
   onStopPreview: () => void;
   onSelectClip: (clipId: string) => void;
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
   const [confirming, setConfirming] = useState(false);
-  const [previewFailure, setPreviewFailure] = useState<object | null>(null);
   const applyHintId = useId();
   const region = useRef<HTMLElement>(null);
   const remove = useRef<HTMLButtonElement>(null);
@@ -237,15 +279,9 @@ export function SilencePanel({
   const cuts = state.kind === "ready" ? state.proposal.cuts : [];
   const clip = clipLabel ?? "";
   usePanelDraft(canEdit && selected.length !== cuts.length);
-  const playing = previewing
-    ? cuts.find(
-        ({ timeline }) =>
-          BigInt(timeline.startUs) === previewing.from && BigInt(timeline.endUs) === previewing.to,
-      )?.id
-    : undefined;
 
   // A new proposal can drop the row that stops the preview, so the preview stops with it.
-  const orphaned = previewing !== null && playing === undefined;
+  const orphaned = audition !== null && !cuts.some((cut) => cut.id === audition.cutId);
   useEffect(() => {
     if (orphaned) onStopPreview();
   }, [orphaned]);
@@ -272,9 +308,7 @@ export function SilencePanel({
           : copyText(
               "The timeline or its analysis changed. Refresh to review the current silences.",
             );
-  const failureText = previewFailure
-    ? copyText("The preview could not be loaded. The preview area shows the reason.")
-    : null;
+  const failure = audition && !orphaned && !runs(audition.status) ? audition : null;
   const newest = useNewestEvent(review);
   const status = useAnnouncement(
     newest,
@@ -283,7 +317,11 @@ export function SilencePanel({
       : proposalText(state, clip, copyText),
     language,
   );
-  const alert = useAnnouncement(problem ?? previewFailure, problemText ?? failureText, language);
+  const alert = useAnnouncement(
+    problem ?? failure,
+    problemText ?? (failure && auditionText(failure.status, copyText)),
+    language,
+  );
 
   if (mode === "demo" || !review.available)
     return (
@@ -309,12 +347,6 @@ export function SilencePanel({
   const undoUnavailable = Boolean(blocked) || saving !== null;
   const undo = (commandId: string) => void review.undo(commandId);
 
-  async function preview(cut: SilenceCut) {
-    setPreviewFailure(null);
-    const { startUs, endUs } = cut.timeline;
-    if (!(await onPreview(BigInt(startUs), BigInt(endUs)))) setPreviewFailure({});
-  }
-
   return (
     <section
       ref={region}
@@ -332,6 +364,9 @@ export function SilencePanel({
     >
       <p role="status" className="sr-only" lang={language}>
         {status ?? ""}
+      </p>
+      <p aria-live="polite" className="sr-only" lang={language}>
+        {audition?.status === "loading" ? auditionText("loading", copyText) : ""}
       </p>
       {alert ? (
         <p role="alert" className="sr-only" lang={language}>
@@ -412,7 +447,6 @@ export function SilencePanel({
           )}
         </Banner>
       ) : null}
-      {failureText ? <p className="ui-caption text-status-danger-text">{failureText}</p> : null}
 
       {!review.ready ? (
         <p className={panelNote}>{copyText("Select a clip that has a source video.")}</p>
@@ -472,9 +506,11 @@ export function SilencePanel({
                     rate={rate}
                     selected={chosen.has(cut.id)}
                     disabled={saving !== null}
-                    previewing={cut.id === playing}
+                    audition={audition?.cutId === cut.id ? audition.status : null}
                     onSelect={canEdit ? (value) => review.select([cut.id], value) : null}
-                    onPreview={() => void preview(cut)}
+                    onPreview={() =>
+                      state.kind === "ready" && onPreview({ ...cut, clipId: state.proposal.clipId })
+                    }
                     onStop={onStopPreview}
                   />
                 ))}

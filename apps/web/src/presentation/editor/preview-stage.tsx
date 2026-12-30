@@ -2,8 +2,16 @@
 
 import { localizeWorkspaceMessage, usePreferences } from "../i18n";
 import { contentLanguage } from "../text/content-language";
-import { useEditorCopy } from "./copy";
+import { useEditorCopy, type EditorCopyKey } from "./copy";
 import { CompositionPreview } from "./composition-preview";
+import {
+  auditionRange,
+  playSourceRange,
+  type AuditionCut,
+  type AuditionRange,
+  type AuditionStatus,
+  type CutAudition,
+} from "./cut-audition";
 
 import {
   Clapperboard,
@@ -38,22 +46,34 @@ import { DemoEffectOverlay } from "./panels/demo-preview";
 
 export type PreviewView = "composition" | "source";
 
-/** Timeline time [from, to) that a range preview plays. */
-export interface PlaybackRange {
-  from: bigint;
-  to: bigint;
+/** Why a cut makes no sound yet, or cannot. */
+const AUDITION_TEXT: Partial<Record<AuditionStatus, EditorCopyKey>> = {
+  loading: "Loading the source speech…",
+  blocked: "The browser blocked the sound. Use Retry on the cut to hear it.",
+  unavailable:
+    "The source speech of this video is not available, so this cut cannot be heard here.",
+  unsupported: "This cut does not match one part of its source, so it cannot be heard here.",
+};
+/** Fetch a new signed link at four fifths of its lifetime, before the storage refuses the old one. */
+const RENEW_AT = 0.8;
+
+interface LoadedSource {
+  url: string;
+  clipId: string;
+  /** Loaded for a cut only. The proxy itself has no sound. */
+  speech: { url: string; renewAtMs: number } | null;
 }
 
 export interface PlaybackHandle {
   toggle(): void;
   stepFrames(frames: number): void;
   /**
-   * Plays timeline time [from, to) of the selected clip once, and loads its source first when
-   * needed. False when the source cannot be loaded; the stage then shows why.
+   * Plays one proposed cut of the selected clip once, with the speech of its source, and loads
+   * both first when needed. Call it from the user's action; `onAuditionChange` tells the rest.
    */
-  playRange(from: bigint, to: bigint): Promise<boolean>;
-  /** Stops a range preview, also while its source still loads. Other playback goes on. */
-  stopRange(): void;
+  playCut(cut: AuditionCut): void;
+  /** Stops a cut, also while it still loads. Other playback goes on. */
+  stopCut(): void;
 }
 
 function TransportTime({
@@ -99,7 +119,7 @@ export function PreviewStage({
   media,
   saved,
   handle,
-  onRangeChange,
+  onAuditionChange,
 }: {
   mode: "live" | "demo";
   clock: PreviewClock;
@@ -120,8 +140,8 @@ export function PreviewStage({
   /** The version the live composition shows: the newest saved one, even while a draft is kept. */
   saved: EditorTimeline;
   handle?: Ref<PlaybackHandle>;
-  /** The range preview that plays or waits for its source, or null once it ended. Must be stable. */
-  onRangeChange?: (range: PlaybackRange | null) => void;
+  /** The cut that plays, loads or could not be played, or null once it ended. Must be stable. */
+  onAuditionChange?: (audition: CutAudition | null) => void;
 }) {
   const copyText = useEditorCopy();
   const [view, setView] = useState<PreviewView>("composition");
@@ -130,16 +150,21 @@ export function PreviewStage({
   const [guide, setGuide] = useState(true);
   const [volume, setVolume] = useState(80);
   const [muted, setMuted] = useState(false);
-  const [source, setSource] = useState<{ url: string; clipId: string } | null>(null);
+  const [source, setSource] = useState<LoadedSource | null>(null);
   const [sourceState, setSourceState] = useState<"idle" | "loading" | "unavailable" | "error">(
     "idle",
   );
   const { language } = usePreferences();
   const [sourceMessage, setSourceMessage] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
-  // The range preview, if any. Any other seek, step or play/pause ends it.
-  const range = useRef<PlaybackRange | null>(null);
-  const playWhenLoaded = useRef(false);
+  const sound = useRef<HTMLAudioElement>(null);
+  // The cut on review, if any. Any other seek, step or play/pause ends it.
+  const [audition, setAudition] = useState<CutAudition | null>(null);
+  const reviewed = useRef<CutAudition | null>(null);
+  /** Set once the media of the cut are loaded. A new object plays again. */
+  const [cue, setCue] = useState<(AuditionRange & { cutId: string }) | null>(null);
+  const cuePlayback = useRef<ReturnType<typeof playSourceRange> | null>(null);
+  const request = useRef<AbortController | null>(null);
   const clipFrom = clip ? BigInt(clip.timelineStartUs) : 0n;
   const clipIn = clip ? BigInt(clip.inPoint) : 0n;
   const clipOut = clip ? BigInt(clip.outPoint) : 0n;
@@ -152,11 +177,12 @@ export function PreviewStage({
   // The loaded source belongs to one clip; selecting another clip unloads it.
   useEffect(() => {
     if (source && clip?.id !== source.clipId) {
-      stopRange();
       setSource(null);
       setSourceState("idle");
     }
   }, [clip?.id, source]);
+  // A cut belongs to the selected clip and to this stage.
+  useEffect(() => stopCut, [clip?.id]);
 
   // Playback loop. Video time is source time; the playhead is timeline time.
   useEffect(() => {
@@ -169,15 +195,8 @@ export function PreviewStage({
       if (usingVideo && element) {
         const sourceUs = BigInt(Math.round(element.currentTime * 1_000_000));
         const at = clipFrom + (sourceUs > clipIn ? sourceUs - clipIn : 0n);
-        const stop = range.current?.to;
-        if (stop !== undefined && at >= stop) {
-          element.pause();
-          clock.publish(stop);
-          setPlaying(false);
-          return;
-        }
         if (sourceUs >= clipOut || element.ended) {
-          if (loop && !range.current) {
+          if (loop) {
             element.currentTime = Number(clipIn) / 1_000_000;
             clock.publish(clipFrom);
           } else {
@@ -222,35 +241,61 @@ export function PreviewStage({
     [clock, usingVideo, clipFrom, clipIn, clipOut],
   );
 
-  useEffect(() => clock.onSeek(endRange), [clock]);
-
-  // However playback stopped, the range is over, unless it still waits for its source.
-  useEffect(() => {
-    if (!playing && !playWhenLoaded.current) endRange();
-  }, [playing]);
-  useEffect(() => endRange, []);
+  useEffect(() => clock.onSeek(stopCut), [clock]);
 
   useEffect(() => {
-    const element = video.current;
-    if (!element) return;
-    element.volume = volume / 100;
-    element.muted = muted || laneMuted;
-  }, [volume, muted, laneMuted, usingVideo]);
+    if (video.current) {
+      video.current.volume = volume / 100;
+      // During a cut only its separate sound may be heard.
+      video.current.muted = muted || laneMuted || cue !== null;
+    }
+    if (sound.current) {
+      // A muted lane belongs to the edit. This is the source before any edit.
+      sound.current.volume = volume / 100;
+      sound.current.muted = muted;
+    }
+  }, [volume, muted, laneMuted, usingVideo, source, cue]);
 
-  function setRange(next: PlaybackRange | null) {
-    range.current = next;
-    onRangeChange?.(next);
+  useEffect(() => {
+    if (!cue || !video.current || !sound.current) return;
+    const current = playSourceRange({
+      picture: video.current,
+      sound: sound.current,
+      ...cue,
+      onTime: (sourceUs) => clock.publish(cue.timelineFromUs + (sourceUs - cue.fromUs)),
+      onStatus(status) {
+        if (status === "ended") return stopCut();
+        if (status === "failed") {
+          // The links may be the reason, so Retry asks for new ones.
+          setCue(null);
+          setSource(null);
+          setSourceState("error");
+          setSourceMessage(copyText("The preview link expired or failed. Load it again."));
+        }
+        review({ cutId: cue.cutId, status });
+      },
+    });
+    cuePlayback.current = current;
+    return () => current.stop();
+  }, [cue]);
+
+  function review(next: CutAudition | null) {
+    reviewed.current = next;
+    setAudition(next);
+    onAuditionChange?.(next);
   }
 
-  function endRange() {
-    playWhenLoaded.current = false;
-    if (range.current) setRange(null);
-  }
-
-  function stopRange() {
-    if (!range.current) return;
-    endRange();
-    setPlaying(false);
+  function stopCut() {
+    if (!reviewed.current) return;
+    if (reviewed.current.status === "loading") {
+      request.current?.abort();
+      setSourceState((state) => (state === "loading" ? "idle" : state));
+    }
+    // Now, not after the next render: no sound may outlive the action that stopped it.
+    cuePlayback.current?.stop();
+    cuePlayback.current = null;
+    setCue(null);
+    review(null);
   }
 
   function stepFrames(frames: number) {
@@ -259,49 +304,71 @@ export function PreviewStage({
   }
 
   function toggle() {
+    if (reviewed.current?.status === "playing") return stopCut();
+    if (reviewed.current?.status === "blocked" && cuePlayback.current?.resume()) return;
     if (!canPlay) return;
-    endRange();
+    stopCut();
     if (!playing && clock.get() >= duration) clock.seek(0n);
     setPlaying((value) => !value);
   }
 
-  async function playRange(from: bigint, to: bigint) {
-    clock.seek(from);
-    setRange({ from, to });
-    if (usingVideo && video.current?.readyState) {
-      setPlaying(true);
-      return true;
-    }
-    // A range preview needs the sound of the source. The live composition is silent.
+  function playCut(cut: AuditionCut) {
+    const { current } = reviewed;
+    if (current?.cutId === cut.id && current.status === "blocked" && cuePlayback.current?.resume())
+      return;
+    stopCut();
+    const range = clip && auditionRange(clip, cut);
+    if (!range) return review({ cutId: cut.id, status: "unsupported" });
+    setPlaying(false);
+    clock.seek(range.timelineFromUs);
+    // The live composition is silent, and it shows the edit instead of the source.
     setView("source");
-    playWhenLoaded.current = true;
-    if (sourceLoaded || sourceState === "loading") return true;
-    if (await loadSource()) return true;
-    endRange();
-    return false;
+    review({ cutId: cut.id, status: "loading" });
+    const next = { ...range, cutId: cut.id };
+    if (sourceLoaded && source?.speech && Date.now() < source.speech.renewAtMs) return setCue(next);
+    void loadSource(true).then((result) => {
+      if (result === "ready") setCue(next);
+      else if (result !== "cancelled") review({ cutId: cut.id, status: result });
+    });
   }
 
-  useImperativeHandle(handle, () => ({ toggle, stepFrames, playRange, stopRange }));
+  useImperativeHandle(handle, () => ({ toggle, stepFrames, playCut, stopCut }));
 
-  async function loadSource(): Promise<boolean> {
-    if (!media || !clip?.sourceId) return false;
+  /** `withSpeech` also loads the separate sound that a cut needs. Without it a cut cannot play. */
+  async function loadSource(
+    withSpeech = false,
+  ): Promise<"ready" | "unavailable" | "failed" | "cancelled"> {
+    if (!media || !clip?.sourceId) return "failed";
+    request.current?.abort();
+    const { signal } = (request.current = new AbortController());
     setSourceState("loading");
     setSourceMessage(null);
-    const result = await media.getMediaPreview(projectId, clip.sourceId);
+    const result = await media.getMediaPreview(projectId, clip.sourceId, {
+      signal,
+      ...(withSpeech ? { speechAudio: true } : {}),
+    });
+    if (signal.aborted) return "cancelled";
     if (!result.ok) {
       setSourceState("error");
       setSourceMessage(localizeWorkspaceMessage(result.message, language));
-      return false;
+      return "failed";
     }
-    if (!result.data.proxy.available || !result.data.proxy.url) {
+    const { proxy, speechAudio, expiresInSeconds } = result.data;
+    if (!proxy.available || !proxy.url) {
       setSourceState("unavailable");
-      return false;
+      return "unavailable";
     }
-    setSource({ url: result.data.proxy.url, clipId: clip.id });
+    const speech =
+      withSpeech && speechAudio?.available && speechAudio.url
+        ? { url: speechAudio.url, renewAtMs: Date.now() + expiresInSeconds * 1000 * RENEW_AT }
+        : null;
+    setSource({ url: proxy.url, clipId: clip.id, speech });
     setSourceState("idle");
-    return true;
+    return withSpeech && !speech ? "unavailable" : "ready";
   }
 
+  const active = playing || audition?.status === "playing";
+  const auditionText = audition && AUDITION_TEXT[audition.status];
   const ratio = width > 0 && height > 0 ? `${width} / ${height}` : "16 / 9";
   const illustrative = mode === "demo" && view === "composition";
   const fps =
@@ -319,7 +386,7 @@ export function PreviewStage({
           label={copyText("Preview source")}
           value={view}
           onValueChange={(value) => {
-            stopRange();
+            stopCut();
             setPlaying(false);
             setView(value as PreviewView);
           }}
@@ -373,31 +440,32 @@ export function PreviewStage({
               onReadyChange={setComposedReady}
             />
           ) : usingVideo && source ? (
-            <video
-              ref={video}
-              aria-label={copyText("Source preview")}
-              className="h-full w-full object-contain"
-              src={source.url}
-              preload="metadata"
-              playsInline
-              onLoadedMetadata={(event) => {
-                const at = clock.get();
-                const inside = at >= clipFrom && at < clipFrom + (clipOut - clipIn);
-                event.currentTarget.currentTime =
-                  Number(inside ? clipIn + (at - clipFrom) : clipIn) / 1_000_000;
-                if (playWhenLoaded.current) {
-                  playWhenLoaded.current = false;
-                  setPlaying(true);
-                }
-              }}
-              onError={() => {
-                endRange();
-                setSource(null);
-                setPlaying(false);
-                setSourceState("error");
-                setSourceMessage(copyText("The preview link expired or failed. Load it again."));
-              }}
-            />
+            <>
+              <video
+                ref={video}
+                aria-label={copyText("Source preview")}
+                className="h-full w-full object-contain"
+                src={source.url}
+                preload="metadata"
+                playsInline
+                onLoadedMetadata={(event) => {
+                  const at = clock.get();
+                  const inside = at >= clipFrom && at < clipFrom + (clipOut - clipIn);
+                  event.currentTarget.currentTime =
+                    Number(inside ? clipIn + (at - clipFrom) : clipIn) / 1_000_000;
+                }}
+                onError={() => {
+                  setSource(null);
+                  setPlaying(false);
+                  setSourceState("error");
+                  setSourceMessage(copyText("The preview link expired or failed. Load it again."));
+                }}
+              />
+              {/* No whole-file download: the browser reads only the parts it seeks to. */}
+              {source.speech ? (
+                <audio ref={sound} src={source.speech.url} preload="metadata" />
+              ) : null}
+            </>
           ) : illustrative ? (
             <div
               aria-hidden="true"
@@ -477,11 +545,26 @@ export function PreviewStage({
               dir="auto"
               className="absolute top-ui-8 start-ui-8 max-w-[calc(100%-var(--spacing-ui-16))] rounded-4 bg-black/70 px-ui-4 text-[11px] leading-tight text-balance break-words text-white"
             >
-              {illustrative ? copyText("Illustrative — not a render") : copyText("Source")}
+              {illustrative
+                ? copyText("Illustrative — not a render")
+                : cue
+                  ? copyText("Source speech · mono · before edits")
+                  : copyText("Source")}
             </span>
           )}
         </div>
       </div>
+      {/* The Silences panel announces this. */}
+      {auditionText || (cue && (muted || volume === 0)) ? (
+        <p
+          data-audition-status
+          className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary"
+        >
+          {auditionText
+            ? copyText(auditionText)
+            : copyText("The preview is muted, so this cut makes no sound.")}
+        </p>
+      ) : null}
       {guide && captionPlatform && (illustrative || mode === "live") ? (
         <p className="ui-caption px-ui-12 pb-ui-4 text-center text-text-secondary">
           <bdi dir="auto">{safeZoneLabel(captionPlatform, copyText, language)}</bdi>
@@ -503,9 +586,9 @@ export function PreviewStage({
           onClick={() => stepFrames(-1)}
         />
         <IconButton
-          aria-label={playing ? copyText("Pause") : copyText("Play")}
+          aria-label={active ? copyText("Pause") : copyText("Play")}
           aria-keyshortcuts="Space"
-          icon={playing ? <Pause size={16} /> : <Play size={16} />}
+          icon={active ? <Pause size={16} /> : <Play size={16} />}
           disabled={!canPlay}
           title={
             canPlay

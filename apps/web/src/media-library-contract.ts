@@ -6,6 +6,10 @@ export type LibraryItem = components["schemas"]["MediaLibraryItemDto"] & {
 };
 export type MediaPreview = components["schemas"]["MediaPreviewResponseDto"];
 export type SpriteLayout = components["schemas"]["SpriteLayoutDto"];
+export interface MediaPreviewOptions extends RequestOptions {
+  /** Also asks for the extracted speech of the source. Only for a cut that is about to play. */
+  readonly speechAudio?: boolean;
+}
 export interface MediaLibraryApi {
   listMedia(
     projectId: string,
@@ -14,6 +18,6 @@ export interface MediaLibraryApi {
   getMediaPreview(
     projectId: string,
     mediaId: string,
-    options?: RequestOptions,
+    options?: MediaPreviewOptions,
   ): Promise<ApiResult<MediaPreview>>;
 }

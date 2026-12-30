@@ -13,7 +13,7 @@ export const browserMediaLibraryApi: MediaLibraryApi = {
   },
   getMediaPreview: (project, media, options) =>
     request<MediaPreview>(
-      `/api/projects/${encodeURIComponent(project)}/media/${encodeURIComponent(media)}/preview`,
+      `/api/projects/${encodeURIComponent(project)}/media/${encodeURIComponent(media)}/preview${options?.speechAudio ? "?speechAudio=true" : ""}`,
       { signal: options?.signal },
     ),
 };

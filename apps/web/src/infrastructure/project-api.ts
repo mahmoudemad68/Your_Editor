@@ -47,7 +47,10 @@ export function createHttpProjectApi(options: ProjectApiOptions): ProjectApi & M
     async getMediaPreview(projectId, mediaAssetId, options) {
       try {
         const result = await client.GET("/projects/{projectId}/media/{mediaAssetId}/preview", {
-          params: { path: { projectId, mediaAssetId } },
+          params: {
+            path: { projectId, mediaAssetId },
+            ...(options?.speechAudio ? { query: { speechAudio: "true" } } : {}),
+          },
           signal: options?.signal,
         });
         if (result.response.ok && result.data !== undefined) return { ok: true, data: result.data };
