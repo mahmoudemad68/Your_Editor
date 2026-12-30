@@ -237,6 +237,9 @@ test(
         project,
         owner,
       ]);
+      // The upgrade steps are proven. The job repository below writes the newest columns.
+      for (const file of migrations.filter((f) => f >= "0018" && !f.startsWith("0025")))
+        await pool.query(await readFile(path.join(root, "apps/api/migrations", file), "utf8"));
       events = new RedisJobEventPublisher(pool, redis.url);
       queue = new BullMqJobQueue(redis.url, { events });
       const jobs = new PostgresJobRepository(pool),

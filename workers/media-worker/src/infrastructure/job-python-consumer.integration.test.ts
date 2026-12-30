@@ -19,6 +19,7 @@ import { BullMqJobQueue } from "./bullmq-job-queue.js";
 import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const TEST_DATABASE = "editagent_us129_py";
 const redisUrl = isolatedRedisUrl(3, process.env["REDIS_URL"]);
@@ -84,9 +85,7 @@ test("Python consumes a job enqueued by TypeScript", { timeout: 90_000 }, async 
   await admin.query(`CREATE DATABASE ${TEST_DATABASE}`);
   await admin.end();
   const pool = new Pool({ connectionString: databaseUrl() });
-  await pool.query(
-    await readFile(path.join(repoRoot, "apps/api/migrations/0005_jobs.sql"), "utf8"),
-  );
+  await applyMigrations(pool);
   const jobs = new PostgresJobRepository(pool);
   const queue = new BullMqJobQueue(redisUrl);
   const now = clock();

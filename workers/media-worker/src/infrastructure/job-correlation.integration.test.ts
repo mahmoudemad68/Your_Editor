@@ -5,7 +5,6 @@
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { test } from "node:test";
@@ -20,11 +19,11 @@ import { BullMqJobQueue } from "./bullmq-job-queue.js";
 import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const TEST_DATABASE = "editagent_us115_logs";
 const handlerModule = path.join(__dirname, "../handlers/sample-handlers.js");
 const redisUrl = isolatedRedisUrl(7, process.env["REDIS_URL"]);
-const repoRoot = path.resolve(__dirname, "../../../..");
 
 function spec(exportName: string): IsolatedHandler {
   return { modulePath: handlerModule, exportName };
@@ -53,23 +52,6 @@ function clock() {
     current += 1n;
     return current;
   };
-}
-
-async function applyJobMigration(pool: Pool): Promise<void> {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      id text PRIMARY KEY,
-      applied_at timestamptz NOT NULL DEFAULT now()
-    )
-  `);
-  const file = "0005_jobs.sql";
-  const existing = await pool.query("SELECT id FROM schema_migrations WHERE id = $1", [file]);
-  if ((existing.rowCount ?? 0) > 0) {
-    return;
-  }
-  const sql = await readFile(path.join(repoRoot, "apps/api/migrations", file), "utf8");
-  await pool.query(sql);
-  await pool.query("INSERT INTO schema_migrations (id) VALUES ($1)", [file]);
 }
 
 function jsonLines(chunks: readonly string[]): Array<Record<string, unknown>> {
@@ -113,7 +95,7 @@ test(
     const queueName = `logs${uniqueQueueSuffix()}`;
     const correlationId = "corr-worker-1";
     try {
-      await applyJobMigration(pool);
+      await applyMigrations(pool);
       const media = newId();
       const retryId = newId();
       await enqueueJob(deps, {

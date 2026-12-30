@@ -32,6 +32,7 @@ import { ChildProcessJobSupervisor } from "./child-job-supervisor.js";
 import { PostgresJobRepository } from "./postgres-job-repository.js";
 
 import { isolatedRedisUrl, uniqueQueueSuffix } from "./test-redis.js";
+import { applyMigrations } from "./test-schema.js";
 
 const redisUrl = isolatedRedisUrl(5, process.env["REDIS_URL"]);
 const repoRoot = path.resolve(__dirname, "../../../..");
@@ -96,9 +97,7 @@ async function withDatabase(
   const url = databaseUrl(database);
   const pool = new Pool({ connectionString: url });
   try {
-    await pool.query(
-      await readFile(path.join(repoRoot, "apps/api/migrations/0005_jobs.sql"), "utf8"),
-    );
+    await applyMigrations(pool);
     await body(pool, url);
   } finally {
     await pool.end();
