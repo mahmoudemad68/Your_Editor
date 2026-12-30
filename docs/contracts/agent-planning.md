@@ -103,6 +103,19 @@ record of the call then has `budgetStop` with that reason next to the receipt an
 of the reply. The record, its event and the missing reply are written in one transaction before the
 run stops, and no lookup returns the reply. The call is charged once.
 
+An HTTP adapter first checks who answered (envelope and configured model) and the usage counters, and
+builds the receipt from them. Only then does it read the finish reason, the tool and the content. An
+answer that is cut off, refused, calls the wrong tool or has a broken form therefore fails with its
+receipt, and the rule above applies to it. Usage is never taken from the text of an answer, from
+another model or from counters that are not whole numbers from 0 to 10,000,000.
+
+A failed answer gets a repair only when its receipt shows both counters and they are within the
+reservation. Without that proof the call may have cost anything: its full reservation stays charged
+once, no usage and no overrun is claimed, nothing more is sent, and the run stops with
+`PROVIDER_INVALID_RESPONSE`. The stored failure without counters is the durable sign of that, so a
+restarted run stops in the same way, also on a call of an older build. A valid answer without
+usage is still used, and its reservation stays charged.
+
 Paired intent/result server timestamps
 retain the runtime interval when no provider latency receipt exists. The configured
 identity does not assert that an unknown-outcome request reached that provider.
@@ -383,7 +396,8 @@ call has to belong to this run: its place, its context, the profile with the pri
 in its receipt. A call that does not fit, or a valid one without a receipt, stops the run with
 `PLAN_INVALID`. A stored `budgetStop` then stops the run again with the same reason. A call without
 one is measured again against its own reservation, which covers calls from before that field. Nothing
-takes a stop back or rewrites an old record.
+takes a stop back or rewrites an old record. After that a recorded failure that allows no repair stops
+the run again, before a stored reply is looked up.
 
 A run that stopped before its plan was stored goes through its calls again, in their order:
 

@@ -323,7 +323,8 @@ export async function runControlledAgentLoop(
     // A call above its reservation ended the run, also when the worker was lost before it could say
     // so. This comes before any stored reply is used and before a failure becomes feedback. The
     // profile hash covers the prices, so the cost is that of the original ones.
-    for (const [ordinal, prior] of (await runs.modelCalls(lease)).entries()) {
+    const ledger = await runs.modelCalls(lease);
+    for (const [ordinal, prior] of ledger.entries()) {
       if (
         prior.ordinal !== ordinal ||
         prior.contextSha256 !== context.sha256 ||
@@ -339,6 +340,8 @@ export async function runControlledAgentLoop(
           budgetStopOf(deps.model.capabilities, prior.receipt.usage, prior.reservation));
       if (stop) throw new PlanningError(stop);
     }
+    // Then a failure that ended the run, for the same reason.
+    for (const prior of ledger) if (prior.failure !== null) unusableReply(prior);
     if (config.analysisRequirement === "transcript") {
       const envelope = JSON.parse(context.serialized) as {
         untrustedData: { analysis: { sections?: { transcript?: { status?: string } } }[] };
@@ -476,61 +479,64 @@ export async function runControlledAgentLoop(
         failure: null,
       };
       await runs.beginModelCall(lease, audit);
-      let reply: ModelReply;
+      let reply: ModelReply | null = null,
+        failure: ModelAuditV1["failure"] = null,
+        claimed: ProviderReceipt | null,
+        rejection: unknown = null,
+        validated: unknown = null;
       try {
         reply = await boundedOperation(() => deps.model[mode](request, signal), signal);
+        claimed = reply.receipt;
       } catch (e) {
         const error = e instanceof ProviderError ? e : new ProviderError("transport_unknown");
-        await runs.finishModelCall(lease, {
-          ...audit,
-          outcome: error.code === "transport_unknown" ? "unconfirmed" : "failed",
-          failure: error.code,
-        });
-        return unusableReply(error.code);
+        failure = error.code;
+        // Nobody knows whether that call was answered, so nothing can say what it used.
+        claimed = failure === "transport_unknown" ? null : error.receipt;
       }
-      if (
-        !ProviderReceiptV1Schema.safeParse(reply.receipt).success ||
-        !isReceiptOf(reply.receipt, digest) ||
-        reply.receipt.mode !== mode ||
-        reply.receipt.deadlineAtMs !== request.deadlineAtMs
-      ) {
-        await runs.finishModelCall(lease, {
-          ...audit,
-          outcome: "failed",
-          failure: "invalid_response",
-        });
-        return null;
-      }
+      // The same proof is asked of a reply and of a failure. What does not prove itself is not kept.
+      const receipt =
+        claimed &&
+        ProviderReceiptV1Schema.safeParse(claimed).success &&
+        isReceiptOf(claimed, digest) &&
+        claimed.mode === mode &&
+        claimed.deadlineAtMs === request.deadlineAtMs
+          ? claimed
+          : null;
       // Known before the reply can be used, and stored with it. A valid reply above the reservation
-      // is not used, and an invalid one is not repaired.
-      const budgetStop = budgetStopOf(
-        deps.model.capabilities,
-        reply.receipt.usage,
-        audit.reservation,
-      );
-      let validated: unknown = null,
-        rejection: { readonly error: unknown } | null = null;
-      try {
-        validated = validate(reply);
-      } catch (error) {
-        rejection = { error };
+      // is not used, and an unusable one is not repaired.
+      const budgetStop =
+        receipt && budgetStopOf(deps.model.capabilities, receipt.usage, audit.reservation);
+      if (reply) {
+        if (!receipt) failure = "invalid_response";
+        else
+          try {
+            validated = validate(reply);
+          } catch (error) {
+            failure = "invalid_response";
+            rejection = error;
+          }
       }
+      const finished: ModelAuditV1 = {
+        ...audit,
+        outcome:
+          failure === null
+            ? "succeeded"
+            : failure === "transport_unknown"
+              ? "unconfirmed"
+              : "failed",
+        receipt,
+        failure,
+        ...(budgetStop ? { budgetStop } : {}),
+      };
       await runs.finishModelCall(
         lease,
-        {
-          ...audit,
-          outcome: rejection ? "failed" : "succeeded",
-          receipt: reply.receipt,
-          failure: rejection ? "invalid_response" : null,
-          ...(budgetStop ? { budgetStop } : {}),
-        },
-        rejection || budgetStop ? null : validated,
+        finished,
+        failure !== null || budgetStop ? null : validated,
       );
       if (budgetStop) throw new PlanningError(budgetStop);
-      if (!rejection) return validated;
-      const { error } = rejection;
-      if (error instanceof PlanningError && error.code !== "PLAN_INVALID") throw error;
-      return null;
+      if (failure === null) return validated;
+      if (rejection instanceof PlanningError && rejection.code !== "PLAN_INVALID") throw rejection;
+      return unusableReply(finished);
     };
     const presets = deps.presets ?? platformPresets;
     const validatePlan = (value: unknown): EditPlan => {
@@ -613,7 +619,7 @@ export async function runControlledAgentLoop(
           if (prior.outcome === "succeeded") {
             value = await runs.validatedModelResult(lease, digest);
             if (value === null) throw new PlanningError("PLAN_INVALID");
-          } else value = unusableReply(prior.failure);
+          } else value = unusableReply(prior);
         } else
           value = await call(
             "structured",
@@ -1080,9 +1086,14 @@ export async function runControlledAgentLoop(
 }
 /** What a failed call means for the run: null when another reply may be better, and otherwise the
  * stop. A recorded failure means the same after a restart. */
-function unusableReply(failure: ModelAuditV1["failure"]): null {
-  if (isRepairable(failure)) return null;
-  switch (failure) {
+function unusableReply(call: Pick<ModelAuditV1, "failure" | "receipt">): null {
+  if (isRepairable(call)) return null;
+  switch (call.failure) {
+    // An answer came, may have been charged, and did not show its usage. Its reservation stays
+    // charged and nothing is sent after it.
+    case "invalid_response":
+    case "truncated":
+      throw new PlanningError("PROVIDER_INVALID_RESPONSE");
     case "transport_unknown":
       throw new PlanningError("PROVIDER_OUTCOME_UNCONFIRMED");
     case "refused":

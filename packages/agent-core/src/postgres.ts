@@ -937,7 +937,7 @@ export class PostgresAgentRuns implements AgentApi {
       if (
         audit.purpose === "reading" &&
         audit.outcome === "failed" &&
-        isRepairable(audit.failure) &&
+        isRepairable(audit) &&
         !audit.budgetStop
       )
         await this.event(db, row, "planning_feedback");

@@ -26,6 +26,14 @@ export function budgetStopOf(
   }
   return cost !== null && cost > reserved.costMicros ? "COST_BUDGET" : null;
 }
-/** A reply came and cannot be used, so another one may be better. Nothing else is worth a repair. */
-export const isRepairable = (failure: ModelAuditV1["failure"]): boolean =>
-  failure === "invalid_response" || failure === "truncated";
+/** A reply came and cannot be used, so another one may be better. Its receipt has to show what it
+ * used: a call that may have cost anything is not followed by another one, and neither is any other
+ * failure. The stored audit answers this, so it holds for a row of an older build too. */
+export const isRepairable = ({
+  failure,
+  receipt,
+}: Pick<ModelAuditV1, "failure" | "receipt">): boolean =>
+  (failure === "invalid_response" || failure === "truncated") &&
+  receipt !== null &&
+  receipt.usage.inputTokens !== null &&
+  receipt.usage.outputTokens !== null;

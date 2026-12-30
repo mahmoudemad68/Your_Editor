@@ -55,6 +55,7 @@ import type { ShortFormRefusal, ShortFormSkip, StepAttempt } from "../short-form
 import {
   requestHash,
   type LanguageModel,
+  type ModelReply,
   type ModelRequest,
   type ProviderCapabilities,
 } from "../provider.js";
@@ -232,6 +233,15 @@ export interface Options {
   readonly accessLost?: boolean;
   /** Plays these recorded replies in order, and refuses a request that differs from its entry. */
   readonly cassette?: readonly ReplayEntry[];
+  /** Sends every request through this model instead, with what the script would have answered. */
+  readonly provider?: {
+    readonly capabilities: ProviderCapabilities;
+    readonly structured: (
+      request: ModelRequest,
+      scripted: unknown,
+      signal: AbortSignal,
+    ) => Promise<ModelReply>;
+  };
 }
 export const persisted = () => ({
   deadline: Date.now() + 60_000,
@@ -262,7 +272,7 @@ export function world(options: Options = {}, saved = persisted()) {
       : transcript(script),
     config = options.revision?.config ??
       options.shortForm?.config ?? { ...configuration, ...options.config },
-    capabilities = {
+    capabilities = options.provider?.capabilities ?? {
       ...profile,
       contextWindow: options.contextWindow ?? profile.contextWindow,
       ...(options.prices
@@ -497,7 +507,12 @@ export function world(options: Options = {}, saved = persisted()) {
       if (audit.outcome === "succeeded" && !budgetStop)
         saved.results.set(audit.requestSha256, JSON.parse(JSON.stringify(value)));
       // One transaction with the call, so a lost worker cannot separate them.
-      if (audit.purpose === "reading" && isRepairable(failure) && !budgetStop)
+      if (
+        audit.purpose === "reading" &&
+        audit.outcome === "failed" &&
+        isRepairable(audit) &&
+        !budgetStop
+      )
         saved.feedbackEvents++;
       if (saved.calls.length === options.diesAfterCalls) {
         lost = true;
@@ -760,6 +775,7 @@ export function world(options: Options = {}, saved = persisted()) {
       };
       structured = options.plan?.(honest) ?? honest;
     }
+    if (options.provider) return options.provider.structured(request, structured, signal);
     const entry: ReplayEntry = {
       mode: "structured",
       requestSha256: requestHash("structured", request),
