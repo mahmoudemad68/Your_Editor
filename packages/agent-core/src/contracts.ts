@@ -58,6 +58,8 @@ export class AgentError extends Error {
       | "invalid_input"
       | "conflict"
       | "fenced"
+      /** A short-form request without the platform or without the length. */
+      | "target_required"
       /** A revision on a server that has no planner. */
       | "planner_not_configured",
   ) {

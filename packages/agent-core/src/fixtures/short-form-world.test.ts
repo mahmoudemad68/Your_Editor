@@ -1,12 +1,13 @@
 /** Short-form runs (US-308) on the harness of `loop-world.test.ts`. */
-import {
-  platformPresets,
-  type LoopConfigurationV1_3,
-  type PlatformPreset,
-  type ShortFormReading,
+import type {
+  LoopConfigurationV1_3,
+  PlatformPreset,
+  RunTarget,
+  ShortFormReading,
 } from "@editagent/schemas";
 import { configuration, persisted, world, type Options } from "./loop-world.test.js";
 
+/** As a caller states it. `shortForm` adds the target, as the admission of a run does. */
 export const shortFormConfiguration: LoopConfigurationV1_3 = {
   schemaVersion: "1.3.0",
   creator: {
@@ -25,30 +26,34 @@ export const reel: ShortFormReading = {
   captions: true,
   framing: "fill",
 };
-/** A creator who asks for exactly what a reading says. The loop compares the two. */
-export const requestFor = (
-  { platform, durationSeconds }: Pick<ShortFormReading, "platform" | "durationSeconds">,
-  presets: readonly PlatformPreset[] = platformPresets,
-) =>
-  platform === reel.platform && durationSeconds === reel.durationSeconds
-    ? shortFormConfiguration.creator.request
-    : `Make a ${durationSeconds === null ? "" : `${durationSeconds}-second `}${
-        presets.find((p) => p.id === platform)?.names[0] ?? "video"
-      } with the best pricing advice`;
+/** The fields of a creator who asks for exactly what a reading says. */
+export const targetOf = ({
+  platform,
+  durationSeconds,
+}: Pick<ShortFormReading, "platform" | "durationSeconds">): RunTarget => ({
+  platform,
+  durationUs: `${durationSeconds}000000`,
+});
 export interface Change {
-  /** By default the request asks for the `reading`, or for a 45-second Reel when that is a function. */
   readonly request?: string;
+  /** By default the one of the `reading`, or a 45-second Reel when that is a function. Null for a run
+   * whose creator set neither field. */
+  readonly target?: RunTarget | null;
   readonly reading?: Partial<ShortFormReading> | ((call: number) => unknown);
   readonly config?: Partial<LoopConfigurationV1_3>;
   readonly presets?: readonly PlatformPreset[];
   readonly tools?: readonly string[];
 }
 export const shortForm = (
-  { request, reading = {}, config, presets, tools }: Change = {},
+  { request, target, reading = {}, config, presets, tools }: Change = {},
   options: Options = {},
   saved = persisted(),
-) =>
-  world(
+) => {
+  const fields =
+    target === undefined
+      ? targetOf({ ...reel, ...(typeof reading === "function" ? {} : reading) })
+      : target;
+  return world(
     {
       size: { width: 1920, height: 1080 },
       ...options,
@@ -58,9 +63,11 @@ export const shortForm = (
           ...config,
           creator: config?.creator ?? {
             ...shortFormConfiguration.creator,
-            request:
-              request ??
-              requestFor({ ...reel, ...(typeof reading === "function" ? {} : reading) }, presets),
+            ...(request === undefined ? {} : { request }),
+          },
+          shortForm: {
+            ...(config?.shortForm ?? shortFormConfiguration.shortForm),
+            ...(fields ? { target: fields } : {}),
           },
         },
         reading: typeof reading === "function" ? reading : () => ({ ...reel, ...reading }),
@@ -70,3 +77,4 @@ export const shortForm = (
     },
     saved,
   );
+};

@@ -46,28 +46,36 @@ const CANARIES = [
   "stack detail",
 ];
 
-test("a request for a planner that this server does not have is a 503 with its own code", () => {
-  const sent: unknown[] = [];
-  const { logger, logs } = capturedLogger();
-  new ProjectExceptionFilter(logger).catch(new AgentError("planner_not_configured"), {
-    switchToHttp: () => ({
-      getResponse: () => ({
-        status(code: number) {
-          sent.push(code);
-          return { json: (payload: unknown) => sent.push(payload) };
-        },
+test("an admission that names what is missing answers with its own code", () => {
+  for (const [error, status, code, message] of [
+    [
+      "planner_not_configured",
+      503,
+      "PLANNER_NOT_CONFIGURED",
+      "The AI planner is not configured on this server. Nothing was changed.",
+    ],
+    [
+      "target_required",
+      400,
+      "target_required",
+      "A short-form run needs both targetPlatform and targetDurationUs. Nothing was started.",
+    ],
+  ] as const) {
+    const sent: unknown[] = [];
+    const { logger, logs } = capturedLogger();
+    new ProjectExceptionFilter(logger).catch(new AgentError(error), {
+      switchToHttp: () => ({
+        getResponse: () => ({
+          status(code: number) {
+            sent.push(code);
+            return { json: (payload: unknown) => sent.push(payload) };
+          },
+        }),
       }),
-    }),
-  } as never);
-  assert.deepEqual(sent, [
-    503,
-    {
-      statusCode: 503,
-      code: "PLANNER_NOT_CONFIGURED",
-      message: "The AI planner is not configured on this server. Nothing was changed.",
-    },
-  ]);
-  assert.deepEqual(logs, []);
+    } as never);
+    assert.deepEqual(sent, [status, { statusCode: status, code, message }]);
+    assert.deepEqual(logs, []);
+  }
 });
 
 test("an unhandled error logs once with the response trace id and no internals", () => {

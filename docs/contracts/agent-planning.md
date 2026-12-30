@@ -142,14 +142,15 @@ Each level also has its own prompt, under the same version as the base prompt:
 | `agent-plan@1.0.0`      | `agent-plan-conservative@1.0.0`      | The base prompt | `agent-plan-creative@1.0.0`      |
 | `agent-plan@1.1.0`      | `agent-plan-conservative@1.1.0`      | The base prompt | `agent-plan-creative@1.1.0`      |
 | `highlight-score@1.0.0` | `highlight-score-conservative@1.0.0` | The base prompt | `highlight-score-creative@1.0.0` |
-| `short-form@1.1.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.1.0`      |
+| `short-form@1.2.0`      | None. Such a run is refused.         | The base prompt | `short-form-creative@1.2.0`      |
 | `revise-timeline@1.0.0` | `revise-timeline-conservative@1.0.0` | The base prompt | `revise-timeline-creative@1.0.0` |
 
 A variant is the text of the base prompt plus the rules of its level, and it accepts only that
 level. A new version of a base prompt needs the same version of its variants. The pinned prompt is
 part of the frozen context, so a Conservative or Creative run whose context was frozen before this
 change stops with `PLAN_INVALID` when it is resumed. The same happens to a short-form run whose context
-was frozen with version 1.0.0, which did not know the warnings of the creative memory. A context
+was frozen with version 1.0.0, which did not know the warnings of the creative memory, or 1.1.0, which
+read the platform and the length in the text. A context
 that was frozen under another [sanitation policy](agent-context.md#sanitation-policy) stops every kind
 of run in the same way.
 
@@ -336,8 +337,8 @@ timeout.
 
 ## Short-form runs (US-308)
 
-A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, such as
-"45-second Reel", into one plan. It uses the same queue, leases, ledgers, executor, render
+A run whose stored configuration is `LoopConfiguration@1.3.0` turns one request, for a platform and a
+length that the creator set, into one plan. It uses the same queue, leases, ledgers, executor, render
 step and replay-only gate as the other runs. `EditPlan@1.2.0` belongs to range removal
 (US-309), and no configuration has version 1.2.0. Migration
 `0030_agent_short_form_outcomes.sql` adds the render deadline, the stages that were left out
@@ -346,10 +347,10 @@ and the refusal to the private session record.
 ### Platform presets
 
 `packages/schemas/src/platform-presets.json` holds the presets: frame size, aspect ratio,
-longest and default duration, safe zone and loudness target. The values for TikTok, Reels
-and Shorts and the loudness target come from SRS section 9. The default duration of 30
-seconds, and the whole `square` and `landscape` presets apart from their loudness target,
-are choices of this repository.
+longest duration, safe zone and loudness target. The values for TikTok, Reels and Shorts and the
+loudness target come from SRS section 9. The whole `square` and `landscape` presets apart from their
+loudness target are choices of this repository. No preset has a default duration: the length comes
+from [the target](#the-required-target) of the run.
 
 A new platform is one more entry in that file. The loop, the model's reply format and the
 checks read it from there. The frame must be one that the reframe tool can make, so a new
@@ -362,15 +363,15 @@ and the safe-zone guides of the editor from the same file.
    `highlights`, `reframe` and `render`. `remove_ranges`, `timed_captions` and `creative_memory`
    are optional. The last one lets the run [record its style](creative-memory.md#short-form-runs).
    The timeline has to hold one plain video clip without captions, a crop path or a zoom.
-2. The model reads the request and returns a platform ID from the presets or null, a
-   whole number of seconds or null, whether captions are wanted, and `fill` or `fit`. The
-   message holds the request, the preferences and the preset names. It does not hold the
+   A run without [its target](#the-required-target), or with a length above the cap of its platform, is
+   refused before the next step.
+2. The model reads the request and returns whether captions are wanted, and `fill` or `fit`. It repeats
+   the platform and the seconds of the target, and the reply format has room for no others. The
+   message holds the target, the request, the preferences and the preset names. It does not hold the
    transcript. A reply outside the closed schema is refused whole, and nothing is clamped.
-   When the reading leads to another ratio than the project remembers, the model gets a
-   [warning](creative-memory.md#deviations) and reads the request once more. The first plan stays only
-   when the request shows that [the second reading alone is wrong](creative-memory.md#when-the-second-reading-gives-no-plan).
-   Every plan has to keep to [what the request states](#what-the-request-states), and a request that
-   leaves its length open is refused before this step.
+   When the ratio of the platform is not the one that the project remembers, the model gets a
+   [warning](creative-memory.md#deviations) and reads the request once more. An
+   [invalid second reply](creative-memory.md#when-the-second-reading-gives-no-plan) leaves the first plan.
 3. Trusted code builds `EditPlan@1.3.0`. It keeps the reading, a copy of the preset
    values, the steps, and every stage that was left out with its reason.
 4. The highlight selection of US-307 runs with the planned duration. The cap of the preset
@@ -459,70 +460,47 @@ call is a tool attempt of its own, with its own receipt and undo.
 | `tool_limit`           | The tool budget of the run is used up but for the later stages. Earlier cuts can be there |
 | `tool_rejected`        | The tool refused a cut. The run goes on with the cuts that were made                      |
 
-### What the request states
+### The required target
 
-A model reads the request, and a reading is no proof of what the creator wrote. The surest statement
-is the [target](agent-runs.md) of the run: `targetPlatform` and `targetDurationUs`, which the creator
-sets in fields. The configuration then has them as `shortForm.target`, and so has the frozen context.
+Every short-form run needs `targetPlatform` and `targetDurationUs`, which the creator sets in fields of
+the [run request](agent-runs.md#admission-and-state) (Project Owner decision, 2026-12-30). They are the
+only source of the platform and the length of the finished video. The text of the request and the
+preferences are never parsed for either. The configuration has the pair as `shortForm.target`, and so has
+the frozen context.
 
-**With a target**, the text is not searched for a platform or a length:
+**Which runs are short-form.** A run is one when its stored configuration is `LoopConfiguration@1.3.0`.
+General (1.0.0), highlight (1.1.0) and revision (1.4.0) runs are not, and nothing changes for them. An
+admission body has no request text and no kind of run, so the API can see a short-form request only by its
+target fields. One of them without the other is refused there. A body with neither is a valid general run,
+and the loop refuses it when it is opened as a short-form run.
 
-- The preset of the platform is checked before the first reading. A length above its cap is refused
-  with `duration_above_cap`, and no model call is paid for.
+**Without the pair**, the run stops with [`target_required`](#refusals) as soon as the worker has it: before
+the context, a reading, any model call, an edit, a render or a write to the creative memory. This also
+holds for a run from before the pair was required, wherever it stopped: a stored reading or plan came
+from the text, so it is not used. Its audit stays readable. Only a stop that its ledger holds already, such
+as a spent budget, keeps its own reason.
+
+**With the pair:**
+
+- The preset of the platform is checked before the first reading. A length above its cap is refused with
+  `duration_above_cap`, which has the requested length and the maximum. A platform that has no preset is
+  refused with `platform_unsupported`. No model call is paid for in either case.
 - The message to the model has the two values apart from the text of the creator, and the reply format
-  has room for no others. A reply that leaves them is an invalid reply, like one with a wrong shape,
-  and gets the same one repair. Nothing is replaced or clamped.
+  has room for no others. A reply that leaves them is an invalid reply, like one with a wrong shape, and
+  gets the same one repair. Nothing is replaced or clamped.
 - Every plan is compared with the target before it is accepted: the only one, the one after a warning,
-  the first one that stays after a failed warning, and a stored plan of a resumed run. A stored
+  the first one that stays after an invalid second reply, and a stored plan of a resumed run. A stored
   reading or plan that differs was changed, so the run stops with `PLAN_INVALID`.
-
-**Without a target**, trusted code looks for both values in the text of the request and the
-preferences, with a closed grammar for English and Arabic
-(`packages/agent-core/src/short-form-intent.ts`). It reads every sentence, and it gives each value one
-of these states:
-
-| State      | When                                                                                                                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `explicit` | The request states one value in a known form: "a 61-second TikTok", "The finished video must be exactly 61 seconds long", "ريلز مدته ٤٥ ثانية", "يجب أن يكون الفيديو النهائي ٦١ ثانية" |
-| `unclear`  | Only for the length: the text has one, and not one value in a known form. Two values, a range, a limit such as "up to 60 seconds", a number without a unit, "as long as possible"      |
-| `none`     | Only for the length: a request that the grammar recognizes and that has no word for a time, a length or a number                                                                       |
-| `unknown`  | Everything else, such as "a short TikTok" or another language                                                                                                                          |
-
-A time that belongs to something else is not the length of the video: "a 5-second intro", "from my
-2-hour podcast", "the first 10 seconds", "about the 3-second rule". The list of these forms is closed.
-A time in any other place is `unclear`, so a form that nobody has thought of asks the creator instead
-of guessing. The grammar is no understanding of language. A creator who wants a certain length sets
-the fields.
-
-The result depends on the text and the presets alone, so a restarted run gets the same.
-
-- An `unclear` length ends the run with `target_required` before the first reading, with or without a
-  remembered style, and also a run whose plan is stored already.
-- A platform and a length that are both `explicit` are compared with the preset after the first valid
-  reading. A length above the cap is refused as below, whatever the model read.
-- No plan is accepted that leaves an `explicit` value, with or without a warning, and also not a stored
-  plan of a resumed run. A length above the cap is refused with the cap. Any other difference means
-  that the text was misread, and the run ends with `target_required`. It is not made shorter or longer.
-- `unknown` proves nothing. The reading of the model then counts, but it is never a reason to keep a
-  first plan after a refusal.
-
-#### Quotations
-
-What stands in a complete quotation is a subject or a title: `Make a TikTok about the quote "Make a
-61-second TikTok"` asks for no length. The grammar leaves out what is between `"…"`, `'…'`, `“…”`,
-`„…“`, `‘…’`, `«…»` and `‹…›` (`packages/agent-core/src/quotations.ts`). Only this copy loses it: the
-stored request, its hashes and the text that the model reads keep every character.
-
-- An apostrophe, as in "don't", "customers'" or "'90s", and the sign for inches are no quotation marks.
-  A mark after a backslash is a character of its quotation.
-- An opening mark without its closing one hides nothing. When it is not certain that a mark is a
-  quotation, the text stays visible.
-- A quotation in the place of the value, such as `a "61-second" TikTok`, is `unclear`.
+- A text that states another length changes nothing and is no reason for a refusal. "Make a 61-second
+  TikTok" with 45 seconds in the fields gives a video of 45 seconds. The text is stored, hashed and
+  sent as it was written. That the fields set the video can be seen in the run: `target_platform` and
+  `target_duration_us` of `agent_runs`, `shortForm.target` of the configuration, `target` of the frozen
+  context, and the constraints and `targetDurationUs` of the plan.
 
 ### Refusals
 
-An unsupported platform, a duration above the cap or a length that the text leaves open stops the run
-with `CAPABILITY_UNAVAILABLE` before any edit. The duration is never shortened. The run keeps the
+A missing target, an unsupported platform or a duration above the cap stops the run with
+`CAPABILITY_UNAVAILABLE` before the first model call. The duration is never shortened. The run keeps the
 reason, and `GET .../agent-runs/{runId}` returns it in `planning.refusal` as an RFC 9457
 problem that states the cap:
 
@@ -542,13 +520,14 @@ problem that states the cap:
 An unsupported platform has the type `urn:editagent:problem:platform-unsupported` and no
 cap.
 
-`target_required`, with the type `urn:editagent:problem:target-required`, says that the text does not
-settle the video, so the creator has to set `targetPlatform` and `targetDurationUs`. Its `platform` and
-`requestedDurationUs` are the values that the text does state, or null, and it has no cap. A client that
-checks `code` against a closed list has to know this value before a worker that writes it is deployed.
+`target_required`, with the type `urn:editagent:problem:target-required`, says that the run does not have
+both `targetPlatform` and `targetDurationUs`. Its `platform`, `requestedDurationUs` and
+`maximumDurationUs` are null, also when the text names a platform or a length: nothing was read out of
+the text. A client that checks `code` against a closed list has to know this value before a worker that
+writes it is deployed. The [admission](agent-runs.md#admission-and-state) answers one field without the
+other with 400 and the same code.
 
-The response itself is 200: the platform and the duration are known only after the
-worker has read the request. The web app shows its own English or Arabic text from the
+The response itself is 200: it is the state of a run that was admitted, and the worker refused it. The web app shows its own English or Arabic text from the
 fields, not `detail`. The worker logs the same facts as `agent.short_form.refused`.
 
 ### Captions

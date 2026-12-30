@@ -36,11 +36,14 @@ The server sets every other part of the configuration. A request without
   request is 409.
 
 A target is `targetPlatform` and `targetDurationUs`: what the finished short-form video has to be. The
-creator sets it in fields, so nothing has to be read out of a text, and it takes precedence over the
-text of the request.
+creator sets it in fields. Every short-form run needs both, and they alone set its platform and its
+length: the text of the request is never read for either.
 
-- Both fields or neither. A partial pair, a pair without a timeline and a pair next to a `revision`
-  are 400.
+- One field without the other, or with null, is 400 with the code `target_required`, and nothing is
+  stored. A pair without a timeline and a pair next to a `revision` are 400 too.
+- A body without the pair is a valid request for a run that is not short-form. The body does not say what
+  kind of run it is for, so the loop refuses a short-form run without the pair, with the same code and
+  before any model call. See [the required target](agent-planning.md#the-required-target) for the rule.
 - `targetPlatform` is the id of a [platform preset](agent-planning.md#platform-presets), and any other
   value is 400.
 - `targetDurationUs` is a decimal string of integer microseconds (ADR-008) with whole seconds, from
@@ -54,14 +57,18 @@ text of the request.
   same key with another pair, or without it, is 409.
 - When a controlled session is opened for the run, it gets the pair from the run. A session of
   another kind, or one that states another pair, is a conflict. See
-  [what the request states](agent-planning.md#what-the-request-states).
+  [the required target](agent-planning.md#the-required-target).
 
-In the web app both values are optional fields of one form (`target-fields.tsx`), with the limit of the
-platform, in English and Arabic. A failed or cancelled run of a timeline shows them beside "Run again" and
-starts with the values that its refusal states. The composer of the demo assistant has them too. The live
-assistant has no composer until a planner is configured.
+In the web app both values are required fields of one form (`target-fields.tsx`), with the limit of the
+platform, in English and Arabic. The form says that the text of the request sets neither. No platform is
+chosen in advance: a video that is not short-form is a choice of its own in the platform field, so nobody
+sends a request without the two values by accident. A run that was refused for its target, or that left
+stages out, was short-form, and its form does not have that choice. A failed or cancelled run of a timeline
+shows the form beside "Run again", with the values that its refusal states. The composer of the demo
+assistant has it too, and starts with the platform and the length that its sample instruction names. The
+live assistant has no composer until a planner is configured.
 
-A run without a target is stored, hashed and answered as before. The run view does not repeat the
+A run that is not short-form has no target and is stored, hashed and answered as before. The run view does not repeat the
 target, because its schema is closed and older clients would refuse a new field.
 
 Oversized and unreadable bodies are refused before admission, as described in

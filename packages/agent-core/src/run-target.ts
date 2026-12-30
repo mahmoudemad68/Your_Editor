@@ -10,11 +10,14 @@ import {
 import { contentHash } from "@editagent/tool-sdk";
 import { AgentError } from "./contracts.js";
 
-/** Both fields of an admission body, or null when it has neither. A length above the cap of the
- * platform is a valid request: the run answers it with its refusal. */
+/** Both fields of an admission body, or null when it has neither. One without the other asks for a
+ * short-form video whose platform or length nobody has set, and no text is read to fill the gap. A
+ * length above the cap of the platform is a valid request: the run answers it with its refusal. */
 export function admittedTarget(body: Readonly<Record<string, unknown>>): RunTarget | null {
   const { targetPlatform: platform, targetDurationUs: durationUs } = body;
   if (platform === undefined && durationUs === undefined) return null;
+  if ((platform ?? null) === null || (durationUs ?? null) === null)
+    throw new AgentError("target_required");
   const parsed = RunTargetSchema.safeParse({ platform, durationUs });
   if (!parsed.success || !platformPresets.some((p) => p.id === parsed.data.platform))
     throw new AgentError("invalid_input");

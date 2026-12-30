@@ -212,13 +212,14 @@ test("QA-PRELLM-R3-2: a target is one supported platform with whole seconds, for
     { timelineId: _timeline, ...noTimeline } = asked,
     { idempotencyKey, targetPlatform, targetDurationUs } = asked;
   for (const input of [
-    noPlatform,
-    noDuration,
     noTimeline,
     { idempotencyKey, targetPlatform, targetDurationUs },
     { ...asked, revision },
     { ...asked, target },
-    ...["TikTok", "vimeo", "", null, 1, ["tiktok"], "__proto__"].map((x) => ({
+    // Half of a pair is no short-form request where it cannot be one.
+    { idempotencyKey, targetPlatform },
+    { ...noDuration, revision },
+    ...["TikTok", "vimeo", "", 1, ["tiktok"], "__proto__"].map((x) => ({
       ...asked,
       targetPlatform: x,
     })),
@@ -240,11 +241,22 @@ test("QA-PRELLM-R3-2: a target is one supported platform with whole seconds, for
       "10000000000",
       "",
       45_000_000,
-      null,
     ].map((x) => ({ ...asked, targetDurationUs: x })),
   ]) {
     const a = admission();
     await assert.rejects(a.start(input), { code: "invalid_input" }, JSON.stringify(input));
+    assert.deepEqual([a.writes(), a.committed()], [[], false]);
+  }
+  // Owner decision 2026-12-30: a short-form run needs both, so half of the pair says which is missing.
+  for (const input of [
+    noPlatform,
+    noDuration,
+    { ...asked, targetPlatform: null },
+    { ...asked, targetDurationUs: null },
+    { ...asked, targetPlatform: null, targetDurationUs: null },
+  ]) {
+    const a = admission();
+    await assert.rejects(a.start(input), { code: "target_required" }, JSON.stringify(input));
     assert.deepEqual([a.writes(), a.committed()], [[], false]);
   }
 });

@@ -24,6 +24,7 @@ import {
   type EditPlanV1_3,
   type LoopConfigurationV1_3,
   type PlatformPreset,
+  type ShortFormReading,
 } from "@editagent/schemas";
 import { REVIEWED_TOOLS, contentHash } from "@editagent/tool-sdk";
 import { isHesitation, proposeCleanup } from "./cleanup.js";
@@ -53,6 +54,7 @@ import {
   reel,
   shortForm,
   shortFormConfiguration,
+  targetOf,
   type Change,
 } from "./fixtures/short-form-world.test.js";
 import { StyleMemory } from "./fixtures/style-memory.test.js";
@@ -147,6 +149,7 @@ test("scenarios: 9:16, 1:1 and 16:9 targets replay from a recorded cassette", as
     await t.test(request, async () => {
       const change: Change = {
         reading,
+        target: targetOf({ ...reel, ...reading }),
         config: { creator: { ...shortFormConfiguration.creator, request } },
       };
       const first = shortForm(change);
@@ -198,7 +201,6 @@ test("AC2: a new preset is one more configuration entry", async () => {
     height: 1920,
     aspect: "9:16",
     maxDurationUs: "15000000",
-    defaultDurationUs: "12000000",
     safeZonePermille: { left: 100, right: 190, top: 150, bottom: 250 },
     loudness: { integratedLufs: -16, toleranceLu: 1, maxTruePeakDbtp: -2 },
   };
@@ -206,7 +208,7 @@ test("AC2: a new preset is one more configuration entry", async () => {
     schemaVersion: "1.0.0",
     presets: [...platformPresets, entry],
   });
-  const w = shortForm({ presets, reading: { platform: "stories", durationSeconds: null } });
+  const w = shortForm({ presets, reading: { platform: "stories", durationSeconds: 12 } });
   await w.start();
   assert.deepEqual(w.outcome(), completed);
   assert.ok(seconds(w) >= 10.8 && seconds(w) <= 13.2, String(seconds(w)));
@@ -214,10 +216,17 @@ test("AC2: a new preset is one more configuration entry", async () => {
   assert.equal(plan(w).output.loudness.integratedLufs, -16);
   assert.ok(w.requests[0]!.messages.at(-1)!.content.includes('"ستوري"'));
   assert.ok(JSON.stringify(w.requests[0]!.format).includes('"stories"'));
-  // Without the entry the same reply is not a platform.
-  const without = shortForm({ reading: { platform: "stories" } });
+  // Without the entry the same target names no platform, and nothing is asked about it.
+  const without = shortForm({ reading: { platform: "stories", durationSeconds: 12 } });
   await without.start();
-  assertRefused(without, "ITERATION_BUDGET", shortFormConfiguration.limits.maxIterations);
+  assertRefused(without, "CAPABILITY_UNAVAILABLE", 0);
+  assert.deepEqual(without.saved.refusal, {
+    code: "platform_unsupported",
+    platform: null,
+    requestedDurationUs: "12000000",
+    maximumDurationUs: null,
+  });
+  assert.ok(RunProblemSchema.safeParse(runProblem(without.saved.refusal!)).success);
 });
 
 test("the packaged presets are reframable and leave room for captions", () => {
@@ -257,7 +266,7 @@ test("the cap is a hard limit of the result", async (t) => {
       { script: longTalk },
     );
     await w.start();
-    assertRefused(w, "CAPABILITY_UNAVAILABLE", 1);
+    assertRefused(w, "CAPABILITY_UNAVAILABLE", 0);
     const refusal = {
       code: "duration_above_cap",
       platform: "tiktok",
@@ -278,13 +287,6 @@ test("the cap is a hard limit of the result", async (t) => {
 });
 
 test("a request that cannot be met is refused after the reading and before any edit", async (t) => {
-  await t.test("no configured platform", async () => {
-    const w = shortForm({ reading: { platform: null } });
-    await w.start();
-    assertRefused(w, "CAPABILITY_UNAVAILABLE", 1);
-    assert.equal(w.shortFormRefusals[0]?.code, "platform_unsupported");
-    assert.ok(RunProblemSchema.safeParse(runProblem(w.saved.refusal!)).success);
-  });
   await t.test("longer than the speech", async () => {
     const w = shortForm({ reading: { durationSeconds: 90 } });
     await w.start();
@@ -305,15 +307,6 @@ test("a source with a small frame gets the frame of the preset too", async () =>
   assert.deepEqual(w.outcome(), completed);
   const { width, height } = w.timeline().composition;
   assert.deepEqual([width, height, w.receipts.length], [1080, 1920, 3]);
-});
-
-test("a request without a duration uses the default of the preset", async () => {
-  const w = shortForm({ reading: { durationSeconds: null } });
-  await w.start();
-  assert.deepEqual(w.outcome(), completed);
-  assert.equal(plan(w).constraints.durationSeconds, null);
-  assert.equal(plan(w).targetDurationUs, "30000000");
-  assert.ok(seconds(w) >= 27 && seconds(w) <= 33);
 });
 
 test("a hostile request stays data, and the transcript is not part of the reading", async () => {
@@ -482,6 +475,26 @@ test("a restarted run keeps its plan and never repeats a committed step", async 
     await w.start();
     assert.deepEqual([w.outcome(), w.effects], [stopped, untouched]);
   });
+  await t.test(
+    "QA-PRELLM-R4-2: a run without its fields goes no further between two steps",
+    async () => {
+      for (const count of [0, 1, 3]) {
+        const progress = after(count),
+          w = shortForm({ target: null }, {}, { ...saved(), ...(count ? { progress } : {}) });
+        await w.start();
+        assert.deepEqual(
+          [w.outcome(), w.effects, w.requests.length],
+          [{ state: "Failed", planningStop: "CAPABILITY_UNAVAILABLE" }, untouched, 0],
+        );
+        assert.equal(w.saved.refusal!.code, "target_required");
+        // The edits that were saved stay, each with its undo.
+        assert.equal(
+          contentHash(w.timeline().toSnapshot()),
+          contentHash(progress.timeline.toSnapshot()),
+        );
+      }
+    },
+  );
   await t.test("a timeline that no longer has the planned frame is not rendered", async () => {
     const w = shortForm(
       {},
@@ -1113,7 +1126,7 @@ test("US-409: a short-form run records its style, and the next run of the projec
   assert.equal(memory.rows.length, 3);
 });
 
-test("QA-214-1: a ratio that the model read never replaces one that a person saved", async () => {
+test("QA-214-1: the ratio of one video never replaces one that a person saved", async () => {
   for (const during of [false, true]) {
     const memory = new StyleMemory();
     let saved: Promise<unknown> | null = null;
@@ -1122,7 +1135,7 @@ test("QA-214-1: a ratio that the model read never replaces one that a person sav
     const w = shortForm(
       {
         config: remembering,
-        // The model reads a platform with 9:16, and the person saves 16:9.
+        // The run is for a platform with 9:16, and the person saves 16:9.
         reading: () => {
           void save();
           return reel;
@@ -1200,25 +1213,23 @@ test("QA-214-3: the model gets a warning before an edit leaves the remembered st
     );
   });
   await t.test("a reading that was wrong is corrected before the first edit", async () => {
-    const w = await start(
-      (call) => (call ? reel : { ...reel, platform: "square" }),
-      await remembers({ aspectRatio: "9:16" }),
-    );
+    const w = await start((call) => (call ? reel : { ...reel, framing: "fit" }), wide);
     assert.equal(readings(w).length, 2);
-    assert.equal(plan(w).output.aspect, "9:16");
-    assert.deepEqual(w.deviations, []);
+    assert.deepEqual(plan(w).constraints, reel);
   });
   await t.test("the warning comes once, whatever the second reading says", async () => {
-    const second = (call: number) => (call ? { ...reel, platform: "square" } : reel),
-      w = shortForm({ reading: second, request: "Make a 45-second video" }, { memory: wide });
-    await w.start();
-    assert.deepEqual(w.outcome(), completed);
-    assert.equal(readings(w).length, 2);
-    assert.equal(plan(w).output.aspect, "1:1");
-    // The usual request names a Reel, and no reading changes that.
-    const named = await start(second, wide);
-    assert.equal(readings(named).length, 2);
-    assert.equal(plan(named).output.aspect, "9:16");
+    const fit: ShortFormReading = { ...reel, framing: "fit" };
+    // The creator set a Reel, and no reading changes that.
+    for (const [second, constraints] of [
+      [fit, fit],
+      [{ ...reel, platform: "square" }, reel],
+      [{ ...reel, durationSeconds: 30 }, reel],
+    ] as const) {
+      const w = await start((call) => (call ? second : reel), wide);
+      assert.equal(readings(w).length, 2);
+      assert.deepEqual(plan(w).constraints, constraints);
+      assert.equal(plan(w).output.aspect, "9:16");
+    }
   });
   await t.test("an unusable answer to the warning leaves the valid reading", async () => {
     const w = await start((call) => (call ? "It is a Reel." : reel), wide);

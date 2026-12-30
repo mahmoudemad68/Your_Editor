@@ -177,8 +177,8 @@ export const RunRefusalSchema = z.discriminatedUnion("code", [
     requestedDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
     maximumDurationUs: z.string().regex(/^[1-9][0-9]{0,9}$/),
   }),
-  /** The text does not settle the platform and the length, so the creator has to set both of them in the
-   * fields of the request. The two values are the ones that the text does state. */
+  /** A short-form run without `target`. The creator has to set the platform and the length in the fields
+   * of the request. Both values are null. An older worker could store what it had read in the text. */
   z.strictObject({
     code: z.literal("target_required"),
     platform: platformPresetId.nullable(),
@@ -245,7 +245,7 @@ export function runProblem(
       title: "Platform and length needed",
       status: 422,
       detail:
-        "The text of the request does not settle the length of the video. Set targetPlatform and targetDurationUs.",
+        "A short-form run needs targetPlatform and targetDurationUs. The text of the request sets neither.",
       ...refusal,
     };
   const name = presets.find((p) => p.id === refusal.platform)?.names[0] ?? refusal.platform;
@@ -654,45 +654,30 @@ export const EditPlanV1_2Schema = EditPlanV1Schema.extend({
     .max(8),
 });
 export type EditPlanV1_2 = z.infer<typeof EditPlanV1_2Schema>;
-/** US-308. What the model may say about a short-form request: one of the configured presets, a
- * whole number of seconds and two closed style choices. It has no field for text, a time, a tool
- * or a setting. `null` means that the request does not say. */
-const shortFormReading = {
-  durationSeconds: z.number().int().min(1).max(3600).nullable(),
+/** US-308. What the model may choose for a short-form request: two closed style choices. */
+const shortFormStyle = {
   captions: z.boolean(),
   /** `fill` crops the picture to the frame. `fit` shows all of it over a blurred copy. */
   framing: z.enum(["fill", "fit"]),
 };
-export type ShortFormReading = z.infer<z.ZodObject<typeof shortFormReading>> & {
-  platform: string | null;
-};
-/** With a target the creator has set the platform and the length, so a reading has room for nothing
- * else there. */
-export function shortFormReadingSchema(
-  presets: readonly Pick<PlatformPreset, "id">[],
-  target?: RunTarget,
-) {
-  return z.strictObject({
-    platform: z.enum(presets.map((p) => p.id)).nullable(),
-    ...shortFormReading,
-    ...(target
-      ? {
-          platform: z.enum([target.platform]).describe("The creator set this value."),
-          durationSeconds: z
-            .literal(Number(target.durationUs) / 1_000_000)
-            .describe("The creator set this value."),
-        }
-      : {}),
+/** What the model may say about a short-form request. The creator has set the platform and the length,
+ * so a reading repeats them and has room for no others. It has no field for text, a time, a tool or a
+ * setting. */
+export const shortFormReadingSchema = (target: RunTarget) =>
+  z.strictObject({
+    platform: z.enum([target.platform]).describe("The creator set this value."),
+    durationSeconds: z
+      .literal(Number(target.durationUs) / 1_000_000)
+      .describe("The creator set this value."),
+    ...shortFormStyle,
   });
-}
+export type ShortFormReading = z.infer<ReturnType<typeof shortFormReadingSchema>>;
 /** The same closed shape for a provider. The runtime parse stays mandatory. */
-export const shortFormReadingJsonSchema = (
-  presets: readonly Pick<PlatformPreset, "id">[],
-  target?: RunTarget,
-) => z.toJSONSchema(shortFormReadingSchema(presets, target));
-/** Why the reading after a warning gives no plan: the reply was invalid, the preset table refuses the
- * platform or the duration, the selection cannot be prepared for the duration (three reasons, as in
- * the domain), or the reading leaves what the request states. */
+export const shortFormReadingJsonSchema = (target: RunTarget) =>
+  z.toJSONSchema(shortFormReadingSchema(target));
+/** Why the reading after a warning gives no plan. Only the first reason is given today: a reading that
+ * leaves the target is an invalid reply. The others are in plans from before the target was required,
+ * and those still have to parse. */
 const warningRejection = z.enum([
   "reply_invalid",
   "platform_unsupported",
@@ -714,7 +699,12 @@ export const EditPlanV1_3Schema = z.strictObject({
   timelineId: id,
   sourceSha256: hash,
   clipId: id,
-  constraints: z.strictObject({ platform: platformPresetId, ...shortFormReading }),
+  constraints: z.strictObject({
+    platform: platformPresetId,
+    /** Null only in a plan from before the target was required. No run uses such a plan again. */
+    durationSeconds: z.number().int().min(1).max(3600).nullable(),
+    ...shortFormStyle,
+  }),
   output: PlatformOutputSchema,
   targetDurationUs: us,
   selectedMedia: z.array(id).length(1),
@@ -878,8 +868,9 @@ export const RunTargetSchema = z.strictObject({
     .refine((us) => Number(us) <= 3_600_000_000),
 });
 export type RunTarget = z.infer<typeof RunTargetSchema>;
-/** US-308. The style comes from the creator's request, and so do the platform and the duration unless
- * the creator set both of them (`target`). Only the admission of the run adds a target.
+/** US-308. The style comes from the creator's request. The platform and the length come from `target`
+ * alone, which only the admission of the run adds. It is optional here because a stored configuration
+ * can lack it. The loop refuses such a run with `target_required`.
  * `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
  * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({

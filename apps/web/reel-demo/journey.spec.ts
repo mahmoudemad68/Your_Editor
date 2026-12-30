@@ -56,12 +56,16 @@ test("wizard → footage → agent run on the cassette → render → a complian
       sentences: string[];
     },
     cassette = (await readJson(path.join(fixtureDir, "reel-45s.cassette.json"))) as {
-      configuration: { creator: { request: string } };
+      configuration: {
+        creator: { request: string };
+        shortForm: { target: { platform: string; durationUs: string } };
+      };
       reading: { reply: { platform: string; durationSeconds: number } };
       scores: { text: string; relevance: number; hook: number }[];
     };
   const { reply } = cassette.reading,
     { request: prompt } = cassette.configuration.creator,
+    { target } = cassette.configuration.shortForm,
     preset = platformPresets.find((p) => p.id === reply.platform)!;
   // The report shows these. They hold counts, times, codes and hashes, never what was said.
   const measured: Record<string, unknown> = {};
@@ -168,7 +172,13 @@ test("wizard → footage → agent run on the cassette → render → a complian
     const csrf = (await page.context().cookies()).find((c) => c.name === "editagent_csrf");
     const admitted = await page.request.post(`/api/projects/${projectId}/agent-runs`, {
       headers: { "x-editagent-csrf": decodeURIComponent(csrf!.value) },
-      data: { idempotencyKey: randomUUID(), timelineId, stateSha256 },
+      data: {
+        idempotencyKey: randomUUID(),
+        timelineId,
+        stateSha256,
+        targetPlatform: target.platform,
+        targetDurationUs: target.durationUs,
+      },
     });
     expect(admitted.ok()).toBe(true);
     const runId = ((await admitted.json()).data as AgentRunRecord).id;

@@ -94,32 +94,18 @@ The tolerances are a choice and were not measured with viewers. 0.05 is 5% of th
 
 The warning has two readers:
 
-- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. When the plan that follows from the first reading has another ratio than the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the request comes before the memory. The second reading counts, whether it changed or not, and it may correct a wrong first one. The first plan stays only when the request itself shows that [the second reading alone is wrong](#when-the-second-reading-gives-no-plan).
+- **The model, before the edit.** In a short-form run the only choice that can leave the memory is the platform, and with it the ratio. The creator sets the platform in the [target](agent-planning.md#the-required-target) of the run. When its ratio is not the remembered one, the model reads the request once more, and that message has `warnings`: the code, the field, the remembered and the proposed value, and the tolerance. All of them are closed values. The prompt says that a warning is no instruction and that the target and the request come before the memory. The second reading counts, whether it changed or not. It can change the captions and the framing, never the platform or the length. An [invalid second reply](#when-the-second-reading-gives-no-plan) leaves the first plan.
 - **The log, when the call runs.** The worker logs `agent.memory.deviation` with both values, which are closed style values. In a run whose model still decides after the call, the feedback of its next message has `memory_deviation:<field>`.
 
 The second reading is a model call like any other: it counts against the calls, tokens and cost of the run. It takes the one call that a run keeps for a repair, so it is left out when an invalid reply has already used that call. Then only the log has the warning. The same goes for a value that a person saves while the run is working, because the warning compares with the frozen context.
 
 #### When the second reading gives no plan
 
-Two readings that differ show only that one of them is wrong. The run keeps its first plan when [what the request states](agent-planning.md#what-the-request-states) settles which one:
+Both readings have the platform and the length of the target, because a reply with others is an invalid one. So they differ at most in the captions and the framing, and both are possible under the same conditions.
 
-- The first reading keeps to every value that the request states.
-- For the platform and the length, wherever the two readings differ, the request states the value, or for the length shows that it asks for none. An `unknown` value is no evidence. A [target](agent-runs.md) states both values.
-- The first plan can be prepared from the same timeline, transcript and permissions.
+An invalid reply is no second reading: it is outside the closed schema, was cut off or leaves the target. The run then keeps its first plan. The plan stores `warning` with `rejected: "reply_invalid"` and which of the two calls it follows from. The failed call stays in the ledger and stays charged. Every other failure ends the run: a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error.
 
-An invalid reply is no second reading, and with a target every reading that leaves it is one. For `reply_invalid` the first plan only has to keep to the request and be possible.
-
-| `warning.rejected`     | The second reading                                                                  |
-| ---------------------- | ----------------------------------------------------------------------------------- |
-| `reply_invalid`        | Is outside the closed schema or was cut off                                         |
-| `platform_unsupported` | Names no platform of the presets                                                    |
-| `duration_above_cap`   | Asks for more than the cap of its platform                                          |
-| `invalid_target`       | Asks for a length that is no valid target of a selection                            |
-| `source_too_long`      | Asks for a length for which the source has more speech than one selection can score |
-| `source_too_short`     | Asks for a length that the source has too little speech for                         |
-| `request_conflict`     | Could give a plan, but leaves a platform or a length that the request states        |
-
-The plan stores this reason and which of the two calls it follows from. Without that evidence the failure of the second reading ends the run with its own reason and problem. For example, a request for a 61-second TikTok ends with `duration_above_cap` even when the first reading said 45 seconds. Every other failure ends the run as before: a refusal of the first reading, a provider that refuses or is not available, a lost permission or tool, a spent budget and any unexpected error. A failed call stays in the ledger and stays charged.
+Plans from before the target was required can have other values of `rejected`. They stay readable, and such a run goes [no further](agent-planning.md#the-required-target).
 
 A run that stops before its plan is stored continues with the same calls. See [restart before the plan](agent-planning.md#restart-before-the-plan).
 
@@ -135,7 +121,7 @@ If the memory cannot be read, a call that states a style stops with `execution_f
 
 ## Short-form runs
 
-A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. Both are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform in the request, but a model read that platform, and a reading is no proof of what a person asked for. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
+A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. Both are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform that the creator set for this one video, which is no statement about the style of the project. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
 
 The video still follows the request. Only the memory keeps the older value, until a person changes it in the settings.
 

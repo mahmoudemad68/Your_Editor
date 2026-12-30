@@ -460,7 +460,14 @@ test(
             model: LanguageModel,
             config: LoopConfiguration = configuration,
           ) => {
-            const run = await f.start();
+            // The creator of a short-form run sets its platform and length in the request.
+            const target = config.schemaVersion === "1.3.0" ? config.shortForm.target : undefined,
+              run = await f.start(
+                target && {
+                  targetPlatform: target.platform,
+                  targetDurationUs: target.durationUs,
+                },
+              );
             await runs.enableControlledReplay(
               owner,
               f.project,
@@ -553,7 +560,7 @@ test(
               async () => {
                 const f = await fixture(),
                   profile = contentHash(qualificationModel(f.snapshot).capabilities),
-                  base = shortFormConfiguration("Make a video about pricing"),
+                  base = shortFormConfiguration("Make a video about pricing", null),
                   target = { platform: "tiktok", durationUs: "45000000" },
                   asked = {
                     idempotencyKey: newAgentId(),
@@ -593,11 +600,36 @@ test(
                     { idempotencyKey: asked.idempotencyKey, timelineId: f.id, stateSha256: f.hash },
                     409,
                   ],
-                  [{ ...asked, idempotencyKey: newAgentId(), targetPlatform: undefined }, 400],
                   [{ ...asked, idempotencyKey: newAgentId(), targetPlatform: "vimeo" }, 400],
                   [{ ...asked, idempotencyKey: newAgentId(), targetDurationUs: "45500000" }, 400],
                 ] as const)
                   assert.equal((await post(`/${f.project}/agent-runs`, body)).status, status);
+                // One field alone asks for a short-form video that nobody has described. It is refused
+                // by name, and nothing is stored for it.
+                const admitted = async () =>
+                  (await pool.query("SELECT id FROM agent_runs WHERE project_id=$1", [f.project]))
+                    .rowCount;
+                assert.equal(await admitted(), 1);
+                for (const half of [
+                  { targetPlatform: undefined },
+                  { targetDurationUs: undefined },
+                  { targetPlatform: null },
+                  { targetDurationUs: null },
+                ]) {
+                  const refused = await post(`/${f.project}/agent-runs`, {
+                    ...asked,
+                    idempotencyKey: newAgentId(),
+                    ...half,
+                  });
+                  assert.equal(refused.status, 400);
+                  assert.deepEqual(await refused.json(), {
+                    statusCode: 400,
+                    code: "target_required",
+                    message:
+                      "A short-form run needs both targetPlatform and targetDurationUs. Nothing was started.",
+                  });
+                }
+                assert.equal(await admitted(), 1);
 
                 // The session gets the pair from the run. It cannot bring another one.
                 for (const config of [
@@ -1986,14 +2018,17 @@ test(
                 const f = await highlightFixture(),
                   { id, result, requests, renders } = await runThroughWorker(
                     f,
-                    shortFormConfiguration("A two-minute Reel"),
-                    { ...reel, durationSeconds: 120 },
+                    shortFormConfiguration("A short Reel", {
+                      platform: "reels",
+                      durationUs: "120000000",
+                    }),
+                    reel,
                   );
                 assert.deepEqual(
                   [result.state, result.planning?.stopReason, result.checkpoint],
                   ["Failed", "CAPABILITY_UNAVAILABLE", 0],
                 );
-                assert.deepEqual([requests, renders], [1, 0]);
+                assert.deepEqual([requests, renders], [0, 0]);
                 assert.equal((await storedTimeline(f)).state_sha256, f.hash);
                 const problem = (await planningOf(f, id)).refusal;
                 assert.deepEqual(
@@ -2007,43 +2042,31 @@ test(
               },
             );
             await loopTest.test(
-              "QA-PRELLM-R3-2 the target of a run wins over its text, and an open length asks for one",
+              "QA-PRELLM-R4-2 the target of a run wins over its text, and a run without one does nothing",
               async () => {
-                const prose = shortFormConfiguration(
-                    "Make a Reel. The finished video must be exactly 90 seconds long.",
-                  ),
-                  targeted =
-                    (f: Awaited<ReturnType<typeof highlightFixture>>, seconds: number) =>
-                    async (model: LanguageModel) => {
-                      const run = await f.start({
-                        targetPlatform: "tiktok",
-                        targetDurationUs: `${seconds}000000`,
-                      });
-                      await runs.enableControlledReplay(
-                        owner,
-                        f.project,
-                        run.id,
-                        prose,
-                        contentHash(model.capabilities),
-                      );
-                      return run;
-                    };
-                // Both readings would say 45 seconds. Neither refusal pays for one.
-                for (const [start, refusal] of [
-                  [
-                    (f: Awaited<ReturnType<typeof highlightFixture>>) => targeted(f, 61),
-                    ["urn:editagent:problem:duration-above-cap", "61000000", "60000000"],
-                  ],
-                  [
-                    () =>
-                      shortFormConfiguration(
-                        "Make a TikTok. The finished video must be 45 to 61 seconds long.",
-                      ),
-                    ["urn:editagent:problem:target-required", null, null],
-                  ],
+                const targeted = (seconds: number) =>
+                    shortFormConfiguration(
+                      "Make a 61-second Reel. It must be exactly 61 seconds.",
+                      {
+                        platform: "tiktok",
+                        durationUs: `${seconds}000000`,
+                      },
+                    ),
+                  capped = ["urn:editagent:problem:duration-above-cap", "61000000", "60000000"],
+                  unset = ["urn:editagent:problem:target-required", null, null];
+                // Every reading would say 45 seconds. No refusal pays for one.
+                for (const [start, refusal, platform] of [
+                  [targeted(61), capped, "tiktok"],
+                  ...[
+                    "Make a TikTok about pricing. Match the reference clip's duration.",
+                    "Make a TikTok about pricing. The finished video must be the length we agreed on.",
+                    "اصنع تيك توك عن التسعير. يجب أن تكون مدة الفيديو مثل مدة المقطع المرجعي.",
+                    "Make a 61-second TikTok.",
+                    "Make a 45-second TikTok.",
+                  ].map((text) => [shortFormConfiguration(text, null), unset, null] as const),
                 ] as const) {
                   const f = await highlightFixture(),
-                    { id, result, requests, renders } = await runThroughWorker(f, start(f), {
+                    { id, result, requests, renders } = await runThroughWorker(f, start, {
                       ...reel,
                       platform: "tiktok",
                     });
@@ -2058,10 +2081,25 @@ test(
                     [problem?.type, problem?.requestedDurationUs, problem?.maximumDurationUs],
                     refusal,
                   );
-                  assert.equal(problem?.platform, "tiktok");
+                  assert.equal(problem?.platform, platform);
+                  for (const [table, column, value] of [
+                    ["agent_model_calls", "run_id", id],
+                    ["agent_steps", "run_id", id],
+                    ["tool_executions", "project_id", f.project],
+                    ["project_creative_memory", "project_id", f.project],
+                  ])
+                    assert.equal(
+                      (await pool.query(`SELECT 1 FROM ${table} WHERE ${column}=$1`, [value]))
+                        .rowCount,
+                      0,
+                    );
                 }
                 const f = await highlightFixture(),
-                  { result, renders } = await runThroughWorker(f, targeted(f, 45), {
+                  {
+                    id: completed,
+                    result,
+                    renders,
+                  } = await runThroughWorker(f, targeted(45), {
                     ...reel,
                     platform: "tiktok",
                     durationSeconds: 45,
@@ -2069,6 +2107,24 @@ test(
                 assert.deepEqual(
                   [result.state, result.stopReason, renders],
                   ["Completed", null, 1],
+                );
+                // The run records that its fields, and not the text, set the video.
+                assert.deepEqual(
+                  (
+                    await pool.query(
+                      `SELECT r.target_platform,r.target_duration_us,s.configuration->'shortForm'->'target' AS target,
+                         s.plan->>'targetDurationUs' AS planned FROM agent_runs r JOIN agent_loop_sessions s ON s.run_id=r.id WHERE r.id=$1`,
+                      [completed],
+                    )
+                  ).rows,
+                  [
+                    {
+                      target_platform: "tiktok",
+                      target_duration_us: "45000000",
+                      target: { platform: "tiktok", durationUs: "45000000" },
+                      planned: "45000000",
+                    },
+                  ],
                 );
                 const { durationUs } = (await storedTimeline(f)).snapshot.composition;
                 assert.ok(Number(durationUs) >= 40_500_000 && Number(durationUs) <= 49_500_000);

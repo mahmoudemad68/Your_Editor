@@ -422,8 +422,11 @@ export class PostgresAgentRuns implements AgentApi {
       ![
         "idempotencyKey",
         "idempotencyKey,stateSha256,timelineId",
-        // Both fields or neither, and only for a timeline: there is nothing else to finish.
+        // Both fields or neither, and only for a timeline: there is nothing else to finish. One of
+        // them alone has its own answer below.
         "idempotencyKey,stateSha256,targetDurationUs,targetPlatform,timelineId",
+        "idempotencyKey,stateSha256,targetPlatform,timelineId",
+        "idempotencyKey,stateSha256,targetDurationUs,timelineId",
         // A revision always names the state that the creator saw.
         "idempotencyKey,revision,stateSha256,timelineId",
       ].includes(Object.keys(body).sort().join())

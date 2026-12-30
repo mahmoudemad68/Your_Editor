@@ -1477,12 +1477,12 @@ export interface components {
       /** @description US-415: asks for one small change and needs timelineId and stateSha256. Refused with 503 while no planner is configured. */
       revision?: components["schemas"]["RevisionDto"];
       /**
-       * @description The platform of the finished video. Needs targetDurationUs, timelineId and stateSha256, and does not go with a revision. It takes precedence over the text of the request.
+       * @description The platform of the finished video, required for every short-form run together with targetDurationUs. One without the other is 400 with the code target_required. Needs timelineId and stateSha256, and does not go with a revision. The text of a request never sets the platform.
        * @enum {string}
        */
       targetPlatform?: "tiktok" | "reels" | "shorts" | "square" | "landscape";
       /**
-       * @description The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Needs targetPlatform. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.
+       * @description The length of the finished video in microseconds: whole seconds, from 1000000 to 3600000000. Required for every short-form run together with targetPlatform, and the only source of the length: the text of a request never sets it. A length above the cap of the platform is admitted, and the run refuses it with duration_above_cap before any edit.
        * @example 45000000
        */
       targetDurationUs?: string;
@@ -3376,6 +3376,13 @@ export interface operations {
                 };
               };
         };
+      };
+      /** @description The request is invalid. The code target_required says that a short-form run has a platform without a length, or a length without a platform. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description The timeline changed since stateSha256 was read. */
       409: {

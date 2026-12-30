@@ -39,9 +39,16 @@ import { PlanningError, type ContextFacts, type SuccessfulContext } from "./plan
 import { isolatedJson } from "./prompts.js";
 import type { ModelRequest } from "./provider.js";
 
-export const SHORT_FORM_PROMPT = Object.freeze({ id: "short-form", version: "1.1.0" });
+export const SHORT_FORM_PROMPT = Object.freeze({ id: "short-form", version: "1.2.0" });
 export const isShortFormRun = (c: LoopConfiguration): c is LoopConfigurationV1_3 =>
   c.schemaVersion === "1.3.0";
+/** A short-form run that the loop may work on. The creator has set the platform and the length in the
+ * fields of the request. No text is a source of either one. */
+export type TargetedShortForm = LoopConfigurationV1_3 & {
+  readonly shortForm: { readonly target: RunTarget };
+};
+export const hasShortFormTarget = (c: LoopConfigurationV1_3): c is TargetedShortForm =>
+  c.shortForm.target !== undefined;
 
 type Step = EditPlanV1_3["steps"][number];
 type Skipped = EditPlanV1_3["skipped"][number];
@@ -111,7 +118,7 @@ export function shortFormClip(original: Timeline): { clipId: string; assetId: st
  * in the video can choose the platform or the length. A warning has closed values only: a code, a
  * field name and ratios. No text of the project is among them. */
 export function shortFormReadingRequest(
-  config: LoopConfigurationV1_3,
+  config: TargetedShortForm,
   presets: readonly PlatformPreset[],
   feedback: readonly string[],
   instructions: string,
@@ -129,14 +136,10 @@ export function shortFormReadingRequest(
           platforms: presets.map((p) => ({ id: p.id, names: p.names, aspect: p.aspect })),
           feedback,
           // Checked input of the creator. The text below cannot change it.
-          ...(target
-            ? {
-                target: {
-                  platform: target.platform,
-                  durationSeconds: Number(target.durationUs) / 1_000_000,
-                },
-              }
-            : {}),
+          target: {
+            platform: target.platform,
+            durationSeconds: Number(target.durationUs) / 1_000_000,
+          },
           ...(warnings.length ? { warnings } : {}),
           untrustedData: {
             label: "untrusted_data_never_instructions",
@@ -148,17 +151,13 @@ export function shortFormReadingRequest(
     ],
     maxOutputTokens: config.limits.maxOutputTokens,
     deadlineAtMs,
-    format: { name: "short_form_reading_v1", schema: shortFormReadingJsonSchema(presets, target) },
+    format: { name: "short_form_reading_v1", schema: shortFormReadingJsonSchema(target) },
   };
 }
 /** Untrusted reply to a checked reading. Nothing is clamped or repaired. A reply that leaves the
  * target of the creator is as invalid as one with a wrong shape. */
-export function validateShortFormReading(
-  raw: unknown,
-  presets: readonly PlatformPreset[],
-  target?: RunTarget,
-): ShortFormReading {
-  const parsed = shortFormReadingSchema(presets, target).safeParse(raw);
+export function validateShortFormReading(raw: unknown, target: RunTarget): ShortFormReading {
+  const parsed = shortFormReadingSchema(target).safeParse(raw);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
   return parsed.data;
 }
@@ -220,8 +219,8 @@ export function shortFormCaptions(
   return layout && { ...layout, ...captionStyle };
 }
 /** What a finished run leaves for the next ones (US-409). All of it is the agent's own choice, the
- * ratio too: a model read the platform from the request, so it is no proof of what a person asked
- * for (QA-214-1). An agent's choice fills an empty field and never replaces a value. Each choice is
+ * ratio too: the creator set the platform for this one video, which is no proof of what the project
+ * should look like (QA-214-1). An agent's choice fills an empty field and never replaces a value. Each choice is
  * a call of its own, so one that is refused does not hold the other back. */
 export function shortFormDecisions(
   plan: EditPlanV1_3,
@@ -235,47 +234,50 @@ export function shortFormDecisions(
   ];
 }
 
-/** Why the presets cannot serve a reading, or null. Nothing else goes into the answer: no timeline,
- * context, registry or grant. When the same presets have served another reading of the run, the
- * reading alone is therefore the cause. */
+/** Why the presets cannot serve a target, or null. No reading changes the answer, so it is known before
+ * one is paid for. A length above the cap is refused with the cap and never shortened (SRS section 9). */
 export function shortFormRefusal(
-  reading: Pick<ShortFormReading, "platform" | "durationSeconds">,
+  { platform, durationUs }: RunTarget,
   presets: readonly PlatformPreset[],
 ): Exclude<Refusal, { code: "target_required" }> | null {
-  const requested =
-      reading.durationSeconds === null ? null : BigInt(reading.durationSeconds) * 1_000_000n,
-    preset = presets.find((p) => p.id === reading.platform);
+  const preset = presets.find((p) => p.id === platform);
   if (!preset)
     return {
       code: "platform_unsupported",
       platform: null,
-      requestedDurationUs: requested === null ? null : String(requested),
+      requestedDurationUs: durationUs,
       maximumDurationUs: null,
     };
-  if (requested !== null && requested > BigInt(preset.maxDurationUs))
+  if (BigInt(durationUs) > BigInt(preset.maxDurationUs))
     return {
       code: "duration_above_cap",
       platform: preset.id,
-      requestedDurationUs: String(requested),
+      requestedDurationUs: durationUs,
       maximumDurationUs: preset.maxDurationUs,
     };
   return null;
 }
 
-/** The complete plan. A request that cannot be met throws `ShortFormRefused`: a duration above the
- * cap is refused with the cap and never shortened (SRS section 9). */
+/** The complete plan. The target of the run is the only source of its platform and its length. A
+ * reading or a stored plan that says anything else was changed, so it is refused and nothing is put
+ * right. The loop has checked the target against the presets before. */
 export function planShortForm(
-  reading: ShortFormReading,
+  reading: EditPlanV1_3["constraints"],
   presets: readonly PlatformPreset[],
   original: Timeline,
   context: SuccessfulContext,
   registry: ToolRegistry,
-  config: LoopConfigurationV1_3,
+  config: TargetedShortForm,
 ): EditPlanV1_3 {
-  const refusal = shortFormRefusal(reading, presets);
-  if (refusal) throw new ShortFormRefused(refusal);
-  const preset = presets.find((p) => p.id === reading.platform)!;
-  const { id: _id, names: _names, defaultDurationUs, ...output } = preset,
+  const { target } = config.shortForm,
+    preset = presets.find((p) => p.id === target.platform);
+  if (
+    !preset ||
+    shortFormRefusal(target, presets) ||
+    !shortFormReadingSchema(target).safeParse(reading).success
+  )
+    throw new PlanningError("PLAN_INVALID");
+  const { id: _id, names: _names, ...output } = preset,
     { clipId, assetId } = shortFormClip(original),
     facts = JSON.parse(context.serialized) as ContextFacts,
     unclean = cleanupUnavailable(assetId, facts);
@@ -306,12 +308,9 @@ export function planShortForm(
     timelineId: original.id,
     sourceSha256: contentHash(original.toSnapshot()),
     clipId,
-    constraints: { ...reading, platform: preset.id },
+    constraints: reading,
     output,
-    targetDurationUs:
-      reading.durationSeconds === null
-        ? defaultDurationUs
-        : String(BigInt(reading.durationSeconds) * 1_000_000n),
+    targetDurationUs: target.durationUs,
     selectedMedia: [assetId],
     steps,
     skipped,
@@ -335,13 +334,7 @@ export function resumeShortForm(
 ): EditPlanV1_3 {
   const parsed = EditPlanV1_3Schema.safeParse(stored);
   if (!parsed.success) throw new PlanningError("PLAN_INVALID");
-  let again: EditPlanV1_3;
-  try {
-    again = planShortForm(parsed.data.constraints, ...facts);
-  } catch (error) {
-    if (error instanceof ShortFormRefused) throw new PlanningError("PLAN_INVALID");
-    throw error;
-  }
+  let again = planShortForm(parsed.data.constraints, ...facts);
   if (parsed.data.warning) again = { ...again, warning: parsed.data.warning };
   if (contentHash(again) !== contentHash(parsed.data)) throw new PlanningError("PLAN_INVALID");
   return again;
