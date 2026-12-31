@@ -875,6 +875,7 @@ export async function runControlledAgentLoop(
       } else if (
         step.tool === "editing.reframe-video" ||
         step.tool === "editing.add-caption" ||
+        step.tool === "editing.insert-broll" ||
         step.tool === "editing.select-music"
       ) {
         if (plan.schemaVersion !== "1.3.0" || !shortForm) throw new PlanningError("PLAN_INVALID");
@@ -923,7 +924,8 @@ export async function runControlledAgentLoop(
           deps.onMemoryDeviation?.({ runId: id, projectId: run.projectId, ...d });
         }
       };
-      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true, warn))) {
+      const unsaved = (code: string) => reportRejection(tool.name, tool.version, code);
+      if (!(await executeAgentTool(runs, lease, guard, tool, signal, true, warn, unsaved))) {
         const current = await runs.get(actor, run.projectId, id);
         if (current.state !== "Executing") return;
         feedback.push("tool_rejected_without_timeline_commit");

@@ -41,6 +41,7 @@ test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", (
       "editing.add-zoom",
       "editing.change-speed",
       "editing.crop-video",
+      "editing.insert-broll",
       "editing.reframe-video",
       "editing.resize-video",
       "editing.set-font-role",
@@ -132,6 +133,31 @@ test("US-409: a run cannot remember a style that its own level does not allow", 
   });
   // The arguments of every other tool are a question of its category alone.
   requireInputForLevel("conservative", "editing.add-zoom", { zoomIntensity: 3 });
+});
+
+test("US-413: only a Creative run may cover a third of the video", () => {
+  const denied = (level: string, density: unknown) => {
+    try {
+      requireInputForLevel(level as CreativityLevel, "editing.insert-broll", { density });
+      return false;
+    } catch (error) {
+      assert.equal((error as { code: string }).code, "creativity_denied");
+      return true;
+    }
+  };
+  assert.deepEqual(
+    ["conservative", "balanced", "creative", "autonomous"].map((level) => [
+      denied(level, "light"),
+      denied(level, "full"),
+    ]),
+    [
+      [true, true],
+      [false, true],
+      [false, false],
+      [true, true],
+    ],
+  );
+  assert.equal(denied("balanced", undefined), true);
 });
 
 test("US-401: a run lists and adds only the component categories of its level", () => {

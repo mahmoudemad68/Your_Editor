@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
 import { parseMediaAnalysis } from "@editagent/schemas";
-import { captionWords } from "@editagent/domain";
+import { captionWords, type FaceObservation } from "@editagent/domain";
 import { ToolError, checkedId } from "../validation.js";
+import type { BrollEvidenceReader } from "../broll-tool.js";
 import type { CaptionEvidenceReader } from "../caption-tools.js";
 import {
   STORED_ANALYSIS_COLUMNS,
@@ -10,7 +11,7 @@ import {
 } from "./stored-analysis.js";
 
 /** Read persisted, current source-bound evidence. No inference, network or caller words. */
-export class PostgresCaptionEvidence implements CaptionEvidenceReader {
+export class PostgresCaptionEvidence implements CaptionEvidenceReader, BrollEvidenceReader {
   constructor(private readonly pool: Pick<Pool, "query">) {}
   async read(
     project: string,
@@ -28,8 +29,33 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
     return { version, durationUs, words };
   }
   /** The evidence that is stored now, with the pins that `read` takes. */
-  current(project: string, asset: string, signal: AbortSignal) {
-    return this.load(project, asset, null, signal);
+  async current(project: string, asset: string, signal: AbortSignal) {
+    const { faces: _, ...evidence } = await this.load(project, asset, null, signal);
+    return evidence;
+  }
+  /** The words and the faces of the same document (US-413). */
+  async broll(
+    project: string,
+    asset: string,
+    sha: string,
+    documentSha: string,
+    signal: AbortSignal,
+  ) {
+    const { durationUs, words, faces } = await this.load(
+      project,
+      asset,
+      { sha, documentSha },
+      signal,
+    );
+    return {
+      durationUs,
+      words: words.map((w) => ({
+        text: w.text,
+        startUs: BigInt(w.startUs),
+        endUs: BigInt(w.endUs),
+      })),
+      faces: faces && faces(),
+    };
   }
   private async load(
     project: string,
@@ -60,7 +86,7 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
     } catch {
       throw new ToolError("invalid_subject");
     }
-    const transcript = document.sections.transcript;
+    const { transcript, faces } = document.sections;
     if (
       document.mediaAssetId !== asset ||
       document.source.sha256 !== sourceSha256 ||
@@ -88,6 +114,18 @@ export class PostgresCaptionEvidence implements CaptionEvidenceReader {
       // A completed analysis may have recognized no speech. That is evidence too, and each caller
       // refuses it with its own reason; the caption validator accepts only a non-empty track.
       words: words.length ? captionWords(words, row.duration) : [],
+      // Only on demand: a long video has a hundred thousand of them.
+      faces:
+        faces.status === "completed"
+          ? (): FaceObservation[] =>
+              faces.data.tracks.flatMap((t) =>
+                t.observations.map((o) => ({
+                  atUs: BigInt(o.atUs),
+                  height: o.boundingBox.height,
+                  confidence: o.confidence,
+                })),
+              )
+          : null,
     };
   }
 }

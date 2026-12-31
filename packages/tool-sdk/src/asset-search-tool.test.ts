@@ -19,6 +19,7 @@ const hit: AssetSearchHit = {
   durationUs: 4_000_000n,
   width: 720,
   height: 1280,
+  byteSize: 1n,
   bpm: null,
   license: "CC0-1.0",
   attributionRequired: false,

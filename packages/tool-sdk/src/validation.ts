@@ -338,6 +338,8 @@ export function safeErrorCode(code: unknown): string {
     "highlight_no_feasible_selection",
     // US-414: no track of the library has the mood and tempo and can fill the video.
     "music_no_match",
+    // US-413: no footage of the library fits what is said at a moment that may be covered.
+    "broll_no_match",
     // US-401: the component does not support the aspect ratio of the composition.
     "component_aspect_unsupported",
     "cancelled",

@@ -323,10 +323,11 @@ class AudioTool implements ITool {
 }
 /** Sources that can be heard outside the music bed. */
 function voiceSources(timeline: Timeline): Set<string> {
-  const bed = timeline.audioMixV1?.music?.trackId;
+  // Nobody hears B-roll: its clips have the lowest level.
+  const silent = [timeline.audioMixV1?.music?.trackId, timeline.brollV1?.trackId];
   return new Set(
     timeline.tracks
-      .filter((t) => t.id !== bed)
+      .filter((t) => !silent.includes(t.id))
       .flatMap((t) => t.clips)
       .flatMap(({ sourceId }) => {
         const source = timeline.sources.find((s) => s.id === sourceId);

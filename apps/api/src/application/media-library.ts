@@ -16,6 +16,11 @@ import { ObjectStorageUnavailable } from "./upload-errors.js";
 
 /** Read-only port: the API never generates or schedules derivatives. */
 export type DerivedAssetReader = Pick<DerivedAssetRepository, "listByMediaAsset">;
+/** Footage of the shared asset registry that a saved timeline of a Project shows (US-413). */
+export interface CreditedFootage {
+  /** Null when the Project has no credit for it, or when it was taken down. */
+  storageKey(project: ProjectId, asset: MediaAssetId): Promise<string | null>;
+}
 export interface SpriteLayout {
   tileWidth: number;
   tileHeight: number;
@@ -41,6 +46,7 @@ export class MediaLibrary {
     private readonly derived: DerivedAssetReader,
     private readonly objects: IObjectStorage,
     private readonly ttl: number,
+    private readonly footage: CreditedFootage = { storageKey: async () => null },
   ) {
     this.details = new GetMediaDetails(projects, media);
   }
@@ -59,8 +65,11 @@ export class MediaLibrary {
   }
 
   async preview(actor: UserId, projectId: ProjectId, id: MediaAssetId) {
-    const asset = await this.details.execute(actor, projectId, id);
-    const selection = await this.select(asset);
+    const asset = await this.details.find(actor, projectId, id);
+    // The registry has no proxies, so the browser gets the file itself.
+    const footage = asset ? null : await this.footage.storageKey(projectId, id);
+    if (!asset && !footage) throw new ProjectNotFoundError();
+    const selection = asset ? await this.select(asset) : null;
     const sign = async (key: string | null | undefined) => {
       if (!key) return { available: false, url: null };
       try {
@@ -71,18 +80,18 @@ export class MediaLibrary {
       }
     };
     const [image, proxy, poster, sprite] = await Promise.all([
-      sign(imageKey(asset)),
-      sign(selection.proxy?.artifact?.storageKey),
-      sign(selection.poster?.artifact?.storageKey),
-      sign(selection.sprite?.asset.artifact?.storageKey),
+      sign(asset && imageKey(asset)),
+      sign(footage ?? selection?.proxy?.artifact?.storageKey),
+      sign(selection?.poster?.artifact?.storageKey),
+      sign(selection?.sprite?.asset.artifact?.storageKey),
     ]);
     return {
       expiresInSeconds: this.ttl,
-      frameRate: constantFrameRate(asset),
+      frameRate: asset && constantFrameRate(asset),
       image,
       proxy,
       poster,
-      sprite: { ...sprite, layout: selection.sprite?.layout ?? null },
+      sprite: { ...sprite, layout: selection?.sprite?.layout ?? null },
     };
   }
 

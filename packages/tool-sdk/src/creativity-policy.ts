@@ -75,6 +75,7 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   // Their arguments name component categories, and those have levels of their own.
   ["components.list-components", "motion_graphics"],
   ["editing.add-component", "motion_graphics"],
+  ["editing.insert-broll", "b_roll"],
   ["memory.record-style", "memory"],
   ["assets.search-assets", "search"],
 ]);
@@ -119,7 +120,8 @@ export function requireToolForLevel(level: CreativityLevel, toolName: string): v
     throw new ToolError(TOOL_CATEGORIES.has(toolName) ? "creativity_denied" : "denied");
 }
 /** The same question for the arguments of a tool that covers several categories (US-409), several
- * asset sources (US-412) or several component categories (US-401). */
+ * asset sources (US-412) or several component categories (US-401), or that can do more or less of
+ * the same (US-413). */
 export function requireInputForLevel(
   level: CreativityLevel,
   toolName: string,
@@ -129,6 +131,15 @@ export function requireInputForLevel(
     value = input as Record<string, unknown>;
   if (category === "search") {
     if (!levelAllowsAssetSource(level, ASSET_SOURCES[value.category as AssetSearchCategory]))
+      throw new ToolError("creativity_denied");
+    return;
+  }
+  if (category === "b_roll") {
+    // Only the most creative level may hide the speaker for a third of the video.
+    if (
+      !levelAllowsAssetSource(level, "library_b_roll") ||
+      (value.density !== "light" && level !== "creative")
+    )
       throw new ToolError("creativity_denied");
     return;
   }

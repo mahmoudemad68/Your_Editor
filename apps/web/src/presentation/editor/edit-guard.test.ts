@@ -85,12 +85,25 @@ test("clip effects and audio commands honour their own track locks and shared wr
   }
 });
 
-test("an unsaved trim draft blocks only the silence edit that would discard it", () => {
+test("an unsaved trim draft blocks only the silence edit and the agent run that would discard it", () => {
   assert.deepEqual(allowed({ trimDraft: true }), ALL);
-  assert.equal(editBlockReason("silence", idle), null);
-  assert.equal(editBlockReason("silence", { ...idle, trimDraft: true }), GUARD_REASON.trimDraft);
-  assert.equal(
-    editBlockReason("silence", { ...idle, trimDraft: true, running: true }),
-    GUARD_REASON.running,
-  );
+  for (const intent of ["silence", "run"] as const) {
+    assert.equal(editBlockReason(intent, idle), null);
+    assert.equal(editBlockReason(intent, { ...idle, trimDraft: true }), GUARD_REASON.trimDraft);
+    assert.equal(
+      editBlockReason(intent, { ...idle, trimDraft: true, running: true }),
+      GUARD_REASON.running,
+    );
+  }
+});
+
+test("an agent run needs edit access and the latest saved timeline", () => {
+  const readOnly = "You have view access only. Editing is disabled.";
+  for (const [state, reason] of [
+    [{ readOnly }, readOnly],
+    [{ trackLocked: true }, GUARD_REASON.locked],
+    [{ conflict: true }, GUARD_REASON.conflict],
+    [{ online: false }, GUARD_REASON.offline],
+  ] as const)
+    assert.equal(editBlockReason("run", { ...idle, ...state }), reason);
 });

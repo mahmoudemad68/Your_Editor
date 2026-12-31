@@ -80,6 +80,7 @@ export interface ContextFacts {
           provenance?: { analyzer: string; analyzerVersion: string };
           silence?: "not_measured";
         };
+        faces?: { status: string };
       };
     }[];
     selection: {

@@ -25,6 +25,8 @@ import type {
 } from "../../contracts/agent-port";
 import type { AgentRunTarget } from "../../agent-run-contract";
 import { platformPreset } from "../../contracts/platform-presets";
+import { useMessages } from "../i18n";
+import { LiveRunStart } from "../runs/live-run-start";
 import { TargetFields, useTargetFields } from "../runs/target-fields";
 import { cn } from "../cn";
 import { displayText, isolateText } from "../text/display-text";
@@ -158,10 +160,52 @@ function statusMessage(run: AgentRunView | null, applied: boolean): string {
   }
 }
 
+function DemoEntry() {
+  const copyText = useEditorCopy();
+  const demoHref = useDemoLink();
+  return demoHref ? (
+    <p>
+      <a
+        href={demoHref}
+        className="ui-label inline-flex min-h-ui-28 items-center underline underline-offset-4"
+      >
+        {copyText("Explore AI editing in the demo workspace")}
+      </a>
+    </p>
+  ) : null;
+}
+
+/** Runs of the live editor have no written request yet, so the fields say everything. */
+function LiveAssistant({
+  projectId,
+  controller,
+  blocked,
+}: {
+  projectId: string;
+  controller: EditorController;
+  blocked: string | null;
+}) {
+  const copyText = useEditorCopy();
+  const { assistant } = useMessages().liveRuns;
+  return (
+    <div className="grid gap-ui-12 p-ui-12">
+      <h2 className="text-sm font-semibold">{copyText("AI assistant")}</h2>
+      <p className="ui-body text-text-secondary">{assistant.intro}</p>
+      <Banner variant="info" title={assistant.plannerTitle} description={assistant.plannerBody} />
+      <LiveRunStart
+        projectId={projectId}
+        timelineId={controller.stored?.timeline.id}
+        loading={controller.loading}
+        blocked={blocked}
+      />
+      <DemoEntry />
+    </div>
+  );
+}
+
 function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
-  const demoHref = useDemoLink();
   const availability = agent?.availability.startFromPrompt;
   const message =
     availability && !availability.available
@@ -193,16 +237,7 @@ function LiveUnavailable({ agent }: { agent: AgentPort | null }) {
           "The live editor never shows simulated plans. Manual trim, split, captions and rendering keep working.",
         )}
       </p>
-      {demoHref ? (
-        <p>
-          <a
-            href={demoHref}
-            className="ui-label inline-flex min-h-ui-28 items-center underline underline-offset-4"
-          >
-            {copyText("Explore AI editing in the demo workspace")}
-          </a>
-        </p>
-      ) : null}
+      <DemoEntry />
     </div>
   );
 }
@@ -213,13 +248,18 @@ export function AiAssistant({
   projectId,
   controller,
   targetLabel,
+  runBlocked,
 }: {
   mode: "live" | "demo";
   agent: AgentPort | null;
   projectId: string;
   controller: EditorController;
   targetLabel: string;
+  /** Why a live run cannot start now. */
+  runBlocked: string | null;
 }) {
+  if (mode === "live" && agent?.availability.startRun?.available)
+    return <LiveAssistant projectId={projectId} controller={controller} blocked={runBlocked} />;
   if (mode === "live" || !agent || !agent.availability.startFromPrompt.available)
     return <LiveUnavailable agent={agent} />;
   return (

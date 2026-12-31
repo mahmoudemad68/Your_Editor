@@ -32,6 +32,8 @@ const capabilities: Partial<
   },
   // US-414: only with the mood that the creator set at admission. See `withRunTarget`.
   music: { permissions: ["media.read", "project.write"], tool: "editing.select-music" },
+  // US-413: only when the creator asked for it at admission. See `withRunTarget`.
+  broll: { permissions: ["media.read", "project.write"], tool: "editing.insert-broll" },
   creative_memory: { permissions: ["memory.write"], tool: "memory.record-style" },
   render: { permissions: ["render"] },
 };

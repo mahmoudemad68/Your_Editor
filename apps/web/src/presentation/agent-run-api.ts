@@ -30,6 +30,7 @@ export const browserAgentRunApi: AgentRunApi = {
                 targetPlatform: source.target.platform,
                 targetDurationUs: source.target.durationUs,
                 ...(source.target.musicMood ? { targetMusicMood: source.target.musicMood } : {}),
+                ...(source.target.broll ? { targetBroll: true } : {}),
               }
             : {}),
         },

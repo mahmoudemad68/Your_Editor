@@ -6,6 +6,7 @@ import {
   Timeline,
   applyCommand,
   renderDimensions,
+  type BrollFootage,
   type EditCommand,
   type TimelineSnapshot,
   type MusicTrack,
@@ -29,8 +30,10 @@ import {
   ToolError,
   ToolExecutor,
   ToolRegistry,
+  analysisEvidenceHash,
   contentHash,
   registerAudioTools,
+  registerBrollTool,
   registerCaptionTools,
   registerEditingTools,
   registerHighlightTools,
@@ -50,7 +53,7 @@ import type { HighlightRunRefusal } from "../highlights.js";
 import { runControlledAgentLoop } from "../loop.js";
 import { isRepairable } from "../model-calls.js";
 import type { AgentRenderPort } from "../planning.js";
-import type { PostgresAgentRuns } from "../postgres.js";
+import { LIBRARY_ASSET_WITHDRAWN, type PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
 import { AgentError } from "../contracts.js";
 import type { RevisionRefusal } from "../revision.js";
@@ -174,6 +177,30 @@ export interface Unit {
   text: string;
 }
 const SPEECH = { startUs: "13000", endUs: "3373000" };
+/** What the face detector stores: one face, two times a second. */
+const faceAnalysis = (sourceSha256: string, durationUs: string) => ({
+  status: "completed",
+  data: {
+    tracks: [
+      {
+        id: "face-1",
+        startUs: "0",
+        endUs: durationUs,
+        observations: Array.from({ length: Math.ceil(Number(durationUs) / 500_000) }, (_, i) => ({
+          atUs: String(i * 500_000),
+          boundingBox: { x: 0.4, y: 0.2, width: 0.12, height: 0.2 },
+          confidence: 0.9,
+        })),
+      },
+    ],
+  },
+  provenance: {
+    analyzer: "fixture-faces",
+    analyzerVersion: "1.0.0",
+    sourceSha256,
+    configurationSha256: "b".repeat(64),
+  },
+});
 /** What the speech detector stores, with one region. */
 const speechAnalysis = (sourceSha256: string, durationUs: string) => ({
   schemaVersion: 1,
@@ -226,6 +253,8 @@ export interface Options {
   readonly deniedAsset?: boolean;
   /** Every tool, or the one with this name, is refused before it starts. */
   readonly toolFails?: boolean | string;
+  /** The asset that this tool chose leaves the registry before its proposal is saved. */
+  readonly withdrawn?: string;
   readonly extraClip?: boolean;
   /** The clip already has a zoom. */
   readonly zoomed?: boolean;
@@ -251,6 +280,11 @@ export interface Options {
   readonly speech?: true;
   /** The reviewed music that the registry finds for any request (US-414). */
   readonly tracks?: readonly MusicTrack[];
+  /** The analysis has looked for faces, and one speaks in a wide shot all the time. Without it, B-roll
+   * could cover a face that nobody knows of. */
+  readonly faces?: true;
+  /** The reviewed footage that the registry finds for this text (US-413). */
+  readonly footage?: (query: string) => readonly BrollFootage[];
   /** Loudness every 50 ms. In a long source it is most of the analysis. */
   readonly levels?: boolean;
   readonly language?: string;
@@ -445,7 +479,7 @@ export function world(options: Options = {}, saved = persisted()) {
               }
             : { status: "not_available" },
         scenes: { status: "not_available" },
-        faces: { status: "not_available" },
+        faces: options.faces ? faceAnalysis(sha, durationUs) : { status: "not_available" },
         objects: { status: "not_available" },
       },
     };
@@ -595,6 +629,11 @@ export function world(options: Options = {}, saved = persisted()) {
       step: { receiptId: string; tool: string; input: unknown },
       result: { commands: readonly EditCommand[]; output: unknown },
     ) => {
+      if (options.withdrawn === step.tool) {
+        steps.push({ tool: step.tool, outcome: "failed" });
+        attempts++;
+        return LIBRARY_ASSET_WITHDRAWN;
+      }
       const basisSha256 = contentHash(timeline.toSnapshot());
       for (const command of checkedStepCommands(step.tool, step.receiptId, result.commands))
         timeline = applyCommand(timeline, command).timeline;
@@ -608,6 +647,7 @@ export function world(options: Options = {}, saved = persisted()) {
       steps.push({ tool: step.tool, outcome: "succeeded" });
       checkpoint++;
       attempts++;
+      return null;
     },
     failTool: async () => {
       saved.state = "Failed";
@@ -642,6 +682,8 @@ export function world(options: Options = {}, saved = persisted()) {
     renderCancellationGeneration: async () =>
       ["Failed", "Cancelled"].includes(saved.state) ? 1 : null,
   };
+  const queries: string[] = [],
+    found = new Set<string>();
   const authority: ToolAuthority = {
     async authorize(call) {
       const { kind, id: resource } = call.resource;
@@ -651,7 +693,8 @@ export function world(options: Options = {}, saved = persisted()) {
         (kind === "timeline" && resource !== timelineId) ||
         (kind === "asset" &&
           (options.deniedAsset || !snapshot.sources.some((s) => s.id === resource))) ||
-        (kind === "library_music" && !options.tracks?.some((t) => t.assetId === resource))
+        (kind === "library_music" && !options.tracks?.some((t) => t.assetId === resource)) ||
+        (kind === "library_broll" && !found.has(resource))
       )
         throw new ToolError("denied");
     },
@@ -713,7 +756,7 @@ export function world(options: Options = {}, saved = persisted()) {
       throw new ToolError("invalid_subject");
     },
     speech: async (_project, _asset, source, documentSha) => {
-      if (source !== sha || documentSha !== contentHash(document))
+      if (source !== sha || documentSha !== analysisEvidenceHash(document))
         throw new ToolError("invalid_subject");
       return { durationUs, regions: [SPEECH] };
     },
@@ -721,6 +764,14 @@ export function world(options: Options = {}, saved = persisted()) {
   registerAudioTools(registry, authority, audio);
   registerMusicSelectionTool(registry, authority, audio, {
     tracks: async () => options.tracks ?? [],
+  });
+  registerBrollTool(registry, authority, stored, {
+    find: async (_project, query) => {
+      queries.push(query);
+      const footage = options.footage?.(query) ?? [];
+      for (const f of footage) found.add(f.assetId);
+      return footage;
+    },
   });
   registerReframeTool(registry, authority, {
     read: async () => {
@@ -742,6 +793,7 @@ export function world(options: Options = {}, saved = persisted()) {
           "editing.remove-ranges",
           "editing.reframe-video",
           "editing.add-caption",
+          "editing.insert-broll",
           "editing.select-music",
         ])
       : ["editing.select-highlights"];
@@ -910,6 +962,8 @@ export function world(options: Options = {}, saved = persisted()) {
       timeline = applyCommand(timeline, command).timeline;
     },
     stale: () => staleSource,
+    /** What the B-roll tool looked for in the registry. */
+    queries,
     attempts: () => attempts,
     /** Transcript text of the result, in output order. */
     spoken: () =>

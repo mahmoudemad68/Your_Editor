@@ -450,6 +450,20 @@ const en = {
     plannerBody:
       "A run started now stops at the planning step and changes nothing. Prompts cannot be sent yet.",
     start: "Start a run",
+    startInEditor:
+      "To choose a platform, a length, music or B-roll, open the editor and start the run in its AI assistant.",
+    assistant: {
+      title: "Make a short-form video",
+      intro:
+        "The AI editor turns this timeline into a short-form video and saves its changes to the timeline. You can follow each step.",
+      plannerTitle: "You cannot write a request here yet",
+      plannerBody:
+        "The run follows the fields below. On a server without an AI planner it stops at the planning step and changes nothing.",
+      loading: "Loading the timeline…",
+      noTimeline: "Open or create a timeline first. A run edits a saved timeline.",
+      unsavedCaptions:
+        "You have caption changes that are not saved. Save or discard them before you start a run.",
+    },
     starting: "Starting…",
     startFailed: "The run could not start",
     older: "Show older runs",
@@ -569,6 +583,9 @@ const en = {
         uplifting: "Uplifting",
         warm: "Warm",
       } satisfies Record<RunMusicMood, string>,
+      broll: "Add B-roll",
+      brollHelp:
+        "Optional. Shows licensed footage of what you talk about, for two to four seconds at a time. Your voice goes on, and the first three seconds of your speech always show you.",
     },
     targetRequired:
       "A short-form video needs a platform and a length in their own fields. The text of the request does not set them. Fill in both fields and start again.",
@@ -580,6 +597,7 @@ const en = {
       cleanup: "Hesitation cleanup",
       reframe: "Reframing",
       captions: "Captions",
+      broll: "B-roll",
       music: "Background music",
       audio: "Loudness",
     },
@@ -595,7 +613,10 @@ const en = {
       length_limit: "More cuts would make the video too short.",
       tool_limit: "The run reached its limit of edits, so some cuts may be missing.",
     },
-    musicRejected: "No track of the music library could be added.",
+    libraryRejected: {
+      music: "No track of the music library could be added.",
+      broll: "No footage from the library could be added.",
+    },
     result: "Result",
     noResult: "This run finished without rendering a video.",
     view: "Compare",
@@ -1126,6 +1147,20 @@ const ar: Messages = {
     plannerBody:
       "أي تشغيل يبدأ الآن يتوقف عند خطوة التخطيط ولا يغيّر شيئًا. لا يمكن إرسال الطلبات النصية بعد.",
     start: "بدء تشغيل",
+    startInEditor:
+      "لاختيار المنصة أو المدة أو الموسيقى أو اللقطات التوضيحية، افتح المحرر وابدأ التشغيل من مساعد الذكاء الاصطناعي فيه.",
+    assistant: {
+      title: "إنشاء فيديو قصير",
+      intro:
+        "يحوّل محرر الذكاء الاصطناعي هذا الخط الزمني إلى فيديو قصير ويحفظ تغييراته فيه. يمكنك متابعة كل خطوة.",
+      plannerTitle: "لا يمكن كتابة طلب هنا بعد",
+      plannerBody:
+        "يتبع التشغيل الحقول أدناه. على خادم بلا مخطّط ذكاء اصطناعي يتوقف عند خطوة التخطيط ولا يغيّر شيئًا.",
+      loading: "جارٍ تحميل الخط الزمني…",
+      noTimeline: "افتح خطًا زمنيًا أو أنشئ واحدًا أولًا. يعمل التشغيل على خط زمني محفوظ.",
+      unsavedCaptions:
+        "لديك تغييرات غير محفوظة في التسميات التوضيحية. احفظها أو تجاهلها قبل بدء التشغيل.",
+    },
     starting: "جارٍ البدء…",
     startFailed: "تعذّر بدء التشغيل",
     older: "عرض تشغيلات أقدم",
@@ -1244,6 +1279,9 @@ const ar: Messages = {
         uplifting: "محفّزة",
         warm: "دافئة",
       },
+      broll: "إضافة لقطات توضيحية",
+      brollHelp:
+        "اختياري. يعرض لقطات مرخّصة لما تتحدث عنه، من ثانيتين إلى أربع ثوانٍ في كل مرة. يستمر صوتك، ولا تغطي اللقطات أول ثلاث ثوانٍ من كلامك.",
     },
     targetRequired:
       "يحتاج الفيديو القصير إلى منصة ومدة في حقليهما، ونص الطلب لا يحددهما. املأ الحقلين ثم ابدأ مجددًا.",
@@ -1255,6 +1293,7 @@ const ar: Messages = {
       cleanup: "إزالة أصوات التردد",
       reframe: "إعادة التأطير",
       captions: "التسميات التوضيحية",
+      broll: "اللقطات التوضيحية",
       music: "موسيقى الخلفية",
       audio: "مستوى الصوت",
     },
@@ -1270,7 +1309,10 @@ const ar: Messages = {
       length_limit: "المزيد من القص سيجعل الفيديو أقصر من اللازم.",
       tool_limit: "بلغ التشغيل حد التعديلات، فقد تنقص بعض عمليات القص.",
     },
-    musicRejected: "تعذّرت إضافة مقطوعة من مكتبة الموسيقى.",
+    libraryRejected: {
+      music: "تعذّرت إضافة مقطوعة من مكتبة الموسيقى.",
+      broll: "تعذّرت إضافة لقطات من المكتبة.",
+    },
     result: "النتيجة",
     noResult: "انتهى هذا التشغيل دون تصيير فيديو.",
     view: "المقارنة",

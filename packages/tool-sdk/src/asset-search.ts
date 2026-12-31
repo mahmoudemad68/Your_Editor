@@ -21,16 +21,20 @@ export interface AssetSearchRequest {
   readonly minDurationUs?: bigint;
   readonly maxDurationUs?: bigint;
   readonly licenses?: readonly AssetSearchLicense[];
+  /** Only assets of a pack that a person has reviewed. For a caller that shows them to nobody. */
+  readonly reviewedOnly?: boolean;
   readonly limit: number;
 }
 export interface AssetSearchHit {
   readonly assetId: string;
   readonly category: AssetSearchCategory;
-  /** Orders the assets of one search. It says nothing between searches. */
+  /** Orders the assets of one search. Between searches it only tells a match from none, with a
+   * limit that was measured for the models (US-413). */
   readonly score: number;
   readonly durationUs: bigint | null;
   readonly width: number | null;
   readonly height: number | null;
+  readonly byteSize: bigint;
   readonly bpm: number | null;
   readonly license: AssetSearchLicense;
   readonly attributionRequired: boolean;

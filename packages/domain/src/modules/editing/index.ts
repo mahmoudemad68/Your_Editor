@@ -17,4 +17,7 @@ export * from "./range-removal.js";
 export * from "./range-removal-command.js";
 export * from "./audio-mix.js";
 export * from "./music-selection.js";
+export * from "./broll.js";
+export * from "./broll-faces.js";
+export * from "./broll-placement.js";
 export * from "./timeline-diff.js";

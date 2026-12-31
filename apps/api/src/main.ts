@@ -42,6 +42,7 @@ import {
 import { NodeMediaAssetIdGenerator } from "./infrastructure/node-media-asset-id-generator.js";
 import { NodeProjectIdGenerator } from "./infrastructure/node-project-id-generator.js";
 import { PostgresMediaAssetRepository } from "./infrastructure/postgres-media-repository.js";
+import { PostgresCreditedFootage } from "./infrastructure/postgres-credited-footage.js";
 import { PostgresDerivedAssetReader } from "./infrastructure/postgres-derived-asset-reader.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { PostgresRenderTraces } from "./infrastructure/postgres-render-traces.js";
@@ -201,6 +202,7 @@ export async function bootstrap(): Promise<void> {
     ids: new NodeProjectIdGenerator(),
     media,
     derivedAssets: new PostgresDerivedAssetReader(pool),
+    creditedFootage: new PostgresCreditedFootage(pool),
     objects,
     mediaIds: new NodeMediaAssetIdGenerator(),
     presignTtlSeconds: config.objectStorage.presignTtlSeconds,

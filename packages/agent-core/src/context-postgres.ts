@@ -17,6 +17,7 @@ import {
   PostgresToolAuthority,
   ToolError,
   audioToolManifests,
+  brollToolManifest,
   captionToolManifests,
   editingToolManifests,
   fontRoleToolManifest,
@@ -48,6 +49,7 @@ const timelineManifests = new Map(
     reframeToolManifest(),
     fontRoleToolManifest(),
     selectMusicToolManifest(),
+    brollToolManifest(),
   ]
     .filter((m) =>
       [
@@ -60,6 +62,7 @@ const timelineManifests = new Map(
         "editing.update-caption-style@1.0.0",
         "editing.mix-audio@2.0.0",
         "editing.select-music@1.0.0",
+        "editing.insert-broll@1.0.0",
         "editing.set-font-role@1.0.0",
       ].includes(`${m.name}@${m.version}`),
     )
