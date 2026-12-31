@@ -22,7 +22,7 @@ Code: `packages/domain/src/creative-memory.ts`. Every field is optional. An unkn
 | `musicGainDb`     | -60 to 12, as in the [audio mix](audio-mix.md)                                                                                          |
 | `userPreferences` | One line of text, at most 500 characters, without control characters and [hidden characters](#hidden-characters)                        |
 
-`editingStyle`, `pacing`, `transitionStyle` and `colors` are only advice for a planner: no tool takes them, so nothing compares a call with them.
+`editingStyle`, `pacing` and `colors` are only advice for a planner: no tool takes them, so nothing compares a call with them. A call of `editing.add-transition` is compared with `transitionStyle`: a crossfade counts as `dissolve`, and every other [transition](transitions.md) differs from both values.
 
 ### Hidden characters
 

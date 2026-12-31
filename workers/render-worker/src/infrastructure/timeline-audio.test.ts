@@ -167,3 +167,118 @@ test("properties: neighbouring parts share a sample position or ramp, at any rat
     }
   assert.equal(continuous, 6 * 12 * 2);
 });
+
+/** Puts a transition on the join after each of these clips. */
+const joined =
+  (sound: "crossfade" | "dip", durationUs: string, ...after: number[]) =>
+  (p: Input) => {
+    const track = p.props.timeline.tracks[0]!;
+    track.transitions = after.map((i) => ({
+      id: uuid(2000 + i),
+      fromClipId: track.clips[i]!.id,
+      toClipId: track.clips[i + 1]!.id,
+      kind: "component" as const,
+      durationUs,
+      component: { name: "crossfade", version: "1.0.0", props: {} },
+      sound,
+    }));
+  };
+const edges = (parts: ReturnType<typeof timelineAudio>["parts"]) =>
+  parts.map((p) => [p.rampIn, p.fadeIn, p.rampOut, p.fadeOut]);
+const APART = [
+  [0, 0, 1000],
+  [1000, 5000, 1000],
+  [2000, 9000, 1000],
+] as const;
+
+test("US-403: a crossfade blends both clips around the cut, for at most 100 ms on each side", () => {
+  for (const [durationUs, side] of [
+    ["500000", 4800],
+    ["150000", 3600],
+  ] as const) {
+    const blend = (cut: number) => ({ start: cut - side, end: cut + side }),
+      { samples, parts } = timelineAudio(
+        plan(APART, joined("crossfade", durationUs, 0, 1)),
+        audible,
+      );
+    assert.deepEqual(edges(parts), [
+      [false, undefined, false, blend(48000)],
+      [false, blend(48000), false, blend(96000)],
+      [false, blend(96000), false, undefined],
+    ]);
+    // Nothing else changes: the clips keep their places and their own sound.
+    const plain = timelineAudio(plan(APART), audible);
+    assert.equal(samples, plain.samples);
+    assert.deepEqual(
+      parts.map(({ rampIn: _in, rampOut: _out, fadeIn: _fadeIn, fadeOut: _fadeOut, ...p }) => p),
+      plain.parts.map(({ rampIn: _in, rampOut: _out, ...p }) => p),
+    );
+  }
+});
+
+test("US-403: a crossfade in one unbroken recording leaves it alone, and a dip does not", () => {
+  const split = [
+    [0, 0, 1000],
+    [1000, 1000, 1000],
+  ] as const;
+  assert.deepEqual(
+    timelineAudio(plan(split, joined("crossfade", "500000", 0)), audible),
+    timelineAudio(plan(split), audible),
+  );
+  assert.deepEqual(edges(timelineAudio(plan(split, joined("dip", "500000", 0)), audible).parts), [
+    [false, undefined, false, { start: 36000, end: 48000 }],
+    [false, { start: 48000, end: 60000 }, false, undefined],
+  ]);
+});
+
+test("US-403: a clip next to one without sound fades in its own half", () => {
+  const change = (p: Input) => {
+    joined("crossfade", "500000", 0, 1)(p);
+    const { timeline } = p.props;
+    timeline.sources.push({ ...timeline.sources[0]!, id: uuid(9) });
+    timeline.tracks[0]!.clips[1]!.sourceId = uuid(9);
+  };
+  assert.deepEqual(edges(timelineAudio(plan(APART, change), audible).parts), [
+    [false, undefined, false, { start: 36000, end: 48000 }],
+    [false, { start: 96000, end: 108000 }, false, undefined],
+  ]);
+});
+
+test("US-403 properties: the fades of a cut between two frames meet, inside the reach of both parts", () => {
+  for (const [numerator, denominator] of [
+    ["25", "1"],
+    ["30000", "1001"],
+    ["19", "1"],
+    ["60", "1"],
+  ] as const)
+    for (let first = 413; first < 900; first += 61)
+      for (const sound of ["crossfade", "dip"] as const) {
+        const spans = [
+            [0, 0, first],
+            [first, first + 1000, 407],
+            [first + 407, first + 3000, 450],
+          ] as const,
+          { samples, parts } = timelineAudio(
+            plan(spans, (p) => {
+              p.props.timeline.composition.frameRate = { numerator, denominator };
+              // The longest that each of the three clips allows.
+              joined(sound, "203500", 0, 1)(p);
+            }),
+            audible,
+          );
+        for (const [i, right] of parts.entries()) {
+          const left = parts[i - 1];
+          if (!left) continue;
+          const [out, back] = [left.fadeOut!, right.fadeIn!],
+            end = left.outputStart + left.samples;
+          assert.deepEqual([left.rampOut, right.rampIn], [false, false]);
+          assert.ok(out.end >= end && out.end <= Math.min(samples, end + left.samples));
+          assert.ok(back.start >= Math.max(0, right.outputStart - right.samples));
+          assert.ok(back.start <= right.outputStart && back.end > right.outputStart);
+          if (sound === "crossfade") assert.deepEqual(out, back);
+          else assert.deepEqual([out.end, back.start], [end, right.outputStart]);
+          // A part has all of its own level somewhere between its two fades.
+          if (left.fadeIn) assert.ok(left.fadeIn.end <= out.start);
+        }
+      }
+});

@@ -1,8 +1,8 @@
 # Components
 
-US-401. A component is a picture that code draws on the timeline: a title, a colored area, a progress bar. This page is the contract for the author of one. The code is in [`packages/components`](../../packages/components).
+US-401. A component is a picture that code draws on the timeline: a title, a colored area, a progress bar, or a [transition](transitions.md) between two clips. This page is the contract for the author of one. The code is in [`packages/components`](../../packages/components).
 
-A new component is one new folder. The list of the tools, the check of the props, the browser preview and the final render take it from there. No other production code changes, and `tests/integration/component-plugin.test.mjs` proves it: it copies the repository, adds only the folder [`meter-v1`](../../tests/fixtures/component-plugin/meter-v1), runs the ordinary builds, and lists, places and renders the component.
+A new component is one new folder. The list of the tools, the check of the props, the browser preview and the final render take it from there. No other production code changes, and `tests/integration/component-plugin.test.mjs` proves it: it copies the repository, adds only the folders [`meter-v1`](../../tests/fixtures/component-plugin/meter-v1) and [`wipe-v1`](../../tests/fixtures/component-plugin/wipe-v1), runs the ordinary builds, and lists, places and renders the component and the transition.
 
 ## Add a component
 
@@ -110,7 +110,7 @@ Invalid props are refused with the JSON pointer of each field, such as `/props/f
 
 The check of the props runs in three places, always with the same schema:
 
-1. `ToolRegistry.validate`, before a call of `editing.add-component` is admitted;
+1. `ToolRegistry.validate`, before a call of `editing.add-component` or `editing.add-transition` is admitted;
 2. the render contract, before Chromium starts;
 3. the browser preview, before it draws.
 
@@ -122,6 +122,7 @@ The component gets [`ComponentFrame`](../../packages/components/src/factory.ts) 
 - Take the size from `width` and `height`. The output can be smaller.
 - Draw every text of the props with `<Text>` and `textStyle`, exactly as given. A changed text, for example in upper case, can need glyphs that nobody planned. Give text of your own as a prop too.
 - Load nothing: no image, video, font or request.
+- A [transition](transitions.md#picture) also gets `from` and `to`, the finished pictures of its two clips. Every other component gets neither.
 
 ESLint refuses the usual mistakes in `src/plugins`: `Date`, `performance`, `Math.random`, timers, `fetch`, media loaders, a dynamic import and raw HTML. `pnpm architecture` lets a plugin import only this package, React, Remotion and Zod. Both read source text and support review. They are not a sandbox.
 
@@ -138,7 +139,7 @@ Only `builtin` with `trusted` runs. It means that the code is in this repository
 
 ## On the timeline
 
-Timeline documents have components since version 1.7.0. An instance has an ID, the name, the version and the props, and a clip on a graphics track shows it. `AddComponent` (edit command 8) adds both. A document that also has [B-roll](broll.md) is 1.8.0 and keeps its components. An instance that no clip shows any more is removed. A document stores no code and no manifest.
+Timeline documents have components since version 1.7.0. An instance has an ID, the name, the version and the props, and a clip on a graphics track shows it. `AddComponent` (edit command 8) adds both. A document that also has [B-roll](broll.md) is 1.8.0 and keeps its components. An instance that no clip shows any more is removed. A component of the category `transition` is no instance: the [transition](transitions.md#on-the-timeline) itself holds it, since version 1.9.0. A graphics clip with a transition, and a transition with another component, fail the render. A document stores no code and no manifest.
 
 The older names `solid-v1` and `title-v1` of the editor presentation draw `solid@1.0.0` and `title@1.0.0`. The [render contract](rendering.md#timeline-composition-and-registered-components) checks their props as it did before the registry, so a title of an older job can hold characters that `displayText()` refuses in a new one.
 
@@ -148,10 +149,11 @@ The older names `solid-v1` and `title-v1` of the editor presentation draw `solid
 | ---------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `components.list-components@1.0.0` | `project.read`                     | Lists the components of the categories in the call, with their props schema and an example                 |
 | `editing.add-component@1.0.0`      | `project.read`, `timeline.propose` | Checks the component, category, duration, ratio, props and frames, and proposes one `AddComponent` command |
+| `editing.add-transition@1.0.0`     | `project.read`, `timeline.propose` | Checks a [transition](transitions.md#tool) and the cut it is for, and proposes one `AddTransition` command |
 
 An interval has to show at least one frame of the timeline. `add-component` counts the frames with `firstFrameFrom` of the domain, which the render mapping uses too, and refuses an interval without one as `/endUs` with the rule `visible_frame`. A shortest duration in the manifest cannot replace this check, because it does not know the frame rate.
 
-Both are reviewed and registered. No capability grants them and no plan format has a step for them, so no agent run can call them yet. The [security model](../security/agent-security-model.md#components) says what a later story has to add.
+All three are reviewed and registered. No capability grants them and no plan format has a step for them, so no agent run can call them yet. The [security model](../security/agent-security-model.md#components) says what a later story has to add.
 
 ## Limits
 
@@ -159,4 +161,4 @@ Both are reviewed and registered. No capability grants them and no plan format h
 - Duration, aspect ratio and visible frames are checked when the component is added. A later trim, split or change of the ratio does not check them again. The render refuses a clip that has become shorter than a frame, like every other clip.
 - A font that the project chose for the role `titles` wins over `requiredFonts`.
 - The [style memory](creative-memory.md) does not compare the colors of a component.
-- The worker admits 128 components in one render.
+- The worker admits 128 components in one render. Each transition is one of them.

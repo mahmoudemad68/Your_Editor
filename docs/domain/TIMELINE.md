@@ -39,7 +39,9 @@ has zero duration; a dissolve has a positive bounded duration and links adjacent
 visual clips. Each ordered (fromClipId, toClipId) join has at most one transition, regardless
 of transition ID or kind. This semantic invariant lives in Track construction and is enforced
 by restore/project parsing; JSON Schema validates the transition structure. It describes the join without allowing overlapping source placements. Commands
-must preserve a valid join or reject atomically. Actual transition rendering is outside scope.
+must preserve a valid join or reject atomically. A transition of the kind `component` names a
+transition plugin. It lies half on each side of the join and lasts at most half of the shorter clip:
+see [Transitions](../contracts/transitions.md).
 
 Composition dimensions are bounded positive integers; FPS is a positive rational at most 60
 (SRS section 6). Frame conversion derives every position from its absolute integer frame index.

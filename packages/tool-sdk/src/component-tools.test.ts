@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AddComponent, Timeline, applyCommand, applyInverse } from "@editagent/domain";
+import {
+  AddComponent,
+  AddTransition,
+  Clip,
+  Timeline,
+  Track,
+  applyCommand,
+  applyInverse,
+} from "@editagent/domain";
 import { registerComponentTools } from "./component-tools.js";
 import { ToolExecutor, type ToolAuthority, type ToolCall } from "./executor.js";
 import { ToolRegistry } from "./registry.js";
@@ -248,6 +256,130 @@ test("a command that another tool could not have made is refused by its own sche
         schemaVersion: 1,
         kind: "timeline-proposal",
         basisSha256: "a".repeat(64),
+        commands: [command],
+      }),
+    refused("invalid_output"),
+  );
+});
+
+/** Clips of these lengths, one after another. Clip n has the ID n + 10. */
+function joined(
+  lengths: readonly bigint[] = [2000000n, 1000000n, 2000000n],
+  frameRate = { numerator: 30n, denominator: 1n },
+  size = { width: 1920, height: 1080 },
+) {
+  let at = 0n;
+  const clips = lengths.map((length, n) => {
+    const timelineStartUs = at;
+    at += length;
+    return new Clip(id(10 + n), id(5), 0n, length, { sourceId: id(4), timelineStartUs });
+  });
+  const timeline = new Timeline(ids.timeline, ids.project, "0", {
+    composition: { ...size, frameRate, durationUs: at },
+    sources: [{ id: id(4), kind: "video", durationUs: "10000000" }],
+    tracks: [new Track(id(5), ids.timeline, "video", clips)],
+  });
+  const authority: ToolAuthority = {
+    authorize: async () => undefined,
+    timeline: async () => timeline,
+  };
+  const registry = registerComponentTools(new ToolRegistry(), authority, componentCatalog),
+    audit = new MemoryAudit(),
+    executor = new ToolExecutor(registry, authority, audit);
+  return { timeline, registry, audit, run: (call: ToolCall) => executor.execute(call) };
+}
+const transition = (change: object = {}): ToolCall => ({
+  ...add(),
+  name: "editing.add-transition",
+  input: {
+    ...{ fromClipId: id(10), toClipId: id(11), name: "wipe", version: "1.0.0" },
+    ...{ durationUs: "500000", sound: "dip", props: { text: "Hello" } },
+    ...change,
+  },
+});
+
+test("US-403 AC2: proposes one undoable transition that records its type and its length", async () => {
+  const { timeline, run } = joined(),
+    { commands } = await run(transition()),
+    applied = applyCommand(timeline, commands[0]);
+  assert.equal(commands.length, 1);
+  const [recorded] = applied.timeline.toSnapshot().tracks[0]!.transitions;
+  const { id: _id, ...rest } = recorded!;
+  assert.deepEqual(rest, {
+    ...{ fromClipId: id(10), toClipId: id(11), kind: "component", durationUs: "500000" },
+    component: { name: "wipe", version: "1.0.0", props: { text: "Hello" } },
+    sound: "dip",
+  });
+  assert.deepEqual(
+    applyInverse(applied.timeline, applied.inverse).toSnapshot(),
+    timeline.toSnapshot(),
+  );
+});
+
+test("US-403 AC1: a transition is refused where the two clips have no room for it", async () => {
+  // The longest that the clip of one second allows, and one microsecond more.
+  await joined().run(transition());
+  const refusal = async (s: ReturnType<typeof joined>, change: object, expected: string) => {
+    await assert.rejects(s.run(transition(change)), refused("invalid_input", new RegExp(expected)));
+  };
+  await refusal(joined(), { durationUs: "500001" }, '"/durationUs","rule":"clip_length"');
+  // The limits of the manifest are checked before the call is admitted.
+  for (const durationUs of ["99999", "2000001"]) {
+    const s = joined([9000000n, 9000000n]);
+    await refusal(s, { durationUs }, '"/durationUs","rule":"duration"');
+    assert.equal(s.audit.started.size, 0);
+  }
+  await refusal(joined(), { toClipId: id(12) }, '"/toClipId","rule":"adjacent"');
+  await refusal(
+    joined(),
+    { fromClipId: id(11), toClipId: id(10) },
+    '"/toClipId","rule":"adjacent"',
+  );
+  await refusal(joined(), { fromClipId: id(99) }, '"/fromClipId","rule":"clip"');
+  await refusal(joined(), { toClipId: id(99) }, '"/toClipId","rule":"clip"');
+  // A tenth of a second between two frames of a slow composition.
+  await refusal(
+    joined([1500000n, 1500000n], { numerator: 1n, denominator: 1n }),
+    { durationUs: "100000" },
+    '"/durationUs","rule":"visible_frame"',
+  );
+  await assert.rejects(
+    joined(undefined, undefined, { width: 1440, height: 1080 }).run(transition()),
+    refused("component_aspect_unsupported"),
+  );
+});
+
+test("US-403: a transition takes only a component of its category, with props that it accepts", async () => {
+  for (const [change, field] of [
+    [{ name: "note" }, "/name"],
+    [{ version: "2.0.0" }, "/version"],
+    [{ props: {} }, "/props/text"],
+    [{ sound: "mute" }, "/sound"],
+  ] as const) {
+    const s = joined();
+    await assert.rejects(
+      s.run(transition(change)),
+      refused("invalid_input", new RegExp(`"field":"${field}"`)),
+    );
+    assert.equal(s.audit.started.size, 0);
+  }
+  // And no transition gets a place of its own.
+  for (const change of [{ name: "wipe" }, { name: "wipe", category: "transition" }])
+    await assert.rejects(setup().add(100, change), refused("invalid_input"));
+  // A command of another tool is refused by its own schema.
+  const { registry } = joined(),
+    command = AddTransition(id(100), ids.timeline, {
+      transition: {
+        ...{ id: id(1), fromClipId: id(10), toClipId: id(11), kind: "component" },
+        durationUs: "500000",
+        component: { name: "elsewhere", version: "1.0.0", props: {} },
+        sound: "dip",
+      },
+    });
+  assert.throws(
+    () =>
+      registry.validate(registry.lookup("editing.add-transition", "1.0.0"), "output", {
+        ...{ schemaVersion: 1, kind: "timeline-proposal", basisSha256: "a".repeat(64) },
         commands: [command],
       }),
     refused("invalid_output"),

@@ -238,4 +238,21 @@ test("US-409: every tool that states a style is compared with the memory", () =>
   // Nothing is remembered for this role.
   assert.deepEqual(fields("editing.set-font-role", { role: "keywords", fontId: "inter" }), []);
   assert.deepEqual(fields("editing.trim-video", { clipId: clip }), []);
+  // The memory knows cuts and dissolves. Every other transition differs from both.
+  for (const [transitionStyle, name, warned] of [
+    ["dissolve", "crossfade", false],
+    ["cut", "crossfade", true],
+    ["dissolve", "slide", true],
+    ["cut", "slide", true],
+  ] as const)
+    assert.equal(
+      memoryDeviations(
+        creativeMemory({ schemaVersion: "1.0.0", transitionStyle }),
+        "editing.add-transition",
+        { name },
+      ).length,
+      warned ? 1 : 0,
+      `${name} after ${transitionStyle}`,
+    );
+  assert.deepEqual(fields("editing.add-transition", { name: "slide" }), []);
 });

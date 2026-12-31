@@ -1,5 +1,6 @@
 /** The component package of `tests/integration/component-plugin.test.mjs`. The test copies this
- * folder into `packages/components/src/plugins` of a copy of the repository and changes nothing else. */
+ * folder and `wipe-v1` into `packages/components/src/plugins` of a copy of the repository and changes
+ * nothing else. */
 import { z } from "zod";
 import { defineComponent } from "../../manifest.js";
 import { color, displayText } from "../../props.js";

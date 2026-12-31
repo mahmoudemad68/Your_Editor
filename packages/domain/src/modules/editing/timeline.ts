@@ -42,7 +42,15 @@ import {
   MAX_TIMELINE_COMPONENTS,
   restoreComponentInstance,
   type ComponentInstanceV1,
+  type ComponentReferenceV1,
 } from "./component-instance.js";
+import {
+  MAX_TIMELINE_TRANSITIONS,
+  maximumTransitionUs,
+  restoreTransitionComponent,
+  transitionSound,
+  type TransitionSound,
+} from "./transition.js";
 
 export const trackKinds = Object.freeze([
   "video",
@@ -80,13 +88,16 @@ type EffectParameters =
   | { kind: "reframe"; value: ReframeV1 }
   /** Zoom or punch-in (US-311). Needs project, log and history version 1.6.0. */
   | { kind: "zoom"; value: ZoomV1 };
-export interface TransitionSnapshot {
+export type TransitionSnapshot = {
   id: string;
   fromClipId: string;
   toClipId: string;
-  kind: "cut" | "dissolve";
   durationUs: string;
-}
+} & (
+  | { kind: "cut" | "dissolve" }
+  /** A transition plugin (US-403). Needs document version 1.9.0. */
+  | { kind: "component"; component: ComponentReferenceV1; sound: TransitionSound }
+);
 export interface ClipSnapshot {
   id: string;
   trackId: string;
@@ -388,14 +399,17 @@ export class Transition {
   readonly id: UuidV7;
   readonly fromClipId: ClipId;
   readonly toClipId: ClipId;
-  readonly kind: "cut" | "dissolve";
+  readonly kind: TransitionSnapshot["kind"];
   readonly durationUs: Microseconds;
+  /** What a transition plugin draws and does to the sound. Null for the other kinds. */
+  readonly plugin: Readonly<{ component: ComponentReferenceV1; sound: TransitionSound }> | null;
   constructor(
     id: string,
     from: string,
     to: string,
-    kind: "cut" | "dissolve",
+    kind: TransitionSnapshot["kind"],
     duration: bigint | string,
+    plugin: Transition["plugin"] = null,
   ) {
     this.id = uuidV7(id);
     this.fromClipId = clipId(from);
@@ -403,11 +417,18 @@ export class Transition {
     this.durationUs = microseconds(duration);
     if (
       this.fromClipId === this.toClipId ||
-      !["cut", "dissolve"].includes(kind) ||
-      (kind === "cut" ? this.durationUs !== 0n : this.durationUs === 0n)
+      !["cut", "dissolve", "component"].includes(kind) ||
+      (kind === "cut" ? this.durationUs !== 0n : this.durationUs === 0n) ||
+      (kind === "component") !== (plugin !== null)
     )
       throw new DomainError("Invalid transition kind, pair or duration.");
     this.kind = kind;
+    this.plugin =
+      plugin &&
+      freeze({
+        component: restoreTransitionComponent(plugin.component),
+        sound: transitionSound(plugin.sound),
+      });
     Object.freeze(this);
   }
   toSnapshot(): TransitionSnapshot {
@@ -417,16 +438,22 @@ export class Transition {
       toClipId: this.toClipId,
       kind: this.kind,
       durationUs: String(this.durationUs),
-    };
+      ...structuredClone(this.plugin),
+    } as TransitionSnapshot;
   }
   static restore(value: unknown): Transition {
-    const d = object(value, ["id", "fromClipId", "toClipId", "kind", "durationUs"]);
+    const common = ["id", "fromClipId", "toClipId", "kind", "durationUs"],
+      isPlugin = (value as { kind?: unknown } | null)?.kind === "component",
+      d = object(value, isPlugin ? [...common, "component", "sound"] : common);
     return new Transition(
       text(d.id),
       text(d.fromClipId),
       text(d.toClipId),
-      d.kind as "cut" | "dissolve",
+      d.kind as TransitionSnapshot["kind"],
       d.durationUs as string,
+      isPlugin
+        ? { component: d.component as ComponentReferenceV1, sound: d.sound as TransitionSound }
+        : null,
     );
   }
 }
@@ -477,6 +504,9 @@ export class Track {
           this.clips[from]!.timelineEndUs !== to.timelineStartUs ||
           transition.durationUs > this.clips[from]!.durationUs ||
           transition.durationUs > to.durationUs ||
+          (transition.plugin &&
+            transition.durationUs >
+              maximumTransitionUs(this.clips[from]!.durationUs, to.durationUs)) ||
           !["video", "overlay"].includes(this.kind)
         )
           throw new DomainError(
@@ -521,6 +551,8 @@ export class Track {
 }
 const zoomCount = (tracks: readonly Track[]) =>
   tracks.flatMap((t) => t.clips.flatMap((c) => c.effects.filter((e) => e.zoom))).length;
+const pluginCount = (tracks: readonly Track[]) =>
+  tracks.flatMap((t) => t.transitions.filter((transition) => transition.plugin)).length;
 export interface TimelineOptions {
   captionsV1?: readonly CaptionTrackV1[];
   audioMixV1?: AudioMixV1;
@@ -627,6 +659,8 @@ export class Timeline {
       throw new DomainError("Reframe paths exceed their bound or differ from the composition.");
     if (zoomCount(this.tracks) > MAX_TIMELINE_ZOOMS)
       throw new DomainError("Zooms exceed their explicit bound.");
+    if (pluginCount(this.tracks) > MAX_TIMELINE_TRANSITIONS)
+      throw new DomainError("Transitions exceed their explicit bound.");
     const ids: string[] = [this.id];
     for (const track of this.tracks) {
       ids.push(track.id);
@@ -782,7 +816,7 @@ export class Timeline {
  * histories with range removals (US-309): a project keeps the result, not the command.
  */
 export type TimelineDocumentVersion =
-  1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0" | "1.7.0" | "1.8.0";
+  1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0" | "1.7.0" | "1.8.0" | "1.9.0";
 /** Oldest first. Only the order counts, so numbers may be missing. */
 const documentVersions: readonly unknown[] = [
   1,
@@ -794,12 +828,14 @@ const documentVersions: readonly unknown[] = [
   "1.6.0",
   "1.7.0",
   "1.8.0",
+  "1.9.0",
 ];
 /** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing,
  * 1.4.0 for an audio mix, 1.5.0 for font roles, 1.6.0 for a zoom, 1.7.0 for a component with its
- * props, 1.8.0 for B-roll. A newer one holds all that an older one does, so the newest feature
- * decides. */
+ * props, 1.8.0 for B-roll, 1.9.0 for a transition plugin. A newer one holds all that an older one
+ * does, so the newest feature decides. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (pluginCount(timeline.tracks)) return "1.9.0";
   if (timeline.brollV1) return "1.8.0";
   if (timeline.componentsV1.length) return "1.7.0";
   if (zoomCount(timeline.tracks)) return "1.6.0";

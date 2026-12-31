@@ -196,7 +196,11 @@ test("tools are defined and registered only in reviewed files", () => {
     "packages/tool-sdk/src/audio-tools.ts": ["AudioTool"],
     "packages/tool-sdk/src/broll-tool.ts": ["BrollTool"],
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
-    "packages/tool-sdk/src/component-tools.ts": ["AddComponentTool", "ListComponentsTool"],
+    "packages/tool-sdk/src/component-tools.ts": [
+      "AddComponentTool",
+      "AddTransitionTool",
+      "ListComponentsTool",
+    ],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
     "packages/tool-sdk/src/font-tools.ts": ["FontRoleTool"],
     "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],

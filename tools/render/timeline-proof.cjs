@@ -270,6 +270,21 @@ async function main() {
     dissolve.props.timeline.tracks[0].transitions[0].kind = "dissolve";
     dissolve.props.timeline.tracks[0].transitions[0].durationUs = "200000";
     artifacts.push(await render(dissolve, "dissolve"));
+    // US-403: each transition over the 15 frames around the cut from black to white in frame 30.
+    for (const [label, name, sound, props] of [
+      ["crossfade", "crossfade", "crossfade", {}],
+      ["dip-black", "dip", "dip", { color: "black" }],
+      ["dip-white", "dip", "dip", { color: "white" }],
+      ["slide", "slide", "crossfade", { direction: "left" }],
+      ["zoom-through", "zoom-through", "crossfade", {}],
+    ]) {
+      const joined = structuredClone(input);
+      Object.assign(joined.props.timeline.tracks[0].transitions[0], {
+        ...{ kind: "component", durationUs: "500000", sound },
+        component: { name, version: "1.0.0", props },
+      });
+      artifacts.push(await render(joined, "transition-" + label));
+    }
     const audio = structuredClone(input),
       audioTrack = newId();
     audio.props.timeline.tracks[0].clips.forEach((c) => {

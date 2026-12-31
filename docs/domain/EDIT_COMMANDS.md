@@ -35,7 +35,9 @@ spanning both boundaries becomes two adjacent clips with a source gap equal to t
 content. Every such split requires an explicit fragment ID and copied effect IDs. Caption and
 graphics intrinsic durations trim/split with the same placements. Transitions at a removed
 join or with a deleted endpoint disappear; other joins are remapped to surviving endpoints.
-If a retained transition no longer fits its clips, the whole edit rejects. No automatic
+If a retained dissolve no longer fits its clips, the whole edit rejects. A
+[transition plugin](../contracts/transitions.md) (`AddTransition`, command 10) is removed instead,
+after every command. No automatic
 transition duration change or source retiming occurs. Deletion touching composition start,
 end or the entire composition is supported. Unused fragment identities reject.
 

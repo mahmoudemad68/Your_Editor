@@ -16,6 +16,7 @@ export type ToolCategory =
   | "framing"
   | "speed"
   | "motion_graphics"
+  | "transition"
   | "b_roll"
   // Style decisions that a project remembers (US-409). Its fields have the levels of `MEMORY_FIELDS`.
   | "memory"
@@ -41,7 +42,7 @@ const balanced: CreativityPolicy = {
   assetSources: [...conservative.assetSources, "library_image", "library_b_roll"],
 };
 const creative: CreativityPolicy = {
-  tools: [...balanced.tools, "speed"],
+  tools: [...balanced.tools, "speed", "transition"],
   components: [...balanced.components, "title", "transition", "layout", "background"],
   assetSources: [...balanced.assetSources, "library_sound_effect"],
 };
@@ -75,6 +76,8 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   // Their arguments name component categories, and those have levels of their own.
   ["components.list-components", "motion_graphics"],
   ["editing.add-component", "motion_graphics"],
+  // The same level as the component category `transition`, which every call of it takes.
+  ["editing.add-transition", "transition"],
   ["editing.insert-broll", "b_roll"],
   ["memory.record-style", "memory"],
   ["assets.search-assets", "search"],

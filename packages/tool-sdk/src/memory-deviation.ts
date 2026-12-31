@@ -29,7 +29,7 @@ const caption = (input: unknown): CreativeMemoryChange => ({
   captionStyle: captionLook((input as { style: CaptionLook }).style),
 });
 /** The style that a schema-valid input states. A tool that is not here states none: no tool takes an
- * editing style, a pacing, a transition or a palette yet. */
+ * editing style, a pacing or a palette yet. */
 const STATED: ReadonlyMap<string, (input: unknown) => CreativeMemoryChange> = new Map([
   ["editing.add-caption", caption],
   ["editing.update-caption-style", caption],
@@ -40,6 +40,15 @@ const STATED: ReadonlyMap<string, (input: unknown) => CreativeMemoryChange> = ne
   [
     "editing.reframe-video",
     (input) => ({ aspectRatio: (input as { aspectRatio: ReframeAspect }).aspectRatio }),
+  ],
+  [
+    "editing.add-transition",
+    (input) => {
+      const { name } = input as { name: string };
+      // The memory calls a crossfade a dissolve. It has no name for the other transitions, and each
+      // of them is another style than both that it knows.
+      return { transitionStyle: (name === "crossfade" ? "dissolve" : name) as "dissolve" };
+    },
   ],
   [
     "editing.set-font-role",

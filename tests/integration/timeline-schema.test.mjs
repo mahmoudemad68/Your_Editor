@@ -23,6 +23,7 @@ import {
   planReframe,
   AddComponent,
   AddBroll,
+  AddTransition,
   placeBroll,
   AddZoom,
   planZoom,
@@ -61,6 +62,20 @@ function captionCommand(t) {
       style: DEFAULT_CAPTION_STYLE,
       rules,
       blocks: segmentCaptionWords(words, "8000000", rules),
+    },
+  });
+}
+/** A slide of half a second over the join of two clips. */
+function transitionCommand(commandId, timelineId, fromClipId, toClipId) {
+  return AddTransition(commandId, timelineId, {
+    transition: {
+      id: id(90),
+      fromClipId,
+      toClipId,
+      kind: "component",
+      durationUs: "500000",
+      component: { name: "slide", version: "1.0.0", props: { direction: "left" } },
+      sound: "crossfade",
     },
   });
 }
@@ -642,6 +657,121 @@ test("US-401 component documents validate as 1.7.0 and are rejected by every old
     assert.throws(() => parseCommand(c), mutate.toString());
   }
 });
+test("US-403 transition documents validate as 1.9.0, alone and with everything else, and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
+    );
+  const olderCommands = ["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8", "-v9"].map(
+      (v) => `edit-command${v}`,
+    ),
+    projects = ["1", "3", "4", "5", "6", "7", "8"],
+    histories = ["1", "2", "3", "4", "5", "6", "7", "8"];
+  const schemas = Object.fromEntries(
+    [
+      "project",
+      ...[...projects, "9"].map((v) => `project-v1_${v}`),
+      ...[...histories, "9"].map((v) => `edit-history-v1_${v}`),
+      ...[...olderCommands, "edit-command-v10", "component-instance-v1"],
+      ...["reframe-v1", "zoom-v1", "audio-mix-v1"],
+    ].map((name) => [name, load(name)]),
+  );
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema(
+    Object.values(schemas),
+  );
+  const accepts = (name, value) => ajv.validate(schemas[name].$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText()),
+    json = (timeline) => JSON.parse(serializeProject(project, timeline));
+  const project = Project.create(projectId(id(1)), "Transition project", userId(id(2)), 0n);
+  const clip = (n, inPoint, timelineStartUs) =>
+    new Clip(id(n), id(5), inPoint, inPoint + 2000000n, { sourceId: id(4), timelineStartUs });
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1080, height: 1920, frameRate: frameRate(25n, 1n), durationUs: 6000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [
+        clip(6, 0n, 0n),
+        clip(7, 3000000n, 2000000n),
+        clip(8, 6000000n, 4000000n),
+      ]),
+    ],
+  });
+  const command = transitionCommand(id(10), t.id, id(6), id(7));
+  valid("edit-command-v10", command);
+  for (const older of olderCommands) assert.equal(accepts(older, command), false, older);
+  const bus = new CommandBus(t);
+  bus.apply(command);
+  const document = json(bus.timeline);
+  assert.equal(document.schemaVersion, "1.9.0");
+  assert.deepEqual(document.timeline.tracks[0].transitions, [command.payload.transition]);
+  valid("project-v1_9", document);
+  assert.deepEqual(deserializeProject(document).timeline, bus.timeline);
+  assert.equal(accepts("project", { ...document, schemaVersion: 1 }), false);
+  for (const v of projects)
+    assert.equal(accepts(`project-v1_${v}`, { ...document, schemaVersion: `1.${v}.0` }), false, v);
+  // A timeline with only an older transition has exactly one representation, the older one.
+  const older = json(t);
+  older.timeline.tracks[0].transitions = [
+    { id: id(11), fromClipId: id(7), toClipId: id(8), kind: "dissolve", durationUs: "500000" },
+  ];
+  assert.equal(older.schemaVersion, 1);
+  valid("project", older);
+  assert.equal(accepts("project-v1_9", { ...older, schemaVersion: "1.9.0" }), false);
+  // An older document loads, takes a transition, and keeps the one that it has.
+  const later = new CommandBus(deserializeProject(older).timeline);
+  later.apply(command);
+  valid("project-v1_9", json(later.timeline));
+  assert.deepEqual(
+    json(later.timeline)
+      .timeline.tracks[0].transitions.map((each) => each.kind)
+      .sort(),
+    ["component", "dissolve"],
+  );
+  for (const each of [
+    JSON.parse(bus.serializeHistory()),
+    JSON.parse(later.serializeHistory()),
+    later.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    assert.equal(each.schemaVersion, "1.9.0");
+    valid("edit-history-v1_9", each);
+    for (const v of histories)
+      assert.equal(
+        accepts(`edit-history-v1_${v}`, { ...each, schemaVersion: `1.${v}.0` }),
+        false,
+        v,
+      );
+  }
+  later.undo();
+  assert.deepEqual(json(later.timeline), older);
+  for (const mutate of [
+    (p) => (p.extra = 1),
+    (p) => delete p.sound,
+    (p) => delete p.component,
+    (p) => (p.sound = "silence"),
+    (p) => (p.kind = "dissolve"),
+    (p) => (p.durationUs = "0"),
+    (p) => (p.durationUs = 500000),
+    (p) => (p.fromClipId = p.fromClipId.toUpperCase()),
+    (p) => (p.component.id = id(12)),
+    (p) => (p.component.name = "../slide"),
+    (p) => (p.component.name = "slide\n"),
+    (p) => (p.component.version = "latest"),
+    (p) => (p.component.version = "1.0.0\n"),
+    (p) => (p.component.props = [1]),
+    (p) => (p.component.props.onLoad = null),
+    (p) => (p.component.props["bad name"] = 1),
+  ]) {
+    const changed = structuredClone(command);
+    mutate(changed.payload.transition);
+    assert.equal(accepts("edit-command-v10", changed), false, mutate.toString());
+    assert.throws(() => parseCommand(changed), mutate.toString());
+    const stored = structuredClone(document);
+    mutate(stored.timeline.tracks[0].transitions[0]);
+    assert.equal(accepts("project-v1_9", stored), false, mutate.toString());
+    assert.throws(() => deserializeProject(stored), mutate.toString());
+  }
+});
 test("US-413 B-roll documents validate as 1.8.0, with and without a component, and are rejected by every older schema", () => {
   const load = (name) =>
     JSON.parse(
@@ -986,20 +1116,20 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     valid("edit-history-v1_5", JSON.parse(later.serializeHistory()));
   }
 });
-test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits validates with a cut, a component and B-roll, with undo", () => {
+test("US-311 with US-314, US-401, US-403, US-407 and US-413: every order of five edits validates with a cut, a component, B-roll and a transition, with undo", () => {
   const load = (name) =>
     JSON.parse(
       readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
     );
   const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema(
     [
-      ...["", "-v1_1", "-v1_3", "-v1_4", "-v1_5", "-v1_6", "-v1_7", "-v1_8"].map(
+      ...["", "-v1_1", "-v1_3", "-v1_4", "-v1_5", "-v1_6", "-v1_7", "-v1_8", "-v1_9"].map(
         (v) => `project${v}`,
       ),
-      ...["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8", "-v9"].map(
+      ...["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8", "-v9", "-v10"].map(
         (v) => `edit-command${v}`,
       ),
-      ...["1", "2", "3", "4", "5", "6", "7", "8"].map((v) => `edit-history-v1_${v}`),
+      ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((v) => `edit-history-v1_${v}`),
       ...["reframe-v1", "zoom-v1", "audio-mix-v1", "component-instance-v1"],
     ].map(load),
   );
@@ -1016,7 +1146,11 @@ test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits v
     composition: { width: 1920, height: 1080, frameRate: rate, durationUs: 8000000n },
     sources: [{ id: id(4), kind: "video", durationUs: "8000000" }],
     tracks: [
-      new Track(id(5), T, "video", [new Clip(id(6), id(5), 0n, 8000000n, { sourceId: id(4) })]),
+      // One source over two clips that touch, so that the join can take a transition.
+      new Track(id(5), T, "video", [
+        new Clip(id(6), id(5), 0n, 5000000n, { sourceId: id(4) }),
+        new Clip(id(9), id(5), 5000000n, 8000000n, { sourceId: id(4), timelineStartUs: 5000000n }),
+      ]),
     ],
   });
   const pictures = (t) => t.tracks.find((track) => track.kind === "video").clips;
@@ -1147,6 +1281,7 @@ test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits v
           ],
         }),
     ],
+    transition: ["1.9.0", () => transitionCommand(fresh(), T, id(6), id(9))],
   };
   const orders = (names) =>
     names.length < 2
@@ -1154,18 +1289,19 @@ test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits v
       : names.flatMap((name, i) =>
           orders(names.filter((_, other) => other !== i)).map((rest) => [name, ...rest]),
         );
-  const versions = [1, "1.1.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"],
+  const versions = [1, "1.1.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0"],
     newest = (list) => versions[Math.max(...list.map((v) => versions.indexOf(v)))],
     text = (timeline) => serializeProject(project, timeline);
   let checked = 0;
-  const { cut, component, broll, ...others } = edits;
-  assert.ok(cut && component && broll);
+  const { cut, component, broll, transition, ...others } = edits;
+  assert.ok(cut && component && broll && transition);
   for (const [i, uncut] of orders(Object.keys(others)).entries()) {
-    // The cut, the component and the B-roll take every place in turn. All orders would take minutes.
+    // The cut, the component, the B-roll and the transition take every place in turn. All orders would take minutes.
     const order = uncut
       .toSpliced(i % 6, 0, "cut")
       .toSpliced(i % 7, 0, "component")
-      .toSpliced(i % 8, 0, "broll");
+      .toSpliced(i % 8, 0, "broll")
+      .toSpliced(i % 9, 0, "transition");
     next = 100;
     let bus = new CommandBus(empty);
     const states = [text(empty)],
@@ -1196,11 +1332,11 @@ test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits v
     }
     assert.deepEqual(JSON.parse(states.at(-1)).timeline.fontRolesV1, { captions: id(40) });
     const complete = JSON.parse(bus.serializeHistory());
-    assert.equal(complete.schemaVersion, "1.8.0");
+    assert.equal(complete.schemaVersion, "1.9.0");
     assert.deepEqual(replay(empty, bus.commandLog()).toSnapshot(), bus.timeline.toSnapshot());
     valid("edit-history", complete);
     valid("edit-history", bus.commandLog());
-    assert.equal(accepts("edit-history", complete, "1.7.0"), false);
+    assert.equal(accepts("edit-history", complete, "1.8.0"), false);
     // The history is stored and read before every step of undo and redo.
     const reopen = () => (bus = CommandBus.restoreHistory(bus.serializeHistory()));
     for (let i = order.length - 1; i >= 0; i--) {

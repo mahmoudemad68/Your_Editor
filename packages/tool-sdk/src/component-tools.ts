@@ -1,18 +1,25 @@
 /** US-401: `components.list-components` says what the component registry has, and
- * `editing.add-component` proposes one instance of a component on the timeline. */
+ * `editing.add-component` proposes one instance of a component on the timeline. US-403:
+ * `editing.add-transition` proposes one of the registered transitions on the join of two clips. */
 import {
   AddComponent,
+  AddTransition,
   COMPONENT_ASPECT_RATIOS,
   COMPONENT_CATEGORIES,
   COMPONENT_LIMITS,
   DomainError,
+  TRANSITION_SOUNDS,
   applyCommand,
   componentAspectRatio,
   firstFrameFrom,
+  maximumTransitionUs,
+  transitionWindow,
   type ComponentCategory,
   type ComponentInstanceV1,
   type ComponentManifestV1,
+  type EditCommand,
   type Timeline,
+  type TransitionSound,
 } from "@editagent/domain";
 import { fragmentId } from "./editing-tools.js";
 import { withAbort, type ToolAuthority } from "./executor.js";
@@ -34,6 +41,10 @@ export const LIST_COMPONENTS_TOOL = Object.freeze({
 });
 export const ADD_COMPONENT_TOOL = Object.freeze({
   name: "editing.add-component",
+  version: "1.0.0",
+});
+export const ADD_TRANSITION_TOOL = Object.freeze({
+  name: "editing.add-transition",
   version: "1.0.0",
 });
 /** The most components that a list can hold. */
@@ -86,7 +97,7 @@ export function listComponentsToolManifest(): ToolManifest {
     id: "018fe277-6ec0-7000-8000-218222000700",
     ...LIST_COMPONENTS_TOOL,
     description:
-      "List the visual components of some categories, with the JSON Schema of their props. editing.add-component places one. Durations are in microseconds.",
+      "List the visual components of some categories, with the JSON Schema of their props. editing.add-component places one, and editing.add-transition one of the category transition. Durations are in microseconds.",
     inputSchema: object({
       categories: {
         ...list(oneOf(COMPONENT_CATEGORIES), COMPONENT_CATEGORIES.length, 1),
@@ -120,10 +131,14 @@ export function listComponentsToolManifest(): ToolManifest {
     validationRules: [],
   };
 }
+/** A transition draws two clips, so it needs a join of them and no place of its own. */
+const isTransition = ({ category }: ComponentManifestV1) => category === "transition";
+const choices = (components: readonly ComponentManifestV1[]) => ({
+  name: oneOf(components.map((component) => component.name)),
+  version: oneOf(components.map((component) => component.version)),
+});
 export function addComponentToolManifest(catalog: ComponentCatalog): ToolManifest {
-  const components = catalog.list(),
-    name = oneOf(components.map((component) => component.name)),
-    version = oneOf(components.map((component) => component.version));
+  const { name, version } = choices(catalog.list().filter((c) => !isTransition(c)));
   return {
     schemaVersion: 1,
     id: "018fe277-6ec0-7000-8000-218222000701",
@@ -131,7 +146,7 @@ export function addComponentToolManifest(catalog: ComponentCatalog): ToolManifes
     description:
       "Propose one visual component above the video, in timeline microseconds. Take the category, name, version and props from components.list-components. The props have to match the propsSchema of the component. No render.",
     inputSchema: object({
-      category: oneOf(COMPONENT_CATEGORIES),
+      category: oneOf(COMPONENT_CATEGORIES.filter((category) => category !== "transition")),
       name,
       version,
       startUs: timeUs,
@@ -154,6 +169,60 @@ export function addComponentToolManifest(catalog: ComponentCatalog): ToolManifes
             trackId: id,
             startUs: timeUs,
             endUs: timeUs,
+          }),
+        }),
+        1,
+        1,
+      ),
+    }),
+    permissions: ["project.read", "timeline.propose"],
+    capabilities: ["editing"],
+    estimatedCostMicros: 0,
+    maximumCostMicros: 0,
+    timeoutMs: 10_000,
+    mutating: true,
+    validationRules: [],
+  };
+}
+
+export function addTransitionToolManifest(catalog: ComponentCatalog): ToolManifest {
+  const { name, version } = choices(catalog.list().filter(isTransition)),
+    sound = oneOf(TRANSITION_SOUNDS);
+  return {
+    schemaVersion: 1,
+    id: "018fe277-6ec0-7000-8000-218222000702",
+    ...ADD_TRANSITION_TOOL,
+    description:
+      "Propose one transition on the cut between two clips that touch, with half of its duration on each side. It can last at most half of the shorter clip and replaces the transition that the cut has. Take the name, version and props from components.list-components, category transition. The sound crossfade blends the two clips around the cut, and dip fades it out and in again. No render.",
+    inputSchema: object({
+      fromClipId: id,
+      toClipId: id,
+      name,
+      version,
+      durationUs: timeUs,
+      sound,
+      props: data("The props of the transition, as its propsSchema describes them."),
+    }),
+    outputSchema: object({
+      schemaVersion: { type: "integer", const: 1 },
+      kind: literal("timeline-proposal"),
+      basisSha256: hash,
+      commands: list(
+        object({
+          schemaVersion: { type: "integer", const: 10 },
+          id,
+          timelineId: id,
+          type: literal("AddTransition"),
+          payload: object({
+            transition: object({
+              id,
+              fromClipId: id,
+              toClipId: id,
+              kind: literal("component"),
+              durationUs: timeUs,
+              component: object({ name, version, props: data("The checked props.") }),
+              sound,
+            }),
           }),
         }),
         1,
@@ -217,13 +286,71 @@ class ListComponentsTool implements ITool {
     });
   }
 }
-interface AddComponentInput {
-  readonly category: ComponentCategory;
+interface ChosenComponent {
   readonly name: string;
   readonly version: string;
+  readonly props: ComponentInstanceV1["props"];
+}
+interface AddComponentInput extends ChosenComponent {
+  readonly category: ComponentCategory;
   readonly startUs: string;
   readonly endUs: string;
-  readonly props: ComponentInstanceV1["props"];
+}
+interface AddTransitionInput extends ChosenComponent {
+  readonly fromClipId: string;
+  readonly toClipId: string;
+  readonly durationUs: string;
+  readonly sound: TransitionSound;
+}
+const find = (catalog: ComponentCatalog, { name, version }: ChosenComponent) =>
+  catalog.list().find((c) => c.name === name && c.version === version);
+/** What the manifest of the component says about the length and the props of a call. */
+function componentProblems(
+  catalog: ComponentCatalog,
+  component: ComponentManifestV1,
+  length: bigint,
+  lengthField: string,
+  props: unknown,
+) {
+  const { minimumUs, maximumUs } = component.duration;
+  return [
+    ...(length < BigInt(minimumUs) || length > BigInt(maximumUs)
+      ? [{ field: lengthField, rule: "duration" }]
+      : []),
+    ...catalog
+      .check(component, props)
+      .map(({ field, rule }) => ({ field: `/props${field === "/" ? "" : field}`, rule })),
+  ];
+}
+/** The timeline of the call, if the component is made for its aspect ratio. */
+async function timelineFor(
+  component: ComponentManifestV1,
+  authority: ToolAuthority,
+  context: ToolContext,
+  signal: AbortSignal,
+): Promise<Timeline> {
+  signal.throwIfAborted();
+  if (context.resource.kind !== "timeline") throw new ToolError("invalid_subject");
+  const timeline = await withAbort(
+    authority.timeline(context.projectId, context.resource.id),
+    signal,
+  );
+  if (timeline.id !== context.resource.id || timeline.projectId !== context.projectId)
+    throw new ToolError("denied");
+  const ratio = componentAspectRatio(timeline.composition);
+  if (!ratio || !component.aspectRatios.includes(ratio))
+    throw new ToolError("component_aspect_unsupported");
+  return timeline;
+}
+function proposal(timeline: Timeline, command: EditCommand, signal: AbortSignal) {
+  applyCommand(timeline, command);
+  signal.throwIfAborted();
+  return {
+    schemaVersion: 1,
+    kind: "timeline-proposal",
+    basisSha256: contentHash(timeline.toSnapshot()),
+    commands: [command],
+  };
 }
 /** The highest free graphics track, or a new one above everything. */
 function freeTrack(timeline: Timeline, startUs: bigint, endUs: bigint): string | undefined {
@@ -244,43 +371,23 @@ class AddComponentTool implements ITool {
     private readonly authority: ToolAuthority,
     private readonly catalog: ComponentCatalog,
   ) {}
-  private find({ name, version }: AddComponentInput): ComponentManifestV1 | undefined {
-    return this.catalog.list().find((c) => c.name === name && c.version === version);
-  }
   /** What the closed schema cannot say. The registry runs it wherever it checks an input, so a
    * wrong prop is refused before a call is admitted, and long before a render. */
   validateInput(value: unknown) {
     const input = value as AddComponentInput,
-      component = this.find(input);
+      component = find(this.catalog, input);
     if (!component) return [{ field: "/version", rule: "component" }];
     if (component.category !== input.category) return [{ field: "/category", rule: "component" }];
-    const length = BigInt(input.endUs) - BigInt(input.startUs),
-      { minimumUs, maximumUs } = component.duration;
-    return [
-      ...(length < BigInt(minimumUs) || length > BigInt(maximumUs)
-        ? [{ field: "/endUs", rule: "duration" }]
-        : []),
-      ...this.catalog
-        .check(component, input.props)
-        .map(({ field, rule }) => ({ field: `/props${field === "/" ? "" : field}`, rule })),
-    ];
+    const length = BigInt(input.endUs) - BigInt(input.startUs);
+    return componentProblems(this.catalog, component, length, "/endUs", input.props);
   }
   start(input: unknown, context: ToolContext) {
     return owned(context, (signal) => this.propose(input as AddComponentInput, context, signal));
   }
   private async propose(input: AddComponentInput, context: ToolContext, signal: AbortSignal) {
-    signal.throwIfAborted();
-    if (context.resource.kind !== "timeline") throw new ToolError("invalid_subject");
-    const timeline = await withAbort(
-      this.authority.timeline(context.projectId, context.resource.id),
-      signal,
-    );
-    if (timeline.id !== context.resource.id || timeline.projectId !== context.projectId)
-      throw new ToolError("denied");
     const { name, version, startUs, endUs, props } = input,
-      ratio = componentAspectRatio(timeline.composition);
-    if (!ratio || !this.find(input)!.aspectRatios.includes(ratio))
-      throw new ToolError("component_aspect_unsupported");
+      component = find(this.catalog, input)!,
+      timeline = await timelineFor(component, this.authority, context, signal);
     // Only the timeline has the frame rate. The render refuses a clip that shows no frame.
     const { frameRate } = timeline.composition;
     if (firstFrameFrom(BigInt(startUs), frameRate) === firstFrameFrom(BigInt(endUs), frameRate))
@@ -294,14 +401,56 @@ class AddComponentTool implements ITool {
       startUs,
       endUs,
     });
-    applyCommand(timeline, command);
-    signal.throwIfAborted();
-    return {
-      schemaVersion: 1,
-      kind: "timeline-proposal",
-      basisSha256: contentHash(timeline.toSnapshot()),
-      commands: [command],
-    };
+    return proposal(timeline, command, signal);
+  }
+}
+class AddTransitionTool implements ITool {
+  constructor(
+    private readonly authority: ToolAuthority,
+    private readonly catalog: ComponentCatalog,
+  ) {}
+  validateInput(value: unknown) {
+    const input = value as AddTransitionInput,
+      component = find(this.catalog, input);
+    // The names and the versions are separate choices, and a component can share one with it.
+    if (!component || !isTransition(component)) return [{ field: "/version", rule: "component" }];
+    const length = BigInt(input.durationUs);
+    return componentProblems(this.catalog, component, length, "/durationUs", input.props);
+  }
+  start(input: unknown, context: ToolContext) {
+    return owned(context, (signal) => this.propose(input as AddTransitionInput, context, signal));
+  }
+  private async propose(input: AddTransitionInput, context: ToolContext, signal: AbortSignal) {
+    const { fromClipId, toClipId, name, version, durationUs, sound, props } = input,
+      component = find(this.catalog, input)!,
+      timeline = await timelineFor(component, this.authority, context, signal),
+      // Only these have pictures of their own to join.
+      clips = timeline.tracks
+        .filter(({ kind }) => kind === "video" || kind === "overlay")
+        .flatMap((track) => track.clips),
+      from = clips.find((clip) => clip.id === fromClipId),
+      to = clips.find((clip) => clip.id === toClipId);
+    if (!from) throw new ToolInputError([{ field: "/fromClipId", rule: "clip" }]);
+    if (!to) throw new ToolInputError([{ field: "/toClipId", rule: "clip" }]);
+    if (from.trackId !== to.trackId || from.timelineEndUs !== to.timelineStartUs)
+      throw new ToolInputError([{ field: "/toClipId", rule: "adjacent" }]);
+    const length = BigInt(durationUs);
+    if (length > maximumTransitionUs(from.durationUs, to.durationUs))
+      throw new ToolInputError([{ field: "/durationUs", rule: "clip_length" }]);
+    // Only the timeline has the frame rate. A window between two frames would show a plain cut.
+    const { frameRate } = timeline.composition,
+      { startUs, endUs } = transitionWindow(to.timelineStartUs, length);
+    if (firstFrameFrom(startUs, frameRate) === firstFrameFrom(endUs, frameRate))
+      throw new ToolInputError([{ field: "/durationUs", rule: "visible_frame" }]);
+    const command = AddTransition(context.executionId, timeline.id, {
+      transition: {
+        id: fragmentId(context.executionId, "transition"),
+        ...{ fromClipId, toClipId, kind: "component", durationUs },
+        component: { name, version, props },
+        sound,
+      },
+    });
+    return proposal(timeline, command, signal);
   }
 }
 export function registerComponentTools(
@@ -316,6 +465,10 @@ export function registerComponentTools(
   registry.register(addComponentToolManifest(catalog), {
     mode: "in-process",
     tool: new AddComponentTool(authority, catalog),
+  });
+  registry.register(addTransitionToolManifest(catalog), {
+    mode: "in-process",
+    tool: new AddTransitionTool(authority, catalog),
   });
   return registry;
 }

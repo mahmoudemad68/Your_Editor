@@ -15,6 +15,7 @@ test("automatic selector restores canonical state and only admits supported fram
     "graphics",
     "effect",
     "dissolve",
+    "transition",
     "off-grid",
     "off-grid-end",
     "many-clips",
@@ -44,6 +45,11 @@ test("automatic selector restores canonical state and only admits supported fram
       t.transitions[0]!.kind = "dissolve";
       t.transitions[0]!.durationUs = "200000";
     }
+    if (property === "transition")
+      Object.assign(t.transitions[0]!, {
+        ...{ kind: "component", durationUs: "400000", sound: "dip" },
+        component: { name: "crossfade", version: "1.0.0", props: {} },
+      });
     if (property === "off-grid") {
       t.transitions = [];
       t.clips[1]!.timelineStartUs = "1000001";

@@ -6,7 +6,12 @@ import {
   DEFAULT_CAPTION_STYLE,
   CaptionReadabilityError,
 } from "@editagent/domain";
-import { firstFrameAt, mapTimeline, TimelineMappingError } from "@editagent/composition";
+import {
+  firstFrameAt,
+  mapTimeline,
+  TimelineMappingError,
+  type MappedClip,
+} from "@editagent/composition";
 import type { TimelineInput } from "../application/ports.js";
 import { parseRenderInput, TimelineRenderContractError } from "./contract.js";
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
@@ -213,6 +218,51 @@ test("dissolve holds outgoing visual only and fades incoming without shifting so
   assert.equal(m.clips[0]!.holdFrames, 6);
   assert.equal(m.clips[1]!.fadeInFrames, 6);
   assert.equal(m.clips[1]!.from, 30);
+});
+test("US-403: a transition takes whole frames of both clips and moves neither of them", () => {
+  // The cut at one second lies between two frames at 29.97 and 12.5 fps.
+  for (const [numerator, denominator, durationUs, from, frames] of [
+    ["30", "1", "400000", 24, 12],
+    ["25", "1", "500000", 19, 13],
+    ["30000", "1001", "500000", 23, 15],
+    ["25", "2", "500000", 10, 6],
+    // Too short for a frame of its own: a plain cut.
+    ["30", "1", "2", 30, 1],
+    ["30000", "1001", "2", 30, 0],
+  ] as const) {
+    const p = timelineFixture(),
+      plain = timelineFixture();
+    for (const { props } of [p, plain])
+      props.timeline.composition.frameRate = { numerator, denominator };
+    const track = p.props.timeline.tracks[0]!,
+      id = track.transitions[0]!.id;
+    track.transitions[0] = {
+      id,
+      fromClipId: track.clips[0]!.id,
+      toClipId: track.clips[1]!.id,
+      kind: "component",
+      durationUs,
+      component: { name: "crossfade", version: "1.0.0", props: {} },
+      sound: "dip",
+    };
+    assert.deepEqual(parseRenderInput(p), p);
+    const mapped = mapTimeline(p),
+      [first, second] = mapped.clips as [MappedClip, MappedClip];
+    assert.deepEqual(mapped.transitions, [
+      {
+        ...{ id, fromClipId: first.clip.id, toClipId: second.clip.id },
+        ...{ from, durationInFrames: frames, cutUs: "1000000", durationUs, sound: "dip" },
+      },
+    ]);
+    // AC1: it never leaves the two clips, and the cut lies in it.
+    assert.ok(from >= first.from && from + frames <= second.from + second.durationInFrames);
+    if (frames > 1) assert.ok(from < second.from && second.from < from + frames);
+    assert.deepEqual(mapped.clips, mapTimeline(plain).clips);
+    assert.deepEqual(
+      mapped.components!.map((c) => [c.id, c.name]),
+      [[id, "crossfade"]],
+    );
+  }
 });
 test("strict factory rejects unknown/missing/duplicate executable graphics and invalid captions before browser", () => {
   const p = timelineFixture(),

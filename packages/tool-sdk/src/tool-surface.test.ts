@@ -10,6 +10,7 @@ import {
 import { brollToolManifest, registerBrollTool } from "./broll-tool.js";
 import {
   addComponentToolManifest,
+  addTransitionToolManifest,
   listComponentsToolManifest,
   registerComponentTools,
 } from "./component-tools.js";
@@ -97,6 +98,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
         brollToolManifest(),
         listComponentsToolManifest(),
         addComponentToolManifest(componentCatalog),
+        addTransitionToolManifest(componentCatalog),
       ].length,
   );
 });
@@ -275,6 +277,25 @@ test("US-401: component props are the only open argument, and the component is a
     review({ nested: object({ data: properties.props }) }),
     /\/nested\/data is an unreviewed argument/,
   );
+});
+
+test("US-403: a transition call names two clips and a closed choice, and add-component has no transition", () => {
+  const { inputSchema } = addTransitionToolManifest(componentCatalog),
+    names = (schema: ToolManifest["inputSchema"]) =>
+      (schema.properties as { name: { enum: string[] } }).name.enum;
+  assert.deepEqual(names(inputSchema), ["wipe"]);
+  const component = addComponentToolManifest(componentCatalog).inputSchema;
+  assert.deepEqual(names(component), ["card", "note"]);
+  assert.ok(!JSON.stringify(component).includes("transition"));
+  assert.deepEqual(Object.keys(inputSchema.properties as object).sort(), [
+    "durationUs",
+    "fromClipId",
+    "name",
+    "props",
+    "sound",
+    "toClipId",
+    "version",
+  ]);
 });
 
 test("US-319: a property name cannot spell the path of a reviewed argument", () => {

@@ -11,6 +11,8 @@ import {
   type AudioMixV1,
   type ZoomV1,
   type ComponentInstanceV1,
+  type TransitionSound,
+  transitionWindow,
 } from "@editagent/domain";
 import { builtinComponents, type ComponentRegistry } from "@editagent/components";
 import type { ComponentBinding, CompositionProxy, RenderInput, TimelineInput } from "./ports.js";
@@ -102,9 +104,24 @@ export interface PlannedComponent extends ComponentInstanceV1 {
   /** The fonts that its manifest asks for. */
   readonly fonts: readonly string[];
 }
+/** A transition that a component draws (US-403), on the frames of both its clips. */
+export interface MappedTransition {
+  /** Also the ID of its component in the plan. */
+  readonly id: string;
+  readonly fromClipId: string;
+  readonly toClipId: string;
+  /** The first frame, and how many. A window between two frames has none and shows a plain cut. */
+  readonly from: number;
+  readonly durationInFrames: number;
+  /** The cut and the length in microseconds, for the sound. */
+  readonly cutUs: string;
+  readonly durationUs: string;
+  readonly sound: TransitionSound;
+}
 export interface TimelinePlan {
-  /** What the graphics clips show, by component ID. */
+  /** What the graphics clips and the transitions show, by component or transition ID. */
   components?: PlannedComponent[];
+  transitions?: MappedTransition[];
   /** Voice level, music bed and ducking (US-314). Clip volumes include its gains. */
   audioMixV1?: AudioMixV1;
   captionsV1?: ProjectedCaptionV1[];
@@ -176,12 +193,21 @@ export function mapTimeline(
       throw new Error("Timeline render admission exceeded.");
     stage = "component_resolution";
     const placed = snapshot.componentsV1 ?? [],
-      instances = [...input.props.components.map(boundInstance), ...placed];
+      joined = snapshot.tracks.flatMap(({ transitions }) =>
+        transitions.flatMap((t) => (t.kind === "component" ? [{ ...t.component, id: t.id }] : [])),
+      ),
+      instances = [...input.props.components.map(boundInstance), ...placed, ...joined];
     const componentIds = new Set(instances.map((instance) => instance.id));
     if (componentIds.size !== instances.length) throw new Error("Duplicate component binding.");
     // The last check before a render. Its error names the prop that the component refuses.
-    for (const instance of placed) registry.require(instance, instance.props);
+    for (const instance of [...placed, ...joined]) registry.require(instance, instance.props);
+    const joins = new Set(joined.map(({ id }) => id));
+    // A transition needs the pictures of two clips, and nothing else draws them.
+    for (const instance of instances)
+      if ((registry.find(instance)!.category === "transition") !== joins.has(instance.id))
+        throw new Error("A transition is only for the join of two clips.");
     const clips: MappedClip[] = [],
+      transitions: MappedTransition[] = [],
       mix = snapshot.audioMixV1;
     stage = "clip_mapping";
     snapshot.tracks.forEach((track, layer) => {
@@ -190,7 +216,10 @@ export function mapTimeline(
       for (const clip of track.clips) {
         if (clip.text !== null && clip.text.length > 1000)
           throw new Error("Caption render budget exceeded.");
-        if (clip.kind === "graphics" && (!clip.componentId || !componentIds.has(clip.componentId)))
+        if (
+          clip.kind === "graphics" &&
+          (!clip.componentId || !componentIds.has(clip.componentId) || joins.has(clip.componentId))
+        )
           throw new Error("Unknown graphics component.");
         const start = BigInt(clip.timelineStartUs),
           end = start + BigInt(clip.outPoint) - BigInt(clip.inPoint);
@@ -209,6 +238,21 @@ export function mapTimeline(
         const outgoing = track.transitions.find(
           (t) => t.fromClipId === clip.id && t.kind === "dissolve",
         );
+        const plugin = track.transitions.find((t) => t.fromClipId === clip.id);
+        if (plugin?.kind === "component") {
+          const window = transitionWindow(end, BigInt(plugin.durationUs)),
+            first = firstFrameAt(window.startUs, rate);
+          transitions.push({
+            id: plugin.id,
+            fromClipId: clip.id,
+            toClipId: plugin.toClipId,
+            from: first,
+            durationInFrames: firstFrameAt(window.endUs, rate) - first,
+            cutUs: String(end),
+            durationUs: plugin.durationUs,
+            sound: plugin.sound,
+          });
+        }
         const transitionFrames = (us: string) =>
           Math.max(1, firstFrameAt(end + BigInt(us), rate) - until);
         const fadeInFrames = incoming
@@ -239,7 +283,7 @@ export function mapTimeline(
       captionFrameBoundaries({ clips, timing, captionsV1 }).length > 4096
     )
       throw new Error("Caption frame budget exceeded.");
-    const shown = new Set(clips.map(({ clip }) => clip.componentId));
+    const shown = new Set([...clips.map(({ clip }) => clip.componentId), ...joins]);
     const components: PlannedComponent[] = instances
       .filter((instance) => shown.has(instance.id))
       .map((instance) => ({
@@ -251,6 +295,7 @@ export function mapTimeline(
       clips,
       timing,
       ...(components.length ? { components } : {}),
+      ...(transitions.length ? { transitions } : {}),
       ...(captionsV1.length ? { captionsV1 } : {}),
       ...(mix ? { audioMixV1: mix } : {}),
     };

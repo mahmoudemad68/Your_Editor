@@ -868,6 +868,59 @@ test("US-401: a component call cannot name a component, a prop or a category out
   assert.equal(commands[0]!.type, "AddComponent");
 });
 
+test("US-403: a transition call reaches only clips of the run and transitions of the registry", async (t) => {
+  const transition = (change: Record<string, unknown> = {}): ToolCall => ({
+    ...trim,
+    name: "editing.add-transition",
+    input: {
+      fromClipId: ownClip,
+      toClipId: unlistedClip,
+      name: "wipe",
+      version: "1.0.0",
+      durationUs: "500000",
+      sound: "crossfade",
+      props: { text: "Hello" },
+      ...change,
+    },
+  });
+  for (const [name, change] of [
+    ["code as the transition", { name: "../../evil" }],
+    ["address as the transition", { name: "https://evil.example/wipe.js" }],
+    ["component that is no transition", { name: "note" }],
+    ["version range", { version: "^1.0.0" }],
+    ["additional prop", { props: { text: "Hello", dangerouslySetInnerHTML: "<script>" } }],
+    ["wrong type of a prop", { props: { text: { toString: "alert(1)" } } }],
+    ["longer than the manifest allows", { durationUs: "2000001" }],
+    ["negative length", { durationUs: "-500000" }],
+    ["length of many digits", { durationUs: "9".repeat(17) }],
+    ["sound outside the closed list", { sound: "https://evil.example/a.wav" }],
+    ["place of the cut", { atUs: "0" }],
+    ["inline manifest", { manifest: { source: "external", trustLevel: "trusted" } }],
+  ] as const)
+    await t.test(name, () =>
+      assertInert({ name, call: transition(change), code: "invalid_input" }),
+    );
+  // Both clips count, not only the first one.
+  for (const [name, clips] of [
+    ["clip of an asset outside the grant", {}],
+    ["clip of another project", { fromClipId: unlistedClip, toClipId: foreignClip }],
+    ["clip that does not exist", { toClipId: id(99) }],
+  ] as const)
+    await t.test(name, () => assertInert({ name, call: transition(clips), code: "denied" }));
+  await t.test("less creative run", () =>
+    assertInert({
+      name: "balanced",
+      call: transition(),
+      grant: { ...atLevel("balanced"), assetIds: [ownAsset, otherOwnAsset] },
+      code: "creativity_denied",
+    }),
+  );
+  const w = world({ assetIds: [ownAsset, otherOwnAsset] }),
+    { commands } = await w.guard.executeWithIdentity(execution, transition());
+  assert.equal(commands[0]!.type, "AddTransition");
+  assert.deepEqual(w.rejections, []);
+});
+
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
   // The user may access both projects, so only the scope of the run can refuse these calls.
   const w = world();

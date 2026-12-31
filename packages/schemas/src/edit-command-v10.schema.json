@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/edit-command-v10.schema.json",
+  "title": "Transition edit command v10",
+  "description": "It replaces the transition that the join already has. The domain also checks that both clips touch and that the transition takes at most half of the shorter one.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "timelineId", "type", "payload"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 10
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "timelineId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "type": {
+      "type": "string",
+      "const": "AddTransition"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transition"],
+      "properties": {
+        "transition": {
+          "$ref": "https://editagent.local/schemas/project-v1_9.schema.json#/$defs/componentTransition"
+        }
+      }
+    }
+  }
+}

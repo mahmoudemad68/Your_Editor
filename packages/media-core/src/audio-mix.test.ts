@@ -123,6 +123,66 @@ test("ramps start and end in silence over 5 ms and never overlap in a short part
     assert.deepEqual([left(out, 1999), left(out, 2000)], [0, 20000]);
   }));
 
+test("US-403: two parts that fade over one range keep the level, and hear only themselves", () =>
+  run(async ({ file, mix }) => {
+    // The value names the sample. The sound outside the parts would be 30000.
+    const inside = (n: number, from: number, until: number) =>
+      n >= from && n < until ? n - from : 30000;
+    await writeFile(
+      file("a.wav"),
+      wav(9000, (n) => inside(n, 1000, 4000)),
+    );
+    await writeFile(
+      file("b.wav"),
+      wav(9000, (n) => inside(n, 5000, 8000)),
+    );
+    const blend = { start: 2000, end: 4000 },
+      // The second part starts 40 samples late, as after a cut between two frames.
+      a = part({ path: file("a.wav"), sourceStart: 1000, samples: 3000, fadeOut: blend }),
+      b = part({
+        ...{ path: file("b.wav"), sourceStart: 5000, outputStart: 3040, samples: 2960 },
+        fadeIn: blend,
+      });
+    const out = await mix(6000, [a, b]);
+    for (let n = 0; n < 6000; n++) {
+      const share = Math.min(1, Math.max(0, (n - 2000) / 2000)),
+        old = n < 3000 ? n : 5999 - n,
+        next = n >= 3040 ? n - 3040 : 3039 - n,
+        expected = (n < 4000 ? old * (1 - share) : 0) + (n >= 2000 ? next * share : 0);
+      assert.ok(Math.abs(left(out, n) - expected) <= 1, `${n}: ${left(out, n)} ${expected}`);
+    }
+  }));
+
+test("US-403: a crossfade of steady sound has no dip, no click and no clipping; two fades meet in silence", () =>
+  run(async ({ file, mix }) => {
+    await writeFile(
+      file("a.wav"),
+      wav(20000, () => 32000),
+    );
+    const at = (change: Partial<AudioMixPart>) =>
+      part({ path: file("a.wav"), samples: 10000, ...change });
+    const range = { start: 5200, end: 14800 },
+      blended = await mix(20000, [
+        at({ fadeOut: range }),
+        at({ sourceStart: 10000, outputStart: 10000, fadeIn: range }),
+      ]);
+    for (let n = 0; n < 20000; n++) assert.ok(Math.abs(left(blended, n) - 32000) <= 1, String(n));
+    const dipped = await mix(
+      20000,
+      [
+        at({ fadeOut: { start: 5200, end: 10000 } }),
+        at({ outputStart: 10000, fadeIn: { start: 10000, end: 14800 } }),
+      ],
+      "dip.wav",
+    );
+    assert.deepEqual(
+      [5200, 7600, 10000, 12400, 14800].map((n) => left(dipped, n)),
+      [32000, 16000, 0, 16000, 32000],
+    );
+    for (let n = 1; n < 20000; n++)
+      assert.ok(Math.abs(left(dipped, n) - left(dipped, n - 1)) <= 8, String(n));
+  }));
+
 test("a mix refuses unsafe or unbounded recipes, an existing file and a cancelled run", () =>
   run(async ({ file, mix }) => {
     await writeFile(
@@ -141,6 +201,18 @@ test("a mix refuses unsafe or unbounded recipes, an existing file and a cancelle
       [1000, [{ ...ok, gain: 5 }]],
       [1000, [{ ...ok, gain: Number.NaN }]],
       [1000, [{ ...ok, path: "https://example.test/a.wav" }]],
+      // A fade past what the part can fill, over nothing, or on an edge that has a ramp.
+      [4000, [{ ...ok, fadeOut: { start: 500, end: 2001 } }]],
+      [1000, [{ ...ok, fadeOut: { start: 500, end: 1001 } }]],
+      [4000, [{ ...ok, fadeOut: { start: 500, end: 999 } }]],
+      [4000, [{ ...ok, fadeOut: { start: 1000, end: 1500 } }]],
+      [4000, [{ ...ok, fadeOut: { start: 0.5, end: 1000 } }]],
+      [4000, [{ ...ok, outputStart: 1500, fadeIn: { start: 499, end: 2000 } }]],
+      [4000, [{ ...ok, fadeIn: { start: -1, end: 500 } }]],
+      [4000, [{ ...ok, fadeIn: { start: 0, end: 1001 } }]],
+      [4000, [{ ...ok, fadeIn: { start: 500, end: 500 } }]],
+      [4000, [{ ...ok, rampOut: true, fadeOut: { start: 500, end: 1000 } }]],
+      [4000, [{ ...ok, rampIn: true, fadeIn: { start: 0, end: 500 } }]],
       [1000, [{ ...ok, path: "a.wav" }]],
       [1000, Array.from({ length: 2049 }, () => ok)],
     ] as [number, AudioMixPart[]][])

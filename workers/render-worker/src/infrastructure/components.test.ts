@@ -140,6 +140,54 @@ test("props that the JSON schema refuses are named too, without the words of the
     );
 });
 
+test("US-403: a transition has to be a registered one, with valid props, between two clips", () => {
+  const joined = (component: object, change: object = {}) => {
+      const input = timelineFixture();
+      Object.assign(input.props.timeline.tracks[0]!.transitions[0]!, {
+        ...{ kind: "component", durationUs: "400000", sound: "crossfade", component },
+        ...change,
+      });
+      return input;
+    },
+    slide = (props: object) => ({ name: "slide", version: "1.0.0", props }),
+    at = "/props/timeline/tracks/0/transitions/0";
+  const valid = joined(slide({ direction: "left" }));
+  assert.deepEqual(parseRenderInput(valid), valid);
+  assert.deepEqual(
+    refusal(joined(slide({ direction: "around" }))).problems.map((p) => p.field),
+    ["/direction"],
+  );
+  assert.equal(refusal(joined({ ...slide({}), version: "9.0.0" })).code, "unknown_component");
+  // What the JSON schema refuses is named by its place, without the words of the caller.
+  assert.deepEqual(schemaRefusal(joined(slide({ direction: null }))), [
+    `${at}/component/props/direction type`,
+  ]);
+  assert.deepEqual(schemaRefusal(joined(slide({ secretName: null }))), [
+    `${at}/component/props/[unknown-property] type`,
+  ]);
+  assert.ok(
+    schemaRefusal(joined(slide({ direction: "left" }), { sound: "secret" })).includes(
+      `${at}/sound enum`,
+    ),
+  );
+  // A title draws no clips, and a transition has none on a graphics track.
+  const stage = (input: TimelineInput) => {
+    try {
+      mapTimeline(input);
+    } catch (error) {
+      assert.ok(error instanceof TimelineMappingError);
+      return error.stage;
+    }
+    return null;
+  };
+  const title = { name: "title", version: "1.0.0", props: TITLE };
+  assert.equal(stage(joined(title)), "component_resolution");
+  assert.equal(
+    stage(withComponent("slide", "1.0.0", { direction: "left" })),
+    "component_resolution",
+  );
+});
+
 test("the rest of a render input is named the same way", () => {
   const input = () => withComponent("title", "1.0.0", TITLE);
   const changed = (change: (value: ReturnType<typeof input>) => void) => {

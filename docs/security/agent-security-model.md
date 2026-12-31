@@ -69,6 +69,7 @@ US-410. A run has one level, `conservative`, `balanced` or `creative`. It limits
 | `motion_graphics` | `add-zoom`, `list-components`, `add-component`                   | No           | Yes      | Yes      |
 | `b_roll`          | `insert-broll`. Its density is limited further, see below        | No           | Yes      | Yes      |
 | `speed`           | `change-speed`                                                   | No           | No       | Yes      |
+| `transition`      | `add-transition`                                                 | No           | No       | Yes      |
 
 An allowed category is not a grant: a run still needs the capability, and most of these tools have none.
 
@@ -128,9 +129,10 @@ What limits a call if a later story grants the tools:
 - **Code.** A call names a component of the registry. The registry holds only components of this repository, found at build time. It refuses `external` and `generated` components (`untrusted_component`), and it reads nothing from a project, the storage or the network. A call, a timeline and a render payload cannot hold code.
 - **Props.** The argument `props` is the only open object of a reviewed tool, with its own kind `component_props`. The props schema of the component closes it: `ToolRegistry.validate` checks it before a call is admitted, and the render checks it again. The allowed kinds of props have no URL, path, asset or CSS.
 - **Text.** Unlike every other editing tool, this one can put words of the caller on the screen, up to the limit of the component. It is drawn as plain text, and hidden and control characters are refused. A hijacked call could still show a false or offensive sentence in the video. One undo removes it.
+- **Transitions.** US-403. `editing.add-transition@1.0.0` ([contract](../contracts/transitions.md#tool)) is reviewed and registered in the same way, and no capability grants it: no plan has a stage that decides which cut needs one. It takes two clip IDs, a registered transition, a length and closed values, and no text. The clips have to be on the timeline of the call. A hijacked call could at most put an unwanted transition on one cut, and one undo removes it. It is a tool of the Creative level only.
 - **Level.** `/category` and `/categories/*` are checked against the creativity level, and the category has to be the one of the component, so a call cannot name a harmless one.
 
-A story that grants the tools therefore has to decide where the words come from and whether a person confirms them, and to add a stored capability, a grant and a pinned step. The [style memory](../contracts/creative-memory.md) does not compare the colors of a component, so it gives no warning.
+A story that grants the component tools therefore has to decide where the words come from and whether a person confirms them, and to add a stored capability, a grant and a pinned step. The [style memory](../contracts/creative-memory.md) does not compare the colors of a component, so it gives no warning.
 
 ### Project memory
 

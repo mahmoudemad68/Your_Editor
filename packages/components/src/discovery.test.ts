@@ -65,7 +65,7 @@ test("folders with similar names get different identifiers", (t) => {
   for (const [i, file] of files().entries()) {
     const names = [...file.matchAll(/^import (\w+) from "\.\/plugins\//gm)].map(([, name]) => name);
     // The second list imports the React code too.
-    assert.equal(names.length, (similar.length + 2) * (i + 1));
+    assert.equal(names.length, (similar.length + builtinComponents.list().length) * (i + 1));
     assert.equal(new Set(names).size, names.length, names.join());
   }
 });

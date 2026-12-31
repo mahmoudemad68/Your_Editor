@@ -1,10 +1,11 @@
 /**
- * US-401 AC1 and AC2, end to end. A copy of the repository gets one new folder, a component
- * package, and runs its ordinary build. The tools then list and place the component, and the render
- * bundle of the worker draws it in Chrome. Only the database and the object storage are missing.
+ * US-401 AC1 and AC2, end to end. A copy of the repository gets two new folders, a component package
+ * and a transition (US-403), and runs its ordinary build. The tools then list and place them, and the
+ * render bundle of the worker draws them in Chrome. Only the database and the object storage are missing.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -35,12 +36,13 @@ before(async () => {
     });
   await symlink(path.join(root, "node_modules"), path.join(copy, "node_modules"));
 
-  // The whole change: one folder.
-  await cp(
-    path.join(root, "tests/fixtures/component-plugin/meter-v1"),
-    path.join(copy, "packages/components/src/plugins/meter-v1"),
-    { recursive: true },
-  );
+  // The whole change: one folder for each.
+  for (const plugin of ["meter-v1", "wipe-v1"])
+    await cp(
+      path.join(root, "tests/fixtures/component-plugin", plugin),
+      path.join(copy, "packages/components/src/plugins", plugin),
+      { recursive: true },
+    );
   for (const item of ["packages/components", "workers/render-worker"]) {
     const directory = path.join(copy, item),
       { scripts } = JSON.parse(await readFile(path.join(directory, "package.json"), "utf8"));
@@ -57,23 +59,20 @@ before(async () => {
 });
 after(() => rm(copy, { recursive: true, force: true }));
 
-function world(frameRate = { numerator: "30", denominator: "1" }) {
+function world(frameRate = { numerator: "30", denominator: "1" }, saved = undefined) {
   const { Timeline } = load("@editagent/domain"),
     { ToolRegistry, registerComponentTools, reviewToolSurface } = load("@editagent/tool-sdk"),
     { builtinComponents } = load("@editagent/components");
-  const timeline = Timeline.restore({
-    id: TIMELINE,
-    projectId: PROJECT,
-    createdAt: "0",
-    composition: {
-      width: 640,
-      height: 360,
-      frameRate,
-      durationUs: "2000000",
+  const timeline = Timeline.restore(
+    saved ?? {
+      id: TIMELINE,
+      projectId: PROJECT,
+      createdAt: "0",
+      composition: { width: 640, height: 360, frameRate, durationUs: "2000000" },
+      sources: [],
+      tracks: [],
     },
-    sources: [],
-    tracks: [],
-  });
+  );
   const registry = registerComponentTools(
     new ToolRegistry(),
     { authorize: async () => undefined, timeline: async () => timeline },
@@ -140,7 +139,7 @@ test("AC1: a new component folder is listed by the tool, with its schema", async
 });
 
 /** Renders a job with the bundle and the browser of the worker, and gives its RGB frames. */
-async function draw(t, raw) {
+async function draw(t, raw, pictures = {}) {
   const { mapTimeline, plannedFaces, timelineCompositionProps } = load("@editagent/composition"),
     { openBrowser, renderMedia, selectComposition } = load("@remotion/renderer"),
     inWorker = (file) => load(`./dist/infrastructure/${file}.js`);
@@ -148,6 +147,17 @@ async function draw(t, raw) {
     plan = mapTimeline(input),
     work = await mkdtemp(path.join(tmpdir(), "component-render-"));
   t.after(() => rm(work, { recursive: true, force: true }));
+  const assets = await Promise.all(
+    Object.entries(pictures).map(async ([sourceId, color]) => {
+      const bytes = execFileSync("ffmpeg", [
+          ...["-v", "error", "-f", "lavfi", "-i", `color=${color}:s=64x36`, "-frames:v", "1"],
+          ...["-f", "image2pipe", "-c:v", "png", "-"],
+        ]),
+        name = `${createHash("sha256").update(bytes).digest("hex")}.png`;
+      await writeFile(path.join(work, name), bytes);
+      return { sourceId, kind: "image", name };
+    }),
+  );
   // Montserrat stands in for the font that only the executor image is sure to have.
   const { readBundledFont } = load("@editagent/font-core"),
     installed = path.join(work, "installed.ttf");
@@ -156,7 +166,7 @@ async function draw(t, raw) {
   const server = await inWorker("local-bundle-server").startBundleServer(
     path.join(copy, "workers/render-worker/dist/bundle"),
     work,
-    plannedFaces(textFaces),
+    [...plannedFaces(textFaces), ...assets],
   );
   const output = path.join(work, "output.mp4");
   let browser;
@@ -167,7 +177,7 @@ async function draw(t, raw) {
     });
     const options = {
       serveUrl: server.serveUrl,
-      inputProps: timelineCompositionProps(input, plan, { assets: [], audioMix: null, textFaces }),
+      inputProps: timelineCompositionProps(input, plan, { assets, audioMix: null, textFaces }),
       puppeteerInstance: browser,
       logLevel: "error",
     };
@@ -229,6 +239,54 @@ test("AC1: the render bundle draws it, frame by frame and in its own font", asyn
   for (let y = 0; y < 140; y++)
     for (let x = 0; x < 200; x++) if (pixel(0, x, y).every((value) => value > 200)) white++;
   assert.ok(white > 500, `the label has ${white} white pixels`);
+});
+
+test("US-403: a new transition is a folder too, from the list to the finished frames", async (t) => {
+  const { applyCommand } = load("@editagent/domain"),
+    { components } = await world().run("components.list-components", "project", {
+      categories: ["transition"],
+    });
+  assert.ok(components.some(({ name }) => name === "wipe"));
+  // Two pictures of one color, and the transition on the cut between them.
+  const [red, blue] = [id(20), id(21)],
+    clip = (n, sourceId, timelineStartUs) => ({
+      ...{ id: id(n), trackId: id(30), kind: "video", sourceId, timelineStartUs },
+      ...{ inPoint: "0", outPoint: "1000000", text: null, componentId: null },
+      ...{ opacity: 1, volumeDb: 0, effects: [] },
+    }),
+    { timeline, run } = world(undefined, {
+      ...world().timeline.toSnapshot(),
+      sources: [red, blue].map((source) => ({ id: source, kind: "image", durationUs: "1000000" })),
+      tracks: [
+        {
+          ...{ id: id(30), timelineId: TIMELINE, kind: "video", transitions: [] },
+          clips: [clip(31, red, "0"), clip(32, blue, "1000000")],
+        },
+      ],
+    });
+  const { commands } = await run("editing.add-transition", "timeline", {
+      ...{ fromClipId: id(31), toClipId: id(32), name: "wipe", version: "1.0.0" },
+      ...{ durationUs: "500000", sound: "dip", props: { line: "#ffffff" } },
+    }),
+    saved = applyCommand(timeline, commands[0]).timeline.toSnapshot();
+  assert.equal(saved.tracks[0].transitions[0].component.name, "wipe");
+  const { pixels } = await draw(t, job(saved), { [red]: "0xc01010", [blue]: "0x1010c0" });
+  const color = (frame, x) => {
+    const [r, g, b] = pixels.subarray(((frame * 360 + 180) * 640 + x) * 3).subarray(0, 3);
+    return g > 150 ? "line" : r > b ? "red" : "blue";
+  };
+  // It has frames 23 to 37, and the cut is in the middle one.
+  for (const [frame, x, expected] of [
+    ...[22, 23, 29].map((n) => [n, 620, "red"]),
+    ...[31, 37, 38].map((n) => [n, 20, "blue"]),
+    [22, 320, "red"],
+    [30, 320, "line"],
+    [38, 320, "blue"],
+    [26, 149, "line"],
+    [26, 130, "blue"],
+    [26, 170, "red"],
+  ])
+    assert.equal(color(frame, x), expected, `frame ${frame} at ${x}`);
 });
 
 test("a title of a job from before the registry still renders with its Windows line break", async (t) => {
