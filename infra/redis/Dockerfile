@@ -6,7 +6,7 @@
 # CVE-2026-38754 and CVE-2026-124747. Alpine 3.22 fixes all three by r24, so
 # upgrade busybox, busybox-binsh and ssl_client through the signed apk index.
 
-FROM redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+FROM redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
 USER root
 COPY infra/redis/require-openssl.sh /usr/local/bin/require-openssl.sh
 RUN chmod 0755 /usr/local/bin/require-openssl.sh \
