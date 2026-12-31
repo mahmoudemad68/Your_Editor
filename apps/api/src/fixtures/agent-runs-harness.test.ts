@@ -31,6 +31,23 @@ export async function until(check: () => Promise<boolean>, ms = 8000): Promise<v
   assert.fail("bounded condition did not arrive");
 }
 /**
+ * Waits until a process that this test started answers its readiness probe, and fails at once if the
+ * process ends. Loading the modules is work for the CPU: the API takes 2 seconds on an idle machine
+ * and was measured at 12.7 seconds on two shared cores. The bound is only for a process that hangs.
+ */
+export async function started(proc: ChildProcess, readyUrl: string): Promise<void> {
+  await until(async () => {
+    assert.ok(proc.exitCode === null && proc.signalCode === null, "the process ended before ready");
+    try {
+      const response = await fetch(readyUrl, { signal: AbortSignal.timeout(1000) });
+      await response.arrayBuffer();
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }, 30_000);
+}
+/**
  * Resolves once PostgreSQL has ended every connection to `database`. `pool.end()` resolves
  * before that, and a forced drop could then kill a closing connection. This test's pool has
  * no error listener, so that is an uncaught error. After the bound it returns anyway: the

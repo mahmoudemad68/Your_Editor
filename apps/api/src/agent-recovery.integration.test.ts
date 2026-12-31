@@ -22,7 +22,7 @@ import {
   type ToolCall,
 } from "@editagent/tool-sdk";
 import { issueSessionAccess } from "./fixtures/access-session.js";
-import { agentRunsTest, sleep, until } from "./fixtures/agent-runs-harness.test.js";
+import { agentRunsTest, sleep, started, until } from "./fixtures/agent-runs-harness.test.js";
 
 agentRunsTest(
   "US303/306 crash recovery with real PostgreSQL, BullMQ, ToolExecutor and authenticated audit",
@@ -236,13 +236,7 @@ agentRunsTest(
             `CREATE FUNCTION agent_test_checkpoint_pause() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='${run.id}'::uuid AND NEW.state='Planning' THEN PERFORM pg_advisory_xact_lock(${lock}::bigint); END IF; RETURN NEW; END; $$; CREATE TRIGGER agent_test_checkpoint_pause BEFORE UPDATE ON agent_runs FOR EACH ROW EXECUTE FUNCTION agent_test_checkpoint_pause()`,
           );
           first = startWorker();
-          await until(async () => {
-            try {
-              return (await fetch("http://127.0.0.1:3200/ready")).ok;
-            } catch {
-              return false;
-            }
-          }, 10_000);
+          await started(first, "http://127.0.0.1:3200/ready");
           await until(
             async () =>
               (await pool.query("SELECT state FROM agent_runs WHERE id=$1", [run.id])).rows[0]
@@ -329,20 +323,10 @@ agentRunsTest(
           children.add(proc);
           return proc;
         };
-        const ready = () =>
-          until(async () => {
-            try {
-              const response = await fetch(`${base}/ready`, { signal: AbortSignal.timeout(250) });
-              await response.arrayBuffer();
-              return response.ok;
-            } catch {
-              return false;
-            }
-          }, 10_000);
         let first: ChildProcess | undefined, second: ChildProcess | undefined;
         try {
           first = startApi();
-          await ready();
+          await started(first, `${base}/ready`);
           const initial = await fetch(base + route + "/audit?limit=2", { headers: bearer });
           assert.equal(initial.status, 200);
           const before = (await initial.json()) as AuditPage;
@@ -351,7 +335,7 @@ agentRunsTest(
           first.kill("SIGKILL");
           await once(first, "exit");
           second = startApi();
-          await ready();
+          await started(second, `${base}/ready`);
           const status = await fetch(base + route, { headers: bearer });
           assert.equal(status.status, 200);
           assert.equal(
