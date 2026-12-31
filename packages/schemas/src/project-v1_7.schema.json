@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_7.schema.json",
+  "title": "Canonical project.json 1.7.0",
+  "description": "Adds B-roll (US-413). It may also hold zooms (US-311), an audio mix (US-314) and font roles (US-407). A document without B-roll keeps its earlier version. The domain also checks the track and the times.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.7.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "broll": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "trackId", "hookEndUs"],
+      "properties": {
+        "schemaVersion": {
+          "const": "1.0.0"
+        },
+        "trackId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "hookEndUs": {
+          "description": "No clip of the track starts before this time. At least three seconds.",
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^([3-9][0-9]{6}|[1-9][0-9]{7,15})$"
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "createdAt", "composition", "sources", "tracks", "brollV1"],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/id"
+        },
+        "projectId": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/projectId"
+        },
+        "createdAt": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/createdAt"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/composition"
+        },
+        "sources": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/sources"
+        },
+        "tracks": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/tracks"
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/audioMixV1"
+        },
+        "fontRolesV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/fontRolesV1"
+        },
+        "brollV1": {
+          "$ref": "#/$defs/broll"
+        }
+      }
+    }
+  }
+}

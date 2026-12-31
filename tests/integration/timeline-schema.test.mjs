@@ -21,6 +21,8 @@ import {
   planMusicClips,
   SetFontRole,
   planReframe,
+  AddBroll,
+  placeBroll,
   AddZoom,
   planZoom,
   proposeRangeRemoval,
@@ -545,6 +547,140 @@ test("US-311 zoom documents validate as 1.6.0 and are rejected by every older sc
     const c = structuredClone(command);
     mutate(c);
     assert.equal(accepts("edit-command-v7", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+});
+test("US-413 B-roll documents validate as 1.7.0 and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
+    );
+  const olderCommands = ["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7"].map(
+    (v) => `edit-command${v}`,
+  );
+  const names = [
+    ...["1", "3", "4", "5", "6", "7"].map((v) => `project-v1_${v}`),
+    ...["1", "2", "3", "4", "5", "6", "7"].map((v) => `edit-history-v1_${v}`),
+    ...[...olderCommands, "edit-command-v8", "reframe-v1", "zoom-v1", "audio-mix-v1"],
+  ];
+  const schemas = Object.fromEntries(names.map((name) => [name, load(name)]));
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    ...Object.values(schemas),
+  ]);
+  const accepts = (name, value) => ajv.validate(schemas[name].$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText()),
+    json = (timeline) => JSON.parse(serializeProject(project, timeline));
+  const project = Project.create(projectId(id(1)), "B-roll project", userId(id(2)), 0n);
+  const rate = frameRate(25n, 1n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1080, height: 1920, frameRate: rate, durationUs: 20000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "20000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [
+        new Clip(id(6), id(5), 0n, 20000000n, { sourceId: id(4) }),
+      ]),
+    ],
+  });
+  // One video and one still picture, as the placement gives them.
+  const moments = [
+    { startUs: 5000000n, endUs: 7000000n, query: "one" },
+    { startUs: 11000000n, endUs: 13000000n, query: "two" },
+  ];
+  const footage = { width: 720, height: 1280, byteSize: 1000n };
+  const placed = placeBroll(
+    moments,
+    [
+      [{ ...footage, assetId: id(30), kind: "video", durationUs: 4000000n }],
+      [{ ...footage, assetId: id(31), kind: "image", durationUs: null }],
+    ],
+    "full",
+    {
+      ...t.composition,
+      identify: (n, part) => id(40 + n * 3 + ["clip", "reframe", "zoom"].indexOf(part)),
+    },
+    1000000n,
+  );
+  assert.equal(placed.length, 2);
+  const command = AddBroll(id(7), t.id, {
+    broll: { schemaVersion: "1.0.0", trackId: id(8), hookEndUs: "3000000" },
+    sources: placed.map(({ footage: f }) => ({
+      id: f.assetId,
+      kind: f.kind,
+      durationUs: "4000000",
+    })),
+    clips: placed.map((p) => p.clip),
+  });
+  valid("edit-command-v8", command);
+  for (const older of olderCommands) assert.equal(accepts(older, command), false);
+  const bus = new CommandBus(t);
+  bus.apply(command);
+  valid("project-v1_7", json(bus.timeline));
+  assert.equal(json(bus.timeline).schemaVersion, "1.7.0");
+  for (const v of ["1", "3", "4", "5", "6"])
+    assert.equal(
+      accepts(`project-v1_${v}`, { ...json(bus.timeline), schemaVersion: `1.${v}.0` }),
+      false,
+    );
+  // A timeline without B-roll has exactly one representation, the older one.
+  assert.equal(accepts("project-v1_7", { ...json(t), schemaVersion: "1.7.0" }), false);
+  const zoomed = AddZoom(id(50), t.id, {
+    clipId: id(6),
+    effectId: id(51),
+    zoom: planZoom({
+      startUs: "1000000",
+      endUs: "2000000",
+      easeInUs: "300000",
+      easeOutUs: "0",
+      easing: "ease-out",
+      intensity: 1.25,
+      track: null,
+      reframe: null,
+      composition: t.composition,
+      point: null,
+    }),
+  });
+  const mixed = new CommandBus(t);
+  mixed.apply(zoomed);
+  mixed.apply(command);
+  valid("project-v1_7", json(mixed.timeline));
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    JSON.parse(mixed.serializeHistory()),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    assert.equal(document.schemaVersion, "1.7.0");
+    valid("edit-history-v1_7", document);
+    for (const version of ["1", "2", "3", "4", "5", "6"])
+      assert.equal(
+        accepts(`edit-history-v1_${version}`, { ...document, schemaVersion: `1.${version}.0` }),
+        false,
+      );
+  }
+  assert.deepEqual(
+    CommandBus.restoreHistory(JSON.parse(mixed.serializeHistory())).timeline,
+    mixed.timeline,
+  );
+  mixed.undo();
+  assert.equal(json(mixed.timeline).schemaVersion, "1.6.0");
+  for (const hookEndUs of ["2999999", "0", "03000000", "3000000\n", 3000000]) {
+    const c = structuredClone(command);
+    c.payload.broll.hookEndUs = hookEndUs;
+    assert.equal(accepts("edit-command-v8", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+  for (const mutate of [
+    (c) => (c.schemaVersion = 7),
+    (c) => (c.payload.sources[0].kind = "audio"),
+    (c) => (c.payload.sources[0].url = "https://example.com/clip.mp4"),
+    (c) => (c.payload.clips = []),
+    (c) => (c.payload.clips[0].volumeDb = 0),
+    (c) => delete c.payload.clips[0].zoom,
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts("edit-command-v8", c), false);
     assert.throws(() => parseCommand(c));
   }
 });

@@ -8,6 +8,7 @@ import {
   audioMixV1Schema,
   projectV1_5Schema,
   projectV1_6Schema,
+  projectV1_7Schema,
   reframeV1Schema,
   zoomV1Schema,
 } from "@editagent/schemas";
@@ -35,6 +36,7 @@ function renderValidator() {
       audioMixV1Schema,
       projectV1_5Schema,
       projectV1_6Schema,
+      projectV1_7Schema,
       reframeV1Schema,
       zoomV1Schema,
     ])
