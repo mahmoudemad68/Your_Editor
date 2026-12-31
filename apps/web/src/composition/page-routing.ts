@@ -9,6 +9,7 @@ export const PAGE_ROUTE_PATTERNS = [
   "/brand-kits",
   "/components",
   "/demo",
+  "/demo/components",
   "/demo/design-system",
   "/demo/projects/[demoId]/editor",
   "/demo/projects/[demoId]/media",

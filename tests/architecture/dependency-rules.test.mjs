@@ -135,7 +135,7 @@ test("Next.js source may import react without an architecture violation", async 
 });
 
 test("the configured report keeps and checks imports of the shared composition and its components", async () => {
-  const web = "apps/web/src/presentation/editor/composition-preview.tsx";
+  const web = "apps/web/src/presentation/player-runtime.ts";
   const worker = "workers/render-worker/src/composition/index.tsx";
   const run = async (rules) =>
     JSON.parse(

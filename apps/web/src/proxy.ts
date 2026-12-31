@@ -50,6 +50,6 @@ export function proxy(request: NextRequest): NextResponse {
 export const config = {
   matcher: [
     "/:locale(en|ar)/:rest*",
-    "/((?!api(?:/|$)|auth(?:/|$)|health(?:/|$)|ready(?:/|$)|_next/|favicon\\.ico$|demo/projects/[^/]+/renders/sample/).*)",
+    "/((?!api(?:/|$)|auth(?:/|$)|health(?:/|$)|ready(?:/|$)|_next/|favicon\\.ico$|demo/projects/[^/]+/renders/sample/|demo/components/fonts/).*)",
   ],
 };

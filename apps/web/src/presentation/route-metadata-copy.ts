@@ -5,6 +5,7 @@ const en = {
   recovery: "Account recovery — EditAgent",
   demo: "EditAgent demo",
   designSystem: "Design system reference · EditAgent",
+  components: "Motion graphics · EditAgent",
   description: "Project dashboard for EditAgent",
 };
 
@@ -13,6 +14,7 @@ const ar: typeof en = {
   recovery: "استرداد الحساب — EditAgent",
   demo: "عرض EditAgent التجريبي",
   designSystem: "مرجع نظام التصميم · EditAgent",
+  components: "الرسوم المتحركة · EditAgent",
   description: "لوحة مشاريع EditAgent",
 };
 

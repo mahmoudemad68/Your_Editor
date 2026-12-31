@@ -5,12 +5,15 @@ import { PreferencesProvider } from "../presentation/preferences-provider";
 import { test } from "node:test";
 import DemoLayout from "../app/[locale]/(demo)/layout";
 import DemoPage from "../app/[locale]/(demo)/demo/page";
+import DemoComponentsPage from "../app/[locale]/(demo)/demo/components/page";
+import { GET as galleryFont } from "../app/(demo)/demo/components/fonts/[fontId]/route";
 import DemoEditorPage from "../app/[locale]/(demo)/demo/projects/[demoId]/editor/page";
 import DemoRendersPage from "../app/[locale]/(demo)/demo/projects/[demoId]/renders/page";
 import { GET as sampleExport } from "../app/(demo)/demo/projects/[demoId]/renders/sample/[file]/route";
 import DemoProjectLayout from "../app/[locale]/(demo)/demo/projects/[demoId]/layout";
 import DemoProjectGuardDefault from "../app/[locale]/(demo)/demo/projects/[demoId]/@guard/default";
 import DemoRendersGuard from "../app/[locale]/(demo)/demo/projects/[demoId]/@guard/renders/page";
+import previewFonts from "../presentation/motion-graphics/preview-fonts.json";
 import { DEMO_MODE_ENV } from "./workspace-mode";
 
 const NOT_FOUND_DIGEST = "NEXT_HTTP_ERROR_FALLBACK;404";
@@ -49,6 +52,8 @@ const renders = (demoId: string, job?: string) =>
   });
 const sample = (demoId: string, file: string) =>
   sampleExport(new Request("http://localhost/demo"), { params: Promise.resolve({ demoId, file }) });
+const font = (fontId: string) =>
+  galleryFont(new Request("http://localhost/demo"), { params: Promise.resolve({ fontId }) });
 const projectLayout = (demoId: string) =>
   DemoProjectLayout({ children: null, guard: null, params: Promise.resolve({ demoId }) });
 // The guard slot renders outside the client workspace boundary, so its 404 is a real HTTP 404.
@@ -65,6 +70,7 @@ for (const value of [undefined, "", "true", "ENABLED", "enabled "]) {
       await assertNotFound(() => editor("demo_project_podcast_en"));
       await assertNotFound(() => renders("demo_project_podcast_en"));
       assert.equal((await sample("demo_project_podcast_en", "captioned")).status, 404);
+      assert.equal((await font("cairo")).status, 404);
     }),
   );
 }
@@ -126,5 +132,20 @@ test(
     } finally {
       view.unmount();
     }
+  }),
+);
+
+test(
+  "the component gallery gets the default fonts and no other file",
+  withDemoMode("enabled", async () => {
+    assert.ok(DemoComponentsPage().props.components.length > 0);
+    for (const { id } of previewFonts) {
+      const response = await font(id);
+      assert.equal(response.headers.get("content-type"), "font/ttf");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      assert.ok((await response.arrayBuffer()).byteLength > 100_000, id);
+    }
+    for (const id of ["", "arial", "../cairo/OFL.txt", "cairo/Cairo.ttf", "__proto__"])
+      assert.equal((await font(id)).status, 404, id);
   }),
 );
