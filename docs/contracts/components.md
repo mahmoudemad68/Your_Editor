@@ -118,12 +118,35 @@ The check of the props runs in three places, always with the same schema:
 
 The component gets [`ComponentFrame`](../../packages/components/src/factory.ts) and its props. The same values have to give the same picture, because a render draws frames in any order and in several browser tabs:
 
+- Give the root element `key={frame}` when anything in it moves. Chrome repaints only the part of a tab that changed, and an edge at the border of that part can get another gray level. The picture would then depend on the frame that the tab drew before. A new element is always painted as a whole.
 - Animate from `frame`, never from a clock. Take a random-looking value from `random("seed")` of Remotion.
 - Take the size from `width` and `height`. The output can be smaller.
 - Draw every text of the props with `<Text>` and `textStyle`, exactly as given. A changed text, for example in upper case, can need glyphs that nobody planned. Give text of your own as a prop too.
 - Load nothing: no image, video, font or request.
 
 ESLint refuses the usual mistakes in `src/plugins`: `Date`, `performance`, `Math.random`, timers, `fetch`, media loaders, a dynamic import and raw HTML. `pnpm architecture` lets a plugin import only this package, React, Remotion and Zod. Both read source text and support review. They are not a sandbox.
+
+## Motion graphics pack
+
+US-402. Six components in `src/plugins`, each at version 1.0.0, for 16:9, 9:16 and 1:1.
+
+| Component         | Category      | Shows                                                                       | Texts, longest             |
+| ----------------- | ------------- | --------------------------------------------------------------------------- | -------------------------- |
+| `animated-text`   | `text`        | A sentence that arrives word by word                                        | `text` 160                 |
+| `keyword-pop`     | `text`        | One keyword on a colored label that pops up                                 | `text` 40                  |
+| `lower-third`     | `lower_third` | A name with an optional second line                                         | `name` 60, `detail` 80     |
+| `callout`         | `callout`     | A short text with an arrow to a place, or with a box around it              | `text` 80                  |
+| `progress-bar`    | `progress`    | A bar that fills from one percentage to another, with an optional label     | `label` 60                 |
+| `title-animation` | `title`       | An opening title with an optional subtitle, over the video or on a backdrop | `title` 80, `subtitle` 120 |
+
+- **Brand.** Every color is a prop. The font is the one that the project chose for the role `titles`, and it reaches the component as `textStyle`. Without a choice it is Montserrat, with Cairo for Arabic. Neither is a prop of its own: the render plans the fonts of a component before it draws, from the project and the manifest.
+- **Direction.** The first text decides it. An Arabic name moves a lower third to the right and fills a progress bar from the right. A second text has its own direction inside its line. Words are never separate boxes, so mixed lines keep their order. The place of a callout is a place in the picture and does not mirror.
+- **Size.** Each text takes the largest size at which it fits its area, measured again for every frame from the largest size down, so the result does not depend on the frame before. A word is broken only when it does not fit at a readable size.
+- **Time.** All motion comes from the frame number. A part of the animation takes at most a third of the clip, so a short clip still shows its text.
+
+The [component gallery](../ui/design-system.md#component-gallery) shows them in the browser.
+
+`tests/integration/motion-graphics.test.mjs` renders every frame twice, in separate browsers with one and three tabs, and compares the bytes. `cases.json` of the [visual comparison](../testing/visual-regression.md) has each component in 16:9 and 9:16, in English and in Arabic.
 
 ## Trust
 

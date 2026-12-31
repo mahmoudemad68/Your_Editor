@@ -5,6 +5,7 @@
 // US-407: captions in a registered project font, fetched by signed URL, with an Arabic fallback.
 // The ducked mix also draws such a caption, so one job has staged fonts and a soundtrack.
 // US-425: and timed word captions, so that every registered component has a reference frame.
+// US-402: and every component of the motion graphics pack, in both shapes and both languages.
 const { AbortSignal, structuredClone } = globalThis;
 const assert = require("node:assert/strict"),
   console = require("node:console"),
@@ -46,12 +47,13 @@ const { loadRenderWorkerConfig } = require("./dist/infrastructure/config.js"),
   { outputKey } = require("./dist/infrastructure/contract.js");
 const { RenderFonts, signedGets } = require("./dist/infrastructure/font-staging.js");
 const { BUNDLED_FONTS, readBundledFont } = require("@editagent/font-core");
+const { builtinComponents } = require("@editagent/components");
 const { HeadObjectCommand, PutObjectCommand } = require("@aws-sdk/client-s3");
 
 async function main() {
   const c = loadRenderWorkerConfig(),
     project = process.env.EDITAGENT_PROOF_PROJECT,
-    { reel, proxySha256, mislabelled, landscape, voices, music } = JSON.parse(
+    { reel, proxySha256, mislabelled, landscape, voices, music, arabicSamples } = JSON.parse(
       process.env.EDITAGENT_PROFILE_FIXTURES,
     ),
     seconds = Number(reel.durationUs) / 1e6,
@@ -531,6 +533,61 @@ async function main() {
       seconds: 1,
       wallMs: words.wallMs,
     });
+    // Each component of the pack for one second with its own example, and then with an Arabic one.
+    for (const [name, looks] of [
+      ["animated-text", [{}]],
+      ["keyword-pop", [{}]],
+      ["lower-third", [{}]],
+      ["callout", [{ shape: "arrow" }, { shape: "box" }]],
+      ["progress-bar", [{}]],
+      ["title-animation", [{}]],
+    ]) {
+      const { version, preview } = builtinComponents.list().find((c) => c.name === name),
+        instances = looks.flatMap((look) =>
+          [{}, arabicSamples[name]].map((sample) => ({
+            id: newId(),
+            name,
+            version,
+            props: { ...preview.props, ...sample, ...look },
+          })),
+        );
+      for (const [shape, width, height] of [
+        ["16x9", 640, 360],
+        ["9x16", 360, 640],
+      ]) {
+        const input = timeline(reel, instances.length * 1000000, null),
+          { timeline: snapshot } = input.props,
+          [track] = snapshot.tracks,
+          label = `motion-${name}-${shape}`;
+        // Light text and dark text both show on it.
+        input.props.background = "#5c677d";
+        Object.assign(snapshot.composition, { width, height });
+        snapshot.sources = [];
+        snapshot.componentsV1 = instances;
+        track.kind = "graphics";
+        track.clips = instances.map(({ id }, i) => ({
+          ...track.clips[0],
+          id: newId(),
+          kind: "graphics",
+          sourceId: null,
+          componentId: id,
+          inPoint: "0",
+          outPoint: "1000000",
+          timelineStartUs: String(i * 1000000),
+        }));
+        const result = await run(input);
+        assert.equal(result.job.status, "Completed", `${label}: ${result.job.failureReason}`);
+        artifacts.push({
+          label,
+          key: result.key,
+          width,
+          height,
+          seconds: instances.length,
+          silent: true,
+          wallMs: result.wallMs,
+        });
+      }
+    }
     // AC1 of US-315, on complete jobs: queue, staging, render, both validations and upload.
     const ffmpegRatio = wall["profile-ffmpeg-final"] / wall["profile-ffmpeg-preview"];
     assert.ok(ffmpegRatio >= 3, `Preview is only ${ffmpegRatio.toFixed(2)}x faster than final`);

@@ -678,7 +678,7 @@ try {
       const video = streams.find((s) => s.codec_type === "video");
       assert.deepEqual([video.width, video.height], [artifact.width, artifact.height]);
       assert.equal(Number(video.nb_frames), artifact.seconds * 30);
-      assert.equal(streams.filter((s) => s.codec_type === "audio").length, 1);
+      assert.equal(streams.filter((s) => s.codec_type === "audio").length, artifact.silent ? 0 : 1);
       if (artifact.label === "reframe-tracked") artifact.pixels = verifyTrackedReframe(file);
       if (artifact.label === "reframe-blurred") artifact.pixels = verifyBlurredReframe(file);
       if (artifact.mix) artifact.sound = verifyMix(file, artifact.mix);

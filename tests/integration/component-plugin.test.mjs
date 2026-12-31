@@ -120,7 +120,7 @@ test("AC1: a new component folder is listed by the tool, with its schema", async
   });
   assert.deepEqual(
     components.map(({ name, version }) => `${name}@${version}`),
-    ["meter@1.0.0", "title@1.0.0"],
+    ["meter@1.0.0", "progress-bar@1.0.0", "title-animation@1.0.0", "title@1.0.0"],
   );
   assert.deepEqual(Object.keys(components[0].propsSchema.properties).sort(), [
     "color",
