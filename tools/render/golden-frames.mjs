@@ -83,6 +83,37 @@ export function verifyGoldenFrames(file, label) {
     assert.ok(values[2] > 240);
     rows.push({ opacityProbeRgb: values });
   }
+  if (label.startsWith("transition-")) {
+    // The gray levels of the middle row, a sixteenth from each side and in the middle, before, in and
+    // after the middle of the transition. The old clip is black and the new one white (US-403).
+    const expected = {
+      "transition-crossfade": [Array(3).fill(60), Array(3).fill(128), Array(3).fill(196)],
+      "transition-dip-black": [Array(3).fill(0), Array(3).fill(0), Array(3).fill(106)],
+      "transition-dip-white": [Array(3).fill(149), Array(3).fill(255), Array(3).fill(255)],
+      "transition-slide": [
+        [0, 0, 255],
+        [0, null, 255],
+        [0, 255, 255],
+      ],
+      // The new clip comes up from the middle, and the old one is still behind it.
+      "transition-zoom-through": [
+        [0, 90, 0],
+        [0, 191, 0],
+        [null, 255, null],
+      ],
+    }[label];
+    const shown = [26, 30, 34].map((n) => {
+      const p = framePixels(file, n);
+      return [4, 32, 60].map((x) => p[(32 * 64 + x) * 4]);
+    });
+    for (const [i, levels] of expected.entries())
+      for (const [j, level] of levels.entries())
+        assert.ok(level === null || Math.abs(shown[i][j] - level) <= 12, `${label}: ${shown}`);
+    // Outside the transition the clips are untouched.
+    assert.equal(digest(framePixels(file, 22)), black);
+    assert.equal(digest(framePixels(file, 38)), white);
+    rows.push({ transitionProbe: shown });
+  }
   if (label === "caption-unicode" || label === "title-safe-text") {
     const p = framePixels(file, 15);
     assert.equal(digest(framePixels(file, 30)), black, "Text interval must end at frame 30");
