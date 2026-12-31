@@ -330,6 +330,25 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    // US-403. It names two clips and a registered transition. The tool takes the place of the cut
+    // from the timeline and refuses a length that the two clips do not have.
+    "editing.add-transition@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/fromClipId": "clip",
+        "/toClipId": "clip",
+        "/name": "literal",
+        "/version": "literal",
+        "/durationUs": "time_us",
+        "/sound": "literal",
+        "/props": "component_props",
+      },
+    },
+  ],
+  [
     // US-409. It writes the style memory of the project and proposes no edit. There is no text
     // argument: only a person writes the preferences. The basis is the caller's claim.
     "memory.record-style@1.0.0",

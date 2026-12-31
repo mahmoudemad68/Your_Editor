@@ -38,6 +38,7 @@ test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", (
     [
       "components.list-components",
       "editing.add-component",
+      "editing.add-transition",
       "editing.add-zoom",
       "editing.change-speed",
       "editing.crop-video",
@@ -185,6 +186,18 @@ test("US-401: a run lists and adds only the component categories of its level", 
       }),
     { code: "creativity_denied" },
   );
+});
+
+test("US-403: only a Creative run has transitions, like the component category", () => {
+  for (const [level, allowed] of [
+    ["conservative", false],
+    ["balanced", false],
+    ["creative", true],
+    ["autonomous", false],
+  ] as const) {
+    assert.equal(levelAllowsTool(level as CreativityLevel, "editing.add-transition"), allowed);
+    assert.equal(levelAllowsComponent(level as CreativityLevel, "transition"), allowed);
+  }
 });
 
 test("US-412: a run searches only the asset sources of its level", () => {

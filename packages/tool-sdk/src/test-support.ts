@@ -228,6 +228,7 @@ export const componentCatalog: ComponentCatalog = {
   list: () => [
     component("card", "title", ["9:16"]),
     component("note", "text", ["16:9", "9:16", "1:1"]),
+    component("wipe", "transition", ["16:9", "9:16", "1:1"]),
   ],
   check(_component, props) {
     const text = (props as { text?: unknown }).text;
