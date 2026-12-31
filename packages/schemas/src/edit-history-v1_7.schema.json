@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://editagent.local/schemas/edit-history-v1_7.schema.json",
-  "title": "B-roll-capable edit log, history and inverse 1.7.0",
+  "title": "Component-capable edit log, history and inverse 1.7.0",
   "description": "Pure data. The domain additionally validates references, ranges, inverse preconditions and history cursor bounds.",
   "$defs": {
     "command": {

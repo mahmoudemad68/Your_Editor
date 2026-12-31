@@ -8,6 +8,11 @@ import {
   selectMusicToolManifest,
 } from "./audio-tools.js";
 import { brollToolManifest, registerBrollTool } from "./broll-tool.js";
+import {
+  addComponentToolManifest,
+  listComponentsToolManifest,
+  registerComponentTools,
+} from "./component-tools.js";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
@@ -16,7 +21,7 @@ import { memoryToolManifest, registerMemoryTool } from "./memory-tool.js";
 import { registerReframeTool, reframeToolManifest } from "./reframe-tool.js";
 import { registerZoomTool, zoomToolManifest } from "./zoom-tool.js";
 import { ToolRegistry, type ToolManifest, type ToolPermission } from "./registry.js";
-import { MemoryStore, authority, manifest, tool } from "./test-support.js";
+import { MemoryStore, authority, componentCatalog, manifest, tool } from "./test-support.js";
 import {
   REVIEWED_TOOLS,
   argumentReferences,
@@ -46,6 +51,7 @@ const shipped = () => {
   );
   registerFontTools(registry, authority);
   registerZoomTool(registry, authority, evidence);
+  registerComponentTools(registry, authority, componentCatalog);
   registerAssetSearchTool(registry, {
     search: async () => {
       throw new Error("not used");
@@ -89,6 +95,8 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
         assetSearchToolManifest(),
         selectMusicToolManifest(),
         brollToolManifest(),
+        listComponentsToolManifest(),
+        addComponentToolManifest(componentCatalog),
       ].length,
   );
 });
@@ -238,6 +246,34 @@ test("US-412: the search text is short and is the only text of the tool", () => 
   assert.match(
     review({ notes: { type: "string", minLength: 1, maxLength: 200 } }),
     /\/notes is an unreviewed argument/,
+  );
+});
+
+test("US-401: component props are the only open argument, and the component is a closed choice", () => {
+  const manifest = addComponentToolManifest(componentCatalog),
+    properties = manifest.inputSchema.properties as Record<string, object>;
+  const review = (change: Record<string, object>) => {
+    const registry = new ToolRegistry();
+    registry.register(
+      { ...manifest, inputSchema: object({ ...properties, ...change }) },
+      { mode: "in-process", tool: implementation },
+    );
+    return reviewToolSurface(registry).join("; ");
+  };
+  assert.equal(review({}), "");
+  assert.match(
+    review({ name: { type: "string", maxLength: 40 } }),
+    /\/name is not a closed literal/,
+  );
+  assert.match(
+    review({ props: { ...properties.props, maxProperties: 64 } }),
+    /\/props is not a closed component_props/,
+  );
+  assert.match(review({ options: properties.props! }), /\/options is an unreviewed argument/);
+  // An open object cannot pass as an array item or below a closed object without its own entry.
+  assert.match(
+    review({ nested: object({ data: properties.props }) }),
+    /\/nested\/data is an unreviewed argument/,
   );
 });
 

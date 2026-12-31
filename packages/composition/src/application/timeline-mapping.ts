@@ -1,5 +1,6 @@
 import {
   Timeline,
+  firstFrameFrom,
   frameTime,
   type TimelineSnapshot,
   type ClipSnapshot,
@@ -9,15 +10,13 @@ import {
   type ReframeV1,
   type AudioMixV1,
   type ZoomV1,
+  type ComponentInstanceV1,
 } from "@editagent/domain";
-import type { CompositionProxy, RenderInput, TimelineInput } from "./ports.js";
-/** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
+import { builtinComponents, type ComponentRegistry } from "@editagent/components";
+import type { ComponentBinding, CompositionProxy, RenderInput, TimelineInput } from "./ports.js";
+/** `firstFrameFrom` of the domain, as a frame number inside the budget of a render. */
 export function firstFrameAt(time: bigint, rate: FrameRate): number {
-  if (time < 0n) throw new Error("Negative frame boundary.");
-  if (time === 0n) return 0;
-  const a = (2n * time - 1n) * rate.numerator,
-    b = 2000000n * rate.denominator;
-  const frame = (a + b - 1n) / b;
+  const frame = firstFrameFrom(time, rate);
   if (frame > 108000n) throw new Error("Render frame budget exceeded.");
   return Number(frame);
 }
@@ -96,7 +95,16 @@ export interface MappedClip {
   /** Zooms of the clip (US-311), one at a time; their times are source microseconds too. */
   zooms?: ZoomV1[];
 }
+/** A component instance that the registry accepted (US-401), with what its manifest says. */
+export interface PlannedComponent extends ComponentInstanceV1 {
+  /** Every text that it draws. */
+  readonly texts: readonly string[];
+  /** The fonts that its manifest asks for. */
+  readonly fonts: readonly string[];
+}
 export interface TimelinePlan {
+  /** What the graphics clips show, by component ID. */
+  components?: PlannedComponent[];
   /** Voice level, music bed and ducking (US-314). Clip volumes include its gains. */
   audioMixV1?: AudioMixV1;
   captionsV1?: ProjectedCaptionV1[];
@@ -106,6 +114,7 @@ export interface TimelinePlan {
 export type TimelineMappingStage =
   | "canonical_timeline"
   | "timeline_admission"
+  | "component_resolution"
   | "clip_mapping"
   | "caption_projection"
   | "caption_budget";
@@ -119,7 +128,24 @@ export class TimelineMappingError extends Error {
     this.name = "TimelineMappingError";
   }
 }
-export function mapTimeline(input: TimelineInput): TimelinePlan {
+/** The names of render jobs from before US-401. New instances are part of the timeline. The render
+ * contract checks these props as it did for those jobs, so a title keeps the characters that
+ * `displayText` refuses for a new one. A Windows line break is one line break. A CR alone stays:
+ * Chrome draws nothing for it, but it separates Arabic letters. */
+const boundInstance = (binding: ComponentBinding): ComponentInstanceV1 => ({
+  id: binding.componentId,
+  version: "1.0.0",
+  ...(binding.type === "solid-v1"
+    ? { name: "solid", props: binding.props }
+    : {
+        name: "title",
+        props: { ...binding.props, text: binding.props.text.replaceAll("\r\n", "\n") },
+      }),
+});
+export function mapTimeline(
+  input: TimelineInput,
+  registry: ComponentRegistry = builtinComponents,
+): TimelinePlan {
   let stage: TimelineMappingStage = "canonical_timeline";
   try {
     const snapshot: TimelineSnapshot = Timeline.restore(input.props.timeline).toSnapshot();
@@ -148,9 +174,13 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
       snapshot.sources.some((s) => BigInt(s.durationUs) > 1800000000n)
     )
       throw new Error("Timeline render admission exceeded.");
-    const bindings = new Map(input.props.components.map((b) => [b.componentId, b]));
-    if (bindings.size !== input.props.components.length)
-      throw new Error("Duplicate component binding.");
+    stage = "component_resolution";
+    const placed = snapshot.componentsV1 ?? [],
+      instances = [...input.props.components.map(boundInstance), ...placed];
+    const componentIds = new Set(instances.map((instance) => instance.id));
+    if (componentIds.size !== instances.length) throw new Error("Duplicate component binding.");
+    // The last check before a render. Its error names the prop that the component refuses.
+    for (const instance of placed) registry.require(instance, instance.props);
     const clips: MappedClip[] = [],
       mix = snapshot.audioMixV1;
     stage = "clip_mapping";
@@ -160,7 +190,7 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
       for (const clip of track.clips) {
         if (clip.text !== null && clip.text.length > 1000)
           throw new Error("Caption render budget exceeded.");
-        if (clip.kind === "graphics" && (!clip.componentId || !bindings.has(clip.componentId)))
+        if (clip.kind === "graphics" && (!clip.componentId || !componentIds.has(clip.componentId)))
           throw new Error("Unknown graphics component.");
         const start = BigInt(clip.timelineStartUs),
           end = start + BigInt(clip.outPoint) - BigInt(clip.inPoint);
@@ -209,9 +239,18 @@ export function mapTimeline(input: TimelineInput): TimelinePlan {
       captionFrameBoundaries({ clips, timing, captionsV1 }).length > 4096
     )
       throw new Error("Caption frame budget exceeded.");
+    const shown = new Set(clips.map(({ clip }) => clip.componentId));
+    const components: PlannedComponent[] = instances
+      .filter((instance) => shown.has(instance.id))
+      .map((instance) => ({
+        ...instance,
+        texts: registry.texts(instance, instance.props),
+        fonts: registry.find(instance)!.requiredFonts,
+      }));
     return {
       clips,
       timing,
+      ...(components.length ? { components } : {}),
       ...(captionsV1.length ? { captionsV1 } : {}),
       ...(mix ? { audioMixV1: mix } : {}),
     };

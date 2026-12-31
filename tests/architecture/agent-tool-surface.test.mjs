@@ -196,6 +196,7 @@ test("tools are defined and registered only in reviewed files", () => {
     "packages/tool-sdk/src/audio-tools.ts": ["AudioTool"],
     "packages/tool-sdk/src/broll-tool.ts": ["BrollTool"],
     "packages/tool-sdk/src/caption-tools.ts": ["CaptionTool"],
+    "packages/tool-sdk/src/component-tools.ts": ["AddComponentTool", "ListComponentsTool"],
     "packages/tool-sdk/src/editing-tools.ts": ["TimelineEditingTool"],
     "packages/tool-sdk/src/font-tools.ts": ["FontRoleTool"],
     "packages/tool-sdk/src/highlight-tools.ts": ["HighlightTool"],
@@ -215,6 +216,7 @@ test("tools are defined and registered only in reviewed files", () => {
     "packages/tool-sdk/src/audio-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/broll-tool.ts": ["registry.register"],
     "packages/tool-sdk/src/caption-tools.ts": ["registry.register"],
+    "packages/tool-sdk/src/component-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/editing-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/font-tools.ts": ["registry.register"],
     "packages/tool-sdk/src/highlight-tools.ts": ["registry.register"],
@@ -498,6 +500,8 @@ test("agent code reaches the network only through the provider and the render po
   const plain = new Set([
     "@editagent/agent-core",
     "@editagent/analysis-core",
+    // Its root entry point is data and checks. `component-registry-without-react` keeps it that way.
+    "@editagent/components",
     "@editagent/domain",
     "@editagent/job-queue",
     "@editagent/schemas",

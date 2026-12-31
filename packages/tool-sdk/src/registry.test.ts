@@ -126,6 +126,13 @@ for (const schema of [
   { type: "number", maximum: Infinity },
   { type: "string", maxLength: 30, pattern: "(a+)+$" },
   { type: "object", properties: {}, additionalProperties: true },
+  // Open data needs a bound, and it cannot look like an object whose fields are checked.
+  { type: "object", additionalProperties: true },
+  { type: "object", additionalProperties: true, maxProperties: 65 },
+  { type: "object", additionalProperties: true, maxProperties: 8, required: ["a"] },
+  { type: "object", additionalProperties: true, maxProperties: 8, properties: {} },
+  { type: "object", additionalProperties: { type: "boolean" }, maxProperties: 8 },
+  { type: "object", maxProperties: 8 },
 ])
   test(`hostile schema rejected ${JSON.stringify(schema)}`, () =>
     assert.throws(() => compileSchema(schema)));

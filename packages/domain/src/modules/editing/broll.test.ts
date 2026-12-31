@@ -337,17 +337,17 @@ describe("US-413 AddBroll", () => {
     ]);
     expect(timeline.sources.map((s) => s.id)).toContain(id(501));
     expect(timeline.composition.durationUs).toBe(LENGTH);
-    expect(inverse.schemaVersion).toBe("1.7.0");
+    expect(inverse.schemaVersion).toBe("1.8.0");
     expect(applyInverse(timeline, inverse).toSnapshot()).toEqual(talk().toSnapshot());
     expect(Timeline.restore(timeline.toSnapshot()).toSnapshot()).toEqual(timeline.toSnapshot());
   });
-  it("is command 8 in 1.7.0 documents, and replays", () => {
+  it("is command 9 in 1.8.0 documents, and replays", () => {
     const bus = new CommandBus(talk());
     bus.apply(insert());
-    expect(bus.commandLog().schemaVersion).toBe("1.7.0");
-    expect(insert().schemaVersion).toBe(8);
+    expect(bus.commandLog().schemaVersion).toBe("1.8.0");
+    expect(insert().schemaVersion).toBe(9);
     expect(replay(talk(), bus.commandLog()).toSnapshot()).toEqual(bus.timeline.toSnapshot());
-    expect(() => parseCommand({ ...insert(), schemaVersion: 7 })).toThrow();
+    expect(() => parseCommand({ ...insert(), schemaVersion: 8 })).toThrow();
   });
   it("replaces earlier B-roll and its sources, and keeps a source that others use", () => {
     const first = applyCommand(talk(), insert()).timeline,

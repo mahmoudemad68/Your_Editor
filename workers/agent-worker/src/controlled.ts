@@ -1,3 +1,4 @@
+import { builtinComponents } from "@editagent/components";
 import { Timeline } from "@editagent/domain";
 import {
   AgentError,
@@ -20,6 +21,7 @@ import {
   registerEditingTools,
   registerHighlightTools,
   registerCaptionTools,
+  registerComponentTools,
   registerFontTools,
   registerMemoryTool,
   registerReframeTool,
@@ -109,6 +111,8 @@ export async function consumeControlledWorker(
   );
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
+  // The same: an edit plan has no step for a component yet, so no run gets these two.
+  registerComponentTools(registry, authority, builtinComponents);
   // No subject track is stored before US-207. A call that names one is refused.
   registerReframeTool(registry, authority, {
     async read() {

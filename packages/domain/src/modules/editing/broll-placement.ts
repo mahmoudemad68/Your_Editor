@@ -2,15 +2,10 @@
  * moments, a search gives the footage, and all else is decided here from the arguments alone. So the
  * same request on the same evidence has one answer. Times are composition microseconds. */
 import { DomainError } from "../../kernel/error.js";
-import { frameTime, type FrameRate } from "../../kernel/time.js";
+import { firstFrameFrom, frameTime, type FrameRate } from "../../kernel/time.js";
 import { BROLL_LIMITS } from "./broll.js";
 import type { BrollClip } from "./commands.js";
-import {
-  SENTENCE_END,
-  SENTENCE_PAUSE_US,
-  firstFrameFrom,
-  type HighlightWord,
-} from "./highlights.js";
+import { SENTENCE_END, SENTENCE_PAUSE_US, type HighlightWord } from "./highlights.js";
 import { REFRAME_ASPECTS, type ReframeAspect } from "./reframe.js";
 import { ZOOM_UNIT, zoomWindowSize } from "./zoom.js";
 

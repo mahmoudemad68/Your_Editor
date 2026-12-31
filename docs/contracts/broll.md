@@ -14,7 +14,7 @@ Code: `packages/domain/src/modules/editing/broll.ts` and `commands.ts`. The time
 
 A later cut moves clips to the left. What it moves over the hook is cropped, and a clip of which less than 1 s would be left is removed. When none is left, the track and `brollV1` go with it. A clip cannot be moved to another track. Undo restores all of it.
 
-The command `AddBroll` has `schemaVersion` 8, and a document with B-roll has version 1.7.0: `project-v1_7`, `edit-history-v1_7` and `edit-command-v8`. Documents without it keep their earlier version. A second `AddBroll` replaces the first.
+The command `AddBroll` has `schemaVersion` 9, and a document with B-roll has version 1.8.0: `project-v1_8`, `edit-history-v1_8` and `edit-command-v9`. It can also hold [components](components.md) and everything else of the earlier versions. Documents without B-roll keep their earlier version. A second `AddBroll` replaces the first.
 
 ## Tool
 

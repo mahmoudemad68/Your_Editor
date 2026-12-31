@@ -63,6 +63,17 @@ export function frameTime(index: FrameIndex, rate: FrameRate): Microseconds {
   return rounded(frameIndex(index) * 1000000n * denominator, numerator);
 }
 
+/** First frame whose `frameTime` is at or after `time`. A clip shows the frames from the one of its
+ * start up to the one of its end, so it shows none when both are the same. */
+export function firstFrameFrom(time: Microseconds, rate: FrameRate): FrameIndex {
+  const { numerator, denominator } = rate;
+  checkFrameRate(numerator, denominator);
+  if (microseconds(time) === 0n) return 0n;
+  // `frameTime` rounds half up, so it reaches `time` from half a microsecond before it.
+  const scale = 2_000_000n * denominator;
+  return ((2n * time - 1n) * numerator + scale - 1n) / scale;
+}
+
 export function snapToFrame(time: Microseconds | string, rate: FrameRate): Microseconds {
   const fps = frameRate(rate.numerator, rate.denominator);
   const index = rounded(microseconds(time) * fps.numerator, 1000000n * fps.denominator);

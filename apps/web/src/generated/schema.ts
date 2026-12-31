@@ -5520,7 +5520,7 @@ export interface operations {
                         }
                       | {
                           /** @enum {number} */
-                          schemaVersion: 8;
+                          schemaVersion: 9;
                           id: string;
                           timelineId: string;
                           /** @enum {string} */

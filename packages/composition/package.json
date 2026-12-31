@@ -23,6 +23,7 @@
     "test": "node ../../tools/test/run-node-tests.mjs dist/preview-props.test.js"
   },
   "dependencies": {
+    "@editagent/components": "workspace:*",
     "@editagent/domain": "workspace:*",
     "react": "19.3.0",
     "react-dom": "19.3.0",

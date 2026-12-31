@@ -118,7 +118,7 @@ const object = (properties: Record<string, unknown>): JsonSchema => ({
 export const INSERT_BROLL_TOOL = Object.freeze({ name: "editing.insert-broll", version: "1.0.0" });
 export const brollToolManifest = (): ToolManifest => ({
   schemaVersion: 1,
-  id: "018fe277-6ec0-7000-8000-218222000700",
+  id: "018fe277-6ec0-7000-8000-218222000800",
   ...INSERT_BROLL_TOOL,
   description:
     "Propose B-roll from the licensed library on an overlay track of its own, where it shows what is said. It names the detected speech and faces of every video source, and chooses the moments, the clips of two to four seconds and their crop itself. The first three seconds of speech, close-ups and faces that appear stay visible. light keeps the speaker in view for most of the video. Replaces earlier B-roll. No render.",
@@ -135,7 +135,7 @@ export const brollToolManifest = (): ToolManifest => ({
     schemaVersion: { type: "integer", const: 1 },
     kind: { type: "string", const: "timeline-proposal", maxLength: 17 },
     basisSha256: hash,
-    // One canonical serialized v8 command; parseCommand validates it again before a commit.
+    // One canonical serialized v9 command; parseCommand validates it again before a commit.
     commands: {
       type: "array",
       minItems: 1,

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://editagent.local/schemas/project-v1_7.schema.json",
   "title": "Canonical project.json 1.7.0",
-  "description": "Adds B-roll (US-413). It may also hold zooms (US-311), an audio mix (US-314) and font roles (US-407). A document without B-roll keeps its earlier version. The domain also checks the track and the times.",
+  "description": "Adds components with their props (US-401). It may also hold everything of 1.6.0, zooms included. A document without a component keeps its earlier version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "project", "timeline"],
@@ -18,32 +18,18 @@
     }
   },
   "$defs": {
-    "broll": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["schemaVersion", "trackId", "hookEndUs"],
-      "properties": {
-        "schemaVersion": {
-          "const": "1.0.0"
-        },
-        "trackId": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-          "minLength": 36,
-          "maxLength": 36
-        },
-        "hookEndUs": {
-          "description": "No clip of the track starts before this time. At least three seconds.",
-          "type": "string",
-          "maxLength": 16,
-          "pattern": "^([3-9][0-9]{6}|[1-9][0-9]{7,15})$"
-        }
-      }
-    },
     "timeline": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "projectId", "createdAt", "composition", "sources", "tracks", "brollV1"],
+      "required": [
+        "id",
+        "projectId",
+        "createdAt",
+        "composition",
+        "sources",
+        "tracks",
+        "componentsV1"
+      ],
       "properties": {
         "id": {
           "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/id"
@@ -72,8 +58,13 @@
         "fontRolesV1": {
           "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/fontRolesV1"
         },
-        "brollV1": {
-          "$ref": "#/$defs/broll"
+        "componentsV1": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "https://editagent.local/schemas/component-instance-v1.schema.json"
+          }
         }
       }
     }

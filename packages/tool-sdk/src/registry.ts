@@ -4,12 +4,14 @@ import { toolId } from "@editagent/domain";
 import { type ValidateFunction } from "ajv";
 import {
   ToolError,
+  ToolInputError,
   compileSchema,
   contentHash,
   freeze,
   jsonValue,
   validate,
   schemaDiagnostics,
+  type InputProblem,
   type JsonSchema,
 } from "./validation.js";
 import { levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
@@ -71,6 +73,9 @@ export interface OwnedToolRun {
   forceStop?(): Promise<void>;
 }
 export interface ITool {
+  /** Checks that a closed schema cannot express. In-process tools only: the registry runs it after
+   * the schema, wherever an input is validated, so it reads no state and has no effect. */
+  validateInput?(input: unknown): readonly InputProblem[];
   start(input: unknown, context: ToolContext): OwnedToolRun;
 }
 export interface IAudioTool extends ITool {
@@ -283,6 +288,10 @@ export class ToolRegistry {
           `invalid_${phase}`,
           `${phase}: /${rule.start},/${rule.end} rule ordered`,
         );
+    if (phase === "input" && t.binding.mode === "in-process") {
+      const problems = t.binding.tool.validateInput?.(safe) ?? [];
+      if (problems.length) throw new ToolInputError(problems);
+    }
     return safe;
   }
 }

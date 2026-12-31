@@ -1995,7 +1995,7 @@ test(
                 );
                 assert.deepEqual(
                   steps.at(-1)!.commands!.map((c) => [c.type, c.schemaVersion]),
-                  [["AddBroll", 8]],
+                  [["AddBroll", 9]],
                 );
 
                 // Acceptance 1: only on the overlay track, and never in the hook.

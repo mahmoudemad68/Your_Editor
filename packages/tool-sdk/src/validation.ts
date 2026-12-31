@@ -14,6 +14,17 @@ export class ToolError extends Error {
     this.stack = `ToolError: ${message}`;
   }
 }
+/** One refused part of an input. `field` is a JSON pointer without any name or value of the caller. */
+export interface InputProblem {
+  readonly field: string;
+  readonly rule: string;
+}
+/** An input that a tool refuses, by field. The executor gives the message to the caller. */
+export class ToolInputError extends ToolError {
+  constructor(problems: readonly InputProblem[]) {
+    super("invalid_input", `input: ${JSON.stringify(problems)}`);
+  }
+}
 export type JsonSchema = Readonly<Record<string, unknown>>;
 /** Data is JSON, never executable objects/getters/classes. Bounded before validation/hash. */
 export function jsonValue(value: unknown): unknown {
@@ -148,7 +159,16 @@ export function compileSchema(schema: JsonSchema): ValidateFunction {
     const allowed = [...common, ...byType[s.type]!];
     if (Object.keys(s).some((k) => !allowed.includes(k)))
       throw new ToolError("invalid_schema", "Unsupported schema keyword or reference");
-    if (s.type === "object") {
+    // Data that a schema of the component registry describes, and that its tool checks (US-401).
+    // It has to be bounded, and nothing about it may look like a schema that was checked.
+    const openData =
+      s.type === "object" &&
+      s.additionalProperties === true &&
+      s.properties === undefined &&
+      s.required === undefined &&
+      Number.isSafeInteger(s.maxProperties) &&
+      (s.maxProperties as number) <= 64;
+    if (s.type === "object" && !openData) {
       if (
         s.additionalProperties !== false ||
         !s.properties ||
@@ -320,6 +340,8 @@ export function safeErrorCode(code: unknown): string {
     "music_no_match",
     // US-413: no footage of the library fits what is said at a moment that may be covered.
     "broll_no_match",
+    // US-401: the component does not support the aspect ratio of the composition.
+    "component_aspect_unsupported",
     "cancelled",
     "timed_out",
     "remote_unavailable",

@@ -544,11 +544,11 @@ const musicCommands = [
     }),
   }),
 ] as const;
-/** US-413: B-roll in the shape of edit-command-v8. It names the footage by its ID alone. */
+/** US-413: B-roll in the shape of edit-command-v9. It names the footage by its ID alone. */
 const brollCommands = [
   z.strictObject({
     ...agentCommandBase,
-    schemaVersion: z.literal(8),
+    schemaVersion: z.literal(9),
     type: z.literal("AddBroll"),
     payload: z.strictObject({
       broll: z.strictObject({

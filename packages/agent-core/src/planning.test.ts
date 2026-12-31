@@ -325,6 +325,46 @@ function validateRemoval(
     plan,
   );
 }
+test("US-401: no plan format has a component step, even when the context lists the tool", async () => {
+  const f = await fixture();
+  const facts = JSON.parse(f.context.serialized) as { authorizedTools: unknown[] };
+  facts.authorizedTools.push({
+    name: "editing.add-component",
+    version: "1.0.0",
+    manifestSha256: "a".repeat(64),
+  });
+  const context = { ...f.context, serialized: JSON.stringify(facts) },
+    step = {
+      id: "component",
+      tool: "editing.add-component",
+      version: "1.0.0",
+      dependencies: [],
+      clipId: id(5),
+      name: "title",
+      props: { text: "Hello" },
+    };
+  for (const schemaVersion of [f.plan.schemaVersion, "1.2.0"])
+    for (const configuration of [
+      f.configuration,
+      { ...f.configuration, requiredCapabilities: ["remove_ranges" as const, "render" as const] },
+    ])
+      assert.throws(
+        () =>
+          validateEditPlan(
+            {
+              ...f.plan,
+              schemaVersion,
+              steps: [step],
+              stopCriteria: { ...f.plan.stopCriteria, afterSteps: 1 },
+            },
+            f.timeline,
+            context,
+            f.registry,
+            configuration,
+          ),
+        (e: unknown) => e instanceof PlanningError && e.code === "PLAN_INVALID",
+      );
+});
 test("a removal past the silence evidence that fitted the context is refused, not assumed audible", async () => {
   const f = await fixture();
   const validate = (knownUntil: string, omitted: number) =>

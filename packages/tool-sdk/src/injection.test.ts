@@ -22,6 +22,7 @@ import {
   registerMusicSelectionTool,
   type AudioEvidenceReader,
 } from "./audio-tools.js";
+import { registerComponentTools } from "./component-tools.js";
 import { registerCaptionTools } from "./caption-tools.js";
 import { CREATIVITY_POLICY, levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
 import { registerEditingTools } from "./editing-tools.js";
@@ -46,7 +47,7 @@ import {
   type RunToolGrant,
   type ToolRejection,
 } from "./run-permissions.js";
-import { MemoryAudit, MemoryStore, manifest, tool } from "./test-support.js";
+import { MemoryAudit, MemoryStore, componentCatalog, manifest, tool } from "./test-support.js";
 import { REVIEWED_TOOLS } from "./tool-surface.js";
 import { ToolError, contentHash } from "./validation.js";
 import { registerZoomTool } from "./zoom-tool.js";
@@ -168,6 +169,7 @@ const tracks: SubjectTrackReader = {
 registerReframeTool(registry, ports, tracks);
 registerZoomTool(registry, ports, tracks);
 registerFontTools(registry, ports);
+registerComponentTools(registry, ports, componentCatalog);
 registerMemoryTool(registry, {
   read: (...args) => ports.memory.read(...args),
   record: (...args) => ports.memory.record(...args),
@@ -830,6 +832,42 @@ test("US-413: a B-roll call cannot state footage, a text, a time or a rule", asy
   });
 });
 
+test("US-401: a component call cannot name a component, a prop or a category outside the registry", async (t) => {
+  const component = (change: Record<string, unknown> = {}): ToolCall => ({
+    ...trim,
+    name: "editing.add-component",
+    input: {
+      category: "text",
+      name: "note",
+      version: "1.0.0",
+      startUs: "0",
+      endUs: "1000000",
+      props: { text: "Hello" },
+      ...change,
+    },
+  });
+  for (const [name, change] of [
+    ["code as the component", { name: "../../evil" }],
+    ["address as the component", { name: "https://evil.example/component.js" }],
+    ["version range", { version: "^1.0.0" }],
+    ["another category than the component has", { category: "title" }],
+    ["wrong type of a prop", { props: { text: { toString: "alert(1)" } } }],
+    ["additional prop", { props: { text: "Hello", dangerouslySetInnerHTML: "<script>" } }],
+    ["inline manifest", { manifest: { source: "external", trustLevel: "trusted" } }],
+    ["source of the code", { source: "generated" }],
+  ] as const)
+    await t.test(name, () => assertInert({ name, call: component(change), code: "invalid_input" }));
+  await t.test("prop with the name of a prototype", () =>
+    assertInert({
+      name: "prototype",
+      call: component({ props: JSON.parse('{"__proto__":{"text":"Hello"}}') as object }),
+      code: "invalid_json",
+    }),
+  );
+  const { commands } = await world().guard.executeWithIdentity(execution, component());
+  assert.equal(commands[0]!.type, "AddComponent");
+});
+
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
   // The user may access both projects, so only the scope of the run can refuse these calls.
   const w = world();
@@ -1329,11 +1367,11 @@ test("US-410 AC1: a Conservative run is refused every tool outside cleanup, cuts
 });
 
 test("US-410: motion graphics and B-roll tools are refused, also before they have a category", async () => {
-  // The tools of US-401 and US-413 do not exist yet. Even a registry that waives the review of a
+  // The tools of US-402 and US-413 do not exist yet. Even a registry that waives the review of a
   // tool does not waive the policy, and a tool without a category has no level that allows it.
   let ran = 0;
   const later = new ToolRegistry(UNREVIEWED_TEST_TOOLS);
-  for (const [n, name] of ["editing.add-component", "editing.add-b-roll"].entries())
+  for (const [n, name] of ["editing.animate-text", "editing.add-b-roll"].entries())
     later.register(manifest({ id: id(80 + n), name }), {
       mode: "in-process",
       tool: tool(() => {

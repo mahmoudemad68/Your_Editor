@@ -11,6 +11,7 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@editagent/components": "workspace:*",
     "@editagent/domain": "workspace:*",
     "@editagent/schemas": "workspace:*",
     "@editagent/shared": "workspace:*",

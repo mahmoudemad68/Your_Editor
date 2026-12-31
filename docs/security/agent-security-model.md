@@ -40,7 +40,7 @@ There is no permission for a shell, a process, a host path, the network, deletio
 
 `editing.set-font-role@1.0.0` is reviewed and registered, but no capability grants it and no run kind lists it. It needs `project.read` and `timeline.propose`, takes a role and a font ID, and cannot add text. A short-form run does not get it for two reasons. Its steps are built by trusted code, and none of them chooses a font. Its reading has no field for a font, so a grant would only widen what a hijacked model can reach. A run without an assignment still renders Arabic with an Arabic-capable font. A later story that adds a font choice to a run has to add a stored capability, a grant and a pinned step.
 
-`assets.search-assets@1.0.0` (US-412) is reviewed, but no process registers it, no capability grants it and no run kind lists it. It needs `project.read` and `asset.read`, which the permission `media.read` covers, and it changes nothing. It is the only tool with a text argument, see [Argument allow-lists](#argument-allow-lists). It searches the shared library, so an ID in its answer is not an asset of the project: the asset allow-list of the run refuses it in every other tool. `editing.insert-broll` runs the same search in trusted code and does not need this tool.
+`assets.search-assets@1.0.0` (US-412) is reviewed, but no process registers it, no capability grants it and no run kind lists it. It needs `project.read` and `asset.read`, which the permission `media.read` covers, and it changes nothing. It is the only tool with a free text argument besides the texts in the props of a [component](#components), see [Argument allow-lists](#argument-allow-lists). It searches the shared library, so an ID in its answer is not an asset of the project: the asset allow-list of the run refuses it in every other tool. `editing.insert-broll` runs the same search in trusted code and does not need this tool.
 
 `editing.select-music@1.0.0` (US-414) is granted by the stored capability `music`, and only the short-form run kind pins it. The capability has one source: the mood that the creator set in the run request. Admission stores it in `agent_runs.target_music_mood`, a trigger refuses a change, and `withRunTarget` adds the capability when the session is opened. A configuration that states `music` without a stored mood is refused, and so is a stored session that differs from its run. The model does not see the tool as a choice: its reading has no field for music, and trusted code builds the one call. The tool needs `timeline.propose`, `asset.read` and `analysis.read`. Its input is a closed list of moods, a tempo range, levels and speech references. It cannot name a track, a time, a license or a text. The one ID that the caller does not send is the chosen track, which belongs to no project. The review marks the tool with `libraryMusic`, and only for such a tool does `ToolExecutor` ask the authority for the resource kind `library_music`: a track in the category `music` with the trust level `first_party` or `curated`. Without the mark, a library ID in a command is a foreign asset and is `denied`, also in `editing.add-music`. The output has no name, tag or credit of the pack. A run that asked for no music has neither the capability nor the stage, and a call for the tool in it is refused.
 
@@ -66,7 +66,7 @@ US-410. A run has one level, `conservative`, `balanced` or `creative`. It limits
 | `search`          | `search-assets`. Its category is limited further, see below      | Yes          | Yes      | Yes      |
 | `typography`      | `set-font-role`                                                  | No           | Yes      | Yes      |
 | `framing`         | `crop-video`, `resize-video`, `reframe-video`                    | No           | Yes      | Yes      |
-| `motion_graphics` | `add-zoom`. The component tools of US-401 when they exist        | No           | Yes      | Yes      |
+| `motion_graphics` | `add-zoom`, `list-components`, `add-component`                   | No           | Yes      | Yes      |
 | `b_roll`          | `insert-broll`. Its density is limited further, see below        | No           | Yes      | Yes      |
 | `speed`           | `change-speed`                                                   | No           | No       | Yes      |
 
@@ -81,7 +81,7 @@ An allowed category is not a grant: a run still needs the capability, and most o
 
 - **What a run may search.** `assets.search-assets` covers several asset sources, so the guard and the executor also check its category. A Conservative run can search library music, and not sound effects, B-roll or icons.
 
-The table also has component categories (for US-401) and asset sources. Conservative allows no component, and only project uploads and library music. The search checks the asset sources. The component registry does not exist yet, so nothing checks the component categories today.
+The table also has component categories and asset sources. Conservative allows no component, and only project uploads and library music. Balanced allows text, lower thirds, callouts and progress components, and only Creative the other categories. The search checks the asset sources. A call of a [component tool](#components) names its component categories, and the guard and the executor check each of them.
 
 The level also selects a [prompt variant](../contracts/agent-planning.md#creativity-levels-us-410). That is wording and decides nothing.
 
@@ -119,6 +119,19 @@ The refusal is final for the run. The model call is stored as failed, and the wo
 
 The tool is ready for a later grant. It takes no text, path or window, only closed values. The executor and `RunToolGuard` check the source of the named clip and the asset of the named subject, and the tool refuses a subject of another source. A hijacked call could at most propose an unwanted zoom of up to 3x on a clip of the run, which one undo removes. To grant it, follow [Adding a tool](#adding-a-tool) from step 3.
 
+### Components
+
+US-401. `components.list-components@1.0.0` and `editing.add-component@1.0.0` ([contract](../contracts/components.md)) are reviewed, and the controlled worker registers them. No capability grants them, no run kind lists them, and every plan format refuses a component step. So no agent run can call them.
+
+What limits a call if a later story grants the tools:
+
+- **Code.** A call names a component of the registry. The registry holds only components of this repository, found at build time. It refuses `external` and `generated` components (`untrusted_component`), and it reads nothing from a project, the storage or the network. A call, a timeline and a render payload cannot hold code.
+- **Props.** The argument `props` is the only open object of a reviewed tool, with its own kind `component_props`. The props schema of the component closes it: `ToolRegistry.validate` checks it before a call is admitted, and the render checks it again. The allowed kinds of props have no URL, path, asset or CSS.
+- **Text.** Unlike every other editing tool, this one can put words of the caller on the screen, up to the limit of the component. It is drawn as plain text, and hidden and control characters are refused. A hijacked call could still show a false or offensive sentence in the video. One undo removes it.
+- **Level.** `/category` and `/categories/*` are checked against the creativity level, and the category has to be the one of the component, so a call cannot name a harmless one.
+
+A story that grants the tools therefore has to decide where the words come from and whether a person confirms them, and to add a stored capability, a grant and a pinned step. The [style memory](../contracts/creative-memory.md) does not compare the colors of a component, so it gives no warning.
+
 ### Project memory
 
 US-409. A project [remembers its style](../contracts/creative-memory.md), and every later run reads it. A poisoned memory would therefore outlive the run that wrote it. The controls:
@@ -146,7 +159,7 @@ The API cannot tell a person from a script that holds the person's session. The 
 
 ## Argument allow-lists
 
-`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, font ID, microsecond time, SHA-256, color, fixed literal, a number with a minimum and a maximum, and a search text. There is no kind for a path, a URL, a storage key, a command, a list of bytes or text in general, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
+`REVIEWED_TOOLS` (`packages/tool-sdk/src/tool-surface.ts`) lists every tool by exact name and version, with its permissions, effect, binding, and the kind of every argument that holds a value, inside objects and arrays too. The kinds are asset ID, clip ID, caption ID, font ID, microsecond time, SHA-256, color, fixed literal, a number with a minimum and a maximum, a search text, and the props of a [component](#components). There is no kind for a path, a URL, a storage key, a command, a list of bytes or text in general, so a tool that needs one cannot be reviewed into the list by accident. The declared kind has to match what the JSON Schema enforces.
 
 A search text (`search_text`, US-412) has at most 200 characters and is only turned into a vector on our own server. It is a query parameter in SQL, never part of a statement. It is not in the job, the audit record or a log, no model that writes text reads it, and its row is deleted when the search ends. The answer holds IDs, numbers and closed values, and no text of an asset pack. A hostile text can therefore change which assets rank first, and nothing else.
 
