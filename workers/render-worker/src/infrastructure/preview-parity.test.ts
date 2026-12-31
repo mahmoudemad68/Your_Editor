@@ -165,6 +165,27 @@ for (const profile of [undefined, "final", "preview"] as const)
     );
   });
 
+test("US-403: the preview draws the transitions of a render", () => {
+  const timeline = savedTimeline();
+  timeline.tracks[0]!.transitions = [
+    {
+      ...{ id: id(8), fromClipId: id(6), toClipId: id(7), kind: "component", durationUs: "400000" },
+      component: { name: "slide", version: "1.0.0", props: { direction: "up" } },
+      sound: "crossfade",
+    },
+  ];
+  const { plan } = previewCompositionProps(timeline);
+  assert.deepEqual(plan, renderProps(timeline).plan);
+  assert.deepEqual(
+    plan.transitions!.map((t) => [t.id, t.from, t.durationInFrames]),
+    [[id(8), 45, 10]],
+  );
+  assert.deepEqual(
+    plan.components!.map((c) => c.id),
+    [id(8)],
+  );
+});
+
 test("the preview gives each character of a chosen font to the font that the renderer gives it", async (t) => {
   const work = await mkdtemp(path.join(tmpdir(), "preview-parity-"));
   t.after(() => rm(work, { recursive: true, force: true }));

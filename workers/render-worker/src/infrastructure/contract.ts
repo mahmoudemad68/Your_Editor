@@ -10,12 +10,17 @@ import {
   projectV1_6Schema,
   projectV1_7Schema,
   projectV1_8Schema,
+  projectV1_9Schema,
   componentInstanceV1Schema,
   reframeV1Schema,
   zoomV1Schema,
 } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
-import { builtinComponents, type PropsProblem } from "@editagent/components";
+import {
+  builtinComponents,
+  type ComponentReference,
+  type PropsProblem,
+} from "@editagent/components";
 import { PermanentJobError } from "@editagent/job-queue";
 import type { RenderInput, RenderProgress, TimelineInput } from "../application/ports.js";
 import { mapTimeline, compositionTiming } from "@editagent/composition";
@@ -45,9 +50,11 @@ export class RenderSchemaError extends Error {
 const UNKNOWN_PROPERTY = "[unknown-property]";
 /** The names of a path in the props of a component, as far as its manifest has them. The schema of
  * the timeline allows any name there, so the others are data of the caller. */
-function knownPropPath(input: RenderInput, index: number, names: readonly string[]): string[] {
-  const component = (input as TimelineInput).props.timeline.componentsV1?.[index],
-    known: string[] = [];
+function knownPropPath(
+  component: ComponentReference | undefined,
+  names: readonly string[],
+): string[] {
+  const known: string[] = [];
   let schema = component && builtinComponents.find(component)?.propsSchema;
   for (const name of names) {
     const { items, properties } = (schema ?? {}) as Record<string, Record<string, object>>,
@@ -57,6 +64,14 @@ function knownPropPath(input: RenderInput, index: number, names: readonly string
     schema = child as typeof schema;
   }
   return known;
+}
+/** The component on the timeline at this path: an instance of its own, or the one of a transition. */
+function componentAt(input: RenderInput, path: readonly string[]): ComponentReference | undefined {
+  const { timeline } = (input as TimelineInput).props,
+    [, , list, first, , second] = path;
+  if (list === "componentsV1") return timeline.componentsV1?.[Number(first)];
+  const transition = timeline.tracks[Number(first)]?.transitions[Number(second)];
+  return transition?.kind === "component" ? transition.component : undefined;
 }
 /** The errors that say what is wrong with an input. Ajv reports every branch that it tried: the other
  * composition, each older version of the timeline and each kind of prop. Only the branch that the
@@ -83,8 +98,13 @@ function schemaProblems(value: unknown, errors: readonly ErrorObject[]): PropsPr
     if (keyword === "required") path.push(params.missingProperty as string);
     else if (/^(additionalProperties|propertyNames)$/.test(keyword) || propertyName !== undefined)
       path.push(UNKNOWN_PROPERTY);
-    if (path[2] === "componentsV1" && path[4] === "props")
-      path = [...path.slice(0, 5), ...knownPropPath(input, Number(path[3]), path.slice(5))];
+    // The timeline has props only in its components.
+    const props = path[1] === "timeline" ? path.indexOf("props", 2) : -1;
+    if (props > 0)
+      path = [
+        ...path.slice(0, props + 1),
+        ...knownPropPath(componentAt(input, path.slice(0, props)), path.slice(props + 1)),
+      ];
     return { field: `/${path.join("/")}`, rule: keyword };
   });
   return [...new Map(problems.map((p) => [`${p.field} ${p.rule}`, p])).values()].slice(0, 8);
@@ -101,6 +121,7 @@ function renderValidator() {
       projectV1_6Schema,
       projectV1_7Schema,
       projectV1_8Schema,
+      projectV1_9Schema,
       componentInstanceV1Schema,
       reframeV1Schema,
       zoomV1Schema,

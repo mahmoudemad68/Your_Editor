@@ -94,8 +94,9 @@ export const plannedFaces = (faces: TextFaces): readonly TextFace[] => [
 /** The fonts chosen for text that a render draws, default fonts included. */
 export function chosenFontIds(input: RenderInput): string[] {
   if (input.compositionId !== "TimelineV1") return [];
-  const { fontRolesV1, componentsV1 } = input.props.timeline;
-  if (!fontRolesV1 && !componentsV1) return [];
+  const { fontRolesV1, componentsV1, tracks } = input.props.timeline,
+    joined = tracks.some((track) => track.transitions.some(({ kind }) => kind === "component"));
+  if (!fontRolesV1 && !componentsV1 && !joined) return [];
   return [...new Set(textGroups(input, mapTimeline(input)).flatMap(({ fonts }) => fonts))];
 }
 

@@ -19,6 +19,14 @@ export interface AudioMixPart {
   /** Ramp from or to silence where the sound does not continue on the other side of the edge. */
   readonly rampIn: boolean;
   readonly rampOut: boolean;
+  /**
+   * Longer linear fades of a transition, by positions in the mix. They replace the ramp of their
+   * edge. Two parts that fade over one range always add up to the level of one. A range can reach
+   * past its edge, up to the length of the part: the sound then runs backwards from there, so
+   * nothing outside the part is heard.
+   */
+  readonly fadeIn?: SampleRange;
+  readonly fadeOut?: SampleRange;
   /** Part of the music bed: `AudioMixRecipe.music` applies to it. */
   readonly music?: boolean;
   /** `gain` without the voice level of the mix, if that is part of it. See `writeSoundtrack`. */
@@ -64,23 +72,60 @@ interface UsedBlock {
   /** Sample with the part's own gain and join ramps. */
   value(index: number, channel: number): number;
 }
-function usedBlock(part: AudioMixPart, block: Buffer, position: number): UsedBlock | null {
-  const from = Math.max(position, part.sourceStart),
-    until = Math.min(position + block.length / 8, part.sourceStart + part.samples);
-  if (from >= until) return null;
+function usedBlocks(part: AudioMixPart, block: Buffer, position: number): UsedBlock[] {
+  const end = part.outputStart + part.samples,
+    shift = part.sourceStart - part.outputStart,
+    blockEnd = position + block.length / 8;
   // At least one sample, so that even a one-sample part starts in silence.
   const ramp = Math.min(JOIN_RAMP_SAMPLES, Math.max(1, Math.floor(part.samples / 2)));
-  return {
-    at: part.outputStart + from - part.sourceStart,
-    count: until - from,
-    value(index, channel) {
-      const n = from + index - part.sourceStart;
-      let gain = part.gain;
-      if (part.rampIn && n < ramp) gain *= n / ramp;
-      if (part.rampOut && part.samples - 1 - n < ramp) gain *= (part.samples - 1 - n) / ramp;
-      return block.readFloatLE((from + index - position) * 8 + channel * 4) * gain;
-    },
+  const { fadeIn, fadeOut } = part;
+  const gainAt = (at: number) => {
+    const n = at - part.outputStart;
+    let gain = part.gain;
+    if (part.rampIn && n < ramp) gain *= n / ramp;
+    if (part.rampOut && part.samples - 1 - n < ramp) gain *= (part.samples - 1 - n) / ramp;
+    if (fadeIn && at < fadeIn.end) gain *= (at - fadeIn.start) / (fadeIn.end - fadeIn.start);
+    if (fadeOut && at >= fadeOut.start)
+      gain *= 1 - (at - fadeOut.start) / (fadeOut.end - fadeOut.start);
+    return gain;
   };
+  /** The positions from..until of the mix, each with the source sample `mirror - at`, or with its
+   * own one without a mirror, as far as this block has them. */
+  const used = (from: number, until: number, mirror?: number): UsedBlock[] => {
+    const at = Math.max(from, mirror === undefined ? position - shift : mirror - blockEnd + 1),
+      last = Math.min(until, mirror === undefined ? blockEnd - shift : mirror - position + 1);
+    if (at >= last) return [];
+    return [
+      {
+        at,
+        count: last - at,
+        value(index, channel) {
+          const source = mirror === undefined ? at + index + shift : mirror - at - index;
+          return block.readFloatLE((source - position) * 8 + channel * 4) * gainAt(at + index);
+        },
+      },
+    ];
+  };
+  return [
+    ...used(part.outputStart, end),
+    // The sample at each edge comes twice, once for each direction.
+    ...(fadeIn ? used(fadeIn.start, part.outputStart, 2 * part.outputStart - 1 + shift) : []),
+    ...(fadeOut ? used(end, fadeOut.end, 2 * end - 1 + shift) : []),
+  ];
+}
+/** Every sample that a fade needs is one of the part, and its edge has no second ramp. */
+function checkFades(part: AudioMixPart, samples: number): void {
+  const end = part.outputStart + part.samples;
+  if ((part.fadeIn && part.rampIn) || (part.fadeOut && part.rampOut))
+    throw new Error("An edge has a ramp or a fade.");
+  if (part.fadeIn) {
+    boundedNumber(part.fadeIn.start, Math.max(0, part.outputStart - part.samples), end, true);
+    boundedNumber(part.fadeIn.end, Math.max(part.fadeIn.start + 1, part.outputStart), end, true);
+  }
+  if (part.fadeOut) {
+    boundedNumber(part.fadeOut.end, end, Math.min(samples, end + part.samples), true);
+    boundedNumber(part.fadeOut.start, part.outputStart, end - 1, true);
+  }
 }
 
 /** Control points of the ducking curve, 1 ms apart, with straight lines between them. */
@@ -179,6 +224,7 @@ export async function writeAudioMix(
     boundedNumber(part.outputStart, 0, r.samples - part.samples, true);
     boundedNumber(part.sourceStart, 0, MAX_SAMPLES - part.samples, true);
     boundedNumber(part.gain, 0, 4);
+    checkFades(part, r.samples);
     localMediaPath(part.path);
   }
   const music = r.parts.filter((p) => p.music),
@@ -282,10 +328,7 @@ async function decodeParts(
           const data = rest.length ? Buffer.concat([rest, chunk]) : chunk,
             whole = data.length - (data.length % 8),
             block = data.subarray(0, whole);
-          for (const part of parts) {
-            const used = usedBlock(part, block, position);
-            if (used) use(used);
-          }
+          for (const part of parts) usedBlocks(part, block, position).forEach(use);
           position += whole / 8;
           rest = Buffer.from(data.subarray(whole));
         },

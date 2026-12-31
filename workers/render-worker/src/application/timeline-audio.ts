@@ -12,6 +12,9 @@ export interface TimelineAudioPart {
   readonly gain: number;
   readonly rampIn: boolean;
   readonly rampOut: boolean;
+  /** Fades of a transition (US-403), in samples of the mix. Each replaces the ramp of its edge. */
+  readonly fadeIn?: SampleRange;
+  readonly fadeOut?: SampleRange;
   readonly music?: true;
   /** `gain` without the voice level of the mix; set with `voiceGainDb`. */
   readonly ownGain?: number;
@@ -82,6 +85,63 @@ function speechRanges(
   }
   return merged;
 }
+/** 100 ms on each side of a cut. A longer blend of two voices is hard to follow. */
+const CROSSFADE_SIDE_SAMPLES = AUDIO_RATE / 10;
+/**
+ * The sound of a transition between two clips that do not play on as one.
+ *
+ * A crossfade blends them around the cut. Each clip fills the other side with its own sound, played
+ * backwards from its edge: what lies outside a clip was cut away, so it is never heard. The blend
+ * also covers the part of a frame that a cut between two frames leaves silent. A dip fades each clip
+ * in its own half of the transition. A clip next to one without sound fades in the same way.
+ */
+function withTransitions(
+  parts: readonly TimelineAudioPart[],
+  plan: TimelinePlan,
+  partOf: ReadonlyMap<string, number>,
+  samples: number,
+): TimelineAudioPart[] {
+  const faded = [...parts];
+  for (const { fromClipId, toClipId, cutUs, durationUs, sound } of plan.transitions ?? []) {
+    const [i, j] = [partOf.get(fromClipId), partOf.get(toClipId)],
+      left = i === undefined ? undefined : faded[i]!,
+      right = j === undefined ? undefined : faded[j]!,
+      half = atTime(BigInt(durationUs) / 2n);
+    if (left && right && !left.rampOut && !right.rampIn) continue;
+    if (sound === "crossfade" && left && right) {
+      const cut = atTime(BigInt(cutUs)),
+        end = left.outputStart + left.samples,
+        side = Math.min(
+          ...[half, CROSSFADE_SIDE_SAMPLES, cut, samples - cut],
+          // The clips themselves are long enough. A cut between two frames takes a little of them.
+          ...[end + left.samples - cut, cut - left.outputStart],
+          ...[cut - right.outputStart + right.samples, right.outputStart + right.samples - cut],
+        ),
+        range = { start: cut - side, end: cut + side };
+      if (range.start >= end || range.end <= Math.max(end - 1, right.outputStart)) continue;
+      faded[i!] = { ...left, rampOut: false, fadeOut: range };
+      faded[j!] = { ...right, rampIn: false, fadeIn: range };
+      continue;
+    }
+    if (left && half > 0) {
+      const end = left.outputStart + left.samples;
+      faded[i!] = {
+        ...left,
+        rampOut: false,
+        fadeOut: { start: Math.max(left.outputStart, end - half), end },
+      };
+    }
+    if (right && half > 0) {
+      const start = right.outputStart;
+      faded[j!] = {
+        ...right,
+        rampIn: false,
+        fadeIn: { start, end: Math.min(start + right.samples, start + half) },
+      };
+    }
+  }
+  return faded;
+}
 /**
  * Every clip edge gets a ramp, except the timeline's own ends and continuous sound. Clips start on
  * whole frames, so a cut between two frames leaves up to a frame before the right clip's sound.
@@ -103,13 +163,19 @@ export function timelineAudio(
   const parts: TimelineAudioPart[] = [];
   const bed = plan.audioMixV1?.music,
     voiceGainDb = plan.audioMixV1?.voiceGainDb ?? 0;
+  const partOf = new Map<string, number>(),
+    dips = new Set(plan.transitions?.flatMap((t) => (t.sound === "dip" ? [t.toClipId] : [])) ?? []);
   let previous: MappedClip | undefined;
   for (const m of plan.clips) {
     const { clip } = m,
       music = clip.trackId === bed?.trackId;
     if (clip.sourceId === null || !audioSources.has(clip.sourceId)) continue;
     const left = parts.at(-1),
-      joined = left !== undefined && previous !== undefined && continues(previous, m),
+      joined =
+        left !== undefined &&
+        previous !== undefined &&
+        !dips.has(clip.id) &&
+        continues(previous, m),
       outputStart = atFrame(m.from),
       sourceStart = joined
         ? left.sourceStart + outputStart - left.outputStart
@@ -138,14 +204,16 @@ export function timelineAudio(
       rampOut: outputStart + length < samples,
       ...(music ? { music } : voiceGainDb && bed ? { ownGain: clipVolume(clip, 0) } : {}),
     });
+    partOf.set(clip.id, parts.length - 1);
     previous = m;
   }
-  if (!bed || !parts.some((p) => p.music)) return { samples, parts };
+  const faded = withTransitions(parts, plan, partOf, samples);
+  if (!bed || !faded.some((p) => p.music)) return { samples, parts: faded };
   const { ducking } = bed,
     length = (us: string) => atTime(BigInt(us));
   return {
     samples,
-    parts,
+    parts: faded,
     ...(voiceGainDb ? { voiceGainDb } : {}),
     music: {
       fadeInSamples: length(bed.fadeInUs),
@@ -154,7 +222,7 @@ export function timelineAudio(
         separationDb: ducking.separationDb,
         attackSamples: length(ducking.attackUs),
         releaseSamples: length(ducking.releaseUs),
-        speech: speechRanges(parts, ducking.speech),
+        speech: speechRanges(faded, ducking.speech),
       },
     },
   };
