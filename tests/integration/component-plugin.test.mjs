@@ -290,6 +290,29 @@ test("AC2: invalid props are refused before a render, by the tool and by the ren
         cause.stage === "component_resolution" && cause.cause.problems[0].field === field,
     );
   }
+  // What the JSON schema of the timeline refuses never gets to the registry.
+  for (const [change, field] of [
+    [{ heightPermille: null }, "/heightPermille"],
+    [{ label: "" }, "/label"],
+    [{ label: "a".repeat(1001) }, "/label"],
+  ]) {
+    const props = { ...PROPS, ...change };
+    await assert.rejects(
+      run("editing.add-component", "timeline", placed({ props })),
+      ({ code, message }) =>
+        code === "invalid_input" && message.includes(`"field":"/props${field}"`),
+    );
+    const { commands } = await run("editing.add-component", "timeline", placed()),
+      saved = applyCommand(timeline, commands[0]).timeline.toSnapshot();
+    saved.componentsV1[0].props = props;
+    assert.throws(
+      () => parseRenderInput(job(saved)),
+      ({ message, cause }) =>
+        message === "Invalid render contract." &&
+        cause.problems.length === 1 &&
+        cause.problems[0].field === `/props/timeline/componentsV1/0/props${field}`,
+    );
+  }
 });
 
 test("an interval that the tool accepts is one that the render contract accepts", async () => {

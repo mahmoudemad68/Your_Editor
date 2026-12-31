@@ -106,7 +106,9 @@ Every other kind is refused when the registry is made. A free string that is no 
 
 A stored string is never empty. Make optional text `.optional()` and leave it out.
 
-Invalid props are refused with the JSON pointer of each field, such as `/props/fontSize`. A value and a property name that the manifest does not have are never repeated; the second one is `[unknown-property]`. The check runs in three places, always with the same schema:
+Invalid props are refused with the JSON pointer of each field, such as `/props/fontSize`. A value and a property name that the manifest does not have are never repeated; the second one is `[unknown-property]`. The render contract has two layers. The JSON schema of the timeline refuses what no component can have, such as `null`, an empty text or more than 1,000 characters, and the registry refuses the rest. Both name the field. The first one gives its place in the render job, such as `/props/timeline/componentsV1/0/props/fontSize`. These names are on the internal cause of the error (`RenderSchemaError` or `ComponentError`); the public reason of the job stays `Invalid render contract.` or `Invalid timeline render contract.`
+
+The check of the props runs in three places, always with the same schema:
 
 1. `ToolRegistry.validate`, before a call of `editing.add-component` is admitted;
 2. the render contract, before Chromium starts;

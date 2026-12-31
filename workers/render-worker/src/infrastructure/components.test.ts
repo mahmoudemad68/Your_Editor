@@ -16,7 +16,7 @@ import { mapTimeline, TimelineMappingError } from "@editagent/composition";
 import type { TimelineInput } from "../application/ports.js";
 import { PermanentJobError } from "@editagent/job-queue";
 import { z } from "zod";
-import { parseRenderInput } from "./contract.js";
+import { RenderSchemaError, parseRenderInput } from "./contract.js";
 import { planTextFaces } from "./text-faces.js";
 import { timelineFixture } from "./timeline-mapping.test.js";
 
@@ -91,6 +91,90 @@ test("invalid props are refused before a render, and the error names the field",
     // The value is caller data and stays out of messages.
     assert.ok(!error.message.includes("example.com"));
   }
+});
+
+/** The fields that the JSON schema refused, behind the sanitized error of the job. */
+function schemaRefusal(input: unknown) {
+  try {
+    parseRenderInput(input);
+  } catch (error) {
+    assert.ok(error instanceof PermanentJobError);
+    assert.equal(error.message, "Invalid render contract.");
+    // A log or a copy of the job error does not show the cause.
+    assert.ok(!Object.keys(error).includes("cause"));
+    assert.ok(error.cause instanceof RenderSchemaError);
+    assert.ok(!/secret/i.test(JSON.stringify(error.cause) + error.cause.message));
+    return error.cause.problems.map(({ field, rule }) => `${field} ${rule}`);
+  }
+  return assert.fail("The render input was accepted.");
+}
+
+test("props that the JSON schema refuses are named too, without the words of the caller", () => {
+  const at = "/props/timeline/componentsV1/0/props";
+  for (const [change, ...problems] of [
+    [{ fontSize: null }, `${at}/fontSize type`],
+    [{ text: "" }, `${at}/text minLength`],
+    [{ text: "secret".repeat(200) }, `${at}/text maxLength`],
+    [{ text: " \n" }, `${at}/text pattern`],
+    [{ text: { secret: null } }, `${at}/text/[unknown-property] type`],
+    [{ secretName: null }, `${at}/[unknown-property] type`],
+    [
+      { "secret name": 1 },
+      `${at}/[unknown-property] pattern`,
+      `${at}/[unknown-property] propertyNames`,
+    ],
+  ] as [object, ...string[]][])
+    assert.deepEqual(
+      schemaRefusal(withComponent("title", "1.0.0", { ...TITLE, ...change })),
+      problems,
+    );
+  // No manifest says which names an unknown component has.
+  assert.deepEqual(schemaRefusal(withComponent("secret", "1.0.0", { text: "" })), [
+    `${at}/[unknown-property] minLength`,
+  ]);
+  // Up to the limit of the schema the registry names the field.
+  for (const text of ["x".repeat(201), "x".repeat(1000)])
+    assert.deepEqual(
+      refusal(withComponent("title", "1.0.0", { ...TITLE, text })).problems.map((p) => p.field),
+      ["/text"],
+    );
+});
+
+test("the rest of a render input is named the same way", () => {
+  const input = () => withComponent("title", "1.0.0", TITLE);
+  const changed = (change: (value: ReturnType<typeof input>) => void) => {
+    const value = input();
+    change(value);
+    return value;
+  };
+  for (const [value, ...problems] of [
+    [
+      changed((v) => Object.assign(v.props.timeline.tracks[0]!.clips[0]!, { opacity: "secret" })),
+      "/props/timeline/tracks/0/clips/0/opacity type",
+    ],
+    [{ ...input(), secret: 1 }, "/[unknown-property] additionalProperties"],
+    [
+      changed((v) => {
+        v.props.components = [
+          { componentId: id(9), type: "title-v1", props: { ...TITLE, fontSize: 500 } },
+        ];
+      }),
+      "/props/components/0/props/fontSize maximum",
+    ],
+    [
+      {
+        ...input(),
+        compositionId: "FixtureV1",
+        props: { title: "", background: "#000000" },
+        ...{ width: 640, height: 360, frameRate: { numerator: 30, denominator: 1 } },
+        durationInFrames: 30,
+      },
+      "/props/title minLength",
+    ],
+    [null, "/ type"],
+    [{ compositionId: "secret" }, "/schemaVersion required"],
+  ] as [unknown, ...string[]][])
+    assert.deepEqual(schemaRefusal(value), problems);
 });
 
 /** The fixture with a `title-v1` binding, as a job from before US-401 has it. */
