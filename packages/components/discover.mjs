@@ -32,7 +32,8 @@ const folders = readdirSync(root, { withFileTypes: true })
     return entry.name;
   })
   .sort();
-const local = (folder) => folder.replaceAll(/-(\w)/g, (_, letter) => letter.toUpperCase());
+// A folder name has no underscore, so two folders never get the same identifier.
+const local = (folder) => folder.replaceAll("-", "_");
 const header = "/** Written by `discover.mjs` from the folders of `plugins`. Do not edit. */\n";
 const manifest = (f) => `import ${local(f)} from "./plugins/${f}/manifest.js";\n`;
 const list = (name, type, items) =>

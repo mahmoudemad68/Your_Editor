@@ -48,8 +48,26 @@ test("a new folder joins both lists", (t) => {
   );
   assert.equal(status, 0);
   const [manifests, components] = files();
-  assert.match(manifests!, /import lowerThirdV2 from "\.\/plugins\/lower-third-v2\/manifest\.js";/);
-  assert.match(components!, /componentPlugin\(lowerThirdV2, lowerThirdV2Component\)/);
+  assert.match(
+    manifests!,
+    /import lower_third_v2 from "\.\/plugins\/lower-third-v2\/manifest\.js";/,
+  );
+  assert.match(components!, /componentPlugin\(lower_third_v2, lower_third_v2Component\)/);
+});
+
+test("folders with similar names get different identifiers", (t) => {
+  const similar = ["marker-2d-v1", "marker2d-v1", "marker-2-d-v1", "marker2-d-v1"];
+  const { status, files } = discover(t, (plugins) => {
+    for (const name of similar)
+      cpSync(path.join(plugins, "solid-v1"), path.join(plugins, name), { recursive: true });
+  });
+  assert.equal(status, 0);
+  for (const [i, file] of files().entries()) {
+    const names = [...file.matchAll(/^import (\w+) from "\.\/plugins\//gm)].map(([, name]) => name);
+    // The second list imports the React code too.
+    assert.equal(names.length, (similar.length + 2) * (i + 1));
+    assert.equal(new Set(names).size, names.length, names.join());
+  }
 });
 
 test("a folder that is no component package stops the build", (t) => {
