@@ -36,6 +36,7 @@ import {
 } from "./reframe.js";
 import { restoreFontRoles, type FontRolesV1 } from "./font-roles.js";
 import { restoreAudioMix, type AudioMixV1 } from "./audio-mix.js";
+import { restoreBroll, type BrollV1 } from "./broll.js";
 import { MAX_TIMELINE_ZOOMS, restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
 import {
   MAX_TIMELINE_COMPONENTS,
@@ -115,6 +116,8 @@ export interface TimelineSnapshot {
   fontRolesV1?: FontRolesV1;
   /** Components of the graphics clips (US-401). Needs document version 1.7.0. */
   componentsV1?: ComponentInstanceV1[];
+  /** The B-roll track and the hook it leaves free (US-413). Needs document version 1.8.0. */
+  brollV1?: BrollV1;
   id: string;
   projectId: string;
   createdAt: string;
@@ -523,6 +526,7 @@ export interface TimelineOptions {
   audioMixV1?: AudioMixV1;
   fontRolesV1?: FontRolesV1;
   componentsV1?: readonly ComponentInstanceV1[];
+  brollV1?: BrollV1;
   composition?: Composition;
   sources?: readonly TimelineSource[];
   tracks?: readonly Track[];
@@ -532,6 +536,7 @@ export class Timeline {
   readonly audioMixV1: AudioMixV1 | null;
   readonly fontRolesV1: Readonly<FontRolesV1> | null;
   readonly componentsV1: readonly ComponentInstanceV1[];
+  readonly brollV1: Readonly<BrollV1> | null;
   readonly id: TimelineId;
   readonly projectId: ProjectId;
   readonly createdAt: Instant;
@@ -559,6 +564,7 @@ export class Timeline {
         "audioMixV1",
         "fontRolesV1",
         "componentsV1",
+        "brollV1",
       ],
     );
     this.id = timelineId(id);
@@ -666,7 +672,19 @@ export class Timeline {
     )
       throw new DomainError("Components are bounded, and a graphics clip shows each of them.");
     unique([...ids, ...this.componentsV1.map((component) => component.id)]);
+    this.brollV1 = options.brollV1 === undefined ? null : freeze(restoreBroll(options.brollV1));
+    this.checkBroll();
     Object.freeze(this);
+  }
+  /** Holds for every way a timeline can change, so no later edit can put B-roll over the hook. */
+  private checkBroll(): void {
+    if (!this.brollV1) return;
+    const { trackId, hookEndUs } = this.brollV1,
+      track = this.tracks.find((t) => t.id === trackId);
+    if (track?.kind !== "overlay" || !track.clips.length)
+      throw new DomainError("B-roll needs its own overlay track.");
+    if (track.clips.some((c) => c.timelineStartUs < BigInt(hookEndUs)))
+      throw new DomainError("B-roll cannot cover the hook.");
   }
   private checkMusic(): void {
     const music = this.audioMixV1?.music;
@@ -698,6 +716,7 @@ export class Timeline {
       ...(this.componentsV1.length
         ? { componentsV1: structuredClone(this.componentsV1) as ComponentInstanceV1[] }
         : {}),
+      ...(this.brollV1 ? { brollV1: { ...this.brollV1 } } : {}),
       id: this.id,
       projectId: this.projectId,
       createdAt: String(this.createdAt),
@@ -722,7 +741,7 @@ export class Timeline {
     const d = object(
         value,
         ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
-        ["captionsV1", "audioMixV1", "fontRolesV1", "componentsV1"],
+        ["captionsV1", "audioMixV1", "fontRolesV1", "componentsV1", "brollV1"],
       ),
       c = object(d.composition, ["width", "height", "frameRate", "durationUs"]),
       f = object(c.frameRate, ["numerator", "denominator"]);
@@ -735,6 +754,7 @@ export class Timeline {
       ...(d.componentsV1 === undefined
         ? {}
         : { componentsV1: list(d.componentsV1).map(restoreComponentInstance) }),
+      ...(d.brollV1 === undefined ? {} : { brollV1: restoreBroll(d.brollV1) }),
       composition: {
         width: c.width as number,
         height: c.height as number,
@@ -762,7 +782,7 @@ export class Timeline {
  * histories with range removals (US-309): a project keeps the result, not the command.
  */
 export type TimelineDocumentVersion =
-  1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0" | "1.7.0";
+  1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0" | "1.7.0" | "1.8.0";
 /** Oldest first. Only the order counts, so numbers may be missing. */
 const documentVersions: readonly unknown[] = [
   1,
@@ -773,11 +793,14 @@ const documentVersions: readonly unknown[] = [
   "1.5.0",
   "1.6.0",
   "1.7.0",
+  "1.8.0",
 ];
 /** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing,
  * 1.4.0 for an audio mix, 1.5.0 for font roles, 1.6.0 for a zoom, 1.7.0 for a component with its
- * props. A newer one holds all that an older one does, so the newest feature decides. */
+ * props, 1.8.0 for B-roll. A newer one holds all that an older one does, so the newest feature
+ * decides. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (timeline.brollV1) return "1.8.0";
   if (timeline.componentsV1.length) return "1.7.0";
   if (zoomCount(timeline.tracks)) return "1.6.0";
   if (timeline.fontRolesV1) return "1.5.0";

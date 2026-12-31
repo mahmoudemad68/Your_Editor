@@ -22,6 +22,8 @@ import {
   SetFontRole,
   planReframe,
   AddComponent,
+  AddBroll,
+  placeBroll,
   AddZoom,
   planZoom,
   proposeRangeRemoval,
@@ -640,6 +642,161 @@ test("US-401 component documents validate as 1.7.0 and are rejected by every old
     assert.throws(() => parseCommand(c), mutate.toString());
   }
 });
+test("US-413 B-roll documents validate as 1.8.0, with and without a component, and are rejected by every older schema", () => {
+  const load = (name) =>
+    JSON.parse(
+      readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
+    );
+  const olderCommands = ["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8"].map(
+    (v) => `edit-command${v}`,
+  );
+  const names = [
+    ...["1", "3", "4", "5", "6", "7", "8"].map((v) => `project-v1_${v}`),
+    ...["1", "2", "3", "4", "5", "6", "7", "8"].map((v) => `edit-history-v1_${v}`),
+    ...[...olderCommands, "edit-command-v9", "component-instance-v1"],
+    ...["reframe-v1", "zoom-v1", "audio-mix-v1"],
+  ];
+  const schemas = Object.fromEntries(names.map((name) => [name, load(name)]));
+  const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema([
+    schema,
+    ...Object.values(schemas),
+  ]);
+  const accepts = (name, value) => ajv.validate(schemas[name].$id, value),
+    valid = (name, value) => assert.equal(accepts(name, value), true, ajv.errorsText()),
+    json = (timeline) => JSON.parse(serializeProject(project, timeline));
+  const project = Project.create(projectId(id(1)), "B-roll project", userId(id(2)), 0n);
+  const rate = frameRate(25n, 1n);
+  const t = new Timeline(id(3), project.id, 0n, {
+    composition: { width: 1080, height: 1920, frameRate: rate, durationUs: 20000000n },
+    sources: [{ id: id(4), kind: "video", durationUs: "20000000" }],
+    tracks: [
+      new Track(id(5), id(3), "video", [
+        new Clip(id(6), id(5), 0n, 20000000n, { sourceId: id(4) }),
+      ]),
+    ],
+  });
+  // One video and one still picture, as the placement gives them.
+  const moments = [
+    { startUs: 5000000n, endUs: 7000000n, query: "one" },
+    { startUs: 11000000n, endUs: 13000000n, query: "two" },
+  ];
+  const footage = { width: 720, height: 1280, byteSize: 1000n };
+  const placed = placeBroll(
+    moments,
+    [
+      [{ ...footage, assetId: id(30), kind: "video", durationUs: 4000000n }],
+      [{ ...footage, assetId: id(31), kind: "image", durationUs: null }],
+    ],
+    "full",
+    {
+      ...t.composition,
+      identify: (n, part) => id(40 + n * 3 + ["clip", "reframe", "zoom"].indexOf(part)),
+    },
+    1000000n,
+  );
+  assert.equal(placed.length, 2);
+  const command = AddBroll(id(7), t.id, {
+    broll: { schemaVersion: "1.0.0", trackId: id(8), hookEndUs: "3000000" },
+    sources: placed.map(({ footage: f }) => ({
+      id: f.assetId,
+      kind: f.kind,
+      durationUs: "4000000",
+    })),
+    clips: placed.map((p) => p.clip),
+  });
+  valid("edit-command-v9", command);
+  for (const older of olderCommands) assert.equal(accepts(older, command), false);
+  const bus = new CommandBus(t);
+  bus.apply(command);
+  valid("project-v1_8", json(bus.timeline));
+  assert.equal(json(bus.timeline).schemaVersion, "1.8.0");
+  for (const v of ["1", "3", "4", "5", "6", "7"])
+    assert.equal(
+      accepts(`project-v1_${v}`, { ...json(bus.timeline), schemaVersion: `1.${v}.0` }),
+      false,
+    );
+  // A timeline without B-roll has exactly one representation, the older one.
+  assert.equal(accepts("project-v1_8", { ...json(t), schemaVersion: "1.8.0" }), false);
+  const zoomed = AddZoom(id(50), t.id, {
+    clipId: id(6),
+    effectId: id(51),
+    zoom: planZoom({
+      startUs: "1000000",
+      endUs: "2000000",
+      easeInUs: "300000",
+      easeOutUs: "0",
+      easing: "ease-out",
+      intensity: 1.25,
+      track: null,
+      reframe: null,
+      composition: t.composition,
+      point: null,
+    }),
+  });
+  const mixed = new CommandBus(t);
+  mixed.apply(zoomed);
+  mixed.apply(command);
+  // A component is a 1.7.0 document. With B-roll the same component is in a 1.8.0 one.
+  let n = 60;
+  const both = new CommandBus(t);
+  both.apply(componentCommand(() => id(n++), t.id));
+  const component = json(both.timeline);
+  assert.equal(component.schemaVersion, "1.7.0");
+  assert.equal(accepts("project-v1_8", { ...component, schemaVersion: "1.8.0" }), false);
+  both.apply(command);
+  valid("project-v1_8", json(both.timeline));
+  assert.deepEqual(json(both.timeline).timeline.componentsV1, component.timeline.componentsV1);
+  assert.deepEqual(deserializeProject(json(both.timeline)).timeline, both.timeline);
+  valid("project-v1_8", json(mixed.timeline));
+  for (const document of [
+    JSON.parse(bus.serializeHistory()),
+    JSON.parse(mixed.serializeHistory()),
+    JSON.parse(both.serializeHistory()),
+    both.commandLog(),
+    bus.commandLog(),
+    applyCommand(t, command).inverse,
+  ]) {
+    assert.equal(document.schemaVersion, "1.8.0");
+    valid("edit-history-v1_8", document);
+    for (const version of ["1", "2", "3", "4", "5", "6", "7"])
+      assert.equal(
+        accepts(`edit-history-v1_${version}`, { ...document, schemaVersion: `1.${version}.0` }),
+        false,
+      );
+  }
+  assert.deepEqual(
+    CommandBus.restoreHistory(JSON.parse(mixed.serializeHistory())).timeline,
+    mixed.timeline,
+  );
+  mixed.undo();
+  assert.equal(json(mixed.timeline).schemaVersion, "1.6.0");
+  // A history that starts from a stored 1.7.0 timeline, and the way back to it.
+  const later = new CommandBus(deserializeProject(component).timeline);
+  later.apply(command);
+  valid("edit-history-v1_8", JSON.parse(later.serializeHistory()));
+  const reopened = CommandBus.restoreHistory(later.serializeHistory());
+  reopened.undo();
+  assert.deepEqual(json(reopened.timeline), component);
+  for (const hookEndUs of ["2999999", "0", "03000000", "3000000\n", 3000000]) {
+    const c = structuredClone(command);
+    c.payload.broll.hookEndUs = hookEndUs;
+    assert.equal(accepts("edit-command-v9", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+  for (const mutate of [
+    (c) => (c.schemaVersion = 8),
+    (c) => (c.payload.sources[0].kind = "audio"),
+    (c) => (c.payload.sources[0].url = "https://example.com/clip.mp4"),
+    (c) => (c.payload.clips = []),
+    (c) => (c.payload.clips[0].volumeDb = 0),
+    (c) => delete c.payload.clips[0].zoom,
+  ]) {
+    const c = structuredClone(command);
+    mutate(c);
+    assert.equal(accepts("edit-command-v9", c), false);
+    assert.throws(() => parseCommand(c));
+  }
+});
 function document(kind = "video") {
   const p = Project.create(projectId(id(1)), "Project", userId(id(2)), 0n);
   const options = {
@@ -829,16 +986,20 @@ test("US-314 mix documents validate as 1.4.0 and are rejected by every older sch
     valid("edit-history-v1_5", JSON.parse(later.serializeHistory()));
   }
 });
-test("US-311 with US-314, US-401 and US-407: every order of five edits validates with a cut and a component, with undo", () => {
+test("US-311 with US-314, US-401, US-407 and US-413: every order of five edits validates with a cut, a component and B-roll, with undo", () => {
   const load = (name) =>
     JSON.parse(
       readFileSync(new URL(`../../packages/schemas/src/${name}.schema.json`, import.meta.url)),
     );
   const ajv = new Ajv({ strict: true, allErrors: true, strictRequired: false }).addSchema(
     [
-      ...["", "-v1_1", "-v1_3", "-v1_4", "-v1_5", "-v1_6", "-v1_7"].map((v) => `project${v}`),
-      ...["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8"].map((v) => `edit-command${v}`),
-      ...["1", "2", "3", "4", "5", "6", "7"].map((v) => `edit-history-v1_${v}`),
+      ...["", "-v1_1", "-v1_3", "-v1_4", "-v1_5", "-v1_6", "-v1_7", "-v1_8"].map(
+        (v) => `project${v}`,
+      ),
+      ...["", "-v2", "-v3", "-v4", "-v5", "-v6", "-v7", "-v8", "-v9"].map(
+        (v) => `edit-command${v}`,
+      ),
+      ...["1", "2", "3", "4", "5", "6", "7", "8"].map((v) => `edit-history-v1_${v}`),
       ...["reframe-v1", "zoom-v1", "audio-mix-v1", "component-instance-v1"],
     ].map(load),
   );
@@ -859,6 +1020,11 @@ test("US-311 with US-314, US-401 and US-407: every order of five edits validates
     ],
   });
   const pictures = (t) => t.tracks.find((track) => track.kind === "video").clips;
+  // Reframing covers every picture, B-roll included.
+  const shown = (t) =>
+    t.tracks
+      .filter((track) => /^(video|overlay)$/.test(track.kind))
+      .flatMap((track) => track.clips);
   // The clip that holds a source time, because a cut can come first.
   const at = (t, us) => pictures(t).find((c) => c.inPoint <= us && c.outPoint > us);
   let next;
@@ -884,7 +1050,7 @@ test("US-311 with US-314, US-401 and US-407: every order of five edits validates
       (t) =>
         ReframeTimeline(fresh(), T, {
           aspect: "16:9",
-          clips: pictures(t).map((clip) => ({
+          clips: shown(t).map((clip) => ({
             clipId: clip.id,
             effectId: fresh(),
             reframe: planReframe({
@@ -962,6 +1128,25 @@ test("US-311 with US-314, US-401 and US-407: every order of five edits validates
       },
     ],
     component: ["1.7.0", () => componentCommand(fresh, T)],
+    broll: [
+      "1.8.0",
+      () =>
+        AddBroll(fresh(), T, {
+          broll: { schemaVersion: "1.0.0", trackId: id(33), hookEndUs: "3000000" },
+          sources: [{ id: id(32), kind: "video", durationUs: "4000000" }],
+          clips: [
+            {
+              clipId: id(34),
+              sourceId: id(32),
+              inPoint: "0",
+              outPoint: "2000000",
+              timelineStartUs: "3500000",
+              reframe: null,
+              zoom: null,
+            },
+          ],
+        }),
+    ],
   };
   const orders = (names) =>
     names.length < 2
@@ -969,15 +1154,18 @@ test("US-311 with US-314, US-401 and US-407: every order of five edits validates
       : names.flatMap((name, i) =>
           orders(names.filter((_, other) => other !== i)).map((rest) => [name, ...rest]),
         );
-  const versions = [1, "1.1.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"],
+  const versions = [1, "1.1.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0"],
     newest = (list) => versions[Math.max(...list.map((v) => versions.indexOf(v)))],
     text = (timeline) => serializeProject(project, timeline);
   let checked = 0;
-  const { cut, component, ...others } = edits;
-  assert.ok(cut && component);
+  const { cut, component, broll, ...others } = edits;
+  assert.ok(cut && component && broll);
   for (const [i, uncut] of orders(Object.keys(others)).entries()) {
-    // The cut and the component take every place in turn. All orders would take minutes.
-    const order = uncut.toSpliced(i % 6, 0, "cut").toSpliced(i % 7, 0, "component");
+    // The cut, the component and the B-roll take every place in turn. All orders would take minutes.
+    const order = uncut
+      .toSpliced(i % 6, 0, "cut")
+      .toSpliced(i % 7, 0, "component")
+      .toSpliced(i % 8, 0, "broll");
     next = 100;
     let bus = new CommandBus(empty);
     const states = [text(empty)],
@@ -1008,11 +1196,11 @@ test("US-311 with US-314, US-401 and US-407: every order of five edits validates
     }
     assert.deepEqual(JSON.parse(states.at(-1)).timeline.fontRolesV1, { captions: id(40) });
     const complete = JSON.parse(bus.serializeHistory());
-    assert.equal(complete.schemaVersion, "1.7.0");
+    assert.equal(complete.schemaVersion, "1.8.0");
     assert.deepEqual(replay(empty, bus.commandLog()).toSnapshot(), bus.timeline.toSnapshot());
     valid("edit-history", complete);
     valid("edit-history", bus.commandLog());
-    assert.equal(accepts("edit-history", complete, "1.6.0"), false);
+    assert.equal(accepts("edit-history", complete, "1.7.0"), false);
     // The history is stored and read before every step of undo and redo.
     const reopen = () => (bus = CommandBus.restoreHistory(bus.serializeHistory()));
     for (let i = order.length - 1; i >= 0; i--) {

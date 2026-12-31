@@ -385,6 +385,64 @@ test("US-414: library music needs its own storage key, and a project cannot borr
     await assert.rejects(resolve(rows), /untrusted|Ambiguous/);
 });
 
+test("US-413: licensed footage is rendered from the registry, and never becomes media of a project", async () => {
+  const project = "018fe277-6ec0-7000-8000-000000000002",
+    sha = "b".repeat(64),
+    source = { id, kind: "video" as const, durationUs: "4000000" };
+  const footage = (mime_type = "video/mp4", extension = "mp4") => ({
+    id,
+    kind: "video",
+    duration: "4000000",
+    storage_key: `assets/sha256/${sha}.${extension}`,
+    mime_type,
+    content_sha256: sha,
+    byte_size: "1000",
+    validation_source_sha256: sha,
+    source_type: "library",
+    root_media_id: id,
+    audio_present: false,
+  });
+  const resolver = (row: object) =>
+      new PostgresRenderAssetResolver({
+        query: async (text: string) => {
+          assert.match(text, /l\.category IN \('music','broll'\)/);
+          return { rows: [row] };
+        },
+      } as never),
+    signal = new AbortController().signal,
+    resolve = (row: object) => resolver(row).resolve(project, [source], signal);
+  for (const [type, extension] of [
+    ["video/mp4", "mp4"],
+    ["video/quicktime", "mov"],
+    ["video/webm", "webm"],
+  ] as const)
+    assert.deepEqual(await resolve(footage(type, extension)), [
+      {
+        sourceId: id,
+        kind: "video",
+        durationUs: "4000000",
+        sha256: sha,
+        byteSize: 1000,
+        name: `${sha}.mp4`,
+        objectKey: `assets/sha256/${sha}.${extension}`,
+        audioPresent: false,
+      },
+    ]);
+  for (const row of [
+    footage("video/webm", "mp4"),
+    footage("image/svg+xml", "svg"),
+    { ...footage(), storage_key: `projects/${project}/media/sha256/${sha}` },
+    { ...footage(), kind: "audio" },
+    { ...footage(), source_type: "original" },
+  ])
+    await assert.rejects(resolve(row), /untrusted/);
+  // The media tools write their result into the project.
+  await assert.rejects(
+    resolver(footage()).sourceReferences(project, [id], signal),
+    /Editing source is unavailable/,
+  );
+});
+
 test("a proxy never decides whether a preview can finish or what its identity is", async () => {
   const work = await mkdtemp(path.join(tmpdir(), "render-staging-"));
   const file = (letter: string, extra = {}) => ({

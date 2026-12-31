@@ -44,11 +44,13 @@ export interface Change {
   readonly config?: Partial<LoopConfigurationV1_3>;
   /** The music that the creator asked for. */
   readonly musicMood?: RunMusicMood;
+  /** The creator asked for B-roll. */
+  readonly broll?: true;
   readonly presets?: readonly PlatformPreset[];
   readonly tools?: readonly string[];
 }
 export const shortForm = (
-  { request, target, reading = {}, config, presets, tools, musicMood }: Change = {},
+  { request, target, reading = {}, config, presets, tools, musicMood, broll }: Change = {},
   options: Options = {},
   saved = persisted(),
 ) => {
@@ -56,7 +58,11 @@ export const shortForm = (
       target === undefined
         ? targetOf({ ...reel, ...(typeof reading === "function" ? {} : reading) })
         : target,
-    fields = asked && musicMood ? { ...asked, musicMood } : asked,
+    fields = asked && {
+      ...asked,
+      ...(musicMood ? { musicMood } : {}),
+      ...(broll ? { broll } : {}),
+    },
     { requiredCapabilities } = { ...shortFormConfiguration, ...config };
   return world(
     {
@@ -67,9 +73,11 @@ export const shortForm = (
           ...shortFormConfiguration,
           ...config,
           // As the admission does.
-          requiredCapabilities: musicMood
-            ? [...requiredCapabilities, "music"]
-            : requiredCapabilities,
+          requiredCapabilities: [
+            ...requiredCapabilities,
+            ...(musicMood ? (["music"] as const) : []),
+            ...(broll ? (["broll"] as const) : []),
+          ],
           creator: config?.creator ?? {
             ...shortFormConfiguration.creator,
             ...(request === undefined ? {} : { request }),

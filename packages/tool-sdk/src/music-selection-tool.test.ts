@@ -335,8 +335,8 @@ test("the project authority accepts library music only from the registry", async
       {
         query: async (sql: string, values: unknown[]) => {
           if (sql.includes("project_memberships")) return { rows: [{ role: "editor" }] };
-          assert.match(sql, /FROM assets WHERE id=\$1 AND category='music'/);
-          assert.deepEqual(values, [calm, ["first_party", "curated"]]);
+          assert.match(sql, /FROM assets WHERE id=\$1 AND category=\$2/);
+          assert.deepEqual(values, [calm, "music", ["first_party", "curated"]]);
           return { rows: [], rowCount: known ? 1 : 0 };
         },
       } as unknown as Pool,

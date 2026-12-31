@@ -64,6 +64,39 @@ test("QA-414-1: only the mood of the target grants music", () => {
     assert.equal(withRunTarget(configuration, stored), null);
 });
 
+test("US-413: only the wish of the target grants B-roll, beside the music", () => {
+  const covered: RunTarget = { ...target, broll: true },
+    { requiredCapabilities } = shortFormConfiguration,
+    bound = withRunTarget(shortFormConfiguration, covered) as LoopConfigurationV1_3,
+    asking: LoopConfigurationV1_3 = {
+      ...shortFormConfiguration,
+      requiredCapabilities: [...requiredCapabilities, "broll"],
+    };
+  assert.deepEqual(bound, {
+    ...withTarget(covered),
+    requiredCapabilities: asking.requiredCapabilities,
+  });
+  assert.deepEqual(LoopConfigurationSchema.parse(bound), bound);
+  assert.deepEqual(withRunTarget(bound, covered), bound);
+  const both: RunTarget = { ...covered, musicMood: "calm" },
+    full = withRunTarget(shortFormConfiguration, both)!;
+  assert.deepEqual(full.requiredCapabilities, [...requiredCapabilities, "music", "broll"]);
+  assert.deepEqual(LoopConfigurationSchema.parse(full), full);
+  assert.deepEqual(withRunTarget(full, both), full);
+  // Whoever opens the session, a configuration cannot ask for B-roll.
+  for (const [configuration, stored] of [
+    [asking, target],
+    [asking, covered],
+    [asking, null],
+    [bound, target],
+    [bound, both],
+    [full, covered],
+    [withTarget(covered), covered],
+    [{ ...bound, shortForm: shortFormConfiguration.shortForm }, covered],
+  ] as const)
+    assert.equal(withRunTarget(configuration, stored), null);
+});
+
 test("QA-414-1: the moods of a run are those that the domain can choose by", () => {
   assert.deepEqual([...musicMoods], [...MUSIC_MOODS]);
 });
@@ -79,6 +112,9 @@ test("a configuration takes no part of a target and no other form of it", () => 
     { ...target, exact: true },
     { ...target, musicMood: null },
     { ...target, musicMood: "loud" },
+    { ...target, broll: false },
+    { ...target, broll: "true" },
+    { ...target, broll: null },
     null,
   ])
     assert.equal(
@@ -105,6 +141,10 @@ test("a stored pair is read back whole or not at all", () => {
   ]);
   assert.throws(() => storedTarget({ ...musical, target_music_mood: "loud" }));
   assert.throws(() => storedTarget({ target_music_mood: "calm" }));
+  assert.deepEqual(storedTarget({ ...musical, target_broll: true }), { ...target, broll: true });
+  assert.deepEqual(storedTarget({ ...musical, target_broll: null }), target);
+  assert.throws(() => storedTarget({ ...musical, target_broll: false }));
+  assert.throws(() => storedTarget({ target_broll: true }));
   assert.throws(() => storedTarget({ target_platform: "tiktok", target_duration_us: null }));
   assert.throws(() => storedTarget({ target_platform: null, target_duration_us: "45000000" }));
 });

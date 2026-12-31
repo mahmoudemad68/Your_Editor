@@ -7,6 +7,7 @@ import {
   registerMusicSelectionTool,
   selectMusicToolManifest,
 } from "./audio-tools.js";
+import { brollToolManifest, registerBrollTool } from "./broll-tool.js";
 import {
   addComponentToolManifest,
   listComponentsToolManifest,
@@ -42,6 +43,12 @@ const shipped = () => {
   const audio = { music: evidence.read, speech: evidence.read };
   registerAudioTools(registry, authority, audio);
   registerMusicSelectionTool(registry, authority, audio, { tracks: evidence.read });
+  registerBrollTool(
+    registry,
+    authority,
+    { broll: evidence.read },
+    { find: async () => evidence.read() },
+  );
   registerFontTools(registry, authority);
   registerZoomTool(registry, authority, evidence);
   registerComponentTools(registry, authority, componentCatalog);
@@ -87,6 +94,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
         memoryToolManifest(),
         assetSearchToolManifest(),
         selectMusicToolManifest(),
+        brollToolManifest(),
         listComponentsToolManifest(),
         addComponentToolManifest(componentCatalog),
       ].length,

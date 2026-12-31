@@ -130,6 +130,18 @@ test("checkboxes support mixed values and switches expose checked state", () => 
   assert.equal((getByRole("switch", { name: "Guides" }) as HTMLInputElement).disabled, true);
 });
 
+test("the hidden input of a choice is placed inside its label, so focus can scroll it into view", () => {
+  const { getByRole } = render(
+    <>
+      <Checkbox label="Captions" />
+      <Radio label="Original" name="source" />
+      <Switch label="Show grid" />
+    </>,
+  );
+  for (const role of ["checkbox", "radio", "switch"])
+    assert.ok(getByRole(role).closest("label")?.classList.contains("relative"), role);
+});
+
 test("RadioGroup names a native group and shares its form value", () => {
   const { getByRole } = render(
     <RadioGroup label="Audio source" name="source">

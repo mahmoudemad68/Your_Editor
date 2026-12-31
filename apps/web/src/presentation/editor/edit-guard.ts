@@ -18,6 +18,8 @@ export type EditIntent =
   | "audio"
   /** Confirm or undo reviewed silence cuts. */
   | "silence"
+  /** Start an agent run on the saved timeline. It can change every clip. */
+  | "run"
   | "cancel"
   | "download"
   | "reload";
@@ -35,7 +37,8 @@ export interface EditGuardState {
   running: boolean;
   /** A caption change is being saved. */
   captionSaving: boolean;
-  /** The trim fields hold values that are not saved. A silence edit moves the clip and resets them. */
+  /** The trim fields hold values that are not saved. A silence edit moves the clip and resets
+   * them, and a run opens another page. */
   trimDraft?: boolean;
   /** Any other request is in flight (an edit, a reload, undo/redo, render, cancel). */
   busy: boolean;
@@ -63,6 +66,7 @@ const SAVES = new Set<EditIntent>([
   "panel",
   "audio",
   "silence",
+  "run",
 ]);
 const CHANGES_TIMELINE = new Set<EditIntent>([
   "draft",
@@ -74,8 +78,9 @@ const CHANGES_TIMELINE = new Set<EditIntent>([
   "panel",
   "audio",
   "silence",
+  "run",
 ]);
-const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel", "silence"]);
+const CLIP_EDITS = new Set<EditIntent>(["draft", "trim", "split", "panel", "silence", "run"]);
 
 /** Why `intent` cannot run now, or null when it can. The first matching reason wins. */
 export function editBlockReason(intent: EditIntent, state: EditGuardState): string | null {
@@ -90,6 +95,6 @@ export function editBlockReason(intent: EditIntent, state: EditGuardState): stri
     return GUARD_REASON.running;
   if (state.captionSaving) return GUARD_REASON.caption;
   if (state.busy) return GUARD_REASON.busy;
-  if (state.trimDraft && intent === "silence") return GUARD_REASON.trimDraft;
+  if (state.trimDraft && (intent === "silence" || intent === "run")) return GUARD_REASON.trimDraft;
   return null;
 }

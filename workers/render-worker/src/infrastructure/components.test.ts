@@ -177,6 +177,54 @@ test("the rest of a render input is named the same way", () => {
     assert.deepEqual(schemaRefusal(value), problems);
 });
 
+test("a timeline with B-roll and a component names the refused field of either", () => {
+  const input = (props: object = {}, broll: object = {}) => {
+    const value = withComponent("title", "1.0.0", { ...TITLE, ...props }),
+      { timeline } = value.props,
+      clip = timeline.tracks[0]!.clips[0]!;
+    timeline.composition.durationUs = "6000000";
+    timeline.sources.push({ id: id(530), kind: "video", durationUs: "2000000" });
+    timeline.tracks.splice(1, 0, {
+      id: id(531),
+      timelineId: timeline.id,
+      kind: "overlay",
+      clips: [
+        {
+          ...clip,
+          ...{ id: id(532), trackId: id(531), kind: "overlay", sourceId: id(530) },
+          ...{ inPoint: "0", outPoint: "2000000", timelineStartUs: "3000000" },
+        },
+      ],
+      transitions: [],
+    });
+    timeline.brollV1 = {
+      ...{ schemaVersion: "1.0.0", trackId: id(531), hookEndUs: "3000000" },
+      ...broll,
+    };
+    return value;
+  };
+  assert.deepEqual(parseRenderInput(input()), input());
+  const plan = mapTimeline(input());
+  assert.deepEqual(
+    plan.clips.map(({ clip }) => clip.kind),
+    ["video", "video", "overlay", "graphics"],
+  );
+  assert.deepEqual(
+    plan.components!.map(({ name }) => name),
+    ["title"],
+  );
+  assert.deepEqual(schemaRefusal(input({ fontSize: null })), [
+    "/props/timeline/componentsV1/0/props/fontSize type",
+  ]);
+  assert.deepEqual(
+    refusal(input({ fontSize: 500 })).problems.map(({ field }) => field),
+    ["/fontSize"],
+  );
+  assert.deepEqual(schemaRefusal(input({}, { hookEndUs: "2999999" })), [
+    "/props/timeline/brollV1/hookEndUs pattern",
+  ]);
+});
+
 /** The fixture with a `title-v1` binding, as a job from before US-401 has it. */
 function withBoundTitle(text: string) {
   const input = withComponent("title", "1.0.0", TITLE);

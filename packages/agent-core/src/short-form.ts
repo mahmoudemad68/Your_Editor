@@ -55,7 +55,7 @@ export const hasShortFormTarget = (c: LoopConfigurationV1_3): c is TargetedShort
 
 /** What a targeted run of a configured planner is asked and may spend. An admission has no field for
  * instructions, so this text is ours and says nothing about style that the creator did not. The target
- * is bound as in every other session, so its mood, and nothing here, grants music. */
+ * is bound as in every other session, so its fields, and nothing here, grant music and B-roll. */
 export const targetedConfiguration = (
   target: RunTarget,
   limits: PlannerLimits,
@@ -108,8 +108,8 @@ export class ShortFormRefused extends PlanningError {
 }
 
 /** Execution order. Highlights need one uncut clip, cleanup shortens the selected clips, a reframe
- * has to see the final clips, and captions need the final orientation. Music comes last, because its bed
- * has the length of the finished edit. A stage without a step has no timeline tool in this build and is
+ * has to see the final clips, and captions need the final orientation. B-roll follows the words of
+ * the finished cut. Music comes last, because its bed has the length of the finished edit. A stage without a step has no timeline tool in this build and is
  * always skipped with `tool_unavailable`: audio is the loudness of the platform, which needs US-314.
  * To connect it, add its step here and its arguments in `shortFormStepInput`. */
 const STAGES: readonly {
@@ -136,6 +136,11 @@ const STAGES: readonly {
     stage: "captions",
     capability: "timed_captions",
     step: { id: "captions", tool: "editing.add-caption", version: "1.0.0" },
+  },
+  {
+    stage: "broll",
+    capability: "broll",
+    step: { id: "broll", tool: "editing.insert-broll", version: "1.0.0" },
   },
   {
     stage: "music",
@@ -323,6 +328,9 @@ export function shortFormRefusal(
   return null;
 }
 
+/** Whether the analysis has looked for faces. A run without words ends before it has a plan. */
+const looksForFaces = (assetId: string, { untrustedData: { analysis } }: ContextFacts): boolean =>
+  analysis.find((a) => a.assetId === assetId)?.sections?.faces?.status === "measured";
 /** The complete plan. The target of the run is the only source of its platform and its length. A
  * reading or a stored plan that says anything else was changed, so it is refused and nothing is put
  * right. The loop has checked the target against the presets before. */
@@ -349,8 +357,9 @@ export function planShortForm(
   const steps: Step[] = [],
     skipped: Skipped[] = [];
   for (const { stage, step, capability } of STAGES) {
-    // Without a mood there is no music, and nothing to say about it.
+    // What the creator did not ask for is not left out, so there is nothing to say about it.
     if (stage === "music" && target.musicMood === undefined) continue;
+    if (stage === "broll" && !target.broll) continue;
     const skip = (reason: Skipped["reason"]) => skipped.push({ stage, reason });
     if (!step || !capability) skip("tool_unavailable");
     else if (stage === "captions" && !reading.captions) skip("not_requested");
@@ -359,6 +368,8 @@ export function planShortForm(
     else if (stage === "cleanup" && unclean) skip(unclean);
     // Music that nobody can duck would cover speech that the analysis did not find.
     else if (stage === "music" && facts.truncation.speech.total === 0) skip("evidence_unavailable");
+    // Without a look for faces nobody knows which one is covered.
+    else if (stage === "broll" && !looksForFaces(assetId, facts)) skip("evidence_unavailable");
     else if (
       facts.authorizedTools.some(
         (t) =>
@@ -415,7 +426,7 @@ export interface StepAttempt {
   readonly outcome: "running" | "succeeded" | "failed" | "unconfirmed";
 }
 /** Stages that a finished cut can do without. */
-const OPTIONAL: ReadonlySet<ShortFormStage> = new Set(["cleanup", "captions", "music"]);
+const OPTIONAL: ReadonlySet<ShortFormStage> = new Set(["cleanup", "captions", "broll", "music"]);
 /** The next step, from the ledger alone, so a resumed run continues where it stood. Cleanup may take
  * several steps, one per clip, and `finished` says that it has none left. A failed optional stage
  * is reported and passed over. An intent without an outcome is returned again: the ledger refuses
@@ -463,7 +474,7 @@ export function shortFormStepInput(
   step: Exclude<Step, { tool: "editing.select-highlights" | "editing.remove-ranges" }>,
   plan: EditPlanV1_3,
   context: SuccessfulContext,
-  { shortForm: { target } }: TargetedShortForm,
+  { creator, shortForm: { target } }: TargetedShortForm,
 ): unknown {
   if (step.tool === "editing.reframe-video")
     return {
@@ -475,6 +486,10 @@ export function shortFormStepInput(
   const assetId = plan.selectedMedia[0]!,
     { sourceSha256, documentSha256 } = pinnedAnalysis(context, assetId),
     evidence = { assetId, sourceSha256, analysisSha256: documentSha256 };
+  if (step.tool === "editing.insert-broll") {
+    if (!target.broll) throw new PlanningError("PLAN_INVALID");
+    return { density: creator.creativity === "creative" ? "full" : "light", sources: [evidence] };
+  }
   if (step.tool === "editing.select-music") {
     if (target.musicMood === undefined) throw new PlanningError("PLAN_INVALID");
     return {

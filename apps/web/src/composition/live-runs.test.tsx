@@ -22,6 +22,7 @@ import { PreferencesProvider } from "../presentation/preferences-provider";
 import { LiveRunDetail } from "../presentation/runs/live-run-detail";
 import { runDuration } from "../presentation/runs/live-run-copy";
 import { LiveRunList } from "../presentation/runs/live-run-list";
+import { LiveRunStart } from "../presentation/runs/live-run-start";
 import { WorkspaceProvider } from "../presentation/workspace/workspace-provider";
 import { createLiveWorkspace, type LiveTransports } from "./live-capabilities";
 
@@ -518,6 +519,25 @@ for (const [language, copy, platform] of [
       });
       if (musicMood) assert.ok(!keys.has(admissions[before]!.idempotencyKey));
     }
+
+    // So is B-roll.
+    const broll = within(group).getByRole<HTMLInputElement>("checkbox", { name: target.broll });
+    assert.deepEqual([broll.checked, broll.required], [false, false]);
+    assert.ok(described(broll).includes(target.brollHelp));
+    const used = new Set(admissions.map(({ idempotencyKey }) => idempotencyKey));
+    for (const checked of [true, false]) {
+      fireEvent.click(broll);
+      assert.equal(broll.checked, checked);
+      const before: number = admissions.length;
+      fireEvent.click(await screen.findByRole("button", { name: copy.retry }));
+      await waitFor(() => assert.equal(admissions.length, before + 1));
+      assert.deepEqual(admissions[before]!.source?.target, {
+        platform: "tiktok",
+        durationUs: "60000000",
+        ...(checked ? { broll: true } : {}),
+      });
+      if (checked) assert.ok(!used.has(admissions[before]!.idempotencyKey));
+    }
   });
 
   test(`${language}: a run above the cap starts its form with the refused values`, async () => {
@@ -596,8 +616,9 @@ for (const [language, copy, platform] of [
       },
     });
     assert.equal(seconds(), null);
-    // Only a short-form run can add music.
+    // Only a short-form run can add music or B-roll.
     assert.equal(within(group).queryByRole("combobox", { name: target.music }), null);
+    assert.equal(within(group).queryByRole("checkbox", { name: target.broll }), null);
     send();
     await waitFor(() => assert.equal(run.paths.length, 1));
     assert.deepEqual(admissions[0]!.source, {
@@ -631,21 +652,23 @@ for (const [language, copy, platform] of [
     assert.match(notice.className, /warning/);
   });
 
-  test(`${language}: QA-414-1 a finished run says that the music is missing`, async () => {
-    for (const [reason, text] of [
-      ["tool_rejected", copy.musicRejected],
-      ["evidence_unavailable", copy.skipReasons.evidence_unavailable],
+  test(`${language}: QA-414-1, US-413 a finished run says that the music or the B-roll is missing`, async () => {
+    for (const [stage, reason, text] of [
+      ["music", "tool_rejected", copy.libraryRejected.music],
+      ["music", "evidence_unavailable", copy.skipReasons.evidence_unavailable],
+      ["broll", "tool_rejected", copy.libraryRejected.broll],
+      ["broll", "evidence_unavailable", copy.skipReasons.evidence_unavailable],
     ] as const) {
       await openRun(
         shortFormRun({
           state: "Completed",
-          planning: { skippedStages: [{ stage: "music", reason }] },
+          planning: { skippedStages: [{ stage, reason }] },
         }),
         {},
         language,
       );
       const notice = (await screen.findByText(copy.skippedTitle)).closest("[role=status]")!;
-      assert.equal(notice.querySelector("li")!.textContent, `${copy.editStages.music}: ${text}`);
+      assert.equal(notice.querySelector("li")!.textContent, `${copy.editStages[stage]}: ${text}`);
       assert.match(notice.className, /warning/);
       cleanup();
     }
@@ -674,6 +697,119 @@ test("stages that nobody asked for are information, and an unfinished run lists 
   await openRun(shortFormRun({ state: "Rendering", planning }));
   assert.equal(screen.queryByText(en.skippedTitle), null);
 });
+
+for (const language of ["en", "ar"] as const) {
+  test(`${language}: QA-413-1 the first run of a timeline can ask for B-roll, which is off by default`, async () => {
+    const copy = messagesFor(language).liveRuns,
+      { target } = copy,
+      admissions: AgentRunAdmission[] = [],
+      paths: string[] = [];
+    mount(
+      liveTransports({
+        agentRuns: {
+          start: async (_project, admission) => {
+            admissions.push(admission);
+            return admissions.length === 1
+              ? refused(409, "AGENT_RUN_CONFLICT")
+              : ok(agentRun({ id: NEXT }));
+          },
+        },
+      }),
+      <LiveRunStart
+        projectId={RUN_PROJECT}
+        timelineId={RUN_TIMELINE}
+        loading={false}
+        blocked={null}
+        navigate={(path) => paths.push(path)}
+      />,
+      language,
+    );
+    const form = within(screen.getByRole("form", { name: copy.assistant.title })),
+      select = form.getByRole<HTMLSelectElement>("combobox", { name: target.platform }),
+      seconds = form.getByRole<HTMLInputElement>("textbox", { name: target.seconds }),
+      broll = form.getByRole<HTMLInputElement>("checkbox", { name: target.broll }),
+      send = () => fireEvent.click(form.getByRole("button", { name: copy.start }));
+    assert.equal(broll.checked, false);
+    assert.equal(form.queryByRole("option", { name: target.notShortForm }), null);
+    // Nothing is sent before the two required fields have a value.
+    send();
+    assert.equal(form.getAllByRole("alert").length, 2);
+    assert.equal(document.activeElement, select);
+    fireEvent.change(select, { target: { value: "reels" } });
+    fireEvent.change(seconds, { target: { value: "30" } });
+
+    // The error keeps the form, and the next try is the same request with the same key.
+    send();
+    const alert = await screen.findByRole("alert");
+    assert.ok(alert.textContent!.includes(copy.startFailed));
+    send();
+    await waitFor(() => assert.equal(paths.length, 1));
+    fireEvent.click(broll);
+    assert.equal(broll.checked, true);
+    send();
+    await waitFor(() => assert.equal(paths.length, 2));
+    assert.deepEqual(paths, Array(2).fill(`/projects/${RUN_PROJECT}/runs/${NEXT}`));
+    const source = {
+      timelineId: RUN_TIMELINE,
+      stateSha256: "b".repeat(64),
+      target: { platform: "reels", durationUs: "30000000" },
+    };
+    assert.deepEqual(
+      admissions.map((admission) => admission.source),
+      [source, source, { ...source, target: { ...source.target, broll: true } }],
+    );
+    assert.equal(admissions[0]!.idempotencyKey, admissions[1]!.idempotencyKey);
+    assert.notEqual(admissions[1]!.idempotencyKey, admissions[2]!.idempotencyKey);
+  });
+
+  test(`${language}: QA-413-1 no run starts without a timeline or while the editor blocks it`, async () => {
+    const copy = messagesFor(language).liveRuns,
+      admissions: AgentRunAdmission[] = [],
+      transports = liveTransports({
+        agentRuns: {
+          start: async (_project, admission) => {
+            admissions.push(admission);
+            return ok(agentRun({ id: NEXT }));
+          },
+        },
+      }),
+      show = (props: { timelineId?: string; loading?: boolean; blocked?: string }) =>
+        mount(
+          transports,
+          <LiveRunStart
+            projectId={RUN_PROJECT}
+            timelineId={props.timelineId}
+            loading={props.loading ?? false}
+            blocked={props.blocked ?? null}
+            navigate={() => undefined}
+          />,
+          language,
+        );
+    show({ loading: true });
+    assert.equal(screen.getByRole("status").textContent, copy.assistant.loading);
+    cleanup();
+    show({});
+    assert.ok(screen.getByText(copy.assistant.noTimeline));
+    assert.equal(screen.queryByRole("button"), null);
+    cleanup();
+    show({ timelineId: RUN_TIMELINE, blocked: "The reason" });
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: copy.start });
+    assert.equal(button.disabled, true);
+    assert.equal(
+      document.getElementById(button.getAttribute("aria-describedby")!)!.textContent,
+      "The reason",
+    );
+    fireEvent.change(screen.getByRole("combobox", { name: copy.target.platform }), {
+      target: { value: "reels" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: copy.target.seconds }), {
+      target: { value: "30" },
+    });
+    fireEvent.submit(screen.getByRole("form"));
+    await act(async () => undefined);
+    assert.deepEqual(admissions, []);
+  });
+}
 
 test("the run list shows real runs, their stop reason and the planner notice", async () => {
   const admissions: AgentRunAdmission[] = [];

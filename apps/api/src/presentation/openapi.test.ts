@@ -120,14 +120,16 @@ test("every operation with a request body documents the shared 413", () => {
   assert.ok(document.paths["/projects/{projectId}/agent-runs"]?.post?.responses["413"]);
 });
 
-test("a run admission documents the platform, the length and the music", () => {
+test("a run admission documents the platform, the length, the music and the B-roll", () => {
   const file = path.resolve(__dirname, "../openapi.json");
   const document = JSON.parse(readFileSync(file, "utf8")) as OpenAPIObject;
   const schema = document.components?.schemas?.["StartAgentRunDto"];
   assert.ok(schema && "properties" in schema && schema.properties);
   // Additive: a client that knows neither field sends the same request as before.
   assert.deepEqual(schema.required, ["idempotencyKey"]);
-  const { targetPlatform, targetDurationUs, targetMusicMood } = schema.properties;
+  const { targetPlatform, targetDurationUs, targetMusicMood, targetBroll } = schema.properties;
+  assert.ok(targetBroll && "type" in targetBroll);
+  assert.equal(targetBroll.type, "boolean");
   assert.ok(targetMusicMood && "enum" in targetMusicMood);
   assert.deepEqual(targetMusicMood.enum, [...musicMoods]);
   assert.ok(targetPlatform && "enum" in targetPlatform);

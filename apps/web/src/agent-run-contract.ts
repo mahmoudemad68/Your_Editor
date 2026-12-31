@@ -11,7 +11,7 @@ export type AgentRunRecord = ReturnType<typeof AgentRunSchema.parse>;
 export type AgentRunPage = ReturnType<typeof AgentRunListV1Schema.parse>;
 export type AgentRunEvent = ReturnType<typeof AgentStepEventSchema.parse>;
 
-/** The platform, the length and the music that the creator sets. They come before the text of a request. */
+/** The platform, the length, the music and the B-roll that the creator sets. They come before the text of a request. */
 export interface AgentRunTarget {
   /** ID of a platform preset. */
   readonly platform: string;
@@ -19,6 +19,8 @@ export interface AgentRunTarget {
   readonly durationUs: string;
   /** The mood of the background music. Without one the video gets no music. */
   readonly musicMood?: RunMusicMood;
+  /** Licensed footage over the speech. Without it the video gets none. */
+  readonly broll?: true;
 }
 
 /** The whole admission body. The API refuses every other field, including a prompt. */
