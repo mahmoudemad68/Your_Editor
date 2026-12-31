@@ -15,6 +15,7 @@ import {
 import { BROLL_LIMITS, restoreBroll } from "./broll.js";
 import {
   AddBroll,
+  AddComponent,
   CommandBus,
   DeleteRange,
   InsertClip,
@@ -28,7 +29,14 @@ import {
   type EditCommand,
 } from "./commands.js";
 import type { HighlightWord } from "./highlights.js";
-import { Clip, Timeline, Track, type SourceSnapshot, type TimelineSnapshot } from "./timeline.js";
+import {
+  Clip,
+  Timeline,
+  Track,
+  timelineVersion,
+  type SourceSnapshot,
+  type TimelineSnapshot,
+} from "./timeline.js";
 import { zoomAt } from "./zoom.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
@@ -348,6 +356,36 @@ describe("US-413 AddBroll", () => {
     expect(insert().schemaVersion).toBe(9);
     expect(replay(talk(), bus.commandLog()).toSnapshot()).toEqual(bus.timeline.toSnapshot());
     expect(() => parseCommand({ ...insert(), schemaVersion: 8 })).toThrow();
+  });
+  it("stays below a component, whichever comes first, and each goes without the other", () => {
+    const title = AddComponent(id(950), id(1), {
+      component: { id: id(951), name: "title", version: "1.0.0", props: { text: "Ocean" } },
+      clipId: id(952),
+      trackId: id(953),
+      startUs: "5000000",
+      endUs: "7000000",
+    });
+    const titled = applyCommand(talk(), title).timeline;
+    expect(timelineVersion(titled)).toBe("1.7.0");
+    const after = applyCommand(titled, insert()).timeline,
+      before = applyCommand(applyCommand(talk(), insert()).timeline, title).timeline;
+    expect(after.toSnapshot()).toEqual(before.toSnapshot());
+    expect(timelineVersion(after)).toBe("1.8.0");
+    expect(after.tracks.map((t) => t.kind)).toEqual(["video", "overlay", "graphics", "graphics"]);
+    // The cut of all B-roll leaves no trace of it, and the timeline is a 1.7.0 document again.
+    const none = applyCommand(
+      applyCommand(titled, insert([clipAt(1, 20)])).timeline,
+      DeleteRange(id(954), id(1), {
+        startUs: "19000000",
+        endUs: "24000000",
+        fragments: [{ clipId: id(11), rightClipId: id(955), rightEffectIds: [] }],
+      }),
+    ).timeline;
+    expect([none.brollV1, none.componentsV1.length, timelineVersion(none)]).toEqual([
+      null,
+      1,
+      "1.7.0",
+    ]);
   });
   it("replaces earlier B-roll and its sources, and keeps a source that others use", () => {
     const first = applyCommand(talk(), insert()).timeline,
