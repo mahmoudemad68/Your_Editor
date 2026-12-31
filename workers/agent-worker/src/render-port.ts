@@ -27,6 +27,19 @@ import { AttemptBudget, boundedTransaction } from "./bounded-transaction.js";
 const RENDER_CANCEL_MS = 3000;
 const RENDER_CANCEL_LOCK = 231;
 
+/** For the jobs that this worker requests and stops. It never runs one of them. */
+export const ledgerJobs = (pool: Pool, queue: JobQueue): RunJobDeps => ({
+  jobs: new PostgresJobRepository(pool),
+  queue,
+  now: () => instant(BigInt(Date.now())),
+  newAttemptId: newAgentId,
+  supervisor: {
+    async run() {
+      throw new AgentError("forbidden");
+    },
+  },
+});
+
 /** What every render port of a run reads and stops in the job ledger. How a render is requested, and
  * how its result is read, differs. */
 export class LedgerRenderPort {
@@ -35,19 +48,8 @@ export class LedgerRenderPort {
     protected readonly queue: JobQueue,
     private readonly cancelMs = RENDER_CANCEL_MS,
   ) {}
-  /** The agent worker requests and stops jobs. It never runs one of these. */
   protected deps(): RunJobDeps {
-    return {
-      jobs: new PostgresJobRepository(this.pool),
-      queue: this.queue,
-      now: () => instant(BigInt(Date.now())),
-      newAttemptId: newAgentId,
-      supervisor: {
-        async run() {
-          throw new AgentError("forbidden");
-        },
-      },
-    };
+    return ledgerJobs(this.pool, this.queue);
   }
   protected requestId(receipt: string) {
     return "req_" + receipt.replaceAll("-", "");

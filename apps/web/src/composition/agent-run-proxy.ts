@@ -37,11 +37,16 @@ async function admissionBody(request: Request): Promise<string | null> {
     targetPlatform,
     targetDurationUs,
     targetMusicMood,
+    targetBroll: broll,
     ...rest
   } = body as Record<string, unknown>;
+  // As in the API: `false` is the same as no field.
+  const targetBroll = broll === false ? undefined : broll;
   if (Object.keys(rest).length > 0) return null;
   if (typeof idempotencyKey !== "string" || !IDEMPOTENCY_KEY.test(idempotencyKey)) return null;
-  const targeted = [targetPlatform, targetDurationUs, targetMusicMood].some((v) => v !== undefined);
+  const targeted = [targetPlatform, targetDurationUs, targetMusicMood, targetBroll].some(
+    (v) => v !== undefined,
+  );
   if (timelineId === undefined && stateSha256 === undefined && !targeted)
     return JSON.stringify({ idempotencyKey });
   if (typeof timelineId !== "string" || !isRunId(timelineId)) return null;
@@ -51,6 +56,7 @@ async function admissionBody(request: Request): Promise<string | null> {
     platform: targetPlatform,
     durationUs: targetDurationUs,
     musicMood: targetMusicMood,
+    broll: targetBroll,
   });
   return target.success
     ? JSON.stringify({
@@ -60,6 +66,7 @@ async function admissionBody(request: Request): Promise<string | null> {
         targetPlatform,
         targetDurationUs,
         targetMusicMood,
+        targetBroll,
       })
     : null;
 }

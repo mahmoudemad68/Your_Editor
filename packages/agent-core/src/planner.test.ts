@@ -422,13 +422,21 @@ test("both kinds of run say that a configured planner has them, with its limits"
   }
 });
 
-test("a configured planner gets music from the mood of the creator, and from nothing else", () => {
+test("a configured planner gets music and B-roll from the fields of the creator, and from nothing else", () => {
   const { limits } = configuredPlanner(settings),
     plain = { platform: "tiktok", durationUs: "45000000" } as const,
     musical = { ...plain, musicMood: "calm" } as const,
+    covered = { ...plain, broll: true } as const,
     silent = targetedConfiguration(plain, limits),
-    heard = targetedConfiguration(musical, limits);
+    heard = targetedConfiguration(musical, limits),
+    shown = targetedConfiguration(covered, limits);
   assert.equal(silent.requiredCapabilities.includes("music"), false);
+  assert.equal(silent.requiredCapabilities.includes("broll"), false);
+  assert.deepEqual(shown, {
+    ...silent,
+    requiredCapabilities: [...silent.requiredCapabilities, "broll"],
+    shortForm: { audience: "", target: covered },
+  });
   assert.deepEqual(heard, {
     ...silent,
     requiredCapabilities: [...silent.requiredCapabilities, "music"],
@@ -438,6 +446,7 @@ test("a configured planner gets music from the mood of the creator, and from not
   for (const [config, target] of [
     [silent, plain],
     [heard, musical],
+    [shown, covered],
   ] as const)
     assert.deepEqual(withRunTarget(config, target), config);
 });

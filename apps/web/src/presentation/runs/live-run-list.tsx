@@ -144,6 +144,9 @@ export function LiveRunList({
             {copy.title}
           </h2>
           <p className="ui-body mt-ui-8 text-text-secondary">{copy.intro}</p>
+          {agent.availability.startRun?.available && (
+            <p className="ui-body mt-ui-4 text-text-secondary">{copy.startInEditor}</p>
+          )}
         </div>
         <div className="flex flex-wrap gap-ui-8">
           <Button ref={refreshButton} size="md" icon={<RefreshCw size={16} />} onClick={refresh}>

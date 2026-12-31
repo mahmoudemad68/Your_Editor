@@ -223,6 +223,97 @@ test("US-125 authenticated media list, persisted states/order and preview IDOR",
   }
 });
 
+test("US-413: licensed B-roll is previewed only by members of a project that has its credit", async () => {
+  const projects = new InMemoryProjectRepository(),
+    media = new InMemoryMediaAssetRepository(),
+    footage = id(60),
+    key = `assets/sha256/${"ab".repeat(32)}.mp4`,
+    asked: string[] = [],
+    signed: string[] = [],
+    objects = new MemoryObjectStorage();
+  await projects.save(
+    Project.create(PROJECT, "B-roll", OWNER, NOW).grantMembership(OWNER, VIEWER, "viewer", NOW),
+    null,
+  );
+  await projects.save(Project.create(OTHER, "Other", STRANGER, NOW), null);
+  const own = validated(source(61));
+  await media.save(own);
+  objects.presignGet = async (name: string) => {
+    signed.push(name);
+    return { url: `https://private.test/${name}?signature=temporary` };
+  };
+  const app = await createApiApplication(
+    {
+      projects,
+      media,
+      derivedAssets: { listByMediaAsset: async () => [] },
+      creditedFootage: {
+        async storageKey(project, asset) {
+          asked.push(`${project} ${asset}`);
+          return project === PROJECT && asset === mediaAssetId(footage) ? key : null;
+        },
+      },
+      objects,
+      clock: { now: () => NOW },
+      ids: { next: () => PROJECT },
+      mediaIds: { next: () => own.id },
+      presignTtlSeconds: 900,
+    },
+    (use) =>
+      use((request, _response, next) => {
+        const actor = (request as { headers: Record<string, string> }).headers["x-test-actor"];
+        if (actor) bindActor(request, userId(actor));
+        next();
+      }),
+  );
+  await app.listen(0, "127.0.0.1");
+  const base = await app.getUrl(),
+    get = (project: string, asset: string, actor?: string) =>
+      fetch(
+        `${base}/projects/${project}/media/${asset}/preview`,
+        actor ? { headers: { "x-test-actor": actor } } : {},
+      );
+  try {
+    assert.equal((await get(PROJECT, footage)).status, 401);
+    assert.equal((await get(PROJECT, footage, STRANGER)).status, 404);
+    assert.equal((await get(MISSING, footage, OWNER)).status, 404);
+    // Nobody but a member can learn what a project has a credit for.
+    assert.deepEqual(asked, []);
+    // A project without the credit, and an id that is nothing at all.
+    assert.equal((await get(OTHER, footage, STRANGER)).status, 404);
+    assert.equal((await get(PROJECT, id(62), OWNER)).status, 404);
+    assert.deepEqual(signed, []);
+    for (const actor of [OWNER, VIEWER]) {
+      const response = await get(PROJECT, footage, actor);
+      assert.equal(response.status, 200);
+      const none = { available: false, url: null };
+      assert.deepEqual(await response.json(), {
+        expiresInSeconds: 900,
+        frameRate: null,
+        image: none,
+        proxy: { available: true, url: `https://private.test/${key}?signature=temporary` },
+        poster: none,
+        sprite: { ...none, layout: null },
+      });
+    }
+    // Media of the project never goes to the registry.
+    const before = asked.length;
+    assert.equal((await get(PROJECT, own.id, OWNER)).status, 200);
+    assert.equal(asked.length, before);
+    // The registry is no media of the project: the metadata route does not know it.
+    assert.equal(
+      (
+        await fetch(`${base}/projects/${PROJECT}/media/${footage}`, {
+          headers: { "x-test-actor": OWNER },
+        })
+      ).status,
+      404,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 test("a still picture gets a signed link only for members of its own project", async () => {
   const projects = new InMemoryProjectRepository(),
     media = new InMemoryMediaAssetRepository();

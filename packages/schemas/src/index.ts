@@ -35,6 +35,9 @@ export { default as componentInstanceV1Schema } from "./component-instance-v1.sc
 export { default as projectV1_7Schema } from "./project-v1_7.schema.json";
 export { default as editCommandV8Schema } from "./edit-command-v8.schema.json";
 export { default as editHistoryV1_7Schema } from "./edit-history-v1_7.schema.json";
+export { default as projectV1_8Schema } from "./project-v1_8.schema.json";
+export { default as editCommandV9Schema } from "./edit-command-v9.schema.json";
+export { default as editHistoryV1_8Schema } from "./edit-history-v1_8.schema.json";
 export { default as subjectTrackV1Schema } from "./subject-track-v1.schema.json";
 export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";
 export { default as editHistoryV1_2Schema } from "./edit-history-v1_2.schema.json";

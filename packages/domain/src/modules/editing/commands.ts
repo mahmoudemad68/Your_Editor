@@ -39,8 +39,9 @@ import {
   type RangeRemovalSource,
 } from "./range-removal.js";
 import { AUDIO_MIX_LIMITS, restoreAudioMix, type AudioMixV1, type MusicClip } from "./audio-mix.js";
+import { BROLL_LIMITS, restoreBroll, type BrollV1 } from "./broll.js";
 
-type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -55,6 +56,16 @@ export interface ClipReframe {
   clipId: string;
   effectId: string;
   reframe: ReframeV1;
+}
+/** One piece of B-roll. A crop path fills the frame, and a zoom moves a still picture. */
+export interface BrollClip {
+  clipId: string;
+  sourceId: string;
+  inPoint: string;
+  outPoint: string;
+  timelineStartUs: string;
+  reframe: { effectId: string; reframe: ReframeV1 } | null;
+  zoom: { effectId: string; zoom: ZoomV1 } | null;
 }
 /** A range as its requester stated it, in source-media microseconds. */
 export interface RequestedRemoval {
@@ -72,6 +83,11 @@ export interface RangeRemoval {
 }
 export type EditCommand = Base &
   (
+    | {
+        /** Adds the B-roll with its sources on an overlay track of its own. Replaces earlier B-roll. */
+        readonly type: "AddBroll";
+        readonly payload: { broll: BrollV1; sources: SourceSnapshot[]; clips: BrollClip[] };
+      }
     | {
         /** Adds the music source, its own audio track and the mix. Replaces an earlier bed. */
         readonly type: "AddMusic";
@@ -234,7 +250,60 @@ const requestedRemovals = (value: unknown): RequestedRemoval[] => {
     throw new DomainError("Range removal provenance exceeds its explicit bound.");
   return requested;
 };
+function brollPayload(value: unknown): Payload<"AddBroll"> {
+  const p = object(value, ["broll", "sources", "clips"]),
+    broll = restoreBroll(p.broll),
+    sources = list(p.sources).map((item): SourceSnapshot => {
+      const s = object(item, ["id", "kind", "durationUs"]);
+      if (s.kind !== "video" && s.kind !== "image")
+        throw new DomainError("B-roll needs a source with a picture.");
+      return { id: id(s.id), kind: s.kind, durationUs: time(s.durationUs) };
+    }),
+    clips = list(p.clips).map((item): BrollClip => {
+      const c = object(item, [
+          "clipId",
+          "sourceId",
+          "inPoint",
+          "outPoint",
+          "timelineStartUs",
+          "reframe",
+          "zoom",
+        ]),
+        inPoint = time(c.inPoint),
+        outPoint = time(c.outPoint),
+        timelineStartUs = time(c.timelineStartUs),
+        length = BigInt(outPoint) - BigInt(inPoint),
+        effect = (raw: unknown, key: "reframe" | "zoom") =>
+          raw === null ? null : object(raw, ["effectId", key]),
+        path = effect(c.reframe, "reframe"),
+        move = effect(c.zoom, "zoom");
+      if (length < BROLL_LIMITS.minClipUs || length > BROLL_LIMITS.maxClipUs)
+        throw new DomainError("A B-roll clip is two to four seconds long.");
+      if (BigInt(timelineStartUs) < BigInt(broll.hookEndUs))
+        throw new DomainError("B-roll cannot cover the hook.");
+      return {
+        clipId: id(c.clipId),
+        sourceId: id(c.sourceId),
+        inPoint,
+        outPoint,
+        timelineStartUs,
+        reframe: path && { effectId: id(path.effectId), reframe: restoreReframe(path.reframe) },
+        zoom: move && { effectId: id(move.effectId), zoom: restoreZoom(move.zoom) },
+      };
+    });
+  if (clips.length < 1 || clips.length > BROLL_LIMITS.maxClips)
+    throw new DomainError("Adding B-roll needs a bounded, nonempty clip list.");
+  unique(sources.map((s) => s.id));
+  const used = new Set(clips.map((c) => c.sourceId));
+  if (used.size !== sources.length || sources.some((s) => !used.has(s.id)))
+    throw new DomainError("B-roll names exactly the sources that it shows.");
+  // A picture that stands still for seconds looks like a frozen video.
+  if (clips.some((c) => !c.zoom && sources.find((s) => s.id === c.sourceId)!.kind === "image"))
+    throw new DomainError("A still picture needs a move.");
+  return { broll, sources, clips };
+}
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddBroll") return 9;
   if (type === "AddComponent") return 8;
   if (type === "AddZoom") return 7;
   if (type === "SetFontRole") return 6;
@@ -253,6 +322,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   6: "1.5.0",
   7: "1.6.0",
   8: "1.7.0",
+  9: "1.8.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -273,6 +343,10 @@ export function parseCommand(value: unknown): EditCommand {
   };
   let command: EditCommand;
   switch (d.type) {
+    case "AddBroll": {
+      command = { ...base, type: d.type, payload: brollPayload(d.payload) };
+      break;
+    }
     case "AddMusic": {
       const p = object(d.payload, ["source", "clips", "mix"]),
         source = object(p.source, ["id", "kind", "durationUs"]),
@@ -535,6 +609,8 @@ export const SetAudioMix = (id: string, timeline: string, payload: Payload<"SetA
   make("SetAudioMix", id, timeline, payload);
 export const SetFontRole = (id: string, timeline: string, payload: Payload<"SetFontRole">) =>
   make("SetFontRole", id, timeline, payload);
+export const AddBroll = (id: string, timeline: string, payload: Payload<"AddBroll">) =>
+  make("AddBroll", id, timeline, payload);
 export const AddZoom = (id: string, timeline: string, payload: Payload<"AddZoom">) =>
   make("AddZoom", id, timeline, payload);
 export const AddComponent = (id: string, timeline: string, payload: Payload<"AddComponent">) =>
@@ -585,18 +661,44 @@ function extend(snapshot: TimelineSnapshot, clip: ClipSnapshot): void {
   if (end(clip) > BigInt(snapshot.composition.durationUs))
     snapshot.composition.durationUs = String(end(clip));
 }
-/** Takes the current music bed out, with its source when nothing else uses it. */
-function removeMusic(s: TimelineSnapshot): void {
-  const trackId = s.audioMixV1?.music?.trackId,
-    track = s.tracks.find((t) => t.id === trackId);
-  if (!track) return;
-  s.tracks = s.tracks.filter((t) => t !== track);
-  const old = new Set(track.clips.map((c) => c.sourceId)),
+/** Takes a source out when nothing uses it any more. */
+function dropUnused(s: TimelineSnapshot, clips: readonly ClipSnapshot[]): void {
+  const old = new Set(clips.map((c) => c.sourceId)),
     used = new Set<string | null>([
       ...s.tracks.flatMap((t) => t.clips.map((c) => c.sourceId)),
       ...(s.captionsV1 ?? []).map((c) => c.assetId),
     ]);
   s.sources = s.sources.filter((source) => !old.has(source.id) || used.has(source.id));
+}
+/** Takes a whole track out, with the sources that nothing else uses. */
+function removeTrack(s: TimelineSnapshot, trackId: string | undefined): void {
+  const track = s.tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  s.tracks = s.tracks.filter((t) => t !== track);
+  dropUnused(s, track.clips);
+}
+/** A cut moves later clips to the left. What would then cover the hook goes, and so does a rest that
+ * is too short to be seen. */
+function settleBroll(s: TimelineSnapshot): void {
+  const { brollV1 } = s,
+    track = s.tracks.find((t) => t.id === brollV1?.trackId);
+  if (!brollV1 || !track) return;
+  const hookEnd = BigInt(brollV1.hookEndUs),
+    before = track.clips;
+  track.clips = before.flatMap((clip) => {
+    const start = BigInt(clip.timelineStartUs),
+      from = start < hookEnd ? hookEnd : start;
+    if (end(clip) - from < BROLL_LIMITS.minKeptUs) return [];
+    return from === start ? [clip] : [crop(clip, from, end(clip))];
+  });
+  const kept = new Set(track.clips.map((c) => c.id));
+  track.transitions = track.transitions.filter(
+    (t) => kept.has(t.fromClipId) && kept.has(t.toClipId),
+  );
+  dropUnused(s, before);
+  if (track.clips.length) return;
+  s.tracks = s.tracks.filter((t) => t !== track);
+  delete s.brollV1;
 }
 /** Removes one composition window from every track and closes the gap. */
 function rippleDelete(
@@ -656,10 +758,51 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
     throw new DomainError("Command timeline identity differs.");
   const s = timeline.toSnapshot();
   switch (command.type) {
+    case "AddBroll": {
+      const { broll, sources, clips } = command.payload,
+        { trackId } = broll;
+      removeTrack(s, s.brollV1?.trackId);
+      for (const source of sources) {
+        const known = s.sources.find((v) => v.id === source.id);
+        if (known && (known.kind !== source.kind || known.durationUs !== source.durationUs))
+          throw new DomainError("A B-roll source differs from the timeline's own.");
+        if (!known) s.sources.push(source);
+      }
+      // Above every picture, and below graphics and caption clips.
+      const above = s.tracks
+        .map((t) => t.kind === "video" || t.kind === "overlay")
+        .lastIndexOf(true);
+      s.tracks.splice(above + 1, 0, {
+        id: trackId,
+        timelineId: s.id,
+        kind: "overlay",
+        clips: clips.map(({ clipId, reframe, zoom, ...c }) => ({
+          ...c,
+          id: clipId,
+          trackId,
+          kind: "overlay",
+          text: null,
+          componentId: null,
+          opacity: 1,
+          volumeDb: BROLL_LIMITS.volumeDb,
+          effects: [
+            ...(reframe
+              ? [{ id: reframe.effectId, clipId, kind: "reframe" as const, value: reframe.reframe }]
+              : []),
+            ...(zoom
+              ? [{ id: zoom.effectId, clipId, kind: "zoom" as const, value: zoom.zoom }]
+              : []),
+          ],
+        })),
+        transitions: [],
+      });
+      s.brollV1 = broll;
+      break;
+    }
     case "AddMusic": {
       const { source, clips, mix } = command.payload,
         trackId = mix.music!.trackId;
-      removeMusic(s);
+      removeTrack(s, s.audioMixV1?.music?.trackId);
       const known = s.sources.find((v) => v.id === source.id);
       if (known && (known.kind !== source.kind || known.durationUs !== source.durationUs))
         throw new DomainError("Music source differs from the timeline's own.");
@@ -788,6 +931,9 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
         { track, index, clip } = locate(s, p.clipId),
         target = s.tracks.find((t) => t.id === p.trackId);
       if (!target) throw new DomainError("Command refers to a missing track.");
+      // Elsewhere nothing would keep it away from the hook.
+      if (track.id === s.brollV1?.trackId && target !== track)
+        throw new DomainError("B-roll has to stay on its own track.");
       const moved = { ...clip, trackId: target.id, timelineStartUs: p.startUs };
       track.clips.splice(index, 1);
       target.clips.push(moved);
@@ -821,6 +967,7 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
     }
     case "DeleteRange": {
       rippleDelete(s, command.payload);
+      settleBroll(s);
       break;
     }
     case "RemoveRanges": {
@@ -841,6 +988,7 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       // Last first: the earlier removals keep their coordinates, and a clip that several removals
       // split keeps its ID on the leftmost piece, so fragments always name original clips.
       for (const removal of [...p.removals].reverse()) rippleDelete(s, removal);
+      settleBroll(s);
       break;
     }
   }

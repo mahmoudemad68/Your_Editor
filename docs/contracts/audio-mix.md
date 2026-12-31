@@ -23,7 +23,7 @@ Times are integer microseconds as canonical decimal strings (ADR-008). Speech us
 - `AddMusic` adds the source, one audio track with the bed and the mix, or replaces the current bed.
 - `SetAudioMix` changes only the mix.
 
-Both are command version 5. Undo restores the previous timeline. A document that contains a mix has version 1.4.0: `project-v1_4`, `edit-history-v1_4` and `edit-command-v5`. Documents without one keep their earlier version, and an older version with a mix is rejected. A document that also has [font roles](font-registry.md#font-roles-us-407) has version 1.5.0, with or without a mix. One with a [zoom](zoom.md) has version 1.6.0, and one with a [component](components.md) 1.7.0, whatever else it holds.
+Both are command version 5. Undo restores the previous timeline. A document that contains a mix has version 1.4.0: `project-v1_4`, `edit-history-v1_4` and `edit-command-v5`. Documents without one keep their earlier version, and an older version with a mix is rejected. A document that also has [font roles](font-registry.md#font-roles-us-407) has version 1.5.0, with or without a mix. One with a [zoom](zoom.md) has version 1.6.0, one with a [component](components.md) 1.7.0, and one with [B-roll](broll.md) 1.8.0, whatever else it holds.
 
 `planMusicClips` lays the bed on whole frames. `loop` repeats the used part of the source, at most 128 times, and trims the last repetition. `once` plays it one time.
 
@@ -87,7 +87,7 @@ The [search by meaning](asset-registry.md#search-by-meaning-us-412) is not part 
 A track of the registry belongs to no project. Three rules let a timeline use one:
 
 - The executor accepts a library track only in a command of a tool that the review marks with `libraryMusic`. `editing.add-music` cannot name one.
-- Saving the timeline records the [credit of the project](asset-registry.md#credits-of-a-project-us-414).
+- Saving the timeline records the [credit of the project](asset-registry.md#credits-of-a-project-us-414). A track that was taken down after the tool chose it is not saved, and the video has no music.
 - The render worker reads the file only when the project has that credit and the registry still has the asset.
 
 The [agent context](agent-context.md) has no analysis entry for such a source, so a run that needs a transcript does not wait for the words of its music.

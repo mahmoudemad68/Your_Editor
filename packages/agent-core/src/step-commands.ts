@@ -1,8 +1,9 @@
 import { parseCommand, type EditCommand } from "@editagent/domain";
+import type { LibraryUse } from "@editagent/tool-sdk";
 import { AgentError } from "./contracts.js";
 
 /** The only command shapes that a reviewed step may publish or replay. A trim, split, range removal,
- * reframe, caption, caption style, mix or music step has exactly one command. A highlight step inserts one or more video clips
+ * reframe, caption, caption style, mix, music or B-roll step has exactly one command. A highlight step inserts one or more video clips
  * and then removes the original range from the start of the timeline. The first command is bound to
  * the receipt. */
 export function checkedStepCommands(
@@ -23,6 +24,7 @@ export function checkedStepCommands(
     ["editing.update-caption-style", "UpdateCaptionStyle"],
     ["editing.mix-audio", "SetAudioMix"],
     ["editing.select-music", "AddMusic"],
+    ["editing.insert-broll", "AddBroll"],
   ]).get(tool);
   const allowed =
     single !== undefined
@@ -42,4 +44,12 @@ export function checkedStepCommands(
   )
     throw new AgentError("invalid_input");
   return commands;
+}
+
+/** What a step takes from the asset registry. The two tools behind these commands choose footage and
+ * music there and nowhere else. */
+export function libraryUse([command]: readonly EditCommand[]): LibraryUse | null {
+  if (command?.type === "AddBroll") return { category: "broll", sources: command.payload.sources };
+  if (command?.type === "AddMusic") return { category: "music", sources: [command.payload.source] };
+  return null;
 }

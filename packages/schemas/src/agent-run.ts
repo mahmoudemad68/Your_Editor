@@ -105,6 +105,7 @@ export const agentToolNameV1_1 = z.enum([
   "editing.update-caption-style",
   "editing.mix-audio",
   "editing.select-music",
+  "editing.insert-broll",
 ]);
 /** The audio tools are at 2.0.0 (US-314). */
 export const agentToolVersionV1_1 = z.enum(["1.0.0", "2.0.0"]);

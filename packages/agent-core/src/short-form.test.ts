@@ -11,6 +11,8 @@ import {
   projectTimedCaptions,
   proposeRangeRemoval,
   safeCaptionZone,
+  BROLL_LIMITS,
+  type BrollFootage,
   type CreativeMemoryChange,
   type MusicTrack,
 } from "@editagent/domain";
@@ -27,7 +29,7 @@ import {
   type PlatformPreset,
   type ShortFormReading,
 } from "@editagent/schemas";
-import { REVIEWED_TOOLS, contentHash } from "@editagent/tool-sdk";
+import { REVIEWED_TOOLS, analysisEvidenceHash, contentHash } from "@editagent/tool-sdk";
 import { isHesitation, proposeCleanup } from "./cleanup.js";
 import {
   AGENT_DEADLINE_MS,
@@ -557,14 +559,14 @@ test("a short-form run holds four tools and no other configuration gains them", 
   const capabilities: Record<Capability, true> = {
     ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
     ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
-    ...{ caption_style: true, audio_mix: true, music: true },
+    ...{ caption_style: true, audio_mix: true, music: true, broll: true },
     creative_memory: true,
   };
   const { creator } = shortFormConfiguration;
   const every = Object.keys(capabilities).flatMap((c) =>
     grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
-  assert.equal(every.length, 10);
+  assert.equal(every.length, 11);
   for (const tool of [
     "editing.add-zoom@1.0.0",
     "editing.set-font-role@1.0.0",
@@ -750,6 +752,192 @@ test("QA-414-1: music takes the remembered level and is remembered like the capt
   assert.equal((await other.read(project))!.memory.musicGainDb, undefined);
 });
 
+const BAKERY: BrollFootage = {
+    assetId: id(91),
+    kind: "video",
+    durationUs: 6_000_000n,
+    width: 1920,
+    height: 1080,
+    byteSize: 4_000_000n,
+  },
+  /** A picture as wide as the result is narrow, so it is cropped and it moves. */
+  LEDGER: BrollFootage = { ...BAKERY, assetId: id(92), kind: "image", durationUs: null };
+const covered = { broll: true } as const,
+  /** The registry knows a bakery and a ledger, and nothing for any other topic. */
+  shown = {
+    faces: true,
+    footage: (query: string) =>
+      [[/loses|baking|products/, BAKERY] as const, [/price|prices/, LEDGER] as const].flatMap(
+        ([topic, footage]) => (topic.test(query) ? [footage] : []),
+      ),
+  } as const,
+  brollOf = (w: World) => {
+    const timeline = w.timeline(),
+      { brollV1 } = timeline;
+    return (
+      brollV1 && {
+        ...brollV1,
+        track: timeline.tracks.find((t) => t.id === brollV1.trackId)!,
+      }
+    );
+  };
+
+test("US-413: a run whose creator asked for B-roll shows licensed footage, and never over the hook", async () => {
+  const w = shortForm(covered, shown);
+  await w.start();
+  assert.deepEqual(w.outcome(), completed);
+  assert.deepEqual(
+    w.receipts.map((r) => r.tool),
+    [
+      "editing.select-highlights",
+      "editing.reframe-video",
+      "editing.add-caption",
+      "editing.insert-broll",
+    ],
+  );
+  assert.deepEqual(plan(w).steps.at(-1), {
+    id: "broll",
+    tool: "editing.insert-broll",
+    version: "1.0.0",
+  });
+  assert.deepEqual(skips(w), unavailable);
+  assert.deepEqual(w.receipts.at(-1)!.input, {
+    density: "light",
+    sources: [
+      {
+        assetId: w.document.mediaAssetId,
+        sourceSha256: w.document.source.sha256,
+        analysisSha256: analysisEvidenceHash(w.document),
+      },
+    ],
+  });
+  const { track, hookEndUs } = brollOf(w)!,
+    before = w.receipts
+      .slice(0, -1)
+      .flatMap((r) => r.commands)
+      .reduce((t, c) => applyCommand(t, c).timeline, Timeline.restore(w.snapshot)),
+    others = (t: Timeline) => t.toSnapshot().tracks.filter((x) => x.id !== track.id);
+  assert.equal(track.kind, "overlay");
+  assert.ok(track.clips.length > 0);
+  // The speech, its cuts and its captions are the ones from before.
+  assert.deepEqual(others(w.timeline()), others(before));
+  assert.equal(w.timeline().composition.durationUs, before.composition.durationUs);
+  // The hook of this result starts at zero.
+  assert.ok(BigInt(hookEndUs) >= BROLL_LIMITS.hookUs);
+  for (const c of track.clips) {
+    const lengthUs = c.timelineEndUs - c.timelineStartUs;
+    assert.ok(c.timelineStartUs >= BigInt(hookEndUs));
+    assert.ok(lengthUs >= BROLL_LIMITS.minClipUs && lengthUs <= BROLL_LIMITS.maxClipUs);
+    assert.ok([BAKERY.assetId, LEDGER.assetId].includes(c.sourceId!));
+  }
+  // The registry is asked with a few words of the speech. The model is not asked at all.
+  assert.ok(w.queries.length > 0 && w.queries.every((q) => q.split(" ").length <= 12));
+  assert.ok(!w.requests.some((r) => /b-?roll/i.test(JSON.stringify(r.messages))));
+  // The ledger can be exported and replayed.
+  const page = exportOf(w),
+    valid = AgentExportSchema.safeParse(page);
+  assert.ok(valid.success, JSON.stringify(valid.error?.issues));
+  const replayed = replayAgentCommands(w.snapshot, [page], transcriptOf(w));
+  assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+});
+
+test("US-413: B-roll is off by default, and then nothing of the run changes", async () => {
+  const w = shortForm({}, shown);
+  await w.start();
+  assert.deepEqual(w.outcome(), completed);
+  assert.equal(brollOf(w), null);
+  assert.deepEqual(w.queries, []);
+  assert.ok(!/broll/i.test(JSON.stringify([plan(w), w.saved])));
+});
+
+test("US-413: a video that cannot get B-roll is finished without it and says why", async (t) => {
+  for (const [name, options, reason] of [
+    ["nothing in the registry fits", { faces: true }, "tool_rejected"],
+    ["a tool that refuses", { ...shown, toolFails: "editing.insert-broll" }, "tool_rejected"],
+    // Nobody would know which face is covered.
+    ["no look for faces", { footage: shown.footage }, "evidence_unavailable"],
+  ] as const)
+    await t.test(name, async () => {
+      const w = shortForm(covered, options as unknown as Options);
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      assert.equal(brollOf(w), null);
+      assert.equal(w.timeline().captionsV1.length, 1);
+      assert.deepEqual(
+        skips(w).filter((s) => s.stage === "broll"),
+        [{ stage: "broll", reason }],
+      );
+      assert.deepEqual(w.saved.skipped, skips(w));
+    });
+});
+
+test("QA-413-2: a video whose footage or music is taken down before it is saved goes on without it", async (t) => {
+  for (const [stage, tool, change, options] of [
+    ["broll", "editing.insert-broll", covered, shown],
+    ["music", "editing.select-music", musical, heard],
+  ] as const)
+    await t.test(stage, async () => {
+      const w = shortForm(change, { ...options, withdrawn: tool });
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      assert.deepEqual([brollOf(w), musicOf(w)], [null, null]);
+      assert.equal(w.timeline().captionsV1.length, 1);
+      assert.deepEqual(
+        skips(w).filter((s) => s.stage === stage),
+        [{ stage, reason: "tool_rejected" }],
+      );
+      // The operator sees the reason. The tool itself was not refused.
+      assert.deepEqual(
+        w.rejections.map((r) => [r.toolName, r.code]),
+        [[tool, "library_asset_withdrawn"]],
+      );
+    });
+});
+
+test("US-413: B-roll and music fit in one run, in this order", async () => {
+  const roomy = { limits: { ...shortFormConfiguration.limits, maxTools: 8 } },
+    w = shortForm({ ...musical, ...covered, config: roomy }, { ...heard, ...shown });
+  await w.start();
+  assert.deepEqual(w.outcome(), completed);
+  assert.deepEqual(
+    w.receipts.slice(-2).map((r) => r.tool),
+    ["editing.insert-broll", "editing.select-music"],
+  );
+  assert.ok(brollOf(w) && musicOf(w));
+  assert.deepEqual(skips(w), unavailable);
+});
+
+test("US-413: a restarted run adds its B-roll once, and a run without the wish is another run", async () => {
+  const first = shortForm(covered, shown);
+  await first.start();
+  const resume = async (count: number, change: Change = covered) => {
+    const done = first.receipts.slice(0, count),
+      w = shortForm(change, shown, {
+        ...first.saved,
+        state: "Executing",
+        progress: {
+          timeline: done
+            .flatMap((r) => r.commands)
+            .reduce((t, c) => applyCommand(t, c).timeline, Timeline.restore(first.snapshot)),
+          checkpoint: count,
+          attempts: count,
+          steps: done.map((r) => ({ tool: r.tool, outcome: "succeeded" as const })),
+        },
+      });
+    await w.start();
+    return w;
+  };
+  const before = await resume(3);
+  assert.deepEqual(before.outcome(), completed);
+  assert.deepEqual(before.receipts.at(-1)!.input, first.receipts.at(-1)!.input);
+  assert.ok(brollOf(before));
+  const after = await resume(4);
+  assert.deepEqual([after.outcome(), after.receipts.length], [completed, 0]);
+  const other = await resume(3, {});
+  assert.deepEqual(other.outcome(), { state: "Failed", planningStop: "PLAN_INVALID" });
+  assert.equal(other.receipts.length, 0);
+});
+
 /** The export page that the ledger would return for this run. */
 function exportOf(w: World) {
   const source = { timelineId, stateSha256: contentHash(w.snapshot) };
@@ -827,7 +1015,7 @@ const transcriptOf =
   (w: World): PinnedTranscripts =>
   ({ assetId, sourceSha256, documentSha256 }) => {
     assert.deepEqual([assetId, sourceSha256], [w.document.mediaAssetId, w.document.source.sha256]);
-    assert.equal(documentSha256, contentHash(w.document));
+    assert.equal(documentSha256, analysisEvidenceHash(w.document));
     return {
       version: w.document.schemaVersion,
       durationUs: w.document.source.durationUs,

@@ -28,8 +28,10 @@ const indicator = cva(
   },
 );
 
+// `relative` keeps the hidden input inside its label. Without it the input stays behind when a panel
+// scrolls, and the browser cannot scroll a focused choice into view.
 const choiceLabel =
-  "ui-body ui-choice inline-flex min-h-ui-28 w-fit cursor-pointer items-center gap-ui-8 rounded-6 px-ui-8 py-ui-4 has-disabled:cursor-not-allowed has-disabled:text-text-disabled";
+  "relative ui-body ui-choice inline-flex min-h-ui-28 w-fit cursor-pointer items-center gap-ui-8 rounded-6 px-ui-8 py-ui-4 has-disabled:cursor-not-allowed has-disabled:text-text-disabled";
 const indicatorDot = "size-2 rounded-999 bg-current";
 
 type ChoiceProps = Omit<ComponentPropsWithoutRef<"input">, "children" | "type"> & {

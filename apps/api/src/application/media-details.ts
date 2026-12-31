@@ -24,6 +24,17 @@ export class GetMediaDetails {
     projectId: ProjectId,
     mediaAssetId: MediaAssetId,
   ): Promise<MediaAsset> {
+    const asset = await this.find(actorUserId, projectId, mediaAssetId);
+    if (asset === null) throw new ProjectNotFoundError();
+    return asset;
+  }
+
+  /** Null for a member when the Project has no such media. Everybody else gets the error. */
+  async find(
+    actorUserId: UserId,
+    projectId: ProjectId,
+    mediaAssetId: MediaAssetId,
+  ): Promise<MediaAsset | null> {
     let loaded;
     try {
       loaded = await this.projects.findById(projectId);
@@ -40,9 +51,6 @@ export class GetMediaDetails {
       throw new ProjectNotFoundError();
     }
     const asset = await this.media.findById(mediaAssetId);
-    if (asset === null || asset.projectId !== projectId) {
-      throw new ProjectNotFoundError();
-    }
-    return asset;
+    return asset?.projectId === projectId ? asset : null;
   }
 }

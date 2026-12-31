@@ -10,6 +10,7 @@ import {
   platformPreset,
 } from "../../contracts/platform-presets";
 import { useMessages } from "../i18n";
+import { Checkbox } from "../ui/choices";
 import { Select, TextField } from "../ui/fields";
 
 type Problem = "missing" | "invalid" | "aboveCap";
@@ -57,11 +58,11 @@ export interface TargetDraft {
   readonly seconds: string;
 }
 const EMPTY: TargetDraft = { platform: "", seconds: "" };
-/** `always` is a request that has to be for a short-form video. `music` offers background music, where
- * the run behind the form can add some. */
+/** `always` is a request that has to be for a short-form video. `library` offers what the run behind
+ * the form can add from the licensed library: background music and B-roll. */
 interface TargetOptions {
   readonly always?: boolean;
-  readonly music?: boolean;
+  readonly library?: boolean;
 }
 
 /** The state of the fields. `read` runs when the form is sent: it shows every problem, moves the
@@ -69,11 +70,12 @@ interface TargetOptions {
  * a video that is not short-form, which a request that is `always` short-form does not offer. */
 export function useTargetFields(
   initial: TargetDraft = EMPTY,
-  { always = false, music = false }: TargetOptions = {},
+  { always = false, library = false }: TargetOptions = {},
 ) {
   const [draft, setDraft] = useState(initial);
   // Off until somebody chooses a mood.
   const [mood, setMood] = useState<RunMusicMood | "">("");
+  const [broll, setBroll] = useState(false);
   // A problem shows when the form is sent and goes when its field changes. It is not shown when a field
   // is left: the text would move the button away from under the click that left the field.
   const [shown, setShown] = useState({ platform: false, seconds: false });
@@ -83,9 +85,11 @@ export function useTargetFields(
   return {
     draft,
     always,
-    music,
+    library,
     mood,
     setMood,
+    broll,
+    setBroll,
     platformField,
     secondsField,
     problems: {
@@ -113,6 +117,7 @@ export function useTargetFields(
               platform: draft.platform,
               durationUs: `${readSeconds(draft.seconds)}000000`,
               ...(mood ? { musicMood: mood } : {}),
+              ...(broll ? { broll: true } : {}),
             },
           };
     },
@@ -120,12 +125,13 @@ export function useTargetFields(
 }
 export type TargetFieldsState = ReturnType<typeof useTargetFields>;
 
-/** The platform, the length and the music of the finished video, as fields of a run request. The form around them
- * needs `noValidate`: the messages are the ones here, in the language of the page. */
+/** The platform, the length, the music and the B-roll of the finished video, as fields of a run
+ * request. The form around them needs `noValidate`: the messages are the ones here, in the language of the page. */
 export function TargetFields({ state }: { state: TargetFieldsState }) {
   const { language, liveRuns } = useMessages();
   const copy = liveRuns.target;
   const helpId = useId();
+  const brollHelpId = useId();
   const { draft, problems: found } = state;
   const preset = platformPreset(draft.platform);
   const name = platformName(draft.platform, language);
@@ -185,7 +191,7 @@ export function TargetFields({ state }: { state: TargetFieldsState }) {
             onChange={(event) => state.setSeconds(event.target.value)}
           />
         )}
-        {state.music && draft.platform !== NOT_SHORT_FORM ? (
+        {state.library && draft.platform !== NOT_SHORT_FORM ? (
           <Select
             label={copy.music}
             helper={copy.musicHelp}
@@ -201,6 +207,19 @@ export function TargetFields({ state }: { state: TargetFieldsState }) {
           </Select>
         ) : null}
       </div>
+      {state.library && draft.platform !== NOT_SHORT_FORM ? (
+        <div className="grid gap-ui-4">
+          <Checkbox
+            label={copy.broll}
+            aria-describedby={brollHelpId}
+            checked={state.broll}
+            onChange={(event) => state.setBroll(event.target.checked)}
+          />
+          <p id={brollHelpId} className="ui-caption text-text-secondary">
+            {copy.brollHelp}
+          </p>
+        </div>
+      ) : null}
       <p id={helpId} className="ui-caption text-text-secondary">
         {copy.help}
       </p>

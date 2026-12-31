@@ -39,6 +39,7 @@ import {
 import {
   CommandBus,
   Timeline,
+  mediaAssetId,
   projectId,
   parseCommand,
   type TimelineSnapshot,
@@ -54,6 +55,7 @@ import {
   PostgresCreativeMemoryStore,
 } from "@editagent/tool-sdk";
 import { BullMqJobQueue } from "@editagent/job-queue";
+import { PostgresCreditedFootage } from "./infrastructure/postgres-credited-footage.js";
 import { PostgresTimelineVersions } from "./infrastructure/postgres-timeline-versions.js";
 import { controlledLoopTest } from "./fixtures/controlled-loop-harness.test.js";
 import { until, type AgentFixture } from "./fixtures/agent-runs-harness.test.js";
@@ -65,7 +67,7 @@ controlledLoopTest(
     t,
     { pool, queue, runs, owner, fixture, root, headers, post, permit, compose, enable },
   ) => {
-    const highlightFixture = async (hesitant = false, heard = false) => {
+    const highlightFixture = async (hesitant = false, heard = false, seen = false) => {
       const f = await fixture(highlightTranscript(hesitant).durationUs),
         asset = f.snapshot.sources[0]!.id,
         sha = "a".repeat(64);
@@ -76,7 +78,12 @@ controlledLoopTest(
       );
       await pool.query(
         "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
-        [asset, f.project, sha, JSON.stringify(highlightAnalysis(asset, sha, hesitant, heard))],
+        [
+          asset,
+          f.project,
+          sha,
+          JSON.stringify(highlightAnalysis(asset, sha, hesitant, heard, seen)),
+        ],
       );
       return f;
     };
@@ -637,6 +644,314 @@ controlledLoopTest(
           assert.equal((await storedTimeline(without)).snapshot.audioMixV1, undefined);
           assert.deepEqual(await creditsOf(without), []);
         }
+
+        // QA-413-2: the takedown comes after the tool succeeded and before its bed is saved.
+        await pool.query(
+          `CREATE FUNCTION test_takedown() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM assets WHERE id='${track.id}'; RETURN NULL; END; $$;
+                   CREATE TRIGGER test_takedown AFTER UPDATE ON tool_executions FOR EACH ROW
+                     WHEN (NEW.tool_name='editing.select-music' AND NEW.outcome='succeeded') EXECUTE FUNCTION test_takedown()`,
+        );
+        try {
+          const late = await highlightFixture(false, true),
+            run = await finish(late, body(late, { targetMusicMood: "dreamy" }));
+          assert.deepEqual([run.result.state, run.renders], ["Completed", 1]);
+          assert.equal((await stepsOf(run.id)).at(-1)!.outcome, "failed");
+          assert.equal((await storedTimeline(late)).snapshot.audioMixV1, undefined);
+          assert.deepEqual(await creditsOf(late), []);
+        } finally {
+          await pool.query(
+            "DROP TRIGGER test_takedown ON tool_executions; DROP FUNCTION test_takedown()",
+          );
+        }
+        assert.deepEqual(await creditsOf(f), [track]);
+      },
+    );
+    await t.test(
+      "US-413 a creator asks for B-roll in the run request, and the real agent-worker saves licensed footage on an overlay track, after the hook, with its credit",
+      async () => {
+        const footage = (name: string, trust: string, topic: string) => ({
+          id: newAgentId(),
+          name,
+          attribution: `${name} by Ada Example, CC BY 4.0`,
+          trust_level: trust,
+          content_sha256: contentHash(newAgentId()),
+          topic,
+        });
+        // The untrusted clip fits as well as the curated one, and is older.
+        const stranger = footage("Unreviewed Oven", "untrusted", "bread"),
+          oven = footage("Bakery Oven", "curated", "bread"),
+          model = { name: "recorded-text", revision: "1".repeat(40) },
+          picture = { name: "recorded-picture", revision: "2".repeat(40) },
+          /** Recorded vectors in place of the models of the AI worker. */
+          vector = (text: string) => (/bread|loaf|loses|baking/.test(text) ? "[1,0,0]" : "[0,0,1]");
+        for (const [createdAt, clip] of [stranger, oven].entries()) {
+          await pool.query(
+            `INSERT INTO assets(id,category,name,tags,license_kind,license_id,license_url,attribution,
+                       source_name,source_url,trust_level,content_sha256,storage_key,mime_type,byte_size,duration_us,
+                       width,height,video_codec,validator,created_at)
+                     VALUES($1,'broll',$2,'{}','spdx','CC-BY-4.0','https://creativecommons.org/licenses/by/4.0/',$3,
+                       'Example Library','https://example.com/oven',$4,$5,'assets/sha256/'||$5||'.mp4',
+                       'video/mp4',1000,6000000,1920,1080,'h264','test',$6)`,
+            [
+              clip.id,
+              clip.name,
+              clip.attribution,
+              clip.trust_level,
+              clip.content_sha256,
+              createdAt,
+            ],
+          );
+          for (const [kind, by] of [
+            ["text", model],
+            ["image", picture],
+          ] as const)
+            await pool.query(
+              `INSERT INTO asset_embeddings(asset_id,kind,model,revision,embedding,created_at)
+                       VALUES($1,$2,$3,$4,$5::vector,0)`,
+              [clip.id, kind, by.name, by.revision, vector(clip.topic)],
+            );
+        }
+        const searched: string[] = [];
+        /** Answers each query as the AI worker does, while `work` runs. */
+        const answering = async <T>(work: () => Promise<T>): Promise<T> => {
+          let ended = false;
+          const answers = (async () => {
+            while (!ended) {
+              const { rows } = await pool.query<{ id: string; text: string }>(
+                "SELECT id::text,text FROM asset_search_queries WHERE text IS NOT NULL",
+              );
+              for (const { id, text } of rows) {
+                searched.push(text);
+                await pool.query(
+                  `UPDATE asset_search_queries SET text=NULL,text_model=$2,text_revision=$3,text_embedding=$6::vector,
+                             image_model=$4,image_revision=$5,image_embedding=$6::vector WHERE id=$1`,
+                  [id, model.name, model.revision, picture.name, picture.revision, vector(text)],
+                );
+              }
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          })();
+          try {
+            return await work();
+          } finally {
+            ended = true;
+            await answers;
+          }
+        };
+        const config = shortFormConfiguration("Make a video about pricing", null),
+          body = (f: AgentFixture, more: object = {}) => ({
+            idempotencyKey: newAgentId(),
+            timelineId: f.id,
+            stateSha256: f.hash,
+            targetPlatform: "reels",
+            targetDurationUs: "30000000",
+            ...more,
+          }),
+          /** The request over HTTP, then the shipped worker with the recorded replies. */
+          finish = (f: AgentFixture, asked: object) =>
+            answering(() =>
+              runThroughWorker(
+                f,
+                async (planner) => {
+                  const response = await post(`/${f.project}/agent-runs`, asked);
+                  assert.equal(response.status, 201);
+                  const run = AgentRunSchema.parse(await response.json());
+                  await runs.enableControlledReplay(
+                    owner,
+                    f.project,
+                    run.id,
+                    config,
+                    contentHash(planner.capabilities),
+                  );
+                  return run;
+                },
+                reel,
+              ),
+            ),
+          stepsOf = async (id: string) =>
+            (
+              await pool.query<{
+                tool_name: string;
+                outcome: string;
+                commands: { type: string; schemaVersion: number }[] | null;
+              }>(
+                "SELECT tool_name,outcome,commands FROM agent_steps WHERE run_id=$1 ORDER BY ordinal",
+                [id],
+              )
+            ).rows,
+          creditsOf = async (f: AgentFixture) =>
+            (
+              await pool.query(
+                "SELECT asset_id AS id,name,license_id,attribution,content_sha256 FROM project_asset_credits WHERE project_id=$1",
+                [f.project],
+              )
+            ).rows;
+
+        const f = await highlightFixture(false, false, true),
+          asked = body(f, { targetBroll: true }),
+          { id, result, renders } = await finish(f, asked);
+        assert.deepEqual(
+          [result.state, result.stopReason, result.checkpoint, renders],
+          ["Completed", null, 4, 1],
+        );
+        for (const [other, status] of [
+          [asked, 201],
+          [{ ...asked, targetBroll: undefined }, 409],
+          [{ ...asked, targetBroll: false }, 409],
+          [body(f, { targetBroll: "true" }), 400],
+          [body(f, { targetBroll: "Bakery Oven" }), 400],
+          [body(f, { targetBroll: true, targetPlatform: undefined }), 400],
+        ] as const)
+          assert.equal((await post(`/${f.project}/agent-runs`, other)).status, status);
+        await assert.rejects(
+          pool.query("UPDATE agent_runs SET target_broll=NULL WHERE id=$1", [id]),
+          /Agent run target is immutable/,
+        );
+        const steps = await stepsOf(id);
+        assert.deepEqual(
+          steps.map((s) => `${s.tool_name} ${s.outcome}`),
+          [
+            "editing.select-highlights succeeded",
+            "editing.reframe-video succeeded",
+            "editing.add-caption succeeded",
+            "editing.insert-broll succeeded",
+          ],
+        );
+        assert.deepEqual(
+          steps.at(-1)!.commands!.map((c) => [c.type, c.schemaVersion]),
+          [["AddBroll", 9]],
+        );
+
+        // Acceptance 1: only on the overlay track, and never in the hook.
+        const { snapshot, state_sha256 } = await storedTimeline(f),
+          { trackId, hookEndUs } = snapshot.brollV1!,
+          shows = (track: (typeof snapshot.tracks)[number]) =>
+            track.clips.some((clip) => clip.sourceId === oven.id || clip.sourceId === stranger.id),
+          track = snapshot.tracks.find((t) => t.id === trackId)!;
+        assert.deepEqual(snapshot.tracks.filter(shows), [track]);
+        assert.equal(track.kind, "overlay");
+        assert.ok(BigInt(hookEndUs) >= 3_000_000n);
+        assert.ok(track.clips.length > 0);
+        for (const clip of track.clips) {
+          const lengthUs = BigInt(clip.outPoint) - BigInt(clip.inPoint);
+          assert.equal(clip.sourceId, oven.id);
+          assert.ok(BigInt(clip.timelineStartUs) >= BigInt(hookEndUs));
+          assert.ok(lengthUs >= 2_000_000n && lengthUs <= 4_000_000n);
+        }
+        // Acceptance 2: the license and the credit are recorded with the project.
+        assert.deepEqual(await creditsOf(f), [
+          {
+            id: oven.id,
+            name: oven.name,
+            license_id: "CC-BY-4.0",
+            attribution: oven.attribution,
+            content_sha256: oven.content_sha256,
+          },
+        ]);
+
+        // The preview may read the file of this project, and no other file of the registry.
+        const previewed = (at: string, asset: string) =>
+            new PostgresCreditedFootage(pool).storageKey(projectId(at), mediaAssetId(asset)),
+          elsewhere = await fixture();
+        assert.equal(
+          await previewed(f.project, oven.id),
+          `assets/sha256/${oven.content_sha256}.mp4`,
+        );
+        assert.equal(await previewed(f.project, stranger.id), null);
+        assert.equal(await previewed(elsewhere.project, oven.id), null);
+
+        // The words of the speaker are gone from the search, and reached no other place.
+        assert.ok(searched.length > 0);
+        assert.equal((await pool.query("SELECT 1 FROM asset_search_queries")).rowCount, 0);
+        const jobs = await pool.query<{ payload: unknown }>(
+          "SELECT payload FROM jobs WHERE job_type='asset.embed-query.v1' AND subject_id=$1",
+          [f.project],
+        );
+        assert.ok(jobs.rows.length > 0);
+        for (const { payload } of jobs.rows) assert.deepEqual(payload, { schemaVersion: 1 });
+
+        // The run can be replayed from its export and undone.
+        const page = await runs.export(owner, f.project, id, undefined, 100);
+        assert(AgentExportSchema.safeParse(page).success);
+        for (const text of [oven.name, oven.attribution, "Example Library", ...searched])
+          assert.ok(!JSON.stringify(page).includes(text));
+        const bus = new CommandBus(Timeline.restore(f.snapshot));
+        for (const { commands } of steps)
+          for (const command of commands!) bus.apply(parseCommand(command));
+        assert.equal(contentHash(bus.timeline.toSnapshot()), state_sha256);
+        while (bus.canUndo) bus.undo();
+        assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
+
+        // QA-413-2: a takedown that is not committed yet. The search, the authority and the
+        // credit trigger still see the footage, and the run waits before it saves the clip.
+        const late = await highlightFixture(false, false, true),
+          takedown = await pool.connect();
+        let finishing: ReturnType<typeof finish> | undefined;
+        try {
+          await takedown.query("BEGIN");
+          await takedown.query("DELETE FROM assets WHERE id=$1", [oven.id]);
+          finishing = finish(late, body(late, { targetBroll: true }));
+          finishing.catch(() => undefined);
+          await until(
+            async () =>
+              (
+                await pool.query(
+                  `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+                             AND wait_event_type='Lock' AND query LIKE '%FOR SHARE OF a%'`,
+                )
+              ).rowCount === 1,
+            20_000,
+          );
+          await takedown.query("COMMIT");
+        } finally {
+          await takedown.query("ROLLBACK");
+          takedown.release();
+          await finishing?.catch(() => undefined);
+        }
+        const { id: lateId, result: finished, renders: rendered } = await finishing;
+        assert.deepEqual(
+          [finished.state, finished.stopReason, finished.checkpoint, rendered],
+          ["Completed", null, 3, 1],
+        );
+        assert.deepEqual(
+          (
+            await pool.query(
+              `SELECT s.outcome AS step,s.commands,e.outcome AS tool FROM agent_steps s
+                         JOIN tool_executions e ON e.id=s.receipt_id
+                       WHERE s.run_id=$1 AND s.tool_name='editing.insert-broll'`,
+              [lateId],
+            )
+          ).rows,
+          [{ step: "failed", commands: null, tool: "succeeded" }],
+        );
+        assert.deepEqual(
+          (await planningOf(late, lateId)).skippedStages!.filter((s) => s.stage === "broll"),
+          [{ stage: "broll", reason: "tool_rejected" }],
+        );
+        const saved = (await storedTimeline(late)).snapshot;
+        assert.equal(saved.brollV1, undefined);
+        assert.ok(!saved.sources.some((s) => s.id === oven.id));
+        assert.deepEqual(await creditsOf(late), []);
+        assert(
+          AgentExportSchema.safeParse(
+            await runs.export(owner, late.project, lateId, undefined, 100),
+          ).success,
+        );
+
+        // The only footage that is left and fits has no review: the video is finished without
+        // B-roll, and the run view says so.
+        const without = await highlightFixture(false, false, true),
+          run = await finish(without, body(without, { targetBroll: true }));
+        assert.deepEqual([run.result.state, run.renders], ["Completed", 1]);
+        assert.deepEqual(
+          (await planningOf(without, run.id)).skippedStages!.filter((s) => s.stage === "broll"),
+          [{ stage: "broll", reason: "tool_rejected" }],
+        );
+        assert.equal((await storedTimeline(without)).snapshot.brollV1, undefined);
+        assert.deepEqual(await creditsOf(without), []);
+        // A takedown keeps the credit of the video that already has the footage.
+        assert.equal((await creditsOf(f)).length, 1);
+        assert.equal(await previewed(f.project, oven.id), null);
       },
     );
     /** A worker for short-form runs that this test drives itself. */

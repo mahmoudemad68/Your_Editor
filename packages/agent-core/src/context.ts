@@ -176,7 +176,7 @@ export function validateContextRequest(value: ContextRequest): void {
         "platform",
         "durationUs",
         "presetSha256",
-        ...(value.target && "musicMood" in value.target ? ["musicMood"] : []),
+        ...["musicMood", "broll"].filter((key) => value.target && key in value.target),
       ])) ||
     !exact(value.prompt, ["id", "version"]) ||
     !exact(value.creator, ["request", "preferences", "creativity"]) ||
@@ -201,6 +201,7 @@ export function validateContextRequest(value: ContextRequest): void {
         platform: value.target.platform,
         durationUs: value.target.durationUs,
         musicMood: value.target.musicMood,
+        broll: value.target.broll,
       }).success ||
         !/^[a-f0-9]{64}$/.test(value.target.presetSha256))) ||
     Object.values(value.budget).some((n) => !Number.isSafeInteger(n) || n < 0 || n > 262144) ||
