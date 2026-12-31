@@ -57,7 +57,7 @@ before(async () => {
 });
 after(() => rm(copy, { recursive: true, force: true }));
 
-function world() {
+function world(frameRate = { numerator: "30", denominator: "1" }) {
   const { Timeline } = load("@editagent/domain"),
     { ToolRegistry, registerComponentTools, reviewToolSurface } = load("@editagent/tool-sdk"),
     { builtinComponents } = load("@editagent/components");
@@ -68,7 +68,7 @@ function world() {
     composition: {
       width: 640,
       height: 360,
-      frameRate: { numerator: "30", denominator: "1" },
+      frameRate,
       durationUs: "2000000",
     },
     sources: [],
@@ -249,4 +249,66 @@ test("AC2: invalid props are refused before a render, by the tool and by the ren
         cause.stage === "component_resolution" && cause.cause.problems[0].field === field,
     );
   }
+});
+
+test("an interval that the tool accepts is one that the render contract accepts", async () => {
+  const { applyCommand, AddComponent } = load("@editagent/domain"),
+    { parseRenderInput } = load("./dist/infrastructure/contract.js"),
+    props = { text: "عنوان Title", color: "#ffffff", background: "#000000", fontSize: 24 };
+  const counts = { accepted: 0, refused: 0 };
+  for (const [numerator, denominator] of [
+    ["30", "1"],
+    ["30000", "1001"],
+    ["24000", "1001"],
+    ["60", "1"],
+  ]) {
+    const { timeline, run } = world({ numerator, denominator });
+    // Around the start and the first frames, and at the end of the composition.
+    for (const [startUs, endUs] of [
+      ["0", "1"],
+      ["1", "2"],
+      ["16667", "33333"],
+      ["33333", "33334"],
+      ["33334", "66667"],
+      ["33367", "33368"],
+      ["33368", "66733"],
+      ["41709", "83416"],
+      ["1999999", "2000000"],
+      ["1900000", "2000000"],
+    ]) {
+      const label = `${numerator}/${denominator} ${startUs}-${endUs}`,
+        place = { name: "title", version: "1.0.0", props };
+      // The same edit without the tool.
+      const command = AddComponent(id(10), TIMELINE, {
+        component: { id: id(11), ...place },
+        clipId: id(12),
+        trackId: id(13),
+        startUs,
+        endUs,
+      });
+      let renders = true;
+      try {
+        parseRenderInput(job(applyCommand(timeline, command).timeline.toSnapshot()));
+      } catch ({ cause }) {
+        assert.equal(cause.stage, "clip_mapping", label);
+        renders = false;
+      }
+      const proposal = run("editing.add-component", "timeline", {
+        category: "title",
+        ...place,
+        startUs,
+        endUs,
+      });
+      if (renders) await proposal;
+      else
+        await assert.rejects(
+          proposal,
+          ({ code, message }) =>
+            code === "invalid_input" && message.includes('"field":"/endUs","rule":"visible_frame"'),
+          label,
+        );
+      counts[renders ? "accepted" : "refused"]++;
+    }
+  }
+  assert.ok(counts.accepted > 9 && counts.refused > 9, JSON.stringify(counts));
 });

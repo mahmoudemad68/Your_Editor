@@ -8,6 +8,7 @@ import {
   DomainError,
   applyCommand,
   componentAspectRatio,
+  firstFrameFrom,
   type ComponentCategory,
   type ComponentInstanceV1,
   type ComponentManifestV1,
@@ -16,7 +17,7 @@ import {
 import { fragmentId } from "./editing-tools.js";
 import { withAbort, type ToolAuthority } from "./executor.js";
 import type { ITool, ToolContext, ToolManifest, ToolRegistry, ToolResult } from "./registry.js";
-import { ToolError, contentHash, type JsonSchema } from "./validation.js";
+import { ToolError, ToolInputError, contentHash, type JsonSchema } from "./validation.js";
 
 /** The component registry, as the tools need it. */
 export interface ComponentCatalog {
@@ -280,6 +281,10 @@ class AddComponentTool implements ITool {
       ratio = componentAspectRatio(timeline.composition);
     if (!ratio || !this.find(input)!.aspectRatios.includes(ratio))
       throw new ToolError("component_aspect_unsupported");
+    // Only the timeline has the frame rate. The render refuses a clip that shows no frame.
+    const { frameRate } = timeline.composition;
+    if (firstFrameFrom(BigInt(startUs), frameRate) === firstFrameFrom(BigInt(endUs), frameRate))
+      throw new ToolInputError([{ field: "/endUs", rule: "visible_frame" }]);
     const command = AddComponent(context.executionId, timeline.id, {
       component: { id: fragmentId(context.executionId, "component"), name, version, props },
       clipId: fragmentId(context.executionId, "component-clip"),

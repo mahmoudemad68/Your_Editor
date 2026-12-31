@@ -8,12 +8,16 @@ import { MemoryAudit, componentCatalog, ids } from "./test-support.js";
 import { ToolError } from "./validation.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
-function setup(width = 1920, height = 1080) {
+function setup(
+  width = 1920,
+  height = 1080,
+  { frameRate = { numerator: 30n, denominator: 1n }, catalog = componentCatalog } = {},
+) {
   let timeline = new Timeline(ids.timeline, ids.project, "0", {
     composition: {
       width,
       height,
-      frameRate: { numerator: 30n, denominator: 1n },
+      frameRate,
       durationUs: 5000000n,
     },
   });
@@ -23,7 +27,7 @@ function setup(width = 1920, height = 1080) {
     },
     timeline: async () => timeline,
   };
-  const registry = registerComponentTools(new ToolRegistry(), authority, componentCatalog),
+  const registry = registerComponentTools(new ToolRegistry(), authority, catalog),
     audit = new MemoryAudit(),
     executor = new ToolExecutor(registry, authority, audit);
   return {
@@ -155,6 +159,53 @@ test("a component stays in its aspect ratios and in the composition", async () =
     setup().add(100, { startUs: "4500000", endUs: "5500000" }),
     refused("invalid_commands"),
   );
+});
+
+test("an interval has to show a frame of the composition, and a refusal names its end", async () => {
+  // The built-in title may last one microsecond, so only the frame rate can refuse a duration.
+  const catalog = {
+    ...componentCatalog,
+    list: () =>
+      componentCatalog
+        .list()
+        .map((c) => ({ ...c, duration: { ...c.duration, minimumUs: "1", defaultUs: "1" } })),
+  };
+  const add = (rate: [bigint, bigint], startUs: string, endUs: string) => {
+    const s = setup(1920, 1080, {
+      frameRate: { numerator: rate[0], denominator: rate[1] },
+      catalog,
+    });
+    return { s, added: s.add(100, { startUs, endUs }) };
+  };
+  const whole = [30n, 1n] as [bigint, bigint],
+    ntsc = [30000n, 1001n] as [bigint, bigint];
+  for (const [rate, startUs, endUs] of [
+    [whole, "1", "2"],
+    [whole, "33334", "66667"],
+    [ntsc, "33368", "66733"],
+    // Behind the start of the last frame, which is at 4966667.
+    [whole, "4966668", "5000000"],
+  ] as const) {
+    const { s, added } = add(rate, startUs, endUs);
+    await assert.rejects(
+      added,
+      refused("invalid_input", /\[\{"field":"\/endUs","rule":"visible_frame"\}\]/),
+    );
+    const record = await s.audit.get(id(100));
+    assert.deepEqual([record?.outcome, record?.code], ["failed", "invalid_input"]);
+    assert.equal(s.current().tracks.length, 0);
+  }
+  for (const [rate, startUs, endUs] of [
+    [whole, "0", "1"],
+    [whole, "33333", "33334"],
+    // The same interval as above shows a frame at the other rate.
+    [whole, "33368", "66733"],
+    [ntsc, "33367", "33368"],
+  ] as const) {
+    const { s, added } = add(rate, startUs, endUs);
+    await added;
+    assert.equal(s.current().tracks.length, 1);
+  }
 });
 
 test("the level of a run limits the categories that it lists and adds", async () => {

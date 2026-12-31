@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import fc from "fast-check";
-import { frameRate, frameTime } from "../../kernel/time.js";
+import { firstFrameFrom, frameRate, frameTime } from "../../kernel/time.js";
 import {
   HIGHLIGHT_MAX_TARGET_US,
   exactFrameStep,
-  firstFrameFrom,
   highlightTolerance,
   segmentHighlightUnits,
   selectHighlights,
@@ -350,9 +349,6 @@ test("frame helpers are exact for integer and NTSC rates", () => {
   assert.equal(exactFrameStep(frameRate(30n, 1n)), 3n);
   assert.equal(exactFrameStep(frameRate(30000n, 1001n)), 3n);
   assert.equal(exactFrameStep(frameRate(59n, 1n)), 1n);
-  assert.equal(firstFrameFrom(0n, fps), 0n);
-  assert.equal(firstFrameFrom(40_000n, fps), 1n);
-  assert.equal(firstFrameFrom(40_001n, fps), 2n);
   assert.deepEqual(highlightTolerance(45n * S), { minUs: 40_500_000n, maxUs: 49_500_000n });
   assert.deepEqual(highlightTolerance(3_000_001n), { minUs: 2_700_001n, maxUs: 3_300_001n });
 });

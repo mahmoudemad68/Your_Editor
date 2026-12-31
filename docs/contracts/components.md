@@ -142,17 +142,19 @@ The older names `solid-v1` and `title-v1` of the editor presentation draw `solid
 
 ## Tools
 
-| Tool                               | Permissions                        | Does                                                                                               |
-| ---------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `components.list-components@1.0.0` | `project.read`                     | Lists the components of the categories in the call, with their props schema and an example         |
-| `editing.add-component@1.0.0`      | `project.read`, `timeline.propose` | Checks the component, category, duration, ratio and props, and proposes one `AddComponent` command |
+| Tool                               | Permissions                        | Does                                                                                                       |
+| ---------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `components.list-components@1.0.0` | `project.read`                     | Lists the components of the categories in the call, with their props schema and an example                 |
+| `editing.add-component@1.0.0`      | `project.read`, `timeline.propose` | Checks the component, category, duration, ratio, props and frames, and proposes one `AddComponent` command |
+
+An interval has to show at least one frame of the timeline. `add-component` counts the frames with `firstFrameFrom` of the domain, which the render mapping uses too, and refuses an interval without one as `/endUs` with the rule `visible_frame`. A shortest duration in the manifest cannot replace this check, because it does not know the frame rate.
 
 Both are reviewed and registered. No capability grants them and no plan format has a step for them, so no agent run can call them yet. The [security model](../security/agent-security-model.md#components) says what a later story has to add.
 
 ## Limits
 
 - A graphics clip always starts at the beginning of its component. After a split, both halves play from the start.
-- Duration and aspect ratio are checked when the component is added. A later trim, split or change of the ratio does not check them again.
+- Duration, aspect ratio and visible frames are checked when the component is added. A later trim, split or change of the ratio does not check them again. The render refuses a clip that has become shorter than a frame, like every other clip.
 - A font that the project chose for the role `titles` wins over `requiredFonts`.
 - The [style memory](creative-memory.md) does not compare the colors of a component.
 - The worker admits 128 components in one render.

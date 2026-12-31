@@ -4,12 +4,14 @@ import { toolId } from "@editagent/domain";
 import { type ValidateFunction } from "ajv";
 import {
   ToolError,
+  ToolInputError,
   compileSchema,
   contentHash,
   freeze,
   jsonValue,
   validate,
   schemaDiagnostics,
+  type InputProblem,
   type JsonSchema,
 } from "./validation.js";
 import { levelAllowsTool, type CreativityLevel } from "./creativity-policy.js";
@@ -69,11 +71,6 @@ export interface OwnedToolRun {
   cancel(): Promise<void>;
   /** Independently owned escalation, if graceful cleanup fails. Never a broad process kill. */
   forceStop?(): Promise<void>;
-}
-/** One refused part of an input. `field` is a JSON pointer without any name or value of the caller. */
-export interface InputProblem {
-  readonly field: string;
-  readonly rule: string;
 }
 export interface ITool {
   /** Checks that a closed schema cannot express. In-process tools only: the registry runs it after
@@ -293,8 +290,7 @@ export class ToolRegistry {
         );
     if (phase === "input" && t.binding.mode === "in-process") {
       const problems = t.binding.tool.validateInput?.(safe) ?? [];
-      if (problems.length)
-        throw new ToolError("invalid_input", `input: ${JSON.stringify(problems)}`);
+      if (problems.length) throw new ToolInputError(problems);
     }
     return safe;
   }

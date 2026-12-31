@@ -1,5 +1,6 @@
 import {
   Timeline,
+  firstFrameFrom,
   frameTime,
   type TimelineSnapshot,
   type ClipSnapshot,
@@ -13,13 +14,9 @@ import {
 } from "@editagent/domain";
 import { builtinComponents, type ComponentRegistry } from "@editagent/components";
 import type { ComponentBinding, CompositionProxy, RenderInput, TimelineInput } from "./ports.js";
-/** First frame whose rounded canonical microsecond clock is >= boundary. No accumulation. */
+/** `firstFrameFrom` of the domain, as a frame number inside the budget of a render. */
 export function firstFrameAt(time: bigint, rate: FrameRate): number {
-  if (time < 0n) throw new Error("Negative frame boundary.");
-  if (time === 0n) return 0;
-  const a = (2n * time - 1n) * rate.numerator,
-    b = 2000000n * rate.denominator;
-  const frame = (a + b - 1n) / b;
+  const frame = firstFrameFrom(time, rate);
   if (frame > 108000n) throw new Error("Render frame budget exceeded.");
   return Number(frame);
 }

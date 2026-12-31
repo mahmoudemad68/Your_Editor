@@ -14,6 +14,17 @@ export class ToolError extends Error {
     this.stack = `ToolError: ${message}`;
   }
 }
+/** One refused part of an input. `field` is a JSON pointer without any name or value of the caller. */
+export interface InputProblem {
+  readonly field: string;
+  readonly rule: string;
+}
+/** An input that a tool refuses, by field. The executor gives the message to the caller. */
+export class ToolInputError extends ToolError {
+  constructor(problems: readonly InputProblem[]) {
+    super("invalid_input", `input: ${JSON.stringify(problems)}`);
+  }
+}
 export type JsonSchema = Readonly<Record<string, unknown>>;
 /** Data is JSON, never executable objects/getters/classes. Bounded before validation/hash. */
 export function jsonValue(value: unknown): unknown {
