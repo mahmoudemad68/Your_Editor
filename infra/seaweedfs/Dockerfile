@@ -4,7 +4,7 @@
 # The upstream entrypoint starts as root only to fix /data ownership, then
 # su-exec drops to uid 1000 (seaweed).
 
-FROM chrislusf/seaweedfs@sha256:f7a49e3f3972ebed5be2ed4befa4a0c68eb7bdddba6e692d42729ceb545134b8
+FROM chrislusf/seaweedfs@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
 
 # The upstream entrypoint drops to uid 1000. This wrapper holds that entry
 # until apply-container-firewall.sh has installed this namespace's input rules.
