@@ -819,8 +819,8 @@ because a revision has one tool attempt.
   communicate with local fake servers; all four modes also use replay. These tests
   cover retry, cancellation, malformed/oversized/truncated/refused responses,
   concurrent admission, native cache accounting, SSRF denial and unknown outcomes.
-- Real lifecycle: existing `agent-runs.integration.test.js` uses PostgreSQL,
-  Redis/BullMQ and ToolExecutor. Its render boundary is explicitly stubbed; those
+- Real lifecycle: the four `agent-*.integration.test.js` files of the API use PostgreSQL,
+  Redis/BullMQ and ToolExecutor. Their render boundary is explicitly stubbed; those
   tests establish no actual-media validity. Two highlight runs and two short-form runs go
   through the composition that agent-worker ships (`consumeControlledWorker`): one of each
   completes and one is refused. A third short-form run covers cleanup. Linux CI additionally retains all

@@ -262,7 +262,7 @@ The suite is deterministic and calls no provider. Every case asserts the exact r
 
 ## Limits
 
-- The two injection suites use in-memory ports. `apps/api/src/agent-runs.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
+- The two injection suites use in-memory ports. `apps/api/src/agent-loop.integration.test.ts` runs the foreign-asset cases of the guard, the executor and the loop on real PostgreSQL. The other injection cases do not run there.
 - Only the agent path has a run guard. API routes that call `ToolExecutor` directly take a fixed tool name from the server and an authenticated user, not a model.
 - `ToolExecutor` finds asset arguments through `REVIEWED_TOOLS`. It checks font arguments the same way. It does not resolve clips and captions before it reserves: the timeline tools do that themselves, cost nothing and queue no job.
 - An asset can leave the project after the check. The render worker authorizes every asset again before it reads media, and every font before it downloads one. For a font it checks the project, not the selection: a timeline keeps a font that was unticked later ([font registry](../contracts/font-registry.md#fonts-the-ai-may-use)).

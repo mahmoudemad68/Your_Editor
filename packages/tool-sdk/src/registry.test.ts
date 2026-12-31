@@ -137,6 +137,31 @@ for (const schema of [
   test(`hostile schema rejected ${JSON.stringify(schema)}`, () =>
     assert.throws(() => compileSchema(schema)));
 
+test("the meta-schema checks every schema, and no schema has an effect on a later one", () => {
+  const valid = { type: "string", maxLength: 3 },
+    object = { type: "object", additionalProperties: false, properties: { a: valid } };
+  // The subset check does not look at these values. Each round follows a refusal and a valid schema.
+  for (let round = 0; round < 2; round++)
+    for (const refused of [
+      { ...valid, enum: "abc" },
+      { ...valid, description: 5 },
+      { ...object, required: "a" },
+      { ...object, required: ["a", "a"] },
+      { type: "array", maxItems: 2, items: valid, uniqueItems: "yes" },
+    ]) {
+      assert.throws(() => compileSchema(refused), {
+        code: "invalid_schema",
+        message: "Invalid JSON Schema",
+      });
+      const short = compileSchema(valid),
+        long = compileSchema({ ...valid, maxLength: 9 });
+      assert.notEqual(compileSchema(valid), short);
+      assert.deepEqual(
+        [short("four"), long("four"), short("abc"), long(4)],
+        [false, true, true, false],
+      );
+    }
+});
 test("deterministic hostile JSON/property corpus preserves Unicode and rejects malformed values", () => {
   const r = new ToolRegistry();
   r.register(manifest(), binding);

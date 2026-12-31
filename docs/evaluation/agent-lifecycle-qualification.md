@@ -26,7 +26,7 @@ method admits a persisted ToolExecutor identity once; no public route accepts it
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | Legal graph, terminal states, stop reasons                                     | domain `lifecycle.test.ts`, exhaustive edges and generated stop-reason cases                             | Portable                                               |
 | Versioned bounded run/step/event schemas                                       | agent-core `contracts.test.ts`                                                                           | Portable; strict unknown-field rejection               |
-| Authenticated start/get/cancel; owner/editor/viewer and foreign 404            | API `agent-runs.integration.test.ts`                                                                     | Real PG/API/session/CSRF                               |
+| Authenticated start/get/cancel; owner/editor/viewer and foreign 404            | API `agent-*.integration.test.ts`                                                                        | Real PG/API/session/CSRF                               |
 | Unique admission, monotonic ordered events, fixed pagination, cursor rejection | same integration suite                                                                                   | Real PG transactions                                   |
 | Durable cancellation/revocation, lease/deadline and publication fences         | same integration suite, migration 0022 triggers                                                          | Real PG + actual ToolExecutor proposals                |
 | BullMQ delivery, duplicate admission, database rollback and Redis interruption | same integration suite                                                                                   | Real PG + Redis/BullMQ, bounded proxy interruption     |
@@ -42,8 +42,12 @@ method admits a persisted ToolExecutor identity once; no public route accepts it
 
 Use repository-pinned Node/pnpm and `pnpm install --frozen-lockfile`. Supply the
 existing disposable development PostgreSQL and Redis connection configuration.
-The integration suite creates/drops its own `editagent_agent76_*` database and
-uses Redis database 12. It must never be pointed at production services.
+The integration suite is four files: `agent-runs` (admission, reads, fences and
+SSE), `agent-recovery` (killed processes and expired leases), `agent-loop` (the
+controlled loop) and `agent-loop-worker` (runs through the composition of
+agent-worker). Each creates/drops its own `editagent_agent76_*` database and has
+its own Redis database, 12 to 15 in this order. It must never be pointed at
+production services.
 
 ```sh
 pnpm --filter @editagent/api... --filter @editagent/agent-worker... build
@@ -51,7 +55,7 @@ pnpm --filter @editagent/agent-core test
 pnpm --filter @editagent/domain test
 pnpm --filter @editagent/tool-sdk test
 node --test apps/api/dist/presentation/agent-runs.controller.test.js
-node --test apps/api/dist/agent-runs.integration.test.js
+node --test --test-concurrency=1 apps/api/dist/agent-{runs,recovery,loop,loop-worker}.integration.test.js
 pnpm build
 pnpm lint
 pnpm architecture

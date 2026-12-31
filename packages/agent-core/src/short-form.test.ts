@@ -1376,6 +1376,30 @@ test("the render wait has its own budget", async (t) => {
       assert.deepEqual(w.renderCancels, [renderJob]);
     },
   );
+  await t.test(
+    "a timer that fires early does not end the wait before the budget is over",
+    async (c) => {
+      // Node counts a timer on another clock than Date.now(), so it can fire a millisecond early.
+      // Here the timer of the budget, the first one of at most a second, does so by 50.
+      const real = globalThis.setTimeout;
+      let early = 0;
+      c.mock.method(globalThis, "setTimeout", ((work: () => void, ms = 0) => {
+        const budget = ms > 100 && ms <= 1000 && early++ === 0;
+        return real(work, budget ? ms - 50 : ms);
+      }) as typeof setTimeout);
+      const w = shortForm({}, { renderPolls: Infinity, renderBudgetMs: 1000 });
+      await w.start();
+      assert.ok(early > 0);
+      assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "RENDER_BUDGET" });
+      assert.deepEqual(w.renderCancels, [renderJob]);
+    },
+  );
+  await t.test("the clock of the ledger decides that a render is over budget", async () => {
+    const w = shortForm({}, { renderPolls: Infinity, renderBudgetMs: 1000, ledgerAheadMs: 500 });
+    await w.start();
+    assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "RENDER_BUDGET" });
+    assert.deepEqual(w.renderCancels, [renderJob]);
+  });
   await t.test("cancelling the run stops the wait", async () => {
     const w = shortForm(
       {},

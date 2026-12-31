@@ -88,7 +88,7 @@ With keywords the first result was right in 14 of 14. The limit of 0.4 lies betw
 
 - `broll.test.ts` in the domain covers the rules, the moments and the placement, also in Arabic.
 - `broll-tool.test.ts` and `injection.test.ts` in the Tool SDK cover the input, the authority and hostile text in a transcript.
-- `apps/api/src/agent-runs.integration.test.ts` runs a targeted run over HTTP, PostgreSQL and the shipped worker, with recorded model replies and recorded vectors.
+- `apps/api/src/agent-loop-worker.integration.test.ts` runs a targeted run over HTTP, PostgreSQL and the shipped worker, with recorded model replies and recorded vectors.
 - `tests/integration/broll-render.test.mjs` runs the tool and the real composition in Chrome and measures every frame of the MP4. It needs FFmpeg and Chrome.
 
 ## Limits

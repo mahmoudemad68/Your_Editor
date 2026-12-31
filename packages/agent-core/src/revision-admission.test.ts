@@ -1,5 +1,5 @@
 /** US-415 and the target of a run: how a request becomes a run, on a scripted database. The real one is covered by
- * `agent-runs.integration.test.ts` in CI. */
+ * `agent-loop*.integration.test.ts` in CI. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pool } from "pg";

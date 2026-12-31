@@ -14,7 +14,7 @@ interface Admitted {
   after?: string;
 }
 /** The consumer and the job lifecycle are the real ones. PostgreSQL and BullMQ are in memory, so
- * the SQL of the ledger is covered by apps/api/src/agent-runs.integration.test.ts only. */
+ * the SQL of the ledger is covered by apps/api/src/agent-*.integration.test.ts only. */
 function ledger(max = 10) {
   const admitted = new Map<string, Admitted>(),
     jobs = new Map<string, Record<string, unknown>>(),
