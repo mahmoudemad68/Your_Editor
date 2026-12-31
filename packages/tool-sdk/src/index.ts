@@ -47,3 +47,4 @@ export {
 } from "./infrastructure/stored-analysis.js";
 export { PostgresAudioEvidence } from "./infrastructure/audio-evidence.js";
 export { PostgresMusicLibrary } from "./infrastructure/music-library.js";
+export { creditsLibraryUse, type LibraryUse } from "./infrastructure/library-credits.js";

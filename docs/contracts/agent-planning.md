@@ -587,11 +587,11 @@ The stage exists only in a run whose creator set `targetBroll` (US-413). Other r
 context and the hashes that they had before. It makes one call after the captions, because it follows the
 words of the finished cut. [B-roll](broll.md) describes the moments, the footage and the protected hook.
 
-| Reason                 | Meaning                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `evidence_unavailable` | The analysis has not looked for faces, so nobody knows which one would be covered                   |
-| `tool_unavailable`     | The registry of the worker does not have the tool                                                   |
-| `tool_rejected`        | No reviewed footage fits (`broll_no_match`), the search did not answer in time, or the tool refused |
+| Reason                 | Meaning                                                                                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `evidence_unavailable` | The analysis has not looked for faces, so nobody knows which one would be covered                                                                                                                    |
+| `tool_unavailable`     | The registry of the worker does not have the tool                                                                                                                                                    |
+| `tool_rejected`        | No reviewed footage fits (`broll_no_match`), the search did not answer in time, the tool refused, or the footage was [taken down](asset-registry.md#credits-of-a-project-us-414) before it was saved |
 
 ### Music
 
@@ -600,11 +600,11 @@ the context and the hashes that they had before. It makes one call after the cap
 gets the length of the finished edit. [Audio mix](audio-mix.md#how-a-creator-gets-music) describes the
 arguments and the choice of the track.
 
-| Reason                 | Meaning                                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------- |
-| `evidence_unavailable` | No speech was detected in the source, or nobody looked. Music could then cover words unnoticed    |
-| `tool_unavailable`     | The registry of the worker does not have the tool                                                 |
-| `tool_rejected`        | No track of the library fits (`music_no_match`), or the tool refused. The video has no music then |
+| Reason                 | Meaning                                                                                                                                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `evidence_unavailable` | No speech was detected in the source, or nobody looked. Music could then cover words unnoticed                                                                                                   |
+| `tool_unavailable`     | The registry of the worker does not have the tool                                                                                                                                                |
+| `tool_rejected`        | No track of the library fits (`music_no_match`), the tool refused, or the track was [taken down](asset-registry.md#credits-of-a-project-us-414) before it was saved. The video has no music then |
 
 ### The required target
 

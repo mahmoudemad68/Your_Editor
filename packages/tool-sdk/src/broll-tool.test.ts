@@ -23,6 +23,7 @@ import {
   searchedBroll,
 } from "./broll-tool.js";
 import { ToolExecutor, type ToolAuthority, type ToolCall } from "./executor.js";
+import { creditsLibraryUse } from "./infrastructure/library-credits.js";
 import { PostgresToolAuthority } from "./infrastructure/postgres.js";
 import { ToolRegistry } from "./registry.js";
 import { RunToolGuard } from "./run-permissions.js";
@@ -416,6 +417,36 @@ test("the project authority accepts B-roll only from the registry", async () => 
     authority(false).authorize(request, ["project.read", "asset.read"]),
     refused("denied"),
   );
+});
+
+test("QA-413-2: a saved use of the library needs its credit and an asset that a run may still use", async () => {
+  const row = {
+      id: ocean,
+      duration_us: "6000000",
+      license_kind: "spdx",
+      license_id: "CC0-1.0",
+      license_url: null,
+      attribution: null,
+    },
+    credited = (rows: object[]) =>
+      creditsLibraryUse(
+        {
+          query: async (sql: string, values: unknown[]) => {
+            assert.match(sql, /c\.content_sha256 = a\.content_sha256[^]+FOR SHARE OF a$/);
+            assert.deepEqual(values, [ids.project, [ocean], "broll", ["first_party", "curated"]]);
+            return { rows };
+          },
+        } as unknown as Pool,
+        ids.project,
+        { category: "broll", sources: [{ id: ocean, kind: "video", durationUs: "6000000" }] },
+      );
+  assert.equal(await credited([row]), true);
+  for (const [name, rows] of [
+    ["taken down, or without a credit", []],
+    ["another length", [{ ...row, duration_us: "5000000" }]],
+    ["a license that is refused today", [{ ...row, license_id: "CC-BY-NC-4.0" }]],
+  ] as const)
+    assert.equal(await credited([...rows]), false, name);
 });
 
 test("the output schema has no text of an asset pack", () => {

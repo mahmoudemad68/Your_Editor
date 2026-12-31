@@ -69,6 +69,8 @@ export async function executeAgentTool(
   recoverConfirmedRejection = false,
   /** Where a committed step leaves the remembered style of the project (US-409). */
   onDeviations?: (deviations: readonly MemoryDeviation[]) => void,
+  /** Why the ledger did not save a proposal of the tool. */
+  onUnsaved?: (code: string) => void,
 ): Promise<boolean> {
   const run = await runs.workerView(lease);
   if (
@@ -94,12 +96,16 @@ export async function executeAgentTool(
       AbortSignal.any([signal, abort.signal]),
     );
     signal.throwIfAborted();
-    await runs.finishStep(lease, step, {
+    const unsaved = await runs.finishStep(lease, step, {
       output: result.output,
       commands: result.commands,
       durationMs: result.record.durationMs ?? 0,
       costMicros: result.record.costMicros,
     });
+    if (unsaved) {
+      onUnsaved?.(unsaved);
+      return false;
+    }
     if (result.warnings.length) onDeviations?.(result.warnings);
     return true;
   } catch (error) {

@@ -10,7 +10,7 @@ import {
   type AgentState,
   type AgentStopReason,
 } from "@editagent/domain";
-import { contentHash, jsonValue } from "@editagent/tool-sdk";
+import { contentHash, creditsLibraryUse, jsonValue } from "@editagent/tool-sdk";
 import { currentTraceContext, recordModelCall } from "@editagent/shared";
 import type { TransactionSql } from "@editagent/job-queue";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
@@ -69,7 +69,7 @@ import {
   withRunTarget,
   type StoredTarget,
 } from "./run-target.js";
-import { checkedStepCommands } from "./step-commands.js";
+import { checkedStepCommands, libraryUse } from "./step-commands.js";
 import { revisionConfiguration } from "./revision.js";
 import { targetedConfiguration, type StepAttempt } from "./short-form.js";
 
@@ -119,6 +119,8 @@ export interface AbandonedRender {
   createdAt: string;
 }
 export const ABANDONED_RENDERS = 64;
+/** The registry no longer has an asset of the step, or the project got no credit for it. */
+export const LIBRARY_ASSET_WITHDRAWN = "library_asset_withdrawn";
 export interface StepIntent {
   id: string;
   receiptId: string;
@@ -1340,7 +1342,9 @@ export class PostgresAgentRuns implements AgentApi {
     });
   }
   /** Tool proposals have no timeline effect until this atomic, authorized fenced
-   * transaction commits BOTH the canonical timeline and its causal receipt. */
+   * transaction commits BOTH the canonical timeline and its causal receipt. Returns null then.
+   * Footage or music that left the registry after the proposal has no credit, so its step fails
+   * without a timeline effect, and the code says why. */
   async finishStep(
     lease: RunLease,
     step: StepIntent,
@@ -1350,8 +1354,8 @@ export class PostgresAgentRuns implements AgentApi {
       durationMs: number;
       costMicros: number;
     },
-  ): Promise<void> {
-    await this.tx(async (db) => {
+  ): Promise<typeof LIBRARY_ASSET_WITHDRAWN | null> {
+    return this.tx(async (db) => {
       const row = await this.fenced(db, lease);
       const intent = (
         await db.query<{ receipt_id: string; input_sha256: string; tool_name: string }>(
@@ -1426,10 +1430,20 @@ export class PostgresAgentRuns implements AgentApi {
         "SELECT set_config('editagent.agent_run',$1,true),set_config('editagent.agent_owner',$2,true),set_config('editagent.agent_generation',$3,true)",
         [row.id, lease.owner, String(lease.generation)],
       );
+      const used = libraryUse(commands);
+      if (used) await db.query("SAVEPOINT library_use");
       await db.query(
         "UPDATE editing_timelines SET snapshot=$2::jsonb,state_sha256=$3 WHERE id=$1",
         [row.source_timeline_id, JSON.stringify(snapshot), hash],
       );
+      // The update recorded the credits (migration 0044). Without them the timeline stays as it was.
+      if (used && !(await creditsLibraryUse(db, row.project_id, used))) {
+        // Only the controlled loop goes on after a failed step.
+        if (row.runtime_driver !== "controlled-loop-v1") throw new AgentError("conflict");
+        await db.query("ROLLBACK TO SAVEPOINT library_use");
+        await this.failedStep(db, row, step, receipt);
+        return LIBRARY_ASSET_WITHDRAWN;
+      }
       const outputHash = contentHash(result.output);
       await db.query(
         `UPDATE agent_steps SET outcome='succeeded',output_sha256=$2,duration_ms=$3,cost_micros=$4,basis_sha256=$5,result_sha256=$6,commands=$7::jsonb,finished_at_ms=${clockSql} WHERE id=$1`,
@@ -1455,7 +1469,32 @@ export class PostgresAgentRuns implements AgentApi {
         durationMs: receipt.duration_ms,
         costMicros: Number(receipt.cost_micros),
       });
+      return null;
     });
+  }
+  /** Closes a step whose tool succeeded and whose proposal was not saved. */
+  private async failedStep(
+    db: PoolClient,
+    row: Row,
+    step: StepIntent,
+    receipt: { duration_ms: number; cost_micros: string },
+  ): Promise<void> {
+    await db.query(
+      `UPDATE agent_steps SET outcome='failed',duration_ms=$2,cost_micros=$3,finished_at_ms=${clockSql} WHERE id=$1`,
+      [step.id, receipt.duration_ms, receipt.cost_micros],
+    );
+    row.tool_attempts++;
+    await this.event(db, row, "tool_result", {
+      name: step.name,
+      version: step.version,
+      inputSha256: step.inputSha256,
+      outputSha256: null,
+      receiptId: step.receiptId,
+      outcome: "failed",
+      durationMs: receipt.duration_ms,
+      costMicros: Number(receipt.cost_micros),
+    });
+    await this.event(db, row, "planning_feedback");
   }
   private async expectedBasis(db: PoolClient, row: Row): Promise<string | null> {
     if (row.checkpoint === 0) return row.source_sha256;

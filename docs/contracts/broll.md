@@ -67,6 +67,7 @@ No model has a part in it. The search uses the two embedding models of [US-412](
 
 - The executor accepts an asset of the registry only in a command of a tool that the review marks with `libraryBroll`, and only with the category and trust levels above.
 - Saving the timeline records the [credit of the project](asset-registry.md#credits-of-a-project-us-414) in the same transaction.
+- The same transaction reads the assets again and locks them until it commits. When one was taken down after the tool chose it, nothing of the step is saved: the run goes on without B-roll, its view says `tool_rejected`, and the log of the worker has the code `library_asset_withdrawn`. So no timeline shows footage without its credit.
 - The render worker reads the file only when the project has that credit with the same digest and the registry still has the asset. After a takedown such a render fails. The credit stays.
 - The preview route `/projects/{id}/media/{assetId}/preview` answers for B-roll with a credit of the project too. The registry has no proxies, so the browser gets the file itself.
 

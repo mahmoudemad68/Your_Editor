@@ -871,6 +871,29 @@ test("US-413: a video that cannot get B-roll is finished without it and says why
     });
 });
 
+test("QA-413-2: a video whose footage or music is taken down before it is saved goes on without it", async (t) => {
+  for (const [stage, tool, change, options] of [
+    ["broll", "editing.insert-broll", covered, shown],
+    ["music", "editing.select-music", musical, heard],
+  ] as const)
+    await t.test(stage, async () => {
+      const w = shortForm(change, { ...options, withdrawn: tool });
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      assert.deepEqual([brollOf(w), musicOf(w)], [null, null]);
+      assert.equal(w.timeline().captionsV1.length, 1);
+      assert.deepEqual(
+        skips(w).filter((s) => s.stage === stage),
+        [{ stage, reason: "tool_rejected" }],
+      );
+      // The operator sees the reason. The tool itself was not refused.
+      assert.deepEqual(
+        w.rejections.map((r) => [r.toolName, r.code]),
+        [[tool, "library_asset_withdrawn"]],
+      );
+    });
+});
+
 test("US-413: B-roll and music fit in one run, in this order", async () => {
   const roomy = { limits: { ...shortFormConfiguration.limits, maxTools: 8 } },
     w = shortForm({ ...musical, ...covered, config: roomy }, { ...heard, ...shown });

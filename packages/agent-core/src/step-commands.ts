@@ -1,4 +1,5 @@
 import { parseCommand, type EditCommand } from "@editagent/domain";
+import type { LibraryUse } from "@editagent/tool-sdk";
 import { AgentError } from "./contracts.js";
 
 /** The only command shapes that a reviewed step may publish or replay. A trim, split, range removal,
@@ -43,4 +44,12 @@ export function checkedStepCommands(
   )
     throw new AgentError("invalid_input");
   return commands;
+}
+
+/** What a step takes from the asset registry. The two tools behind these commands choose footage and
+ * music there and nowhere else. */
+export function libraryUse([command]: readonly EditCommand[]): LibraryUse | null {
+  if (command?.type === "AddBroll") return { category: "broll", sources: command.payload.sources };
+  if (command?.type === "AddMusic") return { category: "music", sources: [command.payload.source] };
+  return null;
 }

@@ -53,7 +53,7 @@ import type { HighlightRunRefusal } from "../highlights.js";
 import { runControlledAgentLoop } from "../loop.js";
 import { isRepairable } from "../model-calls.js";
 import type { AgentRenderPort } from "../planning.js";
-import type { PostgresAgentRuns } from "../postgres.js";
+import { LIBRARY_ASSET_WITHDRAWN, type PostgresAgentRuns } from "../postgres.js";
 import { ReplayProvider, recordReplayEntry, type ReplayEntry } from "../provider-replay.js";
 import { AgentError } from "../contracts.js";
 import type { RevisionRefusal } from "../revision.js";
@@ -253,6 +253,8 @@ export interface Options {
   readonly deniedAsset?: boolean;
   /** Every tool, or the one with this name, is refused before it starts. */
   readonly toolFails?: boolean | string;
+  /** The asset that this tool chose leaves the registry before its proposal is saved. */
+  readonly withdrawn?: string;
   readonly extraClip?: boolean;
   /** The clip already has a zoom. */
   readonly zoomed?: boolean;
@@ -627,6 +629,11 @@ export function world(options: Options = {}, saved = persisted()) {
       step: { receiptId: string; tool: string; input: unknown },
       result: { commands: readonly EditCommand[]; output: unknown },
     ) => {
+      if (options.withdrawn === step.tool) {
+        steps.push({ tool: step.tool, outcome: "failed" });
+        attempts++;
+        return LIBRARY_ASSET_WITHDRAWN;
+      }
       const basisSha256 = contentHash(timeline.toSnapshot());
       for (const command of checkedStepCommands(step.tool, step.receiptId, result.commands))
         timeline = applyCommand(timeline, command).timeline;
@@ -640,6 +647,7 @@ export function world(options: Options = {}, saved = persisted()) {
       steps.push({ tool: step.tool, outcome: "succeeded" });
       checkpoint++;
       attempts++;
+      return null;
     },
     failTool: async () => {
       saved.state = "Failed";

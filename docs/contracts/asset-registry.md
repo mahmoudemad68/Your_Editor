@@ -118,6 +118,11 @@ and link of the source. A video that uses an asset under CC BY needs exactly the
   gets its credit the same way.
 - The row is a copy. A takedown deletes the asset, and a video that is already published still needs its
   credit.
+- The trigger finds nothing to copy when the asset is already gone. A run therefore checks its new music and
+  B-roll in the transaction that saves them: each asset must have its credit, still be reviewed, and still have
+  a license that a run may use. The check locks the rows (`FOR SHARE`), so it waits for a takedown that has
+  started, and a later one waits for the commit. When an asset fails, the transaction saves no timeline and no
+  credit, the step fails with `library_asset_withdrawn`, and the run goes on without the stage.
 - An undo does not remove the row, because an earlier export can contain the asset. The table therefore
   says what the project has used, not what its timeline holds now.
 - The render worker reads library music and B-roll only for a project that has the credit with the same

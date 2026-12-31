@@ -1812,6 +1812,26 @@ test(
                   assert.equal((await storedTimeline(without)).snapshot.audioMixV1, undefined);
                   assert.deepEqual(await creditsOf(without), []);
                 }
+
+                // QA-413-2: the takedown comes after the tool succeeded and before its bed is saved.
+                await pool.query(
+                  `CREATE FUNCTION test_takedown() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM assets WHERE id='${track.id}'; RETURN NULL; END; $$;
+                   CREATE TRIGGER test_takedown AFTER UPDATE ON tool_executions FOR EACH ROW
+                     WHEN (NEW.tool_name='editing.select-music' AND NEW.outcome='succeeded') EXECUTE FUNCTION test_takedown()`,
+                );
+                try {
+                  const late = await highlightFixture(false, true),
+                    run = await finish(late, body(late, { targetMusicMood: "dreamy" }));
+                  assert.deepEqual([run.result.state, run.renders], ["Completed", 1]);
+                  assert.equal((await stepsOf(run.id)).at(-1)!.outcome, "failed");
+                  assert.equal((await storedTimeline(late)).snapshot.audioMixV1, undefined);
+                  assert.deepEqual(await creditsOf(late), []);
+                } finally {
+                  await pool.query(
+                    "DROP TRIGGER test_takedown ON tool_executions; DROP FUNCTION test_takedown()",
+                  );
+                }
+                assert.deepEqual(await creditsOf(f), [track]);
               },
             );
             await loopTest.test(
@@ -2044,9 +2064,66 @@ test(
                 while (bus.canUndo) bus.undo();
                 assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
 
+                // QA-413-2: a takedown that is not committed yet. The search, the authority and the
+                // credit trigger still see the footage, and the run waits before it saves the clip.
+                const late = await highlightFixture(false, false, true),
+                  takedown = await pool.connect();
+                let finishing: ReturnType<typeof finish> | undefined;
+                try {
+                  await takedown.query("BEGIN");
+                  await takedown.query("DELETE FROM assets WHERE id=$1", [oven.id]);
+                  finishing = finish(late, body(late, { targetBroll: true }));
+                  finishing.catch(() => undefined);
+                  await until(
+                    async () =>
+                      (
+                        await pool.query(
+                          `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+                             AND wait_event_type='Lock' AND query LIKE '%FOR SHARE OF a%'`,
+                        )
+                      ).rowCount === 1,
+                    20_000,
+                  );
+                  await takedown.query("COMMIT");
+                } finally {
+                  await takedown.query("ROLLBACK");
+                  takedown.release();
+                  await finishing?.catch(() => undefined);
+                }
+                const { id: lateId, result: finished, renders: rendered } = await finishing;
+                assert.deepEqual(
+                  [finished.state, finished.stopReason, finished.checkpoint, rendered],
+                  ["Completed", null, 3, 1],
+                );
+                assert.deepEqual(
+                  (
+                    await pool.query(
+                      `SELECT s.outcome AS step,s.commands,e.outcome AS tool FROM agent_steps s
+                         JOIN tool_executions e ON e.id=s.receipt_id
+                       WHERE s.run_id=$1 AND s.tool_name='editing.insert-broll'`,
+                      [lateId],
+                    )
+                  ).rows,
+                  [{ step: "failed", commands: null, tool: "succeeded" }],
+                );
+                assert.deepEqual(
+                  (await planningOf(late, lateId)).skippedStages!.filter(
+                    (s) => s.stage === "broll",
+                  ),
+                  [{ stage: "broll", reason: "tool_rejected" }],
+                );
+                const saved = (await storedTimeline(late)).snapshot;
+                assert.equal(saved.brollV1, undefined);
+                assert.ok(!saved.sources.some((s) => s.id === oven.id));
+                assert.deepEqual(await creditsOf(late), []);
+                assert(
+                  AgentExportSchema.safeParse(
+                    await runs.export(owner, late.project, lateId, undefined, 100),
+                  ).success,
+                );
+
                 // The only footage that is left and fits has no review: the video is finished without
                 // B-roll, and the run view says so.
-                await pool.query("DELETE FROM assets WHERE id=$1", [oven.id]);
                 const without = await highlightFixture(false, false, true),
                   run = await finish(without, body(without, { targetBroll: true }));
                 assert.deepEqual([run.result.state, run.renders], ["Completed", 1]);

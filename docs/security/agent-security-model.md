@@ -50,7 +50,7 @@ There is no permission for a shell, a process, a host path, the network, deletio
 - **What it can choose.** The review marks the tool with `libraryBroll`. Only for such a tool does `ToolExecutor` ask for the resource kind `library_broll`: an asset in the category `broll` with the trust level `first_party` or `curated`. Without the mark, a library ID in a command is a foreign asset and is `denied`.
 - **What it cannot cover.** The timeline itself refuses B-roll in the first three seconds, whatever proposes it. The tool also refuses a source whose faces nobody has looked for.
 - **What it can use up.** At most 12 searches for a call, 8 clips, 128 MiB of files and 30 seconds, which are part of the 120 seconds that a run has before its render.
-- **Who can read a file.** The preview route and the render worker need the credit of the project with the digest of the asset. Only a saved timeline makes a credit, and no route accepts a command or a source ID of the registry from a client. So a member cannot get another file of the registry by its ID.
+- **Who can read a file.** The preview route and the render worker need the credit of the project with the digest of the asset. Only a saved timeline makes a credit, and a run saves no library asset without one, also when the asset is taken down during the step. No route accepts a command or a source ID of the registry from a client. So a member cannot get another file of the registry by its ID.
 
 ### Creativity level
 

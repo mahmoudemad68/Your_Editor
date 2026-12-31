@@ -87,7 +87,7 @@ The [search by meaning](asset-registry.md#search-by-meaning-us-412) is not part 
 A track of the registry belongs to no project. Three rules let a timeline use one:
 
 - The executor accepts a library track only in a command of a tool that the review marks with `libraryMusic`. `editing.add-music` cannot name one.
-- Saving the timeline records the [credit of the project](asset-registry.md#credits-of-a-project-us-414).
+- Saving the timeline records the [credit of the project](asset-registry.md#credits-of-a-project-us-414). A track that was taken down after the tool chose it is not saved, and the video has no music.
 - The render worker reads the file only when the project has that credit and the registry still has the asset.
 
 The [agent context](agent-context.md) has no analysis entry for such a source, so a run that needs a transcript does not wait for the words of its music.
