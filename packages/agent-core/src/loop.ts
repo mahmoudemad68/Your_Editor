@@ -1032,8 +1032,14 @@ export async function runControlledAgentLoop(
       await runs.move(lease, "Completed");
     }
   } catch (e) {
-    // Past its deadline no write of this lease is accepted, so the ledger ends the run itself.
-    if (renderDeadline !== null && Date.now() >= renderDeadline && !outer.aborted)
+    // Past its deadline no write of this lease is accepted, so the ledger ends the run itself. The
+    // ledger has its own clock and can refuse this lease before the deadline has come here, so after a
+    // refusal it is asked as well. It ends the run only if the render is over budget.
+    if (
+      renderDeadline !== null &&
+      !outer.aborted &&
+      (Date.now() >= renderDeadline || lost.signal.aborted || e instanceof AgentError)
+    )
       return await runs.expireRender(lease);
     if (e instanceof PlanningError)
       await runs.planningStop(
@@ -1133,13 +1139,17 @@ async function readTranscript(
     signal,
   );
 }
-/** Aborts at the end of the current phase, which a render request moves. */
+/** Aborts at the end of the current phase, which a render request moves. Never before it: a timer does
+ * not run on the clock of the deadline and can fire a millisecond early. */
 function phaseClock(deadlineAtMs: number) {
   const expired = new AbortController();
   let timer: NodeJS.Timeout;
   const extend = (at: number) => {
     clearTimeout(timer);
-    timer = setTimeout(() => expired.abort(), Math.max(1, at - Date.now()));
+    timer = setTimeout(
+      () => (Date.now() < at ? extend(at) : expired.abort()),
+      Math.max(1, at - Date.now()),
+    );
   };
   extend(deadlineAtMs);
   return { signal: expired.signal, extend, stop: () => clearTimeout(timer) };

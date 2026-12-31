@@ -257,6 +257,8 @@ export interface Options {
   /** The render never finishes, or finishes after this many polls. */
   readonly renderPolls?: number;
   readonly renderBudgetMs?: number;
+  /** How far the clock of the ledger is ahead of the clock of the worker. */
+  readonly ledgerAheadMs?: number;
   /** The style memory of the project (US-409). */
   readonly memory?: StyleMemory;
   /** Runs once, during the render wait. */
@@ -491,14 +493,14 @@ export function world(options: Options = {}, saved = persisted()) {
     source: { timelineId, stateSha256: contentHash(snapshot) },
     planning: { toolAttempts: attempts },
   });
+  const renderExpired = () => Date.now() + (options.ledgerAheadMs ?? 0) >= renderDeadline;
   // Only what the loop calls. A missing method is a TypeError, which fails the test.
   const runs = {
     loopProfile: () => options.plannerProfile ?? null,
     claim: async () => ({ id: run }),
     // Cancellation reaches the worker through the lease, as in the ledger.
     renew: async () => {
-      if (lost || saved.state === "Cancelled" || Date.now() >= renderDeadline)
-        throw new AgentError("fenced");
+      if (lost || saved.state === "Cancelled" || renderExpired()) throw new AgentError("fenced");
     },
     phaseDeadline: async () => saved.deadline,
     stepAttempts: async () => [...steps],
@@ -508,8 +510,7 @@ export function world(options: Options = {}, saved = persisted()) {
       return true;
     },
     expireRender: async () => {
-      if (saved.state !== "Rendering" || Date.now() < renderDeadline)
-        throw new AgentError("fenced");
+      if (saved.state !== "Rendering" || !renderExpired()) throw new AgentError("fenced");
       planningStop = "RENDER_BUDGET";
       saved.state = "Failed";
     },
