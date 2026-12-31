@@ -124,7 +124,7 @@ function content(m: MappedClip, frame: number, p: TimelineCompositionProps, url:
     if (!instance) throw new Error("Unknown registered component.");
     const { width, height, frameRate } = p.plan.timing,
       key = componentKey(instance);
-    // The registry checked the props when the timeline was mapped.
+    // The props were checked before: by the registry, or by the render contract for an old binding.
     return builtinComponentFactory.create(instance, {
       frame,
       durationInFrames: m.durationInFrames,

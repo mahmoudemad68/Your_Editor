@@ -61,6 +61,8 @@ export function parseRenderInput(value: unknown): RenderInput {
     try {
       mapTimeline(p);
       outputTiming(p);
+      if (p.props.components.some((b) => b.type === "title-v1" && !wellFormed(b.props.text)))
+        throw new Error("Ill-formed title.");
     } catch (cause) {
       throw new TimelineRenderContractError(cause);
     }

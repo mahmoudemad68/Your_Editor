@@ -128,12 +128,19 @@ export class TimelineMappingError extends Error {
     this.name = "TimelineMappingError";
   }
 }
-/** The names of render jobs from before US-401. New instances are part of the timeline. */
-const boundInstance = ({ componentId, type, props }: ComponentBinding): ComponentInstanceV1 => ({
-  id: componentId,
-  name: type === "solid-v1" ? "solid" : "title",
+/** The names of render jobs from before US-401. New instances are part of the timeline. The render
+ * contract checks these props as it did for those jobs, so a title keeps the characters that
+ * `displayText` refuses for a new one. A Windows line break is one line break. A CR alone stays:
+ * Chrome draws nothing for it, but it separates Arabic letters. */
+const boundInstance = (binding: ComponentBinding): ComponentInstanceV1 => ({
+  id: binding.componentId,
   version: "1.0.0",
-  props,
+  ...(binding.type === "solid-v1"
+    ? { name: "solid", props: binding.props }
+    : {
+        name: "title",
+        props: { ...binding.props, text: binding.props.text.replaceAll("\r\n", "\n") },
+      }),
 });
 export function mapTimeline(
   input: TimelineInput,
@@ -168,14 +175,12 @@ export function mapTimeline(
     )
       throw new Error("Timeline render admission exceeded.");
     stage = "component_resolution";
-    const instances = [
-      ...input.props.components.map(boundInstance),
-      ...(snapshot.componentsV1 ?? []),
-    ];
+    const placed = snapshot.componentsV1 ?? [],
+      instances = [...input.props.components.map(boundInstance), ...placed];
     const componentIds = new Set(instances.map((instance) => instance.id));
     if (componentIds.size !== instances.length) throw new Error("Duplicate component binding.");
     // The last check before a render. Its error names the prop that the component refuses.
-    for (const instance of instances) registry.require(instance, instance.props);
+    for (const instance of placed) registry.require(instance, instance.props);
     const clips: MappedClip[] = [],
       mix = snapshot.audioMixV1;
     stage = "clip_mapping";

@@ -138,7 +138,7 @@ So none of them can be listed, placed or rendered. A story that admits one has t
 
 Timeline documents have components since version 1.7.0. An instance has an ID, the name, the version and the props, and a clip on a graphics track shows it. `AddComponent` (edit command 8) adds both. An instance that no clip shows any more is removed. A document stores no code and no manifest.
 
-The older names `solid-v1` and `title-v1` of the editor presentation draw `solid@1.0.0` and `title@1.0.0`.
+The older names `solid-v1` and `title-v1` of the editor presentation draw `solid@1.0.0` and `title@1.0.0`. The [render contract](rendering.md#timeline-composition-and-registered-components) checks their props as it did before the registry, so a title of an older job can hold characters that `displayText()` refuses in a new one.
 
 ## Tools
 

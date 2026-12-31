@@ -93,6 +93,35 @@ test("invalid props are refused before a render, and the error names the field",
   }
 });
 
+/** The fixture with a `title-v1` binding, as a job from before US-401 has it. */
+function withBoundTitle(text: string) {
+  const input = withComponent("title", "1.0.0", TITLE);
+  delete input.props.timeline.componentsV1;
+  input.props.components = [{ componentId: id(520), type: "title-v1", props: { ...TITLE, text } }];
+  return input;
+}
+test("a title of an older job keeps its characters, and a Windows line break is one line break", () => {
+  for (const [text, drawn] of [
+    ["سطر أول\r\nسطر ثان", "سطر أول\nسطر ثان"],
+    // Chrome gives a CR alone no width, but it keeps the letters apart, so it stays.
+    ["بب\rبب", "بب\rبب"],
+    ["\u2068EditAgent\u2069 مرحبا", "\u2068EditAgent\u2069 مرحبا"],
+  ] as const) {
+    const input = withBoundTitle(text);
+    // The job itself stays as it is, because its hash is its identity.
+    assert.deepEqual(parseRenderInput(input), input);
+    const [title] = mapTimeline(input).components!;
+    assert.deepEqual([title!.props.text, title!.texts], [drawn, [drawn]]);
+    // A new title follows the rules for authors.
+    const error = refusal(withComponent("title", "1.0.0", { ...TITLE, text }));
+    assert.deepEqual(
+      error.problems.map(({ field }) => field),
+      ["/text"],
+    );
+  }
+  assert.throws(() => parseRenderInput(withBoundTitle("half \ud800")), PermanentJobError);
+});
+
 test("a component outside the registry never reaches the browser", () => {
   for (const [name, version] of [
     ["title", "1.0.1"],

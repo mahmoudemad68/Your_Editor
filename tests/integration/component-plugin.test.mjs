@@ -139,28 +139,20 @@ test("AC1: a new component folder is listed by the tool, with its schema", async
   assert.notEqual(catalog.renderVersion, original.renderVersion);
 });
 
-test("AC1: the render bundle draws it, frame by frame and in its own font", async (t) => {
-  const { applyCommand } = load("@editagent/domain"),
-    { mapTimeline, plannedFaces, timelineCompositionProps } = load("@editagent/composition"),
+/** Renders a job with the bundle and the browser of the worker, and gives its RGB frames. */
+async function draw(t, raw) {
+  const { mapTimeline, plannedFaces, timelineCompositionProps } = load("@editagent/composition"),
     { openBrowser, renderMedia, selectComposition } = load("@remotion/renderer"),
     inWorker = (file) => load(`./dist/infrastructure/${file}.js`);
-  const { timeline, run } = world(),
-    { commands } = await run("editing.add-component", "timeline", placed()),
-    saved = applyCommand(timeline, commands[0]).timeline.toSnapshot();
-  const input = inWorker("contract").parseRenderInput(job(saved)),
+  const input = inWorker("contract").parseRenderInput(raw),
     plan = mapTimeline(input),
     work = await mkdtemp(path.join(tmpdir(), "component-render-"));
   t.after(() => rm(work, { recursive: true, force: true }));
   // Montserrat stands in for the font that only the executor image is sure to have.
-  const { BUNDLED_FONTS, readBundledFont } = load("@editagent/font-core"),
-    montserrat = BUNDLED_FONTS.find((font) => font.id === "montserrat"),
+  const { readBundledFont } = load("@editagent/font-core"),
     installed = path.join(work, "installed.ttf");
-  await writeFile(installed, await readBundledFont(montserrat));
+  await writeFile(installed, await readBundledFont(montserrat()));
   const textFaces = await inWorker("text-faces").planTextFaces(input, plan, [], work, installed);
-  assert.deepEqual(
-    textFaces.components["meter@1.0.0"].map(({ name }) => name),
-    [`${montserrat.sha256}.${montserrat.format}`],
-  );
   const server = await inWorker("local-bundle-server").startBundleServer(
     path.join(copy, "workers/render-worker/dist/bundle"),
     work,
@@ -199,6 +191,22 @@ test("AC1: the render bundle draws it, frame by frame and in its own font", asyn
     ["-v", "error", "-i", output, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
     { maxBuffer: 640 * 360 * 3 * 61 },
   );
+  assert.equal(pixels.length, 640 * 360 * 3 * plan.timing.durationInFrames);
+  return { pixels, textFaces };
+}
+const montserrat = () =>
+  load("@editagent/font-core").BUNDLED_FONTS.find((font) => font.id === "montserrat");
+
+test("AC1: the render bundle draws it, frame by frame and in its own font", async (t) => {
+  const { applyCommand } = load("@editagent/domain"),
+    { timeline, run } = world(),
+    { commands } = await run("editing.add-component", "timeline", placed()),
+    saved = applyCommand(timeline, commands[0]).timeline.toSnapshot();
+  const { pixels, textFaces } = await draw(t, job(saved));
+  assert.deepEqual(
+    textFaces.components["meter@1.0.0"].map(({ name }) => name),
+    [`${montserrat().sha256}.${montserrat().format}`],
+  );
   assert.equal(pixels.length, 640 * 360 * 3 * 60);
   const pixel = (frame, x, y) => [
     ...pixels.subarray(((frame * 360 + y) * 640 + x) * 3).subarray(0, 3),
@@ -221,6 +229,39 @@ test("AC1: the render bundle draws it, frame by frame and in its own font", asyn
   for (let y = 0; y < 140; y++)
     for (let x = 0; x < 200; x++) if (pixel(0, x, y).every((value) => value > 200)) white++;
   assert.ok(white > 500, `the label has ${white} white pixels`);
+});
+
+test("a title of a job from before the registry still renders with its Windows line break", async (t) => {
+  const { timeline } = world(),
+    title = (text) => {
+      const raw = job(timeline.toSnapshot());
+      raw.props.timeline.composition.durationUs = "200000";
+      raw.props.timeline.tracks = [
+        {
+          id: id(13),
+          timelineId: TIMELINE,
+          kind: "graphics",
+          transitions: [],
+          clips: [
+            {
+              ...{ id: id(12), trackId: id(13), kind: "graphics", componentId: id(11) },
+              ...{ sourceId: null, text: null, effects: [], opacity: 1, volumeDb: 0 },
+              ...{ timelineStartUs: "0", inPoint: "0", outPoint: "200000" },
+            },
+          ],
+        },
+      ];
+      const props = { text, color: "#ffffff", background: "#16324f", fontSize: 40 };
+      raw.props.components = [{ componentId: id(11), type: "title-v1", props }];
+      return raw;
+    };
+  const [windows, unix, joined] = [
+    await draw(t, title("سطر أول\r\nسطر ثان")),
+    await draw(t, title("سطر أول\nسطر ثان")),
+    await draw(t, title("سطر أول سطر ثان")),
+  ];
+  assert.ok(windows.pixels.equals(unix.pixels), "CRLF has to be one line break");
+  assert.ok(!windows.pixels.equals(joined.pixels), "the title has to keep its two lines");
 });
 
 test("AC2: invalid props are refused before a render, by the tool and by the render contract", async () => {
