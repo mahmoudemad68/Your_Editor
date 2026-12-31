@@ -14,7 +14,7 @@ import {
   type AdmissionPolicy,
 } from "../executor.js";
 import { type ToolPermission } from "../registry.js";
-import { MUSIC_TRUST_LEVELS } from "./music-library.js";
+import { REVIEWED_TRUST_LEVELS } from "./asset-search.js";
 
 interface Row {
   id: string;
@@ -521,7 +521,9 @@ export class PostgresToolAuthority implements ToolAuthority {
             "memory.write",
           ].includes(p),
       ) ||
-      !["project", "asset", "timeline", "font", "library_music"].includes(call.resource.kind)
+      !["project", "asset", "timeline", "font", "library_music", "library_broll"].includes(
+        call.resource.kind,
+      )
     )
       throw new ToolError("denied");
     checkedId(call.callerId);
@@ -553,10 +555,14 @@ export class PostgresToolAuthority implements ToolAuthority {
         [call.resource.id, call.projectId],
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
-    } else if (call.resource.kind === "library_music") {
+    } else if (call.resource.kind === "library_music" || call.resource.kind === "library_broll") {
       const a = await this.pool.query(
-        "SELECT id FROM assets WHERE id=$1 AND category='music' AND trust_level=ANY($2::text[])",
-        [call.resource.id, MUSIC_TRUST_LEVELS],
+        "SELECT id FROM assets WHERE id=$1 AND category=$2 AND trust_level=ANY($3::text[])",
+        [
+          call.resource.id,
+          call.resource.kind === "library_music" ? "music" : "broll",
+          REVIEWED_TRUST_LEVELS,
+        ],
       );
       if (a.rowCount !== 1) throw new ToolError("denied");
     } else if (call.resource.kind === "font") {

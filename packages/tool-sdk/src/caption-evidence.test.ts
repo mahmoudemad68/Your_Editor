@@ -219,3 +219,44 @@ test("the analysis pin equals contentHash for JSON values and refuses anything e
   for (const value of [undefined, NaN, Infinity, 1n, () => 1, { a: undefined }, [Symbol("a")]])
     assert.throws(() => analysisDocumentHash(value), failsWith("invalid_json"));
 });
+
+test("US-413: words and faces come from one document, and unmeasured faces are not no faces", async () => {
+  const document = structuredClone(analysis(10)),
+    signal = new AbortController().signal,
+    broll = (d: unknown, documentSha = analysisEvidenceHash(d)) =>
+      reader(recorded(d)).broll(ids.project, ids.tool, sourceSha, documentSha, signal);
+  assert.equal((await broll(document)).faces, null);
+  const { audio } = document.sections;
+  assert.ok(audio.status === "completed");
+  const withFaces = parseMediaAnalysis({
+    ...document,
+    sections: {
+      ...document.sections,
+      faces: {
+        status: "completed",
+        provenance: audio.provenance,
+        data: {
+          tracks: [
+            {
+              id: "f1",
+              startUs: "0",
+              endUs: "1000000",
+              observations: [
+                {
+                  atUs: "200000",
+                  boundingBox: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+                  confidence: 0.9,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  });
+  const evidence = await broll(withFaces);
+  assert.deepEqual(evidence.faces, [{ atUs: 200_000n, height: 0.4, confidence: 0.9 }]);
+  assert.equal(evidence.durationUs, durationUs);
+  assert.deepEqual(evidence.words[1], { text: "word", startUs: 500_000n, endUs: 900_000n });
+  await assert.rejects(broll(withFaces, "f".repeat(64)), failsWith("invalid_subject"));
+});

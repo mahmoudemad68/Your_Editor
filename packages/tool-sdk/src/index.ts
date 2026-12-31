@@ -29,6 +29,7 @@ export * from "./memory-tool.js";
 export * from "./memory-deviation.js";
 export * from "./asset-search.js";
 export * from "./asset-search-tool.js";
+export * from "./broll-tool.js";
 export {
   ASSET_QUERY_JOB_TYPE,
   ASSET_QUERY_QUEUE,

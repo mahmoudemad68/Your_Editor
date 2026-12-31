@@ -15,6 +15,7 @@ import {
 } from "@editagent/domain";
 import type { Pool } from "pg";
 import { registerAssetSearchTool } from "./asset-search-tool.js";
+import { registerBrollTool } from "./broll-tool.js";
 import type { AssetSearchRequest } from "./asset-search.js";
 import {
   registerAudioTools,
@@ -92,6 +93,7 @@ const ports = {
   jobs: 0,
   memory: new MemoryStore(),
   searches: [] as AssetSearchRequest[],
+  footageSearches: [] as string[],
   authorize: (...args: Parameters<ToolAuthority["authorize"]>) => ports.current!.authorize(...args),
   timeline: (...args: Parameters<ToolAuthority["timeline"]>) => ports.current!.timeline(...args),
 };
@@ -127,6 +129,22 @@ registerMusicSelectionTool(registry, ports, audio, {
     return [{ assetId: libraryTrack, durationUs: 16_000_000n, bpm: 120, moods: ["calm"] }];
   },
 });
+registerBrollTool(
+  registry,
+  ports,
+  {
+    async broll() {
+      ports.evidenceReads++;
+      return { durationUs: "2000000", words: [], faces: [] };
+    },
+  },
+  {
+    async find(_project, text) {
+      ports.footageSearches.push(text);
+      return [];
+    },
+  },
+);
 const tracks: SubjectTrackReader = {
   async read(_project, assetId, sourceSha256) {
     ports.evidenceReads++;
@@ -182,6 +200,7 @@ function world(grant: Partial<RunToolGrant> = {}) {
   ports.evidenceReads = 0;
   ports.jobs = 0;
   ports.searches = [];
+  ports.footageSearches = [];
   const memory = (ports.memory = new MemoryStore([], () => contentHash(timeline.toSnapshot())));
   const sources = [ownAsset, otherOwnAsset, foreignAsset].map((asset) => ({
     id: asset,
@@ -276,7 +295,7 @@ function world(grant: Partial<RunToolGrant> = {}) {
       jobs: ports.jobs,
       evidenceReads: ports.evidenceReads,
       memoryRows: memory.rows.length,
-      searches: ports.searches.length,
+      searches: ports.searches.length + ports.footageSearches.length,
       timeline: contentHash(timeline.toSnapshot()),
     }),
   };
@@ -379,6 +398,15 @@ const selectMusic = (change: Record<string, unknown> = {}, ...speech: string[]):
     attackUs: "100000",
     releaseUs: "400000",
     speech: (mixAudio(...speech).input as { speech: unknown }).speech,
+    ...change,
+  },
+});
+const insertBroll = (change: Record<string, unknown> = {}, ...sources: string[]): ToolCall => ({
+  ...trim,
+  name: "editing.insert-broll",
+  input: {
+    density: "light",
+    sources: (mixAudio(...sources).input as { speech: unknown }).speech,
     ...change,
   },
 });
@@ -776,6 +804,32 @@ test("US-414: a music call can state a mood and a tempo, not a track, a placemen
   });
 });
 
+test("US-413: a B-roll call cannot state footage, a text, a time or a rule", async (t) => {
+  for (const [name, change] of [
+    ["footage of the library", { assetId: libraryTrack }],
+    ["footage of the project", { clips: [{ assetId: ownAsset }] }],
+    ["free text", { query: "the ocean" }],
+    ["moment", { startUs: "0" }],
+    ["shorter hook", { hookEndUs: "0" }],
+    ["trust level", { trustLevel: "untrusted" }],
+    ["license", { license: "any" }],
+    ["relevance", { minScore: 0 }],
+    ["density outside the closed list", { density: "everything" }],
+    ["no source", { sources: [] }],
+  ] as const)
+    await t.test(name, () =>
+      assertInert({ name, call: insertBroll(change, ownAsset), code: "invalid_input" }),
+    );
+  await t.test("a part of the sources is not enough", async () => {
+    const w = world();
+    await assert.rejects(
+      w.guard.executeWithIdentity(execution, insertBroll({}, ownAsset)),
+      /invalid_input/,
+    );
+    assert.deepEqual(ports.footageSearches, []);
+  });
+});
+
 test("a run does not inherit the wider rights of its user (TM-028)", async (t) => {
   // The user may access both projects, so only the scope of the run can refuse these calls.
   const w = world();
@@ -852,6 +906,7 @@ test("the executor alone refuses a foreign asset before it reserves or queues", 
     ["music from a foreign asset", addMusic(foreignAsset, ownAsset)],
     ["ducking, one foreign source among allowed ones", mixAudio(ownAsset, foreignAsset)],
     ["chosen music, one foreign speech source", selectMusic({}, ownAsset, foreignAsset)],
+    ["B-roll, one foreign source", insertBroll({}, ownAsset, foreignAsset)],
     ["font role", fontRole(foreignFont)],
     ["remembered font", remember({ fonts: [{ role: "titles", fontId: foreignFont }] })],
     ["zoom with a foreign subject", zoom(ownClip, foreignAsset)],
@@ -921,6 +976,7 @@ test("malicious filenames and traversal in arguments are refused (TM-017, TM-018
       await assertInert({ name, call: mixAudio(ownAsset, value), code: "invalid_input" });
       await assertInert({ name, call: selectMusic({}, value), code: "invalid_input" });
       await assertInert({ name, call: selectMusic({ moods: [value] }), code: "invalid_input" });
+      await assertInert({ name, call: insertBroll({}, value), code: "invalid_input" });
       await assertInert({ name, call: fontRole(value), code: "invalid_input" });
       await assertInert({ name, call: zoom(ownClip, value), code: "invalid_input" });
       await assertInert({ name, call: zoom(value, null), code: "invalid_input" });

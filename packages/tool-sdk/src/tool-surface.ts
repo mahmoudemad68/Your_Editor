@@ -31,6 +31,8 @@ export interface ReviewedTool {
   /** True for a tool that chooses the music of its proposal from the shared library itself (US-414).
    * Only the music of such a tool may be an asset that is not one of the project. */
   readonly libraryMusic?: true;
+  /** The same for the B-roll of a proposal (US-413). */
+  readonly libraryBroll?: true;
 }
 const propose: readonly ToolPermission[] = ["project.read", "timeline.propose"];
 const media: Pick<ReviewedTool, "permissions" | "mutating" | "mode"> = {
@@ -237,6 +239,23 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    // US-413. The call names no footage, no text and no time: the tool takes the topics from the
+    // stored transcript and the footage from the licensed library.
+    "editing.insert-broll@1.0.0",
+    {
+      permissions: [...propose, "asset.read", "analysis.read"],
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/density": "literal",
+        "/sources/*/assetId": "asset",
+        "/sources/*/sourceSha256": "sha256",
+        "/sources/*/analysisSha256": "sha256",
+      },
+      libraryBroll: true,
+    },
+  ],
+  [
     "editing.mix-audio@2.0.0",
     {
       permissions: [...propose, "asset.read", "analysis.read"],
@@ -437,6 +456,9 @@ export const changesEveryPictureClip = (tool: RegisteredTool): boolean =>
 /** Whether the review says that the tool chooses library music. */
 export const choosesLibraryMusic = (tool: RegisteredTool): boolean =>
   REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.libraryMusic === true;
+/** Whether the review says that the tool chooses library B-roll. */
+export const choosesLibraryBroll = (tool: RegisteredTool): boolean =>
+  REVIEWED_TOOLS.get(`${tool.manifest.name}@${tool.manifest.version}`)?.libraryBroll === true;
 /** Project resources named by a schema-validated input, found by reviewed path. */
 export function argumentReferences(
   tool: RegisteredTool,

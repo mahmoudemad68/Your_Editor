@@ -36,7 +36,7 @@ const URL_PATTERNS = REFUSED_LICENSE_URLS.map(({ source }) => source);
 /** The rows a search may return. It stands in front of every ranking and every count, so a limit
  * never cuts away an asset that matches. A registered asset can predate a license rule, so the
  * rules of migration 0039 are applied here again. The domain has the last word on a license, for a
- * result and for the count alike: see licenseAllowed. Parameters $2 to $10. */
+ * result and for the count alike: see licenseAllowed. Parameters $2 to $11. */
 const MATCHES = `a.category = $2
   AND ($3::text IS NULL OR CASE $3::text
     WHEN 'landscape' THEN a.width > a.height
@@ -54,7 +54,12 @@ const MATCHES = `a.category = $2
     ELSE false
   END
   AND (a.license_url IS NULL OR lower(a.license_url COLLATE "C") !~ ALL ($9::text[]))
-  AND a.id <> ALL ($10::uuid[])`;
+  AND a.id <> ALL ($10::uuid[])
+  AND ($11::text[] IS NULL OR a.trust_level = ANY ($11))`;
+
+/** For an asset that no person looks at before it is in the video. An untrusted pack was reviewed by
+ * nobody, so its license is only a claim. */
+export const REVIEWED_TRUST_LEVELS: readonly AssetTrustLevel[] = ["first_party", "curated"];
 
 export interface LicenseRow {
   license_kind: LicenseKind;
@@ -69,6 +74,7 @@ interface HitRow extends LicenseRow {
   duration_us: string | null;
   width: number | null;
   height: number | null;
+  byte_size: string;
   bpm: number | null;
   trust_level: AssetTrustLevel;
 }
@@ -147,6 +153,7 @@ export class PostgresAssetSearch implements AssetSearch {
       NAME_PATTERNS,
       URL_PATTERNS,
       refused,
+      request.reviewedOnly ? REVIEWED_TRUST_LEVELS : null,
     ];
     for (;;) {
       signal.throwIfAborted();
@@ -154,7 +161,7 @@ export class PostgresAssetSearch implements AssetSearch {
       // docs/contracts/asset-registry.md measures. An asset without a picture vector gets none.
       const { rows } = await this.pool.query<HitRow>(
         `SELECT a.id::text AS id, a.category, a.duration_us::text AS duration_us, a.width, a.height,
-           a.bpm, a.license_kind, a.license_id, a.license_url, a.attribution, a.trust_level,
+           a.byte_size::text AS byte_size, a.bpm, a.license_kind, a.license_id, a.license_url, a.attribution, a.trust_level,
            1 - (t.embedding <=> q.text_embedding)
              + COALESCE(1 - (p.embedding <=> q.image_embedding), 0) AS score
          FROM asset_search_queries q
@@ -165,7 +172,7 @@ export class PostgresAssetSearch implements AssetSearch {
            AND p.model = q.image_model AND p.revision = q.image_revision
          WHERE q.id = $1
          ORDER BY score DESC, a.created_at, a.id
-         LIMIT $11`,
+         LIMIT $12`,
         [...values(), request.limit],
       );
       const now = rows.filter((row) => !licenseAllowed(row)).map((row) => row.id);
@@ -216,6 +223,7 @@ function hit(row: HitRow): AssetSearchHit {
     durationUs: row.duration_us === null ? null : BigInt(row.duration_us),
     width: row.width,
     height: row.height,
+    byteSize: BigInt(row.byte_size),
     bpm: row.bpm,
     license: row.license_kind === "spdx" ? (row.license_id as AssetSearchLicense) : "named",
     attributionRequired: requiresAttribution(claim(row)),

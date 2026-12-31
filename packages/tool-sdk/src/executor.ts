@@ -26,6 +26,7 @@ import type { CreativeMemoryReader } from "./memory-store.js";
 import {
   REVIEWED_TOOLS,
   argumentReferences,
+  choosesLibraryBroll,
   choosesLibraryMusic,
   requireReviewedTool,
 } from "./tool-surface.js";
@@ -40,10 +41,12 @@ export interface ToolCall {
   readonly input: unknown;
 }
 /** What an authority is asked about. A font is never the subject of a call, only named by one.
- * Library music is neither: only a tool that chooses it can propose it (US-414). */
+ * Library music and B-roll are neither: only a tool that chooses them can propose them (US-414,
+ * US-413). */
 export interface AuthorityRequest extends Pick<ToolCall, "callerId" | "projectId"> {
   readonly resource:
-    ToolCall["resource"] | { readonly kind: "font" | "library_music"; readonly id: string };
+    | ToolCall["resource"]
+    | { readonly kind: "font" | "library_music" | "library_broll"; readonly id: string };
 }
 export interface ToolAuthority {
   authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void>;
@@ -599,6 +602,15 @@ export async function validateCommands(
           "analysis.read",
         ]);
     }
+    if (command.type === "AddBroll")
+      for (const { id } of command.payload.sources)
+        await authority.authorize(
+          {
+            ...call,
+            resource: { kind: choosesLibraryBroll(tool) ? "library_broll" : "asset", id },
+          },
+          ["project.read", "asset.read"],
+        );
     if (command.type === "SetFontRole")
       await authorizeFont(authority, call, command.payload.fontId);
     if (command.type === "AddZoom") {
