@@ -82,13 +82,13 @@ A write locks the project, so two writers take turns. In the same transaction it
 
 `ToolExecutor` compares a call with the memory after the call passed every other check. A deviation is a warning. The call runs unchanged, and nothing is repaired without being said.
 
-| Tool                                                   | Compared field  | Tolerance |
-| ------------------------------------------------------ | --------------- | --------- |
-| `editing.add-caption`, `editing.update-caption-style`  | `captionStyle`  | None      |
-| `editing.set-font-role`                                | `fonts`         | None      |
-| `editing.reframe-video`                                | `aspectRatio`   | None      |
-| `editing.add-zoom`                                     | `zoomIntensity` | 0.05      |
-| `editing.add-music`, `editing.mix-audio` (music level) | `musicGainDb`   | 1 dB      |
+| Tool                                                                           | Compared field  | Tolerance |
+| ------------------------------------------------------------------------------ | --------------- | --------- |
+| `editing.add-caption`, `editing.update-caption-style`                          | `captionStyle`  | None      |
+| `editing.set-font-role`                                                        | `fonts`         | None      |
+| `editing.reframe-video`                                                        | `aspectRatio`   | None      |
+| `editing.add-zoom`                                                             | `zoomIntensity` | 0.05      |
+| `editing.add-music`, `editing.select-music`, `editing.mix-audio` (music level) | `musicGainDb`   | 1 dB      |
 
 The tolerances are a choice and were not measured with viewers. 0.05 is 5% of the frame size: 1.2 and 1.25 count as the same zoom, 1.2 and 1.3 do not. 1 dB is about the smallest change of level that most people notice. Colors, sizes, fonts and ratios are chosen from exact values, so any difference is one that somebody can see or that comes from another choice.
 
@@ -121,11 +121,11 @@ If the memory cannot be read, a call that states a style stops with `execution_f
 
 ## Short-form runs
 
-A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. Both are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform that the creator set for this one video, which is no statement about the style of the project. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
+A [short-form run](agent-planning.md#short-form-runs-us-308) uses the remembered caption look on the caption layout of the platform, and the remembered level for its music. With the optional capability `creative_memory` it also records two decisions after its edits and before the render: the aspect ratio and the caption look. A run that added [music](audio-mix.md#how-a-creator-gets-music) records its level as a third one. All are an `agent_decision`, so they fill empty fields and never replace a value. The ratio follows from the platform that the creator set for this one video, which is no statement about the style of the project. Each decision is a call of its own. When a write is refused, the worker logs it and the run continues.
 
 The video still follows the request. Only the memory keeps the older value, until a person changes it in the settings.
 
-The model reads the request without the memory, apart from the [warning](#deviations), and no run kind offers it the memory tool. Trusted code makes these two calls.
+The model reads the request without the memory, apart from the [warning](#deviations), and no run kind offers it the memory tool. Trusted code makes these calls.
 
 ## Limits
 

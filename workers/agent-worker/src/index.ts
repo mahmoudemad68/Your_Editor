@@ -5,7 +5,13 @@ import {
   plannerModel,
   readPlannerKey,
 } from "@editagent/agent-core";
-import { BullMqJobQueue, observePostgresPool, postgresAndRedisReady } from "@editagent/job-queue";
+import {
+  BullMqJobQueue,
+  observePostgresPool,
+  postgresAndRedisReady,
+  SchemaMissingError,
+  waitForSchema,
+} from "@editagent/job-queue";
 import {
   createServiceLogger,
   startHealthServer,
@@ -21,6 +27,7 @@ import {
   loadAgentWorkerConfig,
   loadTelemetryConfig,
 } from "./infrastructure/config.js";
+import { REQUIRED_SCHEMA } from "./infrastructure/required-schema.js";
 import { LedgerRenderPort } from "./render-port.js";
 import { QueueTimelineRenderPort } from "./render-queue-port.js";
 
@@ -53,9 +60,10 @@ export async function main(): Promise<void> {
     // still waits until BullMQ is connected. A cancellation has a limit of its own, in the render port.
     renders = new BullMqJobQueue(config.redisUrl, { commandTimeoutMs: 1000 }),
     stop = new AbortController();
+  let schemaReady = false;
   const health = startHealthServer(WORKER_HEALTH_PORT, {
     ready: async () => {
-      if (!(await postgresAndRedisReady(pool, config.redisUrl))) return false;
+      if (!schemaReady || !(await postgresAndRedisReady(pool, config.redisUrl))) return false;
       try {
         await pool.query("SELECT id FROM agent_runs LIMIT 0");
         return true;
@@ -68,8 +76,15 @@ export async function main(): Promise<void> {
     recordError("agent.consumer", { code: "agent_consumer_failed" });
     logger.error({ errorCode: "agent_consumer_failed" }, "agent.consumer.failed");
   };
-  const consuming = enabled
-    ? consumeControlledWorker(
+  const consuming = (async () => {
+    // Before either consumer, so nothing takes a run or cleans up a render on an older schema.
+    schemaReady = await waitForSchema(pool, REQUIRED_SCHEMA, stop.signal, {
+      onWaiting: (missing) =>
+        logger.warn({ errorCode: "schema_outdated", component: missing.join() }, "schema.waiting"),
+    });
+    if (!schemaReady) return;
+    if (enabled)
+      await consumeControlledWorker(
         {
           pool,
           queue,
@@ -80,8 +95,9 @@ export async function main(): Promise<void> {
         },
         stop.signal,
         onError,
-      )
-    : consumeAgentRuns(
+      );
+    else
+      await consumeAgentRuns(
         new PostgresAgentRuns(pool),
         queue,
         stop.signal,
@@ -89,6 +105,7 @@ export async function main(): Promise<void> {
         // It starts no render. It cancels those of runs that an earlier planner left behind.
         new LedgerRenderPort(pool, renders),
       );
+  })();
   let closing = false;
   const close = async () => {
     if (closing) return;
@@ -96,10 +113,19 @@ export async function main(): Promise<void> {
     stop.abort();
     health.close();
     await Promise.all([queue.close(true), renders.close(true)]);
-    await consuming;
+    await consuming.catch(() => undefined);
     await pool.end();
     await stopTelemetry();
   };
+  consuming.catch((error: unknown) => {
+    const outdated = error instanceof SchemaMissingError;
+    logger.error(
+      { errorCode: outdated ? "schema_outdated" : "agent_consumer_failed" },
+      outdated ? "schema.wait.expired" : "agent.consumer.failed",
+    );
+    process.exitCode = 1;
+    void close();
+  });
   process.once("SIGTERM", () => {
     void close();
   });

@@ -87,7 +87,7 @@ export interface ContextFacts {
       silence: { assetId: string; startUs: string; endUs: string }[];
     };
   };
-  truncation: { silence: { omitted: number } };
+  truncation: { silence: { omitted: number }; speech: { total: number } };
 }
 interface Span {
   readonly startUs: bigint;

@@ -220,6 +220,36 @@ test("historical versions and missing/failed analyzers never acquire invented me
     assert.equal(v.untrustedData.analysis[0].sections.transcript.reason, "unsupported");
   }
 });
+test("US-414: music of the asset registry needs no analysis, and every other source still does", async () => {
+  const f = contextFixture(1),
+    music = id(60),
+    timeline = structuredClone(f.snapshot.timeline);
+  timeline.sources = [...timeline.sources, { id: music, kind: "audio", durationUs: "16000000" }];
+  const sourceSha256 = contentHash(timeline),
+    request = { ...f.request, expectedSourceSha256: sourceSha256 };
+  const build = (library?: readonly string[]) => {
+    const snapshot = { ...f.snapshot, timeline, sourceSha256, ...(library ? { library } : {}) };
+    return buildAgentContext(
+      { withSnapshot: async (_r, read) => read(snapshot) },
+      packagedPrompts(),
+      request,
+    );
+  };
+  const context = await build([music]);
+  assert.ok(context.ok);
+  if (context.ok)
+    assert.deepEqual(
+      JSON.parse(context.serialized).untrustedData.analysis.map(
+        (a: { assetId: string }) => a.assetId,
+      ),
+      [id(5)],
+    );
+  // A source that is in neither list, an ID outside the timeline, and one ID in both lists.
+  for (const library of [undefined, [id(61)], [music, music], [id(5)]]) {
+    const refused = await build(library);
+    assert.equal(!refused.ok && refused.error, "invalid_analysis");
+  }
+});
 test("stale source, foreign asset, malformed or oversized analysis and unknown failures are typed", async () => {
   const cases: [(f: ReturnType<typeof contextFixture>) => void, string][] = [
     [
@@ -398,6 +428,7 @@ test("the agent gets only the fonts that a person selected", async () => {
             content_sha256: "a".repeat(64),
             document: f.document,
           }));
+        if (sql.includes("FROM project_asset_credits")) return [];
         if (sql.includes("FROM project_creative_memory")) {
           assert.deepEqual(values, [request.projectId]);
           return [];
@@ -614,6 +645,8 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
   assert.notEqual(context.sha256, plain.sha256);
   assert.notEqual(context.summary.inputSha256, plain.summary.inputSha256);
   assert.deepEqual([hasTarget(plain), hasTarget(context, bound)], [true, true]);
+  const musical = boundTarget({ ...target, musicMood: "calm" }, platformPresets);
+  assert.ok(hasTarget(await build({ ...f.request, target: musical }), musical));
   const raised = platformPresets.map((p) =>
     p.id === "tiktok" ? { ...p, maxDurationUs: "90000000" } : p,
   );
@@ -622,6 +655,7 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
     [context, undefined],
     [context, boundTarget({ ...target, durationUs: "61000000" }, platformPresets)],
     [context, boundTarget({ ...target, platform: "shorts" }, platformPresets)],
+    [context, boundTarget({ ...target, musicMood: "calm" }, platformPresets)],
     // The same target, measured against another version of its preset.
     [context, boundTarget(target, raised)],
     [context, boundTarget(target, [])],
@@ -631,6 +665,7 @@ test("QA-PRELLM-R3-2: the frozen context binds the target and the preset, and is
     { ...bound, presetSha256: "x" },
     { ...bound, durationUs: "45500000" },
     { ...bound, note: "text" },
+    { ...bound, musicMood: "loud" },
     undefined,
     null,
   ])

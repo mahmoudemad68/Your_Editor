@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
+import type { RunMusicMood } from "@editagent/schemas";
 import type { AgentRunTarget } from "../../agent-run-contract";
 import {
   PLATFORM_PRESETS,
@@ -56,12 +57,23 @@ export interface TargetDraft {
   readonly seconds: string;
 }
 const EMPTY: TargetDraft = { platform: "", seconds: "" };
+/** `always` is a request that has to be for a short-form video. `music` offers background music, where
+ * the run behind the form can add some. */
+interface TargetOptions {
+  readonly always?: boolean;
+  readonly music?: boolean;
+}
 
-/** The state of the two fields. `read` runs when the form is sent: it shows every problem, moves the
+/** The state of the fields. `read` runs when the form is sent: it shows every problem, moves the
  * focus to the first one and then returns null. It returns no target only after the explicit choice of
  * a video that is not short-form, which a request that is `always` short-form does not offer. */
-export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
+export function useTargetFields(
+  initial: TargetDraft = EMPTY,
+  { always = false, music = false }: TargetOptions = {},
+) {
   const [draft, setDraft] = useState(initial);
+  // Off until somebody chooses a mood.
+  const [mood, setMood] = useState<RunMusicMood | "">("");
   // A problem shows when the form is sent and goes when its field changes. It is not shown when a field
   // is left: the text would move the button away from under the click that left the field.
   const [shown, setShown] = useState({ platform: false, seconds: false });
@@ -71,6 +83,9 @@ export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
   return {
     draft,
     always,
+    music,
+    mood,
+    setMood,
     platformField,
     secondsField,
     problems: {
@@ -97,6 +112,7 @@ export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
             target: {
               platform: draft.platform,
               durationUs: `${readSeconds(draft.seconds)}000000`,
+              ...(mood ? { musicMood: mood } : {}),
             },
           };
     },
@@ -104,7 +120,7 @@ export function useTargetFields(initial: TargetDraft = EMPTY, always = false) {
 }
 export type TargetFieldsState = ReturnType<typeof useTargetFields>;
 
-/** The platform and the length of the finished video, as fields of a run request. The form around them
+/** The platform, the length and the music of the finished video, as fields of a run request. The form around them
  * needs `noValidate`: the messages are the ones here, in the language of the page. */
 export function TargetFields({ state }: { state: TargetFieldsState }) {
   const { language, liveRuns } = useMessages();
@@ -169,6 +185,21 @@ export function TargetFields({ state }: { state: TargetFieldsState }) {
             onChange={(event) => state.setSeconds(event.target.value)}
           />
         )}
+        {state.music && draft.platform !== NOT_SHORT_FORM ? (
+          <Select
+            label={copy.music}
+            helper={copy.musicHelp}
+            value={state.mood}
+            onChange={(event) => state.setMood(event.target.value as RunMusicMood | "")}
+          >
+            <option value="">{copy.noMusic}</option>
+            {Object.entries(copy.moods).map(([mood, name]) => (
+              <option key={mood} value={mood}>
+                {name}
+              </option>
+            ))}
+          </Select>
+        ) : null}
       </div>
       <p id={helpId} className="ui-caption text-text-secondary">
         {copy.help}

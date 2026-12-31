@@ -5,6 +5,7 @@
 import { type Instant } from "../../kernel/clock.js";
 import { DomainError } from "../../kernel/error.js";
 import { type AssetId, assetId } from "../../kernel/id.js";
+import { MUSIC_LOOP_LIMITS, type MusicLoop } from "../../kernel/music-loop.js";
 import {
   type AssetLicense,
   assetLicense,
@@ -57,6 +58,8 @@ export interface AssetSource {
 export interface MusicTraits {
   readonly bpm: number;
   readonly moods: readonly string[];
+  /** A track without it plays once and is never repeated. */
+  readonly loop?: MusicLoop;
 }
 
 /** What a pack declares about an asset. The trust level comes from whoever runs the import. */
@@ -189,6 +192,9 @@ export class Asset {
       throw new DomainError(`The byte size is not allowed for the category ${category}.`);
     this.byteSize = value.byteSize;
     this.technical = assetTechnical(category, value.technical);
+    const loop = this.details.music?.loop;
+    if (loop && loop.endUs + MUSIC_LOOP_LIMITS.tailUs > (this.technical.durationUs ?? 0n))
+      throw new DomainError("The music must go on for a moment behind the end of its loop.");
     if (!/^[a-z0-9-]{1,80}$/.test(value.validator))
       throw new DomainError("An asset requires the validator that accepted it.");
     this.validator = value.validator;
@@ -267,7 +273,17 @@ function musicTraits(value: MusicTraits): MusicTraits {
     throw new DomainError("The tempo of music must be 20 to 300 whole beats per minute.");
   const moods = slugs(value.moods, 5, "Music moods");
   if (moods.length === 0) throw new DomainError("Music requires at least one mood.");
-  return Object.freeze({ bpm: value.bpm, moods });
+  return Object.freeze({
+    bpm: value.bpm,
+    moods,
+    ...(value.loop ? { loop: musicLoop(value.loop) } : {}),
+  });
+}
+
+function musicLoop({ startUs, endUs }: MusicLoop): MusicLoop {
+  if (startUs < 0n || endUs - startUs < MUSIC_LOOP_LIMITS.minUs)
+    throw new DomainError("The loop of a track must be a range of at least two seconds.");
+  return Object.freeze({ startUs, endUs });
 }
 
 function assetTechnical(category: AssetCategory, value: AssetTechnical): AssetTechnical {

@@ -8,6 +8,7 @@ import {
   runNextJob,
   observePostgresPool,
   postgresAndRedisReady,
+  waitForSchema,
 } from "@editagent/job-queue";
 import {
   createServiceLogger,
@@ -33,6 +34,8 @@ import { PostgresRenderAssetResolver } from "./infrastructure/asset-resolver.js"
 import { createEditingRuntime } from "./infrastructure/editing-runtime.js";
 import { toolQueueName } from "@editagent/tool-sdk";
 import { PostgresRenderValidation } from "./infrastructure/render-validation.js";
+/** The newest part of the schema that a render reads (migration 0044). */
+const REQUIRED_SCHEMA = ["project_asset_credits.asset_id"];
 export async function main() {
   const config = loadRenderWorkerConfig();
   await startTelemetry(loadTelemetryConfig());
@@ -52,9 +55,11 @@ export async function main() {
   });
   const s3 = createStorage(config),
     shutdown = new AbortController();
+  let schemaReady = false;
   const ready = createRenderReadiness(
     [
       executorReady,
+      async () => schemaReady,
       () => postgresAndRedisReady(pool, config.redisUrl),
       () => storageReady(s3, config.objectStorage.bucket),
     ],
@@ -89,6 +94,10 @@ export async function main() {
     newAttemptId: () => createUuidV7(Date.now(), randomBytes(10)),
   };
   const loop = (async () => {
+    schemaReady = await waitForSchema(pool, REQUIRED_SCHEMA, shutdown.signal, {
+      onWaiting: (missing) =>
+        logger.warn({ errorCode: "schema_outdated", component: missing.join() }, "schema.waiting"),
+    });
     let toolsTurn = false;
     let recoveryAt = 0;
     while (!shutdown.signal.aborted) {
@@ -129,12 +138,17 @@ export async function main() {
     stopping = true;
     shutdown.abort();
     health.close();
-    await loop;
+    await loop.catch(() => undefined);
     await queue.close(true);
     s3.destroy();
     await pool.end();
     await stopTelemetry();
   };
+  loop.catch(() => {
+    logger.error({ errorCode: "schema_outdated" }, "schema.wait.expired");
+    process.exitCode = 1;
+    void stop();
+  });
   process.once("SIGTERM", () => void stop());
   process.once("SIGINT", () => void stop());
   logger.info({ queue: config.renderQueue }, "service.started");

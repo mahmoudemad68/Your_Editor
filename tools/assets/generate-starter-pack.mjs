@@ -13,7 +13,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { BROLL, ICONS, MUSIC, SOUND_EFFECTS } from "./starter-pack.mjs";
-import { musicBed, SAMPLE_RATE, soundEffect } from "./synth.mjs";
+import { bedLoop, musicBed, SAMPLE_RATE, soundEffect } from "./synth.mjs";
 
 const RIGHTS = {
   license: {
@@ -88,7 +88,7 @@ export function generateStarterPack(
         name,
         description: `Synthetic instrumental loop at ${bpm} BPM.`,
         tags: ["instrumental", "loop", bed.drums ? "drums" : "no-drums"],
-        music: { bpm, moods },
+        music: { bpm, moods, loop: bedLoop({ bpm, ...bed }) },
       },
       (output) => encodeAudio(musicBed({ bpm, seed: 1000 + index, ...bed }), output),
     );

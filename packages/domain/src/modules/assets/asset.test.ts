@@ -325,6 +325,23 @@ describe("Asset", () => {
     refuse({ ...clip, music: music.music });
   });
 
+  it("repeats music only inside a loop that the music goes on behind", () => {
+    const end = music.technical.durationUs!,
+      loop = (startUs: bigint, endUs: bigint) => ({
+        music: { ...music.music!, loop: { startUs, endUs } },
+      });
+    expect(Asset.restore(music).details.music?.loop).toBeUndefined();
+    const longest = { ...music, ...loop(0n, end - 250_000n) };
+    expect(Asset.restore(longest).details.music?.loop).toEqual({
+      startUs: 0n,
+      endUs: end - 250_000n,
+    });
+    refuse(loop(0n, end - 249_999n), /behind/);
+    refuse(loop(-1n, 5_000_000n), /loop/);
+    refuse(loop(1n, 2_000_000n), /loop/);
+    refuse(loop(9_000_000n, 5_000_000n), /loop/);
+  });
+
   it("refuses categories that have no validator", () => {
     for (const category of ASSET_CATEGORIES.filter((c) => maxAssetBytes(c) === 0))
       refuse({ category, music: null }, /byte size/);

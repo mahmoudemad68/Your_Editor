@@ -44,6 +44,16 @@
               "minItems": 1,
               "maxItems": 5,
               "items": { "type": "string" }
+            },
+            "loop": {
+              "description": "The part that can repeat, in microseconds. Without it the track plays once.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["startUs", "endUs"],
+              "properties": {
+                "startUs": { "type": "integer", "minimum": 0, "maximum": 3600000000 },
+                "endUs": { "type": "integer", "minimum": 1, "maximum": 3600000000 }
+              }
             }
           }
         },

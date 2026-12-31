@@ -34,6 +34,7 @@ const STATED: ReadonlyMap<string, (input: unknown) => CreativeMemoryChange> = ne
   ["editing.add-caption", caption],
   ["editing.update-caption-style", caption],
   ["editing.add-music", music],
+  ["editing.select-music", music],
   ["editing.mix-audio", music],
   ["editing.add-zoom", (input) => ({ zoomIntensity: (input as { intensity: number }).intensity })],
   [

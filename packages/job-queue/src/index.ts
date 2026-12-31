@@ -47,6 +47,11 @@ export {
   observePostgresPool,
   postgresAndRedisReady,
 } from "./infrastructure/readiness.js";
+export {
+  SchemaMissingError,
+  missingColumns,
+  waitForSchema,
+} from "./infrastructure/schema-readiness.js";
 
 export {
   RedisJobEventPublisher,

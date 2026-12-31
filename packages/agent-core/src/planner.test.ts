@@ -41,6 +41,7 @@ import {
   loopPermitProfile,
 } from "./qualification.js";
 import { revisionConfiguration } from "./revision.js";
+import { withRunTarget } from "./run-target.js";
 import { targetedConfiguration } from "./short-form.js";
 
 const settings = parsePlannerSettings("test", { EDITAGENT_PLANNER_PROVIDER: "anthropic" })!,
@@ -419,6 +420,26 @@ test("both kinds of run say that a configured planner has them, with its limits"
     // The largest request of such a run fits the window of the profile.
     assert.ok(estimateRequest(request()) + c.limits.maxOutputTokens < 262_144);
   }
+});
+
+test("a configured planner gets music from the mood of the creator, and from nothing else", () => {
+  const { limits } = configuredPlanner(settings),
+    plain = { platform: "tiktok", durationUs: "45000000" } as const,
+    musical = { ...plain, musicMood: "calm" } as const,
+    silent = targetedConfiguration(plain, limits),
+    heard = targetedConfiguration(musical, limits);
+  assert.equal(silent.requiredCapabilities.includes("music"), false);
+  assert.deepEqual(heard, {
+    ...silent,
+    requiredCapabilities: [...silent.requiredCapabilities, "music"],
+    shortForm: { audience: "", target: musical },
+  });
+  // The worker binds a stored session to the target of its run again, and refuses one that differs.
+  for (const [config, target] of [
+    [silent, plain],
+    [heard, musical],
+  ] as const)
+    assert.deepEqual(withRunTarget(config, target), config);
 });
 
 /** https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules */

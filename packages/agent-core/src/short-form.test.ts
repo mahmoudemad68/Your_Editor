@@ -12,6 +12,7 @@ import {
   proposeRangeRemoval,
   safeCaptionZone,
   type CreativeMemoryChange,
+  type MusicTrack,
 } from "@editagent/domain";
 import {
   AgentExportSchema,
@@ -48,6 +49,7 @@ import {
   withInjection,
   world,
   type Line,
+  type Options,
   type World,
 } from "./fixtures/loop-world.test.js";
 import {
@@ -555,14 +557,14 @@ test("a short-form run holds four tools and no other configuration gains them", 
   const capabilities: Record<Capability, true> = {
     ...{ trim: true, split: true, render: true, captions: true, remove_silences: true },
     ...{ remove_ranges: true, highlights: true, reframe: true, timed_captions: true },
-    ...{ caption_style: true, audio_mix: true },
+    ...{ caption_style: true, audio_mix: true, music: true },
     creative_memory: true,
   };
   const { creator } = shortFormConfiguration;
   const every = Object.keys(capabilities).flatMap((c) =>
     grant({ creator, requiredCapabilities: [c as "render"] }).tools.map((t) => t.name),
   );
-  assert.equal(every.length, 9);
+  assert.equal(every.length, 10);
   for (const tool of [
     "editing.add-zoom@1.0.0",
     "editing.set-font-role@1.0.0",
@@ -586,6 +588,166 @@ test("a short-form run holds four tools and no other configuration gains them", 
       LoopConfigurationSchema.safeParse({ ...shortFormConfiguration, ...change }).success,
       false,
     );
+});
+
+const MUSIC: MusicTrack = {
+  assetId: id(90),
+  durationUs: 24_000_000n,
+  bpm: 120,
+  moods: ["calm"],
+  loop: { startUs: 0n, endUs: 16_000_000n },
+};
+const musical = { musicMood: "calm" } as const,
+  heard = { speech: true, tracks: [MUSIC] } as const,
+  musicOf = (w: World) => w.timeline().audioMixV1?.music ?? null;
+
+test("QA-414-1: a run whose creator asked for music lays a bed under the finished edit", async () => {
+  const w = shortForm(musical, heard);
+  await w.start();
+  assert.deepEqual(w.outcome(), completed);
+  assert.deepEqual(
+    w.receipts.map((r) => r.tool),
+    [
+      "editing.select-highlights",
+      "editing.reframe-video",
+      "editing.add-caption",
+      "editing.select-music",
+    ],
+  );
+  assert.deepEqual(plan(w).steps.at(-1), {
+    id: "music",
+    tool: "editing.select-music",
+    version: "1.0.0",
+  });
+  // Only the loudness and the cleanup are missing.
+  assert.deepEqual(skips(w), unavailable);
+  const receipt = w.receipts.at(-1)!,
+    evidence = {
+      assetId: w.document.mediaAssetId,
+      sourceSha256: w.document.source.sha256,
+      analysisSha256: contentHash(w.document),
+    };
+  assert.deepEqual(receipt.input, {
+    moods: ["calm"],
+    minBpm: 20,
+    maxBpm: 300,
+    voiceGainDb: 0,
+    musicGainDb: -12,
+    separationDb: 18,
+    attackUs: "200000",
+    releaseUs: "500000",
+    speech: [evidence],
+  });
+  const music = musicOf(w)!,
+    bed = w.timeline().tracks.find((t) => t.id === music.trackId)!.clips,
+    last = bed.at(-1)!;
+  assert.equal(bed[0]!.sourceId, MUSIC.assetId);
+  // As long as the edit, not as the source.
+  assert.equal(
+    last.timelineStartUs + last.outPoint - last.inPoint,
+    w.timeline().composition.durationUs,
+  );
+  assert.equal(music.ducking!.speech[0]!.assetId, evidence.assetId);
+  // The mood is an input of the run. No request to the model asks for it, and none could change it.
+  assert.ok(!w.requests.some((r) => /music|calm/i.test(JSON.stringify(r.messages))));
+  // The ledger can be exported and replayed.
+  const page = exportOf(w),
+    valid = AgentExportSchema.safeParse(page);
+  assert.ok(valid.success, JSON.stringify(valid.error?.issues));
+  const replayed = replayAgentCommands(w.snapshot, [page], transcriptOf(w));
+  assert.equal(contentHash(replayed.toSnapshot()), contentHash(w.timeline().toSnapshot()));
+});
+
+test("QA-414-1: music is off by default, and then nothing of the run changes", async () => {
+  const w = shortForm({}, heard);
+  await w.start();
+  assert.deepEqual(w.outcome(), completed);
+  assert.equal(musicOf(w), null);
+  assert.ok(!JSON.stringify(plan(w)).includes("music"));
+  // The stored configuration and the frozen context are the ones from before the field existed.
+  assert.ok(!JSON.stringify(w.saved).includes("musicMood"));
+});
+
+test("QA-414-1: a video that cannot get music is finished without it and says why", async (t) => {
+  for (const [name, options, change, reason] of [
+    ["no reviewed track fits", { speech: true }, {}, "tool_rejected"],
+    [
+      "the only track is too short and has no loop",
+      { speech: true, tracks: [{ ...MUSIC, loop: undefined }] },
+      {},
+      "tool_rejected",
+    ],
+    ["a tool that refuses", { ...heard, toolFails: "editing.select-music" }, {}, "tool_rejected"],
+    // The speech would get no ducking.
+    ["no speech evidence", { tracks: [MUSIC] }, {}, "evidence_unavailable"],
+  ] as const)
+    await t.test(name, async () => {
+      const w = shortForm({ ...musical, ...change }, options as unknown as Options);
+      await w.start();
+      assert.deepEqual(w.outcome(), completed);
+      assert.equal(musicOf(w), null);
+      assert.equal(w.timeline().captionsV1.length, 1);
+      assert.deepEqual(
+        skips(w).filter((s) => s.stage === "music"),
+        [{ stage: "music", reason }],
+      );
+      assert.deepEqual(w.saved.skipped, skips(w));
+    });
+});
+
+test("QA-414-1: a restarted run adds its music once, and another mood is another run", async () => {
+  const first = shortForm(musical, heard);
+  await first.start();
+  const progress = (count: number) => ({
+      timeline: first.receipts
+        .slice(0, count)
+        .flatMap((r) => r.commands)
+        .reduce((t, c) => applyCommand(t, c).timeline, Timeline.restore(first.snapshot)),
+      checkpoint: count,
+      attempts: count,
+      steps: first.receipts
+        .slice(0, count)
+        .map((r) => ({ tool: r.tool, outcome: "succeeded" as const })),
+    }),
+    resume = async (count: number, change: Change = musical, tracks = [MUSIC]) => {
+      const w = shortForm(
+        change,
+        { speech: true, tracks },
+        { ...first.saved, state: "Executing", progress: progress(count) },
+      );
+      await w.start();
+      return w;
+    };
+  const before = await resume(3);
+  assert.deepEqual(before.outcome(), completed);
+  assert.deepEqual(before.receipts.at(-1)!.input, first.receipts.at(-1)!.input);
+  assert.ok(musicOf(before));
+  const after = await resume(4);
+  assert.deepEqual([after.outcome(), after.receipts.length], [completed, 0]);
+  for (const change of [{}, { musicMood: "epic" }] as const) {
+    const w = await resume(3, change);
+    assert.deepEqual(w.outcome(), { state: "Failed", planningStop: "PLAN_INVALID" });
+    assert.equal(w.receipts.length, 0);
+  }
+});
+
+test("QA-414-1: music takes the remembered level and is remembered like the captions", async () => {
+  const memory = new StyleMemory();
+  const first = shortForm({ ...musical, config: remembering }, { ...heard, memory });
+  await first.start();
+  assert.deepEqual(first.outcome(), completed);
+  assert.equal((await memory.read(project))!.memory.musicGainDb, -12);
+  await memory.settings(project, owner, { musicGainDb: -20 });
+  const second = shortForm({ ...musical, config: remembering }, { ...heard, memory });
+  await second.start();
+  assert.equal(musicOf(second)!.gainDb, -20);
+  assert.deepEqual(second.deviations, []);
+  assert.equal((await memory.read(project))!.memory.musicGainDb, -20);
+  // A run without music has no opinion about its level.
+  const other = new StyleMemory(),
+    silent = shortForm({ config: remembering }, { ...heard, memory: other });
+  await silent.start();
+  assert.equal((await other.read(project))!.memory.musicGainDb, undefined);
 });
 
 /** The export page that the ledger would return for this run. */
@@ -887,7 +1049,7 @@ test("cleanup stops at the shortest result that the plan allows", () => {
       analysis: [],
       selection: { transcript: [], silence: [] },
     },
-    truncation: { silence: { omitted: 0 } },
+    truncation: { silence: { omitted: 0 }, speech: { total: 0 } },
   };
   const ask = (targetUs: bigint) =>
     proposeCleanup(timeline, { assetId: clip.sourceId!, words, facts, targetUs, captions: null });

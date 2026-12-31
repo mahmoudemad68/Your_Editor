@@ -1214,7 +1214,7 @@ test(
                 );
               },
             );
-            const highlightFixture = async (hesitant = false) => {
+            const highlightFixture = async (hesitant = false, heard = false) => {
               const f = await fixture(highlightTranscript(hesitant).durationUs),
                 asset = f.snapshot.sources[0]!.id,
                 sha = "a".repeat(64);
@@ -1225,7 +1225,12 @@ test(
               );
               await pool.query(
                 "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
-                [asset, f.project, sha, JSON.stringify(highlightAnalysis(asset, sha, hesitant))],
+                [
+                  asset,
+                  f.project,
+                  sha,
+                  JSON.stringify(highlightAnalysis(asset, sha, hesitant, heard)),
+                ],
               );
               return f;
             };
@@ -1233,7 +1238,8 @@ test(
              * sources, executor and queue consumer. Only the model and the renderer are passed in. */
             const runThroughWorker = async (
               f: Awaited<ReturnType<typeof fixture>>,
-              start: LoopConfiguration | ((model: LanguageModel) => Promise<AgentRunView>),
+              start:
+                LoopConfiguration | ((model: LanguageModel) => Promise<Pick<AgentRunView, "id">>),
               reading?: ShortFormReading | RevisionReading,
             ) => {
               const { model, requests } = highlightModel(f.snapshot, reading),
@@ -1603,6 +1609,209 @@ test(
                   assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
                 },
               );
+            await loopTest.test(
+              "QA-414-1 a creator asks for music in the run request, and the real agent-worker saves the bed and its credit",
+              async () => {
+                const track = {
+                  id: newAgentId(),
+                  name: "Paper Kite",
+                  license_id: "CC-BY-4.0",
+                  attribution: "Paper Kite by Ada Example, CC BY 4.0",
+                  content_sha256: contentHash(newAgentId()),
+                };
+                await pool.query(
+                  `INSERT INTO assets(id,category,name,tags,bpm,moods,license_kind,license_id,license_url,attribution,
+                     source_name,source_url,trust_level,content_sha256,storage_key,mime_type,byte_size,duration_us,
+                     loop_start_us,loop_end_us,audio_codec,sample_rate,audio_channels,validator,created_at)
+                   VALUES($1,'music',$2,'{}',100,'{dreamy}','spdx',$3,'https://creativecommons.org/licenses/by/4.0/',$4,
+                     'Example Library','https://example.com/paper-kite','curated',$5,'assets/sha256/'||$5||'.m4a',
+                     'audio/mp4',1000,24000000,0,19200000,'aac',48000,2,'test',0)`,
+                  Object.values(track),
+                );
+                const config = shortFormConfiguration("Make a video about pricing", null),
+                  body = (f: Awaited<ReturnType<typeof fixture>>, more: object = {}) => ({
+                    idempotencyKey: newAgentId(),
+                    timelineId: f.id,
+                    stateSha256: f.hash,
+                    targetPlatform: "reels",
+                    targetDurationUs: "30000000",
+                    ...more,
+                  }),
+                  /** The request over HTTP, then the shipped worker with the recorded replies. */
+                  finish = (f: Awaited<ReturnType<typeof fixture>>, asked: object) =>
+                    runThroughWorker(
+                      f,
+                      async (model) => {
+                        const response = await post(`/${f.project}/agent-runs`, asked);
+                        assert.equal(response.status, 201);
+                        const run = AgentRunSchema.parse(await response.json());
+                        await runs.enableControlledReplay(
+                          owner,
+                          f.project,
+                          run.id,
+                          config,
+                          contentHash(model.capabilities),
+                        );
+                        return run;
+                      },
+                      reel,
+                    ),
+                  stepsOf = async (id: string) =>
+                    (
+                      await pool.query<{
+                        tool_name: string;
+                        tool_version: string;
+                        outcome: string;
+                        commands: { type: string; schemaVersion: number }[] | null;
+                      }>(
+                        "SELECT tool_name,tool_version,outcome,commands FROM agent_steps WHERE run_id=$1 ORDER BY ordinal",
+                        [id],
+                      )
+                    ).rows,
+                  creditsOf = async (f: Awaited<ReturnType<typeof fixture>>) =>
+                    (
+                      await pool.query(
+                        "SELECT asset_id AS id,name,license_id,attribution,content_sha256 FROM project_asset_credits WHERE project_id=$1",
+                        [f.project],
+                      )
+                    ).rows,
+                  configurationOf = async (id: string) =>
+                    (
+                      await pool.query<{ configuration: LoopConfiguration }>(
+                        "SELECT configuration FROM agent_loop_sessions WHERE run_id=$1",
+                        [id],
+                      )
+                    ).rows[0]!.configuration;
+
+                const f = await highlightFixture(false, true),
+                  asked = body(f, { targetMusicMood: "dreamy" }),
+                  { id, result, renders } = await finish(f, asked);
+                assert.deepEqual(
+                  [result.state, result.stopReason, result.checkpoint, renders],
+                  ["Completed", null, 4, 1],
+                );
+                // The choice is part of the stored request: the same key cannot ask for something else.
+                for (const [other, status] of [
+                  [asked, 201],
+                  [{ ...asked, targetMusicMood: "calm" }, 409],
+                  [{ ...asked, targetMusicMood: undefined }, 409],
+                  [body(f, { targetMusicMood: "polka" }), 400],
+                  [body(f, { targetMusicMood: "Paper Kite" }), 400],
+                  [body(f, { targetMusicMood: "calm", targetPlatform: undefined }), 400],
+                ] as const)
+                  assert.equal((await post(`/${f.project}/agent-runs`, other)).status, status);
+                for (const change of ["'calm'", "NULL"])
+                  await assert.rejects(
+                    pool.query(`UPDATE agent_runs SET target_music_mood=${change} WHERE id=$1`, [
+                      id,
+                    ]),
+                    /Agent run target is immutable/,
+                  );
+                const stored = await configurationOf(id);
+                assert(stored.schemaVersion === "1.3.0");
+                assert.deepEqual(stored.shortForm.target, {
+                  platform: "reels",
+                  durationUs: "30000000",
+                  musicMood: "dreamy",
+                });
+                assert.deepEqual(stored.requiredCapabilities, [
+                  ...config.requiredCapabilities,
+                  "music",
+                ]);
+
+                // The exact tool ran last, once, and proposed one command.
+                const steps = await stepsOf(id),
+                  last = steps.at(-1)!;
+                assert.deepEqual(
+                  steps.map((s) => `${s.tool_name}@${s.tool_version} ${s.outcome}`),
+                  [
+                    "editing.select-highlights@1.0.0 succeeded",
+                    "editing.reframe-video@1.0.0 succeeded",
+                    "editing.add-caption@1.0.0 succeeded",
+                    "editing.select-music@1.0.0 succeeded",
+                  ],
+                );
+                assert.deepEqual(
+                  last.commands!.map((c) => [c.type, c.schemaVersion]),
+                  [["AddMusic", 5]],
+                );
+
+                // The saved bed covers the video, is ducked under the speech and has its credit row.
+                const { snapshot, state_sha256 } = await storedTimeline(f),
+                  mix = snapshot.audioMixV1!,
+                  bed = snapshot.tracks.find((t) => t.id === mix.music!.trackId)!.clips,
+                  end = (clip: (typeof bed)[number]) =>
+                    BigInt(clip.timelineStartUs) + BigInt(clip.outPoint) - BigInt(clip.inPoint);
+                assert.ok(bed.length > 1 && bed.every((clip) => clip.sourceId === track.id));
+                assert.equal(bed[0]!.timelineStartUs, "0");
+                for (const [n, clip] of bed.slice(1).entries())
+                  assert.equal(end(bed[n]!), BigInt(clip.timelineStartUs));
+                assert.equal(String(end(bed.at(-1)!)), snapshot.composition.durationUs);
+                assert.deepEqual(await creditsOf(f), [track]);
+
+                // The run can be replayed from its export, and no text of the asset pack is in it.
+                const page = await runs.export(owner, f.project, id, undefined, 100);
+                assert(AgentExportSchema.safeParse(page).success);
+                for (const text of [track.name, track.attribution, "Example Library"])
+                  assert.ok(!JSON.stringify(page).includes(text));
+                const document = contentHash(
+                    (
+                      await pool.query("SELECT document FROM media_analyses WHERE project_id=$1", [
+                        f.project,
+                      ])
+                    ).rows[0]!.document,
+                  ),
+                  { segments, durationUs } = highlightTranscript(),
+                  replayed = replayAgentCommands(f.snapshot, [page], (pin) =>
+                    pin.documentSha256 === document
+                      ? {
+                          version: "1.2.0",
+                          durationUs,
+                          words: segments
+                            .flatMap((s) => s.words)
+                            .map((w) => ({ ...w, confidence: null })),
+                        }
+                      : undefined,
+                  );
+                assert.equal(contentHash(replayed.toSnapshot()), state_sha256);
+                const bus = new CommandBus(Timeline.restore(f.snapshot));
+                for (const { commands } of steps)
+                  for (const command of commands!) bus.apply(parseCommand(command));
+                assert.equal(contentHash(bus.timeline.toSnapshot()), state_sha256);
+                while (bus.canUndo) bus.undo();
+                assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
+
+                // Off by default: the same request without a mood gets no tool, no bed and no credit.
+                const plain = await highlightFixture(false, true),
+                  silent = await finish(plain, body(plain));
+                assert.equal(silent.result.state, "Completed");
+                assert.deepEqual((await configurationOf(silent.id)).requiredCapabilities, [
+                  ...config.requiredCapabilities,
+                ]);
+                assert.ok(!(await stepsOf(silent.id)).some((s) => /music/.test(s.tool_name)));
+                assert.equal((await storedTimeline(plain)).snapshot.audioMixV1, undefined);
+                assert.deepEqual(await creditsOf(plain), []);
+
+                // No track of this mood, or no speech evidence to duck under: the video is finished
+                // without music, and the run view says so.
+                for (const [heard, musicMood, reason] of [
+                  [true, "tense", "tool_rejected"],
+                  [false, "dreamy", "evidence_unavailable"],
+                ] as const) {
+                  const without = await highlightFixture(false, heard),
+                    run = await finish(without, body(without, { targetMusicMood: musicMood }));
+                  assert.deepEqual([run.result.state, run.renders], ["Completed", 1]);
+                  assert.deepEqual(
+                    (await planningOf(without, run.id)).skippedStages!.filter(
+                      (s) => s.stage === "music",
+                    ),
+                    [{ stage: "music", reason }],
+                  );
+                  assert.equal((await storedTimeline(without)).snapshot.audioMixV1, undefined);
+                  assert.deepEqual(await creditsOf(without), []);
+                }
+              },
+            );
             /** A worker for short-form runs that this test drives itself. */
             const shortFormWorker = async (
               f: Awaited<ReturnType<typeof fixture>>,

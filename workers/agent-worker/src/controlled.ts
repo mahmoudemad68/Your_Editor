@@ -28,13 +28,18 @@ import {
   PostgresCaptionEvidence,
   PostgresAudioEvidence,
   registerAudioTools,
+  registerMusicSelectionTool,
+  PostgresMusicLibrary,
+  SELECT_MUSIC_TOOL,
   PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
   contentHash,
 } from "@editagent/tool-sdk";
 import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import type { JobQueue } from "@editagent/domain";
+import { waitForSchema } from "@editagent/job-queue";
 import type { Pool } from "pg";
+import { REQUIRED_SCHEMA } from "./infrastructure/required-schema.js";
 
 export interface ControlledWorkerComposition {
   pool: Pool;
@@ -79,7 +84,9 @@ export async function consumeControlledWorker(
     evidence,
   );
   registerCaptionTools(registry, authority, evidence);
-  registerAudioTools(registry, authority, new PostgresAudioEvidence(c.pool));
+  const audio = new PostgresAudioEvidence(c.pool);
+  registerAudioTools(registry, authority, audio);
+  registerMusicSelectionTool(registry, authority, audio, new PostgresMusicLibrary(c.pool));
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.
@@ -110,6 +117,8 @@ export async function consumeControlledWorker(
     { name: "editing.remove-ranges", version: "1.0.0" },
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
+    // Only a run whose creator asked for music has the grant.
+    SELECT_MUSIC_TOOL,
   ]);
   const revisions = contextSource([
     { name: "editing.remove-ranges", version: "1.0.0" },
@@ -219,5 +228,10 @@ export async function consumeControlledWorker(
       jobSignal,
     );
   };
+  const current = await waitForSchema(c.pool, REQUIRED_SCHEMA, signal, {
+    onWaiting: (missing) =>
+      logger.warn({ errorCode: "schema_outdated", component: missing.join() }, "schema.waiting"),
+  });
+  if (!current) return;
   await consumeControlledAgentRuns(runs, c.queue, signal, onError, drive, c.concurrency, c.render);
 }

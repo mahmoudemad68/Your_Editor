@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assetSearchToolManifest, registerAssetSearchTool } from "./asset-search-tool.js";
-import { audioToolManifests, registerAudioTools } from "./audio-tools.js";
+import {
+  audioToolManifests,
+  registerAudioTools,
+  registerMusicSelectionTool,
+  selectMusicToolManifest,
+} from "./audio-tools.js";
 import { captionToolManifests, registerCaptionTools } from "./caption-tools.js";
 import { editingToolManifests, registerEditingTools } from "./editing-tools.js";
 import { fontRoleToolManifest, registerFontTools } from "./font-tools.js";
@@ -29,7 +34,9 @@ const shipped = () => {
   registerCaptionTools(registry, authority, evidence);
   registerHighlightTools(registry, authority, evidence);
   registerReframeTool(registry, authority, evidence);
-  registerAudioTools(registry, authority, { music: evidence.read, speech: evidence.read });
+  const audio = { music: evidence.read, speech: evidence.read };
+  registerAudioTools(registry, authority, audio);
+  registerMusicSelectionTool(registry, authority, audio, { tracks: evidence.read });
   registerFontTools(registry, authority);
   registerZoomTool(registry, authority, evidence);
   registerAssetSearchTool(registry, {
@@ -73,6 +80,7 @@ test("US-319 T2: the shipped tools are exactly the reviewed surface", () => {
         zoomToolManifest(),
         memoryToolManifest(),
         assetSearchToolManifest(),
+        selectMusicToolManifest(),
       ].length,
   );
 });

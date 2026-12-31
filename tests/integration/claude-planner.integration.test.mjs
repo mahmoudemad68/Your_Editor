@@ -202,8 +202,9 @@ async function withRedis(work) {
   }
 }
 
-/** A project of OWNER with the constructed interview, analysed and on a timeline. */
-async function project() {
+/** A project of OWNER with the constructed interview, analysed and on a timeline. Only a `heard` one has
+ * the regions of the speech detector, which music needs. */
+async function project(heard = false) {
   const [id, timelineId, track, clip, source] = [1, 2, 3, 4, 5].map(newId);
   const { durationUs } = highlightTranscript(true);
   await pool.query("INSERT INTO projects(id,name,created_at,updated_at) VALUES($1,$2,1,1)", [
@@ -224,7 +225,12 @@ async function project() {
   );
   await pool.query(
     "INSERT INTO media_analyses(media_asset_id,project_id,source_sha256,document) VALUES($1,$2,$3,$4::jsonb)",
-    [source, id, SOURCE_SHA256, JSON.stringify(highlightAnalysis(source, SOURCE_SHA256, true))],
+    [
+      source,
+      id,
+      SOURCE_SHA256,
+      JSON.stringify(highlightAnalysis(source, SOURCE_SHA256, true, heard)),
+    ],
   );
   const snapshot = Timeline.restore({
     id: timelineId,
@@ -533,6 +539,70 @@ test("a run with a target and a revision are planned, edited and rendered by the
       props: JSON.parse(JSON.stringify({ timeline: stored.snapshot, ...editorPresentation() })),
     });
   }
+});
+
+test("the mood of the creator gives a run of the configured planner its music, and no request has it", async (t) => {
+  const track = newId(),
+    sha256 = contentHash(track);
+  await pool.query(
+    `INSERT INTO assets(id,category,name,tags,bpm,moods,license_kind,license_id,license_url,attribution,
+       source_name,source_url,trust_level,content_sha256,storage_key,mime_type,byte_size,duration_us,
+       loop_start_us,loop_end_us,audio_codec,sample_rate,audio_channels,validator,created_at)
+     VALUES($1,'music','Paper Kite','{}',100,'{dreamy}','spdx','CC-BY-4.0',
+       'https://creativecommons.org/licenses/by/4.0/','Paper Kite by Ada Example, CC BY 4.0',
+       'Example Library','https://example.com/paper-kite','curated',$2,'assets/sha256/'||$2||'.m4a',
+       'audio/mp4',1000,24000000,0,19200000,'aac',48000,2,'test',0)`,
+    [track, sha256],
+  );
+  const api = await serve(t, new PostgresAgentRuns(pool, planner.permit, planner));
+  const p = await project(true);
+  received = [];
+  script = answers(p, { platform: "reels", durationSeconds: 30, captions: true, framing: "fill" });
+  const admitted = await api(
+    `/${p.id}/agent-runs`,
+    asking(p, { ...target, targetMusicMood: "dreamy" }),
+  );
+  assert.equal(admitted.status, 201, JSON.stringify(admitted.body));
+  const { id } = admitted.body;
+  assert.equal(
+    await withWorker(async () => {
+      const { state, stop_reason: reason } = await ended(id);
+      assert.deepEqual([state, reason], ["Completed", null]);
+    }),
+    0,
+  );
+  const [{ configuration }] = (
+    await pool.query("SELECT configuration FROM agent_loop_sessions WHERE run_id=$1", [id])
+  ).rows;
+  assert.equal(configuration.planner, "configured");
+  assert.deepEqual(configuration.requiredCapabilities, [
+    "highlights",
+    "remove_ranges",
+    "reframe",
+    "timed_captions",
+    "render",
+    "music",
+  ]);
+  const steps = (
+    await pool.query("SELECT tool_name,outcome FROM agent_steps WHERE run_id=$1 ORDER BY ordinal", [
+      id,
+    ])
+  ).rows;
+  assert.deepEqual(steps.at(-1), { tool_name: "editing.select-music", outcome: "succeeded" });
+  const [{ snapshot }] = (
+    await pool.query("SELECT snapshot FROM editing_timelines WHERE id=$1", [p.timelineId])
+  ).rows;
+  const bed = snapshot.tracks.find(({ id }) => id === snapshot.audioMixV1.music.trackId);
+  assert.ok(bed.clips.every(({ sourceId }) => sourceId === track));
+  assert.deepEqual(
+    (
+      await pool.query("SELECT asset_id FROM project_asset_credits WHERE project_id=$1", [p.id])
+    ).rows.map((row) => row.asset_id),
+    [track],
+  );
+  assert.ok(received.length >= 2);
+  for (const { body } of received)
+    assert.doesNotMatch(JSON.stringify(body), /dreamy|Paper Kite|select-music/i);
 });
 
 /** The render jobs of a project in the ledger, and the ids of those that are on the queue. */

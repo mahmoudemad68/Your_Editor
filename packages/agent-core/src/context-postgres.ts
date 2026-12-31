@@ -23,6 +23,7 @@ import {
   highlightToolManifest,
   readCreativeMemory,
   reframeToolManifest,
+  selectMusicToolManifest,
   type ToolRegistry,
 } from "@editagent/tool-sdk";
 import {
@@ -46,6 +47,7 @@ const timelineManifests = new Map(
     highlightToolManifest(),
     reframeToolManifest(),
     fontRoleToolManifest(),
+    selectMusicToolManifest(),
   ]
     .filter((m) =>
       [
@@ -57,6 +59,7 @@ const timelineManifests = new Map(
         "editing.add-caption@1.0.0",
         "editing.update-caption-style@1.0.0",
         "editing.mix-audio@2.0.0",
+        "editing.select-music@1.0.0",
         "editing.set-font-role@1.0.0",
       ].includes(`${m.name}@${m.version}`),
     )
@@ -166,7 +169,13 @@ export class PostgresAgentContextSource implements AgentContextSource {
         "SELECT m.id,m.content_sha256,a.document FROM media_assets m LEFT JOIN media_analyses a ON a.media_asset_id=m.id AND a.project_id=m.project_id AND a.source_sha256=m.content_sha256 WHERE m.project_id=$1 AND m.id=ANY($2::uuid[]) ORDER BY m.id FOR SHARE OF m",
         [r.projectId, timeline.sources.map((x) => x.id)],
       );
-      if (assets.rowCount !== timeline.sources.length) throw new ContextError("not_found");
+      // The credit of an asset is the record that this project uses it.
+      const library = await db.query<{ id: string }>(
+        "SELECT asset_id::text AS id FROM project_asset_credits WHERE project_id=$1 AND asset_id=ANY($2::uuid[]) ORDER BY asset_id",
+        [r.projectId, timeline.sources.map((x) => x.id)],
+      );
+      if (assets.rows.length + library.rows.length !== timeline.sources.length)
+        throw new ContextError("not_found");
       // Read once, so the project fonts and the default fonts follow the same choice.
       const chosen = (
         await db.query<{ fonts: Record<string, string[]> }>(
@@ -227,6 +236,7 @@ export class PostgresAgentContextSource implements AgentContextSource {
           sourceSha256: a.content_sha256,
           document: a.document,
         })),
+        library: library.rows.map((a) => a.id),
         tools,
         fonts: contextFonts(fonts.rows, selection),
         memory: await readCreativeMemory(db, r.projectId),

@@ -62,8 +62,54 @@ export function highlightTranscript(hesitant = false) {
   });
   return { segments, durationUs: String(Math.ceil(at / 40_000) * 40_000) };
 }
-/** A hesitant speaker also has measured silence, which the cleanup stage needs. */
-export function highlightAnalysis(asset: string, sourceSha256: string, hesitant = false) {
+/** What the speech detector stores for this recording: one region for each sentence. */
+const highlightSpeech = (asset: string, sourceSha256: string, hesitant: boolean) => {
+  const { segments, durationUs } = highlightTranscript(hesitant);
+  return {
+    schemaVersion: 1,
+    source: {
+      sourceId: asset,
+      sourceSha256,
+      artifactId: "audio",
+      audioSha256: "c".repeat(64),
+      sourceDurationUs: durationUs,
+      scopeStartUs: "0",
+      scopeEndUs: durationUs,
+    },
+    speechRegions: segments.map(({ startUs, endUs }) => ({ startUs, endUs, confidence: 0.9 })),
+    provenance: {
+      adapterVersion: "silero-onnx-stream-v1",
+      modelName: "silero-vad",
+      modelVersion: "v6-faster-whisper-1.2.1",
+      modelSha256: "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+      runtime: "onnxruntime",
+      runtimeVersion: "1",
+      numpyVersion: "1",
+      normalizedPcmSha256: "d".repeat(64),
+      configuration: {
+        speechThreshold: 0.5,
+        negativeThreshold: 0.35,
+        minSpeechUs: "250000",
+        minSilenceUs: "100000",
+        paddingUs: "30000",
+      },
+      sampleRate: 16000,
+      windowSamples: 512,
+      contextSamples: 64,
+      threads: 1,
+      device: "cpu",
+      confidenceAggregation: "sample_weighted_mean_in_padded_region",
+    },
+  };
+};
+/** A hesitant speaker also has measured silence, which the cleanup stage needs. `heard` adds the
+ * regions of the speech detector, which the music stage needs. */
+export function highlightAnalysis(
+  asset: string,
+  sourceSha256: string,
+  hesitant = false,
+  heard = false,
+) {
   const { segments, durationUs } = highlightTranscript(hesitant),
     absent = { status: "not_available" };
   return {
@@ -85,18 +131,22 @@ export function highlightAnalysis(asset: string, sourceSha256: string, hesitant 
           model: { name: "faster-whisper-small", version: "constructed", sha256: "c".repeat(64) },
         },
       },
-      audio: hesitant
-        ? {
-            status: "completed",
-            data: { silence: [{ startUs: "0", endUs: "13000" }] },
-            provenance: {
-              analyzer: "ffmpeg-audio",
-              analyzerVersion: "us204-v1",
-              sourceSha256,
-              configurationSha256: "b".repeat(64),
-            },
-          }
-        : absent,
+      audio:
+        hesitant || heard
+          ? {
+              status: "completed",
+              data: {
+                ...(hesitant ? { silence: [{ startUs: "0", endUs: "13000" }] } : {}),
+                ...(heard ? { speech: highlightSpeech(asset, sourceSha256, hesitant) } : {}),
+              },
+              provenance: {
+                analyzer: "ffmpeg-audio",
+                analyzerVersion: "us204-v1",
+                sourceSha256,
+                configurationSha256: "b".repeat(64),
+              },
+            }
+          : absent,
       scenes: absent,
       faces: absent,
       objects: absent,

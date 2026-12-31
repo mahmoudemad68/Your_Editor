@@ -52,11 +52,19 @@ class Mix {
   }
 }
 
+const bedBars = ({ bpm, chords }) => chords.length * Math.ceil(24 / ((240 / bpm) * chords.length));
+
+/** Every repetition but the last: the chords return there, and the bed goes on behind the loop. */
+export const bedLoop = ({ bpm, chords }) => ({
+  startUs: 0,
+  endUs: Math.round((bedBars({ bpm, chords }) - chords.length) * (240 / bpm) * 1e6),
+});
+
 /** A bed of whole four-beat bars, at least 24 seconds long. Chords are [root, ...intervals]. */
 export function musicBed({ bpm, chords, arp, drums, brightness, seed }) {
   const beat = 60 / bpm;
   const bar = 4 * beat;
-  const bars = chords.length * Math.ceil(24 / (bar * chords.length));
+  const bars = bedBars({ bpm, chords });
   const mix = new Mix(bars * bar);
   const noise = random(seed);
   for (let index = 0; index < bars; index++) {

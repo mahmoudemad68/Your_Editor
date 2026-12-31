@@ -30,6 +30,8 @@ const capabilities: Partial<
     tool: "editing.mix-audio",
     version: "2.0.0",
   },
+  // US-414: only with the mood that the creator set at admission. See `withRunTarget`.
+  music: { permissions: ["media.read", "project.write"], tool: "editing.select-music" },
   creative_memory: { permissions: ["memory.write"], tool: "memory.record-style" },
   render: { permissions: ["render"] },
 };

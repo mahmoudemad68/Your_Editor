@@ -2,6 +2,7 @@
 import type {
   LoopConfigurationV1_3,
   PlatformPreset,
+  RunMusicMood,
   RunTarget,
   ShortFormReading,
 } from "@editagent/schemas";
@@ -41,18 +42,22 @@ export interface Change {
   readonly target?: RunTarget | null;
   readonly reading?: Partial<ShortFormReading> | ((call: number) => unknown);
   readonly config?: Partial<LoopConfigurationV1_3>;
+  /** The music that the creator asked for. */
+  readonly musicMood?: RunMusicMood;
   readonly presets?: readonly PlatformPreset[];
   readonly tools?: readonly string[];
 }
 export const shortForm = (
-  { request, target, reading = {}, config, presets, tools }: Change = {},
+  { request, target, reading = {}, config, presets, tools, musicMood }: Change = {},
   options: Options = {},
   saved = persisted(),
 ) => {
-  const fields =
-    target === undefined
-      ? targetOf({ ...reel, ...(typeof reading === "function" ? {} : reading) })
-      : target;
+  const asked =
+      target === undefined
+        ? targetOf({ ...reel, ...(typeof reading === "function" ? {} : reading) })
+        : target,
+    fields = asked && musicMood ? { ...asked, musicMood } : asked,
+    { requiredCapabilities } = { ...shortFormConfiguration, ...config };
   return world(
     {
       size: { width: 1920, height: 1080 },
@@ -61,6 +66,10 @@ export const shortForm = (
         config: {
           ...shortFormConfiguration,
           ...config,
+          // As the admission does.
+          requiredCapabilities: musicMood
+            ? [...requiredCapabilities, "music"]
+            : requiredCapabilities,
           creator: config?.creator ?? {
             ...shortFormConfiguration.creator,
             ...(request === undefined ? {} : { request }),

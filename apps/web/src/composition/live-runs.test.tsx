@@ -2,6 +2,7 @@ import "../presentation/dom-setup";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { musicMoods } from "@editagent/schemas";
 import type { ReactNode } from "react";
 import type { AgentRunAdmission, AgentRunEvent, AgentRunRecord } from "../agent-run-contract";
 import {
@@ -494,6 +495,29 @@ for (const [language, copy, platform] of [
     assert.equal(admissions[1]!.idempotencyKey, admissions[0]!.idempotencyKey);
     assert.notEqual(admissions[2]!.idempotencyKey, admissions[0]!.idempotencyKey);
     await waitFor(() => assert.equal(run.paths.length, 1));
+
+    // Music is a choice of its own, off by default. It never blocks the form.
+    const music = within(group).getByRole<HTMLSelectElement>("combobox", { name: target.music });
+    assert.deepEqual([music.value, music.required], ["", false]);
+    assert.equal(music.selectedOptions[0]!.textContent, target.noMusic);
+    assert.ok(described(music).includes(target.musicHelp));
+    assert.deepEqual(
+      [...music.options].slice(1).map(({ value }) => value),
+      [...musicMoods],
+    );
+    const keys = new Set(admissions.map(({ idempotencyKey }) => idempotencyKey));
+    for (const musicMood of ["calm", undefined] as const) {
+      fireEvent.change(music, { target: { value: musicMood ?? "" } });
+      const before: number = admissions.length;
+      fireEvent.click(await screen.findByRole("button", { name: copy.retry }));
+      await waitFor(() => assert.equal(admissions.length, before + 1));
+      assert.deepEqual(admissions[before]!.source?.target, {
+        platform: "tiktok",
+        durationUs: "60000000",
+        ...(musicMood ? { musicMood } : {}),
+      });
+      if (musicMood) assert.ok(!keys.has(admissions[before]!.idempotencyKey));
+    }
   });
 
   test(`${language}: a run above the cap starts its form with the refused values`, async () => {
@@ -522,7 +546,10 @@ for (const [language, copy, platform] of [
     );
     const group = await screen.findByRole("group", { name: target.legend }),
       seconds = within(group).getByRole<HTMLInputElement>("textbox", { name: target.seconds });
-    assert.equal(within(group).getByRole<HTMLSelectElement>("combobox").value, "tiktok");
+    assert.equal(
+      within(group).getByRole<HTMLSelectElement>("combobox", { name: target.platform }).value,
+      "tiktok",
+    );
     assert.equal(seconds.value, "61");
     // It is no shorter by itself: the same values are refused here, with the limit.
     fireEvent.click(screen.getByRole("button", { name: copy.retry }));
@@ -569,6 +596,8 @@ for (const [language, copy, platform] of [
       },
     });
     assert.equal(seconds(), null);
+    // Only a short-form run can add music.
+    assert.equal(within(group).queryByRole("combobox", { name: target.music }), null);
     send();
     await waitFor(() => assert.equal(run.paths.length, 1));
     assert.deepEqual(admissions[0]!.source, {
@@ -600,6 +629,26 @@ for (const [language, copy, platform] of [
       ],
     );
     assert.match(notice.className, /warning/);
+  });
+
+  test(`${language}: QA-414-1 a finished run says that the music is missing`, async () => {
+    for (const [reason, text] of [
+      ["tool_rejected", copy.musicRejected],
+      ["evidence_unavailable", copy.skipReasons.evidence_unavailable],
+    ] as const) {
+      await openRun(
+        shortFormRun({
+          state: "Completed",
+          planning: { skippedStages: [{ stage: "music", reason }] },
+        }),
+        {},
+        language,
+      );
+      const notice = (await screen.findByText(copy.skippedTitle)).closest("[role=status]")!;
+      assert.equal(notice.querySelector("li")!.textContent, `${copy.editStages.music}: ${text}`);
+      assert.match(notice.className, /warning/);
+      cleanup();
+    }
   });
 
   test(`${language}: a render over its budget has its own reason`, async () => {

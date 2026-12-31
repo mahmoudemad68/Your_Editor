@@ -139,7 +139,8 @@ export const ModelAuditV1Schema = z.strictObject({
    * this field, whose receipts are checked again on a restart. */
   budgetStop: z.enum(["TOKEN_BUDGET", "COST_BUDGET"]).optional(),
 });
-const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "audio"]);
+/** `music` is the bed that the creator asked for (US-414), and `audio` is the loudness of the platform. */
+const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "music", "audio"]);
 export type ShortFormStage = z.infer<typeof shortFormStage>;
 /** Reasons that are known when the plan is built. */
 const plannedSkipReason = z.enum([
@@ -274,7 +275,7 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
     renderJobId: id.nullable(),
     toolAttempts: count.max(64),
     /** Short-form runs only, once the plan is stored. */
-    skippedStages: z.array(SkippedStageSchema).max(5).optional(),
+    skippedStages: z.array(SkippedStageSchema).max(6).optional(),
     /** Present when the run refused its request. */
     refusal: RunProblemSchema.optional(),
     /** Revisions only, once the change is saved. */
@@ -462,8 +463,40 @@ const shortFormCommands = [
   }),
 ] as const;
 const gainDb = z.number().min(-60).max(12);
-/** US-415: a caption style in the shape of edit-command-v2 and a mix in that of edit-command-v5. The
- * regions of a mix say when somebody speaks, not what. */
+/** The regions of a mix say when somebody speaks, not what. */
+const audioMix = z.strictObject({
+  schemaVersion: z.literal("1.0.0"),
+  voiceGainDb: gainDb,
+  music: z
+    .strictObject({
+      trackId: id,
+      gainDb,
+      fadeInUs: microseconds,
+      fadeOutUs: microseconds,
+      ducking: z
+        .strictObject({
+          separationDb: z.number().min(12).max(40),
+          attackUs: microseconds,
+          releaseUs: microseconds,
+          speech: z
+            .array(
+              z.strictObject({
+                assetId: id,
+                sourceSha256: hash,
+                documentSha256: hash,
+                regions: z
+                  .array(z.strictObject({ startUs: microseconds, endUs: microseconds }))
+                  .max(700),
+              }),
+            )
+            .min(1)
+            .max(16),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+/** US-415: a caption style in the shape of edit-command-v2 and a mix in that of edit-command-v5. */
 const revisionCommands = [
   z.strictObject({
     ...agentCommandBase,
@@ -476,38 +509,30 @@ const revisionCommands = [
     schemaVersion: z.literal(5),
     type: z.literal("SetAudioMix"),
     payload: z.strictObject({
-      mix: z.strictObject({
-        schemaVersion: z.literal("1.0.0"),
-        voiceGainDb: gainDb,
-        music: z
-          .strictObject({
-            trackId: id,
-            gainDb,
-            fadeInUs: microseconds,
-            fadeOutUs: microseconds,
-            ducking: z
-              .strictObject({
-                separationDb: z.number().min(12).max(40),
-                attackUs: microseconds,
-                releaseUs: microseconds,
-                speech: z
-                  .array(
-                    z.strictObject({
-                      assetId: id,
-                      sourceSha256: hash,
-                      documentSha256: hash,
-                      regions: z
-                        .array(z.strictObject({ startUs: microseconds, endUs: microseconds }))
-                        .max(700),
-                    }),
-                  )
-                  .min(1)
-                  .max(16),
-              })
-              .nullable(),
-          })
-          .nullable(),
-      }),
+      mix: audioMix,
+    }),
+  }),
+] as const;
+/** US-414: a chosen bed in the shape of edit-command-v5. It names the track by its ID alone. */
+const musicCommands = [
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(5),
+    type: z.literal("AddMusic"),
+    payload: z.strictObject({
+      source: z.strictObject({ id, kind: z.literal("audio"), durationUs: microseconds }),
+      clips: z
+        .array(
+          z.strictObject({
+            clipId: id,
+            inPoint: microseconds,
+            outPoint: microseconds,
+            timelineStartUs: microseconds,
+          }),
+        )
+        .min(1)
+        .max(128),
+      mix: audioMix,
     }),
   }),
 ] as const;
@@ -528,6 +553,7 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
                 ...highlightCommands,
                 ...shortFormCommands,
                 ...revisionCommands,
+                ...musicCommands,
               ]),
             )
             .min(1)
@@ -696,7 +722,8 @@ export type WarningRejection = z.infer<typeof warningRejection>;
 const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, tool: T) =>
   z.strictObject({ id: z.literal(stage), tool: z.literal(tool), version: z.literal("1.0.0") });
 /** US-308. Trusted code builds this plan from the checked reading and the chosen preset, so the
- * steps carry no arguments. Every stage is either a step or listed in `skipped` with a reason.
+ * steps carry no arguments. Every stage is either a step or listed in `skipped` with a reason, except
+ * `music`: a run whose creator asked for none does not mention it.
  * Version 1.2.0 is the range removal plan of a timed run (US-309). */
 export const EditPlanV1_3Schema = z.strictObject({
   schemaVersion: z.literal("1.3.0"),
@@ -720,6 +747,7 @@ export const EditPlanV1_3Schema = z.strictObject({
         shortFormStep("cleanup", "editing.remove-ranges"),
         shortFormStep("reframe", "editing.reframe-video"),
         shortFormStep("captions", "editing.add-caption"),
+        shortFormStep("music", "editing.select-music"),
       ]),
     )
     .min(2)
@@ -731,7 +759,7 @@ export const EditPlanV1_3Schema = z.strictObject({
         reason: plannedSkipReason,
       }),
     )
-    .max(5),
+    .max(6),
   /** US-409. Only when the model was warned that its first reading leaves the remembered style. The
    * calls are ordinals of the ledger. `rejected` says why the second reading was left out, and it is
    * null when the plan follows from that one. */
@@ -865,20 +893,48 @@ export const LoopConfigurationV1_1Schema = LoopConfigurationV1Schema.extend({
   }),
 });
 export type LoopConfigurationV1_1 = z.infer<typeof LoopConfigurationV1_1Schema>;
+/** The moods of the background music that a creator can choose (US-414). The domain has the same list
+ * for the choice of the track, and a test compares the two. */
+export const musicMoods = [
+  "calm",
+  "confident",
+  "corporate",
+  "curious",
+  "dark",
+  "dreamy",
+  "driving",
+  "energetic",
+  "epic",
+  "focused",
+  "friendly",
+  "gentle",
+  "happy",
+  "hopeful",
+  "peaceful",
+  "relaxed",
+  "serious",
+  "tense",
+  "uplifting",
+  "warm",
+] as const;
+export type RunMusicMood = (typeof musicMoods)[number];
 /** The platform and the length that the creator set in fields of the run request. Whole seconds in the
- * integer microseconds of ADR-008, up to the hour that a reading can name. */
+ * integer microseconds of ADR-008, up to the hour that a reading can name. Without a mood the video
+ * gets no music. */
 export const RunTargetSchema = z.strictObject({
   platform: platformPresetId,
   durationUs: z
     .string()
     .regex(/^[1-9][0-9]{0,3}000000$/)
     .refine((us) => Number(us) <= 3_600_000_000),
+  musicMood: z.enum(musicMoods).optional(),
 });
 export type RunTarget = z.infer<typeof RunTargetSchema>;
 /** US-308. The style comes from the creator's request. The platform and the length come from `target`
  * alone, which only the admission of the run adds. It is optional here because a stored configuration
  * can lack it. The loop refuses such a run with `target_required`.
  * `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
+ * `music` comes with the mood of the target and from nowhere else (US-414).
  * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),
@@ -890,11 +946,12 @@ export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
         "reframe",
         "timed_captions",
         "creative_memory",
+        "music",
         "render",
       ]),
     )
     .min(1)
-    .max(6)
+    .max(7)
     .refine((c) => c.includes("highlights") && c.includes("reframe")),
   analysisRequirement: z.literal("transcript"),
   shortForm: z.strictObject({ audience: z.string().max(256), target: RunTargetSchema.optional() }),

@@ -23,7 +23,12 @@ import {
 } from "./creativity-policy.js";
 import { hasRememberedStyle, memoryDeviations, type MemoryDeviation } from "./memory-deviation.js";
 import type { CreativeMemoryReader } from "./memory-store.js";
-import { REVIEWED_TOOLS, argumentReferences, requireReviewedTool } from "./tool-surface.js";
+import {
+  REVIEWED_TOOLS,
+  argumentReferences,
+  choosesLibraryMusic,
+  requireReviewedTool,
+} from "./tool-surface.js";
 import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
 
 export interface ToolCall {
@@ -34,9 +39,11 @@ export interface ToolCall {
   readonly resource: ToolContext["resource"];
   readonly input: unknown;
 }
-/** What an authority is asked about. A font is never the subject of a call, only named by one. */
+/** What an authority is asked about. A font is never the subject of a call, only named by one.
+ * Library music is neither: only a tool that chooses it can propose it (US-414). */
 export interface AuthorityRequest extends Pick<ToolCall, "callerId" | "projectId"> {
-  readonly resource: ToolCall["resource"] | { readonly kind: "font"; readonly id: string };
+  readonly resource:
+    ToolCall["resource"] | { readonly kind: "font" | "library_music"; readonly id: string };
 }
 export interface ToolAuthority {
   authorize(call: AuthorityRequest, permissions: readonly ToolPermission[]): Promise<void>;
@@ -577,7 +584,13 @@ export async function validateCommands(
         read = ["project.read", "asset.read"] as const;
       if (command.type === "AddMusic")
         await authority.authorize(
-          { ...call, resource: { kind: "asset", id: command.payload.source.id } },
+          {
+            ...call,
+            resource: {
+              kind: choosesLibraryMusic(tool) ? "library_music" : "asset",
+              id: command.payload.source.id,
+            },
+          },
           read,
         );
       for (const { assetId } of mix.music?.ducking?.speech ?? [])

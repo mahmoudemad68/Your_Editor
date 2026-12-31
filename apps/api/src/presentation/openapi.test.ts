@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { platformPresets } from "@editagent/schemas";
+import { musicMoods, platformPresets } from "@editagent/schemas";
 import { test } from "node:test";
 import { type OpenAPIObject } from "@nestjs/swagger";
 
@@ -120,14 +120,16 @@ test("every operation with a request body documents the shared 413", () => {
   assert.ok(document.paths["/projects/{projectId}/agent-runs"]?.post?.responses["413"]);
 });
 
-test("a run admission documents the pair for the platform and the length", () => {
+test("a run admission documents the platform, the length and the music", () => {
   const file = path.resolve(__dirname, "../openapi.json");
   const document = JSON.parse(readFileSync(file, "utf8")) as OpenAPIObject;
   const schema = document.components?.schemas?.["StartAgentRunDto"];
   assert.ok(schema && "properties" in schema && schema.properties);
   // Additive: a client that knows neither field sends the same request as before.
   assert.deepEqual(schema.required, ["idempotencyKey"]);
-  const { targetPlatform, targetDurationUs } = schema.properties;
+  const { targetPlatform, targetDurationUs, targetMusicMood } = schema.properties;
+  assert.ok(targetMusicMood && "enum" in targetMusicMood);
+  assert.deepEqual(targetMusicMood.enum, [...musicMoods]);
   assert.ok(targetPlatform && "enum" in targetPlatform);
   assert.deepEqual(
     targetPlatform.enum,

@@ -30,11 +30,18 @@ async function admissionBody(request: Request): Promise<string | null> {
     return null;
   }
   if (typeof body !== "object" || body === null || Array.isArray(body)) return null;
-  const { idempotencyKey, timelineId, stateSha256, targetPlatform, targetDurationUs, ...rest } =
-    body as Record<string, unknown>;
+  const {
+    idempotencyKey,
+    timelineId,
+    stateSha256,
+    targetPlatform,
+    targetDurationUs,
+    targetMusicMood,
+    ...rest
+  } = body as Record<string, unknown>;
   if (Object.keys(rest).length > 0) return null;
   if (typeof idempotencyKey !== "string" || !IDEMPOTENCY_KEY.test(idempotencyKey)) return null;
-  const targeted = targetPlatform !== undefined || targetDurationUs !== undefined;
+  const targeted = [targetPlatform, targetDurationUs, targetMusicMood].some((v) => v !== undefined);
   if (timelineId === undefined && stateSha256 === undefined && !targeted)
     return JSON.stringify({ idempotencyKey });
   if (typeof timelineId !== "string" || !isRunId(timelineId)) return null;
@@ -43,9 +50,17 @@ async function admissionBody(request: Request): Promise<string | null> {
   const target = RunTargetSchema.safeParse({
     platform: targetPlatform,
     durationUs: targetDurationUs,
+    musicMood: targetMusicMood,
   });
   return target.success
-    ? JSON.stringify({ idempotencyKey, timelineId, stateSha256, targetPlatform, targetDurationUs })
+    ? JSON.stringify({
+        idempotencyKey,
+        timelineId,
+        stateSha256,
+        targetPlatform,
+        targetDurationUs,
+        targetMusicMood,
+      })
     : null;
 }
 

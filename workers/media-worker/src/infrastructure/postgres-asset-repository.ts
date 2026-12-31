@@ -20,6 +20,8 @@ interface AssetRow {
   tags: string[];
   bpm: number | null;
   moods: string[] | null;
+  loop_start_us: string | null;
+  loop_end_us: string | null;
   license_kind: AssetSnapshot["license"]["kind"];
   license_id: string;
   license_url: string | null;
@@ -80,9 +82,10 @@ export class PostgresAssetRepository implements AssetRepository {
       `INSERT INTO assets (id, category, name, description, tags, bpm, moods, license_kind,
          license_id, license_url, attribution, source_name, source_url, trust_level,
          content_sha256, storage_key, mime_type, byte_size, duration_us, width, height,
-         video_codec, audio_codec, sample_rate, audio_channels, validator, created_at)
+         video_codec, audio_codec, sample_rate, audio_channels, validator, created_at,
+         loop_start_us, loop_end_us)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-         $19, $20, $21, $22, $23, $24, $25, $26, $27)
+         $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
        ON CONFLICT (content_sha256) DO NOTHING`,
       [
         row.id,
@@ -112,6 +115,8 @@ export class PostgresAssetRepository implements AssetRepository {
         technical.audioChannels,
         row.validator,
         row.createdAt.toString(),
+        music?.loop?.startUs.toString() ?? null,
+        music?.loop?.endUs.toString() ?? null,
       ],
     );
     if (result.rowCount !== 1) throw new AssetConflict();
@@ -134,7 +139,16 @@ function restore(row: AssetRow): Asset {
     name: row.name,
     description: row.description,
     tags: row.tags,
-    music: row.bpm === null || row.moods === null ? null : { bpm: row.bpm, moods: row.moods },
+    music:
+      row.bpm === null || row.moods === null
+        ? null
+        : {
+            bpm: row.bpm,
+            moods: row.moods,
+            ...(row.loop_start_us === null || row.loop_end_us === null
+              ? {}
+              : { loop: { startUs: BigInt(row.loop_start_us), endUs: BigInt(row.loop_end_us) } }),
+          },
     license: {
       kind: row.license_kind,
       id: row.license_id,

@@ -43,6 +43,8 @@ export type {
   UuidV7,
 } from "./kernel/id.js";
 export { hasHiddenText, hasVisibleText, withoutHiddenText } from "./kernel/hidden-text.js";
+export { MUSIC_LOOP_LIMITS } from "./kernel/music-loop.js";
+export type { MusicLoop } from "./kernel/music-loop.js";
 export { frameIndex, frameRate, microseconds, frameTime, snapToFrame } from "./kernel/time.js";
 export type { FrameIndex, FrameRate, Microseconds } from "./kernel/time.js";
 
