@@ -15,7 +15,8 @@ import {
   type StoredCreativeMemory,
 } from "./memory-store.js";
 import { ToolError, analysisEvidenceHash } from "./validation.js";
-import { EMPTY_CREATIVE_MEMORY } from "@editagent/domain";
+import { EMPTY_CREATIVE_MEMORY, type ComponentManifestV1 } from "@editagent/domain";
+import type { ComponentCatalog } from "./component-tools.js";
 export const ids = {
   owner: "018f6b6e-7c3a-7111-8d3e-9c0b1a2d3e4f",
   viewer: "018f6b6e-7c3a-7222-8d3e-9c0b1a2d3e4f",
@@ -197,4 +198,41 @@ export const call = {
   projectId: ids.project,
   resource: { kind: "project" as const, id: ids.project },
   input: { text: "hello" },
+};
+const component = (
+  name: string,
+  category: ComponentManifestV1["category"],
+  aspectRatios: ComponentManifestV1["aspectRatios"],
+): ComponentManifestV1 => ({
+  schemaVersion: "1.0.0",
+  name,
+  version: "1.0.0",
+  description: `The ${name} of the tests.`,
+  category,
+  propsSchema: {
+    type: "object",
+    properties: { text: { type: "string", minLength: 1, maxLength: 20 } },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  duration: { minimumUs: "100000", maximumUs: "2000000", defaultUs: "1000000" },
+  aspectRatios,
+  requiredFonts: [],
+  tags: ["test"],
+  source: "builtin",
+  trustLevel: "trusted",
+  preview: { props: { text: "Example" }, atUs: "0" },
+});
+/** Plays the component registry of `packages/components`, which this package may not import. */
+export const componentCatalog: ComponentCatalog = {
+  list: () => [
+    component("card", "title", ["9:16"]),
+    component("note", "text", ["16:9", "9:16", "1:1"]),
+  ],
+  check(_component, props) {
+    const text = (props as { text?: unknown }).text;
+    return typeof text === "string" && text.length <= 20 && Object.keys(props as object).length < 2
+      ? []
+      : [{ field: "/text", rule: "invalid_type" }];
+  },
 };

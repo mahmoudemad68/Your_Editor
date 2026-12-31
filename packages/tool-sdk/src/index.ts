@@ -24,6 +24,7 @@ export * from "./reframe-tool.js";
 export * from "./audio-tools.js";
 export * from "./font-tools.js";
 export * from "./zoom-tool.js";
+export * from "./component-tools.js";
 export * from "./memory-store.js";
 export * from "./memory-tool.js";
 export * from "./memory-deviation.js";

@@ -70,7 +70,15 @@ export interface OwnedToolRun {
   /** Independently owned escalation, if graceful cleanup fails. Never a broad process kill. */
   forceStop?(): Promise<void>;
 }
+/** One refused part of an input. `field` is a JSON pointer without any name or value of the caller. */
+export interface InputProblem {
+  readonly field: string;
+  readonly rule: string;
+}
 export interface ITool {
+  /** Checks that a closed schema cannot express. In-process tools only: the registry runs it after
+   * the schema, wherever an input is validated, so it reads no state and has no effect. */
+  validateInput?(input: unknown): readonly InputProblem[];
   start(input: unknown, context: ToolContext): OwnedToolRun;
 }
 export interface IAudioTool extends ITool {
@@ -283,6 +291,11 @@ export class ToolRegistry {
           `invalid_${phase}`,
           `${phase}: /${rule.start},/${rule.end} rule ordered`,
         );
+    if (phase === "input" && t.binding.mode === "in-process") {
+      const problems = t.binding.tool.validateInput?.(safe) ?? [];
+      if (problems.length)
+        throw new ToolError("invalid_input", `input: ${JSON.stringify(problems)}`);
+    }
     return safe;
   }
 }

@@ -1,3 +1,4 @@
+import { COMPONENT_LIMITS } from "@editagent/domain";
 import { MAX_ASSET_SEARCH_TEXT } from "./asset-search.js";
 import { type RegisteredTool, type ToolPermission, type ToolRegistry } from "./registry.js";
 import { UNREVIEWED_TEST_TOOLS } from "./unreviewed-tools.js";
@@ -7,7 +8,10 @@ import { ToolError, type JsonSchema } from "./validation.js";
  * key, a command, a list of bytes or text in general: a tool that needs one cannot pass this
  * review. `number` is a bounded integer or decimal. `font` is the ID of a registered font or the
  * name of a default one. `search_text` is a short text that is only compared with vectors
- * (US-412). It is not kept, shown, executed or given to a model that writes text. */
+ * (US-412). It is not kept, shown, executed or given to a model that writes text.
+ * `component_props` is data for one component of the registry (US-401). The schema leaves it open,
+ * and the tool checks it against the closed props schema of that component. It can hold text that
+ * the video then shows, but no path, URL or code that anything reads as such. */
 export type ArgumentKind =
   | "asset"
   | "clip"
@@ -18,7 +22,8 @@ export type ArgumentKind =
   | "color"
   | "literal"
   | "number"
-  | "search_text";
+  | "search_text"
+  | "component_props";
 export interface ReviewedTool {
   readonly permissions: readonly ToolPermission[];
   readonly mutating: boolean;
@@ -278,6 +283,34 @@ export const REVIEWED_TOOLS: ReadonlyMap<string, ReviewedTool> = new Map<string,
     },
   ],
   [
+    // US-401. It reads the component registry of this repository and nothing of the project.
+    "components.list-components@1.0.0",
+    {
+      permissions: ["project.read"],
+      mutating: false,
+      mode: "in-process",
+      arguments: { "/categories/*": "literal" },
+    },
+  ],
+  [
+    // US-401. The name and the version are choices of the registry, so a call cannot name a
+    // component that this repository does not have.
+    "editing.add-component@1.0.0",
+    {
+      permissions: propose,
+      mutating: true,
+      mode: "in-process",
+      arguments: {
+        "/category": "literal",
+        "/name": "literal",
+        "/version": "literal",
+        "/startUs": "time_us",
+        "/endUs": "time_us",
+        "/props": "component_props",
+      },
+    },
+  ],
+  [
     // US-409. It writes the style memory of the project and proposes no edit. There is no text
     // argument: only a person writes the preferences. The basis is the caller's claim.
     "memory.record-style@1.0.0",
@@ -373,8 +406,12 @@ function matchesKind(node: JsonSchema, kind: ArgumentKind): boolean {
         node.minLength === 1 &&
         (node.maxLength as number) <= MAX_ASSET_SEARCH_TEXT
       );
+    case "component_props":
+      return isOpenData(node) && (node.maxProperties as number) <= COMPONENT_LIMITS.props;
   }
 }
+const isOpenData = (node: JsonSchema) =>
+  node.type === "object" && node.additionalProperties !== false;
 /** Every node that is not a closed object or an array, so no argument type is skipped. A path is
  * unambiguous only while no property name holds `/` or is `*`. A name like that can spell the path
  * of a reviewed argument and hide behind it, so it is collected and never reviewed. */
@@ -382,7 +419,8 @@ function schemaArguments(schema: JsonSchema) {
   const values = new Map<string, JsonSchema>();
   const ambiguous: string[] = [];
   const visit = (node: JsonSchema, path: string): void => {
-    if (node.type !== "object" && node.type !== "array") values.set(path, node);
+    if ((node.type !== "object" && node.type !== "array") || isOpenData(node))
+      values.set(path, node);
     for (const [name, child] of Object.entries(
       (node.properties ?? {}) as Record<string, JsonSchema>,
     )) {

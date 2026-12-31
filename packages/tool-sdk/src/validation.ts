@@ -148,7 +148,16 @@ export function compileSchema(schema: JsonSchema): ValidateFunction {
     const allowed = [...common, ...byType[s.type]!];
     if (Object.keys(s).some((k) => !allowed.includes(k)))
       throw new ToolError("invalid_schema", "Unsupported schema keyword or reference");
-    if (s.type === "object") {
+    // Data that a schema of the component registry describes, and that its tool checks (US-401).
+    // It has to be bounded, and nothing about it may look like a schema that was checked.
+    const openData =
+      s.type === "object" &&
+      s.additionalProperties === true &&
+      s.properties === undefined &&
+      s.required === undefined &&
+      Number.isSafeInteger(s.maxProperties) &&
+      (s.maxProperties as number) <= 64;
+    if (s.type === "object" && !openData) {
       if (
         s.additionalProperties !== false ||
         !s.properties ||
@@ -318,6 +327,8 @@ export function safeErrorCode(code: unknown): string {
     "highlight_no_feasible_selection",
     // US-414: no track of the library has the mood and tempo and can fill the video.
     "music_no_match",
+    // US-401: the component does not support the aspect ratio of the composition.
+    "component_aspect_unsupported",
     "cancelled",
     "timed_out",
     "remote_unavailable",
