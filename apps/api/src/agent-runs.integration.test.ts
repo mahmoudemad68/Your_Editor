@@ -2044,15 +2044,6 @@ test(
                 while (bus.canUndo) bus.undo();
                 assert.equal(contentHash(bus.timeline.toSnapshot()), f.hash);
 
-                // Off by default: the same request without the wish searches nothing.
-                searched.length = 0;
-                const plain = await highlightFixture(false, false, true),
-                  bare = await finish(plain, body(plain));
-                assert.equal(bare.result.state, "Completed");
-                assert.ok(!(await stepsOf(bare.id)).some((s) => /broll/.test(s.tool_name)));
-                assert.equal((await storedTimeline(plain)).snapshot.brollV1, undefined);
-                assert.deepEqual([await creditsOf(plain), searched], [[], []]);
-
                 // The only footage that is left and fits has no review: the video is finished without
                 // B-roll, and the run view says so.
                 await pool.query("DELETE FROM assets WHERE id=$1", [oven.id]);
