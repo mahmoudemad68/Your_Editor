@@ -60,6 +60,7 @@ import {
 import {
   CommandBus,
   Timeline,
+  mediaAssetId,
   projectId,
   userId,
   applyCommand,
@@ -87,6 +88,7 @@ import {
 import { BullMqJobQueue, PostgresJobRepository } from "@editagent/job-queue";
 import { applyMigrations } from "./infrastructure/migrate.js";
 import { createApiApplication } from "./create-api-application.js";
+import { PostgresCreditedFootage } from "./infrastructure/postgres-credited-footage.js";
 import { PostgresProjectRepository } from "./infrastructure/postgres-project-repository.js";
 import { InMemoryMediaAssetRepository } from "./application/in-memory-media-repository.js";
 import { MemoryObjectStorage } from "./application/memory-object-storage.js";
@@ -2005,6 +2007,20 @@ test(
                   },
                 ]);
 
+                // The preview may read the file of this project, and no other file of the registry.
+                const previewed = (at: string, asset: string) =>
+                    new PostgresCreditedFootage(pool).storageKey(
+                      projectId(at),
+                      mediaAssetId(asset),
+                    ),
+                  elsewhere = await fixture();
+                assert.equal(
+                  await previewed(f.project, oven.id),
+                  `assets/sha256/${oven.content_sha256}.mp4`,
+                );
+                assert.equal(await previewed(f.project, stranger.id), null);
+                assert.equal(await previewed(elsewhere.project, oven.id), null);
+
                 // The words of the speaker are gone from the search, and reached no other place.
                 assert.ok(searched.length > 0);
                 assert.equal((await pool.query("SELECT 1 FROM asset_search_queries")).rowCount, 0);
@@ -2053,6 +2069,7 @@ test(
                 assert.deepEqual(await creditsOf(without), []);
                 // A takedown keeps the credit of the video that already has the footage.
                 assert.equal((await creditsOf(f)).length, 1);
+                assert.equal(await previewed(f.project, oven.id), null);
               },
             );
             /** A worker for short-form runs that this test drives itself. */
