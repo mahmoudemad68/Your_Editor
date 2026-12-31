@@ -134,4 +134,5 @@ The model reads the request without the memory, apart from the [warning](#deviat
 - Captions in a remembered large size can be too wide for a frame. The caption tool then refuses them, and a short-form run leaves them out and says so.
 - A tool write is committed before the executor closes its audit record. If that last step fails, the memory has the row and the caller gets an error. A repeated call changes nothing.
 - Old rows are never deleted.
+- The memory is not compared with the colors or texts of a [component](components.md).
 - No run may use `editing.add-zoom` today. The tests show equal zooms with the real tool, executor and memory and a scripted sequence of calls, not with a planner.

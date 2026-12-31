@@ -9,7 +9,7 @@
 `cases.json` lists every timeline and fixture render of the proof, with the times of its frames in
 integer microseconds (ADR-008). A time selects the frame that is on screen then. All frames of a case
 are side by side in one PNG, in the order of the times. `components` in the same file names, for each
-React component and each registered component type, the cases that draw it.
+React component and each folder in `packages/components/src/plugins`, the cases that draw it.
 
 These fail the comparison, so nothing is left out silently:
 
