@@ -1,6 +1,5 @@
 import { AbsoluteFill } from "remotion";
-import type { ComponentImplementation } from "../../factory.js";
-import { smooth, transitionProgress } from "../../transition.js";
+import { smooth, transitionProgress, type ComponentImplementation } from "../../factory.js";
 import type definition from "./manifest.js";
 
 const Slide: ComponentImplementation<typeof definition> = ({

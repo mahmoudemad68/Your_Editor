@@ -1,8 +1,7 @@
 /** The transition of `tests/integration/component-plugin.test.mjs`, a folder like `meter-v1`. */
 import { z } from "zod";
-import { defineComponent } from "../../manifest.js";
+import { TRANSITION_DURATION, defineComponent } from "../../manifest.js";
 import { color } from "../../props.js";
-import { TRANSITION_DURATION } from "../../transition.js";
 
 export default defineComponent({
   name: "wipe",

@@ -43,6 +43,15 @@ export interface ComponentPlugin<Definition extends ComponentDefinition = Compon
   readonly definition: Definition;
   readonly component: ComponentImplementation<Definition>;
 }
+/** How far a transition is in this frame, between 0 and 1 and never one of them: before its first
+ * frame only the old clip is on the screen, and after its last frame only the new one. */
+export const transitionProgress = ({
+  frame,
+  durationInFrames,
+}: Pick<ComponentFrame, "frame" | "durationInFrames">): number => (frame + 0.5) / durationInFrames;
+/** The same way with a slow start and a slow end. */
+export const smooth = (progress: number): number => progress * progress * (3 - 2 * progress);
+
 /** Keeps the props of a component and its manifest together. The registry checks them as one. */
 export const componentPlugin = <Definition extends ComponentDefinition>(
   definition: Definition,

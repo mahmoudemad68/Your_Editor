@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { defineComponent } from "../../manifest.js";
-import { TRANSITION_DURATION } from "../../transition.js";
+import { TRANSITION_DURATION, defineComponent } from "../../manifest.js";
 
 export default defineComponent({
   name: "crossfade",

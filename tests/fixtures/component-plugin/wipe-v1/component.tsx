@@ -1,6 +1,5 @@
 import { AbsoluteFill } from "remotion";
-import type { ComponentImplementation } from "../../factory.js";
-import { transitionProgress } from "../../transition.js";
+import { transitionProgress, type ComponentImplementation } from "../../factory.js";
 import type definition from "./manifest.js";
 
 const Wipe: ComponentImplementation<typeof definition> = ({

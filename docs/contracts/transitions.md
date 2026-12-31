@@ -76,7 +76,7 @@ It is a tool of the [creative level](../security/agent-security-model.md#creativ
 
 ## Add a transition
 
-Follow [Add a component](components.md#add-a-component) with `category: "transition"`. Use `TRANSITION_DURATION` for the lengths, and `transitionProgress` and `smooth` for the motion, all from `src/transition.ts`. Draw `from` and `to` at most once each. `tests/integration/component-plugin.test.mjs` adds the folder [`wipe-v1`](../../tests/fixtures/component-plugin/wipe-v1) and nothing else, and places and renders it.
+Follow [Add a component](components.md#add-a-component) with `category: "transition"`. Use `TRANSITION_DURATION` from `manifest.ts` for the lengths, and `transitionProgress` and `smooth` from `factory.ts` for the motion. Draw `from` and `to` at most once each. `tests/integration/component-plugin.test.mjs` adds the folder [`wipe-v1`](../../tests/fixtures/component-plugin/wipe-v1) and nothing else, and places and renders it.
 
 ## Limits
 

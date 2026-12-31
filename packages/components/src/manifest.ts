@@ -121,6 +121,13 @@ type Written<Props extends z.ZodType> = Omit<
   readonly props: Props;
   readonly preview: { readonly props: z.input<Props>; readonly atUs: string };
 };
+/** The usual lengths of a transition. The timeline also limits it to half of the shorter clip. */
+export const TRANSITION_DURATION = {
+  minimumUs: "200000",
+  maximumUs: "2000000",
+  defaultUs: "500000",
+} as const;
+
 /** The manifest of a component of this repository. */
 export function defineComponent<Props extends z.ZodType>({
   props,
