@@ -41,8 +41,12 @@ test("the built-in components are registered from their folders", () => {
   assert.deepEqual(
     builtinComponents.list().map(({ name, version, category }) => [name, version, category]),
     [
+      ["crossfade", "1.0.0", "transition"],
+      ["dip", "1.0.0", "transition"],
+      ["slide", "1.0.0", "transition"],
       ["solid", "1.0.0", "background"],
       ["title", "1.0.0", "title"],
+      ["zoom-through", "1.0.0", "transition"],
     ],
   );
   assert.equal(builtinComponents.list("title").length, 1);

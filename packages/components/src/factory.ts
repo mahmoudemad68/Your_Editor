@@ -1,4 +1,10 @@
-import { createElement, type ComponentType, type CSSProperties, type ReactElement } from "react";
+import {
+  createElement,
+  type ComponentType,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { ComponentDefinition, PropsOf } from "./manifest.js";
 import {
   ComponentError,
@@ -23,6 +29,10 @@ export interface ComponentFrame {
   readonly Text: ComponentType<{ readonly text: string }>;
   /** The planned font of the text. */
   readonly textStyle: CSSProperties;
+  /** Only in a transition: the finished pictures of the clip before and after the cut, each as large
+   * as the frame. They are ready to draw, and the component only moves, mixes or covers them. */
+  readonly from?: ReactNode;
+  readonly to?: ReactNode;
 }
 export type ComponentRenderProps<Props> = ComponentFrame & { readonly props: Props };
 /** The type of the default export of a `component.tsx`. */
