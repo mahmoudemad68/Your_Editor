@@ -37,9 +37,11 @@ async function admissionBody(request: Request): Promise<string | null> {
     targetPlatform,
     targetDurationUs,
     targetMusicMood,
-    targetBroll,
+    targetBroll: broll,
     ...rest
   } = body as Record<string, unknown>;
+  // As in the API: `false` is the same as no field.
+  const targetBroll = broll === false ? undefined : broll;
   if (Object.keys(rest).length > 0) return null;
   if (typeof idempotencyKey !== "string" || !IDEMPOTENCY_KEY.test(idempotencyKey)) return null;
   const targeted = [targetPlatform, targetDurationUs, targetMusicMood, targetBroll].some(

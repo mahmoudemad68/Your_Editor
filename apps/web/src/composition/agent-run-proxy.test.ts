@@ -113,6 +113,12 @@ test("a start admits a key with an optional saved timeline and nothing else", as
   const covered = { ...targeted, targetBroll: true };
   assert.equal((await proxyAgentRuns(post(covered), RUN_PROJECT, accepted.fetchImpl)).status, 200);
   assert.equal(accepted.calls[3]!.init?.body, JSON.stringify(covered));
+  // QA-413-3: the explicit off value is the same as no field, with and without a target.
+  for (const body of [targeted, bound, { idempotencyKey: KEY }]) {
+    const off = post({ ...body, targetBroll: false });
+    assert.equal((await proxyAgentRuns(off, RUN_PROJECT, accepted.fetchImpl)).status, 200);
+    assert.equal(accepted.calls.at(-1)!.init?.body, JSON.stringify(body));
+  }
 
   const refused = upstream(agentRun());
   const bodies: unknown[] = [
